@@ -201,6 +201,19 @@ impl Backend for RouterBackend {
         read_partition(handle, uid, key).await
     }
 
+    async fn operator_gold(
+        &self, uid: &str, edit: dtnext_core::ops_gold::GoldEdit, request_id: &str,
+    ) -> dtnext_core::ops_gold::GoldResult {
+        use dtnext_core::ops_gold::GoldError;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        send(self.controls.handle_for(uid), ControlRequest::OperatorGold {
+            uid: uid.to_owned(), edit, request_id: request_id.to_owned(), reply: tx,
+        }).map_err(|_| GoldError::Storage)?;
+        tokio::time::timeout(CONTROL_TIMEOUT, rx).await
+            .map_err(|_| GoldError::Storage)?
+            .map_err(|_| GoldError::Storage)?
+    }
+
     async fn operator_backup(
         &self,
         uid: &str,

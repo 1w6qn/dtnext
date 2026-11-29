@@ -551,6 +551,12 @@ async fn main() -> anyhow::Result<()> {
                     env!("CARGO_PKG_VERSION").to_string(),
                 );
                 ctx.clock = clock;
+                let game_address = listener.local_addr()?;
+                if cfg.client_lua_console && cfg.manage.lua_console_write
+                    && game_address.ip() == std::net::Ipv4Addr::LOCALHOST
+                {
+                    ctx.lua_console_game_port = Some(game_address.port());
+                }
                 if let Some(package) = manage_package.as_deref() {
                     ctx.catalog = manage_catalog::from_package(package);
                 }

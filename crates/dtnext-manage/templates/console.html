@@ -178,6 +178,11 @@
                   <dt>分片</dt><dd id="detailShard">—</dd>
                   <dt>状态版本</dt><dd id="detailVersion">—</dd>
                 </dl>
+                <div id="luaGrantPanel" hidden>
+                  <button type="button" id="luaGrantBtn">发放 Lua 控制台授权码</button>
+                  <p class="muted" id="luaGrantStatus" role="status"></p>
+                  <input id="luaGrantCode" type="text" readonly autocomplete="off" aria-label="Lua 控制台一次性授权码" hidden>
+                </div>
                 <h3>存档分区</h3>
                 <ul class="partitions" id="partitionList"></ul>
                 <h3 id="partitionTitle">分区内容 <span class="muted" id="partitionMeta"></span></h3>

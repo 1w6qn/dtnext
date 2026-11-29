@@ -74,6 +74,8 @@ session_ttl_sec = 3600
 allowed_origins = ""
 # 是否暴露内置 Web 控制台（/console）
 enable_console = true
+# 单独开启后，可写管理台可为指定 UID 签发一次性龙门币调整授权码。
+# lua_console_write = true
 # 常规管理请求体上限（字节）；存档导入使用独立的 8 MiB 上限
 max_body_bytes = 65536
 # 管理审计日志（JSONL）；缺省不写

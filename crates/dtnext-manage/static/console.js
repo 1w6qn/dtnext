@@ -11,6 +11,7 @@ const state = {
   partitionRequest: 0,
   uid: null,
   readonly: null,
+  luaGrant: 0,
 };
 const capture = {
   paused: false,
@@ -70,6 +71,7 @@ function handle(error) {
 }
 
 function showLogin(message = "") {
+  clearLuaGrant();
   state.requests.abort();
   clearInterval(state.overviewTimer);
   clearInterval(capture.timer);
@@ -361,6 +363,7 @@ function closePlayer(focus = false) {
   $("detailPanel").hidden = true;
   closeOperatorMail();
   closeBackups();
+  clearLuaGrant();
   if (focus) (previous || $("qInput")).focus();
 }
 
@@ -373,6 +376,8 @@ async function openPlayer(uid, focus = true) {
     state.partitionRequest += 1;
     $("saveImportUid").value = player.uid;
     $("detailPanel").hidden = false;
+    clearLuaGrant();
+    checkLuaGrant(player.uid);
     setText("detailUid", player.uid);
     setText("detailShard", player.shard);
     setText("detailVersion", player.version);
@@ -693,6 +698,49 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
 });
 window.addEventListener("hashchange", () => showPage(true));
 $("loginForm").addEventListener("submit", login);
+function clearLuaGrant() {
+  state.luaGrant++;
+  $("luaGrantPanel").hidden = $("luaGrantCode").hidden = true;
+  $("luaGrantCode").value = "";
+  $("luaGrantBtn").disabled = false;
+  setText("luaGrantStatus", "");
+}
+
+async function checkLuaGrant(uid) {
+  if (state.readonly !== false) return;
+  const marker = state.luaGrant;
+  try {
+    const config = await request("/config");
+    if (marker === state.luaGrant && uid === state.uid) $("luaGrantPanel").hidden = !config.luaConsoleWrite;
+  } catch (error) {
+    if (marker === state.luaGrant) handle(error);
+  }
+}
+
+$("luaGrantBtn").addEventListener("click", async () => {
+  const uid = state.uid, marker = state.luaGrant;
+  if (!uid || $("luaGrantPanel").hidden || $("luaGrantBtn").disabled) return;
+  $("luaGrantBtn").disabled = true;
+  try {
+    const result = await request("/players/" + encodeURIComponent(uid) + "/lua-console-grant", {method:"POST"});
+    if (marker !== state.luaGrant) return;
+    $("luaGrantCode").value = result.code;
+    $("luaGrantCode").hidden = false;
+    $("luaGrantCode").focus();
+    $("luaGrantCode").select();
+    setText("luaGrantStatus", "仅限该 UID 调整一次龙门币，5 分钟内有效。请勿公开授权码。");
+    setTimeout(() => {
+      if (marker !== state.luaGrant || $("luaGrantCode").value !== result.code) return;
+      $("luaGrantCode").value = "";
+      $("luaGrantCode").hidden = true;
+      setText("luaGrantStatus", "授权码已过期。");
+    }, result.expiresIn * 1000);
+  } catch (error) {
+    if (marker === state.luaGrant) handle(error);
+  } finally {
+    if (marker === state.luaGrant) $("luaGrantBtn").disabled = false;
+  }
+});
 $("logoutBtn").addEventListener("click", logout);
 $("refreshBtn").addEventListener("click", () => refreshOverview(true));
 $("searchForm").addEventListener("submit", searchPlayers);
