@@ -311,6 +311,8 @@ pub struct ManageConfig {
     pub allowed_origins: String,
     /// 是否提供内置控制台静态资源。
     pub enable_console: bool,
+    /// 允许管理员为本机 Lua 控制台签发限定用途的临时授权码。
+    pub lua_console_write: bool,
     /// 请求体上限（字节）。
     pub max_body_bytes: usize,
     /// 审计文件路径；None = 不写审计（Phase 1）。
@@ -330,6 +332,7 @@ impl Default for ManageConfig {
             session_ttl_sec: 3600,
             allowed_origins: String::new(),
             enable_console: true,
+            lua_console_write: false,
             max_body_bytes: 65_536,
             audit_path: None,
             control_db: None,

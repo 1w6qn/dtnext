@@ -1,10 +1,12 @@
 -- Native UGUI console. Server capability gates this diagnostic UI only.
--- Commands are local, explicit and read-only; no eval, arbitrary calls or remote commands.
+-- Local diagnostics plus explicitly authorized, scoped gold edits. No arbitrary eval.
 function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
   local B=assert(DTNEXT_BATTLE)
   local origin,request,ready,nextProbe=nil,nil,false,0
   local output,history={},{}
   local historyAt=0
+  local grant,editRequest,proposal,enteringCode=nil,nil,nil,false
+  local startEdit,pollEdit
   local function route()
     local service=DTNEXT_PLUGINS and DTNEXT_PLUGINS['local-service']
     local switching=DTNEXT_SERVER_SWITCH
@@ -26,7 +28,18 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
     pcall(function() previous:Dispose() end)
   end
 
+  local function clearWrite()
+    if editRequest then
+      pcall(function() editRequest:Abort(); editRequest:Dispose() end)
+    end
+    grant,editRequest,proposal,enteringCode=nil,nil,nil,false
+    if M.consoleInput then pcall(function()
+      M.consoleInput.text=''
+      M.consoleInput.contentType=CS.UnityEngine.UI.InputField.ContentType.Standard
+    end) end
+  end
   local function forget()
+    clearWrite()
     output,history={},{}
     historyAt=0
     if M.consoleInput then pcall(function() M.consoleInput.text='' end) end
@@ -81,6 +94,67 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
     end
   end
 
+  local function playerUid()
+    local service=DTNEXT_PLUGINS and DTNEXT_PLUGINS['local-service']
+    local net=service and service:network()
+    local uid=net and B.get(net,'uid')
+    if type(uid)=='string' and #uid<=64 and uid:match('^[A-Za-z0-9_.%-]+$') then return uid end
+  end
+
+  startEdit=function(number,expected)
+    if editRequest then write('已有请求正在处理'); return end
+    if not grant or grant.uid~=playerUid() or grant.origin~=origin then
+      clearWrite(); write('请先使用 authorize 输入该 UID 的授权码'); return
+    end
+    local ok=pcall(function()
+      local N=CS.UnityEngine.Networking
+      local url='http://127.0.0.1:'..grant.port..'/admin/v1/players/'..grant.uid..'/lua-console-gold'
+      local body=expected~=nil and string.format('{"gold":%d,"expected":%d}',number,expected)
+        or string.format('{"gold":%d}',number)
+      editRequest=N.UnityWebRequest(url,'POST')
+      editRequest.uploadHandler=N.UploadHandlerRaw(CS.System.Text.Encoding.UTF8:GetBytes(body))
+      editRequest.downloadHandler=N.DownloadHandlerBuffer()
+      editRequest.timeout=5
+      editRequest.redirectLimit=0
+      editRequest:SetRequestHeader('Content-Type','application/json')
+      editRequest:SetRequestHeader('Authorization','Bearer '..grant.token)
+      editRequest:SendWebRequest()
+    end)
+    if not ok then clearWrite(); write('无法发送请求；请从管理台核实后重试') end
+  end
+
+  pollEdit=function()
+    if not grant then return end
+    if not poll() or grant and (grant.uid~=playerUid() or grant.origin~=origin) then
+      clearWrite(); return
+    end
+    if not editRequest then return end
+    local readable,done=pcall(function() return editRequest.isDone end)
+    if readable and not done then return end
+    local req=editRequest
+    editRequest=nil
+    local ok,data,status=pcall(function()
+      local code=req.responseCode
+      local body=req.downloadHandler.text
+      if code~=200 or type(body)~='string' or #body>8192 then return nil,code end
+      local response=dtnext.json_decode(body)
+      return response and response.ok and response.data or nil,code
+    end)
+    pcall(function() req:Dispose() end)
+    if not ok or not data or data.uid~=grant.uid then
+      local msg=status==409 and '余额已变化，请重新授权并预览' or
+        status==401 and '授权码无效、已使用或已过期' or '未收到有效回执，请先从管理台核实余额'
+      clearWrite(); write(msg); return
+    end
+    if data.applied==true then
+      write(string.format('UID %s 已保存：%d → %d 龙门币。重新登录可刷新客户端显示。',data.uid,data.before,data.after))
+      clearWrite()
+    elseif type(data.before)=='number' and type(data.after)=='number' then
+      proposal={before=data.before,after=data.after}
+      write(string.format('预览 UID %s：%d → %d 龙门币。输入 confirm 提交，cancel 取消。',data.uid,data.before,data.after))
+    else clearWrite(); write('无法验证返回的预览') end
+  end
+
   local function pluginState(plugin)
     return plugin.error and '异常（详见游戏日志）' or (plugin.enabled and '已启用' or '已停用')
   end
@@ -109,11 +183,35 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
       return tostring(panel.title)..'\n'..table.concat(panel.lines or {},'\n')
     end},
     {'clear','清空控制台输出',function() output={} end},
+    {'authorize','输入管理员发放的一次性授权码',function() end},
+    {'gold','预览龙门币：gold <余额>',function() end},
+    {'confirm','确认最近的余额预览',function() end},
+    {'cancel','取消授权及预览',function() end},
   }
   local function run()
     if not M.consoleInput or M.selected~='server-console' or not poll() then return end
     local line=M.consoleInput.text
     if type(line)~='string' or #line>384 then return end
+    if enteringCode then
+      clearWrite()
+      local gamePort,adminPort,token=line:match('^(%d+)%.(%d+)%.([a-f0-9]+)$')
+      local uid=playerUid()
+      local boundPort=origin and origin:match(':(%d+)$')
+      if not gamePort or gamePort~=boundPort or #token~=32 or #adminPort>5
+        or tonumber(adminPort)<1 or tonumber(adminPort)>65535 or not uid then
+        write('授权码格式无效，或与当前私服不匹配')
+      else
+        grant={port=tonumber(adminPort),token=token,uid=uid,origin=origin}
+        write('已录入授权码。输入 gold <余额> 由服务器验证并预览。')
+      end
+      M.dirty=true; M.nextRefresh=0
+      return
+    end
+    -- Never echo a pasted bare grant or an authorization argument.
+    if line:find('%d+%.%d+%.[a-f0-9]+') or line:match('^%s*authorize%s+%S') then
+      M.consoleInput.text=''; write('请输入 authorize，再在密码模式输入授权码')
+      M.dirty=true; return
+    end
     line=line:match('^%s*(.-)%s*$')
     if not line or line=='' then return end
     M.consoleInput.text=''
@@ -123,6 +221,29 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
     write('> '..line)
     local name,argument=line:match('^([a-z]+)%s+([a-z0-9%-]+)$')
     if not name then name,argument=line:match('^([a-z]+)$'),'' end
+    if name=='authorize' and argument=='' then
+      if editRequest then write('已有请求正在处理'); M.dirty=true; return end
+      clearWrite(); enteringCode=true
+      M.consoleInput.contentType=CS.UnityEngine.UI.InputField.ContentType.Password
+      write('请粘贴一次性授权码并点击执行。')
+      M.dirty=true; return
+    elseif name=='gold' then
+      local amount=tonumber(argument)
+      if not argument:match('^%d+$') or not amount or amount>999999999 then
+        write('余额必须为 0 到 999999999 的整数')
+      elseif not editRequest then proposal=nil; startEdit(amount,nil)
+      else write('已有请求正在处理') end
+      M.dirty=true; return
+    elseif name=='confirm' and argument=='' then
+      if editRequest then write('已有请求正在处理')
+      elseif proposal then local p=proposal; proposal=nil; startEdit(p.after,p.before)
+      else write('请先预览余额变更') end
+      M.dirty=true; return
+    elseif name=='cancel' and argument=='' then
+      if editRequest then write('请求处理中；请等待回执')
+      else clearWrite(); write('已清除授权和预览') end
+      M.dirty=true; return
+    end
     local accepted=false
     for _,entry in ipairs(commands) do
       if entry[1]==name and ((name=='plugin' or name=='panel')==(argument~='')) then
@@ -144,7 +265,7 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
     M.dirty=true; M.nextRefresh=0
   end
   local function previous()
-    if not poll() or #history==0 then return end
+    if enteringCode or not poll() or #history==0 then return end
     historyAt=historyAt<=1 and #history or historyAt-1
     M.consoleInput.text=history[historyAt]
   end
@@ -180,6 +301,8 @@ function DTNEXT_UI_SERVER_CONSOLE(M,U,C,pages)
       U.active(M.consoleHistory.go,show and #history>0)
       if was and not show and M.consoleInput then pcall(function() M.consoleInput:DeactivateInputField() end) end
       if show then
+        pollEdit()
+        U.active(M.consoleHistory.go,not enteringCode and #history>0)
         local lines={}
         for i=math.max(1,#output-11),#output do lines[#lines+1]=output[i] end
         U.text(M.consoleOutput,#lines>0 and table.concat(lines,'\n') or 'Lua 控制台已就绪。输入 help 查看命令。')

@@ -52,6 +52,12 @@ pub enum ControlRequest {
         key: String,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
+    OperatorGold {
+        uid: String,
+        edit: dtnext_core::ops_gold::GoldEdit,
+        request_id: String,
+        reply: oneshot::Sender<dtnext_core::ops_gold::GoldResult>,
+    },
     OperatorBackup {
         uid: String,
         now: i64,

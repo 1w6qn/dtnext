@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use dtnext_core::ops_backup::{BackupAction, BackupError, BackupOperation};
+use dtnext_core::ops_gold::{GoldEdit, GoldError};
 use dtnext_core::ops_mail::{MailDraft, MailError, MailOperation};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
@@ -55,6 +56,8 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-
 struct State<B: Backend> {
     ctx: ManageContext<B>,
     tickets: Mutex<HashMap<String, Instant>>,
+    gold_grants: Mutex<HashMap<String, GoldGrant>>,
+    lua_console_ports: Option<(u16, u16)>,
 }
 
 /// 启动管理面：绑定地址并 serve 直到 shutdown 触发。
@@ -65,9 +68,14 @@ pub async fn serve<B: Backend + 'static>(
 ) -> std::io::Result<()> {
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!(addr = %addr, readonly = ctx.readonly, "admin plane listening");
+    let address = listener.local_addr()?;
+    let lua_console_ports = ctx.lua_console_game_port.filter(|_| !ctx.readonly && address.ip() == std::net::Ipv4Addr::LOCALHOST)
+        .map(|port| (port, address.port()));
     let state = Arc::new(State {
         ctx,
         tickets: Mutex::new(HashMap::new()),
+        gold_grants: Mutex::new(HashMap::new()),
+        lua_console_ports,
     });
     // Backend trait 的 async fn 未加 Send 限定（保持骨架签名不变），所以连接任务用
     // LocalSet::spawn_local 在管理面线程内运行。管理面是低流量控制面，单线程足够。
@@ -273,6 +281,15 @@ async fn route<B: Backend>(
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
+        [a, uid, action] if a == "players" && action == "lua-console-grant" => {
+            only_post(&method)?;
+            require_write(state, &headers)?;
+            issue_gold_grant(state, uid, rid).await
+        }
+        [a, uid, action] if a == "players" && action == "lua-console-gold" => {
+            only_post(&method)?;
+            use_gold_grant(state, &headers, uid, &body, rid).await
+        }
         [a, uid, backups] if a == "players" && backups == "backups" => {
             let operation = if is_read {
                 require_read(state, &headers)?;
@@ -320,6 +337,78 @@ async fn route<B: Backend>(
 // ---------------------------------------------------------------------------
 // 端点
 // ---------------------------------------------------------------------------
+
+const GOLD_GRANT_TTL: Duration = Duration::from_secs(300);
+
+struct GoldGrant {
+    uid: String,
+    expires: Instant,
+    prepared: Option<(i64, i64)>,
+}
+
+async fn issue_gold_grant<B: Backend>(
+    state: &State<B>, uid: &str, rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    let (game_port, manage_port) = state.lua_console_ports
+        .ok_or_else(|| ApiError::not_found("本机 Lua 控制台写入未启用"))?;
+    if uid.is_empty() || uid.chars().count() > 64 || uid.chars().any(char::is_control) {
+        return Err(ApiError::invalid_param("UID 无效"));
+    }
+    if backend_call(state.ctx.backend.player_meta(uid)).await?.is_none() {
+        return Err(ApiError::not_found("目标玩家不存在"));
+    }
+    let token = rand_hex(16);
+    let now = Instant::now();
+    let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
+    grants.retain(|_, grant| grant.expires > now);
+    if grants.len() >= 64 {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "ADMIN_GRANT_LIMIT", "请等待旧授权码过期"));
+    }
+    grants.insert(token.clone(), GoldGrant {uid: uid.to_owned(), expires: now + GOLD_GRANT_TTL, prepared: None});
+    tracing::info!(uid, request_id=rid, "issued scoped console gold grant");
+    Ok(json_ok(rid, json!({"code": format!("{game_port}.{manage_port}.{token}"), "expiresIn": 300})))
+}
+
+async fn use_gold_grant<B: Backend>(
+    state: &State<B>, headers: &HeaderMap, uid: &str, body: &Bytes, rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    if state.lua_console_ports.is_none() {
+        return Err(ApiError::not_found("本机 Lua 控制台写入未启用"));
+    }
+    let token = auth::bearer(headers).filter(|value| value.len() == 32)
+        .ok_or_else(ApiError::unauthorized)?;
+    let edit: GoldEdit = serde_json::from_slice(body)
+        .map_err(|_| ApiError::invalid_param("龙门币请求无效"))?;
+    {
+        let now = Instant::now();
+        let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
+        grants.retain(|_, grant| grant.expires > now);
+        let grant = grants.get(&token).filter(|grant| grant.uid == uid)
+            .ok_or_else(ApiError::unauthorized)?;
+        if let Some(expected) = edit.expected {
+            if grant.prepared != Some((expected, edit.gold)) {
+                return Err(ApiError::invalid_param("请先预览相同的余额变更"));
+            }
+            grants.remove(&token);
+        }
+    }
+    let preview = edit.expected.is_none();
+    let new_gold = edit.gold;
+    let result = state.ctx.backend.operator_gold(uid, edit, rid).await.map_err(|error| match error {
+        GoldError::Invalid => ApiError::invalid_param("无效的余额或玩家存档"),
+        GoldError::Missing => ApiError::not_found("目标玩家不存在"),
+        GoldError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_GOLD_CONFLICT", "当前余额已变更，请重新授权并预览"),
+        GoldError::Storage => ApiError::shard_unavailable(),
+    })?;
+    if preview {
+        let before = result["before"].as_i64().ok_or_else(ApiError::shard_unavailable)?;
+        let mut grants = state.gold_grants.lock().expect("gold grant table poisoned");
+        let grant = grants.get_mut(&token).filter(|grant| grant.expires > Instant::now())
+            .ok_or_else(ApiError::unauthorized)?;
+        grant.prepared = Some((before, new_gold));
+    }
+    Ok(json_ok(rid, result))
+}
 
 async fn operator_backup<B: Backend>(
     state: &State<B>, uid: &str, operation: BackupOperation, rid: &str,
@@ -630,6 +719,7 @@ async fn config<B: Backend>(
         rid,
         json!({
             "readonly": state.ctx.readonly,
+            "luaConsoleWrite": state.lua_console_ports.is_some(),
             "enableConsole": state.ctx.console,
             "sessionTtlSec": state.ctx.cfg.session_ttl_sec,
             "listen": state.ctx.cfg.listen,
