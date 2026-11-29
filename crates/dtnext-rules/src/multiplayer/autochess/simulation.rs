@@ -899,8 +899,12 @@ fn credit_bounties(run: &mut Run, args: &Value) -> Result<(), RuleError> {
             .filter_map(|id| i32::try_from(id).ok())
             .collect::<BTreeSet<_>>()
     };
-    let killed = reported("killed");
+    let mut killed = reported("killed");
     let escaped = reported("escaped");
+    // 盟约下半的漏怪随后还能进入联防，同一个本体不能同时记两次击杀赏金。
+    if run.activity_id == "act2autochess" {
+        killed.retain(|id| !escaped.contains(id));
+    }
     settle_treasures(run, |id| killed.contains(&id) || escaped.contains(&id))?;
     for (instances, spawn) in round_enemy_ranges(&run.enemy_plan, run.round) {
         if spawn.is_treasure() {

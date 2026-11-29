@@ -81,6 +81,11 @@ Android 国服 2.4.01 元数据确认 `/activity/autoChess/*` 的 21 条 HTTP �
 
 历史内容使用带 `activity.AUTOCHESS_SEASON` 的同版本内容包，或配置 `autochess_season_path` 指向同版本解码后的 `activity_table.json`。单独配置活动表时，仍从服务端内容包读取角色、任务、勋章和物品。可通过 `frozen_time` 进入历史开放或领奖窗口，客户端需具备相应期次的资源。上下半期的共享回合及盟约配置不同，应各自使用对应快照。 [上半期活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/23c99d5dac1fb9aa7c98d1215101321695497c5f/zh_CN/gamedata/excel/activity_table.json) · [下半期活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/86da4cfa3a4b958c3615fccf5afbc10b5c7f1bfb/zh_CN/gamedata/excel/activity_table.json)
 
+### 盟约下半联防击杀赏金
+
+`act2autochess` 的赏金目标按原席已下发的敌实例和效果实例识别。联合个人战的同一实例若同时出现在击杀和漏怪中，以漏怪为准；进入联防后，只有有效联防战报中由已部署己方棋子击杀、且未再次漏过的本体可以发放额外金币。联防沿用既有最终战报选取规则，同一实例重复上报只算一次，召唤物、无法确认击杀者和不同击杀席的冲突记录不发奖。奖励计入击杀席下次休整资金；漏怪仍按原席扣血。当前只接既有“击杀目标给金币”赏金，个人战胜利类奖励、策略替换怪的即时金币、规程规则不在本次范围。
+
+
 ### 盟约下半联合战斗的场景恢复
 
 `act2autochess` 的联合个人战和联防区分普通 TCP 重接与 `fromRejoin` 场景重建握手。普通重接只读当前阶段。个人战中，未提交战报的一方重建场景时，服务端保留休整结束时的棋盘、资金和效果，回滚该场未确认的战斗效果，以已下发的非宝箱敌人作为未击杀对象转入现有联防/结算；不会采信握手里的击杀和生存数据，也不重造 Unity 时间线。已接受的真实报告不回滚、不重复入账。旧房间快照没有战前检查点时，不推算回滚值。
