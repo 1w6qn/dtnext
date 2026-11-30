@@ -72,10 +72,11 @@ pub fn finish(
     let complete = report.get("completeState").and_then(Value::as_i64)
         .filter(|value| (1..=3).contains(value))
         .ok_or_else(|| RuleError::bad_request("教程战报状态非法"))?;
-    if let Some(cheat) = args.pointer("/battleData/isCheat").and_then(Value::as_str) {
-        if !cheat.is_empty() && cheat != "0" {
-            return Err(RuleError::bad_request("教程战报校验失败"));
-        }
+    let battle_id = pending.get("battleId").and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RuleError::internal("missing training battle id"))?;
+    if !valid_battle_context(args.pointer("/battleData/isCheat"), battle_id) {
+        return Err(RuleError::bad_request("教程战报校验失败"));
     }
     if training.get("pending").is_none() {
         if pending.get("completeState").and_then(Value::as_i64) != Some(complete) {
@@ -105,4 +106,38 @@ pub fn finish(
     state.set_value(&["dnExt", "autochess", "training", "receipt"], receipt)?;
     state.remove_value(&["dnExt", "autochess", "training", "pending"])?;
     Ok(finish_response())
+}
+
+/// Preserve legacy empty sentinels. Native clients can also send the standard
+/// battle context; when present it must match this exact pending battle.
+fn valid_battle_context(value: Option<&Value>, battle_id: &str) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(value)) if value.is_empty() || value == "0" => true,
+        Some(Value::String(value)) =>
+            crate::training_ground::decrypt_is_cheat(value).as_deref() == Some(battle_id),
+        Some(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    #[test]
+    fn native_context_is_accepted_only_for_the_associated_battle() {
+        let encoded = |id: &str| STANDARD.encode(id.bytes().map(|b| b.wrapping_add(7)).collect::<Vec<_>>());
+        assert!(valid_battle_context(Some(&json!(encoded("guide-1"))), "guide-1"));
+        assert!(!valid_battle_context(Some(&json!(encoded("guide-2"))), "guide-1"));
+        assert!(!valid_battle_context(Some(&json!("%%%")), "guide-1"));
+        assert!(!valid_battle_context(Some(&json!({"bad":true})), "guide-1"));
+    }
+
+    #[test]
+    fn legacy_context_sentinels_are_unchanged() {
+        for value in [None, Some(json!(null)), Some(json!("")), Some(json!("0"))] {
+            assert!(valid_battle_context(value.as_ref(), "guide-1"));
+        }
+    }
 }
