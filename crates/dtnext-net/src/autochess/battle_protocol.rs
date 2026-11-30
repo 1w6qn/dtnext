@@ -12,6 +12,21 @@ use super::codec::{
     BattleStepAction, CharacterBattleStatus, ChessPosition, RoundEnemyInfo, Writer,
 };
 
+// Persistent room seats are zero-based. The regulation client reserves
+// player ID zero; retain the season protocol and its existing wire layout.
+fn wire_player_index(seat: u8, legacy_season: bool) -> u8 {
+    if legacy_season || seat == u8::MAX { seat } else { seat.saturating_add(1) }
+}
+
+fn wire_signed_player_index(seat: i8, legacy_season: bool) -> i8 {
+    if seat < 0 { seat } else { wire_player_index(seat as u8, legacy_season) as i8 }
+}
+
+pub(super) fn room_seat(player_index: u8, legacy_season: bool) -> i64 {
+    if legacy_season || player_index == u8::MAX { i64::from(player_index) }
+    else { i64::from(player_index) - 1 }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ScenePhase {
@@ -75,7 +90,7 @@ impl BattleSnapshot<'_> {
         writer.write_string2(self.hidden_boss_id)?;
         writer
             .write_i32(self.stage_seed)
-            .write_u8(self.player_index);
+            .write_u8(wire_player_index(self.player_index, legacy_season));
         write_strings(&mut writer, self.banned_bonds)?;
         writer.write_list2(self.players, |writer, player| {
             player.write(writer, legacy_season)
@@ -101,7 +116,7 @@ pub struct StaticPlayer<'a> {
 
 impl StaticPlayer<'_> {
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_string2(self.uid)?.write_i8(self.index);
+        writer.write_string2(self.uid)?.write_i8(wire_signed_player_index(self.index, legacy_season));
         writer.write_list2(self.squad, |writer, slot| slot.write(writer, legacy_season))?;
         writer.write_string2(self.band_id)?;
         self.card.write(writer)?;
@@ -213,7 +228,7 @@ pub struct RuntimePlayer {
 impl RuntimePlayer {
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer
-            .write_u8(self.player_index)
+            .write_u8(wire_player_index(self.player_index, legacy_season))
             .write_bool(self.finished)
             .write_u8(self.connection_state)
             .write_u8(self.shop_level)
@@ -259,7 +274,7 @@ impl SceneStatus<'_> {
 
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer
-            .write_i8(self.observer_index)
+            .write_i8(wire_signed_player_index(self.observer_index, legacy_season))
             .write_u8(self.phase as u8)
             .write_u8(self.round)
             .write_i64(self.deadline);
@@ -289,7 +304,7 @@ impl SceneStatus<'_> {
                 detail.write(writer, false)
             })?;
         }
-        writer.write_nullable(self.boss_round, |writer, detail| detail.write(writer))?;
+        writer.write_nullable(self.boss_round, |writer, detail| detail.write(writer, legacy_season))?;
         writer.write_nullable(self.self_battle, |writer, detail| {
             detail.write(writer, legacy_season)
         })?;
@@ -305,7 +320,7 @@ impl SceneStatus<'_> {
         }
         writer.write_list2(self.last_results, |writer, result| {
             writer
-                .write_u8(result.player_index)
+                .write_u8(wire_player_index(result.player_index, legacy_season))
                 .write_i16(result.hp_cost);
             Ok(())
         })?;
@@ -359,7 +374,7 @@ impl PreparationStatus<'_> {
 
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer
-            .write_u8(self.player_index)
+            .write_u8(wire_player_index(self.player_index, legacy_season))
             .write_i16(self.hp)
             .write_u8(self.round);
         self.store.write(writer)?;
@@ -477,7 +492,7 @@ pub struct BoardStatus<'a> {
 impl BoardStatus<'_> {
     pub fn encode(&self, legacy_season: bool) -> io::Result<Vec<u8>> {
         let mut writer = Writer::new();
-        writer.write_u8(self.player_index);
+        writer.write_u8(wire_player_index(self.player_index, legacy_season));
         write_positions(&mut writer, self.positions, self.bonds, legacy_season)?;
         Ok(writer.into_inner())
     }
@@ -503,7 +518,7 @@ impl SpecialPreparation<'_> {
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer.write_list2(self.options, |writer, option| option.write(writer))?;
         writer.write_list2(self.players, |writer, player| {
-            player.write(writer);
+            player.write(writer, legacy_season);
             Ok(())
         })?;
         writer
@@ -541,8 +556,8 @@ pub struct PreparationPick {
 }
 
 impl PreparationPick {
-    fn write(&self, writer: &mut Writer) {
-        writer.write_u8(self.player_index).write_i8(self.choice);
+    fn write(&self, writer: &mut Writer, legacy_season: bool) {
+        writer.write_u8(wire_player_index(self.player_index, legacy_season)).write_i8(self.choice);
     }
 }
 
@@ -639,7 +654,7 @@ pub struct SelfBattle<'a> {
 impl SelfBattle<'_> {
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         if !legacy_season {
-            writer.write_u8(self.player_index);
+            writer.write_u8(wire_player_index(self.player_index, legacy_season));
         }
         writer.write_list2(self.enemies, |writer, enemy| {
             enemy.write(writer, legacy_season)
@@ -677,7 +692,7 @@ pub struct HelpBattle<'a> {
 impl HelpBattle<'_> {
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer.write_list2(self.escaped_enemies, |writer, enemy| {
-            writer.write_u8(enemy.owner_index);
+            writer.write_u8(wire_player_index(enemy.owner_index, legacy_season));
             writer
                 .write_string2(enemy.enemy_id)?
                 .write_i32(enemy.instance_id)
@@ -715,7 +730,7 @@ pub struct BattleDeployment<'a> {
 
 impl BattleDeployment<'_> {
     fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
-        writer.write_u8(self.player_index);
+        writer.write_u8(wire_player_index(self.player_index, legacy_season));
         write_board(
             writer,
             self.characters,
@@ -760,13 +775,13 @@ pub struct BossRound<'a> {
 }
 
 impl BossRound<'_> {
-    fn write(&self, writer: &mut Writer) -> io::Result<()> {
+    fn write(&self, writer: &mut Writer, legacy_season: bool) -> io::Result<()> {
         writer.write_bool(self.hidden);
         writer.write_string2(self.boss_id)?.write_i16(self.hp);
         writer.write_list2(self.groups, |writer, group| {
             writer.write_u8(group.group);
             writer.write_list2(group.players, |writer, player| {
-                writer.write_u8(*player);
+                writer.write_u8(wire_player_index(*player, legacy_season));
                 Ok(())
             })?;
             Ok(())
@@ -894,9 +909,9 @@ pub fn encode_battle_chat(uid: &str, emoji_group: &str, emoji_id: &str) -> io::R
     Ok(writer.into_inner())
 }
 
-pub fn encode_shop_frozen(player_index: i8, frozen: bool) -> Vec<u8> {
+pub fn encode_shop_frozen(player_index: i8, frozen: bool, legacy_season: bool) -> Vec<u8> {
     let mut writer = Writer::new();
-    writer.write_i8(player_index).write_bool(frozen);
+    writer.write_i8(wire_signed_player_index(player_index, legacy_season)).write_bool(frozen);
     writer.into_inner()
 }
 
@@ -904,9 +919,10 @@ pub fn encode_special_preparation_pick(
     pick: &PreparationPick,
     deadline: i64,
     queue_index: i8,
+    legacy_season: bool,
 ) -> Vec<u8> {
     let mut writer = Writer::new();
-    pick.write(&mut writer);
+    pick.write(&mut writer, legacy_season);
     writer.write_i64(deadline).write_i8(queue_index);
     writer.into_inner()
 }
@@ -987,4 +1003,26 @@ fn write_ints(writer: &mut Writer, ints: &[i32]) -> io::Result<()> {
         Ok(())
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod seat_encoding_tests {
+    use super::*;
+
+    #[test]
+    fn regulation_uses_nonzero_player_ids_without_changing_legacy() {
+        let first = PreparationPick { player_index: 0, choice: 3 };
+        assert_eq!(encode_shop_frozen(0, true, false), [1, 1]);
+        assert_eq!(encode_shop_frozen(0, true, true), [0, 1]);
+        assert_eq!(encode_special_preparation_pick(&first, 0, -1, false)[0], 1);
+        assert_eq!(encode_special_preparation_pick(&first, 0, -1, true)[0], 0);
+        assert_eq!(wire_signed_player_index(-1, false), -1);
+        assert_eq!(wire_player_index(u8::MAX, false), u8::MAX);
+        assert_eq!(room_seat(1, false), 0);
+        assert_eq!(room_seat(0, false), -1);
+        assert_eq!(room_seat(0, true), 0);
+        let scene = SceneStatus { observer_index: 0, ..Default::default() };
+        assert_eq!(scene.encode(false).unwrap()[0], 1);
+        assert_eq!(scene.encode(true).unwrap()[0], 0);
+    }
 }

@@ -527,7 +527,7 @@ pub(super) fn battle_status(
     if let BattleProjection::Frozen(frozen) = kind {
         return Ok(frame(
             codec::message_id::BATTLE_SHOP_FROZEN_DN,
-            encode_shop_frozen(own as i8, frozen),
+            encode_shop_frozen(own as i8, frozen, legacy_season),
         ));
     }
     let runtime: Vec<_> = seats
