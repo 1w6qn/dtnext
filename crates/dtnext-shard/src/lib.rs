@@ -809,14 +809,20 @@ impl ShardWorker {
         Ok(())
     }
 
-    fn backflow_claim(&mut self, uid: &str, now: i64, kind: &str, id: Option<&str>, index: Option<i64>) -> ShardResult {
+    fn backflow_claim(
+        &mut self,
+        uid: &str,
+        now: i64,
+        (kind, id, index): (&str, Option<&str>, Option<i64>),
+        response_body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
+    ) -> ShardResult {
         self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
             let out = dtnext_rules::backflow::claim(&mut worker.player, package, now, kind, id, index)?;
             let result = i64::from(out.reward_items.is_empty());
             let reward = serde_json::to_vec(&out.reward_items).map_err(|err| ShardError::internal(err.to_string()))?;
             let delta = worker.take_delta_part();
-            Self::tower_bytes(response::backflow_claim_body(result, &reward, delta.as_bytes()))
+            Self::tower_bytes(response_body(result, &reward, delta.as_bytes()))
         })
     }
 

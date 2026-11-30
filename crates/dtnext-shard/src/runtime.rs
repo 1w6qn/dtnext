@@ -2140,7 +2140,14 @@ pub(super) fn run_shard(
                 let _ = reply.send(out);
             }
             ShardRequest::BackflowClaim { uid, now, kind, id, index, reply } => {
-                let _ = reply.send(worker.backflow_claim(&uid, now, &kind, id.as_deref(), index));
+                let _ = reply.send(worker.backflow_claim(
+                    &uid, now, (&kind, id.as_deref(), index), response::backflow_claim_body,
+                ));
+            }
+            ShardRequest::BackflowDisposableReward { uid, now, reply } => {
+                let _ = reply.send(worker.backflow_claim(
+                    &uid, now, ("once", None, None), response::backflow_v2_get_disposable_reward_body,
+                ));
             }
             ShardRequest::ActivityOpenServerCheckInReward {
                 uid,

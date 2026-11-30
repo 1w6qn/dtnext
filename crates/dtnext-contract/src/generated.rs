@@ -600,6 +600,8 @@ pub enum Handler {
     AutoChessSyncInfo,
     /// `backflow-claim`
     BackflowClaim,
+    /// `backflow-v2-get-disposable-reward`
+    BackflowV2GetDisposableReward,
     /// `backflow-v2-get-show-detail`
     BackflowV2GetShowDetail,
     /// `set-background`
@@ -1620,7 +1622,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 822;
+pub const ENDPOINT_COUNT: usize = 823;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1945,6 +1947,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/autoChessPerm/startMatch", path: "/autoChessPerm/startMatch", method: Method::Post, request: Some("AutoChessStartMatchRequest"), response: "AutoChessStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartMatch), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/syncInfo", path: "/autoChessPerm/syncInfo", method: Method::Post, request: Some("ActAutoChessSyncInfoRequest"), response: "ActAutoChessSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSyncInfo), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/backflow/claim", path: "/backflow/claim", method: Method::Post, request: Some("BackflowClaimRequest"), response: "BackflowClaimResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "local-policy", handler: Some(Handler::BackflowClaim), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/backflowv2/getDisposableReward", path: "/backflowv2/getDisposableReward", method: Method::Post, request: Some("BackflowV2GetDisposableRewardRequest"), response: "BackflowV2GetDisposableRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BackflowV2GetDisposableReward), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/backflowv2/getShowDetail", path: "/backflowv2/getShowDetail", method: Method::Post, request: Some("BackflowV2GetShowDetailRequest"), response: "BackflowV2GetShowDetailResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BackflowV2GetShowDetail), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
@@ -9816,6 +9819,20 @@ pub mod request {
                 id: body.string(&["id"])?,
                 index: body.i64(&["index"])?,
             })
+        }
+    }
+
+    /// /backflowv2/getDisposableReward 的请求体（BackflowV2GetDisposableRewardRequest；body mode optional-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BackflowV2GetDisposableRewardRequest {
+    }
+
+    impl BackflowV2GetDisposableRewardRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let _body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self::default())
         }
     }
 
@@ -21471,6 +21488,15 @@ pub mod response {
         ])
     }
 
+    /// /backflowv2/getDisposableReward 的响应体（成功状态 200）。
+    pub fn backflow_v2_get_disposable_reward_body(result: i64, items: &[u8], delta: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("items", Part::Json(items)),
+            ("playerDataDelta", Part::Delta(delta)),
+        ])
+    }
+
     /// /backflowv2/getShowDetail 的响应体（成功状态 200）。
     pub fn backflow_v2_get_show_detail_body(result: i64, shop_info: &[u8]) -> Vec<u8> {
         body(&[
@@ -25219,5 +25245,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 709;
+    pub const RESPONSE_COUNT: usize = 710;
 }
