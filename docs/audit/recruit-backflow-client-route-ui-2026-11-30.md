@@ -28,12 +28,14 @@
 | `/backflowv2/getShowDetail` | 打开回归公告里的生息演算商店预览。服务端校验 `shopIdList`，不走领奖、无活动权益写入。 | `shopIdList: string[]` → `result:0, shopInfo:{}`（现实现） | 客户端接受空映射，预览不显示实际奖励；不能记成完整预览实现。C# 未定位；**PC 成功**（空回调兼容）。 | [入口](../../crates/dtnext-net/src/server.rs#L3454) · [固定空映射](../../crates/dtnext-net/src/server.rs#L6536) |
 | `/backflowv2/getDisposableReward` | 原生回归欢迎弹窗点领取；活动有效且一次性欢迎礼未领。 | 空 body 或 `{}` → `result,items[], Δ` | 首领按 `items` 展示奖励；与本地 `kind=once` 共用领取标记，不重复发放。C# 未定位；**PC 请求**＋隔离真实内容包验证 7 条实物、防重，未在本批重测成功演出。 | [入口](../../crates/dtnext-net/src/server.rs#L3463) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L550) |
 | `/backflowv2/getSignInReward` | 回归签到页点击可领的一格；非负且存在的 0 起 `index`，必须已解锁未领（`history[index]=1`）。 | `index` → `result,items[], Δ` | 原生点击与请求已复现，旧构建为 404；当前规则发奖后该格清掉可领状态。C# 未定位；**PC 请求**，新版奖励弹窗待实测。 | [入口](../../crates/dtnext-net/src/server.rs#L3466) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L565) |
-| `/backflowv2/getMissionReward` | 推定为回归任务组的领取入口；非空 `groupId`；该组仅领 `status=2` 的任务，日常组还要求当日登录。 | `groupId` → `result,items[], Δ` | 规则把该组已完成项标为已领（2→3）并返回物品；按钮及物品弹窗尚无本批 PC 证据。C# 未定位；**静态**。 | [入口](../../crates/dtnext-net/src/server.rs#L3470) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L565) |
-| `/backflowv2/autoGetReward` | 回归任务页一键领取；范围是可领的每日／长期任务，不包括点数馈赠、签到、欢迎礼。 | 空 body 或 `{}` → `result,items[], Δ` | 本批点击后抓到 7 次 POST，HTTP 均为 200（未保留请求体）；本机与原生记录均有 22 项 `status=1`、进度 0、积分 0，没有可领项。按 Rust 逻辑应为 `result:1, items:[]`，本批未抓到响应体，成功弹窗仍待验证。C# 未定位；**PC 请求**。 | [入口](../../crates/dtnext-net/src/server.rs#L3474) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L565) |
+| `/backflowv2/getMissionReward` | 推定为回归任务组的领取入口；非空 `groupId`；该组仅领 `status=1`（修正后） 的任务，日常组还要求当日登录。 | `groupId` → `result,items[], Δ` | 规则把该组已完成项标为已领（1→2）并返回物品；按钮及物品弹窗尚无本批 PC 证据。C# 未定位；**静态**。 | [入口](../../crates/dtnext-net/src/server.rs#L3470) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L565) |
+| `/backflowv2/autoGetReward` | 回归任务页一键领取；范围是可领的每日／长期任务，不包括点数馈赠、签到、欢迎礼。 | 空 body 或 `{}` → `result,items[], Δ` | 本批点击后抓到 7 次 POST，HTTP 均为 200（未保留请求体）；修正前记录有 22 项旧编码 `status=1`、进度 0、积分 0，没有可领项。按 Rust 逻辑应为 `result:1, items:[]`，本批未抓到响应体，成功弹窗仍待验证。C# 未定位；**PC 请求**。 | [入口](../../crates/dtnext-net/src/server.rs#L3474) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L565) |
 | `/backflowv2/getPointReward` | 推定由回归积分馈赠领取触发；不发指定档位号，规则领全部已达门槛且未领档。 | 空 body 或 `{}` → `result,items[], Δ` | 规则更新 `stageAwardSt` 并返回礼物；单档/批领的原生入口文案及弹窗未证。本机原生网络记录有 2 次 HTTP 200，未保留回包正文；不能判定为发奖。C# 未定位；**PC 请求**。 | [入口](../../crates/dtnext-net/src/server.rs#L3477) · [规则](../../crates/dtnext-rules/src/activities/backflow.rs#L565) |
 
 下次原生复核优先：查回归商店 `shopInfo` 服务端数据源；在隔离存档中对任务组／一键／点数三种回归领奖分别关联点击、请求、奖励列表和增量；验证签到修复后客户端能收奖，再验证办公室达级后槽位原生按钮和已确认扣币的实际 UI。
 
-用户确认原生界面显示了完成标记；不要把这条报告归为「没点到按钮」。需要继续对照原生里「任务完成」、「奖励已领」和「累计档位」分别使用哪个标记。当前仅能确认请求到服务端和存档不含可领项，标记的具体控件及激活条件还未核实。
+用户确认原生界面显示了完成标记；不要把这条报告归为「没点到按钮」。截图复现了 0 进度任务显示蓝色完成勾且顶部显示批领。根因是通用任务编码被用于 V2 原生回归任务。服务端修正使用 0 未完成、1 待领、2 已领，对本服已归属存档做一次映射，不改进度与积分。原生截图确认旧值 1 被视为待领；修正上线后的客户端画面待复测。
 
-隔离正向回归：使用与本机相同的 CN 2.7.91 内容包，99 理智时仍为状态 1，一键领取为空；达到 100 理智并获得 100 剿灭点后，两项到状态 2。领取返回 4 条物品（含 17,500 龙门币），回归积分增加 2，两项变成状态 3，重复领取不发奖。对应规则测试：`native_claim_all_grants_completed_missions_once`。这只验证服务器正确发奖和防重，不验证实时客户端完成标记。
+隔离正向回归：使用与本机相同的 CN 2.7.91 内容包，原编码下 99 理智时仍为未完成，一键领取为空；达到 100 理智并获得 100 剿灭点后，两项成为待领。修正后同一隔离用例也通过，验证新编码 0→1→2。领取返回 4 条物品（含 17,500 龙门币），回归积分增加 2，两项变成已领取，重复领取不发奖。对应规则测试：`native_claim_all_grants_completed_missions_once`。这只验证服务器正确发奖和防重，不验证实时客户端完成标记。
+
+公招修正（`910439a9`）：同一隔离槽从配置到揭晓，特种＋快速复活全部保留时抽到砾；不可能组合只保留可匹配的子集。也验证了 9 小时高资优先、机械词条的时长限制、已确定结果在重启后恢复。不是原生 UI 同槽实测。
