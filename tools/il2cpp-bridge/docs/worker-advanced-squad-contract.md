@@ -162,3 +162,23 @@ AIRL 调用 `ConvertToBattlePlayerData` 时 difficulty 固定传 1，即 NORMAL�
 尚未完成：角色 DB 转换的端到端等价验证、官方 Lua hotfix 初始化、助战分流、实例 ID 与 replay
 操作的实际对齐、非空 rune IDs 的规则解析、模式／难度选择，以及任何一帧真实战斗执行。
 本页没有改变 prepare-replay 的 ready 定义，没有启用 checkin provider，没有生成 BattleStats。
+
+## 2026-11-30：Windows 2.7.91 能力复核
+
+本次在隔离的 Null Graphics Unity worker 执行了只读反射脚本，没有启动 AIRL driver、打开网络、切场景或执行 tick。阶段用既有 V079 本地资源，GameAssembly 与本机 2.7.91 文件逐字节一致（SHA-256 为 `cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff`）。
+
+```powershell
+python -B tools/il2cpp-bridge/worker/run-probe.py --stage tmp/beta59-native-20261121/candidate-stage-corrected --script tools/il2cpp-bridge/lua/worker/airl_capabilities.lua --output tmp/airl-capabilities-291-new --owned-process-exit --timeout 20
+```
+
+| 来源 | 核实内容 | 不代表 |
+| --- | --- | --- |
+| 2.7.91 实际 worker 反射 | `AIRLBridge` 暴露 `RestartGame(string,string,string,string,int)`、`ManualFrameTick(object)`、`GetGameFixFrameCount() -> uint`、`GetGameDataSample() -> object`、`GetLog() -> string`；loader 私有 getter 返回 `JsonNetConverter` 和 `airl_battle_scene`。 | 方法存在不等于能跑。空 worker 的已检查 AIRL hotfix 槽未绑定，未安装完整游戏生命周期。 |
+| 2.7.71 方法体与本地输入契约 | `RestartGame` 会进入 `airl_battle_loader`；loader 输入是 LevelData、`AdvancedCharacterInst[]`、`PackedRuneInput`，不是录像中的 squad。旧版反编译的公开 `ManualFrameTick` 只显出 hotfix 分派；不得据此猜测 2.7.91 的参数形状或语义。 | 不用旧版反编译补写新版本字段，不把 `GetLog` 当完整 `BattleStats`。 |
+| 2.7.91 staged `globalgamemanagers` 及 V079 manifest | UnityPy 读 BuildSettings 的 14 个场景，有普通 `battle_loader`，没有 `airl_battle_loader` 或 `airl_battle_scene`；同版资源 manifest 也没有这两项。 | 未证明其他版本、开发分发包或附加资源没有 AIRL 场景。 |
+
+### 对卫戍协议接入的影响
+
+`AIRLBridge` 是客户端已有的战斗采样接口，可参考它的输入和逐帧语义，但这份已安装构建不能直接复用其完整场景链。原生探针另确认 `AutoChessGameManager` 和独立的 `AutoChessLevelEnemyManager`，后者暴露 `Init(SceneRoundEnemyData)`、`GetRoundEnemies(int)`、`GenerateSelfBattleEnemyData(LevelData,List<SelfEnemyInfo>)`。这些是卫戍协议自己的敌波入口；普通关卡的 `StageDB`、录像 Journal 或一次 AIRL 方法调用不能替代它的模式初始化。
+
+推荐继续用已有隔离 worker，单独初始化 AutoChess 正式地图、阶段状态和同版资源。先用**空棋盘、第一回合、固定敌波**验证真正开始、原生帧递增和自然结算，再加入一个可部署的干员。验收必须保存实际有序敌波、逐实例击杀/漏怪和回合前后生命；与 Rust 环境的同一轮 `battleKey` 核对，匹配后才能调用 `reportBattle`。带部署时还需核对坐标、朝向、等级、技能、装备和运行顺序。中断、缺报和映射不一致应停止该回合，不生成标签。**截至本次仅证明托管能力和资产缺口，没有产出卫戍协议原生战报，也没有将它登记为训练战斗后端。**
