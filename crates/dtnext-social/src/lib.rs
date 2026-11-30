@@ -330,17 +330,15 @@ impl SocialState {
         removed
     }
 
-    /// 设置好友备注（非好友时无行可改，静默忽略；与参考实现一致）。
-    pub fn set_alias(&mut self, uid: &str, friend_uid: &str, alias: &str) {
-        if let Some(player) = self.players.get_mut(uid) {
-            if let Some(friend) = player
-                .friends
-                .iter_mut()
-                .find(|friend| friend.uid == friend_uid)
-            {
-                friend.alias = alias.to_string();
-            }
-        }
+    /// 返回当前是否仍为好友；重复提交同一备注也视为成功。
+    pub fn set_alias(&mut self, uid: &str, friend_uid: &str, alias: &str) -> bool {
+        let Some(friend) = self.players.get_mut(uid)
+            .and_then(|player| player.friends.iter_mut().find(|friend| friend.uid == friend_uid))
+        else {
+            return false;
+        };
+        friend.alias = alias.to_string();
+        true
     }
 
     /// 覆盖式设置星标好友：仅好友、去重、按 max_star（官方 maxStarFriendNum）截断。

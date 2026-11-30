@@ -457,6 +457,41 @@ fn assist_char_list(state: &mut PlayerState) -> Value {
     Value::Array(out)
 }
 
+/// 补齐提供者已经解锁、但还未切换过的阿米娅形态，不改变原槽位选中的形态。
+pub fn project_amiya_assist_templates(
+    state: &mut PlayerState,
+    package: &dtnext_data::Package,
+    profile: &mut Value,
+) {
+    use crate::char_ops::{CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, initial_template_profile, template_unlocked};
+    const AMIYA: &str = "char_002_amiya";
+    let Some(forms) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, AMIYA)
+        .and_then(|patch| patch.list("TmplIds")) else { return; };
+    let Some(slots) = profile["assistCharList"].as_array_mut() else { return; };
+    for slot in slots.iter_mut().filter(|slot| slot["charId"].as_str() == Some(AMIYA)) {
+        let Some(shared) = slot.as_object().cloned() else { continue; };
+        let mut templates = shared.get("tmpl").and_then(Value::as_object).cloned().unwrap_or_default();
+        for id in (0..forms.len()).filter_map(|i| forms.str(i)).chain(std::iter::once(AMIYA)) {
+            if id != AMIYA && !template_unlocked(state, package, id) {
+                templates.remove(id);
+                continue;
+            }
+            if templates.get(id).is_some_and(Value::is_object) {
+                continue;
+            }
+            if let Some(mut template) = initial_template_profile(package, &shared, AMIYA, id) {
+                let skill = template.get("defaultSkillIndex").cloned().unwrap_or_else(|| json!(-1));
+                template.insert("skillIndex".to_owned(), skill);
+                templates.insert(id.to_owned(), Value::Object(template));
+            }
+        }
+        if slot["currentTmpl"].as_str().is_some_and(|id| id != AMIYA && !templates.contains_key(id)) {
+            slot["currentTmpl"] = json!(AMIYA);
+        }
+        slot["tmpl"] = Value::Object(templates);
+    }
+}
+
 /// 会客室留言板：boardInfo（留言 id 列表）+ infoShare.ts。缺会客室时返回空板/0。
 fn meeting_board(state: &mut PlayerState) -> (Value, i64) {
     let Some(Value::Object(rooms)) = state.get(&["building", "rooms", "MEETING"]) else {

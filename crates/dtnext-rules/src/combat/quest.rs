@@ -892,7 +892,13 @@ pub fn squad_operator_ids(
 }
 
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
-    let record = package.record("character_table", "Characters", char_id)?;
-    let raw = record.i64("Profession")?;
-    package.enum_name(PROFESSION_ENUM, raw).map(str::to_string)
+    if let Some(record) = package.record("character_table", "Characters", char_id) {
+        return package.enum_name(PROFESSION_ENUM, record.i64("Profession")?).map(str::to_owned);
+    }
+    // 形态表记录的是 ProfessionID 位标志，和基础干员表的类别序号不同。
+    let mask = package.record("char_patch_table", "PatchChars", char_id)?.i64("Profession")?;
+    if mask.count_ones() != 1 {
+        return None;
+    }
+    package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros())).map(str::to_owned)
 }

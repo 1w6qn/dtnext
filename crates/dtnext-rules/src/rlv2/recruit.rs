@@ -1307,6 +1307,8 @@ pub fn get_ticket_assist_list(
             super::training_effects::project_char(state, &theme, char_id, &mut recruit);
             let mut shown = orig.clone();
             shown["assistSlotIndex"] = json!(slot);
+            // 原生候选卡片读取 orig 的对应槽位；实际招募使用同一形态的 recruit。
+            shown["assistCharList"][slot] = source.clone();
             list.push(json!({ "orig": shown, "recruit": recruit }));
             used.insert(char_id);
             next_index += 1;
@@ -1608,8 +1610,26 @@ fn recruit_assist_char_inner(
     else {
         return Ok(RecruitOutcome::empty());
     };
+    let Some(mut result) = cached.get("recruit").cloned() else {
+        return Ok(RecruitOutcome::empty());
+    };
+    let matching_profession = if super::recruit_effects::hope_pricing_revision(state) >= 3
+        && assist_char_id == AMIYA
+    {
+        let form = result["currentTmpl"].as_str().unwrap_or(AMIYA);
+        if form == AMIYA {
+            crate::quest::char_profession(pkg, AMIYA).as_deref() == Some(profession)
+        } else {
+            result["tmpl"][form].is_object()
+                && super::recruit_effects::alternative_hope_professions(pkg, AMIYA, &result, None)
+                    .iter()
+                    .any(|candidate| candidate.template_id == form && candidate.profession == Some(profession))
+        }
+    } else {
+        crate::quest::char_profession(pkg, assist_char_id).as_deref() == Some(profession)
+    };
     if super::mercenary::in_troop(&current, assist_char_id, false)
-        || crate::quest::char_profession(pkg, assist_char_id).as_deref() != Some(profession)
+        || !matching_profession
         || (theme == "rogue_6"
             && !pkg
                 .record(CHARACTER_TABLE, CHARS_CONTAINER, assist_char_id)
@@ -1618,9 +1638,6 @@ fn recruit_assist_char_inner(
     {
         return Ok(RecruitOutcome::empty());
     }
-    let Some(mut result) = cached.get("recruit").cloned() else {
-        return Ok(RecruitOutcome::empty());
-    };
     let candle = mark_candle_ticket(&mut result, pkg, &theme, ticket_id);
     result["favorPoint"] = json!(crate::intimacy::load_max_favor(pkg));
     super::training_effects::project_char(state, &theme, assist_char_id, &mut result);
