@@ -38,9 +38,8 @@ impl Draft {
         core.shuffle(&mut rng);
         addon.shuffle(&mut rng);
         let other = core.split_off(core.len() / 2);
-        // FAST uses one extra add-on ban in the reference rules. The exact live count
-        // is not part of the activity table.
-        addon.truncate(1);
+        // Stronghold-Protocol V3_1 records two greyed add-ons for FAST (BV1MyWn6TEBq).
+        addon.truncate(2);
         Some(Self { core: [core, other], addon, selected: 0 })
     }
 
@@ -127,20 +126,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn brief_splits_core_once_and_bans_an_extra_addon() {
-        let shared = json!({"bondInfoDict":{"a":{"isPower":true},"b":{"isPower":true},"c":{"isPower":true},"d":{"isPower":true},"x":{"isPower":false},"y":{"isPower":false},"z":{"isPower":false}}});
-        let season = json!({"bondInfoDict":{"x":{},"y":{},"z":{}}});
-        let mode = json!({"activeBondIdList":["a","b","c","d","x","y"],"inactiveBondIdList":["z"]});
+    fn brief_splits_core_once_and_bans_two_shared_addons() {
+        let shared = json!({"bondInfoDict":{"a":{"isPower":true},"b":{"isPower":true},"c":{"isPower":true},"d":{"isPower":true},"x":{"isPower":false},"y":{"isPower":false},"z":{"isPower":false},"w":{"isPower":false}}});
+        let season = json!({"bondInfoDict":{"x":{},"y":{},"z":{},"w":{}}});
+        let mode = json!({"activeBondIdList":["a","b","c","d","x","y","w"],"inactiveBondIdList":["z"]});
         let mut draft = Draft::draw(&shared, &season, &mode, 12).unwrap();
         assert_eq!(draft.core.each_ref().map(Vec::len), [2,2]);
         assert!(draft.core[0].iter().all(|id| !draft.core[1].contains(id)));
-        assert_eq!(draft.addon.len(), 1);
+        assert_eq!(draft.addon.len(), 2);
+        assert_ne!(draft.addon[0], draft.addon[1]);
+        let options = draft.options(&shared, &season, &mode, &json!({}));
+        for option in options.as_array().unwrap() {
+            let rows = option["bannedUnits"].as_array().unwrap();
+            assert_eq!(rows.len(), 4);
+            assert!(draft.addon.iter().all(|id| rows.iter().any(|row| row["bondId"].as_str() == Some(id.as_str()))));
+        }
         let left = draft.selected_bans(&mode);
         let saved = serde_json::to_value(&draft).unwrap();
         draft = serde_json::from_value(saved).unwrap();
         draft.selected = 1;
         let right = draft.selected_bans(&mode);
-        assert_eq!(left.intersection(&right).count(), 2);
+        assert_eq!(left.intersection(&right).count(), 3);
         assert!(unit_excluded(&shared, ["z"].into_iter(), &right));
         assert!(!unit_excluded(&shared, ["z","live"].into_iter(), &right));
         let banned_core = draft.core[0][0].as_str();
