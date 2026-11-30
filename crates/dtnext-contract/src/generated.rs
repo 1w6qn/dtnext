@@ -600,6 +600,8 @@ pub enum Handler {
     AutoChessSyncInfo,
     /// `backflow-claim`
     BackflowClaim,
+    /// `backflow-v2-get-show-detail`
+    BackflowV2GetShowDetail,
     /// `set-background`
     SetBackground,
     /// `accelerate-order`
@@ -1618,7 +1620,7 @@ pub struct Endpoint {
     pub client_types: bool,
 }
 
-pub const ENDPOINT_COUNT: usize = 821;
+pub const ENDPOINT_COUNT: usize = 822;
 
 pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/account/login", path: "/account/login", method: Method::Post, request: Some("LoginRequest"), response: "LoginResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Login), auth: false, client_surface: true, client_types: true },
@@ -1943,6 +1945,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/autoChessPerm/startMatch", path: "/autoChessPerm/startMatch", method: Method::Post, request: Some("AutoChessStartMatchRequest"), response: "AutoChessStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessStartMatch), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/syncInfo", path: "/autoChessPerm/syncInfo", method: Method::Post, request: Some("ActAutoChessSyncInfoRequest"), response: "ActAutoChessSyncInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::AutoChessSyncInfo), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/backflow/claim", path: "/backflow/claim", method: Method::Post, request: Some("BackflowClaimRequest"), response: "BackflowClaimResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "local-policy", handler: Some(Handler::BackflowClaim), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/backflowv2/getShowDetail", path: "/backflowv2/getShowDetail", method: Method::Post, request: Some("BackflowV2GetShowDetailRequest"), response: "BackflowV2GetShowDetailResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::BackflowV2GetShowDetail), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/background/setBackground", path: "/background/setBackground", method: Method::Post, request: Some("SetBackgroundRequest"), response: "SetBackgroundResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetBackground), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/building/accelerateOrder", path: "/building/accelerateOrder", method: Method::Post, request: Some("BuildingTradingLaborAccelRequest"), response: "BuildingTradingLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateOrder), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/building/accelerateSolution", path: "/building/accelerateSolution", method: Method::Post, request: Some("BuildingManufactLaborAccelRequest"), response: "BuildingManufactLaborAccelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 202, implemented: true, source: "client-observed", handler: Some(Handler::AccelerateSolution), auth: true, client_surface: true, client_types: false },
@@ -9812,6 +9815,23 @@ pub mod request {
                 kind: body.required_string(&["kind"])?,
                 id: body.string(&["id"])?,
                 index: body.i64(&["index"])?,
+            })
+        }
+    }
+
+    /// /backflowv2/getShowDetail 的请求体（BackflowV2GetShowDetailRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BackflowV2GetShowDetailRequest {
+        pub shop_id_list: Vec<String>,
+    }
+
+    impl BackflowV2GetShowDetailRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                shop_id_list: body.required_string_list(&["shopIdList"])?,
             })
         }
     }
@@ -21451,6 +21471,14 @@ pub mod response {
         ])
     }
 
+    /// /backflowv2/getShowDetail 的响应体（成功状态 200）。
+    pub fn backflow_v2_get_show_detail_body(result: i64, shop_info: &[u8]) -> Vec<u8> {
+        body(&[
+            ("result", Part::I64(result)),
+            ("shopInfo", Part::Json(shop_info)),
+        ])
+    }
+
     /// /background/setBackground 的响应体（成功状态 200）。
     pub fn set_background_body(delta: &[u8]) -> Vec<u8> {
         body(&[
@@ -25191,5 +25219,5 @@ pub mod response {
     }
 
     /// 生成的响应体编码函数数量。
-    pub const RESPONSE_COUNT: usize = 708;
+    pub const RESPONSE_COUNT: usize = 709;
 }

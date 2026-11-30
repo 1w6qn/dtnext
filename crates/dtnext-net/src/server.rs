@@ -3451,6 +3451,7 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::BackflowV2GetShowDetail => Ok(backflow_news_show_detail(&body)),
         Handler::BackflowClaim => {
             let Ok(req) = dtnext_contract::request::BackflowClaimRequest::parse(&body) else {
                 return Ok(bad_request());
@@ -6489,6 +6490,36 @@ async fn read_body(req: Request<Incoming>) -> Bytes {
     match req.into_body().collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
+    }
+}
+
+
+fn backflow_news_show_detail(body: &[u8]) -> Response<Full<Bytes>> {
+    if dtnext_contract::request::BackflowV2GetShowDetailRequest::parse(body).is_err() {
+        return bad_request();
+    }
+    // Only preview metadata is requested. Unknown sandbox shops are absent;
+    // the native callback requires the map itself even when it has no entries.
+    json_ok(dtnext_contract::response::backflow_v2_get_show_detail_body(0, b"{}"))
+}
+
+#[cfg(test)]
+mod backflow_news_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sandbox_news_preview_returns_an_empty_shop_map_without_mutation() {
+        let response = backflow_news_show_detail(br#"{"shopIdList":["sandbox_test_shop"]}"#);
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value, serde_json::json!({"result": 0, "shopInfo": {}}));
+    }
+
+    #[test]
+    fn sandbox_news_preview_rejects_invalid_shop_lists() {
+        let response = backflow_news_show_detail(br#"{"shopIdList":"sandbox_test_shop"}"#);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }
 
