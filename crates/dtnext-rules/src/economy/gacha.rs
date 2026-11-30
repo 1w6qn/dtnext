@@ -1126,6 +1126,11 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, R
     if pool.rule_type == "BACKFLOW" {
         return Ok(format!("pool:{pool_id}"));
     }
+    // Kernel Selection inherits Core headhunting's six-star counter even if
+    // a locally reconstructed detail has no carry-over description.
+    if pool.rule_type == "FESCLASSIC" {
+        return Ok("classic".to_string());
+    }
     fn collect(value: &Value, scopes: &mut (bool, bool)) {
         match value {
             Value::Array(values) => values.iter().for_each(|value| collect(value, scopes)),
@@ -1303,6 +1308,46 @@ fn read_pity_record_v3(
     Ok(Some(record))
 }
 
+fn read_live_pity_record_v3(
+    state: &mut PlayerState, scope: String, pool_id: &str,
+) -> Result<Option<GachaPityRecord>, RuleError> {
+    let shared = read_pity_record_v3(state, scope.clone(), pool_id)?;
+    const SPLIT_POOL: &str = "FESCLASSIC_79_0_1";
+    if shared.is_some() || scope != "classic" {
+        return Ok(shared);
+    }
+    // The original repair temporarily isolated this one banner. A witnessed
+    // six-star reset makes its post-reset count usable when no shared ledger
+    // exists. Do not add counts or overwrite an existing Core ledger.
+    let legacy = read_pity_record_v3(state, format!("pool:{SPLIT_POOL}"), SPLIT_POOL)?;
+    Ok(legacy
+        .filter(|record| record.source == "six_star")
+        .map(|record| GachaPityRecord { scope, ..record }))
+}
+
+#[cfg(test)]
+mod kernel_split_pity_tests {
+    use super::*;
+
+    #[test]
+    fn known_split_pool_counter_is_used_only_when_shared_core_ledger_is_absent() {
+        let mut state = PlayerState::from_save_str(r#"{}"#).unwrap();
+        let mut old = GachaPityRecord {
+            scope: "pool:FESCLASSIC_79_0_1".into(), non_hit_before: Some(15),
+            source: "six_star".into(), source_ts: 100, fresh_origin: false,
+        };
+        store_pity_record(&mut state, &old).unwrap();
+        let split = read_live_pity_record_v3(&mut state, "classic".into(), "FESCLASSIC_79_0_1").unwrap().unwrap();
+        assert_eq!((split.scope.as_str(), split.non_hit_before), ("classic", Some(15)));
+        assert!(read_pity_record_v3(&mut state, "classic".into(), "FESCLASSIC_79_0_1").unwrap().is_none());
+        old.scope = "classic".into();
+        old.non_hit_before = Some(54);
+        store_pity_record(&mut state, &old).unwrap();
+        let shared = read_live_pity_record_v3(&mut state, "classic".into(), "FESCLASSIC_79_0_1").unwrap().unwrap();
+        assert_eq!(shared.non_hit_before, Some(54));
+    }
+}
+
 fn prepare_pity_v3(
     state: &mut PlayerState,
     tables: &GachaTables,
@@ -1326,7 +1371,7 @@ fn prepare_pity_v3(
         return Err(RuleError::internal("v3 寻访回放缺少保底来源记录"));
     }
     let scope = gacha_pity_scope(tables, pool_id)?;
-    if let Some(record) = read_pity_record_v3(state, scope.clone(), pool_id)? {
+    if let Some(record) = read_live_pity_record_v3(state, scope.clone(), pool_id)? {
         return Ok(record);
     }
     let fresh_origin = fresh_origin_v3(state)?;
@@ -1712,7 +1757,7 @@ pub fn pool_has_rate_up(
         .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let known =
-        read_pity_record_v3(state, scope, pool_id)?.and_then(|record| record.non_hit_before);
+        read_live_pity_record_v3(state, scope, pool_id)?.and_then(|record| record.non_hit_before);
     let count = known.unwrap_or_else(|| read_pity(state, pool_id).non_hit);
     Ok(six_star_rate(detail, count) > base_six_rate(detail))
 }
