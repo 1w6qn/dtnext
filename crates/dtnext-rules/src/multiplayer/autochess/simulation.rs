@@ -777,7 +777,7 @@ fn begin_round(
     Ok(())
 }
 
-fn begin_battle(run: &mut Run, season: &Value) -> Result<(), RuleError> {
+fn begin_battle(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
     let round = &run.rounds[&run.round];
     run.boss = if round.boss_id.is_empty() {
@@ -816,7 +816,13 @@ fn begin_battle(run: &mut Run, season: &Value) -> Result<(), RuleError> {
         Some(simulation)
     };
     run.phase = Phase::Battle;
-    run.deadline = 0;
+    // The client displays the normal-phase cutoff and reports the actual
+    // battle result. The server must not invent a result at the cutoff.
+    run.deadline = if run.boss.is_none() {
+        now.saturating_add(round.preparation_seconds)
+    } else {
+        0
+    };
     Ok(())
 }
 
@@ -1116,7 +1122,7 @@ fn tick(
         Phase::Strategy => choose_strategy(run, package, data, season, "", now)?,
         Phase::Diy => select_diy(run, season, &json!([]))?,
         Phase::SpecialPreparation => complete_special(run, season, None, now)?,
-        Phase::Preparation => begin_battle(run, season)?,
+        Phase::Preparation => begin_battle(run, season, now)?,
         _ => {}
     }
     Ok(())
@@ -1202,7 +1208,7 @@ pub fn socket_command(
             true
         }
         (false, "preparationReady", Phase::Preparation) if int(args, "readyType") == 1 => {
-            begin_battle(&mut run, season)?;
+            begin_battle(&mut run, season, now)?;
             true
         }
         (false, "quit", phase) if phase != Phase::Finished => {
