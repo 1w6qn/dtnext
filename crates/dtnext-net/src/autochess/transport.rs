@@ -761,6 +761,7 @@ fn team_command(request: TeamRequest<'_>) -> Option<(&'static str, Value)> {
             json!({"identifiers": selected_identifiers}),
         ),
         TeamRequest::DiyChooseRevoke => ("diyChooseRevoke", json!({})),
+        TeamRequest::ChangeBondGroup { option_id } => ("changeBondGroup", json!({"optionId":option_id})),
         _ => return None,
     })
 }

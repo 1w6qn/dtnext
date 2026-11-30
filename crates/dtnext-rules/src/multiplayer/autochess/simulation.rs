@@ -16,6 +16,9 @@ use super::{
 };
 use crate::RuleError;
 
+#[path = "opening_bonds.rs"]
+mod opening_bonds;
+
 #[path = "settlement.rs"]
 mod settlement;
 
@@ -80,6 +83,8 @@ struct Run {
     band_id: String,
     #[serde(default)]
     available_bands: Option<BTreeSet<String>>,
+    #[serde(default)]
+    opening_bonds: Option<opening_bonds::Draft>,
     round: u8,
     pass_round: u8,
     hp: i64,
@@ -264,6 +269,14 @@ impl Run {
             })),
             "maxDeployment": season.map_or(0, |row| int(&row["constData"], "maxBattleChessCnt")),
         });
+        if let (Some(draft), Some(season)) = (&self.opening_bonds, season) {
+            let mode = &season["modeDataDict"][&self.mode_id];
+            view["currentOptionId"] = json!(draft.selected);
+            view["bannedBonds"] = json!(draft.selected_bans(mode));
+            if self.phase.is_lobby() {
+                view["bannedOptions"] = draft.options(&data.shared, season, mode, &self.squad);
+            }
+        }
         view["contentHash"] = json!(self.content_hash);
         view
     }
@@ -573,6 +586,9 @@ fn compose_run(
         boss_id,
         band_id: String::new(),
         available_bands,
+        opening_bonds: if version == super::data::VERSION_ID && mode == "mode_single_funny" {
+            opening_bonds::Draft::draw(&data.shared, season, config, stage_seed as u32 as u64)
+        } else { None },
         round: 1,
         pass_round: 0,
         hp: 0,
@@ -648,16 +664,31 @@ fn choose_strategy(
     now: i64,
 ) -> Result<(), RuleError> {
     let choices = rows(season, "bandDataListDict")?;
+    let banned = run.opening_bonds.as_ref().map(|draft| draft.selected_bans(&season["modeDataDict"][&run.mode_id]));
+    let allowed = |id: &str, row: &Value| {
+        band_allowed(run, id, row) && !banned.as_ref().is_some_and(|bans| {
+            row["relateBondList"].as_array().is_some_and(|ids| {
+                !ids.is_empty() && ids.iter().all(|id| id.as_str().is_some_and(|id| bans.contains(id)))
+            })
+        })
+    };
     let selected = if band.is_empty() {
         choices
             .iter()
-            .filter(|(id, row)| band_allowed(run, id, row))
+            .filter(|(id, row)| allowed(id, row))
             .min_by_key(|(id, row)| (int(row, "sortId"), id.as_str()))
     } else {
-        choices.get_key_value(band).filter(|(id, row)| band_allowed(run, id, row))
+        choices.get_key_value(band).filter(|(id, row)| allowed(id, row))
     }
     .ok_or_else(|| RuleError::bad_request("卫戍协议策略不可用"))?;
     run.band_id = selected.0.clone();
+    if let Some(draft) = &run.opening_bonds {
+        let bans = draft.selected_bans(&season["modeDataDict"][&run.mode_id]);
+        if let Some(squad) = run.squad.as_object_mut() {
+            squad.retain(|id, slot| !opening_bonds::slot_excluded(package, &data.shared, season, id, slot, &bans));
+        }
+        run.economy.set_opening_bans(bans);
+    }
     run.hp = int(selected.1, "totalHp");
     if data.is_legacy() {
         run.phase = Phase::Loading;
@@ -1216,6 +1247,14 @@ pub fn socket_command(
             clear_team(state, &run.activity_id)?;
             state.remove_value(&Run::path(&run.activity_id))?;
             return Ok(json!({"left": true}));
+        }
+        (true, "changeBondGroup", Phase::Briefing) => {
+            let id = args["optionId"].as_u64().filter(|id| *id < 2)
+                .ok_or_else(|| RuleError::bad_request("invalid Regulation bond group"))? as usize;
+            let Some(draft) = &mut run.opening_bonds else { return Ok(run.view(team, data)); };
+            let changed = draft.selected != id;
+            draft.selected = id;
+            changed
         }
         (true, "enemyAssignReady", Phase::Briefing) if args["ready"] == true => {
             run.phase = Phase::Strategy;

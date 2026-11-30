@@ -100,7 +100,16 @@ fn team_player<'a>(view: &'a Value, phase: &str) -> team::PlayerStatus<'a> {
         medal_count: number(view, "trophy") as i32,
         gs_channel: 0,
         current_option_id: number(view, "currentOptionId") as i8,
-        banned_options: Vec::new(),
+        banned_options: list(&view["bannedOptions"])
+            .filter_map(|option| Some(team::BannedOption {
+                option_id: i8::try_from(option["optionId"].as_i64()?).ok()?,
+                banned_units: list(&option["bannedUnits"])
+                    .filter_map(|row| Some(team::BannedUnit {
+                        bond_id: row["bondId"].as_str()?,
+                        chess_identifiers: list(&row["chessIdentifiers"])
+                            .filter_map(|id| i16::try_from(id.as_i64()?).ok()).collect(),
+                    })).collect(),
+            })).collect(),
         diy_chess_identifiers: list(&view["diy"])
             .filter_map(Value::as_i64)
             .map(|id| id as i16)

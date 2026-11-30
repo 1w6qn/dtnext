@@ -109,6 +109,8 @@ pub(super) struct TitleCounters {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Economy {
+    #[serde(default)]
+    opening_bans: BTreeSet<String>,
     pub coin: i32,
     pub shop_level: i32,
     pub upgrade_price: i32,
@@ -153,9 +155,14 @@ impl Economy {
             bonds: BTreeMap::new(),
             board_cells: BoardCells::default(),
             title_counters: track_titles.then(TitleCounters::default),
+            opening_bans: BTreeSet::new(),
             rng: seed,
             next_inst_id: 1,
         }
+    }
+
+    pub(super) fn set_opening_bans(&mut self, banned: BTreeSet<String>) {
+        self.opening_bans = banned;
     }
 
     pub(super) fn title_counters(&self) -> Option<&TitleCounters> {
@@ -705,7 +712,8 @@ impl Economy {
         let disabled = mode["inactiveBondIdList"].as_array();
         let mut bonds = BTreeMap::new();
         for (id, record) in catalogue {
-            if disabled.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id))) {
+            if self.opening_bans.contains(id)
+                || disabled.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id))) {
                 continue;
             }
             let template = record["activeConditionTemplate"].as_str().unwrap_or("");
