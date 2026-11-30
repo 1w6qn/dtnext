@@ -2534,7 +2534,24 @@ fn deduct_costs_v3(
     Ok(())
 }
 
-/// 新请求不借用其它卡池的详情；普通池可使用私服兜底，仍须满足开放期及原池资格。
+fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> Result<(), RuleError> {
+    if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, &pool.pool_id, now) {
+        return Err(RuleError::bad_request("回归寻访未开放或已结束"));
+    }
+    if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
+        return Err(RuleError::bad_request("卡池未开放或已结束"));
+    }
+    Ok(())
+}
+
+fn validate_live_pool_detail(tables: &GachaTables, pool: &PoolInfo) -> Result<(), RuleError> {
+    if tables.effective_detail(&pool.pool_id).is_none() {
+        return Err(RuleError::bad_request("该卡池详情尚未配置，无法寻访"));
+    }
+    Ok(())
+}
+
+/// 实时抽取和确认自选共用开池条件；已经提交的抽取日志包含实际结果。
 fn validate_draw(
     tables: &GachaTables,
     state: &mut PlayerState,
@@ -2542,16 +2559,10 @@ fn validate_draw(
     now: i64,
     is_replay: bool,
 ) -> Result<(), RuleError> {
-    if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, &pool.pool_id, now) {
-        return Err(RuleError::bad_request("回归寻访未开放或已结束"));
-    }
-    if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
-        return Err(RuleError::bad_request("卡池未开放或已结束"));
-    }
-    // WAL records contain the actual operators. A later content package
-    // lacking draw candidates must not discard a completed transaction.
-    if !is_replay && tables.effective_detail(&pool.pool_id).is_none() {
-        return Err(RuleError::bad_request("该卡池详情尚未配置，无法寻访"));
+    validate_pool_window(state, pool, now)?;
+    // A later content package lacking draw candidates must not discard a completed transaction.
+    if !is_replay {
+        validate_live_pool_detail(tables, pool)?;
     }
     if matches!(
         pool.rule_type.as_str(),
@@ -3109,8 +3120,29 @@ fn char_rarity_in_detail(detail: &Value, char_id: &str) -> Option<i64> {
         .and_then(|entry| entry.get("rarityRank").and_then(Value::as_i64))
 }
 
-/// 选择卡池 UP（/gacha/choosePoolUp）：成功返回 true，业务拒绝返回 false（result 1）。
+/// 选择卡池 UP：只有当前可用的池才能确认，业务拒绝保留 result=1。
 pub fn choose_pool_up(
+    tables: Option<&GachaTables>,
+    package: &Package,
+    state: &mut PlayerState,
+    pool_id: &str,
+    choose_char: &Value,
+    now: i64,
+) -> Result<bool, RuleError> {
+    let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
+    let Some(pool) = tables.pool(pool_id) else {
+        return Ok(false);
+    };
+    if validate_pool_window(state, pool, now).is_err()
+        || validate_live_pool_detail(tables, pool).is_err()
+    {
+        return Ok(false);
+    }
+    apply_pool_up(tables, package, state, pool, choose_char)
+}
+
+/// 已接受的选择不能因后来内容包缺少详情被跳过。
+pub fn replay_pool_up(
     tables: Option<&GachaTables>,
     package: &Package,
     state: &mut PlayerState,
@@ -3125,6 +3157,17 @@ pub fn choose_pool_up(
     if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, pool_id, now) {
         return Ok(false);
     }
+    apply_pool_up(tables, package, state, pool, choose_char)
+}
+
+fn apply_pool_up(
+    tables: &GachaTables,
+    package: &Package,
+    state: &mut PlayerState,
+    pool: &PoolInfo,
+    choose_char: &Value,
+) -> Result<bool, RuleError> {
+    let pool_id = pool.pool_id.as_str();
     let Some(ranks) = tables.selections.get(pool_id) else {
         return Ok(false);
     };

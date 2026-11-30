@@ -292,7 +292,7 @@ fn replay_gacha_record(
             }
         }
         OP_GACHA_CHOOSE_POOL_UP => {
-            dtnext_rules::choose_pool_up(
+            dtnext_rules::gacha::replay_pool_up(
                 gacha,
                 package,
                 &mut prepared,
