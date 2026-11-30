@@ -1,0 +1,62 @@
+# 卫戍协议：HTTP、战斗 Socket 与原生界面对照
+
+取证基线：Windows 2.7.91、资源 `26-11-13-06-34-18-84612175`、规程 V3_1。HTTP 输入输出按当前 DoctorateNext 契约及实现；“静态”不是官方服实测。预期 UI 是输出的消费位置，不表示单靠一次 HTTP 200 就能出现该界面。空的 `pushMessage` 不应推断为获得提示。全仓定位见 [路由索引](client-route-index.csv)。
+
+## 当前客户端 `/autoChessPerm/` HTTP 路由
+
+各行的完整请求字段、响应布局、请求/响应类型和 Rust 行号见 CSV；这张表列出决定界面行为的字段。代码锚点的 C# 方法来自 PC 2.7.91 的本机元数据，注明「候选」的尚未确认原生调用或结果消费。CSV 的 `native_pc_2_7_91_literal_references` 来自与此次实测相同版本的程序：670 条契约路径能在原生字面量找到，668 条还能定位到引用的客户端方法。方法可能只是构造路径或注册服务，不等于已观察到点击和渲染。共同服务端入口为 [autochess_routes.rs](../../crates/dtnext-net/src/autochess_routes.rs)，活动状态在 [season.rs](../../crates/dtnext-rules/src/autochess/season.rs)，对局状态在 [simulation.rs](../../crates/dtnext-rules/src/multiplayer/autochess/simulation.rs)。
+
+| 后缀 | 原生触发 / 前提 | 主要输入 → 输出及 UI | 证据 / 客户端代码 |
+|---|---|---|---|
+| syncInfo | 进入卫戍协议终端；部分从战斗返回/跨日重刷 | `actId → battleInfo, changed, diyChanged, playerDataDelta`；终端主按钮按对局状态显示开局、重连或结算，棋池用变化标记刷新 | PC 200；`ActAutoChessActivityController._SendSyncInfoRequest/_HandleSyncInfoResponse`，`AutoChessPrepareController._SendSyncInfoRequestFromBattle` |
+| getSceneInfo | 终端有有效在途局，点断线重连；联机放弃也会先取场景票 | `actId, gameId → result, sceneId, address, token`；有效票进入场景连接，返回成功不代表地图已进入首轮 | 原局重连 PC 200；直引：`AutoChessPrepareController.ReconnectBattle` 0x2807b00、`ActAutoChessActivityController._RequestMultiGameGiveUp` 0x2fbc3b0 |
+| quitGame | 终端单人结算流程，或服务端要求场景匹配的终止；不是左上角暂离 | `activityId, gameId → result, battleInfo`；新在途局进入待结算状态，或清空尚未开战的房间；错误 ID 保留原局 | 服务端静态；直引：`ActAutoChessActivityController.OnSingleGameSettle` 0x2fb9290；单人永久放弃的确切路径按版本复核 |
+| setChessPoolDeploy | 棋池调整后保存 | `actId, chessPool → playerDataDelta`；刷新启用的棋池及已选框 | 静态；`AutoChessDeployMainState._SendSaveDeployRequest` |
+| setChessPoolDiyChar | 棋池自定义干员选定后确认 | `actId, diyChessPool → playerDataDelta`；更新自定义槽干员、配置和模型 | 静态；直引：`AutoChessDeployDiyLineupState._SendSetChessPoolDiyCharsRequest` 0x284fac0 |
+| removeChessPoolChar | 确认移除可管理的自定义槽配置 | `actId, chessId → playerDataDelta`；棋池槽清除或恢复为未选 | 静态；直引：`AutoChessDeployQuickAssistState._OnItemCardCancelClick` 0x286d310；禁用条件待核 |
+| getFriendCharAssistList | 棋池的「选配助战」，按目标干员打开可借列表 | `actId, charId → assistList`；渲染借用者、皮肤和技能；空列表显示暂无助战 | 原生实测卡涅利安和黑键能显示各自正确卡片；直引：`AutoChessFriendAssistPlugin.FetchAssistData` 0x286df00；共享卡片 `CommonFriendAssistItem.Render` |
+| setChessPoolAssist | 助战卡片「借用」或已借槽取消 | `actId, assistChessId, assistUid → playerDataDelta`；选用显示借用并登记助战配置，取消恢复自有槽 | 原生实测黑键借用、取消均 200 且存档相符；直引：`AutoChessFriendAssistPlugin.ApplyAssistChoose` 0x286db90 |
+| startGuideBattle | 进入教学关卡并开始原生战斗 | `activityId, stageId → result, battleId`；成功后进入教学加载；不产生普通模拟的分组选择 | 静态；直引：`AutoChessStartTrainingBattleServiceConfig.get_serviceCode` 0x28285b0 |
+| finishGuideBattle | 原生教学战斗结束 | `activityId, data?, battleData? → 结算字段与变更`；教学完成、解锁/返回取决于更新后的标记；不能从 200 推断奖励 | 直引：`AutoChessUtil._DoBattleStart` 0x2835130；教学回调实际 UI 待核 |
+| createTeam | 单人选定模式启动，或联机创建房间 | `activityId, modeId, matchOpt, matchFlag → result, team`；拿到房间票，连接后才到开局情报/房间 | 服务端协议验证；直引：`AutoChessPrepareController.CreateTeam` 0x2805a40 |
+| joinTeam | 输入有效房号或接受联机邀请 | `activityId, teamId → result, team`；连接成功后才出现成员与准备按钮 | 静态；直引：`AutoChessPrepareController.JoinTeam` 0x2805fa0 |
+| startMatch | 终端走直接匹配入口；房内队长匹配也可能走 Socket | `activityId, option → result`；开始等待，不能把该返回当作匹配成功 | 静态；直引：`AutoChessSoloMatchingDialog._CreateMultiSoloMatchStartRequest` 0x289d8f0；区分房间内 Socket 匹配 |
+| queryMatch | 排队过程中查询状态，或取消/离开 | `activityId, needLeave → result, team`；等待、撤销或得到下一步房间票 | 静态；直引：`AutoChessSoloMatchingDialog._CreateMatchQueryRequest` 0x289d590 |
+| report | 从联机成员相关界面选择举报原因并确认 | `activityId, uid, reasons → 通用回包`；成功/失败提示由原生弹窗处理，没核验具体文案 | 直引：`AutoChessSettleGameTeamViewModel.GenReportPanelInputParam` 0x28e2540 |
+| multiBattleStart | 战斗票有效、客户端开始加载对局场景，重连也可触发 | `activityId, sceneId → result, battleId`；登记本次战斗；进休整还需 TCP 303/302 | PC 200 且后续原生计划实测 44 条；直引：`AutoChessStartMultiBattleServiceConfig.get_serviceCode` 0x28283d0 |
+| multiBattleFinish | 客户端结束战斗场景并上传战报；不是普通回合完成 | `activityId, sceneId, data?, battleData? → 通用战斗结束结构`；错误可打断回到结算流程，奖励和赛季记录不靠此接口发放 | 原生曾观察到 400，不能判定为胜利或已结算；服务端 `validate_finish_report`；直引：`AutoChessUtil._DoBattleStart` 0x2835130 |
+| settleGame | 进结算状态；已结束的旧局也可在终端进入结算；放弃是另一路 | `activityId, quitBattle → result, gameSettleData, delta`；显示回合、得分与奖励；普通请求不结算仍暂停的局 | PC 重连后实测 200、模拟完成及分数；`AutoChessSettleGameState._SendSettleGameReq/_OnSettleGameProceed/_LoadFromSettleData` |
+| settleLike | 联机结算选择给其他玩家点赞；TCP 也有点赞帧 | `activityId, uid → delta/pushMessage`；按钮/点赞状态随结果更新，未核验具体客户端分支 | 静态；`AutoChessPrepareController._EventOnSettleGameLikeOther/_HandleSceneSettleLikeRet` |
+| getGoodList | 打开卫戍协议商店或刷新轮换 | `shopId → data, nextSyncTime`；构建商品列表及刷新边界 | 静态；模板商店，具体控件待核 |
+| buyGood | 有效商品和数量，确认兑换 | `shopId, goodId, count → itemList, delta`；更新余额、库存、拿到物品；原生弹窗待核 | 静态；模板商店 |
+| recvAccumulativePrize | 兑换累计进度达到可领取档位并操作领取 | `shopId → itemList, delta`；清除可领取状态、刷新累计进度 | 静态；模板商店奖励入口待核 |
+| chooseSkin | 模拟皮肤选择页确认已拥有皮肤 | `skinId → delta`；保存当前皮肤，进入/刷新界面读取新选择 | 直引：`AutoChessVariantSkinListState._SendChooseSkinRequest` 0x29147c0 |
+| chooseSkinVoice | 模拟皮肤语音选项确认已开放语种 | `skinId, voiceLan → delta`；保存语音选项，预览是否即时播放待核 | 直引：`AutoChessVariantSkinVoicePreviewState._SendChooseSkinVoiceRequest` 0x292b8f0 |
+
+旧版 `/activity/autoChess/` 和 `/activity/autochessSeason/` 以及校验服别名见 CSV，不能把规程的 UI 按钮和状态直接套到旧赛季。例如老式 `buy/freezeStore/roundBattleFinish` 是 HTTP；规程的对应操作使用 Socket。旧版 `quitSingleGame` 是永久放弃路径，不是 `372` 暂离。
+
+## 关键战斗 Socket 链（不是 HTTP 路由）
+
+服务端代码：[codec.rs](../../crates/dtnext-net/src/autochess/codec.rs)（解包和 ID）、[transport.rs](../../crates/dtnext-net/src/autochess/transport.rs)（派发）、[projection.rs](../../crates/dtnext-net/src/autochess/projection.rs)（客户端状态输出）。
+
+| 客户端动作 / 条件 | 输入 → 输出 | 客户端代码 / 界面 |
+|---|---|---|
+| 房间票已获取 | 5(join) → 6(join result), 802(team status) | `AutoChessServiceMode.OnTeamStatusChanged`；开局情报再解锁选项 |
+| 开局情报已出现 | 829(组 ID) → 802(`currentOptionId, bannedOptions`) | `AutoChessPrepareController._EventOnChooseBondGroup/_RequestChooseBandGroup`；显示两组核心及共用附加盟约禁用项 |
+| 确认情报 → 策略 → DIY | 807(确认), 809(策略), 831(DIY 就绪) → 802，同一房间逐阶段推进 | `_EventOnEnemyAssignReady/_RequestChooseBand`，`AutoChessDiyChooseState._SendReadyRequest`；隔离服务实测策略被接受，不代表每个原生策略卡已跑过 |
+| 战斗连接完成、地图加载好 | 300(全量场景) 后，303(客户端真实轮次敌波) → 302(准备) | `AutoChessDataBridgeMultiPlayer._ReqLoadingReadyUp`；原生 44 条计划已通过，标题离开后进入商店。只看到 HTTP 成功而没进图时优先看此链 |
+| 回合准备 | 307(准备), 315/317/319/321(商店刷新/购买/冻结/升级), 327(移动) → 302/306/354/320/328 等 | `AutoChessDataBridgeMultiPlayer.ReqPrepareReady/ReqShopRefresh/ReqBuyChess/ReqShopFrozen/ReqShopUpgrade/ReqMoveChess`；影响准备按钮、货架、金币、冻结标记和棋盘 |
+| 原生普通战斗结束 | 311(回合、漏怪/战报) → 302(下一阶段) | `AutoChessDataBridgeMultiPlayer._ReqSelfBattleFinish`；更新生命、结果和回合，实际原局已通过第 3 回合 |
+| 准备阶段从左上角确认「暂离」 | 372(无业务参数) → 原局存成 paused；当前连接回退场相位 7，不附结算数据；再次进入通过 300 恢复相位 9 | `AutoChessBattleUIController._HandleTabGiveUpDialog` 0x2944890 → `ReqPauseSingleMode` 0xbd8b10 → `AutoChessDataBridgeMultiPlayer.ReqPauseSingleMode` 0xb80d30。原生 `_RegisterStatusTask` 把相位 9 绑定到续局对话，`AutoChessGameMode._RegisterBattleTasks` 把相位 7 绑定到退场任务。修复之前：存档已暂停，但当前界面仍等待并超时。修复后已验证协议及存档不变，原生 UI 退回终端待验 |
+| 重连时确认恢复 | 374(无业务参数) → 302(同回合准备) | `AutoChessBattleUIController._HandleTabSingleResumeDialog` 0x2945100 → `ReqResumeSingleMode`；隔离端到端验证不重开、不结算、不跳回合 |
+| 局内永久放弃 | 105(放弃) → 302(结算) | `AutoChessBattleUIController._HandleTabGiveUpDialog` 的 `ReqGiveUp` 分支，并非暂离；不要在正在保留的那局用这个验证 |
+
+### 策略目录与解锁状态
+
+`AutoChessBandChooseViewModel._BuildBandModels`（0x2841150）读赛季目录并筛选；`AutoChessUtil.IsBandUnlocked`（0x282f970）读 `PlayerAutoChessPerm.band` 的正整数标记。`SeasonInfo.band` 是当季策略进度，不等于解锁。复现时前者为空、后者有 61 条，默认策略也全锁。修正只初始化有明确无条件配置的 16 项，保留既有进度，不授予通关。
+
+## 判定标准
+
+- **已实测**要同时有原生客户端操作线索、完整路由或消息、业务结果、可观察 UI 或写回。只有 HTTP 200 不够。
+- **静态**只证明源码分支、类型、字段或处理器。无原生调用引用、只猜到同名类型、旧版本才存在，均不算已证实可触发。
+- **无直接 UI**与**待验证**是两件事。会话、同步、战斗票据、纯埋点通常先改变客户端状态；应指出后续谁消费，而不是虚构按钮。
