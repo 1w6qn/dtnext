@@ -276,6 +276,22 @@ impl ShardWorker {
         })
     }
 
+    /// 领奖与周期刷新写同一条已校验的分区日志，恢复时不重算旧领奖。
+    pub(super) fn commit_current_mission_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, operation, |player, package| {
+            if let Some(package) = package {
+                dtnext_rules::mission::refresh_mission_period(&mut player.player, package, now)?;
+            }
+            action(player, package)
+        })
+    }
+
     /// 任务与勋章先完成规则和响应编码；日志追加失败时不发布候选状态。
     pub(super) fn commit_mission_medal_request(
         &mut self,

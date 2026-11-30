@@ -1650,14 +1650,14 @@ impl ShardWorker {
     /// 任务领奖在准备态完成，成功追加 WAL 后发布。
     fn confirm_mission(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
         if dtnext_rules::mission::main_buff::is_mission_id(mission_id) {
-            return self.commit_user_request_checked(
+            return self.commit_current_mission_request(
                 uid,
                 now,
                 persist::OP_MAIN_BUFF,
                 |player, package| player.confirm_mission_response(now, mission_id, package, false),
             );
         }
-        self.commit_user_request_checked(
+        self.commit_current_mission_request(
             uid,
             now,
             OP_CONFIRM_MISSION,
@@ -1666,31 +1666,28 @@ impl ShardWorker {
     }
 
     fn confirm_mission_list(&mut self, uid: &str, now: i64, mission_ids: &[String]) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_current_mission_request(
             uid,
             now,
             OP_CONFIRM_MISSION_LIST,
-            serde_json::json!({ "missionIds": mission_ids }),
             |player, package| player.confirm_mission_list_response(now, mission_ids, package),
         )
     }
 
     fn auto_confirm_missions(&mut self, uid: &str, now: i64, mission_type: &str) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_current_mission_request(
             uid,
             now,
             OP_AUTO_CONFIRM_MISSIONS,
-            serde_json::json!({ "type": mission_type }),
             |player, package| player.auto_confirm_missions_response(now, mission_type, package),
         )
     }
 
     fn confirm_mission_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_current_mission_request(
             uid,
             now,
             OP_CONFIRM_MISSION_GROUP,
-            serde_json::json!({ "missionGroupId": group_id }),
             |player, package| player.confirm_mission_group_response(now, group_id, package),
         )
     }
@@ -1703,11 +1700,10 @@ impl ShardWorker {
         mission_ids: &[String],
         group_ids: &[String],
     ) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_current_mission_request(
             uid,
             now,
             OP_CONFIRM_MULTI_GROUP_MISSION_LIST,
-            serde_json::json!({ "missionIds": mission_ids, "missionGroupIds": group_ids }),
             |player, package| {
                 player.confirm_multi_group_mission_list_response(
                     now,
@@ -1720,11 +1716,10 @@ impl ShardWorker {
     }
 
     fn exchange_mission_rewards(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_current_mission_request(
             uid,
             now,
             OP_EXCHANGE_MISSION_REWARDS,
-            serde_json::json!({ "targetRewardsId": reward_id }),
             |player, package| player.exchange_mission_rewards_response(now, reward_id, package),
         )
     }

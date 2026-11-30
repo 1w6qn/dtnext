@@ -4701,7 +4701,7 @@ pub fn confirm_multi_group_missions(
 }
 
 /// 当前多组批量领取：任务及兼容组输入都按单项准备，成功后才发布状态。
-/// 组奖励沿用旧响应约定，只进入 delta，不并入批量 items。
+/// 兼容组奖励复用实际发货生成的 RewardItemModel，不重复发放或重建 charGet。
 pub fn confirm_multi_group_missions_atomic(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4718,6 +4718,8 @@ pub fn confirm_multi_group_missions_atomic(
                     *state = prepared;
                 }
                 out.changed |= group_outcome.changed;
+                merge_items(&mut out.items, group_outcome.items);
+                out.reward_items.extend(group_outcome.reward_items);
             }
             Err(err) => {
                 tracing::warn!(group = %group_id, error = %err, "confirmMultiGroupMissionList: discard failed group");
