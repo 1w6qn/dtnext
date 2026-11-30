@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use bytes::Bytes;
 use dtnext_contract::{request, Handler};
 use dtnext_core::Clock;
-use dtnext_rules::autochess::chess_pool::SYSTEM_ASSIST_UID;
+use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
 use dtnext_shard::ShardRequest;
 use http_body_util::Full;
 use hyper::Response;
@@ -177,8 +177,10 @@ pub(super) async fn dispatch(
         Handler::AutoChessSetChessPoolAssist => {
             let request = parse!(request::AutoChessSetFriendAssistRequest);
             let lender = &request.assist_uid;
-            let system = lender == SYSTEM_ASSIST_UID;
+            let system_chess_id = system_assist_chess_id(lender);
+            let system = system_chess_id.is_some();
             if lender == uid
+                || system_chess_id.is_some_and(|id| id != request.assist_chess_id)
                 || (!system && !state.autochess_uid_is_valid(lender))
                 || request.assist_chess_id.is_empty()
             {

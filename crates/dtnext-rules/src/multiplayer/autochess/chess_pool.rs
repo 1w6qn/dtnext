@@ -368,9 +368,13 @@ pub(crate) fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
     left == right
 }
 
-/// A reserved lender for catalog-backed assistance; never a social account.
-pub const SYSTEM_ASSIST_UID: &str = "dtnext-system-assist";
+// The native list recycles rows by lender UID, even across character queries.
+const SYSTEM_ASSIST_UID_PREFIX: &str = "dtnext-system-assist:";
 const SYSTEM_ASSIST_NAME: &str = "系统助战";
+
+pub fn system_assist_chess_id(uid: &str) -> Option<&str> {
+    uid.strip_prefix(SYSTEM_ASSIST_UID_PREFIX).filter(|id| !id.is_empty())
+}
 
 pub fn system_assist_candidate(
     package: &Package,
@@ -398,6 +402,7 @@ pub fn system_assist_candidate(
         rows.get_key_value(chess_id).filter(|(_, row)| eligible(row))
     };
     let Some((id, row)) = found else { return Ok(Value::Null) };
+    let lender_uid = format!("{SYSTEM_ASSIST_UID_PREFIX}{id}");
     let char_id = text(row, "charId");
     let template = text(row, "tmplId");
     let status = &season["charChessDataDict"][id]["status"];
@@ -440,10 +445,10 @@ pub fn system_assist_candidate(
     slot["skin"] = json!(skin);
     slot["cultivateEffect"] = json!(effect(data, &unit)?);
     slot["assistInfo"] = json!({
-        "uid":SYSTEM_ASSIST_UID, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"", "alias":"",
+        "uid":lender_uid, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"", "alias":"",
     });
     let entry = json!({
-        "uid":SYSTEM_ASSIST_UID, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"",
+        "uid":lender_uid, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"",
         "serverName":"", "aliasName":"", "level":1, "avatar":null, "recentVisited":false,
         "lastOnlineTime":0, "secretary":char_id, "secretarySkinId":skin, "secretarySkinSp":false,
         "isFriend":false, "canRequestFriend":false, "isStarFriend":false,
