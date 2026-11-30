@@ -15612,6 +15612,34 @@
       }
     },
     {
+      "service": "backflowv2/getShowDetail",
+      "path": "/backflowv2/getShowDetail",
+      "method": "POST",
+      "request": "BackflowV2GetShowDetailRequest",
+      "response": "BackflowV2GetShowDetailResponse",
+      "envelope": "plain",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          { "name": "shop_id_list", "wire": ["shopIdList"], "ty": "string-list", "required": true, "source": "client" }
+        ]
+      },
+      "handler": "backflow-v2-get-show-detail",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "shop_info", "wire": "shopInfo", "kind": "json" }
+        ]
+      }
+    },
+    {
       "service": "activity/getOpenServerCheckInReward",
       "path": "/activity/getOpenServerCheckInReward",
       "method": "POST",
