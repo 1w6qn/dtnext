@@ -87,21 +87,88 @@ fn refresh_modes(
     Ok(())
 }
 
-// The regulation client builds its picker from SeasonInfo.band, not just
-// from the static catalogue. Materialize catalogue entries without awarding
-// progress or changing prior unlock/completion data.
+// V3_1 exposes localized unlock descriptions but no structured unlock
+// targets. Keep the interpreted targets keyed by stable strategy ID.
+#[derive(Clone, Copy)]
+enum BandRequirement {
+    AnyWins,
+    MultiWins,
+    ModeWin(&'static str),
+    RecordedOnly,
+}
+
+fn regulation_band_requirement(id: &str) -> Option<(i64, BandRequirement)> {
+    use BandRequirement::*;
+    Some(match id {
+        "band_weakness" => (1, AnyWins),
+        "band_lmlee" => (2, AnyWins),
+        "band_fang" | "band_amedic" => (3, AnyWins),
+        "band_mech" | "band_treasure" => (5, AnyWins),
+        "band_upgrade" | "band_breakaway" => (8, AnyWins),
+        "band_damaztic" => (10, AnyWins),
+        "band_fund" => (1, ModeWin("mode_multi_funny")),
+        "band_gain" | "band_prepfin" => (1, ModeWin("mode_multi_hard")),
+        "band_mess" => (1, ModeWin("mode_multi_normal")),
+        "band_protect" => (5, MultiWins),
+        "band_random" => (10, MultiWins),
+        "band_cannot" | "band_sell" | "band_support" | "band_pudd" => (100, RecordedOnly),
+        "band_ducklord" | "band_high" | "band_victoria" | "band_egir" => (200, RecordedOnly),
+        "band_rich" => (1000, RecordedOnly),
+        "band_substitute" | "band_equipment" | "band_yan2" | "band_sargon"
+        | "band_kazimier" | "band_kjerag2" | "band_siracusa" => (50, RecordedOnly),
+        "band_closeout" => (30, RecordedOnly),
+        "band_pith" => (1, RecordedOnly),
+        "band_limit" => (3, RecordedOnly),
+        "band_bonus" => (2, RecordedOnly),
+        "band_clementia" => (5, RecordedOnly),
+        "band_yan" | "band_pepe" | "band_harold" | "band_mlynar" | "band_kjerag"
+        | "band_bond" | "band_lethania" | "band_ursus" | "band_iberia" => (6, RecordedOnly),
+        _ => return None,
+    })
+}
+
+fn wins(modes: &Value, condition: BandRequirement) -> i64 {
+    let stored = |row: &Value| row["completeCnt"].as_i64().unwrap_or_default().max(0);
+    match condition {
+        BandRequirement::ModeWin(mode) => stored(&modes[mode]),
+        BandRequirement::AnyWins | BandRequirement::MultiWins => modes.as_object()
+            .into_iter().flatten()
+            .filter(|(id, _)| id.starts_with("mode_multi_")
+                || matches!(condition, BandRequirement::AnyWins) && id.starts_with("mode_single_"))
+            .map(|(_, row)| stored(row))
+            .fold(0, i64::saturating_add),
+        BandRequirement::RecordedOnly => 0,
+    }
+}
+
 fn refresh_regulation_bands(
-    bands: &mut Map<String, Value>, season: &Value,
-) -> Result<(), RuleError> {
+    bands: &mut Map<String, Value>, season: &Value, modes: &Value,
+) -> Result<Vec<String>, RuleError> {
     let catalogue = season["bandDataListDict"].as_object()
         .ok_or_else(|| RuleError::internal("missing AutoChess band catalogue"))?;
+    let mut earned = Vec::new();
     for id in catalogue.keys() {
-        bands.entry(id.clone()).or_insert_with(|| json!({
+        let band = bands.entry(id.clone()).or_insert_with(|| json!({
             "progress": {"value": 0, "target": 0},
             "passCnt": 0,
         }));
+        let Some((target, requirement)) = regulation_band_requirement(id) else { continue };
+        let row = band.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess band state"))?;
+        let progress = row.entry("progress").or_insert_with(|| json!({}));
+        if progress.is_null() {
+            *progress = json!({});
+        }
+        let progress = progress.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess band progress"))?;
+        let value = progress.get("value").and_then(Value::as_i64).unwrap_or_default().max(wins(modes, requirement));
+        progress.insert("value".into(), json!(value.min(i64::from(i32::MAX))));
+        progress.insert("target".into(), json!(target));
+        // Only award from a supported authoritative counter. Keep imported
+        // progress for the other conditions without inferring that they passed.
+        if !matches!(requirement, BandRequirement::RecordedOnly) && wins(modes, requirement) >= target {
+            earned.push(id.clone());
+        }
     }
-    Ok(())
+    Ok(earned)
 }
 
 // Windows 2.7.91 reads PlayerAutoChessPerm.band as a string -> int map
@@ -222,7 +289,6 @@ pub fn refresh_version(
             team.insert(key.into(), json!(""));
         }
     }
-    refresh_regulation_bands(object(current, "band")?, season)?;
     let modes = object(current, "mode")?;
     let rows = season.get("modeDataDict").and_then(Value::as_object)
         .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
@@ -234,6 +300,19 @@ pub fn refresh_version(
             crate::system_push::enqueue(state, "autoChessSeasonUnlockMode",
                 json!({"actId":activity_id,"modeId":id}))?;
         }
+    }
+    if version_id == super::data::VERSION_ID {
+        let mode_snapshot = Value::Object(modes.clone());
+        let earned = refresh_regulation_bands(object(current, "band")?, season, &mode_snapshot)?;
+        let unlocks = object(root_object, "band")?;
+        for id in earned {
+            let unlock = unlocks.entry(id).or_insert(json!(0));
+            if unlock.as_i64() == Some(0) {
+                *unlock = json!(1);
+            }
+        }
+    } else {
+        refresh_regulation_bands(object(current, "band")?, season, &Value::Null)?;
     }
     state.set_value(&["autochessPerm"], root)?;
     ensure_regulation_activity(state, activity_id)?;
@@ -275,12 +354,34 @@ mod tests {
     }
 
     #[test]
+    fn regulation_band_targets_and_win_progress_come_from_real_completion_counts() {
+        let season = json!({"bandDataListDict": {
+            "band_weakness": {}, "band_lmlee": {}, "band_fund": {}, "band_gain": {},
+            "band_protect": {}, "band_rich": {}, "band_mlynar": {}
+        }});
+        let modes = json!({
+            "mode_single_funny": {"completeCnt": 1},
+            "mode_multi_funny": {"completeCnt": 1},
+            "mode_training_1": {"completeCnt": 10}
+        });
+        let mut bands = json!({"band_rich":{"progress":{"value":75,"target":0},"passCnt":2}})
+            .as_object().unwrap().clone();
+        let earned = refresh_regulation_bands(&mut bands, &season, &modes).unwrap();
+        assert_eq!(earned.len(), 3);
+        assert!(["band_fund", "band_lmlee", "band_weakness"].iter().all(|id| earned.iter().any(|item| item == id)));
+        assert_eq!(bands["band_protect"]["progress"], json!({"value":1,"target":5}));
+        assert_eq!(bands["band_gain"]["progress"], json!({"value":0,"target":1}));
+        assert_eq!(bands["band_rich"], json!({"progress":{"value":75,"target":1000},"passCnt":2}));
+        assert_eq!(bands["band_mlynar"]["progress"], json!({"value":0,"target":6}));
+    }
+
+    #[test]
     fn regulation_band_picker_has_catalogue_entries_without_resetting_progress() {
         let mut bands = json!({"band_a":{"progress":{"value":3,"target":4},"passCnt":2}})
             .as_object().unwrap().clone();
         let catalogue = json!({"bandDataListDict":{"band_a":{},"band_b":{}}});
-        refresh_regulation_bands(&mut bands, &catalogue).unwrap();
-        refresh_regulation_bands(&mut bands, &catalogue).unwrap();
+        refresh_regulation_bands(&mut bands, &catalogue, &Value::Null).unwrap();
+        refresh_regulation_bands(&mut bands, &catalogue, &Value::Null).unwrap();
         assert_eq!(bands["band_a"], json!({"progress":{"value":3,"target":4},"passCnt":2}));
         assert_eq!(bands["band_b"], json!({"progress":{"value":0,"target":0},"passCnt":0}));
     }
