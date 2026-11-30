@@ -177,7 +177,7 @@ impl ShardWorker {
         let id = next_id(&mut next)?;
         let template = MailTemplate {
             mail_type: TYPE_FROM_SYSTEM.to_owned(),
-            from: "罗德岛".to_owned(),
+            from: dtnext_mail::RHODES_ISLAND_SENDER_ID.to_owned(),
             subject: subject.to_owned(),
             content: content.to_owned(),
             expire_days: draft.expire_days,
