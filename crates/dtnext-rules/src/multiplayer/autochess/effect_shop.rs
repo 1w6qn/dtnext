@@ -405,6 +405,7 @@ impl EffectState {
                     | "equip_destory_first_bond_char"
                     | "use_equip_reward_same_tier"
                     | "use_equip_upgrade_char"
+                    | "use_equip_spe_goods_first_bond"
             )
         }) else {
             // 这些道具需要专用逻辑；不能当普通装备挂接或替换掉原装备。
@@ -417,7 +418,6 @@ impl EffectState {
                     | "equip_use_main_bond"
                     | "prep_end_act_bond"
                     | "use_equip_spe_goods_equip"
-                    | "use_equip_spe_goods_first_bond"
             )) {
                 return Err(RuleError::bad_request("此卫戍协议道具的专用效果暂不可用"));
             }
@@ -503,6 +503,41 @@ impl EffectState {
                 for chess_id in choices {
                     economy.grant_character(context.data, context.season, context.mode_id, context.squad, &chess_id)?;
                 }
+            }
+            "use_equip_spe_goods_first_bond" => {
+                let option_count = effect.number("option_count")?;
+                if !(1..=16).contains(&option_count) {
+                    return Err(effect.invalid_parameter("option_count"));
+                }
+                // A special store is consumed by one choice, regardless of how many offers it contains.
+                if effect.number("select_count")? != 1 {
+                    return Err(effect.invalid_parameter("select_count"));
+                }
+                let bond = target_bonds[0]
+                    .as_str()
+                    .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
+                let normalize = |id: &str| context.season["chessNormalIdLookupDict"][id].as_str();
+                let target_normal = normalize(target_chess.as_str()).unwrap_or(&target_chess);
+                let mut pool = character_candidates(
+                    context.data, context.season, context.mode_id, context.squad, economy.shop_level,
+                )?;
+                pool.retain(|good| {
+                    normalize(good.chess_id.as_str()).unwrap_or(&good.chess_id) != target_normal
+                        && has_bond(context.season, &good.chess_id, bond)
+                });
+                if pool.is_empty() {
+                    return Err(RuleError::bad_request("卫戍协议没有符合条件的寻呼干员"));
+                }
+
+                let mut offers = std::collections::BTreeMap::new();
+                for slot in 0..option_count {
+                    let Some(pick) = economy.sample(pool.len()) else { break };
+                    let mut offer = pool.swap_remove(pick);
+                    offer.slot_id = slot;
+                    offer.price = 0;
+                    offers.insert(slot, offer);
+                }
+                economy.enqueue_special_goods(offers);
             }
             "use_equip_upgrade_char" => {
                 economy.promote_character(context.data, context.season, context.mode_id, context.squad, target_inst)?;
