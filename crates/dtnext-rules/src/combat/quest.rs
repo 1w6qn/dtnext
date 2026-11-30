@@ -16,7 +16,7 @@
 //! - getMainlineRecordRewards：ZoneTable.ZoneRecordGroupedData[zoneId].Records[]，
 //!   按请求中的 BindStageId 独立校验通关/附加任务并发奖，领取键为 mainline.record[stageId]；
 //!   历史错误 recordId 标记保留并阻止对应整节点重复发放；
-//! - getMainlineCache：把 mainline.cache 发放并清空（脏条目跳过，不吞其余缓存）。
+//! - getMainlineCache：仅移除实际发放的缓存奖励，保留未解析或未发放的条目。
 
 use std::collections::HashSet;
 
@@ -24,7 +24,10 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::grant::{grant_rewards, grant_rewards_with_chars, GrantOutcome, RewardBundle};
+use crate::grant::{
+    grant_confirmed_bundle, grant_rewards, grant_rewards_with_chars, merge_items, GrantOutcome,
+    RewardBundle,
+};
 use crate::{GrantedItem, RuleError};
 
 const STAGE_TABLE: &str = "stage_table";
@@ -417,24 +420,15 @@ fn story_rewards(package: &Package, stage_id: &str, now: i64) -> Vec<RewardBundl
 fn normalize_bundle(
     package: Option<&Package>,
     item: &Value,
-    legacy_count: bool,
 ) -> Option<RewardBundle> {
     let id = item.get("id").and_then(Value::as_str)?.to_string();
     if id.is_empty() {
         return None;
     }
-    let count = if legacy_count {
-        item.get("count")
-            .and_then(Value::as_i64)
-            .unwrap_or(1)
-            .max(1)
-    } else {
-        let count = item.get("count").and_then(Value::as_i64)?;
-        if count <= 0 {
-            return None;
-        }
-        count
-    };
+    let count = item.get("count").and_then(Value::as_i64)?;
+    if count <= 0 {
+        return None;
+    }
     let declared = match item.get("type") {
         Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
         _ => None,
@@ -838,34 +832,31 @@ pub fn mainline_record_rewards(
     Ok(granted)
 }
 
-/// /quest/getMainlineCache：发 mainline.cache 并清空。
+/// /quest/getMainlineCache：待领条目在确认发放后才移除。
 pub fn mainline_cache(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
 ) -> Result<Vec<GrantedItem>, RuleError> {
-    apply_mainline_cache(state, package, now, false)
-}
-
-fn apply_mainline_cache(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    legacy_count: bool,
-) -> Result<Vec<GrantedItem>, RuleError> {
     let Some(Value::Array(entries)) = state.get(&["mainline", "cache"]) else {
         return Ok(Vec::new());
     };
-    let mut rewards = Vec::new();
-    for entry in &entries {
-        if let Some(bundle) = normalize_bundle(package, entry, legacy_count) {
-            rewards.push(bundle);
-        }
-    }
     let mut draft = state.fork();
-    let granted = grant_rewards(&mut draft, package, now, &rewards)?;
-    draft.set_value(&["mainline", "cache"], Value::Array(Vec::new()))?;
-    *state = draft;
+    let mut remaining = Vec::new();
+    let mut granted = Vec::new();
+    for entry in entries {
+        if let Some(bundle) = normalize_bundle(package, &entry) {
+            if let Some(items) = grant_confirmed_bundle(&mut draft, package, now, &bundle)? {
+                merge_items(&mut granted, items);
+                continue;
+            }
+        }
+        remaining.push(entry);
+    }
+    if !granted.is_empty() {
+        draft.set_value(&["mainline", "cache"], Value::Array(remaining))?;
+        *state = draft;
+    }
     Ok(granted)
 }
 

@@ -2295,7 +2295,7 @@ impl ShardWorker {
         stage_id: &str,
         selected: &[String],
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_EDIT_SIX_STAR_TAG, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_EDIT_SIX_STAR_TAG, |player, package| {
             player.edit_stage_six_star_tag_response(stage_id, selected, package)
         })
     }
@@ -2308,7 +2308,7 @@ impl ShardWorker {
         group_id: &str,
         reward_ids: &[String],
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CONFIRM_SIX_STAR_REWARD, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_CONFIRM_SIX_STAR_REWARD, |player, package| {
             player.confirm_six_star_reward_response(now, group_id, reward_ids, package)
         })
     }
