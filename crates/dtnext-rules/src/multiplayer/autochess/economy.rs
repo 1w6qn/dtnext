@@ -1005,14 +1005,23 @@ impl Economy {
             choice.price = 0;
             offers.insert(slot, choice);
         }
-        if !shop.data.is_legacy() && !self.special_goods.is_empty() {
-            if !offers.is_empty() {
-                self.pending_promotion_shops.push_back(offers);
-            }
-        } else {
+        if shop.data.is_legacy() {
             self.special_goods.extend(offers);
+        } else {
+            self.enqueue_special_goods(offers);
         }
         Ok(())
+    }
+
+    pub(super) fn enqueue_special_goods(&mut self, offers: BTreeMap<i32, ShopGood>) {
+        if offers.is_empty() {
+            return;
+        }
+        if self.special_goods.is_empty() {
+            self.special_goods = offers;
+        } else {
+            self.pending_promotion_shops.push_back(offers);
+        }
     }
 
     fn buy_equipment(&mut self, season: &Value, good: &ShopGood) -> Result<(), RuleError> {
