@@ -3,6 +3,7 @@ use std::convert::Infallible;
 use bytes::Bytes;
 use dtnext_contract::{request, Handler};
 use dtnext_core::Clock;
+use dtnext_rules::autochess::chess_pool::SYSTEM_ASSIST_UID;
 use dtnext_shard::ShardRequest;
 use http_body_util::Full;
 use hyper::Response;
@@ -176,8 +177,9 @@ pub(super) async fn dispatch(
         Handler::AutoChessSetChessPoolAssist => {
             let request = parse!(request::AutoChessSetFriendAssistRequest);
             let lender = &request.assist_uid;
+            let system = lender == SYSTEM_ASSIST_UID;
             if lender == uid
-                || !state.autochess_uid_is_valid(lender)
+                || (!system && !state.autochess_uid_is_valid(lender))
                 || request.assist_chess_id.is_empty()
             {
                 return Ok(bad_request());
@@ -195,7 +197,12 @@ pub(super) async fn dispatch(
                 "assistUid": lender,
                 "legacySeason": legacy_season,
             });
-            let mut candidate = match assist_candidate(state, lender, now, &args).await {
+            let lookup = if system {
+                assist_candidate(state, uid, now, &args, true).await
+            } else {
+                assist_candidate(state, lender, now, &args, false).await
+            };
+            let mut candidate = match lookup {
                 Ok(candidate) if candidate["slot"].is_object() => candidate,
                 Ok(_) => return Ok(bad_request()),
                 Err(response) => return Ok(response),
@@ -317,11 +324,12 @@ async fn assist_candidate(
     uid: &str,
     now: i64,
     args: &Value,
+    system: bool,
 ) -> Result<Value, Response<Full<Bytes>>> {
     let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
         uid: uid.to_owned(),
         now,
-        action: "assistCandidate",
+        action: if system { "systemAssistCandidate" } else { "assistCandidate" },
         args: args.clone(),
         reply,
     })
@@ -358,13 +366,19 @@ async fn assist_list(
         );
     let mut entries = Vec::new();
     for (lender, friend, alias, star) in candidates {
-        let candidate = assist_candidate(state, &lender, now, query).await?;
+        let candidate = assist_candidate(state, &lender, now, query, false).await?;
         if let Some(mut entry) = candidate.get("entry").cloned() {
             entry["aliasName"] = json!(alias);
             entry["isFriend"] = json!(friend);
             entry["canRequestFriend"] = json!(!friend);
             entry["isStarFriend"] = json!(star);
             entries.push(entry);
+        }
+    }
+    if entries.is_empty() {
+        let candidate = assist_candidate(state, uid, now, query, true).await?;
+        if let Some(entry) = candidate.get("entry") {
+            entries.push(entry.clone());
         }
     }
     Ok(entries)
