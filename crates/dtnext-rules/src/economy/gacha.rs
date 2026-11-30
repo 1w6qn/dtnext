@@ -36,7 +36,7 @@
 //! - 详情：详情表按 character_table 过滤掉当前版本不存在的干员；缺详情的池回退到
 //!   「首个结构完整的详情」（仅 legacy 使用）；新请求缺该池详情时拒绝出货或返回详情。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 
@@ -371,6 +371,7 @@ pub struct GachaTables {
     details: Map<String, Value>,
     fallback: Option<Value>,
     all_operators: Option<Value>,
+    unavailable_roster_fallbacks: HashSet<String>,
 }
 
 impl fmt::Debug for GachaTables {
@@ -601,11 +602,12 @@ impl GachaTables {
                 }
             }
         }
+        let all_operators = all_operator_detail(package);
         let mut details = Map::new();
         if let Some(root) = detail {
             if let Some(map) = root.get("details").and_then(Value::as_object) {
-                for (pool_id, detail) in map {
-                    let mut detail = detail.clone();
+                for (pool_id, source) in map {
+                    let mut detail = source.clone();
                     filter_detail(package, &mut detail);
                     if has_avail(&detail) {
                         details.insert(pool_id.clone(), detail);
@@ -649,6 +651,29 @@ impl GachaTables {
                 detail["weightUpCharInfoList"] = Value::Array(Vec::new());
                 detail
             });
+        // Repair ordinary draw data only after resolving official kernel-selection
+        // dependencies and the legacy display lookup, so neither inherits this repair.
+        let mut unavailable_roster_fallbacks = HashSet::new();
+        if let (Some(all), Some(sources)) = (all_operators.as_ref(), detail
+            .and_then(|root| root.get("details")).and_then(Value::as_object))
+        {
+            for (pool_id, source) in sources {
+                if !pools.get(pool_id).is_some_and(|pool| allows_roster_fallback(pool, &selections)) {
+                    continue;
+                }
+                let mut repaired = details.get(pool_id).cloned().unwrap_or_else(|| {
+                    let mut filtered = source.clone();
+                    filter_detail(package, &mut filtered);
+                    filtered
+                });
+                let changed = fill_missing_draw_candidates(source, &mut repaired, all);
+                if (changed || !has_avail(&repaired)) && missing_featured_candidates(source, &repaired) {
+                    unavailable_roster_fallbacks.insert(pool_id.clone());
+                } else if changed {
+                    details.insert(pool_id.clone(), repaired);
+                }
+            }
+        }
         details.extend(kernel_fallbacks);
         Self {
             pools,
@@ -659,7 +684,8 @@ impl GachaTables {
             selections,
             details,
             fallback,
-            all_operators: all_operator_detail(package),
+            all_operators,
+            unavailable_roster_fallbacks,
         }
     }
 
@@ -733,11 +759,12 @@ impl GachaTables {
 
     /// 普通池缺详情时使用明确标识的私服候选；专属规则仍要求本池数据。
     fn effective_detail(&self, pool_id: &str) -> Option<&Value> {
+        if self.unavailable_roster_fallbacks.contains(pool_id) {
+            return None;
+        }
         self.details.get(pool_id).or_else(|| {
             let pool = self.pools.get(pool_id)?;
-            if matches!(pool.rule_type.as_str(), "NORMAL" | "CLASSIC")
-                && !self.selections.contains_key(pool_id)
-            {
+            if allows_roster_fallback(pool, &self.selections) {
                 self.all_operators.as_ref()
             } else {
                 None
@@ -766,6 +793,208 @@ impl GachaTables {
             }
         }
         list
+    }
+}
+
+fn allows_roster_fallback(pool: &PoolInfo, selections: &HashMap<String, Vec<SelectionRank>>) -> bool {
+    matches!(pool.rule_type.as_str(), "NORMAL" | "CLASSIC")
+        && !selections.contains_key(&pool.pool_id)
+        && pool.main_6_rarity_char_id.is_empty()
+        && pool.sub_6_rarity_char_id.is_empty()
+        && pool.attain_rare_6_num == 0
+        && !pool.has_free_char
+        && pool.limited_char_id.is_empty()
+        && pool.linkage_rule_id.is_empty()
+        && pool.guarantee_target_6_count == 0
+        && pool.loop_target_6_count == 0
+        && pool.guarantee_target_6_char.is_empty()
+}
+
+/// Preserve existing rarity weights, UP and candidates. Recover only missing
+/// tiers that the draw can reach. Keep fallback candidates off the UP branch.
+fn fill_missing_draw_candidates(source: &Value, detail: &mut Value, all: &Value) -> bool {
+    let no_available_rows = !has_avail(detail);
+    if no_available_rows && !source.pointer("/upCharInfo/perCharList")
+        .and_then(Value::as_array).is_some_and(|up| !up.is_empty()) {
+        return false;
+    }
+
+    // Collect candidate edits before borrowing the availability array mutably.
+    let mut recovered = Vec::new();
+    for rank in 0..=SIX_STAR {
+        let Some(roster_row) = avail_entry(all, rank) else { continue };
+        let row = if let Some(current) = avail_entry(detail, rank) {
+            let Some(up) = per_char_entry(detail, rank) else { continue };
+            let chance = up["percent"].as_f64().unwrap_or(DEFAULT_UP_PERCENT)
+                * up["count"].as_i64().unwrap_or(1) as f64;
+            let names = string_list(up.get("charIdList"));
+            let existing_off = string_list(current.get("charIdList"))
+                .iter().any(|id| !names.contains(id));
+            let weighted_off = detail.get("weightUpCharInfoList").and_then(Value::as_array)
+                .into_iter().flatten().any(|extra| {
+                    extra["rarityRank"].as_i64() == Some(rank)
+                        && extra["charId"].as_str().is_some_and(|id| names.iter().all(|up| up != id))
+                });
+            if chance >= 1.0 || existing_off || weighted_off {
+                continue;
+            }
+            let mut row = current.clone();
+            let mut ids = string_list(row.get("charIdList"));
+            for id in string_list(roster_row.get("charIdList")) {
+                if !names.contains(&id) && !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            if ids.len() == string_list(current.get("charIdList")).len() {
+                continue;
+            }
+            row["charIdList"] = json!(ids);
+            row
+        } else {
+            let original = avail_entry(source, rank);
+            let configured_weight = original.and_then(|row| row["totalPercent"].as_f64());
+            if !no_available_rows && rank != FIVE_STAR && rank != SIX_STAR
+                && configured_weight.unwrap_or(0.0) <= 0.0 {
+                continue;
+            }
+            let mut row = original.cloned().unwrap_or_else(|| json!({"rarityRank": rank}));
+            row["charIdList"] = roster_row["charIdList"].clone();
+            // An absent 5-star row is needed for the first-ten floor, not a
+            // new roll weight. An absent 6-star row already rolls at 2%.
+            if configured_weight.is_none() {
+                row["totalPercent"] = if no_available_rows {
+                    roster_row["totalPercent"].clone()
+                } else {
+                    json!(if rank == SIX_STAR { base_six_rate(source) } else { 0.0 })
+                };
+            }
+            row
+        };
+        recovered.push((rank, row));
+    }
+    if !recovered.is_empty() {
+        if no_available_rows {
+            detail["availCharInfo"] = json!({"perAvailList": []});
+        }
+        let Some(rows) = detail.pointer_mut("/availCharInfo/perAvailList").and_then(Value::as_array_mut) else {
+            return false;
+        };
+        for (rank, row) in &recovered {
+            if let Some(index) = rows.iter().position(|current| current["rarityRank"].as_i64() == Some(*rank)) {
+                rows[index] = row.clone();
+            } else {
+                let index = rows.iter().position(|current| current["rarityRank"].as_i64().is_some_and(|current| current < *rank))
+                    .unwrap_or(rows.len());
+                rows.insert(index, row.clone());
+            }
+        }
+        if let Some(object) = detail.as_object_mut() {
+            let list = object.entry("gachaObjList").or_insert_with(|| json!([]));
+            if list.is_null() {
+                *list = json!([]);
+            }
+            if let Some(list) = list.as_array_mut() {
+                let tiers = recovered.iter().map(|(rank, _)| (rank + 1).to_string()).collect::<Vec<_>>().join(", ");
+                list.push(json!({
+                    "gachaObject": "TEXT", "type": 4, "imageType": 0,
+                    "param": format!("部分星级缺少干员资料（{tiers} 星），使用私服同星级兜底候选；原 UP 机制不变。"),
+                }));
+            }
+        }
+    }
+    !recovered.is_empty()
+}
+
+/// Never replace a data-defined rate-up with a different operator when the
+/// referenced operator is absent from the loaded game version.
+fn missing_featured_candidates(source: &Value, filtered: &Value) -> bool {
+    source.pointer("/upCharInfo/perCharList").and_then(Value::as_array)
+        .into_iter().flatten().filter_map(|row| {
+            Some((row["rarityRank"].as_i64()?, string_list(row.get("charIdList"))))
+        }).any(|(rank, source_ids)| {
+            let retained = per_char_entry(filtered, rank)
+                .map(|row| string_list(row.get("charIdList"))).unwrap_or_default();
+            source_ids.iter().any(|id| !retained.contains(id))
+        })
+}
+
+#[cfg(test)]
+mod roster_fallback_tests {
+    use super::*;
+
+    fn roster() -> Value {
+        json!({"availCharInfo": {"perAvailList": [
+            {"rarityRank": 5, "charIdList": ["sixOff", "featured"], "totalPercent": 0.02},
+            {"rarityRank": 4, "charIdList": ["fiveOff"], "totalPercent": 0.08},
+            {"rarityRank": 3, "charIdList": ["fourOff"], "totalPercent": 0.50},
+            {"rarityRank": 2, "charIdList": ["threeOff"], "totalPercent": 0.37},
+            {"rarityRank": 1, "charIdList": ["twoOff"], "totalPercent": 0.02}
+        ]}})
+    }
+
+    #[test]
+    fn restores_only_missing_reachable_tiers_without_reweighting_or_discarding_up() {
+        let source = json!({
+            "availCharInfo": {"perAvailList": [
+                {"rarityRank": 5, "charIdList": ["unknown"], "totalPercent": 0.04},
+                {"rarityRank": 3, "charIdList": ["fourConfigured"], "totalPercent": 0.40},
+                {"rarityRank": 2, "charIdList": ["unknown"], "totalPercent": 0.56}
+            ]},
+            "upCharInfo": {"perCharList": [
+                {"rarityRank": 5, "charIdList": ["featured"], "percent": 0.35, "count": 1}
+            ]}
+        });
+        let mut filtered = source.clone();
+        filtered["availCharInfo"]["perAvailList"] = json!([avail_entry(&source, 3).unwrap()]);
+        assert!(fill_missing_draw_candidates(&source, &mut filtered, &roster()));
+        assert_eq!(avail_chars(&filtered, 5), ["sixOff", "featured"]);
+        assert_eq!(avail_chars(&filtered, 4), ["fiveOff"]);
+        assert_eq!(avail_chars(&filtered, 3), ["fourConfigured"]);
+        assert_eq!(avail_chars(&filtered, 2), ["threeOff"]);
+        assert_eq!(avail_chars(&filtered, 1), Vec::<String>::new());
+        assert_eq!(rank_weights(&filtered), [(5, 0.04), (4, 0.0), (3, 0.40), (2, 0.56)]);
+        assert_eq!(filtered["upCharInfo"], source["upCharInfo"]);
+        assert!(!missing_featured_candidates(&source, &filtered));
+        filtered["upCharInfo"]["perCharList"] = json!([]);
+        assert!(missing_featured_candidates(&source, &filtered));
+    }
+
+    #[test]
+    fn fills_empty_off_rate_branch_but_respects_exclusive_up() {
+        let mut source = roster();
+        source["availCharInfo"]["perAvailList"][0]["charIdList"] = json!(["featured"]);
+        source["upCharInfo"] = json!({"perCharList": [
+            {"rarityRank": 5, "charIdList": ["featured"], "percent": 0.5, "count": 1}
+        ]});
+        let mut detail = source.clone();
+        assert!(fill_missing_draw_candidates(&source, &mut detail, &roster()));
+        assert_eq!(avail_chars(&detail, 5), ["featured", "sixOff"]);
+        assert_eq!(detail["upCharInfo"], source["upCharInfo"]);
+
+        source["upCharInfo"]["perCharList"][0]["percent"] = json!(1.0);
+        let mut detail = source.clone();
+        assert!(!fill_missing_draw_candidates(&source, &mut detail, &roster()));
+        assert_eq!(detail, source);
+    }
+
+    #[test]
+    fn entirely_missing_roster_uses_default_weights_but_preserves_configured_up() {
+        let source = json!({"upCharInfo": {"perCharList": [
+            {"rarityRank": 5, "charIdList": ["featured"], "percent": 0.5, "count": 1}
+        ]}});
+        let mut detail = source.clone();
+        assert!(fill_missing_draw_candidates(&source, &mut detail, &roster()));
+        assert_eq!(rank_weights(&detail), rank_weights(&roster()));
+        assert_eq!(detail["upCharInfo"], source["upCharInfo"]);
+    }
+
+    #[test]
+    fn entirely_empty_without_up_does_not_partial_repair_and_complete_detail_is_unchanged() {
+        for source in [json!({"availCharInfo": {"perAvailList": []}}), roster()] {
+            let mut detail = source.clone();
+            assert!(!fill_missing_draw_candidates(&source, &mut detail, &roster()));
+            assert_eq!(detail, source);
+        }
     }
 }
 
@@ -2311,6 +2540,7 @@ fn validate_draw(
     state: &mut PlayerState,
     pool: &PoolInfo,
     now: i64,
+    is_replay: bool,
 ) -> Result<(), RuleError> {
     if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, &pool.pool_id, now) {
         return Err(RuleError::bad_request("回归寻访未开放或已结束"));
@@ -2318,7 +2548,9 @@ fn validate_draw(
     if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
         return Err(RuleError::bad_request("卡池未开放或已结束"));
     }
-    if tables.effective_detail(&pool.pool_id).is_none() {
+    // WAL records contain the actual operators. A later content package
+    // lacking draw candidates must not discard a completed transaction.
+    if !is_replay && tables.effective_detail(&pool.pool_id).is_none() {
         return Err(RuleError::bad_request("该卡池详情尚未配置，无法寻访"));
     }
     if matches!(
@@ -2519,9 +2751,6 @@ fn pull_one_v3(
         .cnt
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
-    let detail = tables
-        .effective_detail(pool_id)
-        .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let (rank, char_id) = match recorded {
         Some(char_id) => {
             let rank = char_rarity(package, char_id)
@@ -2531,6 +2760,8 @@ fn pull_one_v3(
             (rank, char_id.to_string())
         }
         None => {
+            let detail = tables.effective_detail(pool_id)
+                .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
             let linkage_target = linkage_force_target(package, tables, state, pool, ordinal);
             let rank = if force_six || linkage_target.is_some() {
                 SIX_STAR
@@ -2672,7 +2903,7 @@ fn gacha_v3(
     }
     let before = prepare_pity_v3(state, tables, pool_id, now, recorded.is_some(), pity_record)?;
     assert_newbee_quota(state, pool, count as i64)?;
-    validate_draw(tables, state, pool, now)?;
+    validate_draw(tables, state, pool, now, recorded.is_some())?;
     refresh_limit_free(state, tables, pool_id, now)?;
     let costs = resolve_cost_v3(
         package, tables, state, pool, now, use_tkt, item_id, item_list, ten,
