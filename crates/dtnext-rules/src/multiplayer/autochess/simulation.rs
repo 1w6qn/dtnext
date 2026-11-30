@@ -543,7 +543,8 @@ fn compose_run(
         .get(&["autochessPerm", "skinSelect"])
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default();
-    let deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
+    let phase_now = args["phaseNow"].as_i64().unwrap_or(now).max(now);
+    let deadline = phase_now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
     let stage_seed = rng.gen();
     let available_bands = data.is_legacy().then(|| {
         state.get(&season::state_path(activity, &["band"]))

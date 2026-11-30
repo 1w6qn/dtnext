@@ -87,6 +87,23 @@ fn refresh_modes(
     Ok(())
 }
 
+// The regulation client builds its picker from SeasonInfo.band, not just
+// from the static catalogue. Materialize catalogue entries without awarding
+// progress or changing prior unlock/completion data.
+fn refresh_regulation_bands(
+    bands: &mut Map<String, Value>, season: &Value,
+) -> Result<(), RuleError> {
+    let catalogue = season["bandDataListDict"].as_object()
+        .ok_or_else(|| RuleError::internal("missing AutoChess band catalogue"))?;
+    for id in catalogue.keys() {
+        bands.entry(id.clone()).or_insert_with(|| json!({
+            "progress": {"value": 0, "target": 0},
+            "passCnt": 0,
+        }));
+    }
+    Ok(())
+}
+
 fn ensure_regulation_activity(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {
     if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
         return Ok(());
@@ -179,6 +196,7 @@ pub fn refresh_version(
             team.insert(key.into(), json!(""));
         }
     }
+    refresh_regulation_bands(object(current, "band")?, season)?;
     let modes = object(current, "mode")?;
     let rows = season.get("modeDataDict").and_then(Value::as_object)
         .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
@@ -208,6 +226,17 @@ pub(super) fn mode_open(data: &AutoChessData, mode: &Value, entry: &Value, now: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regulation_band_picker_has_catalogue_entries_without_resetting_progress() {
+        let mut bands = json!({"band_a":{"progress":{"value":3,"target":4},"passCnt":2}})
+            .as_object().unwrap().clone();
+        let catalogue = json!({"bandDataListDict":{"band_a":{},"band_b":{}}});
+        refresh_regulation_bands(&mut bands, &catalogue).unwrap();
+        refresh_regulation_bands(&mut bands, &catalogue).unwrap();
+        assert_eq!(bands["band_a"], json!({"progress":{"value":3,"target":4},"passCnt":2}));
+        assert_eq!(bands["band_b"], json!({"progress":{"value":0,"target":0},"passCnt":0}));
+    }
 
     #[test]
     fn regulation_registers_native_activity_without_resetting_progress() {
