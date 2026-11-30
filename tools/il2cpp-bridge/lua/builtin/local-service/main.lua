@@ -204,89 +204,68 @@ function M:enable()
   end
 end
 
--- The native SDK identity is deliberately absent on a loopback login.
--- Supply the authenticated Networker UID to the stock room-join message only.
-local function localAutoChessField(object, name)
-  local ty=object and object:GetType()
-  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
-  while ty do
-    local field=ty:GetField(name,flags)
-    if field then return field:GetValue(object) end
-    ty=ty.BaseType
-  end
-end
 
--- The preparation controller also uses its own copy of the SDK UID to
--- determine whether the signed-in player can act on the current room.
-local function setLocalAutoChessPrepareIdentity(uid, flags)
-  local U=CS.UnityEngine
-  local root=U.GameObject.Find('UIPageController')
-  if not root then return end
-  local controllers=root:GetComponentsInChildren(typeof(CS.Torappu.UI.AutoChess.AutoChessPrepareController),false)
-  if controllers.Length~=1 then return end
-  local model=localAutoChessField(controllers[0],'m_model')
-  if not model or (model.selfUid and model.selfUid~='') then return end
-  local team=model:GetTeamInfo()
-  local players=team and team.playerStatus
-  if not players then return end
-  local matches=0
-  for i=0,players.Count-1 do
-    if players[i].uid==uid then matches=matches+1 end
-  end
-  if matches~=1 then return end
-  local field=model:GetType():GetField('<selfUid>k__BackingField',flags)
-  if field then field:SetValue(model,uid) end
+-- Present a single UID to the native game after a successful loopback sync.
+-- Do not create an SDK login, write cachedUid, or populate any credentials.
+local function localSdkHasCredentials(sdk)
+  return (sdk.token and sdk.token~='') or (sdk.oauth2token and sdk.oauth2token~='')
+    or (sdk.oauth2code and sdk.oauth2code~='') or (sdk.sessionToken and sdk.sessionToken~='')
 end
-function M:sendLocalAutoChessJoin()
-  if not self.enabled or not self.ready or not self.synced or not self.localLicense
-    or type(self.endpoint)~='string' or not self.endpoint:match('^http://127%.0%.0%.1:%d+$') then return end
+function M:releaseLocalIdentity()
+  local lease=self.localIdentityLease
+  if not lease then return end
+  -- Do not undo a replacement SDK session or any official authentication.
+  local status=lease.field:GetValue(lease.sdk)
+  if not localSdkHasCredentials(lease.sdk) and lease.uidField:GetValue(status)==lease.uid then
+    lease.uidField:SetValue(status,lease.original)
+    lease.field:SetValue(lease.sdk,status)
+  end
+  self.localIdentityLease=nil
+end
+function M:refreshLocalIdentity()
   local net=self.owner
-  local uid=B.get(net,'uid')
-  if type(uid)~='string' or uid=='' or B.get(B.get(net,'networkConfig'),'gameServerUrl')~=self.endpoint then return end
-  local sdk=CS.U8.SDK.U8SDKInterface.Instance
-  local sdkUid=sdk and sdk.uid
-  if sdkUid and sdkUid~='' then return end
-  local S=CS.Torappu.UI.AutoChess.Server
-  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
-  local singleton=typeof(S.AutoChessService).BaseType.BaseType:GetField('<s_instance>k__BackingField',flags)
-  local svc=singleton and singleton:GetValue(nil)
-  local mode=localAutoChessField(svc,'m_mode')
-  if not mode or tostring(mode:GetType().Name)~='AutoChessServiceMode' then return end
-  self.localAutoChessJoinSent=self.localAutoChessJoinSent or {}
-  for _,name in ipairs({'m_activeTeamSvr','m_battleSvr'}) do
-    local server=localAutoChessField(mode,name)
-    if server and server.connected then
-      local entry=localAutoChessField(server,'m_entry')
-      local conn=localAutoChessField(localAutoChessField(server,'m_net'),'m_connection')
-      local socket=localAutoChessField(conn,'m_socket')
-      local ip=localAutoChessField(server,'m_ip')
-      local port=localAutoChessField(server,'m_port')
-      if name=='m_activeTeamSvr' and entry and entry.onJoinDone==nil and ip=='127.0.0.1'
-        and type(port)=='number' and entry.svrAddress=='127.0.0.1:'..tostring(port) then
-        setLocalAutoChessPrepareIdentity(uid,flags)
-      end
-      if entry and socket and ip=='127.0.0.1' and type(port)=='number'
-        and entry.svrAddress=='127.0.0.1:'..tostring(port) and entry.onJoinDone~=nil
-        and type(entry.id)=='string' and entry.id~='' and type(entry.svrToken)=='string'
-        and #entry.svrToken==32 and self.localAutoChessJoinSent[name]~=socket then
-        local message=CS.Torappu.SocketNetwork.SvrCom.CommonServerProtocol.CommonJoinUp()
-        message.uid=uid
-        message.svrId=entry.id
-        message.svrToken=entry.svrToken
-        self.localAutoChessJoinSent[name]=socket
-        server:SendMsg(message)
-      end
-    else
-      self.localAutoChessJoinSent[name]=nil
-    end
+  local uid=net and B.get(net,'uid')
+  local active=self.enabled and self.ready and self.loginStarted and self.synced and self.localLicense
+    and self.phase=='synced'
+    and type(self.endpoint)=='string' and self.endpoint:match('^http://127%.0%.0%.1:%d+$')
+    and type(uid)=='string' and uid~=''
+    and B.get(B.get(net,'networkConfig'),'gameServerUrl')==self.endpoint
+  local sdk=active and CS.U8.SDK.U8SDKInterface.Instance
+  local lease=self.localIdentityLease
+  if lease then
+    if sdk and sdk==lease.sdk and net==lease.net and uid==lease.uid and sdk.uid==uid
+      and not localSdkHasCredentials(sdk) then return end
+    self:releaseLocalIdentity()
+  end
+  if not sdk or (sdk.uid and sdk.uid~='') or localSdkHasCredentials(sdk) then return end
+  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),52)
+  local typ=sdk:GetType()
+  local field
+  while typ do
+    field=typ:GetField('m_authStatus',flags)
+    if field then break end
+    typ=typ.BaseType
+  end
+  if not field or not field.FieldType.IsValueType then error('native UID layout unavailable',0) end
+  local uidField=field.FieldType:GetField('uid',flags)
+  if not uidField or uidField.FieldType.FullName~='System.String' then error('native UID field unavailable',0) end
+  local status=field:GetValue(sdk)
+  local original=uidField:GetValue(status)
+  if original and original~='' then return end
+  uidField:SetValue(status,uid)
+  field:SetValue(sdk,status)
+  self.localIdentityLease={sdk=sdk,net=net,uid=uid,field=field,uidField=uidField,original=original}
+  if sdk.uid~=uid or localSdkHasCredentials(sdk) then
+    self:releaseLocalIdentity()
+    error('native UID verification failed',0)
   end
 end
 
 function M:update()
   if not self.enabled then return end
   self:guard(self.route)
-  local joined=pcall(self.sendLocalAutoChessJoin,self)
-  self.localAutoChessJoinError=not joined or nil
+  local identityOk,identityError=pcall(self.refreshLocalIdentity,self)
+  self.localIdentityError=not identityOk and tostring(identityError) or nil
   local ok,err=pcall(self.drawStoryMedalToasts,self)
   if not ok then self.storyMedalsPending={}; self.storyMedalToastError=tostring(err) end
 end
@@ -305,6 +284,7 @@ function M:disable()
   if self.loginStarted then error('本地会话已开始；请正常退出客户端后切换服务，避免混用登录态',0) end
   self:checkRouteOwnership()
   self.enabled=false; self.ready=false
+  self:releaseLocalIdentity()
   self.storyMedalsPending=nil; self.storyMedalsShown=nil; self.storyMedalToastError=nil
   local errors={}
   for i=#self.hooks,1,-1 do
@@ -330,6 +310,7 @@ function M:state()
   return {enabled=self.enabled,installed=self.installed,ready=self.ready==true,phase=self.phase,
     endpoint=self.endpoint or 'http://127.0.0.1:8443',synced=self.synced==true,
     localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=self.applied==true and self.options.historyResources==true,error=self.error,
+    localIdentityActive=self.localIdentityLease~=nil,localIdentityError=self.localIdentityError,
     storyMedalToastError=self.storyMedalToastError}
 end
 return B.register(M)
