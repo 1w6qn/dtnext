@@ -46,6 +46,41 @@ def verify_stage(stage, output):
     return hashlib.sha256(content).hexdigest()
 
 
+def audit_resources(stage, reference):
+    """Compare resource revision and presence of the fixed M01 scene dependencies."""
+    root = stage / "worker_Data" / "StreamingAssets" / "AB" / "Windows"
+
+    def index(path):
+        with path.open("rb") as stream:
+            raw = stream.read(16 * 1024 * 1024 + 1)
+        need(len(raw) <= 16 * 1024 * 1024, "hot update list exceeds 16 MiB")
+        value = json.loads(raw.decode("utf-8-sig"))
+        name = value.get("manifestName")
+        need(isinstance(name, str) and re.fullmatch("[a-f0-9]{32}\\.idx", name),
+             "invalid Windows manifest name")
+        return value, hashlib.sha256(raw).hexdigest()
+
+    expected, expected_hash = index(reference)
+    staged, staged_hash = index(root / "hot_update_list.json")
+    base = "activities/act3autochess/level_act3autochess_m01"
+    required = [
+        expected["manifestName"],
+        "activity/[uc]act3autochess.ab",
+        f"scenes/{base}/level_act3autochess_m01.ab",
+        *(f"battle/prefabs/levelprefabs/{base}/level_act3autochess_m01_sub_{n:02}/"
+          f"level_act3autochess_m01_sub_{n:02}.ab" for n in range(1, 4)),
+    ]
+    reference_names = {row["name"] for row in expected["abInfos"]}
+    need(set(required).issubset(reference_names), "reference does not describe the V3_1 M01 resource set")
+    missing = [name for name in required if not (root / name).is_file()]
+    matched = all(expected.get(key) == staged.get(key)
+                  for key in ("versionId", "manifestName", "manifestVersion"))
+    return {"revisionMatched": matched, "missing": missing,
+            "referenceVersionId": expected.get("versionId"), "stagedVersionId": staged.get("versionId"),
+            "referenceManifestName": expected["manifestName"], "stagedManifestName": staged["manifestName"],
+            "referenceListSha256": expected_hash, "stagedListSha256": staged_hash}
+
+
 def native_spawns(plan, route_count):
     groups = plan.split(";")
     need(1 <= len(groups) <= 32, "invalid native action list")
@@ -62,11 +97,12 @@ def native_spawns(plan, route_count):
     return spawns
 
 
-def probe(stage, env, package, wave_dir, seed, output, timeout=20):
+def probe(stage, env, package, wave_dir, seed, output, timeout=20, resource_index=None):
     need(type(seed) is int and 0 <= seed < 2**64, "seed must be an unsigned 64-bit integer")
     stage, output = stage.resolve(strict=True), output.resolve()
     need(not output.exists(), "output already exists")
     manifest_hash = verify_stage(stage, output)
+    resources = audit_resources(stage, resource_index) if resource_index is not None else None
     source = source_receipts(wave_dir)[0]
     wave = (wave_dir / source["name"]).read_bytes()
     need(hashlib.sha256(wave).hexdigest() == source["sha256"] and b"]====]" not in wave,
@@ -88,7 +124,7 @@ def probe(stage, env, package, wave_dir, seed, output, timeout=20):
               "battleKey": battle["battleKey"], "round": battle["round"], "initialLife": battle["life"],
               "fixture": source, "stageManifestSha256": manifest_hash, "gameAssemblySha256": ASSEMBLY,
               "taskSha256": hashlib.sha256(body).hexdigest(),
-              "diagnostic": str(run_dir / "unity" / "result.json")}
+              "diagnostic": str(run_dir / "unity" / "result.json"), "resourceAudit": resources}
     if native.get("status") == "probe-passed":
         try:
             details = native["nativeReport"]["details"]["results"]
@@ -109,4 +145,7 @@ def probe(stage, env, package, wave_dir, seed, output, timeout=20):
         result.update(fixtureInputMatched=False, blockedAt="offline-worker-failed",
                       workerExitCode=native.get("exitCode"))
     write_once(output, result)
-    return {key: result[key] for key in ("status", "blockedAt", "fixtureInputMatched", "trainingReady")}
+    summary = {key: result[key] for key in ("status", "blockedAt", "fixtureInputMatched", "trainingReady")}
+    if resources is not None:
+        summary.update(resourceRevisionMatched=resources["revisionMatched"], missingCoreAssets=len(resources["missing"]))
+    return summary

@@ -140,6 +140,10 @@ python -B tools/stronghold-lab/native_worker.py --work-dir $work --wave-dir $wav
 
 worker 取 Rust 实验环境第一回合的空棋盘战斗输入，在隔离 Unity 主线程用原生 `LevelData` 解码后，核对敌人顺序、数量、路线索引和出现时间，再调用 `AutoChessLevelEnemyManager.GenerateSelfBattleEnemyData`。已在 V079／Windows 2.7.91 验证解码得到 6 个实例、3 条路线；生成实战计划时缺少由 `BattleController` 托管的 `AutoChessDataCenter`。这是输入诊断，不是原生战报；`ok:true` 表示完成诊断请求，产物仍为 `status:blocked`。该接入不调用 `reportBattle`，不退回 Python 模拟，不生成胜负。
 
+Windows 资源检查：启动 worker 时可再传 `--resource-index <发布包的 hot_update_list.json>`。它对照舞台与发布包的精确资源版本和索引名，并逐项报告 M01 的索引、活动包、主场景和三个子地图。这个检查不等于已经验证传递依赖。实测候选舞台是 `26-10-20-11-10-38-04170990`，规程包是 `26-11-13-06-34-18-84612175`，六个关键资源均未落盘。两个索引都写 `V079`，只比较这个格式版本会错选资源。同步本地服后的实际客户端也显示「协议未开启」，不能用来替代这一轮。
+
+用离线舞台构建器准备正确资源时，可保留现有程序、Unity 运行时参数和 bundle 依赖清单，追加 `--local-resources --resource-root <原始 Windows 资源快照目录> --expected-resource-version 26-11-13-06-34-18-84612175`。构建器校验所选原始文件的大小和校验值，不复制用户存档，不改已安装的游戏，也不会自动下载缺失资源。已有旧舞台不能用改版本字符串的方式替换资源。
+
 ## 训练目标：多模式整局通关率
 
 `clear_rate.py` 以原生**整局自然结算**为目标：通关奖励 1，战败 0；超时、中断、不可运行和缺报都没有奖励标签。阵容评分、剩余生命和首轮诊断不用于这项评估。单人、合作和本地教学的模式按实际 `modeId` 区分，评估计划显式选定目标模式，不把当前尚不支持的模式伪装成已评估。
