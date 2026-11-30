@@ -66,3 +66,26 @@ python -B tools/stronghold-lab/combat_eval.py --env $envExe --package $package -
 本次验证覆盖固定步长 0.1 秒、源出生时刻和轴向路径、可部署低地、范围与方向、地面阻挡容量、对空限制、物理与法术普攻、被阻挡敌人的反击。超时不会自动算作击杀或漏怪。每个结果保存站位、出场与排除棋子、敌人 ID、回合结算和可由 `wave_eval.py --trace` 复放的 `trace`。
 
 这是**实验模拟器**：只支持先锋／冲锋手、铁卫、斗士、术战者和领主六个分支（不含自编模板），用基础属性插值，未模拟技能、天赋、装备、盟约战斗效果、敌人主动技、未被阻挡敌人的远程攻击、随机替换、完整原生地图映射和原生精确索敌。没有把模拟器的击杀或剩余生命当成官服的结果；战斗奖励尚未接入学习循环。
+
+## 原生客户端示范数据
+
+`native_training.py` 使用现有 Windows IL2CPP 桥的主线程只读采样，不依赖 Stronghold-RL 的模拟器或训练器。它复用仓库里的桥传输代码；不会启动客户端、切服、点击、调用下单函数、改存档或请求官服。需要一个**已经连接到明确指定的本地 DoctorateNext 服务**的带桥客户端，进入《规程》极速单人的普通调度阶段。官服、观战、联防、领袖与特殊商店都不采样；状态未同步或战斗训练修改器开启时也拒绝。
+
+从仓库根目录执行，端口改成该本地会话实际端口。先采一次，在游戏里手动做**一个**操作，界面确认变化后再次采样。样本需在同局同回合、120 秒内配对。标签支持 `buy:<槽位>`、`refresh`、`upgrade`；不符合已观测的资金、槽位、刷新或等级变化时拒绝，宁可漏采。
+
+```powershell
+$bridge = './target/client-service-build/debug/il2cpp-bridge.exe'
+$dir = './tools/stronghold-lab/.work/native-demo'
+New-Item -ItemType Directory -Force $dir | Out-Null
+python -B tools/stronghold-lab/native_training.py observe --endpoint http://127.0.0.1:8443 --bridge-exe $bridge --output "$dir/before-01.json"
+# 在本地游戏中只完成一个买入、刷新或升级。
+python -B tools/stronghold-lab/native_training.py observe --endpoint http://127.0.0.1:8443 --bridge-exe $bridge --output "$dir/after-01.json"
+```
+
+建立 `pairs.json`，形如 `[{"before":"before-01.json","after":"after-01.json","action":"buy:0"}, ...]`。至少两局且留出一局后剩至少两条训练示范；建议在多局均衡采集。候选仅表示可负担，不冒充原生完整合法动作掩码。
+
+```powershell
+python -B tools/stronghold-lab/native_training.py learn --pairs "$dir/pairs.json" --output "$dir/native-shop-model.json"
+```
+
+模型训练目标是匹配人类选择，按整局身份划分训练与留出数据；它不输出胜率，不自动执行动作，也不使用模拟器填补缺失样本。原生隔离 worker 的既有回放入口不是《规程》的可用战斗接口。自动重置对局、执行动作及使用原生战斗奖励的训练仍另待接入。
