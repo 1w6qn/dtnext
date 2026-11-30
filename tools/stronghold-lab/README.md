@@ -129,3 +129,25 @@ python -B tools/stronghold-lab/native_worker.py --work-dir $work --wave-dir $wav
 - `importRounds` 读取本地服务已写完的战报；缺行、敌人缺报等不会补成胜负。输出仍标明 `trainingReady:false`，因为原生站位映射与完整胜负标签尚未验证。
 - `learnShop` 消费工作目录里的 `pairs.json` 及其前后样本，输出商店行为排序模型以及按整局留出的示范一致率，不是胜率。
 - 所有请求引用工作目录内的简单文件名，既有产物不会被覆盖。离线跑导入或拟合时可不传桥接参数；`close` 或 stdin 关闭只停止 worker 自己的桥接辅助进程，不启动、退出或操作游戏。
+
+## 离线原生首轮接入
+
+给训练 worker 同时传 `--offline-stage <隔离 Unity 舞台>`、`--env $envExe`、`--package $package`、`--wave-dir $waveDir`，无需客户端或账号。发送：
+
+```json
+{"id":"round-1","op":"probeOfflineRound","seed":4139,"output":"offline-round-01.json"}
+```
+
+worker 取 Rust 实验环境第一回合的空棋盘战斗输入，在隔离 Unity 主线程用原生 `LevelData` 解码后，核对敌人顺序、数量、路线索引和出现时间，再调用 `AutoChessLevelEnemyManager.GenerateSelfBattleEnemyData`。已在 V079／Windows 2.7.91 验证解码得到 6 个实例、3 条路线；生成实战计划时缺少由 `BattleController` 托管的 `AutoChessDataCenter`。这是输入诊断，不是原生战报；`ok:true` 表示完成诊断请求，产物仍为 `status:blocked`。该接入不调用 `reportBattle`，不退回 Python 模拟，不生成胜负。
+
+## 训练目标：多模式整局通关率
+
+`clear_rate.py` 以原生**整局自然结算**为目标：通关奖励 1，战败 0；超时、中断、不可运行和缺报都没有奖励标签。阵容评分、剩余生命和首轮诊断不用于这项评估。单人、合作和本地教学的模式按实际 `modeId` 区分，评估计划显式选定目标模式，不把当前尚不支持的模式伪装成已评估。
+
+```powershell
+python -B tools/stronghold-lab/clear_rate.py --plan plan.json --outcomes completed-runs.json --output clear-rate.json
+```
+
+计划（`schema: dtnext-stronghold-clear-plan-v1`）包含 `activity: act3autochess`、`version: V3_1`、`backend: offline-unity-autochess`、`contentSha256`、`modes`、已固定的留出 `seeds`、`policies`（基线和候选的 SHA-256，依序）。两策略在每种模式用同一批种子。本工具不会自行划分训练与留出种子，切分要由上游固定。
+
+结果包（`schema: dtnext-stronghold-episode-outcomes-v1`）包含同一活动、版本、后端、内容哈希，以及 `episodes`。每项带 `mode`、`seed`、`policySha256`、`status`；自然完成时另带 `termination: natural`、`outcome: clear|defeat` 和唯一 `settlementSha256`。未完成状态是 `blocked`、`timeout`、`interrupted` 或 `no-report`。评分器校验结果包结构和配对覆盖，不认证战报来源。只有两策略在计划内所有模式和种子均完整时才发布等权总通关率与差值，否则只报告各模式完成数及缺失原因。当前原生首轮探针不会产出整局结果包。

@@ -10,6 +10,7 @@ from native_training import (
     DEFAULT_PIPE, NativeBridge, NativeTransportError, learn_pairs, observe_shop, validate_endpoint,
 )
 from native_wave_import import import_rounds
+from offline_battle import probe as probe_offline_battle
 
 SCHEMA = "dtnext-stronghold-native-worker-v1"
 REQUEST_LIMIT = 4096
@@ -20,6 +21,7 @@ OPERATIONS = {
     "describe": set(),
     "observeShop": {"output"},
     "importRounds": {"capture", "output"},
+    "probeOfflineRound": {"output", "seed"},
     "learnShop": {"pairs", "output", "seed"},
     "close": set(),
 }
@@ -51,13 +53,14 @@ def request_from(raw):
 
 
 class Worker:
-    def __init__(self, directory, wave_dir, endpoint, executable, timeout_ms):
+    def __init__(self, directory, wave_dir, endpoint, executable, timeout_ms, offline=None):
         self.directory = directory
         self.wave_dir = wave_dir
         self.endpoint = endpoint
         self.executable = executable
         self.timeout_ms = timeout_ms
         self.bridge = None
+        self.offline = offline
 
     def close(self):
         if self.bridge is not None:
@@ -81,6 +84,7 @@ class Worker:
                     "mode": "mode_single_funny", "operations": sorted(OPERATIONS),
                     "bridgeConfigured": self.executable is not None,
                     "waveFixturesConfigured": self.wave_dir is not None,
+                    "offlineRoundProbeConfigured": self.offline is not None,
                     "gameplayActions": False, "battlePolicyTraining": False}
         if op == "close":
             self.close()
@@ -97,6 +101,12 @@ class Worker:
                 self.close()
                 raise
             return dict(result, artifact=output.name) if result["recorded"] else result
+        if op == "probeOfflineRound":
+            if self.offline is None:
+                raise ValueError("probeOfflineRound requires --offline-stage, --env, --package and --wave-dir")
+            stage, env, package = self.offline
+            return {"artifact": output.name,
+                    **probe_offline_battle(stage, env, package, self.wave_dir, row.get("seed", 4139), output)}
         if op == "importRounds":
             if self.wave_dir is None:
                 raise ValueError("importRounds requires pinned wave fixtures")
@@ -140,6 +150,9 @@ def main():
     parser.add_argument("--wave-dir", type=Path)
     parser.add_argument("--endpoint")
     parser.add_argument("--bridge-exe", type=Path)
+    parser.add_argument("--offline-stage", type=Path)
+    parser.add_argument("--env", type=Path, help="Rust Stronghold environment executable")
+    parser.add_argument("--package", type=Path)
     parser.add_argument("--timeout-ms", type=int, default=4000)
     args = parser.parse_args()
     directory = args.work_dir.resolve()
@@ -160,7 +173,10 @@ def main():
             parser.error(str(error))
         if not bridge.is_file():
             parser.error("--bridge-exe does not exist")
-    worker = Worker(directory, waves, args.endpoint, bridge, args.timeout_ms)
+    offline = (args.offline_stage, args.env, args.package)
+    if any(offline) and (not all(offline) or waves is None):
+        parser.error("--offline-stage, --env, --package and --wave-dir are required together")
+    worker = Worker(directory, waves, args.endpoint, bridge, args.timeout_ms, offline if all(offline) else None)
     try:
         return serve(worker, sys.stdin.buffer, lambda row: print(json.dumps(row, allow_nan=False), flush=True))
     finally:
