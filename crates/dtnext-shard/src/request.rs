@@ -596,6 +596,7 @@ pub enum ShardRequest {
     /// 模块 #2：/building/getThumbnailUrl（只读，200，不写 WAL）。
     GetThumbnailUrl {
         uid: String,
+        solution_ids: Vec<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：/building/upgradeDiyLevel（刷 event.building；WAL op=32）。

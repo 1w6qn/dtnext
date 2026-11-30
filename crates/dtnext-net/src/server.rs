@@ -1599,7 +1599,7 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetThumbnailUrl => {
-            let Some(_req) =
+            let Some(req) =
                 dtnext_contract::request::BuildingGetThumbnailUrlRequest::parse(&body).ok()
             else {
                 return Ok(bad_request());
@@ -1607,6 +1607,7 @@ async fn handle_inner(
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetThumbnailUrl {
                 uid: uid_for_shard,
+                solution_ids: req.solution_ids.unwrap_or_default(),
                 reply,
             })
             .await;

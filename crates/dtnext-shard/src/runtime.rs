@@ -423,8 +423,8 @@ pub(super) fn run_shard(
                 let out = worker.get_assist_report(&uid, now);
                 let _ = reply.send(out);
             }
-            ShardRequest::GetThumbnailUrl { uid, reply } => {
-                let out = worker.get_thumbnail_url(&uid);
+            ShardRequest::GetThumbnailUrl { uid, solution_ids, reply } => {
+                let out = worker.get_thumbnail_url(&uid, &solution_ids);
                 let _ = reply.send(out);
             }
             ShardRequest::UpgradeDiyLevel { uid, now, reply } => {

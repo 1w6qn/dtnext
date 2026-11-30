@@ -1419,13 +1419,13 @@ impl ShardWorker {
     }
 
     /// 模块 #2：/building/getThumbnailUrl（只读，不写 WAL）。
-    fn get_thumbnail_url(&mut self, uid: &str) -> ShardResult {
+    fn get_thumbnail_url(&mut self, uid: &str, solution_ids: &[i64]) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
-        player.get_thumbnail_url_response()
+        player.get_thumbnail_url_response(solution_ids)
     }
 
     /// 模块 #2：/building/upgradeDiyLevel（刷装修事件时间，不扣费）。
