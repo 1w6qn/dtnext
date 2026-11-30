@@ -4581,6 +4581,7 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 stage_id: req.stage_id,
+                start_ts: req.start_ts,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
                 assist_friend: assist.assist_friend,

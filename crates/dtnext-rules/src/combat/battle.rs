@@ -193,7 +193,7 @@ impl StandardBattleStage {
 }
 
 /// battleStart 结果（battleId 由 shard 生成；被拒时为空串）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct StandardBattleStartOutcome {
     pub result: i64,
     pub stage_id: String,
@@ -1987,6 +1987,9 @@ fn quest_start(
         result: 1,
         ..Default::default()
     };
+    if options.is_replay && load_battle_replay(state, stage_id.trim()).is_empty() {
+        return Ok(rejected());
+    }
     if let Some(package) = package {
         if let Some(stage) = resolve_stage_at(package, stage_id.trim(), now) {
             if stage.is_campaign() {
@@ -2787,8 +2790,21 @@ fn battle_finish_checked(
         }
         crate::mission::on_cost_ap(state, package, total_won_ap)?;
     }
-    // 标记已结算：重复提交同一 battleId 由上方 settled 分支返回 result 1。
     ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
+    if pending["entry"].as_str() == Some("quest") {
+        let record = if act9d0_retro {
+            package.record("retro_table", "StageList", &stage.stage_id)
+        } else {
+            stage_record_at(package, &stage.stage_id, started_at)
+        };
+        let eligible = complete_state == COMPLETE_STATE
+            && !assist_friend
+            && !is_practice
+            && multiple.is_none()
+            && (!is_replay || auto_replay_cancelled)
+            && record.and_then(|row| row.bool("CanBattleReplay")) == Some(true);
+        ext_set(state, &["battle", PENDING_BATTLE, "replaySaveEligible"], json!(eligible))?;
+    }
     let mut outcome = StandardBattleFinishOutcome {
         applied: true,
         result: 0,
@@ -4083,6 +4099,18 @@ pub fn save_battle_replay(
     let Some(stage_id) = replay_stage_for_battle(state, battle_id) else {
         return Ok(None);
     };
+    let pending = ext_get(state, &["battle", PENDING_BATTLE])
+        .filter(|pending| pending["battleId"].as_str() == Some(battle_id));
+    // 联锁和剿灭有独立的凭证/录像流程，不采用普通三星存档规则。
+    if !crate::interlock::stage_belongs(&stage_id)
+        && !stage_id.starts_with("camp_")
+        && !pending.as_ref().is_some_and(|pending| {
+            pending["settled"].as_i64() == Some(1)
+                && pending["replaySaveEligible"].as_bool() == Some(true)
+        })
+    {
+        return Ok(None);
+    }
     if crate::interlock::stage_belongs(&stage_id)
         && !crate::interlock::save_replay_setup(state, &stage_id, battle_id)?
     {
@@ -4122,8 +4150,12 @@ pub fn save_battle_replay(
 
 /// 读取回放（缺失/空 → 空串，与参考实现 `getBattleReplay` 缺省一致）。
 pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
+    if state.get_i64(&[DUNGEON, "stages", stage_id, "hasBattleReplay"]) != Some(1) {
+        return String::new();
+    }
     state
         .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage_id])
+        .filter(|replay| !replay.trim().is_empty())
         .unwrap_or_default()
 }
 

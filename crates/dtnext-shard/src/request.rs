@@ -1572,6 +1572,7 @@ pub enum ShardRequest {
         uid: String,
         now: i64,
         stage_id: Option<String>,
+        start_ts: Option<i64>,
         use_practice_ticket: bool,
         squad: serde_json::Value,
         assist_friend: Option<String>,

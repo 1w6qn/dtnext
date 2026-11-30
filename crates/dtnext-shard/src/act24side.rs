@@ -60,6 +60,7 @@ impl ShardWorker {
                     uid,
                     now,
                     Some(&stage_id),
+                    None,
                     use_practice_ticket,
                     &squad,
                     assist_friend.as_deref(),
