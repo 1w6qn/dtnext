@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::{
     boss::{BossSimulation, StepAction},
-    economy::{BoardCells, Economy},
+    economy::Economy,
     effects::{BondLayerChange, EffectContext, EffectState},
     season,
     special_preparation::{BountyEffect, SpecialPreparation},
@@ -749,9 +749,9 @@ fn begin_round(
         .effects
         .begin_round(season, &run.band_id, run.round, base_income)?;
     if round.boss_id.is_empty() {
-        run.economy.board_cells = BoardCells::single_normal();
+        run.economy.use_solo_normal_board(data.is_legacy());
     } else {
-        run.economy.use_solo_boss_board();
+        run.economy.use_solo_boss_board(data.is_legacy());
     }
     run.economy
         .begin_round(data, season, &run.mode_id, &run.squad, run.round, income)?;
@@ -1164,6 +1164,10 @@ pub fn socket_command(
         return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
     }
     let season = run.season(data)?;
+    let corrected_boss_board = !data.is_legacy()
+        && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
+        && run.rounds.get(&run.round).is_some_and(|round| !round.boss_id.is_empty())
+        && run.economy.use_solo_boss_board(false);
     let changed = match (team, action, run.phase) {
         (_, "connect" | "tick", _) => {
             let previous = run.phase;
@@ -1276,7 +1280,7 @@ pub fn socket_command(
         }
         _ => return Err(RuleError::bad_request("当前卫戍协议相位不接受该操作")),
     };
-    if changed {
+    if changed || corrected_boss_board {
         run.save(state)?;
     }
     Ok(run.view(team, data))
