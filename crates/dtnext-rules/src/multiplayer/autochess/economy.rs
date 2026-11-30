@@ -697,15 +697,24 @@ impl Economy {
                 continue;
             }
             let template = record["activeConditionTemplate"].as_str().unwrap_or("");
-            let golden = template == "count_threshold_upward_golden";
+            let scope = &record["activeCondition"];
+            let golden = template == "count_threshold_upward_golden"
+                || scope.as_str() == Some("BOARD_ALL_CHESS")
+                || scope.as_i64() == Some(3);
             let downward = template == "count_threshold_downward";
-            let include_bench = !downward
+            let include_bench = !(downward || golden)
                 && record["isActiveInDeck"].as_bool().unwrap_or_else(|| {
-                    record["activeCondition"].as_str() == Some("BOARD_AND_DECK")
-                        || record["activeCondition"].as_i64() == Some(1)
+                    scope.as_str() == Some("BOARD_AND_DECK") || scope.as_i64() == Some(1)
                 });
             let counted = self.characters.values().filter(|unit| {
-                if !include_bench && !self.is_deployed(unit.inst_id) {
+                if !self.is_deployed(unit.inst_id)
+                    && !(include_bench
+                        && self.positions.get(&unit.inst_id).is_some_and(|position| {
+                            self.board_cells
+                                .character_bench
+                                .contains(&position.position)
+                        }))
+                {
                     return false;
                 }
                 let chess = &season["charChessDataDict"][&unit.chess_id];
@@ -717,10 +726,11 @@ impl Economy {
                         .is_some_and(|ids| ids.iter().any(|bond| bond.as_str() == Some(id)))
                 }
             });
-            let char_cnt = if downward {
-                // This template counts pieces placed on the battlefield, not unique operators.
+            let char_cnt = if golden {
+                // Elite-only thresholds count every deployed elite, including duplicates.
                 counted.count()
             } else {
+                // Normal and elite versions of one operator count once, including for 独行.
                 counted
                     .map(|unit| {
                         season["chessNormalIdLookupDict"][&unit.chess_id]
@@ -1414,7 +1424,7 @@ mod bond_tests {
     use serde_json::json;
 
     #[test]
-    fn standalone_bond_tracks_deployed_instances_and_explicit_deactivation() {
+    fn standalone_bond_counts_distinct_deployed_operators_and_reports_deactivation() {
         let season = json!({
             "bondInfoDict": {
                 "soloShip": {
@@ -1425,11 +1435,14 @@ mod bond_tests {
                     "isActiveInDeck": false,
                     "noStack": true
                 },
-                "control": {"identifier": 1, "activeCount": 2}
+                "golden": {"identifier": 22, "activeConditionTemplate": "count_threshold_upward_golden", "activeCount": 2},
+                "control": {"identifier": 1, "activeCount": 2},
+                "bench": {"identifier": 2, "activeCount": 1, "activeCondition": 1}
             },
             "charChessDataDict": {
                 "unit": {"bondIds": ["soloShip", "control"]},
-                "promoted": {"bondIds": ["soloShip", "control"]}
+                "promoted": {"bondIds": ["soloShip", "control"], "isGolden": true},
+                "other": {"bondIds": ["soloShip", "control", "bench"]}
             },
             "chessNormalIdLookupDict": {"promoted": "unit"}
         });
@@ -1468,13 +1481,26 @@ mod bond_tests {
 
         check(&mut economy, 1, true);
         economy.positions.get_mut(&2).unwrap().position = right;
-        check(&mut economy, 2, false);
+        economy.characters.get_mut(&2).unwrap().chess_id = "promoted".into();
+        check(&mut economy, 1, true);
         assert_eq!(economy.bonds["control"].char_cnt, 1);
         assert!(!economy.bonds["control"].is_active);
+        assert_eq!(economy.bonds["golden"].char_cnt, 1);
 
-        economy.positions.get_mut(&2).unwrap().position = -1;
         economy.characters.get_mut(&1).unwrap().chess_id = "promoted".into();
         check(&mut economy, 1, true);
+        assert_eq!(economy.bonds["golden"].char_cnt, 2);
+        assert!(economy.bonds["golden"].is_active);
+
+        economy.characters.get_mut(&2).unwrap().chess_id = "other".into();
+        check(&mut economy, 2, false);
+
+        economy.positions.get_mut(&2).unwrap().position = -1;
+        check(&mut economy, 1, true);
+        assert!(economy.bonds["bench"].is_active);
+        economy.positions.remove(&2);
+        check(&mut economy, 1, true);
+        assert!(!economy.bonds.contains_key("bench"));
 
         economy.positions.get_mut(&1).unwrap().position = 0;
         check(&mut economy, 0, false);
