@@ -239,6 +239,7 @@ pub struct ShardOptions {
     pub require_storage_on_start: bool,
     pub autochess_hidden_boss: Option<serde_json::Value>,
     pub autochess_season_path: Option<PathBuf>,
+    pub autochess_regulation_path: Option<PathBuf>,
     /// 共享只读内容包（mmap + schema，Arc 计数）。
     pub package: Option<Arc<Package>>,
     pub stage_drop_patterns_path: Option<PathBuf>,
@@ -283,6 +284,7 @@ impl Default for ShardOptions {
             require_storage_on_start: false,
             autochess_hidden_boss: None,
             autochess_season_path: None,
+            autochess_regulation_path: None,
             package: None,
             stage_drop_patterns_path: None,
             config: None,

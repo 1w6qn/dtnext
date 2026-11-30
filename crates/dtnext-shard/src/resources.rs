@@ -361,7 +361,7 @@ impl ShardResources {
         let autochess = package.as_deref()
             .and_then(dtnext_rules::autochess::AutoChessData::load)
             .map(|mut data| {
-                if let Some(gate) = autochess_gate.filter(|_| !data.is_legacy()) {
+                if let Some(gate) = autochess_gate.clone().filter(|_| !data.is_legacy()) {
                     data.hidden_boss_gate = gate;
                 }
                 data
@@ -371,6 +371,23 @@ impl ShardResources {
             (autochess, None)
         } else {
             (None, autochess)
+        };
+        let autochess = if let Some(path) = &options.autochess_regulation_path {
+            let package = package.as_ref().context("规程活动配置需要数据包")?;
+            let bytes = std::fs::read(path)
+                .with_context(|| format!("读取规程活动表 {}", path.display()))?;
+            let mut hash = Sha256::new();
+            hash.update(package.content_hash.as_bytes());
+            hash.update(&bytes);
+            let mut data = dtnext_rules::autochess::AutoChessData::load_regulation_json(
+                format!("{:x}", hash.finalize()), &bytes,
+            ).with_context(|| format!("解析规程 V3_1 活动表 {}", path.display()))?;
+            if let Some(gate) = autochess_gate {
+                data.hidden_boss_gate = gate;
+            }
+            Some(Arc::new(data))
+        } else {
+            autochess
         };
         let autochess_season = if let Some(path) = &options.autochess_season_path {
             let package = package.as_ref().context("历史卫戍协议需要内容包")?;
