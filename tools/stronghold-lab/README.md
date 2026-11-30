@@ -25,4 +25,23 @@ python -B tools/stronghold-lab/train.py --env $envExe --package $package evaluat
 
 首个任务是 3 个连续休整期，固定 `mode_single_funny`、`band_amiya` 和合成招募阵容（常规可见的棋子，不使用账号持有情况）。开放招募、购装、刷新、升级、空槽装备和结束回合，每回合最多 16 个经营动作。尚不开放站位、售卖、冻结、替换装备及主动指令；不生成敌人或模拟战斗。
 
-评估分数是实验目标：普通干员为 `3 + 等阶`，精锐乘 4，每件已装备道具加 2，每级调度中心（初始等级除外）加 3，单步奖励为分数变化。它**不是胜率或原生强度**。接下来应当先接入带真实敌人与波次的单局结算，再用实际战斗指标替代代理分数，而非先增大模型。
+评估分数是实验目标：普通干员为 `3 + 等阶`，精锐乘 4，每件已装备道具加 2，每级调度中心（初始等级除外）加 3，单步奖励为分数变化。它**不是胜率或原生强度**。实际战斗的训练应接入能产生真实结算结果的战斗后端，而非增大代理任务模型。
+
+## 固定波次回放
+
+不传 `--wave-dir` 时，原休整训练协议和奖励不变。固定波次模式另用 `dtnext-stronghold-wave-replay-v1`，不让旧训练器误用新奖励。它读取规程 V3_1 [固定版本的前三个独立波次文件](https://github.com/Kengxxiao/ArknightsGameData/tree/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata/levels/activities/act3autochess)，不是 `m01` 底图中的初始化占位怪。只处理 `waves` 的固定主波次，不推断活动分支、随机敌人替换、联防或 Boss。三回合是**实验切片，不是完整模式**。
+
+```powershell
+$waveDir = './tools/stronghold-lab/.work/v3_1-levels'
+New-Item -ItemType Directory -Force $waveDir | Out-Null
+$source = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata/levels/activities/act3autochess'
+foreach ($round in 1..3) {
+    $file = 'level_act3autochess_{0:00}.json' -f $round
+    Invoke-WebRequest -Uri "$source/$file" -OutFile (Join-Path $waveDir $file)
+}
+python -B tools/stronghold-lab/wave_eval.py --env $envExe --package $package --wave-dir $waveDir --no-defense-seed 4139 --output tools/stronghold-lab/.work/no-defense.json
+```
+
+评估入口逐一校验原始源文件的 SHA-256；原始文件和结果留在本地。结束休整后环境进入 `battle`，给出敌人键、等级、实例 ID、出生时间、路线和阵容。结果以 `reportBattle` 提交：`battleKey` 绑定种子、回合和动作历史，`defeated` 和 `escaped` 必须不重叠且完整覆盖本回合发出的实例。实例 ID 是实验室按源动作展开的编号，并非原生网络 ID。使用单人规则的扣血公式，起始生命读取策略数据；剩余生命归零或第三回合结算后终止。每步奖励是剩余生命变化。
+
+`wave_eval.py --trace <文件>` 可复放外部战报，JSON 形状为 `{"seed":4139,"rounds":[{"round":1,"preparationActions":[],"battleKey":"...","defeated":[],"escaped":[1,2,3,4,5,6]}]}`，实际文件需写到终局。对外部战报只验证实例与结算，不证明击杀来自原生客户端。内置空阵对照实测 6、15、22 个敌人全部漏过，生命为 25→19→4→0。**没有模拟寻路、交战、技能或计算胜率，不能用此回放器训练战斗策略。**

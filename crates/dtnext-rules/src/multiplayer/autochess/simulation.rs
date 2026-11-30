@@ -995,6 +995,10 @@ fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
     Ok(())
 }
 
+pub(super) fn remaining_life(hp: i64, life_loss: i64) -> i64 {
+    hp.saturating_sub(life_loss).max(0)
+}
+
 fn end_round(
     run: &mut Run,
     data: &AutoChessData,
@@ -1027,7 +1031,7 @@ fn end_round(
         .flat_map(|(instances, _)| instances)
         .filter(|id| unique.contains(&i64::from(*id)))
         .count() as i64;
-    run.hp = run.hp.saturating_sub(life_loss).max(0);
+    run.hp = remaining_life(run.hp, life_loss);
     credit_bounties(run, args)?;
     run.effects
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
