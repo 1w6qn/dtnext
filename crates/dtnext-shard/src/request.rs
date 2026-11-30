@@ -10,6 +10,11 @@ use dtnext_rules::vec_break::Version as VecBreakVersion;
 mod rlv2;
 pub use rlv2::{Rlv2Command, Rlv2SarkazCommand};
 
+pub struct NativeQuestAssist {
+    pub request_key: String,
+    pub stale: bool,
+}
+
 pub enum TeamQuestCommand {
     Refresh,
     Confirm { mission_ids: Vec<String> },
@@ -1578,6 +1583,7 @@ pub enum ShardRequest {
         assist_friend: Option<String>,
         provider_uid: Option<String>,
         provider_is_friend: bool,
+        native_assist: Option<NativeQuestAssist>,
         is_replay: bool,
         is_retro: bool,
         six_star_tags: Option<Vec<String>>,

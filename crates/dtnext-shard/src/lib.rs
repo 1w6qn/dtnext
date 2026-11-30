@@ -96,7 +96,7 @@ pub use request::{
     FireworkWorkshopCommand,
     Act3D0Command, Act42D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, InterlockCommand, MailGrantItem,
-    MainlineBpClaim, Rlv2Command, Rlv2SarkazCommand, ShardRequest, StoryCollectionLegacyCommand,
+    MainlineBpClaim, NativeQuestAssist, Rlv2Command, Rlv2SarkazCommand, ShardRequest, StoryCollectionLegacyCommand,
 };
 pub use dtnext_rules::act12d6::Command as Act12D6Command;
 pub use router::{
@@ -4910,6 +4910,7 @@ impl ShardWorker {
         assist_friend: Option<&str>,
         provider_uid: Option<&str>,
         provider_is_friend: bool,
+        native_assist: Option<&NativeQuestAssist>,
         is_replay: bool,
         is_retro: bool,
         six_star_tags: Option<&[String]>,
@@ -4924,6 +4925,7 @@ impl ShardWorker {
             start_ts, stage, use_practice_ticket, squad, assist_friend, provider_uid,
             is_replay, is_retro, six_star_tags,
         ]));
+        let stale_assist = native_assist.is_some_and(|assist| assist.stale);
         if act24_id.is_none() {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let login_time = dtnext_rules::tower::login_time_of(&mut player.player);
@@ -4933,7 +4935,12 @@ impl ShardWorker {
                     && pending["loginTime"].as_i64() == Some(login_time))
             {
                 let settled = pending["settled"].as_i64() == Some(1);
-                let same_start = start_key.as_ref().is_some_and(|key| pending.get("startKey") == Some(key));
+                let same_start = start_key.as_ref().is_some_and(|key| pending.get("startKey") == Some(key))
+                    && match pending["startAssistKey"].as_str() {
+                        Some(key) => native_assist.is_some_and(|assist| assist.request_key == key),
+                        // Pre-upgrade receipts can never authorize bypassing live validation.
+                        None => !stale_assist,
+                    };
                 if !settled && same_start {
                     let outcome: dtnext_rules::StandardBattleStartOutcome = serde_json::from_value(pending["startOutcome"].clone())
                         .map_err(|err| ShardError::internal(err.to_string()))?;
@@ -4944,11 +4951,14 @@ impl ShardWorker {
                     });
                     return self.quest_battle_start_receipt(uid, &outcome, false, delta);
                 }
-                if !settled || (same_start && start_ts.is_some()) {
+                if !stale_assist && (!settled || (same_start && start_ts.is_some())) {
                     let rejected = dtnext_rules::StandardBattleStartOutcome { result: 1, ..Default::default() };
                     return self.quest_battle_start_receipt(uid, &rejected, false, None);
                 }
             }
+        }
+        if stale_assist {
+            return Err(RuleError::bad_request("助战已失效，请刷新助战列表").into());
         }
         let (outcome, mut prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -5026,6 +5036,13 @@ impl ShardWorker {
                     ("startDelta", serde_json::json!(delta)),
                 ] {
                     dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", name], value)?;
+                }
+                if let Some(assist) = native_assist {
+                    dtnext_rules::ext::ext_set(
+                        &mut prepared,
+                        &["battle", "pendingBattle", "startAssistKey"],
+                        serde_json::json!(&assist.request_key),
+                    )?;
                 }
             }
             if auto_deploy.is_some() {
