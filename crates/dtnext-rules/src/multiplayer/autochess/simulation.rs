@@ -777,9 +777,40 @@ fn begin_round(
     Ok(())
 }
 
+/// The V3_1 solo levels' real-second combat limits, independently of
+/// turnInfo.normalPhaseTime (the preparation budget). The native client
+/// runs the battle; the server only supplies the countdown/clock boundary.
+fn regulation_solo_combat_seconds(version: &str, mode: &str, round: u8, boss: bool) -> Option<i64> {
+    if version != super::data::VERSION_ID {
+        return None;
+    }
+    let fast = mode == "mode_single_funny";
+    let graded = mode.strip_prefix("mode_single_")
+        .and_then(|level| level.parse::<u8>().ok()).is_some_and(|level| (1..=20).contains(&level));
+    if !fast && !graded {
+        return None;
+    }
+    if boss {
+        return Some(120);
+    }
+    let limits = [45, 45, 55, 55, 55, 70, 85, 85, 95, 95, 115, 115, 115];
+    let usable = if fast { &limits[..8] } else { &limits[..] };
+    usable.get(usize::from(round.checked_sub(1)?)).copied()
+}
+
 fn begin_battle(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
-    let round = &run.rounds[&run.round];
+    let round = run.rounds.get_mut(&run.round)
+        .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
+    let combat_seconds = regulation_solo_combat_seconds(
+        &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
+    );
+    if !round.boss_id.is_empty() {
+        if let Some(seconds) = combat_seconds {
+            // The transport and the boss state must start overtime together.
+            round.boss_reduce_seconds = seconds;
+        }
+    }
     run.boss = if round.boss_id.is_empty() {
         None
     } else {
@@ -818,10 +849,10 @@ fn begin_battle(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError
     run.phase = Phase::Battle;
     // The client displays the normal-phase cutoff and reports the actual
     // battle result. The server must not invent a result at the cutoff.
-    run.deadline = if run.boss.is_none() {
-        now.saturating_add(round.preparation_seconds)
-    } else {
-        0
+    run.deadline = match combat_seconds {
+        Some(seconds) => now.saturating_add(seconds),
+        None if run.boss.is_none() => now.saturating_add(round.preparation_seconds),
+        None => 0,
     };
     Ok(())
 }
@@ -1040,7 +1071,14 @@ fn end_round(
         .flat_map(|(instances, _)| instances)
         .filter(|id| unique.contains(&i64::from(*id)))
         .count() as i64;
-    run.hp = remaining_life(run.hp, life_loss);
+    // V3_1 solo caps the LP loss per normal round, while the original
+    // reported escapes still feed bounty and native report processing.
+    let charged = if run.version_id == super::data::VERSION_ID {
+        life_loss.min(10)
+    } else {
+        life_loss
+    };
+    run.hp = remaining_life(run.hp, charged);
     credit_bounties(run, args)?;
     run.effects
         .record_self_battle_survivors(season, &mut run.economy, &args["characters"])?;
@@ -1556,4 +1594,25 @@ fn finish_report_response() -> Value {
         "unusualRewards": [], "overrideRewards": [], "additionalRewards": [],
         "diamondMaterialRewards": [], "furnitureRewards": [],
     })
+}
+
+#[cfg(test)]
+mod regulation_solo_timing_tests {
+    use super::*;
+
+    #[test]
+    fn combat_countdown_uses_real_seconds_for_the_matching_solo_mode() {
+        for (mode, round, boss, expected) in [
+            ("mode_single_funny", 1, false, Some(45)),
+            ("mode_single_funny", 8, false, Some(85)),
+            ("mode_single_funny", 9, true, Some(120)),
+            ("mode_single_funny", 9, false, None),
+            ("mode_single_20", 13, false, Some(115)),
+            ("mode_single_20", 14, true, Some(120)),
+            ("mode_multi_funny", 1, false, None),
+        ] {
+            assert_eq!(regulation_solo_combat_seconds("V3_1", mode, round, boss), expected);
+        }
+        assert_eq!(regulation_solo_combat_seconds("other", "mode_single_20", 1, false), None);
+    }
 }
