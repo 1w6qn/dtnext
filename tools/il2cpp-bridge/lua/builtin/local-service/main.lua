@@ -203,9 +203,64 @@ function M:enable()
     error(self.error or err,0)
   end
 end
+
+-- The native SDK identity is deliberately absent on a loopback login.
+-- Supply the authenticated Networker UID to the stock room-join message only.
+local function localAutoChessField(object, name)
+  local ty=object and object:GetType()
+  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+  while ty do
+    local field=ty:GetField(name,flags)
+    if field then return field:GetValue(object) end
+    ty=ty.BaseType
+  end
+end
+function M:sendLocalAutoChessJoin()
+  if not self.enabled or not self.ready or not self.synced or not self.localLicense
+    or type(self.endpoint)~='string' or not self.endpoint:match('^http://127%.0%.0%.1:%d+$') then return end
+  local net=self.owner
+  local uid=B.get(net,'uid')
+  if type(uid)~='string' or uid=='' or B.get(B.get(net,'networkConfig'),'gameServerUrl')~=self.endpoint then return end
+  local sdk=CS.U8.SDK.U8SDKInterface.Instance
+  local sdkUid=sdk and sdk.uid
+  if sdkUid and sdkUid~='' then return end
+  local S=CS.Torappu.UI.AutoChess.Server
+  local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
+  local singleton=typeof(S.AutoChessService).BaseType.BaseType:GetField('<s_instance>k__BackingField',flags)
+  local svc=singleton and singleton:GetValue(nil)
+  local mode=localAutoChessField(svc,'m_mode')
+  if not mode or tostring(mode:GetType().Name)~='AutoChessServiceMode' then return end
+  self.localAutoChessJoinSent=self.localAutoChessJoinSent or {}
+  for _,name in ipairs({'m_activeTeamSvr','m_battleSvr'}) do
+    local server=localAutoChessField(mode,name)
+    if server and server.connected then
+      local entry=localAutoChessField(server,'m_entry')
+      local conn=localAutoChessField(localAutoChessField(server,'m_net'),'m_connection')
+      local socket=localAutoChessField(conn,'m_socket')
+      local ip=localAutoChessField(server,'m_ip')
+      local port=localAutoChessField(server,'m_port')
+      if entry and socket and ip=='127.0.0.1' and type(port)=='number'
+        and entry.svrAddress=='127.0.0.1:'..tostring(port) and entry.onJoinDone~=nil
+        and type(entry.id)=='string' and entry.id~='' and type(entry.svrToken)=='string'
+        and #entry.svrToken==32 and self.localAutoChessJoinSent[name]~=socket then
+        local message=CS.Torappu.SocketNetwork.SvrCom.CommonServerProtocol.CommonJoinUp()
+        message.uid=uid
+        message.svrId=entry.id
+        message.svrToken=entry.svrToken
+        self.localAutoChessJoinSent[name]=socket
+        server:SendMsg(message)
+      end
+    else
+      self.localAutoChessJoinSent[name]=nil
+    end
+  end
+end
+
 function M:update()
   if not self.enabled then return end
   self:guard(self.route)
+  local joined=pcall(self.sendLocalAutoChessJoin,self)
+  self.localAutoChessJoinError=not joined or nil
   local ok,err=pcall(self.drawStoryMedalToasts,self)
   if not ok then self.storyMedalsPending={}; self.storyMedalToastError=tostring(err) end
 end

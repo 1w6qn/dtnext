@@ -9,7 +9,7 @@ use dtnext_core::Clock;
 use dtnext_shard::ShardRequest;
 use serde_json::{json, Value};
 use tokio::{
-    io::AsyncWrite,
+    io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
     sync::{oneshot, Semaphore},
     task::JoinSet,
@@ -153,22 +153,79 @@ impl Ticket<'_> {
     }
 }
 
+// The native transport can send its initial heartbeat before dispatching
+// the room join on the next Unity update. It remains unauthenticated until
+// a valid JOIN_UP is processed; no room command can run here.
+async fn read_join(
+    reader: &mut (impl AsyncRead + Unpin),
+    writer: &mut (impl AsyncWrite + Unpin),
+    clock: Clock,
+) -> io::Result<Option<Frame>> {
+    let mut early_heartbeats = 0;
+    while let Some(frame) = codec::read_frame(reader, MAX_PAYLOAD).await? {
+        match frame.message_id {
+            wire::JOIN_UP => return Ok(Some(frame)),
+            wire::HEARTBEAT_UP if early_heartbeats < 2 => {
+                let mut heartbeat = Heartbeat::decode(&frame.body)?;
+                heartbeat.time = clock.server_time_seconds();
+                send(writer, Frame {
+                    message_id: wire::HEARTBEAT_DN,
+                    body: heartbeat.encode(),
+                }).await?;
+                early_heartbeats += 1;
+                tracing::debug!("AutoChess replied to pre-join heartbeat");
+            }
+            message_id => {
+                tracing::debug!(message_id, payload_len = frame.body.len(), "AutoChess unexpected pre-join message");
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "AutoChess join required"));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod pre_join_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn heartbeat_before_join_does_not_close_the_socket() {
+        let (mut client, server) = tokio::io::duplex(256);
+        let (mut reader, mut writer) = tokio::io::split(server);
+        let test = async {
+            codec::write_frame(&mut client, wire::HEARTBEAT_UP,
+                &Heartbeat { sequence: 42, time: 0 }.encode()).await.unwrap();
+            let response = codec::read_frame(&mut client, 256).await.unwrap().unwrap();
+            assert_eq!(response.message_id, wire::HEARTBEAT_DN);
+            assert_eq!(Heartbeat::decode(&response.body).unwrap(), Heartbeat { sequence: 42, time: 100 });
+            codec::write_frame(&mut client, wire::JOIN_UP, &[]).await.unwrap();
+        };
+        let server = read_join(&mut reader, &mut writer, Clock::new(Some(100)));
+        let (_, result) = tokio::join!(test, server);
+        assert_eq!(result.unwrap().unwrap().message_id, wire::JOIN_UP);
+    }
+
+    #[tokio::test]
+    async fn room_actions_still_require_an_authenticated_join() {
+        let (mut client, server) = tokio::io::duplex(256);
+        let (mut reader, mut writer) = tokio::io::split(server);
+        codec::write_frame(&mut client, wire::TEAM_START_MATCH_UP, &[]).await.unwrap();
+        let result = read_join(&mut reader, &mut writer, Clock::new(Some(100))).await;
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+}
+
 async fn connection(
     stream: TcpStream, clock: Clock, state: &ServerState, capture: Option<&Arc<Capture>>,
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let (mut reader, mut writer) = stream.into_split();
-    let Some(frame) =
-        time::timeout(JOIN_TIMEOUT, codec::read_frame(&mut reader, MAX_PAYLOAD)).await??
-    else {
+    let Some(frame) = time::timeout(
+        JOIN_TIMEOUT,
+        read_join(&mut reader, &mut writer, clock),
+    ).await?? else {
         return Ok(());
     };
-    if frame.message_id != wire::JOIN_UP {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "AutoChess join required",
-        ));
-    }
     let join = JoinRequest::decode(&frame.body)?;
     let room_code = (join.server_id.len() == 6
         && join.server_id.bytes().all(|byte| byte.is_ascii_digit()))
@@ -188,14 +245,20 @@ async fn connection(
         cooperative: room_code || room_scene,
         legacy_season: false,
     };
-    let joined = if valid_shape && state.autochess_uid_is_valid(ticket.join.uid) {
-        ticket
-            .command(state, clock, "connect", json!({}))
-            .await
-            .ok()
+    let valid_uid = state.autochess_uid_is_valid(ticket.join.uid);
+    let joined = if valid_shape && valid_uid {
+        match ticket.command(state, clock, "connect", json!({})).await {
+            Ok(snapshot) => Some(snapshot),
+            Err(error) => {
+                tracing::debug!(kind = ?error.kind(), "AutoChess join refused by player shard");
+                None
+            }
+        }
     } else {
+        tracing::debug!(valid_shape, valid_uid, "AutoChess join rejected");
         None
     };
+    tracing::debug!(accepted = joined.is_some(), team, "AutoChess join processed");
     let error = if joined.is_some() {
         ""
     } else {
