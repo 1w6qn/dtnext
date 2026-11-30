@@ -24,7 +24,7 @@
 | queryMatch | 排队过程中查询状态，或取消/离开 | `activityId, needLeave → result, team`；等待、撤销或得到下一步房间票 | 静态；直引：`AutoChessSoloMatchingDialog._CreateMatchQueryRequest` 0x289d590 |
 | report | 从联机成员相关界面选择举报原因并确认 | `activityId, uid, reasons → 通用回包`；成功/失败提示由原生弹窗处理，没核验具体文案 | 直引：`AutoChessSettleGameTeamViewModel.GenReportPanelInputParam` 0x28e2540 |
 | multiBattleStart | 战斗票有效、客户端开始加载对局场景，重连也可触发 | `activityId, sceneId → result, battleId`；登记本次战斗；进休整还需 TCP 303/302 | PC 200 且后续原生计划实测 44 条；直引：`AutoChessStartMultiBattleServiceConfig.get_serviceCode` 0x28283d0 |
-| multiBattleFinish | 客户端结束战斗场景并上传战报；不是普通回合完成 | `activityId, sceneId, data?, battleData? → 通用战斗结束结构`；错误可打断回到结算流程，奖励和赛季记录不靠此接口发放 | 原生曾观察到 400，不能判定为胜利或已结算；服务端 `validate_finish_report`；直引：`AutoChessUtil._DoBattleStart` 0x2835130 |
+| multiBattleFinish | 客户端结束战斗场景并上传战报；不是普通回合完成 | `activityId, sceneId, data?, battleData? → 通用战斗结束结构`；错误可打断回到结算流程，奖励和赛季记录不靠此接口发放 | PC 两次退场回调返回 400（22:18:05、22:30:52 UTC+8，未捕获正文），随后 `syncInfo`、`getSceneInfo`、`multiBattleStart` 均为 200。现代单人场景已开始、场景 ID 相符且已入 `paused` 时，此回调只确认退场，不设置 `finishedLog`、不结算、不发奖。其余阶段仍经 `validate_finish_report` 校验；新实现的原生退场待复测。直引：`AutoChessUtil._DoBattleStart` 0x2835130 |
 | settleGame | 进结算状态；已结束的旧局也可在终端进入结算；放弃是另一路 | `activityId, quitBattle → result, gameSettleData, delta`；显示回合、得分与奖励；普通请求不结算仍暂停的局 | PC 重连后实测 200、模拟完成及分数；`AutoChessSettleGameState._SendSettleGameReq/_OnSettleGameProceed/_LoadFromSettleData` |
 | settleLike | 联机结算选择给其他玩家点赞；TCP 也有点赞帧 | `activityId, uid → delta/pushMessage`；按钮/点赞状态随结果更新，未核验具体客户端分支 | 静态；`AutoChessPrepareController._EventOnSettleGameLikeOther/_HandleSceneSettleLikeRet` |
 | getGoodList | 打开卫戍协议商店或刷新轮换 | `shopId → data, nextSyncTime`；构建商品列表及刷新边界 | 静态；模板商店，具体控件待核 |
