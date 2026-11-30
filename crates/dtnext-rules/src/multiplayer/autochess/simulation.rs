@@ -1035,6 +1035,12 @@ fn round_enemy_ranges(
         })
 }
 
+// Original V3_1 scene plans also use types 8 and 9. They occur in
+// ordinary waves as well as boss rounds and must retain their wire IDs.
+fn valid_native_enemy_type(version: &str, enemy_type: u8) -> bool {
+    enemy_type <= 7 || (version == super::data::VERSION_ID && matches!(enemy_type, 8 | 9))
+}
+
 fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
     let plan: Vec<EnemyPlan> = serde_json::from_value(args["roundEnemies"].clone())
         .map_err(|_| RuleError::bad_request("错误的卫戍协议敌波清单"))?;
@@ -1046,7 +1052,7 @@ fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
             *total += u32::from(spawn.count);
             spawn.effect_instance_id != 0
                 || spawn.is_treasure()
-                || spawn.enemy_type > 7
+                || !valid_native_enemy_type(&run.version_id, spawn.enemy_type)
                 || spawn.enemy_key.len() > 128
                 || spawn.enemy_key.is_empty()
                 || spawn.count == 0
@@ -1638,6 +1644,16 @@ fn finish_report_response() -> Value {
 #[cfg(test)]
 mod regulation_solo_timing_tests {
     use super::*;
+
+    #[test]
+    fn regulation_accepts_native_enemy_types_eight_and_nine() {
+        for ty in [7, 8, 9] {
+            assert!(valid_native_enemy_type("V3_1", ty));
+        }
+        assert!(!valid_native_enemy_type("V3_1", 10));
+        assert!(valid_native_enemy_type("V2_1", 7));
+        assert!(!valid_native_enemy_type("V2_1", 8));
+    }
 
     #[test]
     fn combat_countdown_uses_real_seconds_for_the_matching_solo_mode() {
