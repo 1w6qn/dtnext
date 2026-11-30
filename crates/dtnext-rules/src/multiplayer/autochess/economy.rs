@@ -553,28 +553,28 @@ impl Economy {
         squad: &Value,
         inst_id: i32,
     ) -> Result<(), RuleError> {
-        if self.reserve_count(season) >= limit(season, "maxDeckChessCnt")? {
-            return Err(RuleError::bad_request("卫戍协议干员整备区已满"));
-        }
         let shop = Shop::new(data, season, mode_id, squad)?;
-        let mut unit = self
+        let source = self
             .characters
             .get(&inst_id)
-            .cloned()
             .ok_or_else(|| RuleError::bad_request("卫戍协议复制目标不存在"))?;
         let mut next = self.clone();
-        unit.inst_id = next.allocate_id()?;
-        for id in &mut unit.equip_inst_ids {
+        let acquired_id = next.acquire_character(&shop, &source.chess_id)?;
+        let mut copied_equipment = Vec::with_capacity(source.equip_inst_ids.len());
+        for id in &source.equip_inst_ids {
             let mut equipment = self
                 .equipment
                 .get(id)
                 .cloned()
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议复制目标的装备"))?;
             equipment.inst_id = next.allocate_id()?;
-            *id = equipment.inst_id;
+            copied_equipment.push(equipment.inst_id);
             next.equipment.insert(equipment.inst_id, equipment);
         }
-        next.characters.insert(unit.inst_id, unit);
+        next.characters
+            .get_mut(&acquired_id)
+            .ok_or_else(|| RuleError::internal("缺少卫戍协议获得的棋子"))?
+            .equip_inst_ids = copied_equipment;
         next.fill_bench();
         next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
@@ -593,10 +593,8 @@ impl Economy {
         if !shop.squad.contains_key(shop.normal_id(chess_id)) {
             return Err(RuleError::bad_request("卫戍协议奖励干员不在本局棋池"));
         }
-        let row = &season["charChessDataDict"][chess_id];
-        let good = offer(chess_id, row, CHAR, 0)?;
         let mut next = self.clone();
-        next.buy_character(&shop, &good)?;
+        next.acquire_character(&shop, chess_id)?;
         next.fill_bench();
         next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
@@ -943,14 +941,14 @@ impl Economy {
             self.special_goods = self.pending_promotion_shops.pop_front().unwrap_or_default();
         }
         match good.chess_type {
-            CHAR => self.buy_character(shop, &good),
+            CHAR => self.acquire_character(shop, &good.chess_id).map(|_| ()),
             EQUIP => self.buy_equipment(shop.season, &good),
             _ => Err(RuleError::internal("未支持的卫戍协议商店商品类型")),
         }
     }
 
-    fn buy_character(&mut self, shop: &Shop<'_>, good: &ShopGood) -> Result<(), RuleError> {
-        let mut chess_id = good.chess_id.as_str();
+    fn acquire_character(&mut self, shop: &Shop<'_>, chess_id: &str) -> Result<i32, RuleError> {
+        let mut chess_id = chess_id;
         let row = &shop.season["charChessDataDict"][chess_id];
         let copies = (number(row, "upgradeNum")? - 1).max(0) as usize;
         let mut duplicates: Vec<_> = self
@@ -991,7 +989,7 @@ impl Economy {
             self.positions.insert(inst_id, position);
         }
         self.characters.insert(inst_id, unit);
-        Ok(())
+        Ok(inst_id)
     }
 
     fn open_promotion_shop(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
