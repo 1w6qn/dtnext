@@ -7,7 +7,8 @@
 //!   刷新 tags，并消耗 1 张招聘许可 7001（TKT_RECRUIT）及数据表对应费用；
 //! - boostNormalGacha：仅当 state=2 时把 realFinishTs 置 now、state=3，并消耗 1 张加急许可 7002；
 //! - syncNormalGacha：把已完成（realFinishTs<=now）的 state=2 槽位推到 3；
-//! - finishNormalGacha：校验 started / 已完成，生成干员与划词结果，按划词结果校正 selectTags.pick，
+//! - normalGacha 冻结干员与划词结果；加急或自然完成时才投影 selectTags.pick。
+//! - finishNormalGacha：校验 started / 已完成，领取已冻结的结果，
 //!   重置槽位（同 cancel）并发干员（char_grant::grant_char，from=NORMAL）；
 //! - refreshTags：只有 HIRE 房间有干员进驻且剩余次数 > 0 时才扣次数并刷新 tags。
 //!
@@ -38,7 +39,6 @@ const GACHA_SPECIAL_TABLE: &str = "SpecialTagRarityTable";
 const GACHA_DETAIL: &str = "RecruitDetail";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTERS: &str = "Characters";
-const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 /// 招聘许可 / 加急许可的 item id。
 const RECRUIT_LICENSE_ID: &str = "7001";
 const INSTANT_TICKET_ID: &str = "7002";
@@ -107,16 +107,17 @@ fn parse_recruitable(detail: &str) -> BTreeMap<String, i64> {
     out
 }
 
-fn profession_tag(name: &str) -> Option<i64> {
-    match name {
-        "MEDIC" => Some(4),
-        "WARRIOR" => Some(1),
-        "PIONEER" => Some(8),
-        "TANK" => Some(3),
-        "SNIPER" => Some(2),
-        "CASTER" => Some(6),
-        "SUPPORT" => Some(5),
-        "SPECIAL" => Some(7),
+/// 内容包可省略枚举字典；ProfessionCategory 位标志仍是客户端固定协议。
+fn profession_tag(mask: i64) -> Option<i64> {
+    match mask {
+        1 => Some(1),   // WARRIOR
+        2 => Some(2),   // SNIPER
+        4 => Some(3),   // TANK
+        8 => Some(4),   // MEDIC
+        16 => Some(5),  // SUPPORT
+        32 => Some(6),  // CASTER
+        64 => Some(7),  // SPECIAL
+        512 => Some(8), // PIONEER
         _ => None,
     }
 }
@@ -238,7 +239,6 @@ fn load(package: &Package) -> Result<RecruitData, RuleError> {
         }
         if let Some(profession) = record
             .i64("Profession")
-            .and_then(|value| package.enum_name(PROFESSION_ENUM, value))
             .and_then(profession_tag)
         {
             if !tags.contains(&profession) {
@@ -392,76 +392,63 @@ fn rarity_range(
     ))
 }
 
-/// 生成一次招募结果：(干员 id, 需要划掉（结果干员不具备）的玩家标签)。
+/// 优先满足完整组合；无解时只放弃必须舍弃的标签。
 fn generate_valid_tags(
     data: &RecruitData,
     rng: &mut Rng,
     duration: i64,
     tag_list: &[i64],
 ) -> Result<(String, Vec<i64>), RuleError> {
-    if data.chars.is_empty() {
-        return Err(RuleError::bad_request("内容包缺少可公开招募的干员"));
-    }
-    let pick_count = rng.bounded(tag_list.len().min(MAX_SELECTED_TAGS) + 1);
-    let mut selected: BTreeSet<i64> = rng.sample(tag_list, pick_count).into_iter().collect();
     let minutes = duration / 60;
-    if minutes == 540 {
-        if let Some((tag, _)) = tag_list
+    // 不到九小时保留原有特殊标签掉落行为；普通标签不再预先随机舍弃。
+    let selected: Vec<i64> = if minutes == 540
+        || !tag_list.iter().any(|tag| data.special_table.contains_key(tag))
+    {
+        tag_list.to_vec()
+    } else {
+        let count = rng.bounded(tag_list.len().min(MAX_SELECTED_TAGS) + 1);
+        let special_draw = rng.sample(tag_list, count);
+        tag_list
             .iter()
-            .filter_map(|tag| {
-                data.special_table
-                    .get(tag)
-                    .and_then(|rarities| rarities.iter().max())
-                    .map(|rarity| (*tag, *rarity))
-            })
-            .max_by_key(|(_, rarity)| *rarity)
-        {
-            selected.insert(tag);
-        }
-    }
-    let selected: Vec<i64> = selected.into_iter().collect();
+            .copied()
+            .filter(|tag| !data.special_table.contains_key(tag) || special_draw.contains(tag))
+            .collect()
+    };
     let (start, end) = rarity_range(data, minutes, &selected)?;
-    let mut matched: Vec<(usize, usize)> = Vec::new();
-    for rarity in start.max(0)..=end.clamp(0, 5) {
-        let Some(pool) = data.by_rarity.get(rarity as usize) else {
-            continue;
-        };
-        for index in pool {
-            let hits = data.chars[*index]
-                .tags
-                .iter()
-                .filter(|tag| selected.contains(tag))
-                .count();
-            if hits > 0 {
-                matched.push((*index, hits));
-            }
+    let mut by_hits = vec![Vec::new(); selected.len() + 1];
+    for rarity in start.max(0)..=end.min(5) {
+        for &index in &data.by_rarity[rarity as usize] {
+            let candidate = &data.chars[index];
+            let hits = selected.iter().filter(|tag| candidate.tags.contains(tag)).count();
+            by_hits[hits].push((rarity, index));
         }
     }
-    matched.sort_by(|left, right| right.1.cmp(&left.1));
-    let char_index = if matched.is_empty() {
+    let (hits, candidates) = by_hits
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, candidates)| !candidates.is_empty())
+        .ok_or_else(|| RuleError::bad_request("内容包缺少该时长可招募的干员"))?;
+    let char_index = if hits == 0 {
+        // 无保留标签时仍按普通无词条的稀有度权重选取。
         let weights = [5.0, 15.0, 77.0, 2.0, 1.0, 1.0];
-        let low = start.clamp(0, 5) as usize;
-        let high = end.clamp(0, 5) as usize;
-        let slice: Vec<(i64, f64)> = (low..=high)
-            .filter(|index| !data.by_rarity[*index].is_empty())
-            .map(|index| (index as i64, weights[index]))
+        let choices: Vec<_> = (start.max(0)..=end.min(5))
+            .filter(|rarity| !data.by_rarity[*rarity as usize].is_empty())
+            .map(|rarity| (rarity, weights[rarity as usize]))
             .collect();
-        if slice.is_empty() {
-            return Err(RuleError::bad_request("内容包缺少该时长可招募的干员"));
-        }
-        let rarity = rng.weighted(&slice).clamp(0, 5) as usize;
-        let pool = &data.by_rarity[rarity];
+        let rarity = rng.weighted(&choices);
+        let pool = &data.by_rarity[rarity as usize];
         pool[rng.bounded(pool.len())]
     } else {
-        matched[rng.bounded(matched.len())].0
+        candidates[rng.bounded(candidates.len())].1
     };
     let picked = &data.chars[char_index];
-    let filter = tag_list
+    let dropped = tag_list
         .iter()
         .copied()
-        .filter(|tag| !picked.tags.contains(tag))
+        .filter(|tag| !selected.contains(tag) || !picked.tags.contains(tag))
         .collect();
-    Ok((picked.char_id.clone(), filter))
+    Ok((picked.char_id.clone(), dropped))
 }
 
 fn slot_field(slot_id: i64, field: &str) -> (String, String) {
@@ -513,22 +500,45 @@ fn read_slot_tags(state: &mut PlayerState, slot_id: i64) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-fn read_select_tags(state: &mut PlayerState, slot_id: i64) -> Vec<(i64, bool)> {
-    let (key, field) = slot_field(slot_id, "selectTags");
+fn read_select_tags(state: &mut PlayerState, slot_id: i64) -> Vec<i64> {
+    let key = slot_id.to_string();
     state
-        .get(&["recruit", "normal", "slots", key.as_str(), field.as_str()])
+        .get(&["recruit", "normal", "slots", &key, "selectTags"])
         .and_then(|value| value.as_array().cloned())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let tag = item.get("tagId").and_then(Value::as_i64)?;
-                    let pick = item.get("pick").and_then(Value::as_i64).unwrap_or(0) != 0;
-                    Some((tag, pick))
-                })
-                .collect()
-        })
         .unwrap_or_default()
+        .iter()
+        .filter_map(|item| item.get("tagId").and_then(Value::as_i64))
+        .collect()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecruitSelection {
+    pub char_id: String,
+    pub filter_tags: Vec<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecruitStartRecord {
+    pub tags: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<RecruitSelection>,
+}
+
+fn planned_selection(state: &mut PlayerState, slot_id: i64) -> Option<RecruitSelection> {
+    crate::ext::ext_get(state, &["recruit", "normalSelections", &slot_id.to_string()])
+        .and_then(|value| serde_json::from_value(value).ok())
+}
+
+fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
+    let Some(selection) = planned_selection(state, slot_id) else {
+        return Ok(false);
+    };
+    let tags: Vec<_> = read_select_tags(state, slot_id)
+        .into_iter()
+        .map(|tag| json!({ "tagId": tag, "pick": i64::from(!selection.filter_tags.contains(&tag)) }))
+        .collect();
+    write_slot_value(state, slot_id, "selectTags", json!(tags))
 }
 
 /// 写空槽（cancel / buy 建槽 / finish 重置共用）。
@@ -538,6 +548,7 @@ fn write_empty_slot(
     tags: &[i64],
 ) -> Result<bool, RuleError> {
     let mut changed = false;
+    changed |= crate::ext::ext_remove(state, &["recruit", "normalSelections", &slot_id.to_string()])?;
     changed |= write_slot_i64(state, slot_id, "state", 1)?;
     changed |= write_slot_i64(state, slot_id, "startTs", -1)?;
     changed |= write_slot_i64(state, slot_id, "maxFinishTs", -1)?;
@@ -573,6 +584,7 @@ pub fn sync_normal_gacha(state: &mut PlayerState, now: i64) -> Result<bool, Rule
         let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
         if is_running && finish_at != -1 && finish_at <= now {
             changed |= write_slot_i64(state, slot_id, "state", 3)?;
+            changed |= publish_selected_tags(state, slot_id)?;
         }
     }
     Ok(changed)
@@ -763,8 +775,8 @@ pub fn normal_gacha(
     tag_list: &[i64],
     duration: i64,
     seed: u64,
-    recorded_tags: Option<&[i64]>,
-) -> Result<Vec<i64>, RuleError> {
+    recorded: Option<&RecruitStartRecord>,
+) -> Result<RecruitStartRecord, RuleError> {
     check_slot_state(state, slot_id, &[1])?;
     if tag_list.len() > MAX_SELECTED_TAGS
         || tag_list.iter().copied().collect::<BTreeSet<_>>().len() != tag_list.len()
@@ -783,11 +795,18 @@ pub fn normal_gacha(
     check_recruit_balance(state, "gold", gold, "龙门币")?;
     let data = load(package)?;
     let mut rng = Rng::new(seed);
-    let tags = tags_from_record_or_draw(recorded_tags, &data, &mut rng)?;
+    let record = match recorded {
+        Some(record) => record.clone(),
+        None => {
+            let tags = refresh_tags(&data, &mut rng)?;
+            let (char_id, filter_tags) = generate_valid_tags(&data, &mut rng, duration, tag_list)?;
+            RecruitStartRecord { tags, selection: Some(RecruitSelection { char_id, filter_tags }) }
+        }
+    };
     crate::item::debit_gold(state, Some(package), now, gold)?;
     let select: Vec<Value> = tag_list
         .iter()
-        .map(|tag| json!({ "tagId": tag, "pick": 1 }))
+        .map(|tag| json!({ "tagId": tag, "pick": i64::from(record.selection.is_none()) }))
         .collect();
     write_slot_i64(state, slot_id, "state", 2)?;
     write_slot_i64(state, slot_id, "startTs", now)?;
@@ -795,7 +814,12 @@ pub fn normal_gacha(
     write_slot_i64(state, slot_id, "realFinishTs", now.saturating_add(duration))?;
     write_slot_i64(state, slot_id, "durationInSec", duration)?;
     write_slot_value(state, slot_id, "selectTags", Value::Array(select))?;
-    write_slot_value(state, slot_id, "tags", json!(tags))?;
+    write_slot_value(state, slot_id, "tags", json!(record.tags))?;
+    if let Some(selection) = &record.selection {
+        crate::ext::ext_set(
+            state, &["recruit", "normalSelections", &slot_id.to_string()], json!(selection),
+        )?;
+    }
     // 招募许可由专用规则扣减，不属于 /user/useItem 允许直接使用的物品。
     deduct(
         state,
@@ -807,7 +831,7 @@ pub fn normal_gacha(
     )?;
     // 任务事件：公开招募开始（NormalGacha / BoostNormalGacha）。
     crate::mission::on_recruit_start(state, package)?;
-    Ok(tags)
+    Ok(record)
 }
 
 /// 加急完成招募：尚未到期时消耗 1 张加急许可，到期或已加急则不重复消费。
@@ -824,12 +848,14 @@ pub fn boost_normal_gacha(
     // 不要求客户端先调用 sync；已经自然完成或已加急的招募不能重复扣许可。
     if finish_at <= now {
         write_slot_i64(state, slot_id, "state", 3)?;
+        publish_selected_tags(state, slot_id)?;
         return Ok(());
     }
     check_slot_state(state, slot_id, &[2])?;
     check_recruit_balance(state, "instantFinishTicket", 1, "加急许可")?;
     write_slot_i64(state, slot_id, "realFinishTs", now)?;
     write_slot_i64(state, slot_id, "state", 3)?;
+    publish_selected_tags(state, slot_id)?;
     deduct(
         state,
         "TKT_INST_FIN",
@@ -858,7 +884,7 @@ pub struct FinishOutcome {
     pub finished_medals: Vec<String>,
 }
 
-/// 领取招募结果：校验状态 → 生成结果 → 校正 selectTags.pick → 重置槽位 → 发干员。
+/// 领取招募结果：校验状态、消费冻结结果、重置槽位并发干员。
 pub fn finish_normal_gacha(
     state: &mut PlayerState,
     package: &Package,
@@ -882,29 +908,19 @@ pub fn finish_normal_gacha(
             "招募尚未完成（请等待或用加急许可加速）",
         ));
     }
-    let select = read_select_tags(state, slot_id);
-    let tag_list: Vec<i64> = select.iter().map(|(tag, _)| *tag).collect();
-    let data = load(package)?;
     let record = match recorded {
         Some(record) => record.clone(),
         None => {
+            let data = load(package)?;
             let mut rng = Rng::new(seed);
-            let (char_id, filter_tags) = generate_valid_tags(&data, &mut rng, duration, &tag_list)?;
+            let (char_id, filter_tags) = match planned_selection(state, slot_id) {
+                Some(selection) => (selection.char_id, selection.filter_tags),
+                None => generate_valid_tags(&data, &mut rng, duration, &read_select_tags(state, slot_id))?,
+            };
             let tags = refresh_tags(&data, &mut rng)?;
-            FinishRecord {
-                char_id,
-                filter_tags,
-                tags,
-            }
+            FinishRecord { char_id, filter_tags, tags }
         }
     };
-    let updated: Vec<Value> = select
-        .iter()
-        .map(|(tag, _)| {
-            json!({ "tagId": tag, "pick": if record.filter_tags.contains(tag) { 1 } else { 0 } })
-        })
-        .collect();
-    write_slot_value(state, slot_id, "selectTags", Value::Array(updated))?;
     write_empty_slot(state, slot_id, &record.tags)?;
     let char_get = grant_char(state, package, now, &record.char_id, "NORMAL")?;
     crate::mission::on_act3d0_recruit_finished(state, package, now)?;
