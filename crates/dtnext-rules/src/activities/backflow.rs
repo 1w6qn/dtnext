@@ -830,3 +830,45 @@ pub(crate) fn mark_pack_purchased(
 pub(crate) fn today_end(now: i64) -> i64 {
     next_daily_boundary(now)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires DTNEXT_BACKFLOW_TEST_PACKAGE pointing to the CN 2.7.91 content package"]
+    fn native_claim_all_grants_completed_missions_once() {
+        let pkg = Package::open(std::env::var_os("DTNEXT_BACKFLOW_TEST_PACKAGE").unwrap())
+            .expect("open the CN 2.7.91 test package");
+        let now = 1_794_715_200;
+        let data = table(&pkg).unwrap();
+        let cfg = group(data, "returnGroup_60_g_4").unwrap();
+        let mut state = PlayerState::from_save_str(r#"{"status":{"gold":100}}"#).unwrap();
+        initialize(&mut state, &pkg, data, cfg, now, now - 70 * DAY).unwrap();
+        let daily = ["backflow", "currentV2", "mission", "daily", "return_60_g_1"];
+        let long = ["backflow", "currentV2", "mission", "long", "return_60_g_2"];
+
+        advance(&mut state, &pkg, now, Progress::Ap, 99).unwrap();
+        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(1));
+        let empty = claim_native(&mut state, &pkg, now, &NativeRewardClaim::AllMissions).unwrap();
+        assert!(empty.reward_items.is_empty());
+
+        advance(&mut state, &pkg, now, Progress::Ap, 1).unwrap();
+        advance(&mut state, &pkg, now, Progress::Annihilation, 100).unwrap();
+        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(2));
+        assert_eq!(state.get(&long).unwrap()[0]["status"], json!(2));
+
+        let result = claim_native(&mut state, &pkg, now, &NativeRewardClaim::AllMissions).unwrap();
+        assert_eq!(result.reward_items.len(), 4);
+        assert_eq!(state.get_i64(&["status", "gold"]), Some(17_600));
+        assert_eq!(state.get_i64(&["backflow", "currentV2", "mission", "point"]), Some(2));
+        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(3));
+        assert_eq!(state.get(&long).unwrap()[0]["status"], json!(3));
+        assert_eq!(state.get(&long).unwrap()[1]["status"], json!(1));
+
+        let repeat = claim_native(&mut state, &pkg, now, &NativeRewardClaim::AllMissions).unwrap();
+        assert!(repeat.reward_items.is_empty());
+        assert_eq!(state.get_i64(&["status", "gold"]), Some(17_600));
+        assert_eq!(state.get_i64(&["backflow", "currentV2", "mission", "point"]), Some(2));
+    }
+}
