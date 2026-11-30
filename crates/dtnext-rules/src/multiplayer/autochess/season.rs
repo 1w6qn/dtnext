@@ -104,6 +104,31 @@ fn refresh_regulation_bands(
     Ok(())
 }
 
+// Windows 2.7.91 reads PlayerAutoChessPerm.band as a string -> int map
+// separate from SeasonInfo.band. A positive value is required to offer a
+// strategy. Only seed catalogue entries without an unlock condition.
+fn refresh_default_band_unlocks(
+    unlocks: &mut Map<String, Value>, shared: &Value, season: &Value,
+) -> Result<(), RuleError> {
+    let catalogue = shared["bandDataDict"].as_object()
+        .ok_or_else(|| RuleError::internal("missing AutoChess permanent band catalogue"))?;
+    let active = season["bandDataListDict"].as_object()
+        .ok_or_else(|| RuleError::internal("missing AutoChess season band catalogue"))?;
+    for id in active.keys() {
+        let Some(row) = catalogue.get(id) else { continue };
+        if !row.is_object() || !matches!(row.get("unlockDesc"), Some(Value::Null))
+            && !row["unlockDesc"].as_str().is_some_and(|text| text.trim().is_empty())
+        {
+            continue;
+        }
+        let unlock = unlocks.entry(id.clone()).or_insert(json!(0));
+        if unlock.as_i64() == Some(0) {
+            *unlock = json!(1);
+        }
+    }
+    Ok(())
+}
+
 fn ensure_regulation_activity(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {
     if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
         return Ok(());
@@ -178,6 +203,7 @@ pub fn refresh_version(
             }));
         }
     }
+    refresh_default_band_unlocks(object(root_object, "band")?, &data.shared, season)?;
     let seasons = object(root_object, "seasons")?;
     let current = seasons.entry(activity_id.to_string()).or_insert_with(|| json!({}));
     let current = current.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess season state"))?;
@@ -226,6 +252,27 @@ pub(super) fn mode_open(data: &AutoChessData, mode: &Value, entry: &Value, now: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regulation_default_unlocks_require_no_condition_and_preserve_earned_values() {
+        let shared = json!({"bandDataDict": {
+            "first": {"unlockDesc": null},
+            "blank": {"unlockDesc": ""},
+            "earned": {"unlockDesc": "requires a win"},
+            "locked": {"unlockDesc": "requires a win"},
+            "unmapped": {},
+            "previous_season": {"unlockDesc": null}
+        }});
+        let season = json!({"bandDataListDict": {
+            "first": {}, "blank": {}, "earned": {}, "locked": {}, "unmapped": {}
+        }});
+        let mut unlocks = json!({"first": 0, "earned": 3, "duplicate": 5})
+            .as_object().unwrap().clone();
+        for _ in 0..2 {
+            refresh_default_band_unlocks(&mut unlocks, &shared, &season).unwrap();
+        }
+        assert_eq!(Value::Object(unlocks), json!({"first": 1, "blank": 1, "earned": 3, "duplicate": 5}));
+    }
 
     #[test]
     fn regulation_band_picker_has_catalogue_entries_without_resetting_progress() {
