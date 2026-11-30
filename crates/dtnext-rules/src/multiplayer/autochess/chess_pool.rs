@@ -218,10 +218,7 @@ fn slot_value(previous: Option<&Value>, chess_id: &str) -> Value {
         ("type", json!(OWN)),
         ("potentialRank", json!(0)),
         ("skillIndex", json!(0)),
-        (
-            "assistInfo",
-            json!({"uid":"","nickName":"","nickNumber":"","alias":""}),
-        ),
+        ("assistInfo", Value::Null),
     ] {
         slot.entry(name.to_string()).or_insert(value);
     }
@@ -311,9 +308,9 @@ fn fixed_slot(
             || text(old, "tmplId") != text(&slot, "tmplId")
             || old.get("type") != slot.get("type")
     });
-    if identity_changed {
-        slot["assistInfo"] = json!({"uid":"","nickName":"","nickNumber":"","alias":""});
-    }
+    // Every ordinary, preset or backup slot is explicitly non-borrowed.
+    // Also repair old saves that projected an empty lender object.
+    slot["assistInfo"] = Value::Null;
     let default_skill = integer(
         row,
         if backup {
@@ -686,11 +683,7 @@ fn diy_slot(
         }
         deploy(package, season, owned, chess_id, &mut slot, &request)?;
     }
-    if previous.is_none_or(|old| {
-        text(old, "charId") != char_id || text(old, "tmplId") != text(&slot, "tmplId")
-    }) {
-        slot["assistInfo"] = json!({"uid":"","nickName":"","nickNumber":"","alias":""});
-    }
+    slot["assistInfo"] = Value::Null;
     Ok(slot)
 }
 
@@ -755,7 +748,7 @@ fn refresh(
                         cleared["potentialRank"] = json!(0);
                         cleared["skillIndex"] = json!(0);
                         cleared["assistInfo"] =
-                            json!({"uid":"","nickName":"","nickNumber":"","alias":""});
+                            Value::Null;
                         cleared
                     }
                     Err(error) => return Err(error),
@@ -815,10 +808,13 @@ fn deploy(
         Some(Value::String(value)) => value,
         _ => return Err(RuleError::bad_request("invalid currentEquip")),
     };
-    if (integer(slot, "type") == Some(BACK_UP) || !text(slot, "diyBackupChessId").is_empty())
-        && (integer(slot, "skillIndex") != Some(index) || text(slot, "currentEquip") != equip)
-    {
-        return Err(RuleError::bad_request("backup deployment is fixed"));
+    if integer(slot, "type") == Some(BACK_UP) || !text(slot, "diyBackupChessId").is_empty() {
+        if integer(slot, "skillIndex") != Some(index) || text(slot, "currentEquip") != equip {
+            return Err(RuleError::bad_request("backup deployment is fixed"));
+        }
+        // These values came from the validated original backup, not the
+        // DIY destination's generic growth or the borrower's inventory.
+        return Ok(());
     }
     if !skill_allowed(package, season, chess_id, slot, index)
         || !equip_allowed(package, slot, equip, owned)
@@ -830,6 +826,35 @@ fn deploy(
     slot["skillIndex"] = json!(index);
     slot["currentEquip"] = json!(equip);
     Ok(())
+}
+
+fn remove_diy_slot(state: &mut PlayerState, activity: &str, chess_id: &str) -> Result<(), RuleError> {
+    // modified is deep-merged by the client: absent map entries are not deletions.
+    state.remove_value_with_delta(&super::season::state_path(activity, &["chessSquad", chess_id]))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+
+    #[test]
+    fn removed_diy_slot_is_sent_as_a_delta_deletion() {
+        let mut state = PlayerState::from_save_str(
+            r#"{"autochessPerm":{"seasons":{"act3autochess":{"chessSquad":{"diy_a":{"type":3},"diy_b":{"type":3}}}}}}"#,
+        ).unwrap();
+        remove_diy_slot(&mut state, "act3autochess", "diy_a").unwrap();
+        assert!(!state.contains(&["autochessPerm", "seasons", "act3autochess", "chessSquad", "diy_a"]));
+        assert!(state.contains(&["autochessPerm", "seasons", "act3autochess", "chessSquad", "diy_b"]));
+        let delta = state.take_delta_json().unwrap();
+        let json: Value = serde_json::from_str(&delta).unwrap();
+        assert_eq!(json["playerDataDelta"]["deleted"]["autochessPerm"]["seasons"]["act3autochess"]["chessSquad"], json!(["diy_a"]));
+    }
+
+    #[test]
+    fn unassigned_slots_do_not_send_an_empty_lender() {
+        assert!(slot_value(None, "diy_a")["assistInfo"].is_null());
+    }
 }
 
 pub fn execute(
@@ -909,10 +934,9 @@ pub fn execute(
                 .get(chess_id)
                 .ok_or_else(|| RuleError::bad_request("unknown chess slot"))?;
             if chess_type(package, row)? == "DIY" {
-                if squad.remove(chess_id).is_none() {
-                    return Err(RuleError::bad_request("unassigned DIY slot"));
-                }
-            } else if squad.get(chess_id).and_then(|slot| integer(slot, "type")) == Some(ASSIST) {
+                remove_diy_slot(state, act_id, chess_id)?;
+                squad.remove(chess_id);
+            } else if matches!(squad.get(chess_id).and_then(|slot| integer(slot, "type")), Some(ASSIST | BACK_UP)) {
                 squad.insert(
                     chess_id.to_string(),
                     fixed_slot(package, data, season, &owned, chess_id, row, None)?,
