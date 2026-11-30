@@ -422,6 +422,7 @@ async fn main() -> anyhow::Result<()> {
         log_dir,
         autochess_hidden_boss: cfg.autochess_hidden_boss.clone(),
         autochess_season_path: cfg.autochess_season_path.as_ref().map(std::path::PathBuf::from),
+        autochess_regulation_path: cfg.autochess_regulation_path.as_ref().map(std::path::PathBuf::from),
         package,
         stage_drop_patterns_path: cfg.stage_drop_patterns_path.map(std::path::PathBuf::from),
         config: Some(config_store.clone()),

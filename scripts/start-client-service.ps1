@@ -10,6 +10,7 @@ param(
     [string]$SeedSave = 'D:/develop/DoctorateTs/data/user/databases/1.json',
     [string]$Package,
     [string]$VoucherPath,
+    [string]$AutoChessRegulationPath,
     [string]$WorkDir,
     [string]$InstallStatePath,
     [string]$BuildTargetDir,
@@ -114,6 +115,9 @@ if (-not $install.originalSha256 -or
 }
 if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
 $seedConfig = if ($SeedSave) { 'seed_save = ' + (Toml-String (Resolve-Path -LiteralPath $SeedSave).Path) }
+$regulationConfig = if ($AutoChessRegulationPath) {
+    'autochess_regulation_path = ' + (Toml-String (Resolve-Path -LiteralPath $AutoChessRegulationPath).Path)
+}
 $voucherSource = if ($VoucherPath) {
     $file = (Resolve-Path -LiteralPath $VoucherPath).Path
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'VoucherPath 必须指向凭证配置文件。' }
@@ -188,6 +192,7 @@ client_lua_console = true
 major_version = "446"$clockConfig
 $seedConfig
 $packageConfig
+$regulationConfig
 log_dir = "state/logs"
 config_path = "state/config.redb"
 social_path = "state/social.redb"

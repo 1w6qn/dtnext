@@ -34,7 +34,8 @@ impl AutoChessData {
     /// remain integers because the package schema does not retain their enum types.
     pub fn load(package: &Package) -> Option<Self> {
         if let Some(bytes) = package.tables.get(TABLE)?.json.as_deref() {
-            return Self::load_legacy_json(package.content_hash.clone(), bytes);
+            return Self::load_regulation_json(package.content_hash.clone(), bytes)
+                .or_else(|| Self::load_legacy_json(package.content_hash.clone(), bytes));
         }
         let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;
         let shared = record_value(package, root.table("AutoChessData")?, 0)?;
@@ -64,6 +65,13 @@ impl AutoChessData {
             );
         }
         Self::from_current(package.content_hash.clone(), shared, seasons)
+    }
+
+    pub fn load_regulation_json(content_hash: String, bytes: &[u8]) -> Option<Self> {
+        let mut table: Value = serde_json::from_slice(bytes).ok()?;
+        let shared = table.get_mut("autoChessData")?.take();
+        let seasons = table.get_mut("activity")?.get_mut("AUTOCHESS")?.take();
+        Self::from_current(content_hash, shared, seasons)
     }
 
     pub fn load_legacy_json(content_hash: String, bytes: &[u8]) -> Option<Self> {

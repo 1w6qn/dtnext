@@ -17,6 +17,7 @@ pub struct Config {
     pub autochess_host: Option<String>,
     /// 历史卫戍协议使用的同版本 activity_table JSON。
     pub autochess_season_path: Option<String>,
+    pub autochess_regulation_path: Option<String>,
     /// 争锋频道 TCP 监听地址。默认使用游戏 HTTP 监听 IP 和 8543 端口。
     pub enemy_duel_listen: Option<String>,
     /// 争锋频道 TCP 服务对外主机名。默认使用游戏 HTTP 请求的 Host。
@@ -351,6 +352,7 @@ impl Default for Config {
             autochess_listen: None,
             autochess_host: None,
             autochess_season_path: None,
+            autochess_regulation_path: None,
             enemy_duel_listen: None,
             enemy_duel_host: None,
             multiplay_listen: None,

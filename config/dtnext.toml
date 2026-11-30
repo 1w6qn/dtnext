@@ -26,6 +26,7 @@ max_hot_players_per_shard = 1   # 0 不限制热缓存数量
 # rlv2_map_path = "config/rlv2-map.example.json"
 # rlv2_pool_path = "config/rlv2-pools.example.json"
 # autochess_season_path = "data/autochess-season/activity_table.json"
+# autochess_regulation_path = "data/autochess-regulation/activity_table.json"
 # crisis_v2_season = "cc5"
 # crisis_v2_start_ts = 1782460800
 # rune_archive_day = 1

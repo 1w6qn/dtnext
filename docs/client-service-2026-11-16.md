@@ -39,6 +39,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 | `AuthMode` | 默认 `single`。用 `dev` 为同一隔离服务准备多个测试账号 |
 | `ServiceOnly` | 只启动隔离服务的游戏 API 和管理面，用于准备场景夹具 |
 | `FrozenTime` | 固定隔离服务的时间，传 Unix 秒。核对历史开放窗口时同时指定新的 `WorkDir` 和对应种子。 |
+| `AutoChessRegulationPath` | 传给 `start-client-service.ps1` 的可选 V3_1 活动表 JSON。当发布包未映射规程活动结构时，只补充服务器的规程数据，不替换客户端资源或旧盟约数据。 |
 | `EnableSaveImport` | 开启管理面的[存档导入](data/02-player-state.md#官服存档导入)。未传 `SeedSave` 时使用内置初始存档 |
 | `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
 | `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |
