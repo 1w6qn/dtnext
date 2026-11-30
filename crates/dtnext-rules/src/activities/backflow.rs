@@ -6,13 +6,15 @@ use serde_json::{Value, json};
 use crate::{
     RuleError,
     ext::{ext_get_i64, ext_set_i64},
-    grant::{GrantOutcome, RewardBundle, grant_rewards_with_chars, merge_items},
+    grant::{RewardBundle, grant_rewards_with_chars, merge_items},
     open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, day_key, v3::lookup},
     reset::{latest_game_day_start, next_daily_boundary},
 };
 
 const DAY: i64 = 86_400;
 const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
+pub use crate::grant::GrantOutcome;
+
 const CURRENT: &[&str] = &["backflow", "currentV2"];
 const OPEN: &[&str] = &["backflow", "open"];
 const OWNED: &[&str] = &["backflow", "managedStart"];
@@ -530,6 +532,45 @@ pub fn claim(
     id: Option<&str>,
     index: Option<i64>,
 ) -> Result<GrantOutcome, RuleError> {
+    if !matches!(kind, "once" | "checkIn" | "mission" | "milestone" | "loginPack") {
+        return Ok(GrantOutcome::default());
+    }
+    claim_inner(state, pkg, now, kind, id, index)
+}
+
+#[derive(Debug)]
+pub enum NativeRewardClaim {
+    Welcome,
+    SignIn(i64),
+    MissionGroup(String),
+    AllMissions,
+    Points,
+}
+
+pub fn claim_native(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    action: &NativeRewardClaim,
+) -> Result<GrantOutcome, RuleError> {
+    let (kind, id, index) = match action {
+        NativeRewardClaim::Welcome => ("once", None, None),
+        NativeRewardClaim::SignIn(index) => ("checkIn", None, Some(*index)),
+        NativeRewardClaim::MissionGroup(id) => ("missionGroup", Some(id.as_str()), None),
+        NativeRewardClaim::AllMissions => ("allMissions", None, None),
+        NativeRewardClaim::Points => ("allMilestones", None, None),
+    };
+    claim_inner(state, pkg, now, kind, id, index)
+}
+
+fn claim_inner(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    kind: &str,
+    id: Option<&str>,
+    index: Option<i64>,
+) -> Result<GrantOutcome, RuleError> {
     let Some(data) = table(pkg) else {
         return Ok(GrantOutcome::default());
     };
@@ -582,10 +623,7 @@ pub fn claim(
             selected.extend(RewardBundle::from_list(pkg, items));
             *slot = json!(0);
         }
-        "mission" => {
-            let Some(id) = id else {
-                return Ok(GrantOutcome::default());
-            };
+        "mission" | "missionGroup" | "allMissions" => {
             for bucket in ["daily", "long"] {
                 if bucket == "daily" && ext_get_i64(&mut draft, LOGIN_DAY) != Some(day_key(now)) {
                     continue;
@@ -594,57 +632,52 @@ pub fn claim(
                     continue;
                 };
                 for (group, rows) in groups {
-                    let Some(slot) = rows.as_array_mut().and_then(|rows| {
-                        rows.iter_mut().find(|row| {
-                            row["missionId"].as_str() == Some(id)
-                                && row["status"].as_i64() == Some(2)
-                        })
-                    }) else {
+                    if kind == "missionGroup" && id != Some(group.as_str()) {
                         continue;
-                    };
-                    let Some(items) = lookup(data, "MissionDataMap", group)
-                        .and_then(|row| row.list("MissionList"))
-                        .and_then(|rows| {
-                            list_tables(rows).find(|row| row.str("MissionId") == Some(id))
-                        })
-                        .and_then(|row| row.list("RewardList"))
-                    else {
-                        return Err(RuleError::internal("缺少回归任务奖励"));
-                    };
-                    selected.extend(RewardBundle::from_list(pkg, items));
-                    slot["status"] = json!(3);
+                    }
+                    let Some(rows) = rows.as_array_mut() else { continue; };
+                    for slot in rows.iter_mut().filter(|row| row["status"].as_i64() == Some(2)) {
+                        let Some(mission_id) = slot["missionId"].as_str() else { continue; };
+                        if kind == "mission" && id != Some(mission_id) {
+                            continue;
+                        }
+                        let items = lookup(data, "MissionDataMap", group)
+                            .and_then(|row| row.list("MissionList"))
+                            .and_then(|rows| list_tables(rows).find(|row|
+                                row.str("MissionId") == Some(mission_id)))
+                            .and_then(|row| row.list("RewardList"))
+                            .ok_or_else(|| RuleError::internal("缺少回归任务奖励"))?;
+                        selected.extend(RewardBundle::from_list(pkg, items));
+                        slot["status"] = json!(3);
+                        if kind == "mission" { break; }
+                    }
                 }
             }
         }
-        "milestone" => {
-            let Some(index) = index else {
-                return Ok(GrantOutcome::default());
-            };
+        "milestone" | "allMilestones" => {
             let points = value_i64(&cur["mission"]["point"]);
-            let Some(slot) = cur["mission"]["stageAwardSt"]
-                .get_mut(index)
-                .filter(|slot| value_i64(slot) == 1)
-            else {
+            let Some(slots) = cur["mission"]["stageAwardSt"].as_array_mut() else {
                 return Ok(GrantOutcome::default());
             };
-            let Some(row) = cfg
-                .str("PriceGroupId")
-                .and_then(|id| lookup(data, "PriceDataMap", id))
-                .and_then(|row| row.list("Content"))
-                .and_then(|rows| {
-                    list_tables(rows).find(|row| row.i64("SortId") == Some(index as i64 + 1))
-                })
-            else {
-                return Err(RuleError::internal("缺少回归馈赠配置"));
-            };
-            if row.i64("PointRequire").is_none_or(|need| points < need) {
-                return Ok(GrantOutcome::default());
+            for (slot_index, slot) in slots.iter_mut().enumerate() {
+                if value_i64(slot) != 1 || (kind == "milestone" && index != Some(slot_index)) {
+                    continue;
+                }
+                let row = cfg
+                    .str("PriceGroupId")
+                    .and_then(|id| lookup(data, "PriceDataMap", id))
+                    .and_then(|row| row.list("Content"))
+                    .and_then(|rows| list_tables(rows).find(|row|
+                        row.i64("SortId") == Some(slot_index as i64 + 1)))
+                    .ok_or_else(|| RuleError::internal("缺少回归馈赠配置"))?;
+                if row.i64("PointRequire").is_none_or(|need| points < need) {
+                    continue;
+                }
+                let items = row.list("RewardList")
+                    .ok_or_else(|| RuleError::internal("缺少回归馈赠奖励"))?;
+                selected.extend(RewardBundle::from_list(pkg, items));
+                *slot = json!(0);
             }
-            let Some(items) = row.list("RewardList") else {
-                return Err(RuleError::internal("缺少回归馈赠奖励"));
-            };
-            selected.extend(RewardBundle::from_list(pkg, items));
-            *slot = json!(0);
         }
         "loginPack" => {
             let pack = &mut cur["cumulativeLoginPack"];

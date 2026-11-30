@@ -813,12 +813,12 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        (kind, id, index): (&str, Option<&str>, Option<i64>),
+        apply: impl FnOnce(&mut PlayerState, &Package) -> Result<dtnext_rules::backflow::GrantOutcome, dtnext_rules::RuleError>,
         response_body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
     ) -> ShardResult {
         self.commit_user_request_checked(uid, now, persist::OP_BACKFLOW, |worker, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
-            let out = dtnext_rules::backflow::claim(&mut worker.player, package, now, kind, id, index)?;
+            let out = apply(&mut worker.player, package)?;
             let result = i64::from(out.reward_items.is_empty());
             let reward = serde_json::to_vec(&out.reward_items).map_err(|err| ShardError::internal(err.to_string()))?;
             let delta = worker.take_delta_part();
