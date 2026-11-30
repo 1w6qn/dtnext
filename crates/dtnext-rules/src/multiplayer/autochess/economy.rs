@@ -248,6 +248,11 @@ impl Economy {
                 } else {
                     next.spend(next.refresh_price)?;
                 }
+                if !data.is_legacy() {
+                    // An explicit reroll releases the offer lock. Automatic
+                    // restocks and skill-only restocks still retain frozen slots.
+                    next.goods.clear();
+                }
                 next.restock(&shop, true, &[])?;
             }
             "shopBuy" => {

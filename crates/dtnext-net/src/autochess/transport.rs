@@ -160,15 +160,13 @@ impl Ticket<'_> {
 async fn read_join(
     reader: &mut (impl AsyncRead + Unpin),
     writer: &mut (impl AsyncWrite + Unpin),
-    clock: Clock,
 ) -> io::Result<Option<Frame>> {
     let mut early_heartbeats = 0;
     while let Some(frame) = codec::read_frame(reader, MAX_PAYLOAD).await? {
         match frame.message_id {
             wire::JOIN_UP => return Ok(Some(frame)),
             wire::HEARTBEAT_UP if early_heartbeats < 2 => {
-                let mut heartbeat = Heartbeat::decode(&frame.body)?;
-                heartbeat.time = clock.server_time_seconds();
+                let heartbeat = Heartbeat::decode(&frame.body)?;
                 send(writer, Frame {
                     message_id: wire::HEARTBEAT_DN,
                     body: heartbeat.encode(),
@@ -195,13 +193,13 @@ mod pre_join_tests {
         let (mut reader, mut writer) = tokio::io::split(server);
         let test = async {
             codec::write_frame(&mut client, wire::HEARTBEAT_UP,
-                &Heartbeat { sequence: 42, time: 0 }.encode()).await.unwrap();
+                &Heartbeat { sequence: 42, time: 321_987 }.encode()).await.unwrap();
             let response = codec::read_frame(&mut client, 256).await.unwrap().unwrap();
             assert_eq!(response.message_id, wire::HEARTBEAT_DN);
-            assert_eq!(Heartbeat::decode(&response.body).unwrap(), Heartbeat { sequence: 42, time: 100 });
+            assert_eq!(Heartbeat::decode(&response.body).unwrap(), Heartbeat { sequence: 42, time: 321_987 });
             codec::write_frame(&mut client, wire::JOIN_UP, &[]).await.unwrap();
         };
-        let server = read_join(&mut reader, &mut writer, Clock::new(Some(100)));
+        let server = read_join(&mut reader, &mut writer);
         let (_, result) = tokio::join!(test, server);
         assert_eq!(result.unwrap().unwrap().message_id, wire::JOIN_UP);
     }
@@ -211,7 +209,7 @@ mod pre_join_tests {
         let (mut client, server) = tokio::io::duplex(256);
         let (mut reader, mut writer) = tokio::io::split(server);
         codec::write_frame(&mut client, wire::TEAM_START_MATCH_UP, &[]).await.unwrap();
-        let result = read_join(&mut reader, &mut writer, Clock::new(Some(100))).await;
+        let result = read_join(&mut reader, &mut writer).await;
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 }
@@ -223,7 +221,7 @@ async fn connection(
     let (mut reader, mut writer) = stream.into_split();
     let Some(frame) = time::timeout(
         JOIN_TIMEOUT,
-        read_join(&mut reader, &mut writer, clock),
+        read_join(&mut reader, &mut writer),
     ).await?? else {
         return Ok(());
     };
@@ -329,7 +327,7 @@ async fn connection(
                     }
                     _ = ticks.tick() => {
                         let end = number(&snapshot, "deadline");
-                        if (ticket.cooperative && !is_boss_battle(&snapshot)) || (end > 0 && clock.server_time_seconds() >= end) {
+                        if (ticket.cooperative && !is_boss_battle(&snapshot)) || (end > 0 && snapshot["phase"] != "battle" && clock.server_time_seconds() >= end) {
                             let updated = match ticket.command(state, clock, "tick", json!({"observer":observer})).await {
                                 Ok(updated) if updated["left"] != true => updated,
                                 Ok(_) => {
@@ -359,8 +357,7 @@ async fn connection(
             return Ok(());
         };
         if frame.message_id == wire::HEARTBEAT_UP {
-            let mut heartbeat = Heartbeat::decode(&frame.body)?;
-            heartbeat.time = clock.server_time_seconds();
+            let heartbeat = Heartbeat::decode(&frame.body)?;
             send(
                 &mut writer,
                 Frame {
@@ -510,6 +507,13 @@ async fn connection(
                         Reply::Chat => {
                             send_chat(&mut writer, &ticket, &snapshot).await?;
                             None
+                        }
+                        Reply::Preparation if command == "shopRefresh" && !ticket.legacy_season => {
+                            send(
+                                &mut writer,
+                                projection::battle_status(&snapshot, BattleProjection::Preparation, false)?,
+                            ).await?;
+                            Some(projection::battle_status(&snapshot, BattleProjection::Frozen(false), false)?)
                         }
                         Reply::Preparation => Some(projection::battle_status(
                             &snapshot,
