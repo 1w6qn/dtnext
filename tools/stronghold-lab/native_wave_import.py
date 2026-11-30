@@ -98,17 +98,12 @@ def normalize(row, fixture):
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--capture", required=True, type=Path)
-    parser.add_argument("--wave-dir", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    args = parser.parse_args()
-    pins = source_receipts(args.wave_dir)
-    fixtures = [json.loads((args.wave_dir / row["name"]).read_bytes()) for row in pins]
+def import_rounds(capture, wave_dir, output):
+    pins = source_receipts(wave_dir)
+    fixtures = [json.loads((wave_dir / row["name"]).read_bytes()) for row in pins]
     records = []
     fingerprint = hashlib.sha256()
-    with args.capture.open("rb") as stream:
+    with capture.open("rb") as stream:
         while raw := stream.readline(MAX_BYTES + 1):
             need(len(raw) <= MAX_BYTES and raw.endswith(b"\n") and len(records) < 10000,
                  "capture contains an oversized, partial or excessive record")
@@ -119,12 +114,21 @@ def main():
     need(bool(records), "no accepted rounds: do not synthesize interrupted results")
     summary = {"rounds": len(records), "matchedFixtures": sum(r["fixedFixtureMatched"] for r in records),
                "completeMappedPartitions": sum(r["labPartition"] is not None for r in records)}
-    write_once(args.output, {
+    write_once(output, {
         "schema": "dtnext-stronghold-native-normalized-v1", "captureSha256": fingerprint.hexdigest(),
         "scope": "loopback-accepted-inputs-not-proof-of-native-client", "trainingReady": False,
         "sources": pins, "summary": summary, "records": records,
     })
-    print(json.dumps(summary))
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture", required=True, type=Path)
+    parser.add_argument("--wave-dir", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    print(json.dumps(import_rounds(args.capture, args.wave_dir, args.output)))
 
 
 if __name__ == "__main__":

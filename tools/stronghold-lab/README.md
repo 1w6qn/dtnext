@@ -103,3 +103,29 @@ python -B tools/stronghold-lab/native_wave_import.py --capture tools/stronghold-
 ```
 
 归一化保留接纳的敌人组顺序，沿组展开编号，并按“动作序号、敌人键、组内序号”向固定波次映射。若敌人数虽相同但身份不同、战报缺项、有重复、同一实体同时击杀又漏过，或者有衍生敌人，不生成可直接交给固定实验的完整分区。未报告实例明确记为 `unknown`，不当作击杀。没有被服务接纳的中断回合不产生记录。记录里的结算血量与服务端实际推进一致；尚未验证原生布局坐标到实验棋盘的转换，不能拿它当端到端训练样本。回环接纳本身也不证明是正式客户端，隔离协议样本始终按合成数据处理。
+
+## 卫戍协议专用训练 worker
+
+`native_worker.py` 是可常驻的本地子进程，不走通用战斗回放 worker，也不加载 Stronghold-RL 训练器或模型。运行范围是 `act3autochess / V3_1 / mode_single_funny`，沿用上面已有的只读观察探针、战报导入和商店示范训练逻辑。单次 CLI 也保留，读取相同格式的产物。
+
+```powershell
+$work = './tools/stronghold-lab/.work/native-demo'
+New-Item -ItemType Directory -Force $work | Out-Null
+python -B tools/stronghold-lab/native_worker.py --work-dir $work --wave-dir $waveDir --endpoint http://127.0.0.1:8443 --bridge-exe $bridge
+```
+
+驱动程序通过 stdin 每行发送一个 UTF-8 JSON 请求，stdout 每行收到一条带相同 `id` 的响应，失败为 `ok:false`。命令按顺序执行，收到响应再提交下一条：
+
+```jsonl
+{"id":"capabilities","op":"describe"}
+{"id":"before","op":"observeShop","output":"before-01.json"}
+{"id":"after","op":"observeShop","output":"after-01.json"}
+{"id":"rounds","op":"importRounds","capture":"native-rounds.jsonl","output":"rounds.json"}
+{"id":"fit","op":"learnShop","pairs":"pairs.json","seed":4139,"output":"native-shop-model.json"}
+{"id":"stop","op":"close"}
+```
+
+- `observeShop` 首次请求时才连接已运行的本地桥接，随后复用连接。两次采样之间要在客户端手动执行一个动作。未到可采集阶段返回 `recorded:false`，不会留下空样本。
+- `importRounds` 读取本地服务已写完的战报；缺行、敌人缺报等不会补成胜负。输出仍标明 `trainingReady:false`，因为原生站位映射与完整胜负标签尚未验证。
+- `learnShop` 消费工作目录里的 `pairs.json` 及其前后样本，输出商店行为排序模型以及按整局留出的示范一致率，不是胜率。
+- 所有请求引用工作目录内的简单文件名，既有产物不会被覆盖。离线跑导入或拟合时可不传桥接参数；`close` 或 stdin 关闭只停止 worker 自己的桥接辅助进程，不启动、退出或操作游戏。
