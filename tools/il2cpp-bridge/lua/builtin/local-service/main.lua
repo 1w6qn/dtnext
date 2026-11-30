@@ -215,6 +215,28 @@ local function localAutoChessField(object, name)
     ty=ty.BaseType
   end
 end
+
+-- The preparation controller also uses its own copy of the SDK UID to
+-- determine whether the signed-in player can act on the current room.
+local function setLocalAutoChessPrepareIdentity(uid, flags)
+  local U=CS.UnityEngine
+  local root=U.GameObject.Find('UIPageController')
+  if not root then return end
+  local controllers=root:GetComponentsInChildren(typeof(CS.Torappu.UI.AutoChess.AutoChessPrepareController),false)
+  if controllers.Length~=1 then return end
+  local model=localAutoChessField(controllers[0],'m_model')
+  if not model or (model.selfUid and model.selfUid~='') then return end
+  local team=model:GetTeamInfo()
+  local players=team and team.playerStatus
+  if not players then return end
+  local matches=0
+  for i=0,players.Count-1 do
+    if players[i].uid==uid then matches=matches+1 end
+  end
+  if matches~=1 then return end
+  local field=model:GetType():GetField('<selfUid>k__BackingField',flags)
+  if field then field:SetValue(model,uid) end
+end
 function M:sendLocalAutoChessJoin()
   if not self.enabled or not self.ready or not self.synced or not self.localLicense
     or type(self.endpoint)~='string' or not self.endpoint:match('^http://127%.0%.0%.1:%d+$') then return end
@@ -239,6 +261,10 @@ function M:sendLocalAutoChessJoin()
       local socket=localAutoChessField(conn,'m_socket')
       local ip=localAutoChessField(server,'m_ip')
       local port=localAutoChessField(server,'m_port')
+      if name=='m_activeTeamSvr' and entry and entry.onJoinDone==nil and ip=='127.0.0.1'
+        and type(port)=='number' and entry.svrAddress=='127.0.0.1:'..tostring(port) then
+        setLocalAutoChessPrepareIdentity(uid,flags)
+      end
       if entry and socket and ip=='127.0.0.1' and type(port)=='number'
         and entry.svrAddress=='127.0.0.1:'..tostring(port) and entry.onJoinDone~=nil
         and type(entry.id)=='string' and entry.id~='' and type(entry.svrToken)=='string'
