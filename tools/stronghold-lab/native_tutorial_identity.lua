@@ -1,6 +1,7 @@
 -- Opt-in prebattle compatibility for the original PC tutorial on a local-service session.
 -- Run from the native main-thread bridge with a chosen loopback endpoint. This only
--- fills absent identity fields; it never writes unlocks, choices or battle results.
+-- fills absent identity fields and reloads a stale native view from its own model;
+-- it never writes unlocks, choices or battle results.
 local endpoint=__ENDPOINT__
 local B,S=DTNEXT_BATTLE,DTNEXT_STRONGHOLD_SOURCE
 local function repair()
@@ -70,21 +71,46 @@ local function repair()
       end
     end
   end
-  if model.selfUid==uid and own.uid==uid and coreUID==uid and team.ownerUid==uid and not fixTurn then
-    return {status='already-bound'}
+  local changed=model.selfUid~=uid or own.uid~=uid or coreUID~=uid or team.ownerUid~=uid or fixTurn
+  if changed then
+    B.privateAccess(AC.AutoChessPrepareModel)
+    B.privateAccess(AC.Server.AutoChessTrainingServiceMode)
+    if model.selfUid~=uid then model.selfUid=uid end
+    if own.uid~=uid then own.uid=uid end
+    if coreUID~=uid then storage(data,'m_selfUID'):SetValue(data,uid) end
+    if fixTurn then brief.currUID=uid;team.strategyDecisionBrief=brief end
+    if team.ownerUid~=uid or fixTurn then
+      team.ownerUid=uid
+      storage(data,'m_teamStatus'):SetValue(data,team)
+    end
+    mode:_OnTeamStatusChanged()
   end
-  B.privateAccess(AC.AutoChessPrepareModel)
-  B.privateAccess(AC.Server.AutoChessTrainingServiceMode)
-  if model.selfUid~=uid then model.selfUid=uid end
-  if own.uid~=uid then own.uid=uid end
-  if coreUID~=uid then storage(data,'m_selfUID'):SetValue(data,uid) end
-  if fixTurn then brief.currUID=uid;team.strategyDecisionBrief=brief end
-  if team.ownerUid~=uid or fixTurn then
-    team.ownerUid=uid
-    storage(data,'m_teamStatus'):SetValue(data,team)
+
+  -- An early native route can construct the band view before the authenticated
+  -- seat has been attached. OnDataChanged alone does not fill its cached UID.
+  local refreshed=false
+  if preparing and brief.currUID==uid then
+    local views=U.Object.FindObjectsOfType(typeof(AC.AutoChessBandChooseState))
+    if views.Length==1 and views[0].gameObject.activeInHierarchy then
+      local pane=views[0]
+      local bean=value(pane,'m_stateBean')
+      local view=B.get(B.get(bean,'property'),'Value')
+      if view and view.modeId=='mode_training_2' then
+        local viewUID=value(view,'m_selfUid')
+        assert(compatible(viewUID),'strategy view identity does not match local account')
+        local waiting=tostring(view.currStatus):match('^WAIT_CHOOSE:')~=nil
+        local unselected=view.selectedBand==nil or view.selectedBand==''
+        if unselected and (viewUID~=uid or waiting) then
+          view:LoadData(model)
+          pane:OnDataChanged(model)
+          refreshed=value(view,'m_selfUid')==uid and
+            tostring(view.currStatus):match('^CHOOSING:')~=nil
+        end
+      end
+    end
   end
-  mode:_OnTeamStatusChanged()
-  return {status='bound-local-tutorial-identity',filledTurnOwner=fixTurn}
+  return {status=changed and 'bound-local-tutorial-identity' or 'already-bound',
+    filledTurnOwner=fixTurn,refreshedBandView=refreshed}
 end
 local ok,result=pcall(repair)
 dtnext.emit('stronghold-lab','native-tutorial-identity',

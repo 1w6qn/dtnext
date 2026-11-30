@@ -13,15 +13,24 @@ local function resume()
   if not controller or not controller.isRunningTutorial or controller.storyId~=id then
     return 'no-matching-guide'
   end
-  if math.abs(controller.storyProgress-.125)>.000001 then
-    return 'already-past-route-wait'
-  end
+
   local AC=T.UI.AutoChess
   local panels=U.Object.FindObjectsOfType(typeof(AC.AutoChessBandChooseState))
   assert(panels.Length==1 and panels[0].gameObject.activeInHierarchy,'band UI has not routed')
   local flags=CS.System.Enum.ToObject(typeof(CS.System.Reflection.BindingFlags),60)
   local function get(obj,key)
     return assert(obj:GetType():GetField(key,flags),'native field unavailable: '..key):GetValue(obj)
+  end
+  local commandIndex=get(controller,'m_executeIndex')
+  if commandIndex~=1 then return 'already-past-route-wait' end
+  local story=get(controller,'m_story')
+  local cmd=get(story,'commands')[commandIndex]
+  local signal='auto_chess_band_routed'
+  assert(get(cmd,'command')=='tutorial' and get(cmd,'param'):get_Item('waitForSignal')==signal,
+    'unexpected tutorial command')
+  local receipt=DTNEXT_TUTORIAL_ROUTE_RECEIPT
+  if receipt and receipt.controller==controller and receipt.story==story and receipt.index==commandIndex then
+    return 'already-notified'
   end
   local prepares=U.Object.FindObjectsOfType(typeof(AC.AutoChessPrepareController))
   assert(prepares.Length==1 and prepares[0].gameObject.activeInHierarchy,'no active preparation page')
@@ -41,16 +50,10 @@ local function resume()
     end
   end
   if not ready then return 'band-target-not-ready' end
-  local story=get(controller,'m_story')
-  local cmd=get(story,'commands')[1]
-  local signal='auto_chess_band_routed'
-  assert(get(cmd,'param'):get_Item('waitForSignal')==signal,'unexpected tutorial command')
-  local memo=DTNEXT_TUTORIAL_DELIVERED or {}
-  DTNEXT_TUTORIAL_DELIVERED=memo
-  local key=tostring(story:GetHashCode())..':'..signal
-  if memo[key] then return 'already-notified' end
+  -- Retain a receipt for this one native instance, not a global skip flag.
+  -- Store it before the call because native progress may advance immediately.
+  DTNEXT_TUTORIAL_ROUTE_RECEIPT={controller=controller,story=story,index=commandIndex}
   controller:RaiseSignal('tutorial',signal)
-  memo[key]=true
   return 'reported-already-routed'
 end
 local ok,status=pcall(resume)
