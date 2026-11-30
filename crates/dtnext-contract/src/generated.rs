@@ -10694,14 +10694,17 @@ pub mod request {
     /// /building/getThumbnailUrl 的请求体（BuildingGetThumbnailUrlRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BuildingGetThumbnailUrlRequest {
+        pub solution_ids: Option<Vec<i64>>,
     }
 
     impl BuildingGetThumbnailUrlRequest {
         pub const BODY_MODE: BodyMode = BodyMode::OptionalObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
-            let _body = Body::parse(bytes, Self::BODY_MODE)?;
-            Ok(Self::default())
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                solution_ids: body.i64_list(&["solutionId"])?,
+            })
         }
     }
 

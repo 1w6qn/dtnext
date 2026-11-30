@@ -20,7 +20,7 @@
 | `changeDiySolution` | 装修页保存布置；房间、家具库存/占用有效；旧样本预览氛围与同步存在偏差。 | 必对象 `roomSlotId:string, solution:json` → `Δ` (200) | **UI**；`Torappu.Building.DIY.FurnitureSaver.SaveFurniture @ 0x3f102f0` | [入口](../../crates/dtnext-net/src/server.rs#L1748) |
 | `saveDiyPresetSolution` | 装修预设栏命名保存；需合法方案；旧 UI 成功提示但十格仍空，当前键/编号需同槽复测。 | 必对象 `solutionId:int?, roomType:string?, name:string?, thumbnail:string?, solution:json` → `Δ` (202) | **混合**；`Torappu.Building.DIY.FurniturePresetManager.SetPreset @ 0x3f0f970` | [入口](../../crates/dtnext-net/src/server.rs#L1725) |
 | `changePresetName` | 装扮预设改名（另兼容排班字段）；目标已保存且名字合法；旧公开键不动不等于显示名不变。 | 可省对象 `solutionId:int?, name:string?, slotId/roomSlotId:string?, presetName:string?` → `Δ` (202) | **原生请求**；`Torappu.Building.DIY.FurniturePresetManager.RenamePreset @ 0x3f0f6a0` | [入口](../../crates/dtnext-net/src/server.rs#L1703) |
-| `getThumbnailUrl` | 装修方案预览请求；服务端不读方案 ID、恒回空，不能显示真实缩略图。 | 可省对象 `{}`；原生预览可带方案编号，Rust 不读编号 → `url, Δ` (200) | **缺口**；`Torappu.Building.DIY.UI.DIYPresetPanel.Render @ 0x3f58f60` | [入口](../../crates/dtnext-net/src/server.rs#L1601) |
+| `getThumbnailUrl` | 装修方案预览读取当前玩家保存的缩略图；按方案顺序回传，无缩略图的位置回空字符串。 | 可省对象 `solutionId:int[]?` → `url:string[], Δ` (200) | **旧缺口已修，隔离 HTTP 验证**；`Torappu.Building.DIY.UI.DIYPresetPanel.Render @ 0x3f58f60` | [入口](../../crates/dtnext-net/src/server.rs#L1601) |
 | `upgradeDiyLevel` | 装修等级对应动作；历史只确认 event.building 改变，观察器 DTO 未通过。 | 可省对象 `{}` → `Δ` (202) | **HTTP**；RVA 未定位 | [入口](../../crates/dtnext-net/src/server.rs#L1615) |
 
 ## 制造、贸易、回收、加工与训练
@@ -84,13 +84,13 @@
 | `getInfoShareVisitorsNum` | 进入基建取交流访客数量，取真实记录；空不代表没有好友。 | 可省对象 `{}` → `num, Δ` (200) | **HTTP**；`Torappu.Building.UI.Meeting.BuildingMeetingSession.UpdateTransferVisitNum @ 0x40cdb60` | [社交分派](../../crates/dtnext-net/src/social_routes.rs#L197) · [入口](../../crates/dtnext-net/src/server.rs#L789) |
 | `getMeetingroomReward` | 进会客室取待领信用，独立于交流奖励；首领正值、重复空 DTO 观察器未解码。 | 可省对象 `{}` → `rewards, Δ` (200) | **混合**；`Torappu.Building.UI.Meeting.BuildingMeetingSession._UpdateSocialReward @ 0x40cec00` | [入口](../../crates/dtnext-net/src/server.rs#L1496) |
 | `getRecentVisitors` | 进入基建或来访入口拉近期访客，不领奖。 | 可省对象 `{}` → `visitors, Δ` (200) | **HTTP**；`Torappu.Building.BuildingServiceUtil.SendGetRecentVisitors @ 0x3ee9640` | [社交分派](../../crates/dtnext-net/src/social_routes.rs#L217) · [入口](../../crates/dtnext-net/src/server.rs#L790) |
-| `visitBuilding` | 访客详情或好友入口，验证好友、读取其快照、按限额给信用；旧 202 未进场，新分支待复测。 | 可省对象 `friendId:string` → `snapshot, visitorList, rewards, notice, Δ` (202) | **混合**；`Torappu.BuildingVisitController._StartVisitProcess @ 0x1ad0dc0` | [社交分派](../../crates/dtnext-net/src/social_routes.rs#L245) · [入口](../../crates/dtnext-net/src/server.rs#L791) |
+| `visitBuilding` | 访客详情或好友入口，验证好友、读取其快照与既有访客、按限额给信用；旧 202 未进场，新分支待复测。 | 可省对象 `friendId:string` → `snapshot, visitorList, rewards, notice, Δ` (202) | **混合**；`Torappu.BuildingVisitController._StartVisitProcess @ 0x1ad0dc0` | [社交分派](../../crates/dtnext-net/src/social_routes.rs#L245) · [入口](../../crates/dtnext-net/src/server.rs#L791) |
 | `getMessageBoardContent` | 打开自己的留言板，显示本/上周来访、当天访问及未领信用；查询不领奖。 | 可省对象 `uid:string?, friendId:string?` → `thisWeekVisitors, lastWeekVisitors, todayVisit, weeklyVisit, lastWeekVisit, lastWeekSpReward, lastShowTs, Δ` (200) | **UI**；`Torappu.Building.UI.Meeting.MessageLeaveBoardUtil.OnGetPlayerMessageBoardRequest @ 0x40be480` | [入口](../../crates/dtnext-net/src/server.rs#L1866) |
 | `getOthersMessageBoardContent` | 打开好友来访板；检查真实目标，只读其本周可见访客。 | 可省对象 `uid:string?, friendId:string?` → `thisWeekVisitors, Δ` (200) | **UI**；`Torappu.Building.UI.Meeting.MessageLeaveBoardUtil.OnGetOtherMessageBoardRequest @ 0x40be270` | [入口](../../crates/dtnext-net/src/server.rs#L1886) |
 | `confirmMessageBoardReward` | 领取上周来访信用；须有未领取额度，原生见信用与结果，重复不发。 | 可省对象 `{}` → `reward, Δ` (200) | **UI**；`Torappu.Building.UI.Meeting.BuildingMessageLeaveBoardState.EventOnClickGetSocialPointReward @ 0x40af670` | [入口](../../crates/dtnext-net/src/server.rs#L1846) |
 | `sendEmoji` | 给好友来访记录发合法表情；校验好友及冷却，读 nextTs 和对方记录。 | 可省对象 `friendId:string, emoji:string` → `nextTs, Δ` (202) | **原生请求**；`Torappu.Building.BuildingServiceUtil.SendSendEmoji @ 0x3ee9f60` | [社交分派](../../crates/dtnext-net/src/social_routes.rs#L314) · [入口](../../crates/dtnext-net/src/server.rs#L792) |
 
-## 本批实际发现和定向复测
+## 本批实际发现和定向复测（审计时状态）
 
 1. **当前缺口：装修缩略图没有查询实现。** [`getThumbnailUrl` 网络入口](../../crates/dtnext-net/src/server.rs#L1601) 解空契约对象，不读取方案编号；[分片回包](../../crates/dtnext-shard/src/player/building/workshop.rs#L157) 固定 `url:[]`。但[保存预设规则](../../crates/dtnext-rules/src/base/diy.rs#L220) 已存 `thumbnail` 字段。因此 HTTP 200 和数组可解码并不表示能出图；先核对原生确切 ID 列表、排序、URL 响应形状及缩略图上传／保存生命周期，再按已保存方案回真实 URL。
 2. **当前回访回包只补了一半。** [`visitBuilding` 当前网络路径](../../crates/dtnext-net/src/social_routes.rs#L245) 对真实好友读 `snapshot`，按实际发放填 `rewards`，因此旧「只有 Δ，界面留在详情」的记录不能推定为当前实现。仍固定 `visitorList:[]`、`notice:0`，即使该目标有来访记录或不同状态；字段的原生用途和能否进场须以当前构建复核，不能把旧 shard 单独的 null 分支当实际请求。应捕获「点击回访→原生场景切换→真实访客数据」全过程。
@@ -98,3 +98,11 @@
 4. **排班和收取以差分和持久化为准。** 换班、休整、锁位要核对多房间驻员、原候补组轮转、锁床不移动和重复调用；保存候补组本身不会上岗。制造加速先增加待收，随后收取才加物品；贸易交付要同时核对消耗、收益及待办；副手/活动室与普通信赖应分别查待领和到账，不能凭 PushMessage 是否出现判发奖。[排班规则](../../crates/dtnext-rules/src/base/room.rs#L546) · [休整规则](../../crates/dtnext-rules/src/base/room.rs#L862) · [制造收取](../../crates/dtnext-rules/src/base/manufacture.rs#L394)。
 5. **装修等级路由仅刷新时间戳。** 当前 [`upgrade_diy_level`](../../crates/dtnext-rules/src/base/diy.rs#L22) 只把 `event.building` 推进到下一游戏日边界，不写装修等级、经验或解锁进度。既有 PC 原生请求仅验证时间戳改动，观察器 DTO 未通过；需查原生触发的等级与读取路径，才能判断这是合理的命名遗留还是缺失等级动作。
 6. **暂列历史画面差异，而非当前确认故障。** 线索取下后服务器板从五类变四类而当下 UI 仍见旧卡；先验证相同 delta 是否删除了对应键、是否受客户端缓存影响。装扮保存当下显示「成功」但十栏仍空；当前源码按数字编号写预设，不能用旧的名称键案例直接断言仍失败。装修氛围预览 990／同步 825、设施降级返还预览／库存不变也需用同一配方和构建做原生现版对照。
+
+
+### 修复后核对
+
+- 缩略图：PC 2.7.91 DTO 为 `BuildingDIYGetPresetThumbnailUrlRequest.solutionId: List<Int32>` 与 `BuildingDIYGetPresetThumbnailUrlResponse.url: List<String>`。现从当前玩家的数字预设读取保存的 `thumbnail`。隔离 HTTP 通过实际保存接口写入地址后读回，核对了多 ID、顺序、重复 ID、缺失位置、不同账号隔离及错误请求。此路由不生成/上传图片；预设没存地址仍没有缩略图，未验证 PC 图像加载、上传流程及官服缺图约定。
+- 好友回访：原生 `VisitBuildingResponse.VisitorInfo` 与既有近期访客列表 DTO 的公开字段一致。现从真实好友的记录返回访客列表，在本次访问写入前读取；保持快照白名单、发奖与防重。隔离 HTTP 先制造第三账号来访，再确认访问者可以看到该记录，非好友看不到记录且不获快照；重复访问不多给信用。原生 `notice` 仅有整数声明，没有可靠值域或触发证据，保持中性 0；回访进场及通知演出未重测。
+- 清理房间：在同一构建的隔离档重现旧编号 `slot_49`，现可合法清空并扣建材、增加无人机容量，重复/非法/不相邻不扣材料；通道及已有驻员状态在重启后正确保留。未操作原生 UI。
+- 装修等级：2.7.71 `ServiceCode.BUILDING_DEGRADE_DIY_ROOM` 绑定 `building/upgradeDiyLevel`；2.7.91 同时有装修等级弹窗和独立的 `ROOM_REQUEST_DIY_LEVELUP*` UI 事件，但未查到这些事件如何绑定该字面路径，旧参考实现也只更新日锚。无法据此新增升/降级、消耗或删除家具规则，保持现状。

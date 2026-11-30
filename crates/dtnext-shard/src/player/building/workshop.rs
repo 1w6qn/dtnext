@@ -153,11 +153,23 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #2：/building/getThumbnailUrl（无缩略图 → 空数组）。
-    pub(crate) fn get_thumbnail_url_response(&mut self) -> ShardResult {
-        let part = self.take_delta_part();
+    pub(crate) fn get_thumbnail_url_response(&mut self, solution_ids: &[i64]) -> ShardResult {
+        // The response is a list of strings without IDs; keep its positions aligned
+        // with the request even when a preset does not have a thumbnail.
+        let urls: Vec<String> = solution_ids
+            .iter()
+            .map(|id| {
+                self.player
+                    .get_str(&["building", "diyPresetSolutions", &id.to_string(), "thumbnail"])
+                    .unwrap_or_default()
+            })
+            .collect();
+        let urls = serde_json::to_vec(&urls).map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply {
-            bytes: Bytes::from(response::get_thumbnail_url_body(b"[]", part.as_bytes())),
+            bytes: Bytes::from(response::get_thumbnail_url_body(
+                &urls,
+                dtnext_contract::encode::EMPTY_DELTA,
+            )),
             gzip: false,
         })
     }

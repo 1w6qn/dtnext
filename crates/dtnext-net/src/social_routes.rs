@@ -270,16 +270,23 @@ pub(super) async fn dispatch(
                 Some(Ok(reply)) => reply.bytes,
                 err => return Ok(shard_reply(err, endpoint.status)),
             };
-            let profiles = match social_profiles(&state, std::slice::from_ref(&req.friend_id)).await
-            {
-                Ok(v) => v,
-                Err(r) => return Ok(r),
+            // Read the host's already recorded visitors before crediting this visit.
+            // Doing all dependent reads first prevents an error response after credit
+            // or the host's visitor state has already been committed.
+            let visitors = match building_visitor_snapshot(&state, &req.friend_id, now).await {
+                Ok(snapshot) => snapshot,
+                Err(response) => return Ok(response),
             };
-            let share = profiles
-                .first()
-                .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
-                .and_then(|v| v.get("infoShare").and_then(serde_json::Value::as_i64))
-                .unwrap_or(0);
+            let records = building_visitor_records(&visitors, "recent");
+            let profiles = match building_visitor_profiles(&state, &records).await {
+                Ok(profiles) => profiles,
+                Err(response) => return Ok(response),
+            };
+            let visitor_list: Vec<_> = profiles
+                .iter()
+                .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
+                .collect();
+            let share = visitors["share"].as_i64().unwrap_or(0);
             let value = match social_command(
                 &state,
                 &uid,
@@ -306,7 +313,7 @@ pub(super) async fn dispatch(
             Ok(json_status(
                 StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
                 dtnext_contract::response::visit_building_body(
-                    &snapshot, b"[]", &rewards, 0, &social_command_delta(&value),
+                    &snapshot, &json_serialize(&visitor_list), &rewards, 0, &social_command_delta(&value),
                 ),
             ))
         }
