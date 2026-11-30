@@ -11,6 +11,9 @@ use serde_json::{json, Value};
 struct Args {
     #[arg(long)]
     package: PathBuf,
+    /// 固定版本的 level_act3autochess_01..03.json 所在目录。
+    #[arg(long)]
+    wave_dir: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
@@ -18,6 +21,20 @@ fn main() -> Result<()> {
     let package = dtnext_data::Package::open(&args.package)
         .with_context(|| format!("无法读取内容包 {}", args.package.display()))?;
     let mut lab = PreparationLab::new(&package)?;
+    if let Some(dir) = args.wave_dir {
+        let mut levels = Vec::new();
+        for round in 1..=3 {
+            let path = dir.join(format!("level_act3autochess_{round:02}.json"));
+            let body =
+                std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
+            anyhow::ensure!(body.len() <= 256 * 1024, "波次文件过大");
+            levels.push(
+                serde_json::from_slice(&body)
+                    .with_context(|| format!("无效关卡 {}", path.display()))?,
+            );
+        }
+        lab = lab.with_wave_levels(&levels)?;
+    }
     let stdin = io::stdin();
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     for line in stdin.lock().lines() {
@@ -45,6 +62,7 @@ fn command(lab: &mut PreparationLab, request: &Value) -> Result<Value> {
             let action = request["action"].as_u64().context("缺少有效 action")?;
             Ok(lab.step(usize::try_from(action)?)?)
         }
+        Some("reportBattle") => Ok(lab.report_battle(request)?),
         _ => anyhow::bail!("未知训练请求"),
     }
 }

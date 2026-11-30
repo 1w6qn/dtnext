@@ -9,6 +9,8 @@ pub mod invitation;
 #[cfg(feature = "stronghold-lab")]
 pub mod preparation_lab;
 mod legacy;
+#[cfg(feature = "stronghold-lab")]
+mod lab_waves;
 mod special_preparation;
 pub mod simulation;
 pub mod season;
