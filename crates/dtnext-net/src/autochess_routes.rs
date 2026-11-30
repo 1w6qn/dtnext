@@ -307,6 +307,11 @@ pub(super) async fn dispatch(
     if legacy_season {
         args["legacySeason"] = json!(true);
     }
+    // Keep selection and availability on the calendar clock. Only the first
+    // room deadline shares the continuously advancing socket clock.
+    if action == "createTeam" {
+        args["phaseNow"] = json!(clock.for_realtime_phases().server_time_seconds());
+    }
     let uid_for_shard = uid.to_string();
     let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
         uid: uid_for_shard,

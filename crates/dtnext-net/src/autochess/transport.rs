@@ -56,6 +56,7 @@ pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListene
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let address = listener.local_addr()?;
+    let clock = clock.for_realtime_phases();
     let capture = match Capture::open(address.ip().is_loopback()) {
         Ok(capture) => capture.map(Arc::new),
         Err(error) => {
