@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 pub const TYPE_FROM_PERSON: &str = "FROM_PERSON";
 pub const TYPE_FROM_SYSTEM: &str = "FROM_SYSTEM";
 pub const TYPE_SURVEY: &str = "SURVEY";
+/// MailSenderData.SenderDict 中的罗德岛资源 ID，不是展示文案。
+pub const RHODES_ISLAND_SENDER_ID: &str = "rhodes_island";
 
 /// 缺省有效期（30 天），仅在模板声明 expireDays <= 0 时使用。
 pub const DEFAULT_EXPIRE_SECS: i64 = 30 * 24 * 3600;
@@ -423,8 +425,8 @@ impl MailState {
         true
     }
 
-    /// 元信息列表（含已领取 / 已过期邮件，客户端靠 state/expireAt 自行过滤展示）。
-    pub fn meta_list(&self, uid: &str) -> Vec<MailMetaInfo> {
+    /// 保留历史元信息；原生元信息没有 expireAt，不把过期附件标为可领。
+    pub fn meta_list(&self, uid: &str, now: i64) -> Vec<MailMetaInfo> {
         self.user
             .get(uid)
             .map(|list| {
@@ -438,7 +440,7 @@ impl MailState {
                         },
                         state: mail.state,
                         create_time: mail.create_at,
-                        has_item: i64::from(mail.has_attachment()),
+                        has_item: i64::from(mail.has_attachment() && !mail.expired(now)),
                         ty: mail.ty.clone(),
                     })
                     .collect()

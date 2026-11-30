@@ -112,7 +112,7 @@ impl ShardWorker {
             next = next.checked_add(1).ok_or_else(|| ShardError::internal("邮件编号已用尽"))?;
             let template = dtnext_mail::MailTemplate {
                 mail_type: dtnext_mail::TYPE_FROM_SYSTEM.to_owned(),
-                from: "罗德岛".to_owned(),
+                from: dtnext_mail::RHODES_ISLAND_SENDER_ID.to_owned(),
                 subject: format!("{}积分折返", refund.name),
                 content: "活动超出上限的积分已按 1:20 兑换为龙门币。".to_owned(),
                 items: vec![dtnext_mail::MailReward::new("4001", refund.count, "GOLD")],
@@ -212,7 +212,7 @@ impl ShardWorker {
         let list = self.mail_ensure_row(uid, now)?;
         let mut state = MailState::default();
         state.user.insert(uid.to_string(), list);
-        let meta = state.meta_list(uid);
+        let meta = state.meta_list(uid, now);
         let payload = serde_json::json!({ "result": meta });
         let bytes = serde_json::to_vec(&payload)
             .map_err(|err| ShardError::internal(format!("encode mail meta: {err}")))?;
@@ -237,6 +237,10 @@ impl ShardWorker {
         let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
         let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
         let normal: Vec<_> = out.into_iter().filter(|mail| !mail.is_survey()).map(|mut mail| {
+            // 兼容已入库的后台投递和积分折返；不猜测其他发件人。
+            if mail.ty == dtnext_mail::TYPE_FROM_SYSTEM && mail.from == "罗德岛" {
+                mail.from = dtnext_mail::RHODES_ISLAND_SENDER_ID.to_owned();
+            }
             mail.archive_extra = None;
             mail
         }).collect();
