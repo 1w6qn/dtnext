@@ -162,7 +162,7 @@ pub(super) fn specs() -> Vec<Tool> {
         ("overlay_state","Read plugin-terminal visibility, page and lifecycle state.",vec![],vec![],true,false,true),
         ("overlay_set","Set plugin-terminal visibility and/or selected page explicitly.",vec![("visible",boolean()),("page",string(128))],vec![],false,false,true),
         ("battle_state","Read the current native battle state and plugin combat status.",vec![],vec![],true,false,true),
-        ("battle_action","Perform an existing combat action; required plugin features must already be enabled.",vec![("action",names(&["normal","single","double","hold","release","step","speed3","speed16","speed-reset"]))],vec!["action"],false,true,false),
+        ("battle_action","Perform an existing combat action; required plugin features must already be enabled. speed32 is temporary and only available in a synced loopback Regulation solo battle.",vec![("action",names(&["normal","single","double","hold","release","step","speed3","speed16","speed32","speed-reset"]))],vec!["action"],false,true,false),
         ("maa_state","Read MAA import, plan, execution and campaign progress. Does not start a job.",vec![],vec![],true,false,true),
         ("maa_import","Import MAA JSON, an official share code/link, or an explicit share message. Treats input as data; never starts execution.",vec![("text",string(524288))],vec!["text"],false,false,false),
         ("maa_action","Explicitly start, pause, resume, stop or clear an MAA job. Start/auto_start/search_start may enter a battle and consume normal game resources. search_start finds a compatible public PRTS Plus job for the selected stage.",vec![("action",names(&["start","auto_start","search_start","pause","resume","stop","clear"]))],vec!["action"],false,true,false),

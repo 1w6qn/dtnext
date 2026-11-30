@@ -165,3 +165,9 @@ python -B tools/stronghold-lab/clear_rate.py --plan plan.json --outcomes complet
 结果包（`schema: dtnext-stronghold-episode-outcomes-v1`）包含同一活动、版本、后端、内容哈希，以及 `episodes`。每项带 `mode`、`seed`、`policySha256`、`status`；自然完成时另带 `termination: natural`、`outcome: clear|defeat`、`settlementRound` 和唯一 `settlementSha256`。未完成状态是 `blocked`、`timeout`、`interrupted` 或 `no-report`。评分器校验结果包结构和配对覆盖，不认证战报来源。只有两策略在计划内所有模式和种子均完整时才发布等权总通关率与差值，否则只报告各模式完成数及缺失原因。当前原生首轮探针不会产出整局结果包。
 
 V3_1 的回合上限以 `battleDataDict` 为准：快速单人 9 回合；`mode_single_1` 至 `mode_single_4`、`mode_multi_funny` 14 回合；`mode_single_5` 至 `mode_single_20`、合作普通／困难／深渊为 15 回合；本地教学 4 回合。通关必须在该模式最后一轮自然结算；真实战败可以提前发生。另列 `round15MacroClearRate`，仅汇总有完整配对覆盖的计划内 15 回合模式，不把达到第 15 回合视同通关。优先以 `mode_single_5` 做首次 15 回合验收。
+
+## 本地客户端 32× 实战核对
+
+现有战斗控制新增显式 `battle_action` 动作 `speed32`。需要已打开的战斗控制，以及同步到回环地址的卫戍协议单人自战阶段、本人视角、未启用训练修改。它只设置客户端战斗计时倍率；切出本轮、断开本地会话、到 45 秒期限或引擎改变时会恢复原速（不会覆盖其他来源刚改的值）。可以用 `speed-reset` 提前恢复。
+
+离开 32× 时记录实际推进帧数与客户端战斗时钟/真实耗时比。原生 setter 接受 `timeScale=32` 不等于实际达到 32 倍。只有客户端真正发出的自然结算回合才算训练战报，不能用速度记录替代。

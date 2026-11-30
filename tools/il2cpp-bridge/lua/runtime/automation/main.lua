@@ -187,14 +187,15 @@ handlers.battle_state=function(p)
 end
 handlers.battle_action=function(p)
   fields(p,{action=true}); stringValue(p.action,'action',64)
-  local allowed={normal=true,single=true,double=true,hold=true,release=true,step=true,speed3=true,speed16=true,['speed-reset']=true}
+  local allowed={normal=true,single=true,double=true,hold=true,release=true,step=true,speed3=true,speed16=true,speed32=true,['speed-reset']=true}
   if not allowed[p.action] then fail('unknown battle action') end
   local item=plugin('battle-tools','action')
   if not item.enabled then fail('battle tools are disabled') end
   local B=DTNEXT_BATTLE; local controller=B and B.context and B.context()
   if not controller or not alive(controller) then fail('no active battle') end
   if (p.action=='speed3' and get(item.options,'allow3x')~=true) or (p.action=='speed16' and get(item.options,'allow16x')~=true) then fail('requested custom speed is not enabled') end
-  safeCall('battle action',item.action,item,p.action)
+  local accepted,err=safeCall('battle action',item.action,item,p.action)
+  if p.action=='speed32' and accepted~=true then fail(err or '32x was not accepted') end
   return {accepted=true,action=p.action,state=handlers.battle_state({})}
 end
 handlers.maa_state=function(p) fields(p,{}); local item=plugin('maa','view'); return safeCall('MAA state',item.view,item) end

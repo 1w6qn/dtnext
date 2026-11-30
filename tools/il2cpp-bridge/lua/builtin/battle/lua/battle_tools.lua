@@ -1,6 +1,25 @@
 local B=DTNEXT_BATTLE
 local M={name='battle-tools',enabled=false,needsInput=true,options={},mode='normal',keys={},nextHud=0,hud={},
   panel=B.panel('BattleTime',0,-84,440,28)}
+-- A 32x lease is deliberately restricted to the active self battle of a
+-- synced loopback session. Neither preparation nor settlement may inherit it.
+local function strongholdSolo(controller)
+  local service=(DTNEXT_PLUGINS or {})['local-service']
+  local source=DTNEXT_STRONGHOLD_SOURCE
+  if not service or type(service.endpoint)~='string' or
+      not service.endpoint:match('^http://127%.0%.0%.1:%d+$') or not source or not source.localSession() then return end
+  local training=(DTNEXT_PLUGINS or {})['battle-training']
+  if training and training.enabled then return end
+  local ctx=source.context()
+  if not ctx or ctx.controller~=controller or B.get(ctx.center,'actId')~='act3autochess'
+      or B.get(ctx.phase,'inSelfBattleState')~=true or B.get(controller,'isPlaying')~=true
+      or B.get(controller,'isFinished')~=false or B.get(ctx.center,'inObMode')~=false then return end
+  local selfIndex=B.number(B.get(ctx.center,'selfPlayerIndex'))
+  if selfIndex==nil or selfIndex~=B.number(B.get(ctx.center,'playerViewIndex')) then return end
+  local mode=B.get(ctx.center,'modeId')
+  local round=B.number(B.get(ctx.center,'currentRound'))
+  if type(mode)=='string' and mode:match('^mode_single_[%w_]+$') and round and round>=1 then return ctx.center,round end
+end
 local function pause(self,value)
   local ui=self.ui; if not B.alive(ui) then return false end
   if self.originalPause==nil then self.originalPause=ui.isPaused end
@@ -9,6 +28,7 @@ local function pause(self,value)
   return ui.isPaused==value
 end
 function M:restore()
+  self.speed32Lease=nil
   local c=self.controller
   if B.alive(c) then
     if self.appliedScale~=nil and c.timeScale==self.appliedScale then c.timeScale=self.originalScale end
@@ -20,7 +40,47 @@ function M:restore()
   self.originalPause,self.appliedPause,self.originalScale,self.appliedScale,self.originalSpeed,self.appliedSpeed=nil,nil,nil,nil,nil,nil
   self.remaining=nil; self.mode='normal'; self.keys={}
 end
+function M:beginSpeed32()
+  local c=self.controller
+  local center,round=strongholdSolo(c)
+  if not center then return false,'requires a synced local Regulation single-player self battle' end
+  if self.speed32Lease then return false,'32x is already active' end
+  local scale=B.number(B.get(c,'timeScale'))
+  if not scale or scale<=0 then return false,'native timescale is unavailable' end
+  if self.appliedScale~=nil then return false,'reset the existing custom speed first' end
+  local battleTime,tick=B.time(c)
+  if not tick or not battleTime then return false,'native battle clock is unavailable' end
+  self.originalScale=scale
+  c.timeScale=32
+  self.appliedScale=B.number(B.get(c,'timeScale'))
+  if self.appliedScale~=32 then
+    if self.appliedScale~=nil then c.timeScale=scale end
+    self.originalScale,self.appliedScale=nil,nil
+    return false,'native engine did not accept 32x'
+  end
+  self.speed32Lease={center=center,round=round,start=B.clock(),tick=tick,battleTime=battleTime}
+  return true
+end
+function M:stopSpeed32()
+  local lease=self.speed32Lease
+  if not lease then return end
+  local c=self.controller
+  local battleTime,tick=B.time(c)
+  self.speed32Lease=nil
+  if B.alive(c) and B.get(c,'timeScale')==self.appliedScale then c.timeScale=self.originalScale end
+  self.originalScale,self.appliedScale=nil,nil
+  local elapsed=B.clock()-lease.start
+  if type(tick)=='number' and tick>=lease.tick and elapsed>0 then
+    local ratio=type(battleTime)=='number' and battleTime>=lease.battleTime and
+        (battleTime-lease.battleTime)/elapsed or nil
+    pcall(dtnext.emit,'stronghold-lab','battle-speed-32x',B.json({
+      round=lease.round,requestedScale=32,elapsedSeconds=elapsed,advancedTicks=tick-lease.tick,
+      measuredClockRatio=ratio,
+    }))
+  end
+end
 function M:speed(level)
+  self:stopSpeed32()
   local c=self.controller
   if self.originalSpeed==nil then self.originalSpeed=c.speedLevel; self.originalScale=c.timeScale end
   if level==16 then c.timeScale=16; self.appliedScale=c.timeScale
@@ -43,7 +103,9 @@ function M:action(action)
     if pause(self,false) then self.remaining=self.mode=='double' and 2 or 1 end
   elseif action=='speed3' and self.options.allow3x then self:speed(3)
   elseif action=='speed16' and self.options.allow16x then self:speed(16)
+  elseif action=='speed32' then return self:beginSpeed32()
   elseif action=='speed-reset' then
+    self:stopSpeed32()
     local c=self.controller
     if self.appliedScale~=nil and c.timeScale==self.appliedScale then c.timeScale=self.originalScale end
     if self.appliedSpeed~=nil and c.speedLevel==self.appliedSpeed then c.speedLevel=self.originalSpeed end
@@ -60,7 +122,13 @@ local function uiAction(action) M:action(action) end
 function M:frame(input)
   if not self.enabled then return end
   local c,ui=B.context()
-  if c~=self.controller or ui~=self.ui then self:restore(); self.controller,self.ui=c,ui end
+  if c~=self.controller or ui~=self.ui then self:stopSpeed32(); self:restore(); self.controller,self.ui=c,ui end
+  if self.speed32Lease then
+    local center,round=strongholdSolo(c)
+    local lease=self.speed32Lease
+    if center~=lease.center or round~=lease.round or B.clock()-lease.start>=45
+        or B.get(c,'timeScale')~=32 then self:stopSpeed32() end
+  end
   if not c or B.get(c,'isFinished',false) then B.destroy(self.panel); return end
   if input.focused and not (DTNEXT_OVERLAY and DTNEXT_OVERLAY.visible) and ui and B.get(c,'isPlaying',false) then
     local function down(key) return input[key] and not self.keys[key] end
