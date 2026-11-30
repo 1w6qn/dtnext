@@ -371,6 +371,80 @@ pub(crate) fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
     left == right
 }
 
+/// A reserved lender for catalog-backed assistance; never a social account.
+pub const SYSTEM_ASSIST_UID: &str = "dtnext-system-assist";
+const SYSTEM_ASSIST_NAME: &str = "系统助战";
+
+pub fn system_assist_candidate(
+    package: &Package,
+    data: &AutoChessData,
+    activity: &str,
+    version: &str,
+    args: &Value,
+) -> Result<Value, RuleError> {
+    let season = data.season(activity, version)
+        .ok_or_else(|| RuleError::bad_request("unknown AutoChess season"))?;
+    let rows = season["charShopChessDatas"].as_object()
+        .ok_or_else(|| RuleError::internal("missing AutoChess chess catalog"))?;
+    let chess_id = text(args, "assistChessId");
+    let query = text(args, "charId");
+    let eligible = |row: &Value| {
+        row["isHidden"] != true && !text(row, "charId").is_empty()
+            && matches!(chess_type(package, row), Ok("NORMAL"))
+    };
+    let found = if chess_id.is_empty() {
+        rows.iter().find(|(_, row)| {
+            !query.is_empty() && (text(row, "charId") == query || text(row, "tmplId") == query)
+                && eligible(row)
+        })
+    } else {
+        rows.get_key_value(chess_id).filter(|(_, row)| eligible(row))
+    };
+    let Some((id, row)) = found else { return Ok(Value::Null) };
+    let char_id = text(row, "charId");
+    let template = text(row, "tmplId");
+    let Some(def) = definition(package, char_id, template) else { return Ok(Value::Null) };
+    let status = &season["charChessDataDict"][id]["status"];
+    let Some(phase) = status.get("evolvePhase").and_then(|v| ordinal(v, "PHASE_"))
+        else { return Ok(Value::Null) };
+    let level = integer(status, "charLevel").unwrap_or(1);
+    let mut slot = slot_value(None, id);
+    slot["type"] = json!(ASSIST);
+    slot["charId"] = json!(char_id);
+    slot["tmplId"] = json!(template);
+    let skill_count = def.list("Skills").map_or(0, |skills| skills.len());
+    let default = integer(row, "defaultSkillIndex").unwrap_or(0);
+    let Some(skill) = std::iter::once(default)
+        .chain((0..skill_count).map(|index| index as i64))
+        .find(|&skill| skill_allowed(package, season, id, &slot, skill))
+        else { return Ok(Value::Null) };
+    let mut unit = json!({
+        "charId":char_id, "skinId":"", "skills":(0..skill_count)
+            .map(|_| json!({"specializeLevel":0,"unlock":1,"state":0})).collect::<Vec<_>>(),
+        "mainSkillLvl":1, "skillIndex":skill, "evolvePhase":phase, "level":level,
+        "favorPoint":0, "potentialRank":0, "crisisRecord":{}, "crisisV2Record":{},
+        "currentEquip":"", "equip":{},
+    });
+    if !template.is_empty() && template != char_id {
+        let profile = unit.clone();
+        unit["currentTmpl"] = json!(template);
+        unit["tmpl"] = json!({(template):profile});
+    }
+    slot["skillIndex"] = json!(skill);
+    slot["cultivateEffect"] = json!(effect(data, &unit)?);
+    slot["assistInfo"] = json!({
+        "uid":SYSTEM_ASSIST_UID, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"", "alias":"",
+    });
+    let entry = json!({
+        "uid":SYSTEM_ASSIST_UID, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"",
+        "serverName":"", "aliasName":"", "level":1, "avatar":null, "recentVisited":false,
+        "lastOnlineTime":0, "secretary":char_id, "secretarySkinId":"", "secretarySkinSp":false,
+        "isFriend":false, "canRequestFriend":false, "isStarFriend":false,
+        "assistSlotIndex":0, "assistCharList":[unit],
+    });
+    Ok(json!({"entry":entry,"version":version,"contentHash":data.content_hash,"slot":slot}))
+}
+
 pub fn assist_candidate(
     state: &mut PlayerState,
     package: &Package,

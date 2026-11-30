@@ -329,6 +329,24 @@ fn admit(
     Ok(Seat::new(run, false, trophy))
 }
 
+fn replaceable_queue(phase: RoomPhase, auto_match: bool, members: usize) -> bool {
+    phase == RoomPhase::Matching && auto_match && members == 1
+}
+
+#[cfg(test)]
+mod queue_switch_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_member_automatic_queue_can_be_replaced() {
+        assert!(replaceable_queue(RoomPhase::Matching, true, 1));
+        assert!(!replaceable_queue(RoomPhase::Matching, true, 2));
+        assert!(!replaceable_queue(RoomPhase::Matching, false, 1));
+        assert!(!replaceable_queue(RoomPhase::Building, true, 1));
+        assert!(!replaceable_queue(RoomPhase::Battle, true, 1));
+    }
+}
+
 impl Room {
     pub fn new(
         state: &mut PlayerState,
@@ -652,6 +670,13 @@ impl Room {
         }
         self.changed();
         Ok(())
+    }
+
+    /// An explicit new mode selection may replace an unmatched solo queue.
+    /// Never replace a shared lobby or a battle with this recovery path.
+    pub fn can_replace_unmatched_queue(&self, uid: &str) -> bool {
+        !self.disbanded && self.owner_uid == uid
+            && replaceable_queue(self.phase, self.auto_match, self.seats.len())
     }
 
     pub fn cancel_queue(&mut self, uid: &str, now: i64) -> Result<(), RuleError> {

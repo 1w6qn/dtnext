@@ -11,6 +11,26 @@ fn encode(value: &Value) -> Result<Vec<u8>, ShardError> {
     serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
 }
 
+fn single_identity() -> autochess::simulation::RunIdentity {
+    let mut random = rand::rngs::OsRng;
+    autochess::simulation::RunIdentity {
+        seed: random.next_u64(),
+        team_id: format!("ac-team-{:016x}", random.next_u64()),
+        team_token: format!(
+            "{:016x}{:016x}",
+            random.next_u64(),
+            random.next_u64()
+        ),
+        scene_id: format!("ac-scene-{:016x}", random.next_u64()),
+        scene_token: format!(
+            "{:016x}{:016x}",
+            random.next_u64(),
+            random.next_u64()
+        ),
+        battle_id: format!("ac-battle-{:016x}", random.next_u64()),
+    }
+}
+
 fn assist_season<'a>(
     data: &'a autochess::AutoChessData,
     now: i64,
@@ -113,13 +133,19 @@ impl ShardWorker {
         } else {
             self.resources.autochess.clone()
         }.ok_or_else(|| ShardError::unavailable("卫戍协议内容目录不可用"))?;
-        if action == "assistCandidate" {
+        if matches!(action, "assistCandidate" | "systemAssistCandidate") {
             let (activity, version) = assist_season(&data, now, args)?;
             let package = self
                 .resources
                 .package
                 .clone()
                 .ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
+            if action == "systemAssistCandidate" {
+                let value = autochess::chess_pool::system_assist_candidate(
+                    &package, &data, activity, version, args,
+                )?;
+                return Self::tower_bytes(encode(&value)?);
+            }
             if !self.players.contains_key(uid) {
                 let known = match self.store.as_ref() {
                     Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
@@ -233,23 +259,6 @@ impl ShardWorker {
                             return Self::tower_bytes(encode(&snapshot)?);
                         }
                         "createTeam" => {
-                            let mut random = rand::rngs::OsRng;
-                            let identity = autochess::simulation::RunIdentity {
-                                seed: random.next_u64(),
-                                team_id: format!("ac-team-{:016x}", random.next_u64()),
-                                team_token: format!(
-                                    "{:016x}{:016x}",
-                                    random.next_u64(),
-                                    random.next_u64()
-                                ),
-                                scene_id: format!("ac-scene-{:016x}", random.next_u64()),
-                                scene_token: format!(
-                                    "{:016x}{:016x}",
-                                    random.next_u64(),
-                                    random.next_u64()
-                                ),
-                                battle_id: format!("ac-battle-{:016x}", random.next_u64()),
-                            };
                             autochess::simulation::create_team(
                                 &mut player.player,
                                 package,
@@ -257,7 +266,7 @@ impl ShardWorker {
                                 uid,
                                 now,
                                 args,
-                                identity,
+                                single_identity(),
                             )?
                         }
                         "getSceneInfo" | "quitGame" | "quitSingleGame" | "multiBattleStart" | "multiBattleFinish"

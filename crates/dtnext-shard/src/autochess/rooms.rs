@@ -240,6 +240,33 @@ impl RoomJournal {
                 json!({})
             }
             "createTeam" => {
+                let requested_mode = string(args, "modeId");
+                if let Some(mut old) = room.take_if(|room| {
+                    room.activity() == activity && room.mode() != requested_mode
+                        && room.can_replace_unmatched_queue(uid)
+                }) {
+                    // Build and validate the requested mode before abandoning the old
+                    // queue. Locked or malformed selections must leave it intact.
+                    let old_members = members(&old);
+                    if cooperative::multi_mode(data, package, activity, requested_mode, now) {
+                        let replacement = Room::new(
+                            state, package, data, uid, now, args,
+                            self.new_room_identity(data.is_legacy())?, false,
+                        )?;
+                        old.cancel_queue(uid, now)?;
+                        self.write(&old, &old_members, now)?;
+                        self.write(&replacement, &[], now)?;
+                        return Ok(Some(reply(team_result(0, Some(replacement.team(uid)?)))));
+                    }
+                    let value = autochess::simulation::create_team(
+                        state, package, data, uid, now, args, super::single_identity(),
+                    )?;
+                    if value["result"] == 0 {
+                        old.cancel_queue(uid, now)?;
+                        self.write(&old, &old_members, now)?;
+                    }
+                    return Ok(Some(reply(value)));
+                }
                 if let Some(mut room) = room {
                     let before = room.revision();
                     room.set_address(uid, string(args, "serverAddress"))?;
