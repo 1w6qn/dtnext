@@ -346,7 +346,12 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
             battle_scene_profile: str | None = None,
             local_avg_controller: bool = False,
             local_grading_options: bool = False,
-            disable_audio: bool = False) -> dict[str, Any]:
+            disable_audio: bool = False,
+            resource_root: Path | None = None, expected_resource_version: str | None = None) -> dict[str, Any]:
+    if resource_root is not None and (not local_resources or not expected_resource_version):
+        raise StageError("--resource-root requires --local-resources and --expected-resource-version")
+    if expected_resource_version is not None and not local_resources:
+        raise StageError("--expected-resource-version requires --local-resources")
     if disable_audio and not stock_player_settings:
         raise StageError("--disable-audio requires --stock-player-settings")
     if stock_player_settings and unity_player is None:
@@ -471,11 +476,19 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
                 raise StageError(f"AssetBundle codec module is unavailable: {error}") from error
         try:
             ab_root = data_dir / "StreamingAssets" / "AB" / "Windows"
+            if resource_root is not None:
+                external = Path(os.path.abspath(resource_root))
+                no_reparse_ancestors(external)
+                ab_root = external.resolve(strict=True)
+                if not ab_root.is_dir() or inside(output, ab_root) or inside(ab_root, output):
+                    raise StageError("Resource root must be a separate directory from the output")
             index_path = ab_root / "hot_update_list.json"
             regular(index_path)
             if index_path.stat().st_size > MAX_INDEX_BYTES:
                 raise StageError("Streaming hot-update index exceeds 4 MiB")
             index = parse_hot_update(index_path.read_bytes())
+            if expected_resource_version is not None and index["versionId"] != expected_resource_version:
+                raise StageError(f"Expected resource version {expected_resource_version!r}, got {index['versionId']!r}")
             names = []
             selection_hash = None
             if resource_bundle_list is not None:
@@ -540,6 +553,7 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
             resource_evidence = {
                 "schemaVersion": 1, "experimental": True,
                 "streamingVersionId": index["versionId"],
+                "externalResourceRoot": str(ab_root) if resource_root is not None else None,
                 "manifestName": index["manifestName"], "manifestVersion": index["manifestVersion"],
                 "indexSha256": index["indexSha256"], "selectionSha256": selection_hash,
                 "selectedBundleCount": len(names), "files": verified,
@@ -680,11 +694,12 @@ def stage(game_dir: Path, worker_exe: Path, output: Path, dry_run=False,
           battle_scene_profile: str | None = None,
           local_avg_controller: bool = False,
           local_grading_options: bool = False,
-          disable_audio: bool = False) -> dict[str, Any]:
+          disable_audio: bool = False,
+          resource_root: Path | None = None, expected_resource_version: str | None = None) -> dict[str, Any]:
     prepared = prepare(game_dir, worker_exe, output, unity_player, stock_player_settings,
                        local_resources, resource_bundle_list, standardize_asset_bundles,
                        local_audio_options, battle_scene_profile, local_avg_controller, local_grading_options,
-                       disable_audio)
+                       disable_audio, resource_root, expected_resource_version)
     output = prepared["output"]
     public = {
         "schemaVersion": 1,
@@ -787,6 +802,9 @@ def main(argv=None) -> int:
                         help="Explicitly set only native AudioManager.m_DisableAudio in the isolated worker; requires --stock-player-settings")
     parser.add_argument("--local-resources", action="store_true",
                         help="Expose three typed local options and copy unchanged streaming index/manifest; does not initialize DB/Lua or assert battle readiness")
+    parser.add_argument("--resource-root", type=Path,
+                        help="Use a separate verified Windows resource snapshot; requires a pinned version")
+    parser.add_argument("--expected-resource-version", help="Require this exact hot-update versionId")
     parser.add_argument("--resource-bundle-list", type=Path,
                         help="Explicit JSON array of AB/Windows bundle names including dependencies; requires --local-resources")
     parser.add_argument("--standardize-asset-bundles", action="store_true",
@@ -806,7 +824,7 @@ def main(argv=None) -> int:
                        args.local_resources, args.resource_bundle_list,
                        args.standardize_asset_bundles, args.local_audio_options,
                        args.battle_scene_profile, args.local_avg_controller, args.local_grading_options,
-                       args.disable_audio)
+                       args.disable_audio, args.resource_root, args.expected_resource_version)
     except (OSError, StageError) as error:
         print(json.dumps({"status": "failed", "engineReady": False,
                           "error": str(error)}, ensure_ascii=False), file=sys.stderr)

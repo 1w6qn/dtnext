@@ -104,9 +104,10 @@ class Worker:
         if op == "probeOfflineRound":
             if self.offline is None:
                 raise ValueError("probeOfflineRound requires --offline-stage, --env, --package and --wave-dir")
-            stage, env, package = self.offline
+            stage, env, package, resource_index = self.offline
             return {"artifact": output.name,
-                    **probe_offline_battle(stage, env, package, self.wave_dir, row.get("seed", 4139), output)}
+                    **probe_offline_battle(stage, env, package, self.wave_dir, row.get("seed", 4139), output,
+                                           resource_index=resource_index)}
         if op == "importRounds":
             if self.wave_dir is None:
                 raise ValueError("importRounds requires pinned wave fixtures")
@@ -151,6 +152,7 @@ def main():
     parser.add_argument("--endpoint")
     parser.add_argument("--bridge-exe", type=Path)
     parser.add_argument("--offline-stage", type=Path)
+    parser.add_argument("--resource-index", type=Path, help="Published Windows hot update list for the M01 resource audit")
     parser.add_argument("--env", type=Path, help="Rust Stronghold environment executable")
     parser.add_argument("--package", type=Path)
     parser.add_argument("--timeout-ms", type=int, default=4000)
@@ -176,7 +178,10 @@ def main():
     offline = (args.offline_stage, args.env, args.package)
     if any(offline) and (not all(offline) or waves is None):
         parser.error("--offline-stage, --env, --package and --wave-dir are required together")
-    worker = Worker(directory, waves, args.endpoint, bridge, args.timeout_ms, offline if all(offline) else None)
+    if args.resource_index is not None and not all(offline):
+        parser.error("--resource-index requires offline round arguments")
+    worker = Worker(directory, waves, args.endpoint, bridge, args.timeout_ms,
+                    (*offline, args.resource_index) if all(offline) else None)
     try:
         return serve(worker, sys.stdin.buffer, lambda row: print(json.dumps(row, allow_nan=False), flush=True))
     finally:
