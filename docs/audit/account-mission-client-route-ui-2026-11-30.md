@@ -37,3 +37,9 @@
 3. **当前兼容分支的实际回执缺口：组奖励可能入账但不在批量 `items`。** `confirmMultiGroupMissionList` 在兼容 `missionGroupIds` 分支持久化组奖励，未归并 `group_outcome.group_rewards`，该路由的显示列表无组奖励；单组 API 才返回 `charGet` 等。原生抓包确认的 `missionIds` 分支不受影响；若使用兼容组输入，应优先走单组端点或明确分离两类回执契约，不能把组奖励模型盲塞进模板列表。见[兼容分支](../../crates/dtnext-rules/src/progression/mission.rs#L4705)。
 4. **静态待验证：跨周期未刷新即可领旧周常。** `confirm_one_version` 明确锁当前日常组、特勤周任务，却没有在普通 `WEEKLY` 分支查玩家周期锚；三个通用领取入口直接调用规则，没有先运行登录周期重置。若玩家跨周仍保留旧已达标节点，先请求领奖再同步，需查是否会发旧奖励、把旧点数计进新周期，或被后续 reset 清掉。这是代码路径假设，不算已复现；用隔离时钟分别测试「跨周直接单领／批领／档位兑换」与「先同步再操作」，再决定将周期刷新放入领取事务还是拒绝过期锚。
 5. **活动红点的定位不能只看 HTTP 200 或是否收到 PushMessage。** 先确定页面、`activityId`、任务 ID／组 ID 与时间窗；同步前后对比该任务的 `mission.missions`、组领取标记和对应 `activity` 分区的启用／可领状态；另记录相关推送类型。已见普通任务状态 2 可尚未达标，不能只以数字 2 判断红点应亮；本批未复现某一个具名活动红点，应在原生 UI 核对具体红点读取分区及角标消失前后状态。可从 [活动任务专题](../research/activity-mission-spec.md) 和[状态同步具体刷新路径](../../crates/dtnext-shard/src/lib.rs#L718)继续追。
+
+### 累积修复后核对
+
+- 六条通用领奖路由先在候选状态刷新日／周周期，再领奖或兑换；会话时间不变。刷新、有效任务奖励和领取标记合在同一次已校验的分区日志提交。旧 WAL 的任务语义不改。隔离 HTTP 在**尚未调用同步**的旧周存档上分别尝试单领、列表和兑换，三个请求均先刷新周任务，没有用旧积分发奖；构建通过。
+- 批量兼容输入 `missionGroupIds` 直接使用同一次组发货生成的 `RewardItemModel`，不调用第二次发货。PC 类型契约中的 `MissionGroupRewards` 与 `RewardItemModel` 具有相同四个字段（`id/type/count/charGet`）；原生 `missionIds` 的结构不变。隔离 HTTP 验证 `guide_g_1` 领取有实际物品回执，重试及重启后不再次发放。未重拍原生物品窗口。
+- `syncStatus.modules/paramDict` 的模块回执尚无实际字段样例，不填猜测的 `result`。没有具名活动红点样例，不按 200 或 PushMessage 批量改角标。
