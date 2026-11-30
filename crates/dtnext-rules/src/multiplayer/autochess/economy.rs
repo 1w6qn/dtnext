@@ -8,6 +8,8 @@ use crate::RuleError;
 
 const CHAR: u8 = 0;
 const EQUIP: u8 = 1;
+const SOLO_BOSS_FIRST_ROW: i32 = 17;
+const SOLO_BOSS_MOVE_OFFSET: i32 = 15 << 16;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -219,7 +221,7 @@ impl Economy {
     pub fn use_solo_boss_board(&mut self, legacy_season: bool) -> bool {
         let normal = BoardCells::single_normal();
         let relative = solo_boss_cells(3);
-        let absolute = solo_boss_cells(17);
+        let absolute = solo_boss_cells(SOLO_BOSS_FIRST_ROW);
         let (target, shift) = if legacy_season {
             (relative.clone(), 1)
         } else if self.board_cells.battlefield == relative {
@@ -245,7 +247,7 @@ impl Economy {
 
     pub fn use_solo_normal_board(&mut self, legacy_season: bool) {
         let normal = BoardCells::single_normal();
-        let first_boss_row = if legacy_season { 3 } else { 17 };
+        let first_boss_row = if legacy_season { 3 } else { SOLO_BOSS_FIRST_ROW };
         let boss = solo_boss_cells(first_boss_row);
         if self.board_cells.battlefield == boss {
             self.positions.retain(|_, position| {
@@ -339,7 +341,7 @@ impl Economy {
             "destroyChess" => {
                 next.destroy(argument(args, "instId")?, argument(args, "chessType")?)?
             }
-            "changePosition" => next.change_positions(season, args)?,
+            "changePosition" => next.change_positions(season, args, data.is_legacy())?,
             _ => return Err(RuleError::bad_request("卫戍协议经营操作不可用")),
         }
         next.fill_bench();
@@ -1218,7 +1220,12 @@ impl Economy {
         Ok(())
     }
 
-    fn change_positions(&mut self, season: &Value, args: &Value) -> Result<(), RuleError> {
+    fn change_positions(
+        &mut self,
+        season: &Value,
+        args: &Value,
+        legacy_season: bool,
+    ) -> Result<(), RuleError> {
         let positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
         let max_deployed = limit(season, "maxBattleChessCnt")?;
@@ -1231,8 +1238,19 @@ impl Economy {
         if positions.len() > max_deployed + max_bench + max_equipment {
             return Err(RuleError::bad_request("卫戍协议棋子站位个数超限"));
         }
+        let modern_solo_boss = !legacy_season
+            && self.board_cells.battlefield == solo_boss_cells(SOLO_BOSS_FIRST_ROW);
         let mut updated = BTreeSet::new();
-        for position in positions {
+        for mut position in positions {
+            // In a solo Regulation boss room, ReqMoveChess sends the default-map
+            // coordinates; server state and all board projections use the boss map.
+            if modern_solo_boss && position.chess_type == CHAR && position.position > 0 {
+                if let Some(cell) = position.position.checked_add(SOLO_BOSS_MOVE_OFFSET) {
+                    if self.board_cells.battlefield.contains(&cell) {
+                        position.position = cell;
+                    }
+                }
+            }
             let id = position.inst_id;
             let cell = &position.position;
             let allowed = match position.chess_type {

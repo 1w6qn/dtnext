@@ -45,7 +45,7 @@
 | 开局情报已出现 | 829(组 ID) → 802(`currentOptionId, bannedOptions`) | `AutoChessPrepareController._EventOnChooseBondGroup/_RequestChooseBandGroup`；显示两组核心及共用附加盟约禁用项 |
 | 确认情报 → 策略 → DIY | 807(确认), 809(策略), 831(DIY 就绪) → 802，同一房间逐阶段推进 | `_EventOnEnemyAssignReady/_RequestChooseBand`，`AutoChessDiyChooseState._SendReadyRequest`；隔离服务实测策略被接受，不代表每个原生策略卡已跑过 |
 | 战斗连接完成、地图加载好 | 300(全量场景) 后，303(客户端真实轮次敌波) → 302(准备) | `AutoChessDataBridgeMultiPlayer._ReqLoadingReadyUp`；原生 44 条计划已通过，标题离开后进入商店。只看到 HTTP 成功而没进图时优先看此链 |
-| 回合准备 | 307(准备), 315/317/319/321(商店刷新/购买/冻结/升级), 327(移动) → 302/306/354/320/328 等 | `AutoChessDataBridgeMultiPlayer.ReqPrepareReady/ReqShopRefresh/ReqBuyChess/ReqShopFrozen/ReqShopUpgrade/ReqMoveChess`；影响准备按钮、货架、金币、冻结标记和棋盘 |
+| 回合准备 | 307(准备), 315/317/319/321(商店刷新/购买/冻结/升级), 327(移动) → 302/306/354/320/328 等 | `AutoChessDataBridgeMultiPlayer.ReqPrepareReady/ReqShopRefresh/ReqBuyChess/ReqShopFrozen/ReqShopUpgrade/ReqMoveChess`；影响准备按钮、货架、金币、冻结标记和棋盘。PC 规程单人极速第 9 回合（boss_3）：客户端转换函数将作战格 (19,6) 编码为 (4,6)，整备区仍用原索引。服务端仅在现行单人领袖图把有效上行相对格换回绝对格，再执行占格、部署人数等原校验；下发仍用绝对坐标 |
 | 原生普通战斗结束 | 311(回合、漏怪/战报) → 302(下一阶段) | `AutoChessDataBridgeMultiPlayer._ReqSelfBattleFinish`；更新生命、结果和回合，实际原局已通过第 3 回合 |
 | 准备阶段从左上角确认「暂离」 | 372(无业务参数) → 原局存成 paused；当前连接回退场相位 7，不附结算数据；再次进入通过 300 恢复相位 9 | `AutoChessBattleUIController._HandleTabGiveUpDialog` 0x2944890 → `ReqPauseSingleMode` 0xbd8b10 → `AutoChessDataBridgeMultiPlayer.ReqPauseSingleMode` 0xb80d30。原生 `_RegisterStatusTask` 把相位 9 绑定到续局对话，`AutoChessGameMode._RegisterBattleTasks` 把相位 7 绑定到退场任务。修复之前：存档已暂停，但当前界面仍等待并超时。修复后已验证协议及存档不变，原生 UI 退回终端待验 |
 | 重连时确认恢复 | 374(无业务参数) → 302(同回合准备) | `AutoChessBattleUIController._HandleTabSingleResumeDialog` 0x2945100 → `ReqResumeSingleMode`；隔离端到端验证不重开、不结算、不跳回合 |
