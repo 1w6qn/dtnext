@@ -449,6 +449,14 @@ async fn connection(
                 args["step"] = json!(next_step);
                 args["frameRound"] = snapshot["round"].clone();
             }
+            let loading_ready = command == "loadingReady";
+            if loading_ready {
+                tracing::debug!(
+                    phase = string(&snapshot, "phase"),
+                    entries = args["roundEnemies"].as_array().map_or(0, Vec::len),
+                    "AutoChess received native loading readiness"
+                );
+            }
             let capture_report = (command == "selfBattleFinish" && !ticket.cooperative && !ticket.legacy_season)
                 .then(|| capture.map(|capture| (capture.clone(), args.clone()))).flatten();
             match ticket.command(state, clock, command, args).await {
@@ -541,6 +549,9 @@ async fn connection(
                     }
                 }
                 Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                    if loading_ready {
+                        tracing::warn!(%error, "AutoChess rejected native loading readiness");
+                    }
                     if let Reply::Purchase(id) = kind {
                         send(
                             &mut writer,
