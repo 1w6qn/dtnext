@@ -4587,6 +4587,7 @@ async fn handle_inner(
                 assist_friend: assist.assist_friend,
                 provider_uid: assist.provider_uid,
                 provider_is_friend: assist.provider_is_friend,
+                native_assist: assist.native_assist,
                 is_replay,
                 is_retro: req.is_retro.unwrap_or(false),
                 six_star_tags,
@@ -6336,6 +6337,14 @@ struct BattleAssist {
     assist_friend: Option<String>,
     provider_uid: Option<String>,
     provider_is_friend: bool,
+    native_assist: Option<dtnext_shard::NativeQuestAssist>,
+}
+
+struct NativeAssistIdentity<'a> {
+    uid: &'a str,
+    slot: usize,
+    char_id: &'a str,
+    template: &'a str,
 }
 
 async fn resolve_battle_assist(
@@ -6354,11 +6363,23 @@ async fn resolve_battle_assist(
                 .or_else(|| value.as_u64().map(|id| id.to_string()))
         });
     let mut provider_is_friend = false;
+    let mut native_assist = None;
     let assist_friend = if friend.get("assistSlotIndex").is_some() || friend.get("assistChar").is_some() {
-        // 原生 CommonStartBattleRequest.assistFriend 是 SquadFriendData，含提供者、槽位及角色。
-        let live = resolve_assist_snapshot(state, uid, friend).await?;
-        live["currentTmpl"].as_str().filter(|id| !id.is_empty())
-            .or_else(|| live["charId"].as_str()).map(str::to_owned)
+        use sha2::{Digest, Sha256};
+
+        let identity = parse_native_assist(uid, friend)?;
+        let stale = match load_assist_snapshot(state, &identity).await {
+            Ok(_) => false,
+            Err(reply) if reply.status() == StatusCode::BAD_REQUEST => true,
+            Err(reply) => return Err(reply),
+        };
+        // 指纹覆盖整个原生快照，包括选中技能/模组；仅原请求可读回回执。
+        let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
+        native_assist = Some(dtnext_shard::NativeQuestAssist {
+            request_key: format!("{:x}", Sha256::digest(request)),
+            stale,
+        });
+        Some(if identity.template.is_empty() { identity.char_id } else { identity.template }.to_owned())
     } else {
         if let Some(provider) = provider_uid.as_ref() {
             if provider == uid {
@@ -6375,6 +6396,7 @@ async fn resolve_battle_assist(
         assist_friend,
         provider_uid,
         provider_is_friend,
+        native_assist,
     })
 }
 
@@ -6388,6 +6410,16 @@ async fn resolve_assist_snapshot(
     if friend.is_null() {
         return Ok(Value::Null);
     }
+    let identity = parse_native_assist(uid, friend)?;
+    load_assist_snapshot(state, &identity).await
+}
+
+fn parse_native_assist<'a>(
+    uid: &str,
+    friend: &'a serde_json::Value,
+) -> Result<NativeAssistIdentity<'a>, Response<Full<Bytes>>> {
+    use serde_json::Value;
+
     let provider_uid = friend["uid"]
         .as_str()
         .filter(|provider| !provider.is_empty() && *provider != uid)
@@ -6406,15 +6438,22 @@ async fn resolve_assist_snapshot(
         Value::String(id) => id.as_str(),
         _ => return Err(bad_request()),
     };
-    let profiles = social_routes::social_profiles(state, &[provider_uid.to_owned()]).await?;
+    Ok(NativeAssistIdentity { uid: provider_uid, slot, char_id, template: current_tmpl })
+}
+
+async fn load_assist_snapshot(
+    state: &ServerState,
+    identity: &NativeAssistIdentity<'_>,
+) -> Result<serde_json::Value, Response<Full<Bytes>>> {
+    let profiles = social_routes::social_profiles(state, &[identity.uid.to_owned()]).await?;
     let profile = profiles.first().ok_or_else(service_unavailable)?;
-    let profile: Value = serde_json::from_slice(profile).map_err(|_| service_unavailable())?;
+    let profile: serde_json::Value = serde_json::from_slice(profile).map_err(|_| service_unavailable())?;
     profile["assistCharList"]
         .as_array()
-        .and_then(|slots| slots.get(slot))
+        .and_then(|slots| slots.get(identity.slot))
         .filter(|entry| {
-            entry["charId"].as_str() == Some(char_id)
-                && entry["currentTmpl"].as_str().unwrap_or_default() == current_tmpl
+            entry["charId"].as_str() == Some(identity.char_id)
+                && entry["currentTmpl"].as_str().unwrap_or_default() == identity.template
         })
         .cloned()
         .ok_or_else(bad_request)
