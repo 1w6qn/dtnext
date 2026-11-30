@@ -110,6 +110,8 @@ pub enum SpecReject {
     NeedSkillLevel,
     /// 已专三。
     MaxLevel,
+    /// 客户端报价不是当前技能的下一档。
+    TargetLevelMismatch,
     /// 训练室等级 < 目标专精等级。
     RoomLevelTooLow,
     /// 该档位没有专精配置。
@@ -134,6 +136,7 @@ impl SpecReject {
             Self::NeedElite => "need-elite",
             Self::NeedSkillLevel => "need-skill-level",
             Self::MaxLevel => "max-level",
+            Self::TargetLevelMismatch => "target-level-mismatch",
             Self::RoomLevelTooLow => "room-level-too-low",
             Self::NoCondition => "no-condition",
             Self::NeedPhase => "need-phase",
@@ -524,6 +527,29 @@ fn reset_trainee_waiting(
     set_scalar(state, &last_update, Value::from(now))?;
     let _ = char_inst_id;
     Ok(())
+}
+
+/// 清除已经达到专三却仍挂在待领取状态的旧记录，不重复授予专精或训练奖励。
+pub(crate) fn clear_stale_completed_training(
+    state: &mut PlayerState,
+    slot: &str,
+    room: &Value,
+    now: i64,
+) -> Result<bool, RuleError> {
+    if trainee_state(room) != 2 {
+        return Ok(false);
+    }
+    let inst = trainee_inst(room);
+    let target = room_trainee(room).and_then(|t| t.get("targetSkill")).and_then(Value::as_i64);
+    let Some(index) = target.filter(|index| *index >= 0) else { return Ok(false) };
+    let Some(level) = read_skill(state, inst, index)
+        .and_then(|skill| skill.get("specializeLevel").and_then(Value::as_i64))
+        .filter(|level| *level >= 3) else { return Ok(false) };
+    settle_skill(state, inst, index, level)?;
+    reset_trainee_waiting(state, slot, inst, now)?;
+    crate::ext::ext_remove(state, &["building", "trainingMaxPoint", slot])?;
+    wisdom::cancel_plan(state, slot)?;
+    Ok(true)
 }
 
 /// 读当前职业的技能条目（含原生 PlayerCharPatch）。
@@ -1006,6 +1032,10 @@ pub fn upgrade_specialization(
         return Ok(out);
     }
     let target_level = specialize_level + 1;
+    if request.target_level.is_some_and(|quoted| quoted != target_level) {
+        out.reject = Some(SpecReject::TargetLevelMismatch);
+        return Ok(out);
+    }
     out.target_level = target_level;
     if evolve_phase < 2 {
         out.reject = Some(SpecReject::NeedElite);

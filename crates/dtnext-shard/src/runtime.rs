@@ -539,9 +539,10 @@ pub(super) fn run_shard(
                 now,
                 char_inst_id,
                 skill_index,
+                target_level,
                 reply,
             } => {
-                let out = worker.upgrade_specialization(&uid, now, char_inst_id, skill_index);
+                let out = worker.upgrade_specialization(&uid, now, char_inst_id, skill_index, target_level);
                 let _ = reply.send(out);
             }
             ShardRequest::CompleteUpgradeSpecialization {

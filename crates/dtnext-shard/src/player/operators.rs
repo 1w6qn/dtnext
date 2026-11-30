@@ -415,6 +415,9 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, equip = %equip_id, changed = outcome.changed, "unlockEquipment");
+        if outcome.result != 0 {
+            return Err(dtnext_rules::RuleError::bad_request("无法解锁该模组：请检查干员、解锁条件与材料").into());
+        }
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::unlock_equipment_body(
@@ -446,6 +449,9 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         tracing::info!(char_inst_id, equip = %equip_id, target_level, changed = outcome.changed, "upgradeEquipment");
+        if outcome.result != 0 {
+            return Err(dtnext_rules::RuleError::bad_request("无法升级该模组：请检查目标等级、信赖与材料").into());
+        }
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::upgrade_equipment_body(

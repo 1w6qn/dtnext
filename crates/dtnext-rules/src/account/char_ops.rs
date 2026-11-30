@@ -718,11 +718,32 @@ pub fn change_skin_sp_state(
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验皮肤表"));
     };
-    if package
-        .record(SKIN_TABLE, SKINS_CONTAINER, skin_id)
-        .is_none()
+    let Some(skin) = package.record(SKIN_TABLE, SKINS_CONTAINER, skin_id) else {
+        return Ok(CharOutcome::empty(-1));
+    };
+    if !["DynIllustId", "SpDynIllustId"]
+        .iter()
+        .any(|field| skin.str(field).is_some_and(|asset| !asset.is_empty()))
     {
         return Ok(CharOutcome::empty(-1));
+    }
+    if state.get_i64(&["skin", "characterSkins", skin_id]).unwrap_or(0) <= 0 {
+        let Some(char_id) = skin.str("CharId").filter(|id| !id.is_empty()) else {
+            return Ok(CharOutcome::empty(-1));
+        };
+        let target = skin.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(char_id);
+        let owned_builtin = state.object_keys(&["troop", "chars"]).unwrap_or_default().iter().any(|inst| {
+            let Some(character) = inst.parse().ok().and_then(|inst| char_object(state, inst)) else {
+                return false;
+            };
+            let phase = char_i64(&character, "evolvePhase").unwrap_or(0);
+            char_id_of(&character).as_deref() == Some(char_id)
+                && built_in_skin_allowed(package, char_id, target, phase, skin_id)
+                && (target == char_id || template_unlocked(state, package, target))
+        });
+        if !owned_builtin {
+            return Ok(CharOutcome::empty(-1));
+        }
     }
     let mut skin_sp = match state.get(&["skin", "skinSp"]) {
         Some(Value::Object(map)) => map,

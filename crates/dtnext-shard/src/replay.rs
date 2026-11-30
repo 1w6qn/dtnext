@@ -2301,7 +2301,9 @@ impl<'a> Context<'a> {
                 let request = dtnext_rules::UpgradeRequest {
                     char_inst_id,
                     skill_index,
-                    target_level: None,
+                    target_level: payload
+                        .get("targetLevel")
+                        .and_then(serde_json::Value::as_i64),
                 };
                 if let Err(err) = dtnext_rules::upgrade_specialization(
                     state, package, record.ts, &request, instant,

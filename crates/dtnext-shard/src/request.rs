@@ -684,6 +684,7 @@ pub enum ShardRequest {
         now: i64,
         char_inst_id: Option<i64>,
         skill_index: Option<i64>,
+        target_level: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：/building/completeUpgradeSpecialization（WAL op=43）。

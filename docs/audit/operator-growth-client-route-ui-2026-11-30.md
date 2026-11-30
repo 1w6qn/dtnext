@@ -42,3 +42,12 @@
 | `/charBuild/upgradeSkill` | 技能统一等级页确认下一档或请求目标等级；原生 `Torappu.UI.CharacterInfo.CharacterInfoSkillAllLevelUpState.OnUpgradeConfirmClick @ 0x26c9140`。 | charInstId*; targetLevel* → playerDataDelta | 近期实机：芬技能 1→2，技巧概要·卷1 扣 1；校验精英化条件、逐级材料。 | [网络](../../crates/dtnext-net/src/server.rs#L2256) · [规则](../../crates/dtnext-rules/src/account/char_ops.rs#L461) |
 | `/charBuild/upgradeSpecialization` | 技能专精等级确认入口；训练室有另一个基建路由；原生 `Torappu.UI.CharacterInfo.CharacterInfoSkillSpecializedLevelUpState.OnUpgradeConfirmClick @ 0x26c9f90`。 | charInstId; skillIndex; targetLevel → playerDataDelta | 基建历史实机：不足时无请求，足额后扣训练材料并开始计时，技能等级不立刻变；本路由的原生效果不能借用那次抓包证明。 | [网络](../../crates/dtnext-net/src/server.rs#L5952) · [规则](../../crates/dtnext-rules/src/base/specialization.rs#L905) |
 | `/charBuild/upgradeSpecializedSkillUseItem` | 仓库选择对应专精凭证、目标干员与技能后确认；原生 `Torappu.UI.ItemRepo.ItemRepoVoucherSkillConfirmState._OnConfirmUpgrade @ 0x2663d30`。 | charInsId/charInstId*; itemId*; skillIndex; itemInsId/instId → playerDataDelta | 前次原生隔离：成功将选定技能升到专三；券按实例，目标技能在训不扣；近期未重新跑券 UI。 | [网络](../../crates/dtnext-net/src/server.rs#L2470) · [规则](../../crates/dtnext-rules/src/account/char_growth.rs#L814) |
+
+## 修复后验证
+
+- 训练室在物化存档和推进时间时清理已专三却仍待领的旧计划，只重置工位和技能训练状态，不加等级、不发额外奖励。无有效领取请求走错误分支，不触发成功回包。正常领取以检查型 WAL 提交。
+- 两个开训入口均把 `targetLevel` 贯通规则及新记录；非下一档的明确报价被拒绝，没传仍沿用下一档。没有修改材料表。
+- PC 2.7.91 的 `UnlockEquipmentResponse`、`UpgradeEquipmentResponse` 不声明独立结果码，父类仅含玩家增量和推送。本服不猜新原生业务码：拒绝改走通用请求错误，已经处于目标状态的重复请求仍可成功且不扣费。
+- 动态立绘开关只允许有动态资源的已拥有皮肤或已解锁的内置皮肤；没有改变装备、发放皮肤或已有外观偏好。
+
+离线构建和隔离 HTTP：已专三旧计划读回已清，两条领取入口均拒绝重复领取；正常专二待领结为专三；两个入口的过时报价不扣材料，正确报价进入训练；错误模组和越级拒绝、重复请求无扣费；已拥有动态皮肤可修改偏好，静态皮肤及未拥有的动态皮肤不写入。本轮未通过原生窗口复测 400 的具体提示内容，也未部署。

@@ -41,9 +41,13 @@ impl EquipOutcome {
     fn empty(char_inst_id: i64) -> Self {
         Self {
             changed: false,
-            result: 0,
+            result: 1,
             char_inst_id,
         }
+    }
+
+    fn unchanged(char_inst_id: i64) -> Self {
+        Self { changed: false, result: 0, char_inst_id }
     }
 
     fn done(char_inst_id: i64) -> Self {
@@ -380,7 +384,7 @@ pub fn unlock_equipment(
     let mut node = target.node.clone();
     let mut entry = equip_entry(&node, equip_id);
     if entry.get("locked").and_then(Value::as_i64).unwrap_or(1) == 0 {
-        return Ok(EquipOutcome::empty(char_inst_id));
+        return Ok(EquipOutcome::unchanged(char_inst_id));
     }
     if !missions_completed(state, &def.missions) {
         return Ok(EquipOutcome::empty(char_inst_id));
@@ -435,8 +439,11 @@ pub fn upgrade_equipment(
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     let old_level = entry.get("level").and_then(Value::as_i64).unwrap_or(1);
-    if target_level <= old_level || target_level > def.max_level {
+    if target_level < old_level || target_level > def.max_level {
         return Ok(EquipOutcome::empty(char_inst_id));
+    }
+    if target_level == old_level {
+        return Ok(EquipOutcome::unchanged(char_inst_id));
     }
     if !condition_ok(&def, &char, target_level) {
         return Ok(EquipOutcome::empty(char_inst_id));
