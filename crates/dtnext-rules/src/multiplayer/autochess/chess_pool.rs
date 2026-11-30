@@ -400,27 +400,36 @@ pub fn system_assist_candidate(
     let Some((id, row)) = found else { return Ok(Value::Null) };
     let char_id = text(row, "charId");
     let template = text(row, "tmplId");
-    let Some(def) = definition(package, char_id, template) else { return Ok(Value::Null) };
     let status = &season["charChessDataDict"][id]["status"];
     let Some(phase) = status.get("evolvePhase").and_then(|v| ordinal(v, "PHASE_"))
         else { return Ok(Value::Null) };
     let level = integer(status, "charLevel").unwrap_or(1);
+    let base_profile = Map::from_iter([
+        ("evolvePhase".to_owned(), json!(phase)),
+        ("level".to_owned(), json!(level)),
+    ]);
+    let visual_template = if template.is_empty() { char_id } else { template };
+    let Some(profile) = crate::char_ops::initial_template_profile(
+        package, &base_profile, char_id, visual_template,
+    ) else { return Ok(Value::Null) };
+    let properties = Value::Object(profile);
+    let skin = text(&properties, "skinId");
+    let Some(skills) = properties["skills"].as_array() else { return Ok(Value::Null) };
     let mut slot = slot_value(None, id);
     slot["type"] = json!(ASSIST);
     slot["charId"] = json!(char_id);
     slot["tmplId"] = json!(template);
-    let skill_count = def.list("Skills").map_or(0, |skills| skills.len());
     let default = integer(row, "defaultSkillIndex").unwrap_or(0);
     let Some(skill) = std::iter::once(default)
-        .chain((0..skill_count).map(|index| index as i64))
+        .chain((0..skills.len()).map(|index| index as i64))
         .find(|&skill| skill_allowed(package, season, id, &slot, skill))
         else { return Ok(Value::Null) };
     let mut unit = json!({
-        "charId":char_id, "skinId":"", "skills":(0..skill_count)
-            .map(|_| json!({"specializeLevel":0,"unlock":1,"state":0})).collect::<Vec<_>>(),
-        "mainSkillLvl":1, "skillIndex":skill, "evolvePhase":phase, "level":level,
+        "charId":char_id, "skinId":skin, "skills":skills,
+        "mainSkillLvl":integer(status, "skillLevel").unwrap_or(1).clamp(1, 7),
+        "skillIndex":skill, "evolvePhase":phase, "level":level,
         "favorPoint":0, "potentialRank":0, "crisisRecord":{}, "crisisV2Record":{},
-        "currentEquip":"", "equip":{},
+        "currentEquip":null, "equip":properties["equip"],
     });
     if !template.is_empty() && template != char_id {
         let profile = unit.clone();
@@ -428,6 +437,7 @@ pub fn system_assist_candidate(
         unit["tmpl"] = json!({(template):profile});
     }
     slot["skillIndex"] = json!(skill);
+    slot["skin"] = json!(skin);
     slot["cultivateEffect"] = json!(effect(data, &unit)?);
     slot["assistInfo"] = json!({
         "uid":SYSTEM_ASSIST_UID, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"", "alias":"",
@@ -435,7 +445,7 @@ pub fn system_assist_candidate(
     let entry = json!({
         "uid":SYSTEM_ASSIST_UID, "nickName":SYSTEM_ASSIST_NAME, "nickNumber":"",
         "serverName":"", "aliasName":"", "level":1, "avatar":null, "recentVisited":false,
-        "lastOnlineTime":0, "secretary":char_id, "secretarySkinId":"", "secretarySkinSp":false,
+        "lastOnlineTime":0, "secretary":char_id, "secretarySkinId":skin, "secretarySkinSp":false,
         "isFriend":false, "canRequestFriend":false, "isStarFriend":false,
         "assistSlotIndex":0, "assistCharList":[unit],
     });
