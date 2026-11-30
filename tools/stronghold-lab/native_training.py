@@ -194,6 +194,34 @@ def fit(rows, seed):
             "nativeActionsAutomated": False}
 
 
+def observe_shop(bridge, endpoint, timeout_ms, output):
+    state, request_id = collect(bridge, endpoint, timeout_ms)
+    if state.get("status") != "ready":
+        return {"status": state.get("status"), "recorded": False}
+    result = {"schema": SCHEMA, "source": "native-loopback-observation", "endpoint": endpoint,
+              "requestId": request_id, "timeNs": time.time_ns(), "probeSha256": digest(SOURCE),
+              "state": observation(state)}
+    write_once(output, result)
+    return {"status": "recorded", "recorded": True, "round": state["round"], "offers": len(state["goods"])}
+
+
+def learn_pairs(manifest, output, seed, resolve_capture=None):
+    raw = manifest.read_bytes()
+    pairs = json.loads(raw)
+    require(isinstance(pairs, list) and 4 <= len(pairs) <= 10000, "need 4..10000 labeled pairs")
+    if resolve_capture is None:
+        directory = manifest.resolve().parent
+        resolve_capture = directory.joinpath
+    rows = [example(resolve_capture(pair["before"]), resolve_capture(pair["after"]), pair["action"])
+            for pair in pairs]
+    require(len({row["requestIds"][0] for row in rows}) == len(rows), "duplicated starting observation")
+    result = fit(rows, seed)
+    result.update(pairManifestSha256=hashlib.sha256(raw).hexdigest(),
+                  trainingCaptureHashes=[row["captureHashes"] for row in rows])
+    write_once(output, result)
+    return {key: result[key] for key in ("trainExamples", "holdoutExamples", "holdoutCorrect")}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     commands = ap.add_subparsers(dest="command", required=True)
@@ -214,27 +242,13 @@ def main():
             require(100 <= args.timeout_ms <= 10000, "timeout must be 100..10000 ms")
             require(args.bridge_exe.is_file(), "bridge executable not found")
             with NativeBridge(args.bridge_exe.resolve(), pipe=DEFAULT_PIPE, timeout_ms=args.timeout_ms) as bridge:
-                state, request_id = collect(bridge, args.endpoint, args.timeout_ms)
-            if state.get("status") != "ready":
-                print(json.dumps({"status": state.get("status"), "recorded": False}))
+                result = observe_shop(bridge, args.endpoint, args.timeout_ms, args.output)
+            if not result["recorded"]:
+                print(json.dumps(result))
                 return 2
-            result = {"schema": SCHEMA, "source": "native-loopback-observation", "endpoint": args.endpoint,
-                      "requestId": request_id, "timeNs": time.time_ns(), "probeSha256": digest(SOURCE),
-                      "state": observation(state)}
-            write_once(args.output, result)
-            print(json.dumps({"status": "recorded", "round": state["round"], "offers": len(state["goods"])}))
+            print(json.dumps({key: result[key] for key in ("status", "round", "offers")}))
         else:
-            raw = args.pairs.read_bytes()
-            pairs = json.loads(raw)
-            require(isinstance(pairs, list) and 4 <= len(pairs) <= 10000, "need 4..10000 labeled pairs")
-            directory = args.pairs.resolve().parent
-            rows = [example(directory / pair["before"], directory / pair["after"], pair["action"]) for pair in pairs]
-            require(len({row["requestIds"][0] for row in rows}) == len(rows), "duplicated starting observation")
-            result = fit(rows, args.seed)
-            result.update(pairManifestSha256=hashlib.sha256(raw).hexdigest(),
-                          trainingCaptureHashes=[row["captureHashes"] for row in rows])
-            write_once(args.output, result)
-            print(json.dumps({key: result[key] for key in ("trainExamples", "holdoutExamples", "holdoutCorrect")}))
+            print(json.dumps(learn_pairs(args.pairs, args.output, args.seed)))
     except (OSError, ValueError, NativeTransportError, KeyError, TypeError) as error:
         print(json.dumps({"status": "blocked", "error": str(error)[:300], "recorded": False}))
         return 2
