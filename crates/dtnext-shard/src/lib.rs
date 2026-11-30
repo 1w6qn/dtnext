@@ -2783,7 +2783,7 @@ impl ShardWorker {
                 .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
-            let tags = {
+            let start_record = {
                 let player = &mut *staged;
                 dtnext_rules::normal_gacha(
                     &mut player.player,
@@ -2802,14 +2802,15 @@ impl ShardWorker {
                 "slotId": slot_id,
                 "tagList": tag_list,
                 "duration": duration,
-                "tags": tags,
+                "tags": start_record.tags,
+                "selection": start_record.selection,
             }))
             .unwrap_or_default();
             *wal_payload = Some(
                 serde_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
-            tracing::info!(slot_id, duration, tags = tags.len(), "normalGacha");
+            tracing::info!(slot_id, duration, tags = start_record.tags.len(), "normalGacha");
             let player = &mut *staged;
             let part = player.take_delta_part();
             Ok(ShardReply {

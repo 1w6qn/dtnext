@@ -177,20 +177,25 @@ fn replay_gacha_record(
         OP_RECRUIT_BUY_SLOT => {
             dtnext_rules::buy_recruit_slot(&mut prepared, package, slot, 0, Some(&tags)).map(|_| ())
         }
-        OP_RECRUIT_NORMAL => dtnext_rules::normal_gacha(
-            &mut prepared,
-            package,
-            record.ts,
-            slot,
-            &integers("tagList"),
-            payload
-                .get("duration")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or_default(),
-            0,
-            Some(&tags),
-        )
-        .map(|_| ()),
+        OP_RECRUIT_NORMAL => {
+            let start = match serde_json::from_value::<dtnext_rules::recruit::RecruitStartRecord>(payload.clone()) {
+                Ok(start) => start,
+                Err(error) => {
+                    tracing::warn!(seq = record.seq, %error, "invalid normalGacha WAL payload");
+                    return;
+                }
+            };
+            dtnext_rules::normal_gacha(
+                &mut prepared,
+                package,
+                record.ts,
+                slot,
+                &integers("tagList"),
+                payload.get("duration").and_then(serde_json::Value::as_i64).unwrap_or_default(),
+                0,
+                Some(&start),
+            ).map(|_| ())
+        }
         OP_RECRUIT_BOOST => {
             dtnext_rules::boost_normal_gacha(&mut prepared, record.ts, slot).map(|_| ())
         }
