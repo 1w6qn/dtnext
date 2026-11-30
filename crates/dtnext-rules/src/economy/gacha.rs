@@ -3010,6 +3010,39 @@ fn ensure_pool_rule_detail(pool: &PoolInfo, detail: &mut Value) {
     }
 }
 
+/// Core Selection's native reader uses indexed view groups, not just per-rarity rosters.
+fn ensure_kernel_selection_display(detail: &mut Value, ranks: &[SelectionRank]) {
+    let Some(detail) = detail.as_object_mut() else { return };
+    if detail.get("gachaObjList").and_then(Value::as_array).is_some_and(|rows| !rows.is_empty()) {
+        return; // Published detail is authoritative.
+    }
+    let selection = |rank| ranks.iter().find(|row| row.rank == rank).map(|row| row.count);
+    let (Some(six), Some(five)) = (selection(SIX_STAR), selection(FIVE_STAR)) else { return };
+    let text = |ty, content: &str| json!({"gachaObject":"TEXT","type":ty,"imageType":0,"param":content});
+    let render = |kind, param| json!({"gachaObject":kind,"type":0,"imageType":0,"param":param});
+    let mut objects = vec![
+        text(0, "中坚甄选卡池介绍"),
+        text(5, &format!("本期可选择并锁定 {six} 名六星干员及 {five} 名五星干员作为出率提升干员。")),
+        text(1, "本期可选干员列表"),
+        render("FES_CLASSIC_CHAR", Value::Null),
+    ];
+    let chosen_index = objects.len();
+    objects.extend([
+        text(0, "卡池干员列表"),
+        render("RATE_UP_6", json!("中坚寻访")),
+        text(2, "出现概率上升"),
+        render("FES_CLASSIC_UP_CHAR", Value::Null),
+        text(1, "全部可能出现的干员"),
+        render("AVAIL_CHAR", Value::Null),
+        text(5, "本池的六星保底计数与中坚寻访共享。"),
+    ]);
+    detail.insert("gachaObjGroups".into(), json!([
+        {"groupType":1,"startIndex":0,"endIndex":chosen_index},
+        {"groupType":2,"startIndex":chosen_index,"endIndex":objects.len()}
+    ]));
+    detail.insert("gachaObjList".into(), json!(objects));
+}
+
 /// 卡池详情（/gacha/getPoolDetail）：补 gachaObjGroups、合并玩家自选 UP。
 pub fn pool_detail(
     tables: Option<&GachaTables>,
@@ -3026,6 +3059,11 @@ pub fn pool_detail(
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
     ensure_pool_rule_detail(&pool, &mut out);
+    if pool.rule_type == "FESCLASSIC" {
+        if let Some(ranks) = tables.selections.get(pool_id) {
+            ensure_kernel_selection_display(&mut out, ranks);
+        }
+    }
     let object = out
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
