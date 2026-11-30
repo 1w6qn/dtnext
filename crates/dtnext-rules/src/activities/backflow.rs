@@ -16,6 +16,14 @@ const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
 pub use crate::grant::GrantOutcome;
 
 const CURRENT: &[&str] = &["backflow", "currentV2"];
+// Native V2 mission status, separate from the generic mission state enum.
+const MISSION_ONGOING: i64 = 0;
+const MISSION_CLAIMABLE: i64 = 1;
+const MISSION_CLAIMED: i64 = 2;
+
+const MISSION_STATUS_ENCODING: &[&str] = &["backflow", "missionStatusEncoding"];
+const NATIVE_MISSION_STATUS_ENCODING: i64 = 1;
+
 const OPEN: &[&str] = &["backflow", "open"];
 const OWNED: &[&str] = &["backflow", "managedStart"];
 const LOGIN_DAY: &[&str] = &["backflow", "loginDay"];
@@ -104,6 +112,40 @@ pub(crate) fn owns_period(state: &mut PlayerState) -> bool {
     owned_current(state).is_some()
 }
 
+fn needs_mission_status_upgrade(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, MISSION_STATUS_ENCODING)
+        .is_none_or(|version| version < NATIVE_MISSION_STATUS_ENCODING)
+        && owned_current(state).is_some()
+}
+
+fn upgrade_mission_status_encoding(state: &mut PlayerState) -> Result<(), RuleError> {
+    if !needs_mission_status_upgrade(state) {
+        return Ok(());
+    }
+    let Some(mut current) = owned_current(state) else {
+        return Ok(());
+    };
+    for bucket in ["daily", "long"] {
+        let Some(groups) = current["mission"][bucket].as_object_mut() else {
+            continue;
+        };
+        for rows in groups.values_mut().filter_map(Value::as_array_mut) {
+            for row in rows {
+                let native = match row["status"].as_i64() {
+                    Some(1) => MISSION_ONGOING,
+                    Some(2) => MISSION_CLAIMABLE,
+                    Some(3) => MISSION_CLAIMED,
+                    _ => continue,
+                };
+                row["status"] = json!(native);
+            }
+        }
+    }
+    state.set_value(CURRENT, current)?;
+    ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
+    Ok(())
+}
+
 fn finish(current: &Value, now: i64) -> bool {
     now >= value_i64(&current["finishTs"])
 }
@@ -175,7 +217,7 @@ fn build_missions(
             let rows: Vec<_> = list_tables(group.list("MissionList")?)
                 .filter_map(|mission| {
                     let (_, target) = mission_spec(id, mission)?;
-                    Some(json!({"missionId":mission.str("MissionId")?, "current":0, "target":target, "status":1}))
+                    Some(json!({"missionId":mission.str("MissionId")?, "current":0, "target":target, "status":MISSION_ONGOING}))
                 })
                 .collect();
             Some((id.to_string(), Value::Array(rows)))
@@ -247,6 +289,7 @@ fn initialize(
         crate::gacha::reset_return_pity(state, pool, now)?;
     }
     ext_set_i64(state, OWNED, start)?;
+    ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
     ext_set_i64(state, LOGIN_DAY, day_key(now) - 1)?;
     ext_set_i64(state, OPEN_DAY, day_key(now))?;
     refresh(state, pkg, now, true)
@@ -317,6 +360,7 @@ fn refresh(
     now: i64,
     online: bool,
 ) -> Result<(), RuleError> {
+    upgrade_mission_status_encoding(state)?;
     let Some(mut current) = owned_current(state) else {
         return Ok(());
     };
@@ -365,7 +409,8 @@ fn refresh(
 pub fn needs_status_refresh(state: &mut PlayerState, now: i64) -> bool {
     let hidden = ext_get_i64(state, SEEN).unwrap_or(0);
     let last = hidden.max(state.get_i64(&["status", "lastOnlineTs"]).unwrap_or(0));
-    (last > 0 && now >= last && now - hidden >= 3600)
+    needs_mission_status_upgrade(state)
+        || (last > 0 && now >= last && now - hidden >= 3600)
         || owned_current(state).is_some_and(|cur| {
             now >= value_i64(&cur["start"]) && ext_get_i64(state, LOGIN_DAY) != Some(day_key(now))
         })
@@ -381,6 +426,7 @@ pub fn refresh_online(
     now: i64,
     login: bool,
 ) -> Result<(), RuleError> {
+    upgrade_mission_status_encoding(state)?;
     let hidden = ext_get_i64(state, SEEN).unwrap_or(0);
     let last = hidden.max(state.get_i64(&["status", "lastOnlineTs"]).unwrap_or(0));
     if now < last {
@@ -461,7 +507,7 @@ pub(crate) fn advance(
                 continue;
             };
             for row in rows {
-                if row["status"].as_i64() != Some(1) {
+                if row["status"].as_i64() != Some(MISSION_ONGOING) {
                     continue;
                 }
                 let Some(spec) = list_tables(defs)
@@ -479,7 +525,7 @@ pub(crate) fn advance(
                     .min(target);
                 row["current"] = json!(progress);
                 if progress >= target {
-                    row["status"] = json!(2);
+                    row["status"] = json!(MISSION_CLAIMABLE);
                 }
             }
         }
@@ -574,6 +620,7 @@ fn claim_inner(
     let Some(data) = table(pkg) else {
         return Ok(GrantOutcome::default());
     };
+    upgrade_mission_status_encoding(state)?;
     let mut draft = state.fork();
     refresh(&mut draft, pkg, now, false)?;
     let Some(mut cur) = owned_current(&mut draft) else {
@@ -636,7 +683,7 @@ fn claim_inner(
                         continue;
                     }
                     let Some(rows) = rows.as_array_mut() else { continue; };
-                    for slot in rows.iter_mut().filter(|row| row["status"].as_i64() == Some(2)) {
+                    for slot in rows.iter_mut().filter(|row| row["status"].as_i64() == Some(MISSION_CLAIMABLE)) {
                         let Some(mission_id) = slot["missionId"].as_str() else { continue; };
                         if kind == "mission" && id != Some(mission_id) {
                             continue;
@@ -648,7 +695,7 @@ fn claim_inner(
                             .and_then(|row| row.list("RewardList"))
                             .ok_or_else(|| RuleError::internal("缺少回归任务奖励"))?;
                         selected.extend(RewardBundle::from_list(pkg, items));
-                        slot["status"] = json!(3);
+                        slot["status"] = json!(MISSION_CLAIMED);
                         if kind == "mission" { break; }
                     }
                 }
@@ -836,6 +883,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_status_upgrade_is_once_and_skips_imported_periods() {
+        let save = r#"{
+            "backflow": {"currentV2": {"start": 10, "mission": {
+                "daily": {"group": [{"status": 1, "current": 5}]},
+                "long": {"group": [{"status": 2}, {"status": 3}]},
+                "stageAwardSt": [1, 0], "point": 7
+            }}}
+        }"#;
+        let mut state = PlayerState::from_save_str(save).unwrap();
+        let before = state.get(CURRENT).unwrap();
+        upgrade_mission_status_encoding(&mut state).unwrap();
+        assert_eq!(state.get(CURRENT), Some(before));
+
+        ext_set_i64(&mut state, OWNED, 10).unwrap();
+        assert!(needs_status_refresh(&mut state, 10));
+        upgrade_mission_status_encoding(&mut state).unwrap();
+        let current = state.get(CURRENT).unwrap();
+        assert_eq!(current["mission"]["daily"]["group"][0]["status"], json!(0));
+        assert_eq!(current["mission"]["daily"]["group"][0]["current"], json!(5));
+        assert_eq!(current["mission"]["long"]["group"][0]["status"], json!(1));
+        assert_eq!(current["mission"]["long"]["group"][1]["status"], json!(2));
+        assert_eq!(current["mission"]["stageAwardSt"], json!([1, 0]));
+        assert_eq!(current["mission"]["point"], json!(7));
+        upgrade_mission_status_encoding(&mut state).unwrap();
+        assert_eq!(state.get(CURRENT), Some(current));
+    }
+
+    #[test]
     #[ignore = "requires DTNEXT_BACKFLOW_TEST_PACKAGE pointing to the CN 2.7.91 content package"]
     fn native_claim_all_grants_completed_missions_once() {
         let pkg = Package::open(std::env::var_os("DTNEXT_BACKFLOW_TEST_PACKAGE").unwrap())
@@ -849,22 +924,22 @@ mod tests {
         let long = ["backflow", "currentV2", "mission", "long", "return_60_g_2"];
 
         advance(&mut state, &pkg, now, Progress::Ap, 99).unwrap();
-        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(1));
+        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(0));
         let empty = claim_native(&mut state, &pkg, now, &NativeRewardClaim::AllMissions).unwrap();
         assert!(empty.reward_items.is_empty());
 
         advance(&mut state, &pkg, now, Progress::Ap, 1).unwrap();
         advance(&mut state, &pkg, now, Progress::Annihilation, 100).unwrap();
-        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(2));
-        assert_eq!(state.get(&long).unwrap()[0]["status"], json!(2));
+        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(1));
+        assert_eq!(state.get(&long).unwrap()[0]["status"], json!(1));
 
         let result = claim_native(&mut state, &pkg, now, &NativeRewardClaim::AllMissions).unwrap();
         assert_eq!(result.reward_items.len(), 4);
         assert_eq!(state.get_i64(&["status", "gold"]), Some(17_600));
         assert_eq!(state.get_i64(&["backflow", "currentV2", "mission", "point"]), Some(2));
-        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(3));
-        assert_eq!(state.get(&long).unwrap()[0]["status"], json!(3));
-        assert_eq!(state.get(&long).unwrap()[1]["status"], json!(1));
+        assert_eq!(state.get(&daily).unwrap()[0]["status"], json!(2));
+        assert_eq!(state.get(&long).unwrap()[0]["status"], json!(2));
+        assert_eq!(state.get(&long).unwrap()[1]["status"], json!(0));
 
         let repeat = claim_native(&mut state, &pkg, now, &NativeRewardClaim::AllMissions).unwrap();
         assert!(repeat.reward_items.is_empty());
