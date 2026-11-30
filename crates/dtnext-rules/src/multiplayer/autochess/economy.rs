@@ -75,6 +75,12 @@ impl BoardCells {
     }
 }
 
+fn solo_boss_cells(first_row: i32) -> BTreeSet<i32> {
+    let mut battlefield = cells(first_row..=first_row + 4, 2..=10);
+    battlefield.insert(((first_row - 1) << 16) + 3);
+    battlefield
+}
+
 fn cells(
     rows: std::ops::RangeInclusive<i32>,
     columns: std::ops::RangeInclusive<i32>,
@@ -186,7 +192,7 @@ impl Economy {
             next.resolve_round_projections(&shop)?;
         }
         next.fill_bench();
-        next.refresh_bonds(&shop)?;
+        next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -198,19 +204,54 @@ impl Economy {
         self.pending_promotion_shops.clear();
     }
 
-    pub fn use_solo_boss_board(&mut self) {
-        let mut layout = BoardCells::single_normal();
-        if self.board_cells.battlefield == layout.battlefield {
+    pub fn use_solo_boss_board(&mut self, legacy_season: bool) -> bool {
+        let normal = BoardCells::single_normal();
+        let relative = solo_boss_cells(3);
+        let absolute = solo_boss_cells(17);
+        let (target, shift) = if legacy_season {
+            (relative.clone(), 1)
+        } else if self.board_cells.battlefield == relative {
+            (absolute, 14)
+        } else {
+            (absolute, 15)
+        };
+        if self.board_cells.battlefield == target {
+            return false;
+        }
+        if self.board_cells.battlefield == normal.battlefield
+            || (!legacy_season && self.board_cells.battlefield == relative)
+        {
             for position in self.positions.values_mut() {
-                if layout.battlefield.contains(&position.position) {
-                    position.position += 1 << 16;
+                if self.board_cells.battlefield.contains(&position.position) {
+                    position.position += shift << 16;
                 }
             }
         }
-        // BATTLE_BOSS_LEFT_0 包含一个独立格，归一化锚点为 (16, 2)。
-        layout.battlefield = cells(3..=7, 2..=10);
-        layout.battlefield.insert((2 << 16) + 3);
-        self.board_cells = layout;
+        self.board_cells = BoardCells { battlefield: target, ..normal };
+        true
+    }
+
+    pub fn use_solo_normal_board(&mut self, legacy_season: bool) {
+        let normal = BoardCells::single_normal();
+        let first_boss_row = if legacy_season { 3 } else { 17 };
+        let boss = solo_boss_cells(first_boss_row);
+        if self.board_cells.battlefield == boss {
+            self.positions.retain(|_, position| {
+                if !boss.contains(&position.position) {
+                    return true;
+                }
+                // The extra boss-only tile has no corresponding normal tile.
+                // Fill an empty bench slot for that operator after migration.
+                let target = position.position - ((first_boss_row - 2) << 16);
+                if !normal.battlefield.contains(&target) {
+                    return false;
+                }
+                position.position = target;
+                true
+            });
+        }
+        self.board_cells = normal;
+        self.fill_bench();
     }
 
     pub fn deployment_count(&self) -> usize {
@@ -283,7 +324,7 @@ impl Economy {
             _ => return Err(RuleError::bad_request("卫戍协议经营操作不可用")),
         }
         next.fill_bench();
-        next.refresh_bonds(&shop)?;
+        next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -373,7 +414,7 @@ impl Economy {
         let mut next = self.clone();
         next.promote_unit(&shop, inst_id, upgrade)?;
         next.fill_bench();
-        next.refresh_bonds(&shop)?;
+        next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -433,7 +474,7 @@ impl Economy {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut next = self.clone();
         next.change_character_identity(&shop, inst_id, chess_id)?;
-        next.refresh_bonds(&shop)?;
+        next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -516,7 +557,7 @@ impl Economy {
         }
         next.characters.insert(unit.inst_id, unit);
         next.fill_bench();
-        next.refresh_bonds(&shop)?;
+        next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -538,7 +579,7 @@ impl Economy {
         let mut next = self.clone();
         next.buy_character(&shop, &good)?;
         next.fill_bench();
-        next.refresh_bonds(&shop)?;
+        next.refresh_bonds(shop.season, shop.mode)?;
         *self = next;
         Ok(())
     }
@@ -647,9 +688,9 @@ impl Economy {
         Ok(())
     }
 
-    fn refresh_bonds(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
-        let catalogue = object(&shop.season["bondInfoDict"])?;
-        let disabled = shop.mode["inactiveBondIdList"].as_array();
+    fn refresh_bonds(&mut self, season: &Value, mode: &Value) -> Result<(), RuleError> {
+        let catalogue = object(&season["bondInfoDict"])?;
+        let disabled = mode["inactiveBondIdList"].as_array();
         let mut bonds = BTreeMap::new();
         for (id, record) in catalogue {
             if disabled.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id))) {
@@ -657,36 +698,52 @@ impl Economy {
             }
             let template = record["activeConditionTemplate"].as_str().unwrap_or("");
             let golden = template == "count_threshold_upward_golden";
-            let include_bench =
-                matches!(record["activeCondition"].as_str(), Some("BOARD_AND_DECK"))
-                    || record["activeCondition"].as_i64() == Some(1);
-            let counted: BTreeSet<_> = self
-                .characters
-                .values()
-                .filter_map(|unit| {
-                    if !include_bench && !self.is_deployed(unit.inst_id) {
-                        return None;
-                    }
-                    let chess = &shop.season["charChessDataDict"][&unit.chess_id];
-                    let matches = if golden {
-                        chess["isGolden"].as_bool() == Some(true)
-                    } else {
-                        chess["bondIds"]
-                            .as_array()
-                            .is_some_and(|ids| ids.iter().any(|bond| bond.as_str() == Some(id)))
-                    };
-                    matches.then(|| shop.normal_id(&unit.chess_id))
-                })
-                .collect();
-            let char_cnt = counted.len() as i32;
+            let downward = template == "count_threshold_downward";
+            let include_bench = !downward
+                && record["isActiveInDeck"].as_bool().unwrap_or_else(|| {
+                    record["activeCondition"].as_str() == Some("BOARD_AND_DECK")
+                        || record["activeCondition"].as_i64() == Some(1)
+                });
+            let counted = self.characters.values().filter(|unit| {
+                if !include_bench && !self.is_deployed(unit.inst_id) {
+                    return false;
+                }
+                let chess = &season["charChessDataDict"][&unit.chess_id];
+                if golden {
+                    chess["isGolden"].as_bool() == Some(true)
+                } else {
+                    chess["bondIds"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|bond| bond.as_str() == Some(id)))
+                }
+            });
+            let char_cnt = if downward {
+                // This template counts pieces placed on the battlefield, not unique operators.
+                counted.count()
+            } else {
+                counted
+                    .map(|unit| {
+                        season["chessNormalIdLookupDict"][&unit.chess_id]
+                            .as_str()
+                            .unwrap_or(&unit.chess_id)
+                    })
+                    .collect::<BTreeSet<_>>()
+                    .len()
+            } as i32;
             let previous = self.bonds.get(id);
             let stack_persist_cnt = previous.map(|bond| bond.stack_persist_cnt).unwrap_or(0);
             let stack_tmp_cnt = previous.map(|bond| bond.stack_tmp_cnt).unwrap_or(0);
-            if char_cnt == 0 && stack_persist_cnt == 0 && stack_tmp_cnt == 0 {
+            // Report explicit deactivation for a known downward bond rather than silently
+            // dropping it when its last matching unit temporarily leaves the battlefield.
+            if char_cnt == 0
+                && stack_persist_cnt == 0
+                && stack_tmp_cnt == 0
+                && !(downward && previous.is_some())
+            {
                 continue;
             }
             let active_count = number(record, "activeCount")?;
-            let is_active = if template == "count_threshold_downward" {
+            let is_active = if downward {
                 let threshold = record["activeParamList"][1]
                     .as_str()
                     .and_then(|value| value.parse::<i32>().ok())
@@ -936,9 +993,15 @@ impl Economy {
             }
         } else {
             let (reserve, capacity) = if season.get("baseRewardDataList").is_some() {
-                (self.reserve_count(season), limit(season, "maxDeckChessCnt")?)
+                (
+                    self.reserve_count(season),
+                    limit(season, "maxDeckChessCnt")?,
+                )
             } else {
-                (self.equipment.len() - self.equipped_count(), limit(season, "maxDeckEquipmentChessCnt")?)
+                (
+                    self.equipment.len() - self.equipped_count(),
+                    limit(season, "maxDeckEquipmentChessCnt")?,
+                )
             };
             if reserve >= capacity {
                 return Err(RuleError::bad_request("卫戍协议装备整备区已满"));
@@ -1343,4 +1406,110 @@ fn flag(args: &Value, field: &str) -> Result<bool, RuleError> {
     args[field]
         .as_bool()
         .ok_or_else(|| RuleError::bad_request(format!("无效的卫戍协议操作字段 {field}")))
+}
+
+#[cfg(test)]
+mod bond_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn standalone_bond_tracks_deployed_instances_and_explicit_deactivation() {
+        let season = json!({
+            "bondInfoDict": {
+                "soloShip": {
+                    "identifier": 23,
+                    "activeConditionTemplate": "count_threshold_downward",
+                    "activeParamList": ["1", "2"],
+                    "activeCount": 1,
+                    "isActiveInDeck": false,
+                    "noStack": true
+                },
+                "control": {"identifier": 1, "activeCount": 2}
+            },
+            "charChessDataDict": {
+                "unit": {"bondIds": ["soloShip", "control"]},
+                "promoted": {"bondIds": ["soloShip", "control"]}
+            },
+            "chessNormalIdLookupDict": {"promoted": "unit"}
+        });
+        let mode = json!({});
+        let mut economy = Economy::new(0, false);
+        economy.board_cells = BoardCells::single_normal();
+        let left = (2 << 16) + 2;
+        let right = left + 1;
+        for (id, position) in [(1, left), (2, -1)] {
+            economy.characters.insert(
+                id,
+                Character {
+                    inst_id: id,
+                    chess_id: "unit".into(),
+                    chess_identifier: 1,
+                    equip_inst_ids: Vec::new(),
+                    sold_price: 0,
+                },
+            );
+            economy.positions.insert(
+                id,
+                Position {
+                    inst_id: id,
+                    position,
+                    direction: 0,
+                    chess_type: CHAR,
+                },
+            );
+        }
+        let check = |economy: &mut Economy, count, active| {
+            economy.refresh_bonds(&season, &mode).unwrap();
+            let solo = &economy.bonds["soloShip"];
+            assert_eq!((solo.char_cnt, solo.is_active), (count, active));
+            assert_eq!((solo.stack_persist_cnt, solo.stack_tmp_cnt), (0, 0));
+        };
+
+        check(&mut economy, 1, true);
+        economy.positions.get_mut(&2).unwrap().position = right;
+        check(&mut economy, 2, false);
+        assert_eq!(economy.bonds["control"].char_cnt, 1);
+        assert!(!economy.bonds["control"].is_active);
+
+        economy.positions.get_mut(&2).unwrap().position = -1;
+        economy.characters.get_mut(&1).unwrap().chess_id = "promoted".into();
+        check(&mut economy, 1, true);
+
+        economy.positions.get_mut(&1).unwrap().position = 0;
+        check(&mut economy, 0, false);
+        assert!(!economy.bonds.contains_key("control"));
+        economy.positions.get_mut(&1).unwrap().position = left;
+        check(&mut economy, 1, true);
+        economy
+            .refresh_bonds(&season, &json!({"inactiveBondIdList": ["soloShip"]}))
+            .unwrap();
+        assert!(!economy.bonds.contains_key("soloShip"));
+    }
+}
+
+#[cfg(test)]
+mod solo_board_tests {
+    use super::*;
+
+    #[test]
+    fn modern_boss_coordinates_match_native_board_and_upgrade_existing_runs() {
+        let mut economy = Economy::new(1, false);
+        economy.board_cells = BoardCells::single_normal();
+        economy.positions.insert(1, Position { inst_id: 1, position: (2 << 16) + 3, direction: 2, chess_type: CHAR });
+        economy.positions.insert(2, Position { inst_id: 2, position: -1, direction: 1, chess_type: CHAR });
+
+        assert!(economy.use_solo_boss_board(true));
+        assert_eq!(economy.positions[&1].position, (3 << 16) + 3);
+        assert!(economy.use_solo_boss_board(false));
+        assert_eq!(economy.positions[&1].position, (17 << 16) + 3);
+        assert_eq!(economy.positions[&1].direction, 2);
+        assert_eq!(economy.positions[&2].position, -1);
+        assert!(economy.board_cells.battlefield.contains(&((16 << 16) + 3)));
+        assert!(!economy.use_solo_boss_board(false));
+        economy.use_solo_normal_board(false);
+        assert_eq!(economy.positions[&1].position, (2 << 16) + 3);
+        assert!(economy.use_solo_boss_board(false));
+        assert_eq!(economy.positions[&1].position, (17 << 16) + 3);
+    }
 }
