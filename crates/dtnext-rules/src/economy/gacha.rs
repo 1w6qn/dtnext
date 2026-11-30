@@ -613,6 +613,28 @@ impl GachaTables {
                 }
             }
         }
+        // Some festival selection banners ship client UP metadata before the
+        // server detail feed. Fill only that gap from a real kernel pool.
+        let kernel_fallbacks = selections.iter().filter_map(|(id, ranks)| {
+            let pool = pools.get(id)?;
+            if pool.rule_type != "FESCLASSIC" || details.contains_key(id) {
+                return None;
+            }
+            let base = pools.values()
+                .filter(|candidate| candidate.rule_type == "CLASSIC")
+                .filter_map(|candidate| {
+                    let detail = details.get(&candidate.pool_id)?;
+                    let distance = if pool.open_time < candidate.open_time {
+                        candidate.open_time.abs_diff(pool.open_time)
+                    } else if pool.open_time >= candidate.end_time {
+                        pool.open_time.abs_diff(candidate.end_time)
+                    } else { 0 };
+                    Some((distance, candidate.open_time.abs_diff(pool.open_time), &candidate.pool_id, detail))
+                })
+                .min_by_key(|(distance, start, key, _)| (*distance, *start, key.as_str()))
+                .map(|(_, _, _, detail)| detail)?;
+            kernel_selection_detail(base, ranks).map(|detail| (id.clone(), detail))
+        }).collect::<Vec<_>>();
         let fallback = details
             .values()
             .find(|detail| has_avail(detail))
@@ -627,6 +649,7 @@ impl GachaTables {
                 detail["weightUpCharInfoList"] = Value::Array(Vec::new());
                 detail
             });
+        details.extend(kernel_fallbacks);
         Self {
             pools,
             free,
@@ -744,6 +767,30 @@ impl GachaTables {
         }
         list
     }
+}
+
+fn kernel_selection_detail(base: &Value, ranks: &[SelectionRank]) -> Option<Value> {
+    let mut available = base.pointer("/availCharInfo/perAvailList")?.as_array()?.clone();
+    for rank in ranks {
+        let row = available.iter_mut().find(|value| value["rarityRank"].as_i64() == Some(rank.rank))?;
+        let chars = row.get_mut("charIdList")?.as_array_mut()?;
+        for candidate in &rank.candidates {
+            if !chars.iter().any(|value| value.as_str() == Some(candidate.as_str())) {
+                chars.push(json!(candidate));
+            }
+        }
+        if chars.len() <= rank.count && rank.percent < 1.0 {
+            return None;
+        }
+    }
+    Some(json!({
+        "gachaObjGroups": null,
+        "availCharInfo": {"perAvailList": available},
+        "upCharInfo": {"perCharList": []},
+        "limitedChar": [],
+        "weightUpCharInfoList": [],
+        "gachaObjList": [],
+    }))
 }
 
 /// 按内容包构造私服兜底池。仅使用可获得的干员，包含限定、联动及低星。
@@ -2240,6 +2287,38 @@ fn validate_draw(
 }
 
 /// v3 保留券种/卡池校验，但实例有效期必须由统一数值实例计划判断，不能再查旧空键。
+fn accepted_unbound_ticket(rule_type: &str, ticket_type: &str, ten: bool) -> bool {
+    match ticket_type {
+        "TKT_GACHA" => true,
+        "TKT_GACHA_10" => ten,
+        "CLASSIC_TKT_GACHA" | "CLASSIC_TKT_GACHA_10" => {
+            matches!(rule_type, "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC")
+                && (ten || ticket_type == "CLASSIC_TKT_GACHA")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod payment_compatibility_tests {
+    use super::accepted_unbound_ticket;
+
+    #[test]
+    fn normal_tickets_can_also_pay_for_kernel_selection() {
+        for pool in ["NORMAL", "CLASSIC", "FESCLASSIC"] {
+            assert!(accepted_unbound_ticket(pool, "TKT_GACHA", false));
+            assert!(accepted_unbound_ticket(pool, "TKT_GACHA", true));
+            assert!(accepted_unbound_ticket(pool, "TKT_GACHA_10", true));
+            assert!(!accepted_unbound_ticket(pool, "TKT_GACHA_10", false));
+        }
+        assert!(accepted_unbound_ticket("FESCLASSIC", "CLASSIC_TKT_GACHA", true));
+        assert!(accepted_unbound_ticket("FESCLASSIC", "CLASSIC_TKT_GACHA_10", true));
+        assert!(!accepted_unbound_ticket("FESCLASSIC", "CLASSIC_TKT_GACHA_10", false));
+        assert!(!accepted_unbound_ticket("NORMAL", "CLASSIC_TKT_GACHA", true));
+        assert!(!accepted_unbound_ticket("FESCLASSIC", "LIMITED_TKT_GACHA_10", true));
+    }
+}
+
 fn validate_payment_v3(
     tables: &GachaTables,
     pool: &PoolInfo,
@@ -2248,16 +2327,11 @@ fn validate_payment_v3(
     costs: &[Cost],
     ten: bool,
 ) -> Result<(), RuleError> {
-    let classic = matches!(
-        pool.rule_type.as_str(),
-        "CLASSIC" | "CLASSIC_ATTAIN" | "CLASSIC_DOUBLE" | "FESCLASSIC"
-    );
     for cost in costs {
         match cost.ty.as_str() {
             "DIAMOND_SHD" if ten || use_tkt == gacha_type::DIAMOND => {}
-            "TKT_GACHA" | "TKT_GACHA_10" if !classic && (ten || cost.ty == "TKT_GACHA") => {}
-            "CLASSIC_TKT_GACHA" | "CLASSIC_TKT_GACHA_10"
-                if classic && (ten || cost.ty == "CLASSIC_TKT_GACHA") => {}
+            // Ordinary tickets also work in kernel pools, including a mixed ten-pull.
+            kind if accepted_unbound_ticket(&pool.rule_type, kind, ten) => {}
             "LIMITED_FREE_GACHA" if !ten && pool.rule_type == "LIMITED" => {
                 let available = tables
                     .free
