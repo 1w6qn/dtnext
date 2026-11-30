@@ -1319,6 +1319,7 @@ pub fn socket_command(
             run.phase = Phase::Paused;
             true
         }
+        (false, "pause", Phase::Paused) if run.version_id == super::data::VERSION_ID => false,
         (false, "resume", Phase::Paused)
             if run.legacy_reconnect_until.is_none_or(|end| now < end) => {
             run.legacy_reconnect_until = None;
