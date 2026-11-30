@@ -15,7 +15,8 @@ import time
 MAX_LOG = 2 * 1024 * 1024
 MANAGED_EXCEPTION = re.compile(r"^(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
 REPORTED_EXCEPTION = re.compile(
-    r"^[^\r\n]{1,200}:\s+(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
+    r"^(?:\[[^\]\r\n]{1,80}\]|[^\r\n]{1,200}:)\s+"
+    r"(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
 
 
 def _exception_heading(lines, index):

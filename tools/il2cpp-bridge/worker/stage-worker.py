@@ -347,7 +347,10 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
             local_avg_controller: bool = False,
             local_grading_options: bool = False,
             disable_audio: bool = False,
-            resource_root: Path | None = None, expected_resource_version: str | None = None) -> dict[str, Any]:
+            resource_root: Path | None = None, expected_resource_version: str | None = None,
+            unpacked_resources: bool = False) -> dict[str, Any]:
+    if unpacked_resources and resource_root is None:
+        raise StageError("--unpacked-resources requires an explicit --resource-root")
     if resource_root is not None and (not local_resources or not expected_resource_version):
         raise StageError("--resource-root requires --local-resources and --expected-resource-version")
     if expected_resource_version is not None and not local_resources:
@@ -464,7 +467,7 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
     if local_resources:
         try:
             from local_resources import (
-                parse_hot_update, parse_bundle_selection, verify_resource,
+                parse_hot_update, parse_bundle_selection, resource_size, verify_resource,
                 LocalResourceError, MAX_INDEX_BYTES, MAX_SELECTION_BYTES,
             )
         except ImportError as error:
@@ -516,10 +519,10 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
             for name in [index["manifestName"], *names]:
                 path = ab_root / name
                 regular(path)
-                if path.stat().st_size != index["entries"][name]["totalSize"]:
-                    raise StageError(f"Streaming resource size mismatch: {name}")
+                if path.stat().st_size != resource_size(index["entries"][name], unpacked=unpacked_resources):
+                    raise StageError(f"Resource size mismatch: {name}")
                 content = path.read_bytes()
-                evidence = verify_resource(content, index["entries"][name])
+                evidence = verify_resource(content, index["entries"][name], unpacked=unpacked_resources)
                 relative = Path("worker_Data/StreamingAssets/AB/Windows") / name
                 add(path, relative)
                 if plan[-1]["sourceSha256"] != evidence["sourceSha256"]:
@@ -554,6 +557,7 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
                 "schemaVersion": 1, "experimental": True,
                 "streamingVersionId": index["versionId"],
                 "externalResourceRoot": str(ab_root) if resource_root is not None else None,
+                "unpackedResources": unpacked_resources,
                 "manifestName": index["manifestName"], "manifestVersion": index["manifestVersion"],
                 "indexSha256": index["indexSha256"], "selectionSha256": selection_hash,
                 "selectedBundleCount": len(names), "files": verified,
@@ -695,11 +699,12 @@ def stage(game_dir: Path, worker_exe: Path, output: Path, dry_run=False,
           local_avg_controller: bool = False,
           local_grading_options: bool = False,
           disable_audio: bool = False,
-          resource_root: Path | None = None, expected_resource_version: str | None = None) -> dict[str, Any]:
+          resource_root: Path | None = None, expected_resource_version: str | None = None,
+          unpacked_resources: bool = False) -> dict[str, Any]:
     prepared = prepare(game_dir, worker_exe, output, unity_player, stock_player_settings,
                        local_resources, resource_bundle_list, standardize_asset_bundles,
                        local_audio_options, battle_scene_profile, local_avg_controller, local_grading_options,
-                       disable_audio, resource_root, expected_resource_version)
+                       disable_audio, resource_root, expected_resource_version, unpacked_resources)
     output = prepared["output"]
     public = {
         "schemaVersion": 1,
@@ -805,6 +810,8 @@ def main(argv=None) -> int:
     parser.add_argument("--resource-root", type=Path,
                         help="Use a separate verified Windows resource snapshot; requires a pinned version")
     parser.add_argument("--expected-resource-version", help="Require this exact hot-update versionId")
+    parser.add_argument("--unpacked-resources", action="store_true",
+                        help="Use unpacked abSize instead of compressed totalSize; verify full official MD5 when available")
     parser.add_argument("--resource-bundle-list", type=Path,
                         help="Explicit JSON array of AB/Windows bundle names including dependencies; requires --local-resources")
     parser.add_argument("--standardize-asset-bundles", action="store_true",
@@ -824,7 +831,7 @@ def main(argv=None) -> int:
                        args.local_resources, args.resource_bundle_list,
                        args.standardize_asset_bundles, args.local_audio_options,
                        args.battle_scene_profile, args.local_avg_controller, args.local_grading_options,
-                       args.disable_audio, args.resource_root, args.expected_resource_version)
+                       args.disable_audio, args.resource_root, args.expected_resource_version, args.unpacked_resources)
     except (OSError, StageError) as error:
         print(json.dumps({"status": "failed", "engineReady": False,
                           "error": str(error)}, ensure_ascii=False), file=sys.stderr)

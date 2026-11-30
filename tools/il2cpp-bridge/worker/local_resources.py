@@ -109,9 +109,15 @@ def parse_bundle_selection(data: bytes, index: dict[str, Any]) -> list[str]:
     return result
 
 
-def verify_resource(data: bytes, info: dict[str, Any]) -> dict[str, Any]:
-    _ensure(isinstance(data, bytes) and len(data) == info["totalSize"],
-            f"Streaming resource size mismatch: {info['name']}")
+def resource_size(info: dict[str, Any], *, unpacked: bool = False) -> int:
+    size = info.get("abSize" if unpacked else "totalSize")
+    _ensure(type(size) is int and 0 < size <= MAX_RESOURCE_BYTES, f"Invalid resource size: {info['name']}")
+    return size
+
+
+def verify_resource(data: bytes, info: dict[str, Any], *, unpacked: bool = False) -> dict[str, Any]:
+    _ensure(isinstance(data, bytes) and len(data) == resource_size(info, unpacked=unpacked),
+            f"Resource size mismatch: {info['name']}")
     checksum = info["md5"].lower()
     verified = len(checksum) == 32
     if verified:
