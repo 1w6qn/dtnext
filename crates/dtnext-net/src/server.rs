@@ -6354,15 +6354,25 @@ async fn resolve_battle_assist(
                 .or_else(|| value.as_u64().map(|id| id.to_string()))
         });
     let mut provider_is_friend = false;
-    if let Some(provider) = provider_uid.as_ref() {
-        if provider == uid {
-            return Err(bad_request());
+    let assist_friend = if friend.get("assistSlotIndex").is_some() || friend.get("assistChar").is_some() {
+        // 原生 CommonStartBattleRequest.assistFriend 是 SquadFriendData，含提供者、槽位及角色。
+        let live = resolve_assist_snapshot(state, uid, friend).await?;
+        live["currentTmpl"].as_str().filter(|id| !id.is_empty())
+            .or_else(|| live["charId"].as_str()).map(str::to_owned)
+    } else {
+        if let Some(provider) = provider_uid.as_ref() {
+            if provider == uid {
+                return Err(bad_request());
+            }
+            social_routes::social_profiles(state, std::slice::from_ref(provider)).await?;
         }
-        social_routes::social_profiles(state, std::slice::from_ref(provider)).await?;
+        start_battle_assist(friend)
+    };
+    if let Some(provider) = provider_uid.as_ref() {
         provider_is_friend = state.social().read(|social| social.has_friend(uid, provider));
     }
     Ok(BattleAssist {
-        assist_friend: start_battle_assist(friend),
+        assist_friend,
         provider_uid,
         provider_is_friend,
     })

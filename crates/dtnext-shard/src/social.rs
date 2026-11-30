@@ -202,6 +202,9 @@ impl ShardWorker {
                     None => dtnext_rules::social_profile(&mut player.player, uid),
                 };
                 if let Some(package) = self.resources.package.as_ref() {
+                    dtnext_rules::social_profile::project_amiya_assist_templates(
+                        &mut player.player, package, &mut view,
+                    );
                     view["activity"] = dtnext_rules::social_sort::social_sort_activity(
                         &mut player.player,
                         package,

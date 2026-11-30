@@ -350,6 +350,13 @@ pub(super) async fn dispatch(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
+            let (profiles, id_list) =
+                match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+                    .await
+                {
+                    Ok(rows) => rows.into_iter().map(|(id, row)| (row, id)).unzip::<_, _, Vec<_>, Vec<_>>(),
+                    Err(response) => return Ok(response),
+                };
             // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
             // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
             let aliases = state.social().read(|social| {
@@ -365,13 +372,6 @@ pub(super) async fn dispatch(
                     })
                     .collect::<Vec<_>>()
             });
-            let profiles =
-                match social_profiles_for(&state, &uid, clock.server_time_seconds(), &id_list, &[])
-                    .await
-                {
-                    Ok(profiles) => profiles,
-                    Err(response) => return Ok(response),
-                };
             Ok(json_ok(dtnext_contract::response::get_friend_list_body(
                 &json_array(&profiles),
                 &json_serialize(&aliases),
@@ -412,11 +412,11 @@ pub(super) async fn dispatch(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
-            let profiles =
-                match social_profiles_for(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+            let (profiles, id_list) =
+                match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
                     .await
                 {
-                    Ok(profiles) => profiles,
+                    Ok(rows) => rows.into_iter().map(|(id, row)| (row, id)).unzip::<_, _, Vec<_>, Vec<_>>(),
                     Err(response) => return Ok(response),
                 };
             Ok(json_ok(
@@ -589,12 +589,13 @@ pub(super) async fn dispatch(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let alias = req.alias.unwrap_or_default();
-            if let Err(err) = state
-                .social()
-                .update(|social| social.set_alias(&uid, &friend_id, &alias))
-            {
-                tracing::error!(error=%err, "persist social alias failed");
-                return Ok(service_unavailable());
+            match state.social().update(|social| social.set_alias(&uid, &friend_id, &alias)) {
+                Ok(true) => {}
+                Ok(false) => return Ok(social_bad_request("好友关系已解除，请刷新好友列表")),
+                Err(err) => {
+                    tracing::error!(error=%err, "persist social alias failed");
+                    return Ok(service_unavailable());
+                }
             }
             Ok(json_ok(dtnext_contract::response::set_friend_alias_body(
                 b"0",
@@ -632,19 +633,19 @@ pub(super) async fn dispatch(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
+            let (profiles, id_list) =
+                match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+                    .await
+                {
+                    Ok(rows) => rows.into_iter().map(|(id, row)| (row, id)).unzip::<_, _, Vec<_>, Vec<_>>(),
+                    Err(response) => return Ok(response),
+                };
             let statuses = state.social().read(|social| {
                 id_list
                     .iter()
                     .map(|other| social.friend_status(&uid, other))
                     .collect::<Vec<_>>()
             });
-            let profiles =
-                match social_profiles_for(&state, &uid, clock.server_time_seconds(), &id_list, &[])
-                    .await
-                {
-                    Ok(profiles) => profiles,
-                    Err(response) => return Ok(response),
-                };
             Ok(json_ok(dtnext_contract::response::search_player_body(
                 &json_array(&profiles),
                 &json_serialize(&statuses),
@@ -970,7 +971,9 @@ pub(super) async fn social_profiles(
     state: &ServerState,
     uids: &[String],
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    social_profiles_with(state, uids, None, &[]).await
+    social_profiles_with(state, uids, None, &[], false)
+        .await
+        .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
 }
 
 async fn social_read(
@@ -1121,6 +1124,18 @@ async fn social_profiles_for(
     uids: &[String],
     sort_keys: &[String],
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+    social_profiles_for_rows(state, viewer, now, uids, sort_keys)
+        .await
+        .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
+}
+
+async fn social_profiles_for_rows(
+    state: &ServerState,
+    viewer: &str,
+    now: i64,
+    uids: &[String],
+    sort_keys: &[String],
+) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
     let snapshot = social_read(state, viewer, now).await?;
     let context = serde_json::from_value(
         snapshot
@@ -1129,14 +1144,15 @@ async fn social_profiles_for(
             .ok_or_else(service_unavailable)?,
     )
     .map_err(|_| service_unavailable())?;
-    social_profiles_with(state, uids, Some(context), sort_keys).await
+    social_profiles_with(state, uids, Some(context), sort_keys, true).await
 }
 async fn social_profiles_with(
     state: &ServerState,
     uids: &[String],
     context: Option<dtnext_shard::SocialProfileContext>,
     sort_keys: &[String],
-) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+    allow_missing: bool,
+) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
     let mut profiles = Vec::with_capacity(uids.len());
     for uid in uids {
         let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
@@ -1149,7 +1165,9 @@ async fn social_profiles_with(
         .await
         .ok_or_else(service_unavailable)?;
         match out {
-            Ok(reply) => profiles.push(reply.bytes.to_vec()),
+            Ok(reply) => profiles.push((uid.clone(), reply.bytes.to_vec())),
+            // SocialProfile 的 400 表示账号不存在；实际分片/存储故障不能丢掉。
+            Err(err) if allow_missing && err.status == 400 => continue,
             Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
         }
     }

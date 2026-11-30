@@ -19,15 +19,17 @@ pub(crate) struct AssistRefresh(Mutex<BTreeMap<String, RefreshEntry>>);
 #[derive(Default)]
 struct RefreshEntry {
     rotation: usize,
+    ticket_rotations: [usize; PLAYABLE_PROFESSIONS.len()],
     last_used: i64,
     last_refresh: Option<i64>,
     consecutive: u32,
     allow_ask: i64,
     last_battle: Option<String>,
+    quest_seen: bool,
 }
 
 impl AssistRefresh {
-    fn view(&self, uid: &str, now: i64, ask: bool, battle: Option<String>) -> (usize, i64) {
+    fn with_entry<T>(&self, uid: &str, now: i64, f: impl FnOnce(&mut RefreshEntry) -> T) -> T {
         let mut cache = self
             .0
             .lock()
@@ -44,40 +46,56 @@ impl AssistRefresh {
                 }
             }
         }
-        let entry = cache
-            .entry(uid.to_string())
-            .or_insert_with(|| RefreshEntry {
-                last_battle: battle.clone(),
-                ..Default::default()
-            });
+        let entry = cache.entry(uid.to_string()).or_default();
         entry.last_used = now;
-        if entry.last_battle != battle {
-            entry.rotation = entry.rotation.wrapping_add(1);
-            entry.last_battle = battle;
-        }
-        if ask && now >= entry.allow_ask {
-            if entry
-                .last_refresh
-                .is_none_or(|last| now.saturating_sub(last) >= 600)
-            {
-                entry.consecutive = 0;
+        f(entry)
+    }
+
+    pub(super) fn next_ticket_page(&self, uid: &str, profession: &str, now: i64) -> Option<usize> {
+        let index = PLAYABLE_PROFESSIONS.iter().position(|name| *name == profession)?;
+        Some(self.with_entry(uid, now, |entry| {
+            let rotation = &mut entry.ticket_rotations[index];
+            let page = *rotation;
+            *rotation = page.wrapping_add(1);
+            page
+        }))
+    }
+
+    fn view(&self, uid: &str, now: i64, ask: bool, battle: Option<String>) -> (usize, i64) {
+        self.with_entry(uid, now, |entry| {
+            if !entry.quest_seen {
+                entry.quest_seen = true;
+                entry.last_battle = battle.clone();
             }
-            // 官方未公布具体阶梯；采用短冷却、连续刷新递增、十分钟重置。
-            let cooldown = (3_i64 << entry.consecutive.min(5)).min(60);
-            entry.consecutive = entry.consecutive.saturating_add(1);
-            entry.last_refresh = Some(now);
-            entry.allow_ask = now.saturating_add(cooldown);
-            entry.rotation = entry.rotation.wrapping_add(1);
-        }
-        (entry.rotation, entry.allow_ask.max(now))
+            if entry.last_battle != battle {
+                entry.rotation = entry.rotation.wrapping_add(1);
+                entry.last_battle = battle;
+            }
+            if ask && now >= entry.allow_ask {
+                if entry
+                    .last_refresh
+                    .is_none_or(|last| now.saturating_sub(last) >= 600)
+                {
+                    entry.consecutive = 0;
+                }
+                // 官方未公布具体阶梯；采用短冷却、连续刷新递增、十分钟重置。
+                let cooldown = (3_i64 << entry.consecutive.min(5)).min(60);
+                entry.consecutive = entry.consecutive.saturating_add(1);
+                entry.last_refresh = Some(now);
+                entry.allow_ask = now.saturating_add(cooldown);
+                entry.rotation = entry.rotation.wrapping_add(1);
+            }
+            (entry.rotation, entry.allow_ask.max(now))
+        })
     }
 }
 
+const PLAYABLE_PROFESSIONS: [&str; 8] = [
+    "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL",
+];
+
 pub(super) fn playable_profession(profession: &str) -> bool {
-    matches!(
-        profession,
-        "PIONEER" | "WARRIOR" | "TANK" | "SNIPER" | "CASTER" | "MEDIC" | "SUPPORT" | "SPECIAL"
-    )
+    PLAYABLE_PROFESSIONS.contains(&profession)
 }
 
 pub(super) async fn quest_list(
@@ -108,15 +126,15 @@ pub(super) async fn quest_list(
     let (rotation, allow_ask) = state
         .assist_refresh
         .view(uid, now, ask_refresh, last_battle);
-    let profiles = match providers(state, uid, rotation).await {
+    let profiles = match providers(state, uid, rotation, false).await {
         Ok(profiles) => profiles,
         Err(out) => return Ok(out),
     };
     let ids: Vec<String> = profiles
         .iter()
-        .flat_map(|profile| slots(profile).map(|(_, id)| id))
-        .filter(|id| !excluded.contains(*id))
-        .map(str::to_string)
+        .flat_map(slots)
+        .filter(|(_, base, _)| !excluded.contains(*base))
+        .map(|(_, _, form)| form.to_owned())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -150,8 +168,10 @@ pub(super) async fn quest_list(
             continue;
         }
         let chosen = slots(&profile)
-            .find(|(_, id)| allowed.contains(id) && !used.contains(*id))
-            .map(|(index, id)| (index, id.to_string()));
+            .find(|(_, base, form)| {
+                !excluded.contains(*base) && !used.contains(*base) && allowed.contains(*form)
+            })
+            .map(|(index, base, _)| (index, base.to_owned()));
         if let Some((index, id)) = chosen {
             used.insert(id);
             profile["assistSlotIndex"] = json!(index);
@@ -167,13 +187,17 @@ pub(super) async fn quest_list(
     ))
 }
 
-fn slots(profile: &Value) -> impl Iterator<Item = (usize, &str)> {
+fn slots(profile: &Value) -> impl Iterator<Item = (usize, &str, &str)> {
     profile["assistCharList"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
-        .filter_map(|(index, slot)| Some((index, slot["charId"].as_str()?)))
+        .filter_map(|(index, slot)| {
+            let base = slot["charId"].as_str()?;
+            let form = slot["currentTmpl"].as_str().filter(|id| !id.is_empty()).unwrap_or(base);
+            Some((index, base, form))
+        })
 }
 
 struct Provider {
@@ -188,6 +212,7 @@ pub(super) async fn providers(
     state: &ServerState,
     uid: &str,
     rotation: usize,
+    ticket: bool,
 ) -> Result<Vec<Value>, Reply> {
     let registered = super::social_routes::social_player_ids(state).await?;
     let candidates = state.social().read(|social| {
@@ -198,10 +223,11 @@ pub(super) async fn providers(
             .filter(|other| other.as_str() != uid && !ids.contains(other.as_str()))
             .collect();
         // 查遍好友；陌生人滚动抽样，避免为一次查询冷启整个账号库。
+        let offset = if ticket { rotation.wrapping_mul(64) } else { rotation };
         let mut candidates: Vec<_> = strangers
             .iter()
             .cycle()
-            .skip(rotation % strangers.len().max(1))
+            .skip(offset % strangers.len().max(1))
             .take(strangers.len().min(64))
             .map(|other| Provider {
                 uid: (*other).to_string(),
