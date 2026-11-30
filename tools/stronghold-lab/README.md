@@ -140,9 +140,17 @@ python -B tools/stronghold-lab/native_worker.py --work-dir $work --wave-dir $wav
 
 worker 取 Rust 实验环境第一回合的空棋盘战斗输入，在隔离 Unity 主线程用原生 `LevelData` 解码后，核对敌人顺序、数量、路线索引和出现时间，再调用 `AutoChessLevelEnemyManager.GenerateSelfBattleEnemyData`。已在 V079／Windows 2.7.91 验证解码得到 6 个实例、3 条路线；生成实战计划时缺少由 `BattleController` 托管的 `AutoChessDataCenter`。这是输入诊断，不是原生战报；`ok:true` 表示完成诊断请求，产物仍为 `status:blocked`。该接入不调用 `reportBattle`，不退回 Python 模拟，不生成胜负。
 
-Windows 资源检查：启动 worker 时可再传 `--resource-index <发布包的 hot_update_list.json>`。它对照舞台与发布包的精确资源版本和索引名，并逐项报告 M01 的索引、活动包、主场景和三个子地图。这个检查不等于已经验证传递依赖。实测候选舞台是 `26-10-20-11-10-38-04170990`，规程包是 `26-11-13-06-34-18-84612175`，六个关键资源均未落盘。两个索引都写 `V079`，只比较这个格式版本会错选资源。同步本地服后的实际客户端也显示「协议未开启」，不能用来替代这一轮。
+Windows 资源检查：启动 worker 时可再传 `--resource-index <发布包的 hot_update_list.json>`。它对照舞台与发布包的精确资源版本和索引名，并逐项报告 M01 的索引、活动包、主场景和三个子地图，不等于验证了全部运行时依赖。安装包 StreamingAssets 为 `26-10-20-11-10-38-04170990`；已在同一客户端的 `Arknights_Data/PersistentData/Bundles` 找到 `26-11-13-06-34-18-84612175` 和六项关键资源。两套清单都写 `V079`，不能只比较清单格式版本。
 
-用离线舞台构建器准备正确资源时，可保留现有程序、Unity 运行时参数和 bundle 依赖清单，追加 `--local-resources --resource-root <原始 Windows 资源快照目录> --expected-resource-version 26-11-13-06-34-18-84612175`。构建器校验所选原始文件的大小和校验值，不复制用户存档，不改已安装的游戏，也不会自动下载缺失资源。已有旧舞台不能用改版本字符串的方式替换资源。
+构建匹配舞台时，若源文件是客户端已解包的缓存，追加 `--local-resources --resource-root <已解包的 Windows 资源快照> --expected-resource-version 26-11-13-06-34-18-84612175 --unpacked-resources`。构建器按清单 `abSize` 验证长度，有完整 MD5 时必须匹配；四字符字段不是 MD5，仅校验长度并记录实际 SHA-256，不标记为通过官方 MD5。快照可以合并同版本缓存和内容相符的静态资源；不改安装文件、不复制存档，也不自动联网。
+
+原生导出已核实 15,826 个 bundle 与 202,242 个资源条目；从本机缓存和静态资源逐步补齐正式 M01、第一回合和其依赖后，原生数据库 61 项全部就绪，正式 M01 能创建 AutoChess 控制器和宿主数据中心。使用下列独立场景探针继续核对原生多场景启动（不是 `probeOfflineRound` 所做的固定敌波解码）：
+
+```powershell
+python -B tools/il2cpp-bridge/worker/run-probe.py --stage <正确资源舞台> --output <新的诊断目录> --script tools/il2cpp-bridge/lua/worker/stronghold_m01_scene_probe.lua --owned-process-exit --timeout 40
+```
+
+探针用原生容量常量初始化格式化器，并在正式主场景之前加载原生子地图；只观察加载状态，不推进帧或伪造结算。带 `[BattleLauncher]` 前缀的托管异常也会使 runner 判为 blocked，不能用进程退出码 0 代替启动成功。补齐 286 项所选资源后，已实测通过多场景导入所需的地格资源阶段；下一处阻塞是 stock Unity 没有客户端特制的 `GraphicsSettings.get_useBuiltinForwardSRPBatcher`，M01 控制器还没有完成加载，不记为开战或战报。
 
 ## 训练目标：多模式整局通关率
 
