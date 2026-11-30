@@ -1582,6 +1582,14 @@ pub fn http_command(
             if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
                 return Err(RuleError::bad_request("卫戍协议战报场景不匹配"));
             }
+            // The native pause exit closes the battle scene without completing a run.
+            // Its HTTP callback must not record a finish or require a terminal report.
+            if run.phase == Phase::Paused
+                && run.version_id == super::data::VERSION_ID
+                && run.login_time.is_some()
+            {
+                return Ok(finish_report_response());
+            }
             validate_finish_report(&run, args)?;
             if !run.finished_log {
                 run.finished_log = true;
