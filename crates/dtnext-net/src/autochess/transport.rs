@@ -439,7 +439,7 @@ async fn connection(
                 }
                 continue;
             }
-            let (command, mut args, kind) = battle_command(request);
+            let (command, mut args, kind) = battle_command(request, ticket.legacy_season);
             if command == "observe" {
                 observer = args["index"].as_u64().map(|index| index as u8);
             } else if command == "cancelObserve" {
@@ -482,6 +482,7 @@ async fn connection(
                                     },
                                     number(special, "finTs"),
                                     number(special, "currQueueIndex") as i8,
+                                    ticket.legacy_season,
                                 ),
                             },
                         )
@@ -609,6 +610,7 @@ async fn send_update(
                         },
                         number(special, "finTs"),
                         number(special, "currQueueIndex") as i8,
+                                    ticket.legacy_season,
                     ),
                 },
             )
@@ -770,7 +772,7 @@ enum Reply {
     Frozen(bool),
 }
 
-fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
+fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static str, Value, Reply) {
     match request {
         BattleRequest::LoadingReady { round_enemies } => {
             let enemies: Vec<_> = round_enemies.into_iter().map(|enemy| json!({
@@ -819,13 +821,13 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
         } => {
             let project_enemy = |enemy: codec::HelpBattleEnemy<'_>| {
                 json!({
-                    "ownerIndex": enemy.owner_index, "enemyId": enemy.enemy_id,
+                    "ownerIndex": battle_protocol::room_seat(enemy.owner_index, legacy_season), "enemyId": enemy.enemy_id,
                     "instanceId": enemy.instance_id, "token": enemy.token,
                 })
             };
             let escaped: Vec<_> = escaped.into_iter().map(project_enemy).collect();
             let kills: Vec<_> = killed.into_iter().map(|kill| json!({
-                "killerIndex": kill.killer_index, "enemy": project_enemy(kill.enemy),
+                "killerIndex": battle_protocol::room_seat(kill.killer_index, legacy_season), "enemy": project_enemy(kill.enemy),
                 "attackerInstanceId": kill.attacker_instance_id, "damageSource": kill.damage_source,
             })).collect();
             (
@@ -835,7 +837,7 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
             )
         }
         BattleRequest::Observe { player_index } => {
-            ("observe", json!({"index":player_index}), Reply::Phase)
+            ("observe", json!({"index":battle_protocol::room_seat(player_index, legacy_season)}), Reply::Phase)
         }
         BattleRequest::CancelObserve => ("cancelObserve", json!({}), Reply::Phase),
         BattleRequest::Chat {
@@ -977,7 +979,7 @@ fn battle_command(request: BattleRequest<'_>) -> (&'static str, Value, Reply) {
                 .collect();
             (
                 "bossActions",
-                json!({"sequence": sequence, "playerIndex": player_index, "actions": actions}),
+                json!({"sequence": sequence, "playerIndex": battle_protocol::room_seat(player_index, legacy_season), "actions": actions}),
                 Reply::BossActions,
             )
         }
