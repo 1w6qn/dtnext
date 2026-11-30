@@ -68,11 +68,11 @@ function D.formatWaves(view,selectedRound)
   local index=1
   while index<#rounds and rounds[index].round<(selectedRound or waves.currentRound) do index=index+1 end
   local wave=rounds[index]
-  local left={'本局出怪预览  ·  当前回合 '..num(waves.currentRound)}
+  local left={'普通回合出怪  ·  当前回合 '..num(waves.currentRound)}
   local start=math.max(1,math.min(index-4,#rounds-8))
   for i=start,math.min(start+8,#rounds) do
     local row=rounds[i]
-    left[#left+1]=(i==index and '▶  ' or '     ')..'第 '..num(row.round)..' 回合   '..num(row.total)..' 个敌人'
+    left[#left+1]=(i==index and '▶  ' or '     ')..'第 '..num(row.round)..' 回合   '..num(row.total)..' 个敌人'..(row.relation=='current' and '  当前' or '  后续')
   end
 
   local totals,groups={},{}
@@ -94,7 +94,7 @@ function D.formatWaves(view,selectedRound)
     right[#right+1]=label(group.name or group.key,27)..'  ×'..num(group.count)
   end
   if #groups>7 then right[#right+1]='剩余 '..(#groups-7)..' 类可从复制的数据查看。' end
-  right[#right+1]='清单会随局内事件更新。'
+  right[#right+1]='只显示原生已生成的敌波；局内新增敌人可能另行出现。'
   return table.concat(left,'\n'),table.concat(right,'\n'),
     '本局已生成清单  ·  '..num(view.ageSeconds,'%.1f')..' 秒前',
     rounds[index-1] and rounds[index-1].round,rounds[index+1] and rounds[index+1].round
