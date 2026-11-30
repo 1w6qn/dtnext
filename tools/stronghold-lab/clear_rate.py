@@ -13,8 +13,14 @@ from train import write_once
 SCHEMA = "dtnext-stronghold-clear-plan-v1"
 RESULT = "dtnext-stronghold-episode-outcomes-v1"
 OBJECTIVE = "equal-mode-full-run-clear-rate-v1"
-MODES = {"mode_training_2", "mode_single_funny", *(f"mode_single_{n}" for n in range(1, 21)),
-         *(f"mode_multi_{difficulty}" for difficulty in ("funny", "normal", "hard", "abyss"))}
+# V3_1 battleDataDict: maximum numbered phase for each mode in the pinned content.
+ROUND_LIMITS = {
+    "mode_training_2": 4,
+    "mode_single_funny": 9,
+    "mode_multi_funny": 14,
+    **{f"mode_single_{n}": 14 if n <= 4 else 15 for n in range(1, 21)},
+    **{f"mode_multi_{difficulty}": 15 for difficulty in ("normal", "hard", "abyss")},
+}
 
 
 def require(condition, message):
@@ -26,13 +32,15 @@ def hash_ok(value):
     return isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value) is not None
 
 
-def terminal_reward(status, outcome, termination):
+def terminal_reward(status, outcome, termination, round_no, limit):
     if status == "completed":
         require(termination == "natural" and outcome in ("clear", "defeat"),
                 "completed episodes require an explicit natural clear or defeat")
+        require(type(round_no) is int and 1 <= round_no <= limit, "invalid settlement round for the mode")
+        require(outcome != "clear" or round_no == limit, "clear is missing the final round settlement")
         return int(outcome == "clear")
     require(status in ("blocked", "timeout", "interrupted", "no-report") and outcome is None
-            and termination is None, "incomplete episodes cannot carry a result")
+            and termination is None and round_no is None, "incomplete episodes cannot carry a settlement")
     return None
 
 
@@ -46,8 +54,8 @@ def score(plan, batch):
     require(batch.get("backend") == plan.get("backend") == "offline-unity-autochess",
             "only the declared offline native evaluation backend is accepted")
     modes, seeds, policies = (plan.get(key) for key in ("modes", "seeds", "policies"))
-    require(isinstance(modes, list) and 2 <= len(modes) <= len(MODES)
-            and all(isinstance(mode, str) and mode in MODES for mode in modes)
+    require(isinstance(modes, list) and 2 <= len(modes) <= len(ROUND_LIMITS)
+            and all(isinstance(mode, str) and mode in ROUND_LIMITS for mode in modes)
             and len(set(modes)) == len(modes), "need at least two distinct V3_1 modes")
     require(isinstance(seeds, list) and 1 <= len(seeds) <= 4096
             and all(type(seed) is int and 0 <= seed < 2**64 for seed in seeds)
@@ -65,7 +73,8 @@ def score(plan, batch):
         key = row.get("mode"), row.get("seed"), row.get("policySha256")
         require(type(key[1]) is int and key in expected and key not in entries, "unexpected or duplicated episode")
         status = row.get("status")
-        result = terminal_reward(status, row.get("outcome"), row.get("termination"))
+        result = terminal_reward(status, row.get("outcome"), row.get("termination"),
+                                 row.get("settlementRound"), ROUND_LIMITS[key[0]])
         receipt = row.get("settlementSha256")
         if result is not None:
             require(hash_ok(receipt) and receipt not in settlement_receipts,
@@ -89,13 +98,20 @@ def score(plan, batch):
                                "completedClearRate": statistics.mean(labels) if labels else None}
         by_mode[mode] = metrics
 
-    complete = all(by_mode[mode][policy]["completed"] == len(seeds) for mode in modes for policy in policies)
-    macro = ({policy: statistics.mean(by_mode[mode][policy]["completedClearRate"] for mode in modes)
-              for policy in policies} if complete else None)
+    def aggregate(selected):
+        if not selected or any(by_mode[m][p]["completed"] != len(seeds) for m in selected for p in policies):
+            return None
+        return {p: statistics.mean(by_mode[m][p]["completedClearRate"] for m in selected) for p in policies}
+
+    macro = aggregate(modes)
+    round15_modes = [mode for mode in modes if ROUND_LIMITS[mode] == 15]
+    round15 = aggregate(round15_modes)
     return {"objective": OBJECTIVE, "activity": plan["activity"], "version": plan["version"],
             "backend": plan["backend"], "contentSha256": plan["contentSha256"],
             "baselinePolicySha256": policies[0], "candidatePolicySha256": policies[1],
-            "plannedSeedsPerMode": len(seeds), "byMode": by_mode, "completePairedCoverage": complete,
+            "plannedSeedsPerMode": len(seeds), "byMode": by_mode, "completePairedCoverage": macro is not None,
+            "modeRoundLimits": {mode: ROUND_LIMITS[mode] for mode in modes},
+            "round15Modes": round15_modes, "round15MacroClearRate": round15,
             "macroClearRate": macro,
             "candidateDelta": macro[policies[1]] - macro[policies[0]] if macro else None,
             "settlementEvidenceVerified": False}
@@ -122,7 +138,8 @@ def main():
         write_once(args.output, result)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(str(error))
-    print(json.dumps({key: result[key] for key in ("objective", "completePairedCoverage", "macroClearRate")}))
+    print(json.dumps({key: result[key] for key in ("objective", "completePairedCoverage", "macroClearRate",
+                                                    "round15MacroClearRate")}))
 
 
 if __name__ == "__main__":
