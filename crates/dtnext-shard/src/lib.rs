@@ -6322,8 +6322,11 @@ impl ShardWorker {
             payload["depotVersion"] = serde_json::json!(2);
             let payload = serde_json::to_vec(&payload)
                 .map_err(|error| ShardError::internal(error.to_string()))?;
-            self.log_record(now, uid, op, &payload);
-            if self.store.is_none() {
+            if let Some(store) = self.store.as_mut() {
+                store
+                    .append_checked(now, uid, op, &payload)
+                    .map_err(anyhow_to_shard)?;
+            } else {
                 self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
             }
             let player = self.players.get_mut(uid).expect("player was prepared");

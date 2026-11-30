@@ -453,12 +453,21 @@ pub fn detail_json(info: &VoucherInfo) -> Value {
     })
 }
 
-/// 运营配置优先；已知候选池可使用内置权重配置。
+fn voucher_detail_object<'a>(info: &'a Value, id: &str) -> Option<&'a Map<String, Value>> {
+    let info = info.as_object()?;
+    if info.get("voucherId")?.as_str()? != id || info.get("pool")?.as_array()?.is_empty() {
+        return None;
+    }
+    Some(info)
+}
+
+/// 预览允许退回已知内置详情；显式但无效的运营配置不能授权实际抽取。
 fn random_info(
     package: Option<&Package>,
     table: Option<&VoucherTable>,
     id: &str,
     char_pool: bool,
+    preview: bool,
 ) -> Option<Value> {
     let package = package?;
     let family = if char_pool {
@@ -474,31 +483,32 @@ fn random_info(
     } else {
         "materialGacha"
     };
-    let info = table
-        .and_then(|table| table.raw.get(id))
-        .and_then(|entry| entry.get(field))
-        .or_else(|| match (char_pool, id) {
-            (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
-            (false, FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
-            (false, FIREARM_WORKSHOP_GIFTBOX) => Some(&*FIREARM_WORKSHOP_POOL),
-            (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
-            (false, LONE_TRAIL_SUPPLY_PACK) => Some(&*LONE_TRAIL_SUPPLY_POOL),
-            (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
-            (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
-            (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
-            (false, AMIYA_GIFTBOX) => Some(&*AMIYA_GIFTBOX_POOL),
-            (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
-            (false, RHODES_SUPPLY_VIII) => Some(&*RHODES_SUPPLY_VIII_POOL),
-            (false, RHODES_SUPPLY_IX) => Some(&*RHODES_SUPPLY_IX_POOL),
-            (false, RHODES_SUPPLY_X) => Some(&*RHODES_SUPPLY_X_POOL),
-            (false, THANK_YOU_2026_SUPPLY) => Some(&*THANK_YOU_2026_SUPPLY_POOL),
-            _ => None,
-        })?
-        .as_object()?;
-    if info.get("voucherId")?.as_str()? != id || info.get("pool")?.as_array()?.is_empty() {
-        return None;
+    if let Some(configured) = table.and_then(|table| table.raw.get(id)).and_then(|row| row.get(field)) {
+        if let Some(info) = voucher_detail_object(configured, id) {
+            return Some(Value::Object(info.clone()));
+        }
+        if !preview {
+            return None;
+        }
     }
-    Some(Value::Object(info.clone()))
+    let builtin = match (char_pool, id) {
+        (false, ARKODC_SUPPLY_PACK) => Some(&*ARKODC_SUPPLY_POOL),
+        (false, FIREWORK_BUCKET) => Some(&*FIREWORK_BUCKET_POOL),
+        (false, FIREARM_WORKSHOP_GIFTBOX) => Some(&*FIREARM_WORKSHOP_POOL),
+        (false, TUNING_SUPPLY_PACK) => Some(&*TUNING_SUPPLY_POOL),
+        (false, LONE_TRAIL_SUPPLY_PACK) => Some(&*LONE_TRAIL_SUPPLY_POOL),
+        (false, SIESTA_SUPPLY_PACK) => Some(&*SIESTA_SUPPLY_POOL),
+        (false, REBUILD_SUPPLY_PACK) => Some(&*REBUILD_SUPPLY_POOL),
+        (false, URSUS_COMPILATION) => Some(&*URSUS_COMPILATION_POOL),
+        (false, AMIYA_GIFTBOX) => Some(&*AMIYA_GIFTBOX_POOL),
+        (false, YEAR5_SUPPLY_PACK) => Some(&*YEAR5_SUPPLY_POOL),
+        (false, RHODES_SUPPLY_VIII) => Some(&*RHODES_SUPPLY_VIII_POOL),
+        (false, RHODES_SUPPLY_IX) => Some(&*RHODES_SUPPLY_IX_POOL),
+        (false, RHODES_SUPPLY_X) => Some(&*RHODES_SUPPLY_X_POOL),
+        (false, THANK_YOU_2026_SUPPLY) => Some(&*THANK_YOU_2026_SUPPLY_POOL),
+        _ => None,
+    }?;
+    voucher_detail_object(builtin, id).map(|info| Value::Object(info.clone()))
 }
 
 pub fn char_info_json(
@@ -506,7 +516,7 @@ pub fn char_info_json(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    random_info(package, table, id, true)
+    random_info(package, table, id, true, true)
 }
 
 pub fn material_info_json_with_table(
@@ -514,7 +524,7 @@ pub fn material_info_json_with_table(
     table: Option<&VoucherTable>,
     id: &str,
 ) -> Option<Value> {
-    let mut info = random_info(package, table, id, false)?;
+    let mut info = random_info(package, table, id, false, true)?;
     if matches!(id, YEAR5_SUPPLY_PACK | RHODES_SUPPLY_VIII) {
         // 官服详情只列候选材料。抽样权重由服务端配置持有。
         for row in info.get_mut("pool")?.as_array_mut()? {
@@ -842,7 +852,7 @@ pub fn prepare_material_voucher_with_table(
     if stock_instance(state, "VOUCHER_MGACHA", id, inst, now, count).is_none() {
         return Ok(None);
     }
-    let Some(info) = random_info(Some(package), table, id, false) else {
+    let Some(info) = random_info(Some(package), table, id, false, false) else {
         return Ok(None);
     };
     let Some(pool) = weighted_pool(package, &info, false, now) else {
@@ -883,7 +893,7 @@ pub fn apply_material_voucher_with_table(
     if ty != "VOUCHER_MGACHA" {
         return Ok(None);
     }
-    let Some(info) = random_info(Some(package), table, id, false) else {
+    let Some(info) = random_info(Some(package), table, id, false, false) else {
         return Ok(None);
     };
     let Some(pool) = weighted_pool(package, &info, false, now) else {
@@ -962,7 +972,7 @@ pub fn plan_char_voucher(
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法读取凭证配置"));
     };
-    let Some(info) = random_info(Some(package), table, id, true) else {
+    let Some(info) = random_info(Some(package), table, id, true, false) else {
         return Ok(None);
     };
     // 此入口没有业务时间，真实时效在 apply 强校验；这里只校验配置/权重。
@@ -998,7 +1008,7 @@ pub fn apply_char_voucher_with_table(
     if ty != "VOUCHER_CGACHA" {
         return Ok(None);
     }
-    let Some(info) = random_info(Some(package), table, id, true) else {
+    let Some(info) = random_info(Some(package), table, id, true, false) else {
         return Ok(None);
     };
     let Some(pool) = weighted_pool(package, &info, true, now) else {
