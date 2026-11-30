@@ -89,3 +89,17 @@ python -B tools/stronghold-lab/native_training.py learn --pairs "$dir/pairs.json
 ```
 
 模型训练目标是匹配人类选择，按整局身份划分训练与留出数据；它不输出胜率，不自动执行动作，也不使用模拟器填补缺失样本。原生隔离 worker 的既有回放入口不是《规程》的可用战斗接口。自动重置对局、执行动作及使用原生战斗奖励的训练仍另待接入。
+
+## 原生战斗结算采集
+
+可在**独立本地服务**启动前显式设定 `DTNEXT_STRONGHOLD_NATIVE_CAPTURE` 为尚不存在的绝对 JSONL 路径。TCP 监听与对端都必须是回环地址。只记录 V3_1 极速单人前三回合、经本地服务实际接纳并推进的普通个人战结算；不记录重连补报、重复战报、其他模式、账号资料、票据或整个网络包。采集故障只告警，不影响游戏。不要在主服务上启用。
+
+```powershell
+$env:DTNEXT_STRONGHOLD_NATIVE_CAPTURE = Join-Path (Resolve-Path tools/stronghold-lab/.work) 'native-rounds.jsonl'
+# 在同一窗口启动已隔离且 TCP 仅监听回环的本地服务，客户端进入规程极速单人。
+# 采集结束后退出该服务，避免归一化正在写入的文件。
+Remove-Item Env:DTNEXT_STRONGHOLD_NATIVE_CAPTURE
+python -B tools/stronghold-lab/native_wave_import.py --capture tools/stronghold-lab/.work/native-rounds.jsonl --wave-dir $waveDir --output tools/stronghold-lab/.work/native-rounds-normalized.json
+```
+
+归一化保留接纳的敌人组顺序，沿组展开编号，并按“动作序号、敌人键、组内序号”向固定波次映射。若敌人数虽相同但身份不同、战报缺项、有重复、同一实体同时击杀又漏过，或者有衍生敌人，不生成可直接交给固定实验的完整分区。未报告实例明确记为 `unknown`，不当作击杀。没有被服务接纳的中断回合不产生记录。记录里的结算血量与服务端实际推进一致；尚未验证原生布局坐标到实验棋盘的转换，不能拿它当端到端训练样本。回环接纳本身也不证明是正式客户端，隔离协议样本始终按合成数据处理。

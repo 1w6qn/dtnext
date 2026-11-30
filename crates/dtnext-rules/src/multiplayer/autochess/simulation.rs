@@ -237,7 +237,7 @@ impl Run {
             .filter(|row| !row.boss_id.is_empty())
             .nth(1)
             .map_or("", |row| row.boss_id.as_str());
-        json!({
+        let mut view = json!({
             "phase": self.phase, "uid": self.uid, "profile": self.profile,
             "bannedBonds": season.and_then(|season| season["modeDataDict"][&self.mode_id].get("inactiveBondIdList")),
             "modeId": self.mode_id, "versionId": self.version_id, "stageId": self.stage_id,
@@ -263,7 +263,9 @@ impl Run {
                 "history": boss.history, "lastSavedStep": boss.last_saved_step(),
             })),
             "maxDeployment": season.map_or(0, |row| int(&row["constData"], "maxBattleChessCnt")),
-        })
+        });
+        view["contentHash"] = json!(self.content_hash);
+        view
     }
 }
 
