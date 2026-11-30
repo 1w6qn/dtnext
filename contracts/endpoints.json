@@ -15664,6 +15664,170 @@
       }
     },
     {
+      "service": "backflowv2/getSignInReward",
+      "path": "/backflowv2/getSignInReward",
+      "method": "POST",
+      "request": "BackflowV2GetSignInRewardRequest",
+      "response": "BackflowV2GetSignInRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "index",
+            "wire": [
+              "index"
+            ],
+            "ty": "i64",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "backflow-v2-get-sign-in-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "backflowv2/getMissionReward",
+      "path": "/backflowv2/getMissionReward",
+      "method": "POST",
+      "request": "BackflowV2GetMissionRewardRequest",
+      "response": "BackflowV2GetMissionRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "group_id",
+            "wire": [
+              "groupId"
+            ],
+            "ty": "string",
+            "required": true,
+            "source": "client"
+          }
+        ]
+      },
+      "handler": "backflow-v2-get-mission-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "backflowv2/autoGetReward",
+      "path": "/backflowv2/autoGetReward",
+      "method": "POST",
+      "request": "BackflowV2AutoGetRewardRequest",
+      "response": "BackflowV2AutoGetRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "backflow-v2-auto-get-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
+      "service": "backflowv2/getPointReward",
+      "path": "/backflowv2/getPointReward",
+      "method": "POST",
+      "request": "BackflowV2GetPointRewardRequest",
+      "response": "BackflowV2GetPointRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": {
+        "mode": "optional-object",
+        "fields": []
+      },
+      "handler": "backflow-v2-get-point-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          {
+            "name": "result",
+            "kind": "i64"
+          },
+          {
+            "name": "items",
+            "kind": "json"
+          },
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "activity/getOpenServerCheckInReward",
       "path": "/activity/getOpenServerCheckInReward",
       "method": "POST",

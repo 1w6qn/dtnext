@@ -3452,15 +3452,40 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BackflowV2GetShowDetail => Ok(backflow_news_show_detail(&body)),
-        Handler::BackflowV2GetDisposableReward => {
-            if dtnext_contract::request::BackflowV2GetDisposableRewardRequest::parse(&body).is_err() {
-                return Ok(bad_request());
-            }
+        Handler::BackflowV2GetDisposableReward
+        | Handler::BackflowV2GetSignInReward
+        | Handler::BackflowV2GetMissionReward
+        | Handler::BackflowV2AutoGetReward
+        | Handler::BackflowV2GetPointReward => {
+            use dtnext_contract::request as wire;
+            use dtnext_rules::backflow::NativeRewardClaim;
+            let action = match handler {
+                Handler::BackflowV2GetDisposableReward =>
+                    wire::BackflowV2GetDisposableRewardRequest::parse(&body).ok()
+                        .map(|_| NativeRewardClaim::Welcome),
+                Handler::BackflowV2GetSignInReward =>
+                    wire::BackflowV2GetSignInRewardRequest::parse(&body).ok()
+                        .filter(|req| req.index >= 0)
+                        .map(|req| NativeRewardClaim::SignIn(req.index)),
+                Handler::BackflowV2GetMissionReward =>
+                    wire::BackflowV2GetMissionRewardRequest::parse(&body).ok()
+                        .filter(|req| !req.group_id.trim().is_empty())
+                        .map(|req| NativeRewardClaim::MissionGroup(req.group_id)),
+                Handler::BackflowV2AutoGetReward =>
+                    wire::BackflowV2AutoGetRewardRequest::parse(&body).ok()
+                        .map(|_| NativeRewardClaim::AllMissions),
+                Handler::BackflowV2GetPointReward =>
+                    wire::BackflowV2GetPointRewardRequest::parse(&body).ok()
+                        .map(|_| NativeRewardClaim::Points),
+                _ => unreachable!("already matched a native backflow reward"),
+            };
+            let Some(action) = action else { return Ok(bad_request()); };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowDisposableReward {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowNativeReward {
                 uid: uid_for_shard,
                 now,
+                action,
                 reply,
             })
             .await;

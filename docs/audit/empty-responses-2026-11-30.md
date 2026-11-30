@@ -35,6 +35,6 @@
 ## 回归模块专项
 
 - 已抓到并修复：`/backflowv2/getDisposableReward`。2.7.91 原生欢迎弹窗请求；首次返回真实 `items` 与玩家增量，与本地 `/backflow/claim` 的 once 共用防重。隔离真实数据包验证：第一次发放 7 条，重复请求或经另一入口重试均无额外发放，未认证 401、无效请求 400。
-- 原生 Lua 暴露但契约没有注册：`/backflowv2/autoGetReward`、`/backflowv2/getMissionReward`、`/backflowv2/getPointReward`、`/backflowv2/getSignInReward`。它们是潜在 404，不是返回空正文。本次未在用户存档批量领取，也没有用空成功冒充已实现。
+- 审计后续：PC 原生签到复现 `/backflowv2/getSignInReward` 404；与 `/backflowv2/autoGetReward`、`/backflowv2/getMissionReward`、`/backflowv2/getPointReward` 一并接入，契约更新为 827 项。四个入口执行实际领取事务，不是空成功回执。
 
 回归顺序：登录与公告 → 欢迎礼 → 签到、任务、积分、自动领取分别按资格和已领取/未领取复测 → 与正常支付的未开通、已支付、重试场景分别验证。

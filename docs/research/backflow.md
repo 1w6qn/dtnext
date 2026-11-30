@@ -11,3 +11,4 @@
 
 - PC 2.7.91 实测：回归公告中的生息演算预览会调用 `POST /backflowv2/getShowDetail`，请求为 `{"shopIdList":["…"]}`。接口要求玩家认证；本地没有预览数据时返回 `{"result":0,"shopInfo":{}}`，原生回调接受空映射。此接口只读，不发放或标记奖励，不实现其他回归原生领奖入口。
 - PC 2.7.91 原生欢迎弹窗的领取按钮会 POST `/backflowv2/getDisposableReward`，请求对象为空，成功按 `items` 展示实际发放的奖励。此路由和 `/backflow/claim` 的 `kind=once` 共用同一份领取状态和事务，跨路由重试也不会重复发放。
+- PC 2.7.91 回归签到 `getSignInReward` 接受从 0 起的 `index`；`getMissionReward` 接受 `groupId`，发放该组内已完成的任务；`autoGetReward` 领取全部已完成任务；`getPointReward` 领取当前积分已达标的未领取档位。后两者请求体为空对象。四条原生路由回 `items` 和 `playerDataDelta`，每次请求由分片作为单个事务处理，和 `/backflow/claim` 共用状态以防止重复发放。
