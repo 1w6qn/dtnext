@@ -189,6 +189,11 @@ impl Economy {
         };
         next.restock(&shop, false, &[])?;
         if !data.is_legacy() {
+            // Frozen offers survive the round boundary once, and become normal
+            // offers in the new preparation phase.
+            for good in next.goods.values_mut() {
+                good.is_frozen = false;
+            }
             next.resolve_round_projections(&shop)?;
         }
         next.fill_bench();
@@ -311,8 +316,15 @@ impl Economy {
             "shopUpgrade" => {
                 next.check_regular_shop()?;
                 let level = next.shop_level + 1;
-                let price = number(shop.level(level)?, "initialUpgradePrice")?;
+                let target = shop.level(level)?;
+                let price = number(target, "initialUpgradePrice")?;
                 next.spend(next.upgrade_price)?;
+                if !data.is_legacy() {
+                    let old_count = number(shop.level(next.shop_level)?, "charChessCount")?;
+                    let new_count = number(target, "charChessCount")?;
+                    let new_items = number(target, "itemCount")?;
+                    next.reindex_shop_offers(old_count, new_count, new_items);
+                }
                 next.shop_level = level;
                 next.upgrade_price = price;
             }
@@ -815,6 +827,21 @@ impl Economy {
         value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
         Some((((value ^ (value >> 31)) as u128 * count as u128) >> 64) as usize)
+    }
+
+    fn reindex_shop_offers(&mut self, old_chars: i32, new_chars: i32, new_items: i32) {
+        // Preserve bought-out holes and freeze state. Expanding the shop
+        // creates empty slots, not free new offers.
+        self.goods = std::mem::take(&mut self.goods).into_iter().filter_map(|(old_slot, mut good)| {
+            let slot = if old_slot < old_chars {
+                (old_slot < new_chars).then_some(old_slot)?
+            } else {
+                let index = old_slot - old_chars;
+                (index < new_items).then_some(new_chars + index)?
+            };
+            good.slot_id = slot;
+            Some((slot, good))
+        }).collect();
     }
 
     fn restock(
@@ -1537,5 +1564,25 @@ mod solo_board_tests {
         assert_eq!(economy.positions[&1].position, (2 << 16) + 3);
         assert!(economy.use_solo_boss_board(false));
         assert_eq!(economy.positions[&1].position, (17 << 16) + 3);
+    }
+}
+
+#[cfg(test)]
+mod shop_level_layout_tests {
+    use super::*;
+
+    #[test]
+    fn shop_growth_moves_equipment_without_refilling_or_unfreezing() {
+        let mut economy = Economy::new(1, false);
+        for (slot, kind) in [(0, CHAR), (2, EQUIP)] {
+            economy.goods.insert(slot, ShopGood {
+                slot_id: slot, chess_id: format!("piece_{slot}"), chess_identifier: slot,
+                chess_type: kind, price: 1, is_frozen: true,
+            });
+        }
+        economy.reindex_shop_offers(2, 4, 2);
+        assert_eq!(economy.goods.keys().copied().collect::<Vec<_>>(), [0, 4]);
+        assert_eq!(economy.goods[&4].slot_id, 4);
+        assert!(economy.goods[&4].is_frozen);
     }
 }
