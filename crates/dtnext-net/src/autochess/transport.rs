@@ -503,6 +503,16 @@ async fn connection(
                             send_update(&mut writer, &ticket, &old, &snapshot).await?;
                             None
                         }
+                        Reply::Phase
+                            if command == "pause"
+                                && !ticket.cooperative
+                                && !ticket.legacy_season
+                                && snapshot["phase"] == "paused" =>
+                        {
+                            // The native client has set isFromUserPause before sending
+                            // 372. Exit this scene; a later 300 snapshot still restores PAUSE.
+                            Some(projection::battle_status(&snapshot, BattleProjection::PauseExit, false)?)
+                        }
                         Reply::Phase if changed => Some(ticket.project(&snapshot, false)?),
                         Reply::Phase => None,
                         Reply::BossActions if was_boss && !is_boss_battle(&snapshot) => {
