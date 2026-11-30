@@ -1819,6 +1819,7 @@ async fn handle_inner(
                 now,
                 char_inst_id: req.char_inst_id,
                 skill_index: req.skill_index,
+                target_level: req.target_level,
                 reply,
             })
             .await;
@@ -5963,6 +5964,7 @@ async fn handle_inner(
                 now,
                 char_inst_id: req.char_inst_id,
                 skill_index: req.skill_index,
+                target_level: req.target_level,
                 reply,
             })
             .await;

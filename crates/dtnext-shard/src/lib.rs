@@ -1583,11 +1583,13 @@ impl ShardWorker {
         now: i64,
         char_inst_id: Option<i64>,
         skill_index: Option<i64>,
+        target_level: Option<i64>,
     ) -> ShardResult {
         let instant = self.specialization_time_zero;
         let payload = serde_json::json!({
             "charInstId": char_inst_id,
             "skillIndex": skill_index,
+            "targetLevel": target_level,
             "instant": instant,
         });
         self.commit_prepared_request_checked(
@@ -1600,6 +1602,7 @@ impl ShardWorker {
                     now,
                     char_inst_id,
                     skill_index,
+                    target_level,
                     instant,
                     package,
                 )
@@ -1615,24 +1618,18 @@ impl ShardWorker {
         char_inst_id: Option<i64>,
         target_skill: Option<i64>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({
             "charInstId": char_inst_id,
             "targetSkill": target_skill,
         });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_COMPLETE_UPGRADE_SPECIALIZATION, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.complete_upgrade_specialization_response(
+        self.commit_prepared_request_checked(
+            uid,
             now,
-            char_inst_id,
-            target_skill,
-            package.as_deref(),
+            OP_COMPLETE_UPGRADE_SPECIALIZATION,
+            payload,
+            |player, package| {
+                player.complete_upgrade_specialization_response(now, char_inst_id, target_skill, package)
+            },
         )
     }
 

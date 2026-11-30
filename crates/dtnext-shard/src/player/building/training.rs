@@ -13,6 +13,7 @@ impl PlayerWorker {
         now: i64,
         char_inst_id: Option<i64>,
         skill_index: Option<i64>,
+        target_level: Option<i64>,
         instant: bool,
         package: Option<&Package>,
     ) -> ShardResult {
@@ -21,7 +22,7 @@ impl PlayerWorker {
                 let request = dtnext_rules::UpgradeRequest {
                     char_inst_id,
                     skill_index,
-                    target_level: None,
+                    target_level,
                 };
                 dtnext_rules::upgrade_specialization(
                     &mut self.player,
@@ -47,6 +48,9 @@ impl PlayerWorker {
             complete_time = outcome.complete_time,
             "upgradeSpecialization"
         );
+        if outcome.reject == Some(dtnext_rules::SpecReject::TargetLevelMismatch) {
+            return Err(dtnext_rules::RuleError::bad_request("专精目标已变化，请刷新训练报价").into());
+        }
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::upgrade_specialization_body(part.as_bytes())),
@@ -85,6 +89,9 @@ impl PlayerWorker {
             wisdom_points = outcome.wisdom_points,
             "completeUpgradeSpecialization"
         );
+        if !outcome.applied {
+            return Err(dtnext_rules::RuleError::bad_request("没有可领取的专精训练，请刷新训练室").into());
+        }
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::complete_upgrade_specialization_body(

@@ -232,6 +232,7 @@ fn accrue_training_with_package(
             continue;
         };
         if trainee.get("state").and_then(Value::as_i64) != Some(1) {
+            crate::specialization::clear_stale_completed_training(player, &slot_id, room, ts)?;
             continue;
         }
         let last = room
