@@ -45,3 +45,24 @@ python -B tools/stronghold-lab/wave_eval.py --env $envExe --package $package --w
 评估入口逐一校验原始源文件的 SHA-256；原始文件和结果留在本地。结束休整后环境进入 `battle`，给出敌人键、等级、实例 ID、出生时间、路线和阵容。结果以 `reportBattle` 提交：`battleKey` 绑定种子、回合和动作历史，`defeated` 和 `escaped` 必须不重叠且完整覆盖本回合发出的实例。实例 ID 是实验室按源动作展开的编号，并非原生网络 ID。使用单人规则的扣血公式，起始生命读取策略数据；剩余生命归零或第三回合结算后终止。每步奖励是剩余生命变化。
 
 `wave_eval.py --trace <文件>` 可复放外部战报，JSON 形状为 `{"seed":4139,"rounds":[{"round":1,"preparationActions":[],"battleKey":"...","defeated":[],"escaped":[1,2,3,4,5,6]}]}`，实际文件需写到终局。对外部战报只验证实例与结算，不证明击杀来自原生客户端。内置空阵对照实测 6、15、22 个敌人全部漏过，生命为 25→19→4→0。**没有模拟寻路、交战、技能或计算胜率，不能用此回放器训练战斗策略。**
+
+## 自研基础战斗后端
+
+`combat_eval.py` 用正式波次、路线和本地打包数据驱动 `basic-combat-v1`，然后把模拟器产出的击杀与漏怪逐个提交给 Rust 环境结算。不依赖 Stronghold-RL，也不启原生客户端。准备阶段使用真实商店规则；三个对照策略为不部署、只用不能对空的近战、以及允许部署领主。部署位置由规则基线选择，模型尚未学习这些动作。
+
+在上述构建和波次目录准备完成后，准备同一固定版本的四张原始 JSON 表。可从 [该版本 CN 数据目录](https://github.com/Kengxxiao/ArknightsGameData/tree/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata)获取；三个属性表在 `excel/`，敌人表在 `levels/enemydata/`。运行时会检查每个文件的 SHA-256。
+
+```powershell
+$tables = './tools/stronghold-lab/.work/v3_1-combat-tables'
+New-Item -ItemType Directory -Force $tables | Out-Null
+$gameData = 'https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/6f63c14e27b847ef74b53b00fe51fc322b3cd7ff/zh_CN/gamedata'
+foreach ($file in @('activity_table.json', 'character_table.json', 'range_table.json')) {
+    Invoke-WebRequest -Uri "$gameData/excel/$file" -OutFile (Join-Path $tables $file)
+}
+Invoke-WebRequest -Uri "$gameData/levels/enemydata/enemy_database.json" -OutFile (Join-Path $tables 'enemy_database.json')
+python -B tools/stronghold-lab/combat_eval.py --env $envExe --package $package --wave-dir $waveDir --tables $tables --seed 4139 --episodes 8 --output tools/stronghold-lab/.work/combat-eval.json
+```
+
+本次验证覆盖固定步长 0.1 秒、源出生时刻和轴向路径、可部署低地、范围与方向、地面阻挡容量、对空限制、物理与法术普攻、被阻挡敌人的反击。超时不会自动算作击杀或漏怪。每个结果保存站位、出场与排除棋子、敌人 ID、回合结算和可由 `wave_eval.py --trace` 复放的 `trace`。
+
+这是**实验模拟器**：只支持先锋／冲锋手、铁卫、斗士、术战者和领主六个分支（不含自编模板），用基础属性插值，未模拟技能、天赋、装备、盟约战斗效果、敌人主动技、未被阻挡敌人的远程攻击、随机替换、完整原生地图映射和原生精确索敌。没有把模拟器的击杀或剩余生命当成官服的结果；战斗奖励尚未接入学习循环。
