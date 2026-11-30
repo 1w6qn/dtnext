@@ -48,7 +48,9 @@ function M:view()
     if ok and ctx then currentTime,currentFrame=B.time(ctx.controller) end
     if not ok or not ctx or ctx.controller~=self.controller or ctx.center~=self.center
       or (self.waves and self.waves.available and (not S.localSession()
-        or B.get(ctx.center,'currentRound')~=self.waves.currentRound))
+        or B.get(ctx.center,'currentRound')~=self.waves.currentRound
+        or B.get(ctx.center,'playerViewIndex')~=self.waves.playerViewIndex
+        or B.get(ctx.center,'inObMode')==true))
       or (snapshot and snapshot.available and (
         B.get(ctx.center,'currentRound')~=snapshot.round
         or B.get(ctx.controller,'isPlaying')~=snapshot.playing or B.get(ctx.controller,'isFinished')~=snapshot.finished

@@ -79,11 +79,48 @@ function S.localSession()
     and get(get(service.owner,'networkConfig'),'gameServerUrl')==service.endpoint
 end
 
+-- Resolve ordinary/boss rounds using the native mode's actual turn table.
+-- Round numbers and enemy types alone cannot distinguish a boss round.
+local function ordinaryTurns(center)
+  local dictionary=get(get(center,'gameData'),'turnInfoDataDict')
+  local mode=get(center,'modeId')
+  if not dictionary or type(mode)~='string' or mode=='' then return nil end
+  local modes=dictionary:GetEnumerator()
+  local function find()
+    while modes:MoveNext() do
+      local row=modes.Current
+      if row.Key==mode then return row.Value end
+    end
+  end
+  local ok,turns=pcall(find)
+  pcall(function() modes:Dispose() end)
+  if not ok or not turns then return nil end
+  local result={}
+  local entries=turns:GetEnumerator()
+  local readable=pcall(function()
+    while entries:MoveNext() do
+      local pair=entries.Current
+      local key=B.number(pair.Key)
+      local boss=get(pair.Value,'isBossTurn')
+      if key and key>=1 and key<=64 and type(boss)=='boolean' then result[key]=not boss end
+    end
+  end)
+  pcall(function() entries:Dispose() end)
+  if readable and next(result) then return result end
+end
+
 function S.enemyWaves(context)
   if not S.localSession() then return {available=false,reason='出怪预览仅在本地服务会话开放'} end
   local center=context.center
   local round=optionalNumber(center,'currentRound')
   if not round or round<1 or round%1~=0 then return {available=false,reason='等待卫戍回合初始化'} end
+  local own=optionalNumber(center,'selfPlayerIndex')
+  local viewed=optionalNumber(center,'playerViewIndex')
+  if get(center,'inObMode') or not own or own<1 or viewed~=own then
+    return {available=false,reason='仅预览本地玩家的普通回合'}
+  end
+  local ordinary=ordinaryTurns(center)
+  if not ordinary then return {available=false,reason='等待原生回合类型数据'} end
   local manager=staticExisting(CS.Torappu.Battle.AutoChess.AutoChessGameManager)
   local levels=get(manager,'levelEnemyManager')
   local plan=get(levels,'allRoundEnemyData')
@@ -93,6 +130,17 @@ function S.enemyWaves(context)
 
   local rounds,seen=B.array(),{}
   local handbook=get(get(CS.Torappu.EnemyHandBookDB,'data'),'enemyData')
+  local names={}
+  local function enemyName(key)
+    if names[key]==nil then
+      local ok,found,info=pcall(function()
+        if not handbook then return false end
+        return handbook:TryGetValue(key)
+      end)
+      names[key]=ok and found and text(get(info,'name')) or false
+    end
+    return names[key] or nil
+  end
   local iterator=plan:GetEnumerator()
   local ok,err=pcall(function()
     local roundCount,actionCount=0,0
@@ -102,8 +150,8 @@ function S.enemyWaves(context)
       local index=number(get(pair,'Key'),'敌波回合')
       if roundCount>64 or index%1~=0 or index<1 or seen[index] then fail('敌波回合清单无效') end
       seen[index]=true
-      if index>=round then
-        local wave={round=index,total=0,actions=B.array()}
+      if index>=round and ordinary[index]==true then
+        local wave={round=index,relation=index==round and 'current' or 'upcoming',total=0,actions=B.array()}
         each(get(pair,'Value'),1024,function(row)
           local enemyKey=get(row,'enemyKey')
           local count=number(get(row,'count'),'敌人数')
@@ -116,7 +164,7 @@ function S.enemyWaves(context)
             or optionalNumber(row,'round')~=index then fail('敌波条目缺失或超出范围') end
           wave.total=wave.total+count
           wave.actions[#wave.actions+1]={enemyKey=enemyKey,count=count,enemyType=enemyType,
-            actionIndex=actionIndex,name=text(get(get(handbook,enemyKey),'name'))}
+            actionIndex=actionIndex,name=enemyName(enemyKey)}
         end)
         if #wave.actions>0 then rounds[#rounds+1]=wave end
       end
@@ -124,9 +172,9 @@ function S.enemyWaves(context)
   end)
   pcall(function() iterator:Dispose() end)
   if not ok then error(err,0) end
-  if #rounds==0 then return {available=false,reason='当前及后续回合暂无敌波条目'} end
+  if #rounds==0 then return {available=false,reason='当前及后续普通回合暂无已生成的敌波'} end
   table.sort(rounds,function(a,b) return a.round<b.round end)
-  return {available=true,source='client-round-enemy-plan',currentRound=round,rounds=rounds}
+  return {available=true,source='client-round-enemy-plan',scope='ordinary-rounds',currentRound=round,playerViewIndex=viewed,rounds=rounds}
 end
 
 function S.capture(context)
