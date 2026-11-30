@@ -3452,6 +3452,20 @@ async fn handle_inner(
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BackflowV2GetShowDetail => Ok(backflow_news_show_detail(&body)),
+        Handler::BackflowV2GetDisposableReward => {
+            if dtnext_contract::request::BackflowV2GetDisposableRewardRequest::parse(&body).is_err() {
+                return Ok(bad_request());
+            }
+            let now = clock.server_time_seconds();
+            let uid_for_shard = uid.clone();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowDisposableReward {
+                uid: uid_for_shard,
+                now,
+                reply,
+            })
+            .await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::BackflowClaim => {
             let Ok(req) = dtnext_contract::request::BackflowClaimRequest::parse(&body) else {
                 return Ok(bad_request());

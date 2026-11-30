@@ -1896,6 +1896,11 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    BackflowDisposableReward {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     BackflowClaim {
         uid: String,
         now: i64,
@@ -2826,6 +2831,7 @@ impl ShardRequest {
             | Self::ActivityChainLogInReward { uid, now, .. }
             | Self::ActivityChainLogInFinalRewards { uid, now, .. }
             | Self::BackflowClaim { uid, now, .. }
+            | Self::BackflowDisposableReward { uid, now, .. }
             | Self::ActivityOpenServerCheckInReward { uid, now, .. }
             | Self::ActivityCheckin { uid, now, .. }
             | Self::InviteSwitchAccept { uid, now, .. }

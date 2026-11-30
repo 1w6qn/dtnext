@@ -15640,6 +15640,30 @@
       }
     },
     {
+      "service": "backflowv2/getDisposableReward",
+      "path": "/backflowv2/getDisposableReward",
+      "method": "POST",
+      "request": "BackflowV2GetDisposableRewardRequest",
+      "response": "BackflowV2GetDisposableRewardResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "surface": "generic",
+      "type_source": "internal",
+      "body": { "mode": "optional-object", "fields": [] },
+      "handler": "backflow-v2-get-disposable-reward",
+      "auth": true,
+      "response_layout": {
+        "fields": [
+          { "name": "result", "kind": "i64" },
+          { "name": "items", "kind": "json" },
+          { "name": "playerDataDelta", "kind": "delta" }
+        ]
+      }
+    },
+    {
       "service": "activity/getOpenServerCheckInReward",
       "path": "/activity/getOpenServerCheckInReward",
       "method": "POST",
