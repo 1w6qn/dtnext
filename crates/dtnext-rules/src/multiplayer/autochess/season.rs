@@ -87,6 +87,22 @@ fn refresh_modes(
     Ok(())
 }
 
+fn ensure_regulation_activity(state: &mut PlayerState, activity_id: &str) -> Result<(), RuleError> {
+    if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
+        return Ok(());
+    }
+    // The native terminal reads PlayerActivity.actAutoChessActivityList (JSON
+    // activity.AUTOCHESS) separately from the permanent season and mode state.
+    let path = ["activity", "AUTOCHESS", activity_id];
+    let mut row = state.get(&path).unwrap_or_else(|| json!({}));
+    let fields = row.as_object_mut()
+        .ok_or_else(|| RuleError::internal("invalid Regulation activity state"))?;
+    fields.entry("dailyMission".to_owned()).or_insert_with(|| json!({"process": 0, "state": 0}));
+    fields.entry("milestone".to_owned()).or_insert_with(|| json!({"point": 0, "got": []}));
+    state.set_value(&path, row)?;
+    Ok(())
+}
+
 pub fn refresh(
     state: &mut PlayerState, package: &Package, data: &AutoChessData, now: i64,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
@@ -176,6 +192,7 @@ pub fn refresh_version(
         }
     }
     state.set_value(&["autochessPerm"], root)?;
+    ensure_regulation_activity(state, activity_id)?;
     super::shop::sync_permanent_balance(state, data, now)?;
     chess_pool::sync(state, package, data, activity_id, version_id)
 }
@@ -185,5 +202,32 @@ pub(super) fn mode_open(data: &AutoChessData, mode: &Value, entry: &Value, now: 
         mode.is_object() && mode["startTime"].as_i64().unwrap_or(0) <= now
     } else {
         entry["open"] == true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regulation_registers_native_activity_without_resetting_progress() {
+        let mut player = PlayerState::from_parts(vec![
+            ("activity".to_owned(), b"{}".to_vec()),
+            ("dungeon".to_owned(), br#"{"stages":{"main_01-10":{"state":2}}}"#.to_vec()),
+        ]).unwrap();
+        let path = ["activity", "AUTOCHESS", "act3autochess"];
+        ensure_regulation_activity(&mut player, "act3autochess").unwrap();
+        assert!(player.get(&path).is_none());
+
+        player.set_value(&["dungeon", "stages", "main_01-10", "state"], json!(3)).unwrap();
+        ensure_regulation_activity(&mut player, "act3autochess").unwrap();
+        assert_eq!(player.get(&path), Some(json!({
+            "dailyMission": {"process": 0, "state": 0},
+            "milestone": {"point": 0, "got": []}
+        })));
+        player.set_value(&["activity", "AUTOCHESS", "act3autochess", "milestone", "point"], json!(17)).unwrap();
+        ensure_regulation_activity(&mut player, "act3autochess").unwrap();
+        assert_eq!(player.get_i64(&["activity", "AUTOCHESS", "act3autochess", "milestone", "point"]), Some(17));
+        assert!(player.get(&["activity", "AUTOCHESS_SEASON", "act3autochess"]).is_none());
     }
 }
