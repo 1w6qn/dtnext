@@ -10,10 +10,10 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::battle::{STAGE_TABLE, STAGES_CONTAINER};
-use crate::grant::{grant_rewards, RewardBundle};
+use crate::grant::{grant_confirmed_bundle, merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 pub const DIFFICULTY_ENUM: &str = "enum__Torappu_LevelData_Difficulty";
@@ -212,7 +212,7 @@ pub fn accrue_six_star_point(
 ///
 /// 点数达到 `NodePoint` 且尚未确认的档位置为 CONFIRMED：REWARD 档按
 /// `RewardList` 发奖，UNLOCK_STAGE 档把 `UnlockStageId` 写入已解锁关卡。
-/// 未知/未达标的 id 跳过；任一发奖失败整笔不落状态。
+/// 未知/未达标的 id 跳过；配置错误或未发货时，整条请求保留待领状态。
 pub fn confirm_six_star_reward(
     state: &mut PlayerState,
     package: &Package,
@@ -254,7 +254,12 @@ pub fn confirm_six_star_reward(
         let Some(milestone) = found else {
             continue;
         };
-        if point < milestone.i64("NodePoint").unwrap_or(0) {
+        let invalid = || RuleError::internal(format!("六星里程碑奖励定义无效: {reward_id}"));
+        let needed = milestone.i64("NodePoint").unwrap_or(0);
+        if needed < 0 {
+            return Err(invalid());
+        }
+        if point < needed {
             continue;
         }
         let state_path = [
@@ -269,33 +274,39 @@ pub fn confirm_six_star_reward(
         if prepared.get_i64(&state_path).unwrap_or(0) >= 2 {
             continue;
         }
-        prepared.set_i64(&state_path, 2)?;
-        changed = true;
-        let reward_type = milestone.i64("RewardType").unwrap_or(0);
-        if package.enum_name(REWARD_ENUM, reward_type) == Some("REWARD") || reward_type == 1 {
-            if let Some(list) = milestone.list("RewardList") {
-                let rewards = RewardBundle::from_list(package, list);
-                if !rewards.is_empty() {
-                    let granted = grant_rewards(&mut prepared, Some(package), now, &rewards)?;
-                    items.extend(granted);
+        match package.enum_name(REWARD_ENUM, milestone.i64("RewardType").unwrap_or(0)) {
+            Some("REWARD") => {
+                let list = milestone.list("RewardList").filter(|rows| !rows.is_empty())
+                    .ok_or_else(invalid)?;
+                for index in 0..list.len() {
+                    let row = list.table(index).ok_or_else(invalid)?;
+                    let id = row.str("Id").filter(|id| !id.trim().is_empty()).ok_or_else(invalid)?;
+                    let count = row.i64("Count").filter(|count| *count > 0).ok_or_else(invalid)?;
+                    let ty = row.i64("Type")
+                        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                        .filter(|ty| *ty != "NONE")
+                        .ok_or_else(invalid)?;
+                    let reward = RewardBundle::new(id, count, ty);
+                    let granted = grant_confirmed_bundle(&mut prepared, Some(package), now, &reward)?
+                        .ok_or_else(invalid)?;
+                    merge_items(&mut items, granted);
                 }
             }
-        } else if let Some(stage_id) = milestone.str("UnlockStageId").filter(|id| !id.is_empty()) {
-            if prepared.get(&["dungeon", "stages", stage_id]).is_none() {
-                prepared.set_value(
-                    &["dungeon", "stages", stage_id],
-                    json!({
-                        "stageId": stage_id,
-                        "practiceTimes": 0,
-                        "completeTimes": 0,
-                        "startTimes": 0,
-                        "state": 0,
-                        "hasBattleReplay": 0,
-                        "noCostCnt": 0,
-                    }),
-                )?;
+            Some("UNLOCK_STAGE") => {
+                let stage_id = milestone.str("UnlockStageId").filter(|id| {
+                    !id.is_empty() && package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_some()
+                }).ok_or_else(invalid)?;
+                if !prepared.contains(&["dungeon", "stages", stage_id]) {
+                    prepared.set_value(
+                        &["dungeon", "stages", stage_id],
+                        crate::battle::default_stage_state(stage_id),
+                    )?;
+                }
             }
+            _ => return Err(invalid()),
         }
+        prepared.set_i64(&state_path, 2)?;
+        changed = true;
     }
     if changed {
         *state = prepared;

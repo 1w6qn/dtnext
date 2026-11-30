@@ -557,6 +557,49 @@ pub fn grant_rewards(
     Ok(out)
 }
 
+/// 确认一项奖励完整发放后才发布候选状态；坏收藏包不能部分发放。
+pub(crate) fn grant_confirmed_bundle(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    reward: &RewardBundle,
+) -> Result<Option<Vec<GrantedItem>>, RuleError> {
+    if reward.id.trim().is_empty() || reward.count <= 0 || reward.item_type == "NONE" {
+        return Ok(None);
+    }
+    let expanded;
+    let rewards: &[RewardBundle] = if reward.item_type == "UNI_COLLECTION" {
+        let Some(package) = package else { return Ok(None) };
+        let expected = package
+            .record("item_table", "UniCollectionInfo", &reward.id)
+            .and_then(|row| row.list("UniqueItem"))
+            .map(|rows| rows.len());
+        let Some(contents) = uni_collection_contents(package, &reward.id, reward.count)
+            .filter(|rows| !rows.is_empty() && Some(rows.len()) == expected)
+        else {
+            return Ok(None);
+        };
+        if contents.iter().any(|entry| matches!(entry.item_type.as_str(), "NONE" | "UNI_COLLECTION")) {
+            return Ok(None);
+        }
+        expanded = contents;
+        &expanded
+    } else {
+        std::slice::from_ref(reward)
+    };
+    let mut draft = state.fork();
+    let mut items = Vec::new();
+    for reward in rewards {
+        let granted = grant_rewards(&mut draft, package, now, std::slice::from_ref(reward))?;
+        if granted.is_empty() {
+            return Ok(None);
+        }
+        merge_items(&mut items, granted);
+    }
+    *state = draft;
+    Ok(Some(items))
+}
+
 /// 按 `type|id` 合并响应条目（参考实现 `mergeItemBundles` 同口径）。
 pub fn merge_item(dst: &mut Vec<GrantedItem>, item: GrantedItem) {
     if let Some(existing) = dst.iter_mut().find(|d| d.id == item.id && d.ty == item.ty) {
