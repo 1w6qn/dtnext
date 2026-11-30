@@ -28,6 +28,10 @@ use super::{
     team_protocol::{TeamNotification, TeamRequest},
 };
 
+#[path = "native_capture.rs"]
+mod native_capture;
+use native_capture::Capture;
+
 const MAX_CONNECTIONS: usize = 512;
 const MAX_PAYLOAD: usize = 64 * 1024;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -51,7 +55,15 @@ pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListene
 }
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    tracing::info!(address = %listener.local_addr()?, "AutoChess TCP listener ready");
+    let address = listener.local_addr()?;
+    let capture = match Capture::open(address.ip().is_loopback()) {
+        Ok(capture) => capture.map(Arc::new),
+        Err(error) => {
+            tracing::warn!(%error, "AutoChess local round capture disabled");
+            None
+        }
+    };
+    tracing::info!(%address, "AutoChess TCP listener ready");
     let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut connections = JoinSet::new();
     loop {
@@ -60,9 +72,10 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                 let (stream, peer) = accepted?;
                 let Ok(permit) = permits.clone().try_acquire_owned() else { continue; };
                 let state = state.clone();
+                let capture = if peer.ip().is_loopback() { capture.clone() } else { None };
                 connections.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = connection(stream, clock, &state).await {
+                    if let Err(error) = connection(stream, clock, &state, capture.as_ref()).await {
                         tracing::debug!(%peer, %error, "AutoChess connection closed");
                     }
                 });
@@ -140,7 +153,9 @@ impl Ticket<'_> {
     }
 }
 
-async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io::Result<()> {
+async fn connection(
+    stream: TcpStream, clock: Clock, state: &ServerState, capture: Option<&Arc<Capture>>,
+) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let (mut reader, mut writer) = stream.into_split();
     let Some(frame) =
@@ -373,8 +388,15 @@ async fn connection(stream: TcpStream, clock: Clock, state: &ServerState) -> io:
                 args["step"] = json!(next_step);
                 args["frameRound"] = snapshot["round"].clone();
             }
+            let capture_report = (command == "selfBattleFinish" && !ticket.cooperative && !ticket.legacy_season)
+                .then(|| capture.map(|capture| (capture.clone(), args.clone()))).flatten();
             match ticket.command(state, clock, command, args).await {
                 Ok(updated) => {
+                    if let Some((capture, report)) = capture_report {
+                        if let Err(error) = capture.record(&snapshot, &updated, &report) {
+                            tracing::warn!(%error, "AutoChess local round capture failed");
+                        }
+                    }
                     let changed = updated != snapshot;
                     let was_boss = is_boss_battle(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
