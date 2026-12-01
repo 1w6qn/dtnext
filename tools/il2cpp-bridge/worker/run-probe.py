@@ -13,6 +13,7 @@ import subprocess
 import time
 
 MAX_LOG = 2 * 1024 * 1024
+MAX_UNITY_LOG = 64 * 1024 * 1024
 MANAGED_EXCEPTION = re.compile(r"^(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
 REPORTED_EXCEPTION = re.compile(
     r"^(?:\[[^\]\r\n]{1,80}\]|[^\r\n]{1,200}:)\s+"
@@ -57,8 +58,8 @@ def managed_exceptions(text):
 
 def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump: bool,
         owned_process_exit: bool = False, *, max_unity_log: int = MAX_LOG):
-    if type(max_unity_log) is not int or not MAX_LOG <= max_unity_log <= 32 * 1024 * 1024:
-        raise ValueError("Unity diagnostic budget must be 2..32 MiB")
+    if type(max_unity_log) is not int or not MAX_LOG <= max_unity_log <= MAX_UNITY_LOG:
+        raise ValueError("Unity diagnostic budget must be 2..64 MiB")
     stage = stage.resolve(strict=True)
     manifest_path = stage / "stage-manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
