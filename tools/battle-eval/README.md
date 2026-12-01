@@ -69,7 +69,7 @@ python tools/battle-eval/corpus.py run --requests D:/local/native-batch/requests
 
 - 多传几个 --worker 目录即可并行（最多 6 个），每个目录一次最多跑一关。批跑器先按 scene-catalog.json 的关卡及原生 LevelId 选舞台，没有对应场景的用例直接记 unavailable。不同进程不要同时使用同一个 staged worker。
 - --batch-ticks 调整每多少原生帧让出 Unity 主线程，合法范围 1–240，默认 120；不改变游戏帧长、随机种子或原生结束条件。报告新增 workerSlots、batchElapsedSeconds。
-- 多关卡离线回放按 Journal 长度和最后一条操作分配固定帧与墙钟预算。最长 108,000 原生帧（约 60 分钟战斗时间）和 300 秒实时时间；超过 120 秒须用新版 worker 重新准备隔离台架。超限仍不评分；replayBudget.reason 区分 tick-limit、worker-timeout 和 parent-timeout。普通 1-7 的默认预算不变。
+- 多关卡离线回放按 Journal 长度和最后一条操作分配固定帧与墙钟预算。最长 108,000 原生帧（约 60 分钟战斗时间）和 420 秒实时时间；超过 120 秒须用新版 worker 重新准备隔离台架。超限仍不评分；replayBudget.reason 区分 tick-limit、worker-timeout 和 parent-timeout。普通 1-7 的默认预算不变。
 - 若日志发现某个 AssetBundle 确实缺失，先可用 --inspect 查具体文件。补资源工具只允许同一个游戏资源索引里登记的缺失包，从本机资源按官方索引校验后复制到新舞台，保留复制后的低完整性；不写原舞台，不覆盖已有包。没有对应资源版本或发生不明确的崩溃时，不会把失败伪装成通过。
 
 ~~~powershell

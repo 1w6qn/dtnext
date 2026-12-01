@@ -14,7 +14,7 @@ struct Args {
     #[arg(long, default_value = "worker-report.json")]
     report: PathBuf,
     /// Wall-clock limit; above 120 seconds requires a scripted owned worker.
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u64).range(2..=300))]
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u64).range(2..=420))]
     timeout_seconds: u64,
     /// End only this process after its task report is durably written.
     #[arg(long)]
