@@ -1574,6 +1574,8 @@ pub const BUILDING_ELAPSED_FAVOR_BUBBLES: u8 = 40;
 pub const BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE: u8 = 41;
 /// 中枢派系效果按技能数据中的名单结算，既有日志保留旧档案字段判定。
 pub const BUILDING_ELAPSED_CONTROL_FACTION_ROSTER: u8 = 42;
+/// Correctly decode training and workshop skills and restore missing manufacturing capacities.
+pub const BUILDING_ELAPSED_SKILL_DATA_FIXES: u8 = 43;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

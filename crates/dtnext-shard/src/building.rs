@@ -80,6 +80,9 @@ pub(super) fn apply_workshop(
     let outcome = dtnext_rules::apply_workshop_synthesis(state, package, event_time, &plan)?;
     if version >= 4 {
         dtnext_rules::workshop_synth::enable_fixed_workshop_charge(state, now)?;
+        if version >= 5 {
+            dtnext_rules::workshop_synth::enable_workshop_bonus_decode(state, now)?;
+        }
         dtnext_rules::workshop::apply_workshop_projection(state, package)?;
     }
     let produced = plan.item_count.saturating_mul(plan.applied);
@@ -146,7 +149,7 @@ pub(super) fn fast_forward(
     seconds: i64,
 ) -> Result<()> {
     let package = resources.package.ok_or_else(|| anyhow::anyhow!("基建快进需要内容包"))?;
-    tick_elapsed(state, resources, now, crate::persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER)?;
+    tick_elapsed(state, resources, now, crate::persist::BUILDING_ELAPSED_SKILL_DATA_FIXES)?;
     dtnext_rules::accrue::fast_forward_work(
         state, package, resources.constants, resources.formulas, resources.trading, resources.clue,
         now, seconds,

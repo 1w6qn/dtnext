@@ -609,10 +609,9 @@ fn training_target(
     let record = package
         .record("char_patch_table", "PatchChars", &char_id)
         .or_else(|| package.record("character_table", "Characters", &char_id));
-    let profession = record
-        .and_then(|record| record.i64("Profession"))
-        .and_then(|value| package.enum_name(crate::specialization::PROFESSION_ENUM, value))
-        .map(str::to_string);
+    let profession = crate::specialization::char_profession(
+        package, &char_id, crate::building_skills::skill_data_fixes_enabled(state),
+    );
     let branch = record
         .and_then(|record| record.str("SubProfessionId"))
         .and_then(|id| sub_profession_name(package, id));

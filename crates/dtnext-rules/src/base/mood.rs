@@ -2028,7 +2028,7 @@ fn recompute_char_scales_inner(
             )
         })
         .collect();
-    write_room_ap_cost(state, &cost_slots, &active)?;
+    write_room_ap_cost(state, &cost_slots, &active, Some(package))?;
 
     if !scoped_trade_mood {
         refresh_outputs(state)?;
@@ -3357,8 +3357,10 @@ fn write_room_ap_cost(
     state: &mut PlayerState,
     slots: &[(String, String, Vec<i64>)],
     active: &HashMap<i64, Vec<ActiveBuff>>,
+    package: Option<&Package>,
 ) -> Result<usize, RuleError> {
     let mut changed = 0;
+    let scoped_manufacture = package.filter(|_| crate::building_skills::skill_data_fixes_enabled(state));
     let scoped_trade_mood = crate::trading::long_order_mood_enabled(state);
     let self_cost_elimination_fix = manufacture_self_cost_elimination_fix_enabled(state);
     for (slot_id, room_type, members) in slots {
@@ -3370,6 +3372,10 @@ fn write_room_ap_cost(
                 .filter_map(|inst| active.get(inst))
                 .flatten()
                 .any(|buff| buff.buff_id.starts_with("manu_cost_all"));
+        let formula = scoped_manufacture.filter(|_| room_type == "MANUFACTURE").map(|package| {
+            state.get_str(&["building", "rooms", room_type, slot_id, "formulaId"])
+                .and_then(|id| crate::room_speed::formula_buff_type(package, &id))
+        });
         let mut target: HashMap<i64, i64> = HashMap::new();
         for inst in members.iter().copied() {
             let Some(buffs) = active.get(&inst) else {
@@ -3379,7 +3385,10 @@ fn write_room_ap_cost(
                 0.0
             } else {
                 skill_mood_cost(buffs.iter().filter(|buff| {
-                    long_cost || buff_group_key(&buff.buff_id) != "trade_ord_long"
+                    (long_cost || buff_group_key(&buff.buff_id) != "trade_ord_long")
+                        && formula.as_ref().is_none_or(|kind| {
+                            crate::room_speed::buff_targets_match(&buff.targets, kind.as_deref())
+                        })
                 }))
             };
             if points != 0.0 {
@@ -3476,7 +3485,7 @@ pub fn apply_room_ap_cost_projection(
             active.insert(inst, buffs);
         }
     }
-    write_room_ap_cost(state, &slots, &active)
+    write_room_ap_cost(state, &slots, &active, Some(package))
 }
 
 /// 单独重算控制中枢线格式投影（测试/工具入口；`recompute_char_scales` 内部走同一路径）。

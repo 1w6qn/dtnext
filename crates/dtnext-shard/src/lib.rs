@@ -946,7 +946,7 @@ impl ShardWorker {
                 package: resources.package.as_deref(),
             },
             ts,
-            persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER,
+            persist::BUILDING_ELAPSED_SKILL_DATA_FIXES,
         )
         .map_err(anyhow_to_shard)?;
         if changed {
@@ -956,7 +956,7 @@ impl ShardWorker {
                         ts,
                         uid,
                         persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER],
+                        &[persist::BUILDING_ELAPSED_SKILL_DATA_FIXES],
                     )
                     .map_err(anyhow_to_shard)?;
             }
@@ -7118,11 +7118,11 @@ impl ShardWorker {
             formula_id,
             times,
             &mut rng,
-            4,
+            5,
         )
         .map_err(ShardError::from)?;
         let payload = serde_json::json!({
-            "version": 4,
+            "version": 5,
             "formulaId": formula_id,
             "times": times,
         });

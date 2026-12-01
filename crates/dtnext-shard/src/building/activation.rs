@@ -51,7 +51,7 @@ macro_rules! step {
 
 // 顺序是重放语义的一部分，不按版本号排序。线索作用域的最低版本晚于线索倾向，
 // 因而走到作用域启用时，倾向已经启用或会在本轮更早启用。
-const MILESTONES: &[Milestone; 43] = &[
+const MILESTONES: &[Milestone; 44] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, dtnext_rules::recycle::enabled => dtnext_rules::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, dtnext_rules::clue::guarantee_enabled => dtnext_rules::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, dtnext_rules::intimacy::favor_bubbles_enabled => dtnext_rules::intimacy::enable_favor_bubbles),
@@ -127,6 +127,17 @@ const MILESTONES: &[Milestone; 43] = &[
     step!(BUILDING_ELAPSED_CLUE_TENDENCY_SCOPE, AfterAdvance, RefreshScales, dtnext_rules::clue::tendency_scope_enabled => dtnext_rules::clue::enable_tendency_scope),
     step!(BUILDING_ELAPSED_TRADE_ORDER_RARITY, AfterAdvance, KeepScales, dtnext_rules::trading::order_rarity_enabled => dtnext_rules::trading::enable_order_rarity),
     step!(BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, AfterAdvance, RefreshScales, dtnext_rules::mood::control_faction_roster_enabled => dtnext_rules::mood::enable_control_faction_roster),
+    Milestone {
+        version: BUILDING_ELAPSED_SKILL_DATA_FIXES,
+        phase: AfterAdvance,
+        projection: RefreshScales,
+        enabled: dtnext_rules::building_skills::skill_data_fixes_enabled,
+        activate: |player, package, ts| {
+            dtnext_rules::manufacture::backfill_warehouse_capacity(player, package)?;
+            dtnext_rules::building_skills::enable_skill_data_fixes(player, ts)?;
+            Ok(())
+        },
+    },
 ];
 
 const _: () = assert!(MILESTONES.len() <= u64::BITS as usize);
