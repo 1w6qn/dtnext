@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use super::building::{self, BuildingTickResources};
 use super::persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE;
 
+mod orundum;
+pub use orundum::OrundumPlan;
+
 const GOLD_BAR: &str = "3003";
 const LMD: &str = "4001";
 const LOW_MOOD: f64 = rules::FULL_AP as f64 / 3.0;
@@ -42,6 +45,8 @@ pub struct Options {
     pub room_production: BTreeMap<String, Production>,
     pub change_staff: bool,
     pub locked_rooms: BTreeSet<String>,
+    pub max_staff_rooms_per_shift: Option<usize>,
+    pub orundum: Option<OrundumPlan>,
 }
 
 impl Default for Options {
@@ -70,6 +75,8 @@ impl Default for Options {
             room_production: BTreeMap::new(),
             change_staff: true,
             locked_rooms: BTreeSet::new(),
+            max_staff_rooms_per_shift: None,
+            orundum: None,
         }
     }
 }
@@ -125,6 +132,7 @@ enum Action {
     Assign(String, Vec<i64>),
     Formula(String, String),
     TradeGold(String),
+    TradeOrundum(String),
 }
 
 impl Action {
@@ -139,6 +147,9 @@ impl Action {
             }),
             Self::TradeGold(slot) => json!({
                 "route": "/building/changeStrategy", "body": {"slotId": slot, "strategy": "O_GOLD"}
+            }),
+            Self::TradeOrundum(slot) => json!({
+                "route": "/building/changeStrategy", "body": {"slotId": slot, "strategy": "O_DIAMOND"}
             }),
         }
     }
@@ -171,6 +182,7 @@ struct Node {
     state: PlayerState,
     lmd: i64,
     exp: i64,
+    orundum: i64,
     bars: i64,
     orders: usize,
     changes: usize,
@@ -185,6 +197,7 @@ impl Node {
             state: self.state.fork(),
             lmd: self.lmd,
             exp: self.exp,
+            orundum: self.orundum,
             bars: self.bars,
             orders: self.orders,
             changes: self.changes,
@@ -198,6 +211,7 @@ impl Node {
         json!({
             "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
             "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
+            "netOrundum": self.orundum,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
             "decisionActions": self.changes, "dronesSpent": self.drones,
             "naturalDronesRecovered": self.recovered, "shifts": self.steps
@@ -314,6 +328,12 @@ impl Model<'_> {
             .iter()
             .filter(|r| r.kind == "TRADING")
             .filter(|r| {
+                self.options
+                    .orundum
+                    .as_ref()
+                    .is_none_or(|o| o.trade_slot != r.id)
+            })
+            .filter(|r| {
                 state
                     .get_str(&["building", "rooms", "TRADING", &r.id, "strategy"])
                     .is_some_and(|strategy| strategy != "O_GOLD")
@@ -347,7 +367,7 @@ impl Model<'_> {
                     }
                 }
             }
-            if !r.auto_assignment {
+            if !r.auto_assignment || self.options.max_staff_rooms_per_shift == Some(0) {
                 continue;
             }
             if seats[index].len() > r.seats {
@@ -395,8 +415,14 @@ impl Model<'_> {
                 if fresh != team {
                     let assigned = Action::Assign(r.id.clone(), fresh.clone());
                     row[index].push(vec![assigned.clone()]);
-                    refreshed_all.push(assigned);
-                    taken.extend(fresh.into_iter().filter(|id| *id > 0));
+                    if self
+                        .options
+                        .max_staff_rooms_per_shift
+                        .is_none_or(|cap| refreshed_all.len() < cap)
+                    {
+                        refreshed_all.push(assigned);
+                        taken.extend(fresh.into_iter().filter(|id| *id > 0));
+                    }
                 }
             }
             let mut positions: Vec<_> = (0..team.len()).collect();
@@ -421,7 +447,10 @@ impl Model<'_> {
                     let mut actions = vec![Action::Assign(r.id.clone(), updated)];
                     if let Some(&(source, seat)) = occupied.get(&id) {
                         let other = &self.rooms[source];
-                        if !other.auto_assignment || seats[source].len() > other.seats {
+                        if !other.auto_assignment
+                            || seats[source].len() > other.seats
+                            || self.options.max_staff_rooms_per_shift == Some(1)
+                        {
                             continue;
                         }
                         let mut other_ids = seats[source].clone();
@@ -929,14 +958,32 @@ impl Model<'_> {
         Ok(tail)
     }
 
+    fn staff_rosters(state: &mut PlayerState) -> BTreeMap<String, Vec<i64>> {
+        state
+            .object_keys(&["building", "roomSlots"])
+            .unwrap_or_default()
+            .into_iter()
+            .map(|slot| {
+                let mut roster = room_ids(state, &slot);
+                // 追加空位不算换人；岗位顺序仍要比较。
+                while roster.last() == Some(&-1) {
+                    roster.pop();
+                }
+                (slot, roster)
+            })
+            .collect()
+    }
+
     fn apply_actions(
         &self,
         state: &mut PlayerState,
         actions: &[Action],
         start: i64,
-    ) -> Result<Option<Vec<Value>>> {
+    ) -> Result<Option<(Vec<Value>, usize)>> {
+        let mut staff_rooms = BTreeSet::new();
         let mut applied = Vec::new();
         for action in actions {
+            let before = matches!(action, Action::Assign(..)).then(|| Self::staff_rosters(state));
             let changed = match action {
                 Action::Assign(slot, ids) => {
                     let outcome = rules::assign_char(state, Some(self.package), start, slot, ids)?;
@@ -962,12 +1009,41 @@ impl Model<'_> {
                     true
                 }
                 Action::TradeGold(slot) => rules::change_strategy(state, slot, "O_GOLD")?.changed,
+                Action::TradeOrundum(slot) => {
+                    let outcome = rules::change_sale_solution(
+                        state,
+                        self.tick.trading,
+                        slot,
+                        Some("O_DIAMOND"),
+                        None,
+                    )?;
+                    if !outcome.room_found || outcome.strategy_locked {
+                        return Ok(None);
+                    }
+                    outcome.changed
+                }
             };
             if changed {
                 applied.push(action.json(self.input_capacity));
+                if let Some(before) = before {
+                    let after = Self::staff_rosters(state);
+                    staff_rooms.extend(
+                        before
+                            .into_iter()
+                            .filter(|(slot, roster)| after.get(slot) != Some(roster))
+                            .map(|(slot, _)| slot),
+                    );
+                    if self
+                        .options
+                        .max_staff_rooms_per_shift
+                        .is_some_and(|cap| staff_rooms.len() > cap)
+                    {
+                        return Ok(None);
+                    }
+                }
             }
         }
-        Ok(Some(applied))
+        Ok(Some((applied, staff_rooms.len())))
     }
 
     // 在一个班次开始前组合多个房间的改动；候选仍从同一份班初存档重新执行。
@@ -978,6 +1054,7 @@ impl Model<'_> {
         end: i64,
         options: &Options,
         evaluated: &mut usize,
+        orundum_active: Option<bool>,
     ) -> Result<Vec<Node>> {
         let budget = if options.drain_natural_drones {
             i64::MAX
@@ -994,7 +1071,9 @@ impl Model<'_> {
                     continue;
                 }
                 *evaluated += 1;
-                if let Some(scored) = self.evaluate(&parent, &plan, start, end, budget, true)? {
+                if let Some(scored) =
+                    self.evaluate(&parent, &plan, start, end, budget, true, orundum_active)?
+                {
                     next.push((plan, scored));
                 }
             }
@@ -1002,7 +1081,18 @@ impl Model<'_> {
                 break;
             }
             finalists.extend(next);
-            finalists.sort_by_key(|(_, node)| std::cmp::Reverse(self.rank(node, true)));
+            finalists.sort_by_key(|(_, node)| {
+                let progress = self
+                    .options
+                    .orundum
+                    .as_ref()
+                    .filter(|_| orundum_active == Some(true))
+                    .map_or(0, |o| node.orundum.min(o.min));
+                (
+                    std::cmp::Reverse(progress),
+                    std::cmp::Reverse(self.rank(node, true)),
+                )
+            });
             finalists.truncate(options.beam.max(3));
             if round == options.refine_rounds {
                 break;
@@ -1037,11 +1127,24 @@ impl Model<'_> {
         end: i64,
         drone_budget: i64,
         enforce_production: bool,
+        orundum_active: Option<bool>,
     ) -> Result<Option<Node>> {
         let mut next = parent.fork();
         let state = &mut next.state;
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
         let exp_before = self.experience(state);
+        let orundum_before = orundum::balance(state);
+        let orundum_inputs = orundum_active
+            .and(self.options.orundum.as_ref())
+            .map(|plan| {
+                self.formulas[&plan.formula]
+                    .costs
+                    .iter()
+                    .filter(|cost| cost.count > 0 && cost.ty != "GOLD")
+                    .map(|cost| (cost.id.as_str(), state.inventory_count(&cost.id)))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
         let mut required = Vec::new();
         if enforce_production {
             for room in &self.rooms {
@@ -1055,8 +1158,12 @@ impl Model<'_> {
                 }
             }
         }
+        if let Some(active) = orundum_active {
+            self.orundum_start_actions(state, active, &mut required);
+        }
         required.extend_from_slice(actions);
-        let Some(applied) = self.apply_actions(state, &required, start)? else {
+        let Some((applied, staff_rooms_changed)) = self.apply_actions(state, &required, start)?
+        else {
             return Ok(None);
         };
         let before_tick = drone_balance(state);
@@ -1071,7 +1178,12 @@ impl Model<'_> {
             .filter(|room| {
                 current_formula(state, &room.id).is_some_and(|id| {
                     self.formulas.get(&id).is_some_and(|f| {
-                        f.item_id == GOLD_BAR || room.production.enabled && free_formula(f)
+                        f.item_id == GOLD_BAR
+                            || room.production.enabled && free_formula(f)
+                            || orundum_active.is_some()
+                                && self.options.orundum.as_ref().is_some_and(|o| {
+                                    o.manufacture_slot == room.id && o.formula == id
+                                })
                     })
                 })
             })
@@ -1093,18 +1205,37 @@ impl Model<'_> {
             end_ops.push(collect_action(&collect));
         }
         let mut deliveries = self.deliver(state, end)?;
+        if orundum_active.is_some() {
+            deliveries.extend(self.deliver_orundum(state, end, None)?);
+        }
         end_ops.extend(deliveries.iter().map(delivery_action));
         let available = drone_budget
             .saturating_sub(next.drones)
             .min(drone_balance(state))
             .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
         let mut used = 0;
-        if available > 0 && self.options.drone_priority != DronePriority::TradeFirst {
-            let exp = self.boost_experience(state, end, available)?;
+        if available > used && self.options.drone_priority != DronePriority::TradeFirst {
+            let exp = self.boost_experience(state, end, available - used)?;
             *state = exp.state;
             used += exp.cost;
             end_ops.extend(exp.actions);
         }
+        let orundum_drones = if available > used
+            && orundum_active.is_some()
+            && self.options.drone_priority != DronePriority::ExperienceOnly
+        {
+            self.boost_orundum_orders(
+                state,
+                end,
+                available - used,
+                orundum_before.saturating_sub(parent.orundum),
+                &mut end_ops,
+                &mut deliveries,
+            )?
+        } else {
+            0
+        };
+        used += orundum_drones;
         if available > used && self.options.drone_priority != DronePriority::ExperienceOnly {
             let boost = self.boost_plan(state, end, available - used)?;
             *state = boost.state;
@@ -1137,6 +1268,15 @@ impl Model<'_> {
         next.lmd = next.lmd.saturating_add(delta);
         let exp_delta = self.experience(state).saturating_sub(exp_before);
         next.exp = next.exp.saturating_add(exp_delta);
+        let orundum_delta = orundum::balance(state).saturating_sub(orundum_before);
+        next.orundum = next.orundum.saturating_add(orundum_delta);
+        let orundum_materials_spent: BTreeMap<_, _> = orundum_inputs
+            .into_iter()
+            .filter_map(|(id, before)| {
+                let spent = before.saturating_sub(state.inventory_count(id));
+                (spent > 0).then_some((id, spent))
+            })
+            .collect();
         next.bars = state.inventory_count(GOLD_BAR);
         if next.bars < self.reserve {
             return Ok(None);
@@ -1144,8 +1284,9 @@ impl Model<'_> {
         next.orders += deliveries.len();
         next.changes += applied.len();
         next.steps.push(
-            json!({"from": start, "through": end, "netLmd": delta, "netExp": exp_delta, "goldBars": next.bars,
-            "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used,
+            json!({"from": start, "through": end, "netLmd": delta, "netExp": exp_delta, "netOrundum": orundum_delta, "goldBars": next.bars,
+            "staffRoomsChanged": staff_rooms_changed, "orundumDrones": orundum_drones,
+            "orundumMaterialsSpent": orundum_materials_spent, "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used,
             "naturalDronesRecovered": recovered, "dronesLeft": drones_left}),
         );
         Ok(Some(next))
@@ -1306,9 +1447,9 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
     );
     ensure!(
         options.min_exp >= 0
-            && options.min_lmd >= 0
+            && (options.orundum.is_some() || options.min_lmd >= 0)
             && options.end_gold_reserve.is_none_or(|b| b >= 0),
-        "production targets and ending gold reserve cannot be negative"
+        "min_exp and end_gold_reserve cannot be negative; a negative min_lmd requires orundum"
     );
     ensure!(
         (0..=1000).contains(&options.lmd_weight)
@@ -1438,7 +1579,12 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             && ids(&slot).len() <= capacity as usize
         {
             let mut production = RoomProduction::default();
-            if kind == "MANUFACTURE" {
+            if kind == "MANUFACTURE"
+                && options
+                    .orundum
+                    .as_ref()
+                    .is_none_or(|o| o.manufacture_slot != id)
+            {
                 let policy = options.room_production.get(&id).or(default_production);
                 let get_exp = || {
                     exp_formula
@@ -1509,6 +1655,9 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             "unknown locked room: {id}"
         );
     }
+    if let Some(plan) = &options.orundum {
+        orundum::validate(plan, &options, &rooms, &formulas, &mut state, &trading)?;
+    }
     rooms.sort_by(|a, b| a.id.cmp(&b.id));
     ensure!(
         rooms.iter().any(|r| r.kind == "TRADING") && rooms.iter().any(|r| r.kind == "MANUFACTURE"),
@@ -1570,6 +1719,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         state,
         lmd: 0,
         exp: 0,
+        orundum: 0,
         bars: starting_bars,
         orders: 0,
         changes: 0,
@@ -1590,35 +1740,45 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         shift += 1;
         let end = now.saturating_add(hours * 3600).min(finish);
         baseline = model
-            .evaluate(&baseline, &[], now, end, 0, false)?
+            .evaluate(&baseline, &[], now, end, 0, false, None)?
             .ok_or_else(|| {
                 anyhow::anyhow!("existing assignment violates the opening gold reserve")
             })?;
         let mut candidates = Vec::new();
-        if options.refine_rounds == 0 {
-            for mut parent in frontier {
-                for actions in model.actions(&mut parent.state, options.branches) {
-                    evaluated += 1;
-                    if let Some(child) =
-                        model.evaluate(&parent, &actions, now, end, budget, true)?
-                    {
-                        candidates.push(child);
+        let modes: &[Option<bool>] = if options.orundum.is_some() {
+            &[Some(false), Some(true)]
+        } else {
+            &[None]
+        };
+        for mut parent in frontier {
+            if options.refine_rounds == 0 {
+                let actions = model.actions(&mut parent.state, options.branches);
+                for &mode in modes {
+                    for plan in &actions {
+                        evaluated += 1;
+                        if let Some(child) =
+                            model.evaluate(&parent, plan, now, end, budget, true, mode)?
+                        {
+                            candidates.push(child);
+                        }
                     }
                 }
-            }
-        } else {
-            for parent in frontier {
-                candidates.extend(model.search_shift(
-                    parent,
-                    now,
-                    end,
-                    &options,
-                    &mut evaluated,
-                )?);
+            } else {
+                for &mode in modes {
+                    candidates.extend(model.search_shift(
+                        parent.fork(),
+                        now,
+                        end,
+                        &options,
+                        &mut evaluated,
+                        mode,
+                    )?);
+                }
             }
         }
         // 与强制配方冲突的原始排班只作对照，不能返回为规划结果。
         if (!options.drain_natural_drones || candidates.is_empty())
+            && options.orundum.is_none()
             && !model.rooms.iter().any(|r| r.production.mandatory.is_some())
         {
             candidates.push(baseline.fork());
@@ -1627,6 +1787,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             candidates.retain(|n| {
                 n.lmd >= options.min_lmd
                     && n.exp >= options.min_exp
+                    && options.orundum.as_ref().is_none_or(|o| n.orundum >= o.min)
                     && options.end_gold_reserve.is_none_or(|bar| n.bars >= bar)
             });
         }
@@ -1649,7 +1810,15 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
                     .collect::<Vec<_>>(),
             )
         });
-        candidates.truncate(options.beam);
+        if let Some(o) = &options.orundum {
+            if end < finish {
+                orundum::retain_frontier(&mut candidates, options.beam, o.min, &model);
+            } else {
+                candidates.truncate(options.beam);
+            }
+        } else {
+            candidates.truncate(options.beam);
+        }
         frontier = candidates;
         now = end;
     }
@@ -1667,6 +1836,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd),
         "improvementExp": best.exp.saturating_sub(baseline.exp),
+        "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": exp_formula, "configuration": &options
     }))
 }

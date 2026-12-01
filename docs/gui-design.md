@@ -104,6 +104,25 @@ cargo run --offline -p dtnext-bin --bin dtnext-base-plan -- --save ./save.json -
 | 无人机 | 默认不用。用 `max_drones` 指定总预算（可用期初库存）；或设 `drain_natural_drones: true` 从空槽起算，只用计划内恢复的无人机，两者不同时配置。`max_drones_per_shift` 可额外限制每次上线。优先级 `trade_first` 先提升龙门币交付，有剩余可加速经验；`experience_first` 先完成经验，再考虑交付；`experience_only` 不用无人机推进贸易或赤金。设了上限或无可加速房间时，可能留有剩余。 |
 | 搜索 | `beam`、`branches` 控制每班候选；`refine_rounds` 可继续组合多个房间；`boost_beam` 控制同一次上线比较多少种贸易加速顺序（1 为逐单贪心）。 |
 
+**限制换班操作。** 在配置里设 `"max_staff_rooms_per_shift": 2`，任一班次开始最多改动两间房的人员安排。跨房调动会把原房间和目标房间都计入；同一间房在该次上线重复调整只计一次。设为 `0` 禁止换人，收货、交单、加速以及改配方不受这项限制。每班报告 `staffRoomsChanged`。
+
+**定量搓玉。** 在日常预设或常规配置上加入以下字段（两个 slot ID 必须换成存档里的已建成房间）：
+
+```json
+{
+  "min_lmd": 0,
+  "orundum": {
+    "min": 600,
+    "manufacture_slot": "slot_25",
+    "trade_slot": "slot_24",
+    "formula": "13",
+    "accelerate_orders": true
+  }
+}
+```
+
+`orundum.min` 指区间内实际交付新增的合成玉，不计期初玉、碎片或未交订单。规划器在上线时比较开玉站和切回赤金/龙门币；在达到合成玉目标及其他硬约束的候选里，默认选期末净赚龙门币最多的班表。龙门币和材料按存档库存与真实结算规则扣除；`min_lmd` 默认 0，搓玉模式下可设为负数，表示允许净亏的额度，而非允许钱包透支。配方 `13` 为固源岩，`14` 为装置，以存档对应内容包的解锁要求为准。玉站配方优先级高于 `default_production`，不能同时给这间制造站设 `room_production`。贸易站必须已解锁开采协力。切回时不会删除排队中的旧订单；保留足够碎片可继续交付。`accelerate_orders` 默认关闭；打开后只为能立即交付、且目标未达成的玉单用无人机，不加速制造源石碎片。期末以及逐班报告 `netOrundum`，逐班另外列出材料消耗和玉单无人机用量。找不到可行班表不表示全局无解。
+
 不传配置仍支持原有参数，例如 `--hours 48 --shift-hours 8 --gold-reserve 0 --drain-natural-drones`，默认优化龙门币，只收取赤金并用原有排班搜索。显式 CLI 参数覆盖 JSON 同名选项；`--shift-hours` 会覆盖整个间隔表。需要关闭配置文件中的自然恢复模式时，将 `drain_natural_drones` 设为 `false`。未知配置项会报错，不会静默回退。
 
 报告含有效 `configuration`、原排班对照、选中方案的累计龙门币/经验、每班赤金、实际恢复/消耗/剩余无人机和有序动作。`actionsAtStart` 是班初动作，`operationsAtEnd` 保留收货、交单及加速顺序。对照不加速，不执行强制换配方。开局库存、现存订单、原料交付限制与技能耦合由现行规则处理；有界搜索未找到符合下限的方案时会报错，不代表数学上已证明无解。
