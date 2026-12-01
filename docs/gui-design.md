@@ -106,6 +106,14 @@ cargo run --offline -p dtnext-bin --bin dtnext-base-plan -- --save ./save.json -
 
 **隔天或只在工作日上线。** 可用 `"visit_schedule": {"interval_hours": 48}` 从计划起点每 48 小时上线一次；间隔支持 1–168 小时。按星期安排时可直接用 `--config ./config/base-plan.weekdays.example.json`：UTC+08:00 周一至周五 20:00 上线，周末不上线。可改 `weekdays`、`time`（24 小时制 `HH:MM`）与 `utc_offset_minutes`（固定偏移，不处理夏令时）。计划起点若不在日程里，按原排班自然推进到第一次上线；计划截止若不在日程里，不额外收货、交单或加速。首次换班从计划内可收益的上线时段开始。报告逐段标注 `visitAtStart` 和 `visitAtEnd`。周末仓库、订单和无人机都可能在满额后停止累积。
 
+**一次对比多个方案。** `--config` 是基准，可重复传 `--compare`（最多共 8 份）：
+
+```powershell
+cargo run --offline -p dtnext-bin --bin dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --hours 168 --config ./config/base-plan.daily.example.json --compare ./config/base-plan.every-other-day.example.json --compare ./config/base-plan.weekdays.example.json
+```
+
+每个方案从同一存档、内容包和时间窗独立求解。时间窗跟随基准配置（或显式传入的 `--start-ts`、`--hours`）；其他各自的目标、约束和日程仍独立生效，其他显式 CLI 参数则覆盖每个方案。报告并排列出净龙门币、经验、合成玉、搓玉材料消耗、期末赤金、无人机、收货时点数、带操作的上线数及换班房间数，并附相对基准的差值。`settlementVisits` 不含计划起点；`visitsWithActions` 包含班初动作与期末操作，若同一时刻既结算上一班又开启下一班只算一次。要看完整班表加 `--compare-details`。个别方案不可行时保留其他结果及错误说明；比较模式用 JSON 内的 `status`（`ok`、`partial`、`error`）判断是否全部成功，基准无法求解时不给相对差值。
+
 **限制换班操作。** 在配置里设 `"max_staff_rooms_per_shift": 2`，任一班次开始最多改动两间房的人员安排。跨房调动会把原房间和目标房间都计入；同一间房在该次上线重复调整只计一次。设为 `0` 禁止换人，收货、交单、加速以及改配方不受这项限制。每班报告 `staffRoomsChanged`。
 
 **定量搓玉。** 在日常预设或常规配置上加入以下字段（两个 slot ID 必须换成存档里的已建成房间）：

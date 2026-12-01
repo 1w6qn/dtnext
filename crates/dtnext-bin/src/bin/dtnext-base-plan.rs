@@ -1,11 +1,14 @@
 //! 从已有 JSON 存档只读规划固定布局的龙门币和经验产出。
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Parser;
 use dtnext_data::Package;
 use dtnext_shard::base_plan::{self, Options};
 use dtnext_state::PlayerState;
+
+#[path = "dtnext-base-plan/comparison.rs"]
+mod comparison;
 
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
@@ -19,6 +22,12 @@ struct Args {
     /// JSON 规划配置（可省略字段）；显式传入的旧 CLI 参数覆盖配置。
     #[arg(long)]
     config: Option<PathBuf>,
+    /// 与 --config 对比的另一份 JSON 配置；可重复传入。
+    #[arg(long, requires = "config")]
+    compare: Vec<PathBuf>,
+    /// 同时输出每个成功方案的完整班表。
+    #[arg(long, requires = "compare")]
+    compare_details: bool,
     #[arg(long)]
     hours: Option<i64>,
     #[arg(long)]
@@ -44,29 +53,37 @@ struct Args {
     drain_natural_drones: bool,
 }
 
-fn main() -> Result<()> {
-    let args = Args::parse();
-    let mut options = if let Some(path) = &args.config {
+fn load_options(path: Option<&Path>) -> Result<Options> {
+    if let Some(path) = path {
         let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
         serde_json::from_slice::<Options>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
-            .with_context(|| format!("parse {}", path.display()))?
+            .with_context(|| format!("parse {}", path.display()))
     } else {
-        Options::default()
-    };
-    options.start = args.start_ts.or(options.start);
-    options.hours = args.hours.unwrap_or(options.hours);
-    options.shift_hours = args.shift_hours.unwrap_or(options.shift_hours);
-    if args.shift_hours.is_some() {
-        options.shift_pattern.clear();
-        options.visit_schedule = None;
+        Ok(Options::default())
     }
-    options.beam = args.beam.unwrap_or(options.beam);
-    options.branches = args.branches.unwrap_or(options.branches);
-    options.refine_rounds = args.refine_rounds.unwrap_or(options.refine_rounds);
-    options.gold_reserve = args.gold_reserve.or(options.gold_reserve);
-    options.max_drones = args.max_drones.unwrap_or(options.max_drones);
-    options.boost_beam = args.boost_beam.unwrap_or(options.boost_beam);
-    options.drain_natural_drones |= args.drain_natural_drones;
+}
+
+impl Args {
+    fn apply_overrides(&self, options: &mut Options) {
+        options.start = self.start_ts.or(options.start);
+        options.hours = self.hours.unwrap_or(options.hours);
+        options.shift_hours = self.shift_hours.unwrap_or(options.shift_hours);
+        if self.shift_hours.is_some() {
+            options.shift_pattern.clear();
+            options.visit_schedule = None;
+        }
+        options.beam = self.beam.unwrap_or(options.beam);
+        options.branches = self.branches.unwrap_or(options.branches);
+        options.refine_rounds = self.refine_rounds.unwrap_or(options.refine_rounds);
+        options.gold_reserve = self.gold_reserve.or(options.gold_reserve);
+        options.max_drones = self.max_drones.unwrap_or(options.max_drones);
+        options.boost_beam = self.boost_beam.unwrap_or(options.boost_beam);
+        options.drain_natural_drones |= self.drain_natural_drones;
+    }
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
     let bytes =
         std::fs::read(&args.save).with_context(|| format!("read {}", args.save.display()))?;
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
@@ -79,7 +96,18 @@ fn main() -> Result<()> {
         PlayerState::from_save_json(&serde_json::to_vec(user)?).context("load player state")?;
     let package =
         Package::open(&args.package).with_context(|| format!("open {}", args.package.display()))?;
-    let report = base_plan::solve(&state, &package, options)?;
+    let report = if args.compare.is_empty() {
+        let mut options = load_options(args.config.as_deref())?;
+        args.apply_overrides(&mut options);
+        base_plan::solve(&state, &package, options)?
+    } else {
+        comparison::run(
+            &args,
+            args.config.as_deref().expect("clap requires --config"),
+            &state,
+            &package,
+        )?
+    };
     serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
     println!();
     Ok(())
