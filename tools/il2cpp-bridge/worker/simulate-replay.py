@@ -27,7 +27,7 @@ FIXED_STEP = 0.03333330154418945
 DEFAULT_MAX_TICKS = 18_000
 EXPERIMENTAL_MAX_TICKS = 108_000
 DEFAULT_TIMEOUT = 90
-EXPERIMENTAL_MAX_TIMEOUT = 300
+EXPERIMENTAL_MAX_TIMEOUT = 420
 GAME_ASSEMBLY_SHA256 = "cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff"
 RESOURCE_INDEX_SHA256 = "89fa835c6bd08ebb9fa26daff025d4232ae87df58b50488bb0c2d0562d2e4651"
 SCENE_SHA256 = "0b5e583d99e2f080fe69adf5fdfa388749ac1579af00d8732a72e9b996d7c5c7"
@@ -361,8 +361,9 @@ def replay_limits(request, experimental, timeout=None, max_ticks=None):
             max_ticks = min(tick_cap, max(max_ticks, math.ceil((horizon + allowance) / FIXED_STEP)))
     _need(_integer(max_ticks, 4, tick_cap), "Invalid native tick budget")
     if timeout is None:
-        # Allow native setup plus a conservative dense-wave rate of 320 ticks/s.
-        timeout = min(wall_cap, max(DEFAULT_TIMEOUT, 25 + (max_ticks + 319) // 320)) if experimental else DEFAULT_TIMEOUT
+        # Dense late waves measured near 200 ticks/s across shared worker slots.
+        # Small cases retain the original experimental wall budget.
+        timeout = min(wall_cap, max(120, 20 + (max_ticks + 179) // 180)) if experimental else DEFAULT_TIMEOUT
     _need(_integer(timeout, 2, wall_cap), "Invalid native wall-clock budget")
     return timeout, max_ticks
 
