@@ -65,6 +65,8 @@
 cargo run --offline -p dtnext-bin --bin dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --config ./base-plan.json
 ```
 
+如果每天只上线一次，直接用 `--config ./config/base-plan.daily.example.json`。这份预设按 72 小时规划，每隔 24 小时才允许收货、交单、加速和为下一班换人；设 `change_staff: false` 可锁定现有排班，仍会计算收货、交单和加速。`gold_reserve: 0` 允许消耗库存赤金，不要求把库存耗光；无人机超过容量会溢出，预设只分配实际攒下来的无人机。不传配置时仍保持原有默认行为。这份预设优化龙门币，不会切换到消耗材料的源石碎片配方。
+
 `base-plan.json` 示例：每 6、8、10 小时轮换上线，龙门币和经验按 2:1 计入目标；锁住某些房间的配方或人员，其余制造站允许自动在赤金与作战记录之间切换。
 
 ```json

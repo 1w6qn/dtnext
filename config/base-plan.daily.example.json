@@ -1,0 +1,12 @@
+{
+  "hours": 72,
+  "shift_hours": 24,
+  "change_staff": true,
+  "objective": "lmd",
+  "gold_reserve": 0,
+  "drain_natural_drones": true,
+  "drone_priority": "trade_first",
+  "beam": 2,
+  "branches": 8,
+  "boost_beam": 3
+}
