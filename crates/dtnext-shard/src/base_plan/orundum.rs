@@ -12,6 +12,8 @@ pub struct OrundumPlan {
     pub formula: String,
     #[serde(default)]
     pub accelerate_orders: bool,
+    #[serde(default)]
+    pub material_budget: BTreeMap<String, i64>,
 }
 
 pub(super) fn balance(state: &mut PlayerState) -> i64 {
@@ -62,6 +64,20 @@ pub(super) fn validate(
         }),
         "orundum.formula must be an unlocked, paid originium-shard recipe"
     );
+    let recipe = &formulas[&plan.formula];
+    for (id, &limit) in &plan.material_budget {
+        ensure!(
+            limit >= 0,
+            "orundum.material_budget[{id}] must be nonnegative"
+        );
+        ensure!(
+            recipe
+                .costs
+                .iter()
+                .any(|c| c.id == *id && c.count > 0 && c.ty != "GOLD"),
+            "orundum.material_budget[{id}] is not a material in the selected recipe"
+        );
+    }
     Ok(())
 }
 
@@ -110,32 +126,78 @@ impl Model<'_> {
         &self,
         state: &mut PlayerState,
         active: bool,
+        spent: &BTreeMap<String, i64>,
         actions: &mut Vec<Action>,
     ) {
         let Some(plan) = &self.options.orundum else {
             return;
         };
         let factory = &plan.manufacture_slot;
-        let recipe = if active {
-            &plan.formula
-        } else {
-            &self.gold_formula
-        };
+        let current = current_formula(state, factory);
+        let same_paid_recipe = current.as_ref() == Some(&plan.formula);
         let running =
             state.get_i64(&["building", "rooms", "MANUFACTURE", factory, "state"]) == Some(1);
-        let due = active
-            && state
+        let remaining = state
+            .get_i64(&[
+                "building",
+                "rooms",
+                "MANUFACTURE",
+                factory,
+                "remainSolutionCnt",
+            ])
+            .unwrap_or_default()
+            .max(0);
+        let unsettled = if same_paid_recipe {
+            state
                 .get_i64(&[
                     "building",
                     "rooms",
                     "MANUFACTURE",
                     factory,
-                    "remainSolutionCnt",
+                    "outputSolutionCnt",
                 ])
                 .unwrap_or_default()
-                <= self.input_capacity / 3;
-        if !running || due || current_formula(state, factory).as_ref() != Some(recipe) {
-            actions.push(Action::Formula(factory.clone(), recipe.clone()));
+                .max(0)
+        } else {
+            0
+        };
+        let recipe = &self.formulas[&plan.formula];
+        let mut budget_runs = i64::MAX;
+        if !plan.material_budget.is_empty() {
+            // 同一材料若在配方里分多项，按合计用量限制投产次数。
+            let mut units = BTreeMap::<&str, i64>::new();
+            for c in &recipe.costs {
+                if c.count > 0 && c.ty != "GOLD" && plan.material_budget.contains_key(&c.id) {
+                    let cost = units.entry(&c.id).or_default();
+                    *cost = cost.saturating_add(c.count);
+                }
+            }
+            for (id, cost) in units {
+                let left =
+                    plan.material_budget[id].saturating_sub(spent.get(id).copied().unwrap_or(0));
+                budget_runs = budget_runs.min(left.max(0) / cost);
+            }
+        }
+        let queue = self
+            .input_capacity
+            .min(budget_runs.saturating_sub(unsettled).max(0));
+        if active && (queue > 0 || unsettled > 0 && budget_runs >= unsettled) {
+            let refill = remaining <= self.input_capacity / 3 && queue > remaining;
+            let trim = remaining > queue;
+            if !running || !same_paid_recipe || refill || trim {
+                actions.push(Action::Formula(
+                    factory.clone(),
+                    plan.formula.clone(),
+                    Some(queue),
+                ));
+            }
+        } else if !running || current.as_ref() != Some(&self.gold_formula) {
+            // 没有新的预算时仍可开玉贸易，用期初库存/已支付的碎片交单。
+            actions.push(Action::Formula(
+                factory.clone(),
+                self.gold_formula.clone(),
+                None,
+            ));
         }
         let trade = &plan.trade_slot;
         let strategy = if active { "O_DIAMOND" } else { "O_GOLD" };
