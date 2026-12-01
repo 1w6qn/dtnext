@@ -5,6 +5,8 @@ to engineReady and no replay metadata is emitted as newly computed battle data.
 """
 from __future__ import annotations
 import argparse
+from collections import deque
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -20,44 +22,53 @@ REPORTED_EXCEPTION = re.compile(
     r"(?P<type>(?:[A-Za-z_]\w*\.)*(?:[A-Za-z_]\w*)?Exception):(?:\s|$)")
 
 
-def _exception_heading(lines, index):
-    match = MANAGED_EXCEPTION.match(lines[index])
+def _exception_heading(line, following):
+    match = MANAGED_EXCEPTION.match(line)
     if match:
         return match
-    # Native catches sometimes prepend a context label to exception.ToString().
-    # Require the following managed stack frame before treating that form as
-    # a reported exception, so prose mentioning a type stays harmless.
-    if index + 1 < len(lines) and re.match(r"^\s+at\s+\S", lines[index + 1]):
-        return REPORTED_EXCEPTION.match(lines[index])
+    # Contextual messages contain an exception only with a managed frame.
+    contextual = REPORTED_EXCEPTION.match(line)
+    if contextual and re.match(r"^\s+at\s+\S", following):
+        return contextual
     return None
 
 
-def managed_exceptions(text):
-    """Bounded Unity exception diagnostics, including lifecycle callbacks.
-
-    Start/Awake exceptions can be logged outside the worker coroutine while
-    its object assertions still return normally. Do not promote that task's
-    success into an exception-free bootstrap result.
-    """
-    lines = text.splitlines()
+def inspect_unity_log(lines, resource_failure_tokens=()):
+    """Scan once and retain only bounded exception context and first resource error."""
+    lines = iter(lines)
+    window = deque(line.rstrip("\r\n") for line in islice(lines, 14))
     found = []
-    for index, line in enumerate(lines):
-        match = _exception_heading(lines, index)
-        if match:
-            excerpt = [line[:1000]]
-            for offset, following in enumerate(lines[index+1:index+13], index + 1):
-                if not following.strip() or _exception_heading(lines, offset):
-                    break
-                excerpt.append(following[:500])
-            found.append({"type": match.group("type"), "line": index + 1,
-                          "details": "\n".join(excerpt)[:4000]})
-            if len(found) == 64:
-                break
-    return found
+    resource_failure = None
+    number = 0
+    while window:
+        number += 1
+        line = window[0]
+        if resource_failure is None and resource_failure_tokens:
+            folded = line.lower()
+            if any(token in folded for token in resource_failure_tokens):
+                resource_failure = {"line": number, "details": line[:500]}
+        if len(found) < 64:
+            match = _exception_heading(line, window[1] if len(window) > 1 else "")
+            if match:
+                excerpt = [line[:1000]]
+                context = list(window)
+                for i, following in enumerate(context[1:13], 1):
+                    next_line = context[i + 1] if i + 1 < len(context) else ""
+                    if not following.strip() or _exception_heading(following, next_line):
+                        break
+                    excerpt.append(following[:500])
+                found.append({"type": match.group("type"), "line": number,
+                              "details": "\n".join(excerpt)[:4000]})
+        window.popleft()
+        following = next(lines, None)
+        if following is not None:
+            window.append(following.rstrip("\r\n"))
+    return found, resource_failure
 
 
 def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump: bool,
-        owned_process_exit: bool = False, *, max_unity_log: int = MAX_LOG):
+        owned_process_exit: bool = False, *, max_unity_log: int = MAX_LOG,
+        resource_failure_tokens=()):
     if type(max_unity_log) is not int or not MAX_LOG <= max_unity_log <= MAX_UNITY_LOG:
         raise ValueError("Unity diagnostic budget must be 2..64 MiB")
     stage = stage.resolve(strict=True)
@@ -128,23 +139,33 @@ def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump:
             diagnostic_errors.append("native report: " + str(error)[:300])
     exceptions = []
     exception_file = native.with_suffix(".exceptions.jsonl")
-    if exception_file.exists() and exception_file.stat().st_size <= MAX_LOG:
-        for index, line in enumerate(exception_file.read_text(errors="replace").splitlines()):
-            if line:
-                try:
-                    exceptions.append(json.loads(line))
-                except ValueError as error:
-                    diagnostic_errors.append(f"exception line {index + 1}: {str(error)[:300]}")
+    if exception_file.exists():
+        if not 0 < exception_file.stat().st_size <= MAX_LOG:
+            diagnostic_errors.append("Native exception report is empty or exceeds its size limit")
+        else:
+            for index, line in enumerate(exception_file.read_text(errors="replace").splitlines()):
+                if line:
+                    try:
+                        entry = json.loads(line)
+                        if not isinstance(entry, dict):
+                            raise ValueError("expected JSON object")
+                        exceptions.append(entry)
+                    except ValueError as error:
+                        diagnostic_errors.append(f"exception line {index + 1}: {str(error)[:300]}")
+                        break
     managed = []
-    unity_log_valid = True
+    resource_failure = None
     if unity_log.exists():
         if unity_log.stat().st_size > max_unity_log:
-            unity_log_valid = False
             diagnostic_errors.append("Unity log exceeds diagnostic size limit")
         else:
-            managed = managed_exceptions(unity_log.read_text(encoding="utf-8", errors="replace"))
+            with unity_log.open(encoding="utf-8", errors="replace") as stream:
+                managed, resource_failure = inspect_unity_log(stream, resource_failure_tokens)
+    if resource_failure_tokens and (not unity_log.exists() or unity_log.stat().st_size == 0):
+        diagnostic_errors.append("Native Unity log is absent or empty")
     task_passed = code == 0 and raw is not None and raw.get("phase") == "probe" and raw.get("status") == "passed"
-    passed = task_passed and unity_log_valid and not managed
+    passed = (task_passed and reason is None and not diagnostic_errors and
+              not exceptions and not managed and resource_failure is None)
     details = raw.get("details") if raw else None
     unity_ready = bool(passed and script is None and isinstance(details, dict)
                        and isinstance(details.get("results"), list) and details["results"]
@@ -162,7 +183,8 @@ def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump:
                "terminationReason": reason, "nativeReport": raw,
                "requestedShutdownMode": "owned-process-after-task" if owned_process_exit else "unity-quit",
                "taskPassed": task_passed, "managedExceptions": managed,
-               "exceptions": exceptions, "diagnosticErrors":diagnostic_errors, "stage": str(stage),
+               "exceptions": exceptions, "diagnosticErrors": diagnostic_errors,
+               "resourceFailure": resource_failure, "stage": str(stage),
                "script": str(script) if script else "built-in native object / Null graphics probe"}
     (output / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
                                       encoding="utf-8")

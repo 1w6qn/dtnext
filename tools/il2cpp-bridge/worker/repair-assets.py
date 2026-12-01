@@ -15,7 +15,6 @@ from bundle_codec import standardize_bundle
 from local_resources import parse_hot_update, resource_name, verify_resource, MAX_INDEX_BYTES, MAX_RESOURCE_BYTES
 
 STREAM = Path("worker_Data/StreamingAssets/AB/Windows")
-MAX_LOG_BYTES = 32 * 1024 * 1024
 MAX_ADDITIONS = 64
 MAX_ADDED_BYTES = 256 * 1024 * 1024
 MARKER = "Unable to open archive file: "
@@ -30,10 +29,10 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def missing_assets(log, original):
+def missing_assets(lines, original):
     prefix = (original / STREAM).as_posix().rstrip("/") + "/"
     found = set()
-    for line in log.splitlines():
+    for line in lines:
         candidate = line.removeprefix(MARKER).strip().replace("\\", "/")
         if line.startswith(MARKER) and candidate.casefold().startswith(prefix.casefold()):
             try:
@@ -63,8 +62,12 @@ def repair(input_stage, output, reports, resources=None, *, inspect=False):
     need(index["indexSha256"] == evidence["indexSha256"], "Staged resource index hash does not match manifest")
     names = set()
     for report in reports:
-        log = runner._read(report, MAX_LOG_BYTES).decode("utf-8", errors="replace")
-        names.update(missing_assets(log, original))
+        runner._no_reparse(report.absolute())
+        info = report.stat()
+        need(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= runner.RUNNER.MAX_UNITY_LOG,
+             "Repair requires a retained Unity log within the worker diagnostic size limit")
+        with report.open(encoding="utf-8", errors="replace") as stream:
+            names.update(missing_assets(stream, original))
     need(0 < len(names) <= MAX_ADDITIONS, f"Found {len(names)} missing bundles; expected 1..{MAX_ADDITIONS}")
     need(not (names - set(index["entries"])),
          "Worker requested unindexed assets: " + ", ".join(sorted(names - set(index["entries"]))))

@@ -72,6 +72,8 @@ python tools/battle-eval/corpus.py run --requests D:/local/native-batch/requests
 - 多关卡离线回放按 Journal 长度和最后一条操作分配固定帧与墙钟预算。最长 108,000 原生帧（约 60 分钟战斗时间）和 420 秒实时时间；超过 120 秒须用新版 worker 重新准备隔离台架。超限仍不评分；replayBudget.reason 区分 tick-limit、worker-timeout、parent-timeout 和 log-limit；长局 Unity 日志限 64 MiB，仍检查异常和资源错误。普通 1-7 的默认预算不变。
 - 若日志发现某个 AssetBundle 确实缺失，先可用 --inspect 查具体文件。补资源工具只允许同一个游戏资源索引里登记的缺失包，从本机资源按官方索引校验后复制到新舞台，保留复制后的低完整性；不写原舞台，不覆盖已有包。没有对应资源版本或发生不明确的崩溃时，不会把失败伪装成通过。
 
+回放失败时，结果中的 resourceFailure 给出第一条资源错误及其行号；完整 Unity 日志仍保留。补包工具可读取不超过 64 MiB 的保留日志。
+
 ~~~powershell
 python tools/il2cpp-bridge/worker/repair-assets.py --stage D:/isolated-v079 --unity-log D:/evidence/native/probe/native-report.unity.log --inspect
 python tools/il2cpp-bridge/worker/repair-assets.py --stage D:/isolated-v079 --unity-log D:/evidence/native/probe/native-report.unity.log --output D:/isolated-v079-fixed

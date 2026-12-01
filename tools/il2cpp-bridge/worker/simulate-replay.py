@@ -575,7 +575,7 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
         # Dense long battles can exceed 32 MiB before natural settlement.
         unity_log_limit = RUNNER.MAX_UNITY_LOG if timeout > 120 else 32 * 1024 * 1024
     probe = RUNNER.run(stage, output / "probe", output / "replay-task.lua", timeout, False, True,
-                       **({"max_unity_log": unity_log_limit} if experimental else {}))
+                       max_unity_log=unity_log_limit, resource_failure_tokens=RESOURCE_FAILURES)
     result = {"schemaVersion": 1, "source": "native-il2cpp", "status": "blocked", "completed": False,
               "battleStatsProduced": False, "probeReport": str(output / "probe/result.json")}
     budget = replay_budget_diagnostic(probe, timeout, max_ticks)
@@ -584,7 +584,11 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     queues = replay_queue_diagnostic(probe, max_ticks)
     if queues is not None:
         result["replayQueue"] = queues
+    if probe.get("resourceFailure") is not None:
+        result["resourceFailure"] = probe["resourceFailure"]
     try:
+        _need(probe.get("resourceFailure") is None,
+              "Native resource load failed; incomplete resources cannot produce an accepted result")
         _need(probe.get("status") == "probe-passed" and type(probe.get("exitCode")) is int
               and probe["exitCode"] == 0 and probe.get("taskPassed") is True
               and probe.get("terminationReason") is None and not probe.get("managedExceptions")
@@ -598,11 +602,6 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
         marker = "native-replay-checkpoint-v1" if observing else "native-replay-stats-v1"
         _need(details.get("results") and details["results"][0].startswith(marker + "\n"),
               "Native task did not finish the expected battle/stats pipeline")
-        unity_log = output / "probe/native-report.unity.log"
-        _need(0 < unity_log.stat().st_size <= unity_log_limit, "Native Unity log is absent or exceeds its cap")
-        with unity_log.open(encoding="utf8", errors="replace") as stream:
-            _need(not any(any(token in line.lower() for token in RESOURCE_FAILURES) for line in stream),
-                  "Native resource load failed; incomplete resources cannot produce an accepted result")
         native_bytes = _read(destination, MAX_RESULT_BYTES)
         raw_result = _json(native_bytes)
         witness_engine = {"gameAssemblySha256": GAME_ASSEMBLY_SHA256, "resourceIndexSha256": RESOURCE_INDEX_SHA256,
