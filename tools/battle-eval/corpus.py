@@ -38,6 +38,7 @@ def check_proof(proof, engine, candidate, digest, require_scene=True):
     scene = proof.get("sceneProvenance") or {}
     return (proof.get("source") == "native-il2cpp" and proof.get("status") == "completed"
             and proof.get("completed") is True and proof.get("battleStatsProduced") is True
+            and proof.get("scoreEligible") is not False
             and proof.get("stageId") == candidate["stageId"] and proof.get("levelId") == candidate["levelId"]
             and all(provenance.get(key) == value for key, value in engine.items())
             and provenance.get("requestSha256") == digest

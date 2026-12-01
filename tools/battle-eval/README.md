@@ -84,3 +84,13 @@ python tools/il2cpp-bridge/worker/repair-assets.py --stage D:/isolated-v079 --un
 多关卡回放会在原生战斗牌组加载后才启动场景自己的 UILoader；等待真实 UI、语音和结算面板就绪，再补发它们错过的原生初始化事件。开战前直接核验原生 CARD 位置。等待超时或原生对象仍缺失时终止，仍然保留原生异常、回放队列、局时和输出校验，不用占位坐标或屏蔽异常。
 
 A001 回归使用同一 V079 资源舞台与原录像输入。a001_03 在未初始化 UI 的旧版中稳定复现 GetPredefinedLocationPosition 空引用；启用修复后自然结束、零漏怪。普通 1-7 也在同一份待提交版上复验。修复不替代关卡资源准备。
+
+### 原生代理指挥（不计分）
+
+已有原始 Journal 时，可通过隔离 worker 查看自然代理结算：
+
+~~~powershell
+python tools/il2cpp-bridge/worker/simulate-replay.py --stage D:/isolated-v079 --request D:/replay-request.json --output D:/evidence/native-auto-deploy --experimental --presentation-profile minimal --native-auto-deploy
+~~~
+
+使用客户端的 LoadAutoReplayGame 和原生重试，不改指令、时间戳或种子。真正结束时返回 auto-deploy-finished，保留原生胜负和统计、结算时队列、首次操作不同步和首次低于存档生命值的原生帧。该模式的 scoreEligible 始终为 false；严格评测仍要求队列清空。离线不渲染代理提示、不提交服务器结算，超预算或引擎异常不会写出战报。
