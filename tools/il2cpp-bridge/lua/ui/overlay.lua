@@ -11,7 +11,7 @@ end
 local TOUCH=DTNEXT_PLATFORM=='android'
 local WINDOW=not TOUCH and DTNEXT_UI_WINDOW
 local NAV_ROWS,OPTION_ROWS,LOG_ROWS,NETWORK_ROWS=7,5,15,5
-local M={VERSION='3.2',maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
+local M={VERSION='3.3',wide=false,maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
   panelWidth=1000,panelHeight=620,panelX=24,panelY=-160,fed=0,tick=0,textWrites=0,
   selected='home',windowSession={},logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
   touchEnabled=TOUCH,
@@ -54,6 +54,8 @@ local function built()
   if not pages:built() then return false end
   if M.editor and (not alive(M.editor.root) or not alive(M.editor.field) or not alive(M.editor.text)) then return false end
   if TOUCH and (not alive(M.launcher) or not alive(M.launcherRect)) then return false end
+  if not TOUCH and not (M.widthButton and alive(M.widthButton.go)) then return false end
+  if not (M.sweepTail and alive(M.sweepTail.gameObject) and M.sweepCore and alive(M.sweepCore.gameObject)) then return false end
   return alive(M.font) and alive(M.displayFont) and alive(M.numberFont)
 end
 
@@ -74,6 +76,7 @@ local function discard(root,checked)
   pages:clear()
   M.categoryButtons={}
   M.desktopBounds=nil; M.desktopMultiplier=nil
+  M.widthButton=nil; M.sweepTail=nil; M.sweepCore=nil; M.sweep=nil
   M.descriptionColor=nil; M.homeFeedbackColor=nil; M.homeRightColor=nil
   M.drag = nil
   M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
@@ -159,6 +162,47 @@ function M:ApplyOpacity(settings)
   M.alpha=alpha
   if M.group and M.group.alpha~=alpha then M.group.alpha=alpha end
 end
+-- One-shot scan on the existing header; never transform the panel or its hit targets.
+function M:StopSweep()
+  M.sweep=nil
+  if M.sweepTail then active(M.sweepTail.gameObject,false) end
+  if M.sweepCore then active(M.sweepCore.gameObject,false) end
+end
+function M:StartSweep(opening)
+  if not (M.visible and M.sweepTail and M.sweepCore) then return end
+  M.sweep={stamp=clock(),duration=opening and .46 or .28,opening=opening}
+  M:PaintSweep(M.sweep.stamp)
+end
+function M:PaintSweep(now)
+  local scan=M.sweep
+  if not scan then return end
+  local p=math.max(0,(now-scan.stamp)/scan.duration)
+  if p>=1 or not M.visible then M:StopSweep(); return end
+  local ease=1-(1-p)^3
+  local W=M.panelWidth
+  local edge=math.min(W,math.floor(W*ease))
+  local alpha=math.min(1,p*12)*(1-p)^.65
+  local function streak(image,size,r,g,b,opacity)
+    local x=math.max(0,edge-size)
+    local rect=image.rectTransform
+    rect.anchoredPosition=CS.UnityEngine.Vector2(x,-71)
+    rect.sizeDelta=CS.UnityEngine.Vector2(math.max(1,edge-x),2)
+    image.color=U.color(r,g,b,opacity*alpha)
+    active(image.gameObject,true)
+  end
+  streak(M.sweepTail,scan.opening and 260 or 148,1,.75,.12,.62)
+  streak(M.sweepCore,scan.opening and 64 or 38,.57,.88,1,1)
+end
+function M:SetWide(value)
+  if TOUCH then return end
+  M.wide=value==true
+  if M.widthButton then
+    text(M.widthButton.label,M.wide and '切换紧凑' or '切换宽屏')
+    restyle(M.widthButton,M.wide and 'tabOn' or 'tab')
+  end
+  M:FitDesktopOverlay(M.appliedScale)
+  M:StartSweep(false)
+end
 function M:Build()
   if built() then return end
   discard(); M.controls,M.nav,M.rows,M.nodes={},{},{},{}; M.appliedScale=nil; M.paintedStatus=nil
@@ -197,9 +241,16 @@ function M:Build()
     text(M.titleText,'DTNEXT 终端')
     text(label('Subtitle',27,44,410,18,12,'muted',A.MiddleLeft,M.displayFont),'DOCTORATE NEXT  ·  CLIENT TOOLKIT  ·  V'..M.VERSION)
     text(label('Stripes',W-205,7,58,19,15,'yellow',A.MiddleRight,M.displayFont),'//////')
+    if not TOUCH then
+      M.widthButton=button('WidthMode',W-339,5,112,22,M.wide and '切换紧凑' or '切换宽屏',
+        function() M:SetWide(not M.wide) end,{style=M.wide and 'tabOn' or 'tab',size=13})
+    end
     local hide=button('Hide',W-136,18,112,36,TOUCH and '收起' or '收起  F8',function() M:Toggle() end); M.hintText,M.hintRect=hide.label,hide.rect
     M.hintText.resizeTextForBestFit=true; M.hintText.resizeTextMinSize=9; M.hintText.resizeTextMaxSize=16
     box('HeaderRule',0,72,W,1,'line'); box('HeaderAccent',0,71,240,2,'yellow')
+    M.sweepTail=box('HeaderSweepTail',0,71,1,2,'clear')
+    M.sweepCore=box('HeaderSweepCore',0,71,1,2,'clear')
+    M:StopSweep()
     -- 主分类在顶栏；左侧只展示当前分类的入口和状态。
     M.categoryButtons={}
     for i,spec in ipairs(CATEGORIES) do
@@ -267,6 +318,7 @@ function M:Build()
   if not ok then discard(root); error(err,0) end
 end
 function M:Select(id)
+  local changed=M.selected~=id
   M:CancelHotkey(); M:CloseMaaImport()
   M.category=categoryOf(id)
   M.categorySelection[M.category]=id
@@ -277,6 +329,7 @@ function M:Select(id)
   M.selected=id; M.logOffset=0; M.optionPage=0; M.dirty=true; M.nextRefresh=0; M.nextHome=0; M.nextBlackstream=0; M.nextRunRecord=0
   M.pendingRecruit=nil
   pages:resetSelection()
+  if changed then M:StartSweep(false) end
 end
 local function compact(value,limit)
   value=tostring(value or ''):gsub('%c',' ')
@@ -547,6 +600,7 @@ function M:SetVisible(value)
     active(M.root,M.visible or TOUCH)
     if TOUCH then active(M.panel,M.visible); active(M.launcher,not M.visible) end
     M:ApplyOpacity()
+    if opening then M:StartSweep(true) elseif not M.visible then M:StopSweep() end
   end) end
 end
 local function cursorCanvas()
@@ -671,13 +725,16 @@ function M:FitDesktopOverlay(requested)
   if not w or not h or w<=0 or h<=0 then return end
   local pref=math.max(1,tonumber(requested) or 100)
   local old=M.desktopBounds
-  if old and old.w==w and old.h==h and old.pref==pref then return end
-  M.desktopBounds={w=w,h=h,pref=pref}
+  if old and old.w==w and old.h==h and old.pref==pref and old.wide==M.wide then return end
+  M.desktopBounds={w=w,h=h,pref=pref,wide=M.wide}
   M.appliedScale=pref
   -- MatchWidthOrHeight=.5 uses the geometric mean of the two axis scales.
   local native=math.sqrt(w/1920*h/1080)
   local fit=math.min(w/(M.panelWidth+32),h/(M.panelHeight+32))
-  local scale=math.min(native*pref/100,fit)
+  -- Keep small-window text readable. Use the full compact factor at 1080p;
+  -- taper it towards 1 on screens with less vertical space.
+  local density=M.wide and 1 or (1-.16*math.max(0,math.min(1,(h-540)/540)))
+  local scale=math.min(native*pref/100*density,fit)
   local multiplier=native/scale
   if M.desktopMultiplier~=multiplier then
     M.scaler.referenceResolution=CS.UnityEngine.Vector2(1920*multiplier,1080*multiplier)
@@ -782,6 +839,7 @@ function M:Pulse()
     end
     M:SampleRun()
     if not M.visible then return end
+    M:PaintSweep(stamp)
     M:PollHotkey()
     local mgr=manager(); if mgr and M.revision~=mgr.revision then M.dirty=true end
     if stamp>=M.nextRefresh and (M.dirty or stamp>=M.nextStatus) then
