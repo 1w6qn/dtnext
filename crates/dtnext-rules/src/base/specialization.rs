@@ -226,14 +226,20 @@ pub fn spec_cond(
 }
 
 /// 干员职业名（CharacterData.Profession → WARRIOR / PIONEER ...）。
-fn char_profession(package: &Package, char_id: &str) -> Option<String> {
+pub(crate) fn char_profession(package: &Package, char_id: &str, bit_mask: bool) -> Option<String> {
     let record = package
         .record("char_patch_table", "PatchChars", char_id)
         .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id))?;
     let value = record.i64("Profession").unwrap_or(0);
-    package
-        .enum_name(PROFESSION_ENUM, value)
-        .map(str::to_string)
+    let name = if bit_mask {
+        if value <= 0 || value.count_ones() != 1 {
+            return None;
+        }
+        package.enum_name("enum__Torappu_ProfessionID", i64::from(value.trailing_zeros()))
+    } else {
+        package.enum_name(PROFESSION_ENUM, value)
+    };
+    name.map(str::to_string)
 }
 
 fn number(value: &Value) -> Option<f64> {
@@ -1149,7 +1155,9 @@ pub fn upgrade_specialization(
     if target_level == 1 {
         if let Some(profession) = wisdom {
             let matches = match profession {
-                Some(wanted) => char_profession(package, &char_id).is_some_and(|own| own == wanted),
+                Some(wanted) => char_profession(
+                    package, &char_id, crate::building_skills::skill_data_fixes_enabled(state),
+                ).is_some_and(|own| own == wanted),
                 None => true,
             };
             let full = if track_wisdom {

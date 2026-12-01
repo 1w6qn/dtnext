@@ -10,6 +10,17 @@ const CHARS_CONTAINER: &str = "Chars";
 pub(crate) const BUFFS_CONTAINER: &str = "Buffs";
 const ACTIVITY_ROOM_EXCLUSION: &[&str] = &["building", "activityRoomExclusionAt"];
 
+const SKILL_DATA_FIXES: &[&str] = &["building", "skillDataFixesSince"];
+
+pub fn skill_data_fixes_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, SKILL_DATA_FIXES).is_some()
+}
+
+pub fn enable_skill_data_fixes(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, SKILL_DATA_FIXES, now)?;
+    Ok(())
+}
+
 pub fn activity_room_exclusion_enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, ACTIVITY_ROOM_EXCLUSION).is_some()
 }

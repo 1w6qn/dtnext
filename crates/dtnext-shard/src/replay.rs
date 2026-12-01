@@ -440,6 +440,7 @@ impl<'a> Context<'a> {
             match payload.get("buildingSkillScopeVersion")?.as_i64()? {
                 1 => Some(persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE),
                 2 => Some(persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER),
+                3 => Some(persist::BUILDING_ELAPSED_SKILL_DATA_FIXES),
                 _ => None,
             }
         });
@@ -1539,12 +1540,15 @@ impl<'a> Context<'a> {
                     times,
                 );
                 let mut rng = dtnext_rules::SeededRng::new(seed);
+                let old_bonus = (version < 5).then(|| {
+                    dtnext_rules::workshop_synth::load_workshop_bonus_legacy(package.as_ref())
+                });
                 let timed = version >= 2;
                 let mut prepared = timed.then(|| state.fork());
                 match building::apply_workshop(
                     prepared.as_mut().unwrap_or(state),
                     workshop_formulas,
-                    workshop_bonus,
+                    old_bonus.as_ref().unwrap_or(workshop_bonus),
                     item_catalog,
                     char_names,
                     package.as_ref(),

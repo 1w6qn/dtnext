@@ -355,8 +355,14 @@ fn active_bonus_projection(
     level: i64,
     phase: i64,
     highest_per_slot: bool,
+    decode_bonus: bool,
 ) -> Value {
-    let Some(bonus_ids) = load_workshop_bonus(package).remove(char_id) else {
+    let mut bonuses = if decode_bonus {
+        load_workshop_bonus(package)
+    } else {
+        crate::workshop_synth::load_workshop_bonus_legacy(package)
+    };
+    let Some(bonus_ids) = bonuses.remove(char_id) else {
         return json!({});
     };
     let buffs = active_buffs_with_slot_selection(
@@ -415,7 +421,8 @@ pub fn apply_workshop_projection(
         .unwrap_or_default();
     let highest_per_slot = crate::accrue::building_clock(state).is_some();
     let fixed_ap_cost = fixed_workshop_ap_cost_enabled(state);
-    let charge_projection = fixed_workshop_charge_enabled(state);
+    let decode_bonus = crate::workshop_synth::workshop_bonus_decode_enabled(state);
+    let charge_projection = fixed_workshop_charge_enabled(state) || decode_bonus;
     let formula_wire = formula_wire_enabled(state);
     let mut any_charge_skill = false;
     let mut changed = 0_usize;
@@ -436,13 +443,15 @@ pub fn apply_workshop_projection(
                         let phase = state
                             .get_i64(&["troop", "chars", key.as_str(), "evolvePhase"])
                             .unwrap_or(0);
-                        let active_bonus = if charge_projection {
+                        let working = crate::mood::read_building_ap(state, &key).unwrap_or(0.0) > 0.0;
+                        let active_bonus = if charge_projection && (!decode_bonus || working) {
                             active_bonus_projection(
                                 package,
                                 &char_id,
                                 level,
                                 phase,
                                 highest_per_slot,
+                                decode_bonus,
                             )
                         } else {
                             json!({})

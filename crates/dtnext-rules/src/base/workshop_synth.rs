@@ -62,6 +62,18 @@ const WORKSHOP_DORM_THRESHOLD_FIX: &[&str] = &["building", "workshopDormThreshol
 const FIXED_WORKSHOP_CHARGE: &[&str] = &["building", "fixedWorkshopChargeSince"];
 
 /// 未标记的旧 WAL 保留原成本解析与晶体概率作用域。
+const WORKSHOP_BONUS_DECODED: &[&str] = &["building", "workshopBonusDecodedSince"];
+
+pub fn workshop_bonus_decode_enabled(state: &mut PlayerState) -> bool {
+    crate::building_skills::skill_data_fixes_enabled(state)
+        || crate::ext::ext_get_i64(state, WORKSHOP_BONUS_DECODED).is_some()
+}
+
+pub fn enable_workshop_bonus_decode(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, WORKSHOP_BONUS_DECODED, now)?;
+    Ok(())
+}
+
 pub fn fixed_workshop_ap_cost_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, FIXED_WORKSHOP_AP_COST).is_some()
 }
@@ -553,6 +565,15 @@ const BUFFS_FIELD: &str = "Buffs";
 
 /// 读入 `WorkshopBonus`：干员 charId → ws_bonus id 列表（真实内容包只有 `char_4019_ncdeer`）。
 pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
+    read_workshop_bonus(package, true)
+}
+
+#[doc(hidden)]
+pub fn load_workshop_bonus_legacy(package: &Package) -> HashMap<String, Vec<String>> {
+    read_workshop_bonus(package, false)
+}
+
+fn read_workshop_bonus(package: &Package, decode_list: bool) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
     let Some(root) = package.root_record(BUILDING_TABLE, BUILDING_ROOT_CLASS) else {
         return out;
@@ -568,7 +589,7 @@ pub fn load_workshop_bonus(package: &Package) -> HashMap<String, Vec<String>> {
             continue;
         };
         let mut ids = Vec::new();
-        if let Some(values) = entry.list("Value") {
+        if let Some(values) = if decode_list { entry.string_list("Value") } else { entry.list("Value") } {
             for j in 0..values.len() {
                 if let Some(id) = values.str(j) {
                     ids.push(id.to_string());
@@ -1704,13 +1725,14 @@ pub fn workshop_synthesis(
     let names = load_char_names(package);
     let mut rng = SeededRng::new(0);
     match plan_workshop_synthesis(
-        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng, 4,
+        state, formulas, &bonus_map, &items, &names, package, formula_id, times, &mut rng, 5,
     )? {
         Some(plan) => {
             let item_id = plan.item_id.clone();
             let produced = plan.item_count.saturating_mul(plan.applied);
             let outcome = apply_workshop_synthesis(state, package, now, &plan)?;
             enable_fixed_workshop_charge(state, 1)?;
+            enable_workshop_bonus_decode(state, now)?;
             crate::workshop::apply_workshop_projection(state, package)?;
             if produced > 0 {
                 // 任务事件：加工站合成（WorkshopSynthesis 分支 0，按产物数量累计）。

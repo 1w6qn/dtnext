@@ -154,6 +154,15 @@ impl<'a> Record<'a> {
         }
         Some(rows)
     }
+    /// Dictionary values exported as `list_string` use a direct FlatBuffers string vector.
+    pub fn string_list(&self, name: &str) -> Option<List<'a>> {
+        let (pos, field) = self.field_pos(name)?;
+        if field.ty != "list_string" {
+            return self.list(name);
+        }
+        List::new(self.buf, pos, Kind::VecStr, None, self.schema)
+    }
+
     pub fn list(&self, name: &str) -> Option<List<'a>> {
         let (pos, field) = self.field_pos(name)?;
         let class = match field.kind {

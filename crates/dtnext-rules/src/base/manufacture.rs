@@ -188,6 +188,27 @@ pub fn enable_warehouse(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
 }
 
 /// 预计还能容纳的完整配方份数；旧存档语义或缺配置时不设仓容限制。
+/// Repair absent capacities in an existing room without discarding its old stock.
+pub fn backfill_warehouse_capacity(
+    state: &mut PlayerState, package: &Package,
+) -> Result<(), RuleError> {
+    for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
+        let room = ["building", "roomSlots", slot.as_str()];
+        if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
+            continue;
+        }
+        let cap = path(&slot, "capacity");
+        if state.get_i64(&cap).is_some_and(|value| value > 0) {
+            continue;
+        }
+        let level = state.get_i64(&[room[0], room[1], room[2], "level"]).unwrap_or(0);
+        if let Some(value) = manufact_capacity(package, level).filter(|&value| value > 0) {
+            state.set_i64(&cap, value)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn warehouse_available(
     state: &mut PlayerState,
     formula: &ManufactFormula,
