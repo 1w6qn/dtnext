@@ -946,7 +946,7 @@ impl ShardWorker {
                 package: resources.package.as_deref(),
             },
             ts,
-            persist::BUILDING_ELAPSED_SKILL_DATA_FIXES,
+            persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
         )
         .map_err(anyhow_to_shard)?;
         if changed {
@@ -956,7 +956,7 @@ impl ShardWorker {
                         ts,
                         uid,
                         persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[persist::BUILDING_ELAPSED_SKILL_DATA_FIXES],
+                        &[persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE],
                     )
                     .map_err(anyhow_to_shard)?;
             }

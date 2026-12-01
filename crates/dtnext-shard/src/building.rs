@@ -149,7 +149,7 @@ pub(super) fn fast_forward(
     seconds: i64,
 ) -> Result<()> {
     let package = resources.package.ok_or_else(|| anyhow::anyhow!("基建快进需要内容包"))?;
-    tick_elapsed(state, resources, now, crate::persist::BUILDING_ELAPSED_SKILL_DATA_FIXES)?;
+    tick_elapsed(state, resources, now, crate::persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE)?;
     dtnext_rules::accrue::fast_forward_work(
         state, package, resources.constants, resources.formulas, resources.trading, resources.clue,
         now, seconds,

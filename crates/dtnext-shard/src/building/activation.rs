@@ -51,7 +51,7 @@ macro_rules! step {
 
 // 顺序是重放语义的一部分，不按版本号排序。线索作用域的最低版本晚于线索倾向，
 // 因而走到作用域启用时，倾向已经启用或会在本轮更早启用。
-const MILESTONES: &[Milestone; 44] = &[
+const MILESTONES: &[Milestone; 45] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, dtnext_rules::recycle::enabled => dtnext_rules::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, dtnext_rules::clue::guarantee_enabled => dtnext_rules::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, dtnext_rules::intimacy::favor_bubbles_enabled => dtnext_rules::intimacy::enable_favor_bubbles),
@@ -135,6 +135,16 @@ const MILESTONES: &[Milestone; 44] = &[
         activate: |player, package, ts| {
             dtnext_rules::manufacture::backfill_warehouse_capacity(player, package)?;
             dtnext_rules::building_skills::enable_skill_data_fixes(player, ts)?;
+            Ok(())
+        },
+    },
+    Milestone {
+        version: BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
+        phase: AfterAdvance,
+        projection: KeepScales,
+        enabled: dtnext_rules::manufacture::construction_warehouse_enabled,
+        activate: |player, package, ts| {
+            dtnext_rules::manufacture::enable_construction_warehouse(player, package, ts)?;
             Ok(())
         },
     },
