@@ -338,16 +338,23 @@ impl Store {
 
     /// 按前缀枚举非玩家数据（如 "pay:"、"social:"）。
     pub fn aux_scan(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        self.aux_scan_page(prefix, None, usize::MAX)
+    }
+
+    pub fn aux_scan_page(&self, prefix: &str, after: Option<&str>, limit: usize) -> Result<Vec<(String, Vec<u8>)>> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(AUX)?;
         let mut out = Vec::new();
-        for item in table.range::<&str>(prefix..)? {
+        let start = after.filter(|key| key.starts_with(prefix)).unwrap_or(prefix);
+        for item in table.range::<&str>(start..)? {
             let (key, value) = item?;
             let key = key.value();
-            if !key.starts_with(prefix) {
+            if !key.starts_with(prefix) || out.len() >= limit {
                 break;
             }
-            out.push((key.to_string(), value.value().to_vec()));
+            if Some(key) != after {
+                out.push((key.to_string(), value.value().to_vec()));
+            }
         }
         Ok(out)
     }

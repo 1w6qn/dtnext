@@ -6,6 +6,7 @@
 
 pub mod auth;
 pub mod backend;
+pub mod client;
 mod catalog;
 pub mod http;
 pub mod session;

@@ -148,6 +148,12 @@ pub trait Backend: Send + Sync {
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
     /// 读取单个分区的原始 JSON 字节；分区不存在返回 Ok(None)。
     async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError>;
+    async fn stronghold_admin(
+        &self,
+        now: i64,
+        command: dtnext_core::ops_stronghold::Command,
+    ) -> dtnext_core::ops_stronghold::Result;
+
     async fn operator_gold(
         &self,
         uid: &str,
