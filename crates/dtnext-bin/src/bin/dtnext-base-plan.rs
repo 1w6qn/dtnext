@@ -33,6 +33,9 @@ struct Args {
     /// 规划区间内累计可用的无人机上限。默认不加速。
     #[arg(long, default_value_t = 0)]
     max_drones: i64,
+    /// 同一次收货时比较的加速分支数；传 1 回退到逐单贪心。
+    #[arg(long, default_value_t = 3)]
+    boost_beam: usize,
 }
 
 fn main() -> Result<()> {
@@ -61,6 +64,7 @@ fn main() -> Result<()> {
             refine_rounds: args.refine_rounds,
             gold_reserve: args.gold_reserve,
             max_drones: args.max_drones,
+            boost_beam: args.boost_beam,
         },
     )?;
     serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;

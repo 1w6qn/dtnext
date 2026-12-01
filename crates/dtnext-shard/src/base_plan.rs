@@ -24,6 +24,7 @@ pub struct Options {
     pub refine_rounds: usize,
     pub gold_reserve: Option<i64>,
     pub max_drones: i64,
+    pub boost_beam: usize,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -66,6 +67,7 @@ struct Model<'a> {
     gold_formula: String,
     reserve: i64,
     input_capacity: i64,
+    boost_beam: usize,
 }
 
 struct Node {
@@ -327,37 +329,7 @@ impl Model<'_> {
                 .get(&["building", "rooms", "TRADING", &r.id, "stock"])
                 .and_then(|v| v.as_array().cloned())
                 .unwrap_or_default();
-            for order in stock {
-                let Some(id) = order["instId"].as_i64() else {
-                    continue;
-                };
-                if order["gain"]["id"].as_str() != Some(LMD)
-                    || order["gain"]["type"].as_str() != Some("GOLD")
-                {
-                    continue;
-                }
-                let mut cost = 0i64;
-                let mut eligible = true;
-                for item in order["delivery"].as_array().into_iter().flatten() {
-                    if item["id"].as_str() != Some(GOLD_BAR)
-                        || !matches!(item["type"].as_str(), None | Some("MATERIAL"))
-                    {
-                        eligible = false;
-                        break;
-                    }
-                    cost = cost.saturating_add(item["count"].as_i64().unwrap_or(1).max(0));
-                }
-                if eligible {
-                    if let Some(lmd) = order["gain"]["count"].as_i64().filter(|&n| n > 0) {
-                        result.push(GoldOrder {
-                            slot: r.id.clone(),
-                            id,
-                            cost,
-                            lmd,
-                        });
-                    }
-                }
-            }
+            result.extend(stock.iter().filter_map(|order| gold_order(&r.id, order)));
         }
         result
     }
@@ -388,74 +360,103 @@ impl Model<'_> {
         Ok(deliveries)
     }
 
-    fn best_boost(&self, state: &mut PlayerState, now: i64, budget: i64) -> Result<Option<Boost>> {
+    /// 尝试可立即完工的加速；深搜可先补赤金或把待交订单做完，再由后续动作兑现。
+    fn boost_moves(
+        &self,
+        state: &mut PlayerState,
+        now: i64,
+        budget: i64,
+        allow_setup: bool,
+    ) -> Result<Vec<Boost>> {
+        let budget = budget.min(
+            state
+                .get_i64(&["building", "status", "labor", "value"])
+                .unwrap_or_default(),
+        );
+        if budget <= 0 {
+            return Ok(Vec::new());
+        }
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
         let available = state.inventory_count(GOLD_BAR).saturating_sub(self.reserve);
-        let shortage = self
-            .gold_orders(state)
-            .into_iter()
-            .map(|o| o.cost - available)
-            .filter(|&n| n > 0)
-            .min();
-        let mut best: Option<Boost> = None;
-        for room in &self.rooms {
-            let mut trial = state.fork();
-            let mut actions = Vec::new();
-            let cost = match room.kind.as_str() {
-                "TRADING" => {
-                    let path = [
-                        "building",
-                        "rooms",
-                        "TRADING",
-                        room.id.as_str(),
-                        "next",
-                        "order",
-                    ];
-                    let Some(id) = trial.get_i64(&path) else {
-                        continue;
-                    };
-                    let result = rules::accelerate_order(
-                        &mut trial,
-                        self.tick.trading,
-                        &room.id,
-                        id,
-                        Some(budget),
-                        now,
-                        Some(self.package),
-                    )?;
-                    if !result.applied {
-                        continue;
-                    }
-                    actions.push(json!({"route":"/building/accelerateOrder",
-                        "body":{"slotId":room.id,"orderId":id,"cost":result.drone_cost}}));
-                    result.drone_cost
+        let mut orders = self.gold_orders(state);
+        if allow_setup {
+            for r in self.rooms.iter().filter(|r| r.kind == "TRADING") {
+                let next = state.get_i64(&["building", "rooms", "TRADING", &r.id, "next", "order"]);
+                if let Some(order) =
+                    rules::ext::ext_get(state, &["building", "pendingTrade", &r.id])
+                        .and_then(|v| gold_order(&r.id, &v))
+                        .filter(|o| Some(o.id) == next)
+                {
+                    orders.push(order);
                 }
-                "MANUFACTURE" => {
-                    let Some(need) = shortage else {
-                        continue;
-                    };
-                    let Some(id) = current_formula(&mut trial, &room.id) else {
-                        continue;
-                    };
-                    let Some(formula) = self
-                        .formulas
-                        .get(&id)
-                        .filter(|f| f.item_id == GOLD_BAR && f.count > 0 && free_formula(f))
-                    else {
-                        continue;
-                    };
-                    let point = trial
-                        .get_f64(&["building", "rooms", "MANUFACTURE", &room.id, "processPoint"])
-                        .unwrap_or_default();
+            }
+        }
+        let needs: BTreeSet<_> = orders
+            .iter()
+            .map(|o| o.cost.saturating_sub(available))
+            .filter(|&n| n > 0)
+            .collect();
+        let mut moves = Vec::new();
+        for room in &self.rooms {
+            if room.kind == "TRADING" {
+                let Some(id) =
+                    state.get_i64(&["building", "rooms", "TRADING", &room.id, "next", "order"])
+                else {
+                    continue;
+                };
+                let mut trial = state.fork();
+                let result = rules::accelerate_order(
+                    &mut trial,
+                    self.tick.trading,
+                    &room.id,
+                    id,
+                    Some(budget),
+                    now,
+                    Some(self.package),
+                )?;
+                if !result.applied || result.drone_cost <= 0 {
+                    continue;
+                }
+                let useful = allow_setup
+                    && self
+                        .gold_orders(&mut trial)
+                        .iter()
+                        .any(|order| order.slot == room.id && order.id == id);
+                let actions = vec![json!({"route":"/building/accelerateOrder",
+                    "body":{"slotId":room.id,"orderId":id,"cost":result.drone_cost}})];
+                if let Some(step) =
+                    self.finish_boost(trial, now, before, result.drone_cost, actions, useful)?
+                {
+                    moves.push(step);
+                }
+            } else if room.kind == "MANUFACTURE" && !needs.is_empty() {
+                let Some(id) = current_formula(state, &room.id) else {
+                    continue;
+                };
+                let Some(formula) = self
+                    .formulas
+                    .get(&id)
+                    .filter(|f| f.item_id == GOLD_BAR && f.count > 0 && free_formula(f))
+                else {
+                    continue;
+                };
+                let point = state
+                    .get_f64(&["building", "rooms", "MANUFACTURE", &room.id, "processPoint"])
+                    .unwrap_or_default();
+                let per_drone = rules::manufact_reduce_time_unit(self.package);
+                let mut costs = BTreeSet::new();
+                for need in needs.iter().take(if allow_setup { 3 } else { 1 }) {
                     let units = need.saturating_add(formula.count - 1) / formula.count;
-                    let per_drone = rules::manufact_reduce_time_unit(self.package);
                     let cost = (((units as f64 * formula.cost_point as f64 - point)
                         / per_drone as f64)
                         .ceil() as i64)
                         .max(1);
-                    if cost > budget {
-                        continue;
+                    if cost <= budget {
+                        costs.insert(cost);
                     }
+                }
+                for cost in costs {
+                    let mut trial = state.fork();
                     let result = rules::accelerate_solution(
                         &mut trial,
                         self.tick.formulas,
@@ -467,48 +468,110 @@ impl Model<'_> {
                     if !result.applied || result.produced == 0 {
                         continue;
                     }
-                    actions.push(json!({"route":"/building/accelerateSolution",
-                        "body":{"slotId":room.id,"cost":result.drone_cost}}));
-                    let one = std::slice::from_ref(&room.id);
+                    let slots = std::slice::from_ref(&room.id);
                     rules::settle_manufacture(
                         &mut trial,
                         Some(self.package),
                         self.tick.formulas,
-                        one,
+                        slots,
                         1,
                         self.input_capacity,
                         now,
                     )?;
-                    actions.push(collect_action(one));
-                    result.drone_cost
+                    let useful = allow_setup
+                        && trial.inventory_count(GOLD_BAR) > state.inventory_count(GOLD_BAR);
+                    let actions = vec![
+                        json!({"route":"/building/accelerateSolution",
+                        "body":{"slotId":room.id,"cost":result.drone_cost}}),
+                        collect_action(slots),
+                    ];
+                    if let Some(step) =
+                        self.finish_boost(trial, now, before, result.drone_cost, actions, useful)?
+                    {
+                        moves.push(step);
+                    }
                 }
-                _ => continue,
+            }
+        }
+        Ok(moves)
+    }
+
+    fn finish_boost(
+        &self,
+        mut state: PlayerState,
+        now: i64,
+        before: i64,
+        cost: i64,
+        mut actions: Vec<Value>,
+        allow_no_gain: bool,
+    ) -> Result<Option<Boost>> {
+        if cost <= 0 {
+            return Ok(None);
+        }
+        let deliveries = self.deliver(&mut state, now)?;
+        let gain = state
+            .get_i64(&["status", "gold"])
+            .unwrap_or_default()
+            .saturating_sub(before);
+        if gain < 0 || (!allow_no_gain && gain == 0) {
+            return Ok(None);
+        }
+        actions.extend(deliveries.iter().map(delivery_action));
+        Ok(Some(Boost {
+            state,
+            cost,
+            gain,
+            actions,
+            deliveries,
+        }))
+    }
+
+    fn boost_plan(&self, state: &PlayerState, now: i64, budget: i64) -> Result<Boost> {
+        let mut greedy = Boost::initial(state);
+        if budget <= 0 {
+            return Ok(greedy);
+        }
+        for _ in 0..MAX_BOOST_STEPS {
+            let next = self
+                .boost_moves(&mut greedy.state, now, budget - greedy.cost, false)?
+                .into_iter()
+                .reduce(|a, b| if efficiency_gt(&b, &a) { b } else { a });
+            let Some(next) = next else {
+                break;
             };
-            if cost <= 0 {
-                continue;
+            greedy = greedy.follow(next);
+        }
+        if self.boost_beam == 1 {
+            return Ok(greedy);
+        }
+        // 贪心方案是下限。束搜索尝试不同顺序，但不会为了准备动作而降低本次结算收益。
+        let mut best = greedy;
+        let mut frontier = vec![Boost::initial(state)];
+        for _ in 0..MAX_BOOST_STEPS {
+            let mut children = Vec::new();
+            for mut prefix in frontier {
+                for next in self.boost_moves(&mut prefix.state, now, budget - prefix.cost, true)? {
+                    children.push(prefix.follow(next));
+                }
             }
-            let deliveries = self.deliver(&mut trial, now)?;
-            let gain = trial
-                .get_i64(&["status", "gold"])
-                .unwrap_or_default()
-                .saturating_sub(before);
-            if gain <= 0 {
-                continue;
+            if children.is_empty() {
+                break;
             }
-            if best.as_ref().is_none_or(|old| {
-                let left = i128::from(gain) * i128::from(old.cost);
-                let right = i128::from(old.gain) * i128::from(cost);
-                (left, gain, std::cmp::Reverse(cost))
-                    > (right, old.gain, std::cmp::Reverse(old.cost))
-            }) {
-                best = Some(Boost {
-                    state: trial,
-                    cost,
-                    gain,
-                    actions,
-                    deliveries,
-                });
+            children.sort_by_key(|node| std::cmp::Reverse(node.score()));
+            if children[0].score() > best.score() {
+                best = children[0].copy();
             }
+            // 保留一个高效率分支，避免每轮都把无人机全部花在最大单上。
+            let efficient = children
+                .iter()
+                .enumerate()
+                .reduce(|a, b| if efficiency_gt(b.1, a.1) { b } else { a })
+                .map_or(0, |(i, _)| i);
+            if efficient >= self.boost_beam {
+                children.swap(self.boost_beam - 1, efficient);
+            }
+            children.truncate(self.boost_beam);
+            frontier = children;
         }
         Ok(best)
     }
@@ -663,24 +726,17 @@ impl Model<'_> {
         }
         let mut deliveries = self.deliver(state, end)?;
         end_ops.extend(deliveries.iter().map(delivery_action));
+        let available = (drone_budget - next.drones).min(
+            state
+                .get_i64(&["building", "status", "labor", "value"])
+                .unwrap_or_default(),
+        );
         let mut used = 0;
-        // 自然入库与交单后再加速；每次以现行规则试算，只采用能多交单的方案。
-        for _ in 0..8 {
-            let budget = (drone_budget - next.drones - used).min(
-                state
-                    .get_i64(&["building", "status", "labor", "value"])
-                    .unwrap_or_default(),
-            );
-            if budget <= 0 {
-                break;
-            }
-            let Some(boost) = self.best_boost(state, end, budget)? else {
-                break;
-            };
+        if available > 0 {
+            let boost = self.boost_plan(state, end, available)?;
             *state = boost.state;
-            used += boost.cost;
+            used = boost.cost;
             end_ops.extend(boost.actions);
-            end_ops.extend(boost.deliveries.iter().map(delivery_action));
             deliveries.extend(boost.deliveries);
         }
         next.drones += used;
@@ -703,12 +759,58 @@ impl Model<'_> {
     }
 }
 
+const MAX_BOOST_STEPS: usize = 8;
+
 struct Boost {
     state: PlayerState,
     cost: i64,
     gain: i64,
     actions: Vec<Value>,
     deliveries: Vec<Value>,
+}
+
+impl Boost {
+    fn initial(state: &PlayerState) -> Self {
+        Self {
+            state: state.fork(),
+            cost: 0,
+            gain: 0,
+            actions: Vec::new(),
+            deliveries: Vec::new(),
+        }
+    }
+
+    fn copy(&self) -> Self {
+        Self {
+            state: self.state.fork(),
+            cost: self.cost,
+            gain: self.gain,
+            actions: self.actions.clone(),
+            deliveries: self.deliveries.clone(),
+        }
+    }
+
+    fn follow(&self, mut next: Self) -> Self {
+        next.cost += self.cost;
+        next.gain = next.gain.saturating_add(self.gain);
+        next.actions.splice(..0, self.actions.iter().cloned());
+        next.deliveries.splice(..0, self.deliveries.iter().cloned());
+        next
+    }
+
+    fn score(&self) -> (i64, std::cmp::Reverse<i64>, std::cmp::Reverse<usize>) {
+        (
+            self.gain,
+            std::cmp::Reverse(self.cost),
+            std::cmp::Reverse(self.actions.len()),
+        )
+    }
+}
+
+fn efficiency_gt(a: &Boost, b: &Boost) -> bool {
+    let left = i128::from(a.gain) * i128::from(b.cost);
+    let right = i128::from(b.gain) * i128::from(a.cost);
+    (left, a.score()) > (right, b.score())
 }
 
 fn collect_action(slots: &[String]) -> Value {
@@ -725,6 +827,29 @@ struct GoldOrder {
     id: i64,
     cost: i64,
     lmd: i64,
+}
+
+fn gold_order(slot: &str, order: &Value) -> Option<GoldOrder> {
+    let id = order["instId"].as_i64()?;
+    if order["gain"]["id"].as_str() != Some(LMD) || order["gain"]["type"].as_str() != Some("GOLD") {
+        return None;
+    }
+    let lmd = order["gain"]["count"].as_i64().filter(|&n| n > 0)?;
+    let mut cost = 0i64;
+    for item in order["delivery"].as_array().into_iter().flatten() {
+        if item["id"].as_str() != Some(GOLD_BAR)
+            || !matches!(item["type"].as_str(), None | Some("MATERIAL"))
+        {
+            return None;
+        }
+        cost = cost.saturating_add(item["count"].as_i64().unwrap_or(1).max(0));
+    }
+    Some(GoldOrder {
+        slot: slot.into(),
+        id,
+        cost,
+        lmd,
+    })
 }
 
 /// 当前可交订单的 0/1 背包；同值少用赤金，保留原有交单顺序。
@@ -771,6 +896,10 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "beam must be 1..=12 and branches 2..=96"
     );
     ensure!(options.refine_rounds <= 6, "refine-rounds must be 0..=6");
+    ensure!(
+        (1..=8).contains(&options.boost_beam),
+        "boost-beam must be 1..=8"
+    );
     let mut state = snapshot.fork();
     ensure!(
         state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
@@ -902,6 +1031,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         gold_formula,
         reserve,
         input_capacity: rules::manufact_input_capacity(package),
+        boost_beam: options.boost_beam,
     };
     let mut baseline = Node {
         state,
@@ -984,6 +1114,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": reserve,
         "maxDrones": options.max_drones, "refineRounds": options.refine_rounds,
+        "boostBeam": options.boost_beam,
         "goldFormulaId": model.gold_formula,
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd)
