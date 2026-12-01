@@ -130,7 +130,7 @@ struct RoomProduction {
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Action {
     Assign(String, Vec<i64>),
-    Formula(String, String),
+    Formula(String, String, Option<i64>),
     TradeGold(String),
     TradeOrundum(String),
 }
@@ -141,9 +141,9 @@ impl Action {
             Self::Assign(slot, ids) => json!({
                 "route": "/building/assignChar", "body": {"roomSlotId": slot, "charInstIdList": ids}
             }),
-            Self::Formula(slot, id) => json!({
+            Self::Formula(slot, id, count) => json!({
                 "route": "/building/changeManufactureSolution",
-                "body": {"roomSlotId": slot, "targetFormulaId": id, "solutionCount": input_capacity}
+                "body": {"roomSlotId": slot, "targetFormulaId": id, "solutionCount": count.unwrap_or(input_capacity)}
             }),
             Self::TradeGold(slot) => json!({
                 "route": "/building/changeStrategy", "body": {"slotId": slot, "strategy": "O_GOLD"}
@@ -183,6 +183,7 @@ struct Node {
     lmd: i64,
     exp: i64,
     orundum: i64,
+    orundum_materials_spent: BTreeMap<String, i64>,
     bars: i64,
     orders: usize,
     changes: usize,
@@ -198,6 +199,7 @@ impl Node {
             lmd: self.lmd,
             exp: self.exp,
             orundum: self.orundum,
+            orundum_materials_spent: self.orundum_materials_spent.clone(),
             bars: self.bars,
             orders: self.orders,
             changes: self.changes,
@@ -211,7 +213,7 @@ impl Node {
         json!({
             "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
             "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
-            "netOrundum": self.orundum,
+            "netOrundum": self.orundum, "orundumMaterialsSpent": self.orundum_materials_spent,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
             "decisionActions": self.changes, "dronesSpent": self.drones,
             "naturalDronesRecovered": self.recovered, "shifts": self.steps
@@ -360,7 +362,7 @@ impl Model<'_> {
                     {
                         continue;
                     }
-                    let action = Action::Formula(r.id.clone(), recipe.clone());
+                    let action = Action::Formula(r.id.clone(), recipe.clone(), None);
                     row[index].push(vec![action.clone()]);
                     if choice == 0 {
                         all_gold.push(action);
@@ -474,7 +476,7 @@ impl Model<'_> {
             if r.production.enabled && r.production.mandatory.is_none() {
                 if let Some(recipe) = r.production.options.get(1) {
                     if current_formula(state, &r.id).as_ref() != Some(recipe) {
-                        alternate.push(Action::Formula(r.id.clone(), recipe.clone()));
+                        alternate.push(Action::Formula(r.id.clone(), recipe.clone(), None));
                     }
                 }
             }
@@ -992,13 +994,13 @@ impl Model<'_> {
                     }
                     outcome.changed
                 }
-                Action::Formula(slot, id) => {
+                Action::Formula(slot, id, count) => {
                     let outcome = rules::change_manufacture_solution(
                         state,
                         self.tick.formulas,
                         slot,
                         id,
-                        self.input_capacity,
+                        count.unwrap_or(self.input_capacity),
                         self.input_capacity,
                         start,
                     )?;
@@ -1153,13 +1155,18 @@ impl Model<'_> {
                         state.get_i64(&["building", "rooms", "MANUFACTURE", &room.id, "state"])
                             == Some(1);
                     if !active || current_formula(state, &room.id).as_ref() != Some(recipe) {
-                        required.push(Action::Formula(room.id.clone(), recipe.clone()));
+                        required.push(Action::Formula(room.id.clone(), recipe.clone(), None));
                     }
                 }
             }
         }
         if let Some(active) = orundum_active {
-            self.orundum_start_actions(state, active, &mut required);
+            self.orundum_start_actions(
+                state,
+                active,
+                &parent.orundum_materials_spent,
+                &mut required,
+            );
         }
         required.extend_from_slice(actions);
         let Some((applied, staff_rooms_changed)) = self.apply_actions(state, &required, start)?
@@ -1277,6 +1284,22 @@ impl Model<'_> {
                 (spent > 0).then_some((id, spent))
             })
             .collect();
+        for (&id, &spent) in &orundum_materials_spent {
+            let total = next
+                .orundum_materials_spent
+                .entry(id.to_owned())
+                .or_default();
+            *total = total.saturating_add(spent);
+            if self
+                .options
+                .orundum
+                .as_ref()
+                .and_then(|o| o.material_budget.get(id))
+                .is_some_and(|limit| *total > *limit)
+            {
+                return Ok(None);
+            }
+        }
         next.bars = state.inventory_count(GOLD_BAR);
         if next.bars < self.reserve {
             return Ok(None);
@@ -1720,6 +1743,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         lmd: 0,
         exp: 0,
         orundum: 0,
+        orundum_materials_spent: BTreeMap::new(),
         bars: starting_bars,
         orders: 0,
         changes: 0,
@@ -1783,18 +1807,61 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         {
             candidates.push(baseline.fork());
         }
-        if end == finish {
-            candidates.retain(|n| {
-                n.lmd >= options.min_lmd
-                    && n.exp >= options.min_exp
-                    && options.orundum.as_ref().is_none_or(|o| n.orundum >= o.min)
-                    && options.end_gold_reserve.is_none_or(|bar| n.bars >= bar)
-            });
-        }
         ensure!(
             !candidates.is_empty(),
-            "no feasible plan found at shift {shift}; check constraints or increase search width"
+            "no feasible plan found at shift {shift}: no candidate satisfies the operating constraints (including any material budget); check the configuration or increase search width"
         );
+        if end == finish {
+            let goal = options.orundum.as_ref().map_or(0, |o| o.min);
+            let gold = options.end_gold_reserve.unwrap_or(0);
+            let gaps = |n: &Node| {
+                [
+                    ("orundum", goal, n.orundum),
+                    ("net LMD", options.min_lmd, n.lmd),
+                    ("EXP", options.min_exp, n.exp),
+                    ("ending gold bars", gold, n.bars),
+                ]
+            };
+            let meets_targets = |n: &Node| gaps(n).iter().all(|(_, target, got)| got >= target);
+            if !candidates.iter().any(meets_targets) {
+                // 只展示同一候选的缺口，不将不同候选的各项最高值拼成一个方案。
+                let closest = candidates
+                    .iter()
+                    .min_by_key(|n| {
+                        let values = gaps(n);
+                        let missing = values
+                            .iter()
+                            .filter(|(_, target, got)| got < target)
+                            .count();
+                        let [jade, lmd, exp, bars] =
+                            values.map(|(_, target, got)| target.saturating_sub(got).max(0));
+                        (
+                            missing,
+                            jade,
+                            lmd,
+                            exp,
+                            bars,
+                            std::cmp::Reverse(model.rank(n, true)),
+                        )
+                    })
+                    .expect("non-empty candidate list");
+                let deficits = gaps(closest)
+                    .into_iter()
+                    .filter(|(_, target, got)| got < target)
+                    .map(|(name, target, got)| {
+                        format!(
+                            "{name} {got}/{target} (short by {})",
+                            target.saturating_sub(got)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                bail!(
+                    "no feasible plan found at shift {shift}; closest sampled candidate: {deficits}. This does not prove infeasibility"
+                );
+            }
+            candidates.retain(meets_targets);
+        }
         candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, end == finish)));
         let mut seen = BTreeSet::new();
         candidates.retain(|node| {
