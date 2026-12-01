@@ -52,6 +52,11 @@ pub enum ControlRequest {
         key: String,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
+    StrongholdAdmin {
+        now: i64,
+        command: dtnext_core::ops_stronghold::Command,
+        reply: oneshot::Sender<dtnext_core::ops_stronghold::Result>,
+    },
     OperatorGold {
         uid: String,
         edit: dtnext_core::ops_gold::GoldEdit,

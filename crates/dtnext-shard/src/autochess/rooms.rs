@@ -56,6 +56,51 @@ impl RoomJournal {
             .transpose()
     }
 
+    pub(crate) fn admin(&self, command: dtnext_core::ops_stronghold::Command, now: i64) -> dtnext_core::ops_stronghold::Result {
+        use dtnext_core::ops_stronghold::{valid_key, Command, Error, MAX_ROOMS};
+        let mut frames = self.lock().map_err(|_| Error::Unavailable)?;
+        let result = match command {
+            Command::List { after, limit } => {
+                if !(1..=MAX_ROOMS).contains(&limit) || after.as_deref().is_some_and(|id| !valid_key(id)) {
+                    return Err(Error::Invalid);
+                }
+                let after = after.map(|id| format!("{ROOM}{id}"));
+                let rows = self.store.aux_scan_page(ROOM, after.as_deref(), limit + 1)
+                    .map_err(|_| Error::Unavailable)?;
+                let next = (rows.len() > limit)
+                    .then(|| rows[limit - 1].0.trim_start_matches(ROOM).to_owned());
+                let rooms = rows.into_iter().take(limit).map(|(_, bytes)| {
+                    let room: Room = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
+                    Ok(room.admin_summary(now))
+                }).collect::<Result<Vec<_>, Error>>()?;
+                json!({"rooms": rooms, "nextCursor": next})
+            }
+            Command::Room(id) => {
+                if !valid_key(&id) { return Err(Error::Invalid); }
+                self.read(&id).map_err(|_| Error::Unavailable)?.ok_or(Error::Missing)?.admin_summary(now)
+            }
+            Command::Player(uid) => {
+                if !valid_key(&uid) { return Err(Error::Invalid); }
+                self.member_room(&uid).map_err(|_| Error::Unavailable)?.ok_or(Error::Missing)?.admin_summary(now)
+            }
+            Command::Close { id, edit, request_id } => {
+                if !valid_key(&id) || !edit.valid() { return Err(Error::Invalid); }
+                let mut room = self.read(&id).map_err(|_| Error::Unavailable)?.ok_or(Error::Missing)?;
+                if room.revision() != edit.revision || room.scene_id() != edit.scene_id { return Err(Error::StaleRevision); }
+                let before = room.admin_summary(now);
+                let previous = members(&room);
+                if !room.admin_close(edit.allow_active, now) { return Err(Error::Active); }
+                self.write(&room, &previous, now).map_err(|_| Error::Unavailable)?;
+                frames.remove(&id);
+                tracing::info!(%request_id, room = %id, revision = edit.revision,
+                    scene = %edit.scene_id, allow_active = edit.allow_active, reason = edit.reason.trim(),
+                    "admin closed Stronghold room without settlement");
+                json!({"closed": true, "before": before, "rewardsGranted": false})
+            }
+        };
+        Ok(result)
+    }
+
     fn member_room(&self, uid: &str) -> Result<Option<Room>, ShardError> {
         let Some(bytes) = self
             .store
@@ -147,6 +192,7 @@ impl RoomJournal {
             .active(uid, now)?
             .filter(|room| room.activity() == activity)
         else {
+            season::clear_stale_team(state, activity)?;
             return Ok(None);
         };
         season::set_team(state, activity, room.team(uid)?)?;
@@ -537,5 +583,85 @@ fn identity(team_id: String) -> RunIdentity {
         scene_id: format!("ac-room-{:016x}", rng.next_u64()),
         scene_token: format!("{:016x}{:016x}", rng.next_u64(), rng.next_u64()),
         battle_id: format!("ac-battle-{:016x}", rng.next_u64()),
+    }
+}
+
+#[cfg(test)]
+mod admin_tests {
+    use super::*;
+    use dtnext_core::ops_stronghold::{Close, Command, Error};
+
+    fn room(id: &str, uid: &str, phase: &str) -> Room {
+        let mut run = json!({
+                    "contentHash":"fixture", "activityId":"autochess", "versionId":"v",
+                    "modeId":"mode", "teamId":id, "teamToken":"team-secret",
+                    "sceneId":format!("ac-room-{id}"), "sceneToken":"scene-secret",
+                    "battleId":"battle-secret", "address":"server-secret", "uid":uid, "profile":{},
+                    "skinId":"", "stageId":"", "stageSeed":1, "enemyTypes":[], "rounds":{},
+                    "bossId":"", "bandId":"", "round":4, "passRound":0, "hp":4, "startTs":100,
+                });
+        let rest = json!({
+                    "endTs":0, "deadline":400, "pauseRemaining":0, "phase":"battle", "gameCode":0,
+                    "modeRange":0, "matchFlag":false, "squad":{}, "diy":[],
+                    "economy":{"coin":0,"shopLevel":1,"upgradePrice":0,"refreshPrice":0,"refreshSeq":0,"goods":{},"specialGoods":{},"characters":{},"equipment":{},"positions":{},"boardCells":{"battlefield":[],"character_bench":[],"equipment_bench":[]},"rng":42,"nextInstId":1},
+                    "finishedLog":false, "bossRecord":[],
+                    "settlement":{"factor_percent":0,"cap":0,"shop_id":""}, "purchases":{},
+                    "enemyPlan":[]
+                });
+        run.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+        serde_json::from_value(json!({
+            "seed":1, "ownerUid":uid, "phase":phase, "deadline":400, "autoMatch":false,
+            "matchRange":0, "matchOpen":false, "revision":3, "strategyCursor":0,
+            "disbanded":false,
+            "seats":[{
+                "ready":false, "settled":false, "trophy":0, "passed_strategy":false,
+                "earns_rewards":true,
+                "run":run
+            }],
+        })).expect("valid minimal room")
+    }
+
+    #[test]
+    fn admin_room_queries_are_redacted_and_close_is_guarded() {
+        let dir = std::env::temp_dir().join(format!("dtnext-stronghold-admin-{:016x}", OsRng.next_u64()));
+        let now = 100;
+        let journal = RoomJournal::open(&dir).unwrap();
+        let active = room("100001", "1", "battle");
+        let matching = room("100002", "2", "matching");
+        journal.write(&active, &[], now).unwrap();
+        journal.write(&matching, &[], now).unwrap();
+        journal.lock().unwrap().insert("100001".into(), (4, 30));
+
+        let first = journal.admin(Command::List { after: None, limit: 1 }, now).unwrap();
+        assert_eq!(first["rooms"][0]["id"], "100001");
+        assert_eq!(first["nextCursor"], "100001");
+        let second = journal.admin(Command::List { after: Some("100001".into()), limit: 1 }, now).unwrap();
+        assert_eq!(second["rooms"][0]["id"], "100002");
+        assert!(second["nextCursor"].is_null());
+        let player = journal.admin(Command::Player("1".into()), now).unwrap();
+        assert_eq!(player["members"][0]["round"], 4);
+        assert!(!player.to_string().contains("secret"));
+        let close = |id: &str, scene: &str, revision, allow_active| Command::Close {
+            id: id.into(), request_id: "fixture".into(),
+            edit: Close { revision, scene_id: scene.into(), reason: "stuck".into(), allow_active },
+        };
+        assert!(matches!(journal.admin(close("100001","ac-room-100001",2,true),now), Err(Error::StaleRevision)));
+        assert!(matches!(journal.admin(close("100001","ac-room-old",3,true),now), Err(Error::StaleRevision)));
+        assert!(matches!(journal.admin(close("100001","ac-room-100001",3,false),now), Err(Error::Active)));
+        let result = journal.admin(close("100001","ac-room-100001",3,true),now).unwrap();
+        assert_eq!(result["rewardsGranted"], false);
+        assert!(journal.lock().unwrap().get("100001").is_none());
+        assert!(matches!(journal.admin(Command::Player("1".into()),now), Err(Error::Missing)));
+        assert_eq!(journal.store.aux_scan("match:").unwrap().len(), 1);
+        journal.admin(close("100002","ac-room-100002",3,false),now).unwrap();
+        assert!(journal.store.aux_scan("match:").unwrap().is_empty());
+        drop(journal);
+        let reopened = RoomJournal::open(&dir).unwrap();
+        for prefix in [ROOM, PLAYER, MATCH] {
+            assert!(reopened.store.aux_scan(prefix).unwrap().is_empty());
+        }
+        drop(reopened);
+        std::fs::remove_file(dir.join("autochess-rooms.redb")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }

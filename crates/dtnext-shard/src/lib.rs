@@ -7164,6 +7164,14 @@ impl ShardWorker {
             ControlRequest::ReadPartition { uid, key, reply } => {
                 let _ = reply.send(self.control_read_partition(&uid, &key));
             }
+            ControlRequest::StrongholdAdmin { now, command, reply } => {
+                if !reply.is_closed() {
+                    let result = self.resources.autochess_rooms.as_ref()
+                        .ok_or(dtnext_core::ops_stronghold::Error::Unavailable)
+                        .and_then(|rooms| rooms.admin(command, now));
+                    let _ = reply.send(result);
+                }
+            }
             ControlRequest::OperatorGold { uid, edit, request_id, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_operator_gold(&uid, edit, &request_id));

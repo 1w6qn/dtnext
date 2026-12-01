@@ -201,6 +201,23 @@ impl Backend for RouterBackend {
         read_partition(handle, uid, key).await
     }
 
+    async fn stronghold_admin(
+        &self,
+        now: i64,
+        command: dtnext_core::ops_stronghold::Command,
+    ) -> dtnext_core::ops_stronghold::Result {
+        use dtnext_core::ops_stronghold::Error;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        // Cross-shard cooperative rooms share one durable journal. A single control
+        // lane avoids redundant disk scans and keeps the same bounded queue.
+        send(self.controls.handle_for("stronghold-admin"),
+            ControlRequest::StrongholdAdmin { now, command, reply: tx })
+            .map_err(|_| Error::Unavailable)?;
+        tokio::time::timeout(CONTROL_TIMEOUT, rx).await
+            .map_err(|_| Error::Unavailable)?
+            .map_err(|_| Error::Unavailable)?
+    }
+
     async fn operator_gold(
         &self, uid: &str, edit: dtnext_core::ops_gold::GoldEdit, request_id: &str,
     ) -> dtnext_core::ops_gold::GoldResult {

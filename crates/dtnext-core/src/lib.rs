@@ -6,6 +6,7 @@ pub mod clock;
 pub mod ops_backup;
 pub mod ops_building;
 pub mod ops_gold;
+pub mod ops_stronghold;
 pub mod ops_mail;
 pub mod config;
 pub mod error;

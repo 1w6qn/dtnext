@@ -422,6 +422,29 @@ impl Room {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    pub fn admin_summary(&self, now: i64) -> Value {
+        json!({
+            "id": self.id(), "activity": self.activity(), "mode": self.mode(),
+            "sceneId": self.scene_id(), "owner": self.owner_uid, "phase": self.phase,
+            "revision": self.revision, "deadline": self.deadline, "expired": self.is_expired(now),
+            "members": self.seats.iter().map(|seat| json!({
+                "uid": seat.run.uid, "round": seat.run.round, "settled": seat.settled
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Operational cancellation, not a settlement. No player state or rewards are written.
+    pub fn admin_close(&mut self, allow_active: bool, now: i64) -> bool {
+        if !allow_active && !self.is_expired(now)
+            && !matches!(self.phase, RoomPhase::Building | RoomPhase::Matching)
+        {
+            return false;
+        }
+        self.disbanded = true;
+        self.changed();
+        true
+    }
+
     pub fn is_disbanded(&self) -> bool {
         self.disbanded
     }

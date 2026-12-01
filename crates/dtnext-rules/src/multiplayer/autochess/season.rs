@@ -27,6 +27,18 @@ pub fn set_team(state: &mut PlayerState, activity: &str, team: Value) -> Result<
     Ok(())
 }
 
+/// The cooperative journal is authoritative for multiplayer team membership.
+pub fn clear_stale_team(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
+    if !is_legacy_activity(activity) && !simulation::has_run(state, activity)
+        && state.get(&["autochessPerm", "seasons", activity, "team"]).is_some_and(|team|
+            ["teamId", "serverAddress", "serverToken"].iter()
+                .any(|key| team[*key].as_str().is_some_and(|value| !value.is_empty())))
+    {
+        set_team(state, activity, json!({"teamId":"", "serverAddress":"", "serverToken":""}))?;
+    }
+    Ok(())
+}
+
 pub fn check_entry(state: &mut PlayerState, activity: &str) -> Result<(), RuleError> {
     if state.get_i64(&["dungeon", "stages", "main_01-10", "state"]).unwrap_or(0) < 3 {
         return Err(RuleError::bad_request("卫戍协议需要通关主线 1-10"));
