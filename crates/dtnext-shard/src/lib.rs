@@ -48,6 +48,7 @@ mod enemy_duel;
 mod multiplay;
 mod multiplay_v3;
 mod multiplay_verify2;
+pub mod base_plan;
 mod building;
 mod persist;
 mod player;
