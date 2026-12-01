@@ -21,6 +21,7 @@ pub struct Options {
     pub shift_hours: i64,
     pub beam: usize,
     pub branches: usize,
+    pub refine_rounds: usize,
     pub gold_reserve: Option<i64>,
     pub max_drones: i64,
 }
@@ -512,17 +513,12 @@ impl Model<'_> {
         Ok(best)
     }
 
-    fn evaluate(
+    fn apply_actions(
         &self,
-        parent: &Node,
+        state: &mut PlayerState,
         actions: &[Action],
         start: i64,
-        end: i64,
-        drone_budget: i64,
-    ) -> Result<Option<Node>> {
-        let mut next = parent.fork();
-        let state = &mut next.state;
-        let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
+    ) -> Result<Option<Vec<Value>>> {
         let mut applied = Vec::new();
         for action in actions {
             let changed = match action {
@@ -555,6 +551,86 @@ impl Model<'_> {
                 applied.push(action.json(self.input_capacity));
             }
         }
+        Ok(Some(applied))
+    }
+
+    // 在一个班次开始前组合多个房间的改动；候选仍从同一份班初存档重新执行。
+    fn search_shift(
+        &self,
+        mut parent: Node,
+        start: i64,
+        end: i64,
+        options: &Options,
+        evaluated: &mut usize,
+    ) -> Result<Vec<Node>> {
+        let mut seen = BTreeSet::new();
+        let mut plans = self.actions(&mut parent.state, options.branches);
+        let mut finalists = Vec::new();
+        for round in 0..=options.refine_rounds {
+            let mut next = Vec::new();
+            for plan in plans {
+                if !seen.insert(plan.clone()) {
+                    continue;
+                }
+                *evaluated += 1;
+                if let Some(scored) =
+                    self.evaluate(&parent, &plan, start, end, options.max_drones)?
+                {
+                    next.push((plan, scored));
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            finalists.extend(next);
+            finalists.sort_by_key(|(_, node)| {
+                (
+                    std::cmp::Reverse(node.lmd),
+                    node.drones,
+                    node.changes,
+                    std::cmp::Reverse(node.bars),
+                )
+            });
+            finalists.truncate(options.beam.max(3));
+            if round == options.refine_rounds {
+                break;
+            }
+            plans = Vec::new();
+            for (prefix, _) in finalists.iter().take(3) {
+                let mut start_state = parent.state.fork();
+                if self
+                    .apply_actions(&mut start_state, prefix, start)?
+                    .is_none()
+                {
+                    continue;
+                }
+                for extra in self.actions(&mut start_state, options.branches.min(32)) {
+                    if extra.is_empty() {
+                        continue;
+                    }
+                    let mut combined = prefix.clone();
+                    combined.extend(extra);
+                    plans.push(combined);
+                }
+            }
+        }
+        Ok(finalists.into_iter().map(|(_, node)| node).collect())
+    }
+
+    fn evaluate(
+        &self,
+        parent: &Node,
+        actions: &[Action],
+        start: i64,
+        end: i64,
+        drone_budget: i64,
+    ) -> Result<Option<Node>> {
+        let mut next = parent.fork();
+        let state = &mut next.state;
+        let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
+        let Some(applied) = self.apply_actions(state, actions, start)? else {
+            return Ok(None);
+        };
         self.tick(state, end)?;
 
         let collect: Vec<_> = self
@@ -694,6 +770,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         (1..=12).contains(&options.beam) && (2..=96).contains(&options.branches),
         "beam must be 1..=12 and branches 2..=96"
     );
+    ensure!(options.refine_rounds <= 6, "refine-rounds must be 0..=6");
     let mut state = snapshot.fork();
     ensure!(
         state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
@@ -846,14 +923,26 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
                 anyhow::anyhow!("existing assignment violates the opening gold reserve")
             })?;
         let mut candidates = Vec::new();
-        for mut parent in frontier {
-            for actions in model.actions(&mut parent.state, options.branches) {
-                evaluated += 1;
-                if let Some(child) =
-                    model.evaluate(&parent, &actions, now, end, options.max_drones)?
-                {
-                    candidates.push(child);
+        if options.refine_rounds == 0 {
+            for mut parent in frontier {
+                for actions in model.actions(&mut parent.state, options.branches) {
+                    evaluated += 1;
+                    if let Some(child) =
+                        model.evaluate(&parent, &actions, now, end, options.max_drones)?
+                    {
+                        candidates.push(child);
+                    }
                 }
+            }
+        } else {
+            for parent in frontier {
+                candidates.extend(model.search_shift(
+                    parent,
+                    now,
+                    end,
+                    &options,
+                    &mut evaluated,
+                )?);
             }
         }
         // 每轮保留原排班作为候选；相同收益和同一轨迹不重复占宽度。
@@ -894,7 +983,8 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": reserve,
-        "maxDrones": options.max_drones, "goldFormulaId": model.gold_formula,
+        "maxDrones": options.max_drones, "refineRounds": options.refine_rounds,
+        "goldFormulaId": model.gold_formula,
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd)
     }))
