@@ -32,6 +32,20 @@ pub fn advance_building(
     clue: &ClueConstants,
     now: i64,
 ) -> anyhow::Result<bool> {
+    advance_interval(state, package, constants, formulas, trading, clue, now, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_interval(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    constants: &BuildingConstants,
+    formulas: &HashMap<String, ManufactFormula>,
+    trading: &TradingConstants,
+    clue: &ClueConstants,
+    now: i64,
+    wall_now: Option<i64>,
+) -> anyhow::Result<bool> {
     let clock = building_clock(state);
     if clock.is_some_and(|last| last >= now) || !state.contains(&["building"]) {
         return Ok(false);
@@ -76,7 +90,7 @@ pub fn advance_building(
         if let Some(package) = package.filter(|_| track_contacts) {
             super::hire::advance_hire(state, package, next)?;
         }
-        crate::accrue_meeting(state, package, clue, next)?;
+        crate::clue::accrue_meeting_interval(state, package, clue, next, wall_now.unwrap_or(next))?;
         if let Some(package) = package {
             if !track_contacts {
                 super::hire::advance_hire(state, package, next)?;
@@ -87,7 +101,9 @@ pub fn advance_building(
         accrue_char_ap(state, next)?;
         ext_set_i64(state, CLOCK, next)?;
         accrue_warmup(state, next)?;
-        crate::meeting_board::accrue_info_share(state, package, next)?;
+        if wall_now.is_none() {
+            crate::meeting_board::accrue_info_share(state, package, next)?;
+        }
         if let Some(package) = package {
             crate::recompute_char_scales_at(state, Some(package), next)?;
         }
@@ -97,10 +113,12 @@ pub fn advance_building(
         }
     }
     anyhow::ensure!(cursor == now, "基建时间线超过单次分段上限");
-    if crate::intimacy::favor_bubbles_enabled(state) {
-        crate::intimacy::accrue_favor_bubbles(state, package, now)?;
-    } else {
-        accrue_favor(state, constants, now)?;
+    if wall_now.is_none() {
+        if crate::intimacy::favor_bubbles_enabled(state) {
+            crate::intimacy::accrue_favor_bubbles(state, package, now)?;
+        } else {
+            accrue_favor(state, constants, now)?;
+        }
     }
     if let Some(package) = package {
         let recovered = chars
@@ -113,6 +131,131 @@ pub fn advance_building(
         }
     }
     Ok(true)
+}
+
+/// Advance facility work on a staged save, then translate the local timer anchors back to
+/// the live clock. Account-day effects and shared clue exchange keep real business time.
+#[allow(clippy::too_many_arguments)]
+pub fn fast_forward_work(
+    state: &mut PlayerState,
+    package: &Package,
+    constants: &BuildingConstants,
+    formulas: &HashMap<String, ManufactFormula>,
+    trading: &TradingConstants,
+    clue: &ClueConstants,
+    now: i64,
+    seconds: i64,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(now > 0 && seconds > 0 && building_clock(state) == Some(now), "基建时间基准不一致");
+    let target = now.checked_add(seconds).ok_or_else(|| anyhow::anyhow!("基建时间溢出"))?;
+    let before = state.fork();
+    advance_interval(state, Some(package), constants, formulas, trading, clue, target, Some(now))?;
+    let mut before = before;
+    for key in state.object_keys(&["building", "chars"]).unwrap_or_default() {
+        for field in ["lastApAddTime", "warmupTs"] {
+            let path = ["building", "chars", &key, field];
+            translate_anchor(state, &mut before, &path, seconds)?;
+        }
+    }
+    for (kind, fields) in [
+        ("MANUFACTURE", &["lastUpdateTime"][..]),
+        ("TRADING", &["lastUpdateTime"][..]),
+        ("TRAINING", &["lastUpdateTime"][..]),
+        ("HIRE", &["lastUpdateTime", "completeWorkTime"][..]),
+        ("RECYCLE", &["lastUpdateTime", "completeWorkTime"][..]),
+        ("MEETING", &["lastUpdateTime"][..]),
+    ] {
+        for slot in state.object_keys(&["building", "rooms", kind]).unwrap_or_default() {
+            for field in fields {
+                translate_anchor(
+                    state, &mut before, &["building", "rooms", kind, &slot, field], seconds,
+                )?;
+            }
+            if kind == "TRAINING"
+                && before.get_i64(&["building", "rooms", "TRAINING", &slot, "trainee", "state"]) == Some(1)
+            {
+                crate::specialization::translate_training_deadline(state, &slot, seconds)?;
+            }
+            if kind == "MEETING" {
+                translate_meeting(state, &mut before, &slot, seconds)?;
+            }
+        }
+    }
+    translate_anchor(state, &mut before, &["building", "status", "labor", "lastUpdateTime"], seconds)?;
+    for slot in state.object_keys(&["building", "roomSlots"]).unwrap_or_default() {
+        let path = ["building", "roomSlots", &slot, "completeConstructTime"];
+        if state.get_i64(&["building", "roomSlots", &slot, "state"]) == Some(1) {
+            if let Some(deadline) = state.get_i64(&path).filter(|&deadline| deadline > now) {
+                state.set_i64(&path, deadline.saturating_sub(seconds).max(now))?;
+            }
+        }
+    }
+    let tendency_runs = ["clue", "tendencyRuns"];
+    if let Some(Value::Object(mut runs)) = ext_get(state, &tendency_runs) {
+        for run in runs.values_mut() {
+            if let Some(since) = run["since"].as_i64().filter(|&since| since > 0) {
+                run["since"] = Value::from(since.saturating_sub(seconds).max(1));
+            }
+        }
+        ext_set(state, &tendency_runs, Value::Object(runs))?;
+    }
+    ext_set_i64(state, CLOCK, now)?;
+    crate::recompute_char_scales_at(state, Some(package), now)?;
+    Ok(())
+}
+
+fn translate_anchor(
+    state: &mut PlayerState,
+    before: &mut PlayerState,
+    path: &[&str],
+    seconds: i64,
+) -> anyhow::Result<()> {
+    if let Some(value) = state.get_i64(path).filter(|&value| value > 0) {
+        if before.get_i64(path) != Some(value) {
+            state.set_i64(path, value.saturating_sub(seconds).max(1))?;
+        }
+    } else if let Some(value) = state.get_f64(path).filter(|&value| value > 0.0) {
+        if before.get_f64(path) != Some(value) {
+            state.set_f64(path, (value - seconds as f64).max(1.0))?;
+        }
+    }
+    Ok(())
+}
+
+fn translate_meeting(
+    state: &mut PlayerState,
+    before: &mut PlayerState,
+    slot: &str,
+    seconds: i64,
+) -> anyhow::Result<()> {
+    let path = ["building", "rooms", "MEETING", slot, "ownStock"];
+    if let Some(mut stock) = state.get(&path).and_then(|v| v.as_array().cloned()) {
+        let old = before.get(&path).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        // Existing stock and social expiry dates stay on the actual calendar.
+        // New entries use the simulation instant in their IDs to retain uniqueness.
+        let mut changed = false;
+        for clue in &mut stock {
+            if !old.iter().any(|item| item["id"] == clue["id"]) {
+                if let Some(expires) = clue["ts"].as_i64().filter(|&expires| expires > 0) {
+                    clue["ts"] = Value::from(expires.saturating_sub(seconds).max(1));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            state.set_value(&path, Value::Array(stock))?;
+        }
+    }
+    let path = ["clue", "guaranteeRun", slot];
+    if let Some(mut run) = ext_get(state, &path) {
+        for field in ["through", "warmup_start"] {
+            if let Some(ts) = run[field].as_i64().filter(|&ts| ts > 0) {
+                run[field] = Value::from(ts.saturating_sub(seconds).max(1));
+            }
+        }
+        ext_set(state, &path, run)?;
+    }
+    Ok(())
 }
 
 fn mood(state: &mut PlayerState, key: &str) -> f64 {

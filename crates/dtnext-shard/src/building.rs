@@ -29,6 +29,7 @@ const FALLBACK_REFRESH_SECONDS: i64 = 600;
 /// 单次 tick 允许的最大前移（防止损坏存档里的荒谬值）。
 const MAX_REFRESH_SECONDS: i64 = 7 * 24 * 3600;
 
+#[derive(Clone, Copy)]
 pub(super) struct BuildingTickResources<'a> {
     pub(super) formulas: &'a HashMap<String, ManufactFormula>,
     pub(super) constants: &'a BuildingConstants,
@@ -135,6 +136,22 @@ pub(super) fn tick_elapsed(
     crate::building_report::assist_report_record_favor(player, ts, &favor_before, &favor_after);
     refresh_events(player, formulas, trading, ts, package)?;
     Ok(true)
+}
+
+/// Run the same timeline as a natural sync, without leaving a future cursor or client event.
+pub(super) fn fast_forward(
+    state: &mut PlayerState,
+    resources: BuildingTickResources<'_>,
+    now: i64,
+    seconds: i64,
+) -> Result<()> {
+    let package = resources.package.ok_or_else(|| anyhow::anyhow!("基建快进需要内容包"))?;
+    tick_elapsed(state, resources, now, crate::persist::BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE)?;
+    dtnext_rules::accrue::fast_forward_work(
+        state, package, resources.constants, resources.formulas, resources.trading, resources.clue,
+        now, seconds,
+    )?;
+    refresh_events(state, resources.formulas, resources.trading, now, Some(package))
 }
 
 fn refresh_events(

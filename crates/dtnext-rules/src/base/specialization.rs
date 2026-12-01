@@ -560,6 +560,40 @@ pub(crate) fn read_skill(state: &mut PlayerState, inst: i64, index: i64) -> Opti
     list.get(index as usize).cloned()
 }
 
+/// Translate only the active room's skill deadline, not other troop timestamps.
+pub(crate) fn translate_training_deadline(
+    state: &mut PlayerState,
+    slot: &str,
+    seconds: i64,
+) -> Result<(), RuleError> {
+    let Some(room) = state.get(&["building", "rooms", "TRAINING", slot]) else {
+        return Ok(());
+    };
+    if !matches!(trainee_state(&room), 1 | 2) {
+        return Ok(());
+    }
+    let inst = trainee_inst(&room);
+    let Some(index) = room_trainee(&room)
+        .and_then(|t| t.get("targetSkill"))
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+    else {
+        return Ok(());
+    };
+    let Some(char) = crate::char_ops::char_object(state, inst) else { return Ok(()) };
+    let Some((_, template, profile)) = crate::char_ops::active_profile(&char) else {
+        return Ok(());
+    };
+    let Some(mut skills) = profile.get("skills").cloned() else { return Ok(()) };
+    if let Some(skill) = skills.as_array_mut().and_then(|skills| skills.get_mut(index)) {
+        if let Some(ts) = skill["completeUpgradeTime"].as_i64().filter(|&ts| ts > 0) {
+            skill["completeUpgradeTime"] = Value::from(ts.saturating_sub(seconds).max(1));
+            crate::char_ops::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)?;
+        }
+    }
+    Ok(())
+}
+
 /// 整体读改写技能数组：settle=true 结算专精，否则标记训练中。
 fn write_skill(
     state: &mut PlayerState,

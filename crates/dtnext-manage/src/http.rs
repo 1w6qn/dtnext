@@ -324,6 +324,13 @@ async fn route<B: Backend>(
                 };
                 operator_mail(state, uid, operation, rid).await
             }
+            ("players", uid, "building") if d == "fast-forward" => {
+                only_post(&method)?;
+                require_write(state, &headers)?;
+                let edit = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("基建快进需要 deltaTime（整数秒）"))?;
+                building_fast_forward(state, uid, edit, rid).await
+            }
             ("players", uid, "partitions") => {
                 only_get(&method)?;
                 partition(state, &headers, uid, d, rid).await
@@ -407,6 +414,22 @@ async fn use_gold_grant<B: Backend>(
             .ok_or_else(ApiError::unauthorized)?;
         grant.prepared = Some((before, new_gold));
     }
+    Ok(json_ok(rid, result))
+}
+
+async fn building_fast_forward<B: Backend>(
+    state: &State<B>, uid: &str, edit: dtnext_core::ops_building::FastForward, rid: &str,
+) -> Result<Response<Full<Bytes>>, ApiError> {
+    use dtnext_core::ops_building::FastForwardError;
+    let result = state.ctx.backend.building_fast_forward(uid, state.ctx.clock.server_time_seconds(), edit)
+        .await.map_err(|err| match err {
+            FastForwardError::Invalid => ApiError::invalid_param("deltaTime 必须为 1–86400 整数秒，expectedSerial 必须为非负整数"),
+            FastForwardError::Missing => ApiError::not_found("目标玩家或基建存档不存在"),
+            FastForwardError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_BUILDING_FAST_FORWARD_CONFLICT",
+                "快进序号或基建时钟已变化；请核对是否已提交，不要直接重发"),
+            FastForwardError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE,
+                "ADMIN_BUILDING_FAST_FORWARD_UNAVAILABLE", "快进未确认；用原序号重试不会重复快进"),
+        })?;
     Ok(json_ok(rid, result))
 }
 

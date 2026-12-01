@@ -383,7 +383,11 @@ async function openPlayer(uid, focus = true) {
     setText("detailVersion", player.version);
     setText("partitionMeta", "");
     setText("partitionView", "选择分区以查看内容");
-    renderPartitions(player.partitions || []);
+    const partitions = player.partitions || [];
+    renderPartitions(partitions);
+    $("buildingFastForward").hidden = state.readonly !== false || !partitions.includes("building");
+    setText("buildingFastForwardStatus", "");
+    $("buildingFastForwardButton").disabled = false;
     openBackups(player.uid);
     openOperatorMail(player.uid);
     selectRow("playerRows", "uid", player.uid);
@@ -451,6 +455,58 @@ async function loadPartition(button) {
     } else {
       handle(error);
     }
+  }
+}
+
+async function fastForwardBuilding(event) {
+  event.preventDefault();
+  const uid = state.uid;
+  const selection = state.playerRequest;
+  const deltaTime = $("buildingDelta").valueAsNumber;
+  const button = $("buildingFastForwardButton");
+  const isCurrent = () => state.uid === uid && state.playerRequest === selection;
+  if (!uid || button.disabled || state.readonly !== false || !Number.isInteger(deltaTime) ||
+      deltaTime < 1 || deltaTime > 86400) return;
+  button.disabled = true;
+  const path = "/players/" + encodeURIComponent(uid) + "/building/fast-forward";
+  const send = (body) => request(path, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+  });
+  let submitted = false;
+  try {
+    setText("buildingFastForwardStatus", "正在读取快进序号…");
+    const preview = await send({deltaTime});
+    if (!isCurrent()) return;
+    if (preview.uid !== uid || preview.applied !== false || !Number.isSafeInteger(preview.serial)) {
+      throw new Error("未收到有效的快进预览");
+    }
+    const confirmed = await confirmAction("基建快进",
+      "将 UID " + uid + " 的基建推进 " + numberFormat.format(deltaTime) + " 秒。此操作会保存进度，不修改其他玩法时钟。",
+      "确认快进", false);
+    if (!isCurrent()) return;
+    if (!confirmed) {
+      setText("buildingFastForwardStatus", "已取消");
+      return;
+    }
+    submitted = true;
+    const result = await send({deltaTime, expectedSerial: preview.serial});
+    if (!isCurrent()) return;
+    if (result.uid !== uid || result.applied !== true || result.serial !== preview.serial + 1) {
+      throw new Error("未收到有效的快进回执");
+    }
+    setText("buildingFastForwardStatus", "已快进 " + numberFormat.format(deltaTime) + " 秒，重新进入基建可刷新。");
+    const partition = $("partitionList").querySelector('button[data-key="building"]');
+    if (partition?.getAttribute("aria-pressed") === "true") void loadPartition(partition);
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (error.auth) handle(error);
+    else if (error.name !== "AbortError") {
+      setText("buildingFastForwardStatus", submitted
+        ? "未确认快进结果。请先查看基建进度，不要立即重复提交。"
+        : error.message);
+    }
+  } finally {
+    if (isCurrent()) button.disabled = false;
   }
 }
 
@@ -754,6 +810,7 @@ $("playerRows").addEventListener("click", (event) => {
   if (row) openPlayer(row.dataset.uid);
 });
 $("closePlayerBtn").addEventListener("click", () => closePlayer(true));
+$("buildingFastForward").addEventListener("submit", fastForwardBuilding);
 $("partitionList").addEventListener("click", (event) => {
   const button = event.target.closest("button[data-key]");
   if (button && state.uid) loadPartition(button);

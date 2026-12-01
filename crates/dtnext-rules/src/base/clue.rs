@@ -1118,6 +1118,16 @@ pub fn accrue_meeting(
     constants: &ClueConstants,
     now: i64,
 ) -> Result<MeetingAccrual, RuleError> {
+    accrue_meeting_interval(state, package, constants, now, now)
+}
+
+pub(crate) fn accrue_meeting_interval(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    constants: &ClueConstants,
+    now: i64,
+    calendar: i64,
+) -> Result<MeetingAccrual, RuleError> {
     let mut outcome = MeetingAccrual::default();
     let Some(package) = package else {
         return Ok(outcome);
@@ -1136,7 +1146,7 @@ pub fn accrue_meeting(
             continue;
         };
         let mut room = old.clone();
-        if refresh_daily_boundary(state, &mut room, now)? {
+        if refresh_daily_boundary(state, &mut room, calendar)? {
             outcome.changed = true;
         }
         let last = room

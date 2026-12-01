@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 mod elapsed;
 mod hire;
-pub use elapsed::{advance_building, building_clock, next_skill_boundary};
+pub use elapsed::{advance_building, building_clock, fast_forward_work, next_skill_boundary};
 pub(crate) use elapsed::project_labor_speed;
 pub(crate) use hire::{hire_stock_full, refresh_hire_timeline};
 pub use hire::{enable_hire_idle_mood, hire_idle_mood_enabled};

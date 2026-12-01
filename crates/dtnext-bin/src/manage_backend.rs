@@ -214,6 +214,18 @@ impl Backend for RouterBackend {
             .map_err(|_| GoldError::Storage)?
     }
 
+    async fn building_fast_forward(
+        &self, uid: &str, now: i64, edit: dtnext_core::ops_building::FastForward,
+    ) -> dtnext_core::ops_building::FastForwardResult {
+        use dtnext_core::ops_building::FastForwardError::Unavailable;
+        let (reply, result) = tokio::sync::oneshot::channel();
+        send(self.controls.handle_for(uid), ControlRequest::BuildingFastForward {
+            uid: uid.to_owned(), now, edit, reply,
+        }).map_err(|_| Unavailable)?;
+        tokio::time::timeout(CONTROL_TIMEOUT, result).await
+            .map_err(|_| Unavailable)?.map_err(|_| Unavailable)?
+    }
+
     async fn operator_backup(
         &self,
         uid: &str,
