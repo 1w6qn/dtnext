@@ -1407,7 +1407,10 @@ fn recompute_char_scales_inner(
     }
 
     // 时钟接管后，同一份中枢投影也用于计算实际心情速率。
-    let mut occupancy = RoomOccupancy::default();
+    let mut occupancy = RoomOccupancy {
+        faction_roster: control_faction_roster_enabled(state),
+        ..RoomOccupancy::default()
+    };
     for (slot_id, info) in slots.iter() {
         let chars = info
             .members
@@ -1562,7 +1565,7 @@ fn recompute_char_scales_inner(
                                         && (!buff.buff_id.starts_with("control_meeting&mp_cost")
                                             || control_members.iter().any(|(other, id)| {
                                                 *other != inst
-                                                    && char_in_faction(
+                                                    && occupancy.matches_faction(
                                                         package,
                                                         id,
                                                         FactionKind::Group,
@@ -2415,6 +2418,16 @@ const CONTROL_FACTION_MOOD: &[&str] = &["building", "controlFactionMoodSince"];
 const CONTROL_TRADE_THRESHOLD: &[&str] = &["building", "controlTradeThresholdSince"];
 const CONTROL_TRAINING_SCOPE: &[&str] = &["building", "controlTrainingScopeSince"];
 const CONTROL_STATIC_SKILL_SCOPE: &[&str] = &["building", "controlStaticSkillScopeSince"];
+const CONTROL_FACTION_ROSTER: &[&str] = &["building", "controlFactionRosterSince"];
+
+pub fn control_faction_roster_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONTROL_FACTION_ROSTER).is_some()
+}
+
+pub fn enable_control_faction_roster(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, CONTROL_FACTION_ROSTER, now)?;
+    Ok(())
+}
 
 pub fn control_expansion_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, CONTROL_EXPANSION).is_some()
@@ -2516,6 +2529,7 @@ struct RoomOccupancy {
     /// 每个房间槽位：(房间类型, 在岗干员 charId)。
     slots: Vec<(String, Vec<String>)>,
     training_specialization: bool,
+    faction_roster: bool,
 }
 fn training_specialization_active(state: &mut PlayerState, slot: &str, members: &[i64]) -> bool {
     if state.get_i64(&["building", "rooms", "TRAINING", slot, "trainee", "state"]) != Some(1) {
@@ -2533,6 +2547,15 @@ fn training_specialization_active(state: &mut PlayerState, slot: &str, members: 
 
 
 impl RoomOccupancy {
+    fn matches_faction(&self, package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
+        // “异格”按档案标记，其他技能名单有定义时不扩大到整国或整队。
+        if self.faction_roster && !(kind == FactionKind::Group && term.eq_ignore_ascii_case("sp")) {
+            matches_faction_roster(package, char_id, kind, term)
+        } else {
+            char_in_faction(package, char_id, kind, term)
+        }
+    }
+
     fn members(&self) -> impl Iterator<Item = &str> + '_ {
         self.slots
             .iter()
@@ -2542,7 +2565,7 @@ impl RoomOccupancy {
     /// 基建内在岗干员里属于该派系的人数。
     fn members_matching(&self, package: &Package, kind: FactionKind, term: &str) -> usize {
         self.members()
-            .filter(|char_id| char_in_faction(package, char_id, kind, term))
+            .filter(|char_id| self.matches_faction(package, char_id, kind, term))
             .count()
     }
 
@@ -2557,7 +2580,7 @@ impl RoomOccupancy {
             .iter()
             .filter(|(room, _)| room != excluded_room)
             .flat_map(|(_, chars)| chars)
-            .filter(|char_id| char_in_faction(package, char_id, kind, term))
+            .filter(|char_id| self.matches_faction(package, char_id, kind, term))
             .count()
     }
 
@@ -2575,7 +2598,7 @@ impl RoomOccupancy {
             .map(|(_, chars)| {
                 chars
                     .iter()
-                    .filter(|char_id| char_in_faction(package, char_id, kind, term))
+                    .filter(|char_id| self.matches_faction(package, char_id, kind, term))
                     .count()
             })
             .sum()
@@ -2596,7 +2619,7 @@ impl RoomOccupancy {
             .filter(|(_, chars)| {
                 chars
                     .iter()
-                    .filter(|char_id| char_in_faction(package, char_id, kind, term))
+                    .filter(|char_id| self.matches_faction(package, char_id, kind, term))
                     .count()
                     >= need
             })
@@ -2767,7 +2790,7 @@ fn control_coefficient_value(
         let (kind, term) = parse_faction_term(description)?;
         // 「一起工作」指的是另一名干员（持有者自身属该派系时不算）。
         let matched = members.iter().any(|(inst, char_id)| {
-            *inst != self_inst && char_in_faction(package, char_id, kind, term)
+            *inst != self_inst && occupancy.matches_faction(package, char_id, kind, term)
         });
         return Some((target, if matched { base } else { 0.0 }));
     }
@@ -2888,9 +2911,11 @@ fn char_in_faction(package: &Package, char_id: &str, kind: FactionKind, term: &s
 }
 
 pub(crate) fn matches_described_faction(package: &Package, char_id: &str, desc: &str) -> bool {
-    let Some((kind, term)) = parse_faction_term(desc) else {
-        return false;
-    };
+    parse_faction_term(desc)
+        .is_some_and(|(kind, term)| matches_faction_roster(package, char_id, kind, term))
+}
+
+fn matches_faction_roster(package: &Package, char_id: &str, kind: FactionKind, term: &str) -> bool {
     let namespace = match kind {
         FactionKind::Group => "g",
         FactionKind::Nation => "nation",
@@ -3008,7 +3033,7 @@ fn control_projection_from_active(
                     if let Some((kind, term)) = parse_faction_term(desc) {
                         let count = members
                             .iter()
-                            .filter(|(_, other)| char_in_faction(package, other, kind, term))
+                            .filter(|(_, other)| occupancy.matches_faction(package, other, kind, term))
                             .count();
                         value = base * count as f64;
                     }
@@ -3465,7 +3490,10 @@ pub fn recompute_control_projection(
         return Ok(ControlProjection::default());
     };
     let mut control_slot: Option<(String, Vec<i64>)> = None;
-    let mut occupancy = RoomOccupancy::default();
+    let mut occupancy = RoomOccupancy {
+        faction_roster: control_faction_roster_enabled(state),
+        ..RoomOccupancy::default()
+    };
     let mut room_slots: Vec<(String, String, i64, Vec<i64>)> = Vec::new();
     for slot_id in slot_keys {
         let room_type = state
