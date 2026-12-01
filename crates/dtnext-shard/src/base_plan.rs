@@ -14,6 +14,9 @@ use super::persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE;
 
 mod orundum;
 pub use orundum::OrundumPlan;
+mod schedule;
+use schedule::Shift;
+pub use schedule::{VisitInterval, VisitSchedule, Weekday, WeeklyVisits};
 
 const GOLD_BAR: &str = "3003";
 const LMD: &str = "4001";
@@ -33,6 +36,7 @@ pub struct Options {
     pub boost_beam: usize,
     pub drain_natural_drones: bool,
     pub shift_pattern: Vec<i64>,
+    pub visit_schedule: Option<VisitSchedule>,
     pub objective: Objective,
     pub lmd_weight: i64,
     pub exp_weight: i64,
@@ -63,6 +67,7 @@ impl Default for Options {
             boost_beam: 3,
             drain_natural_drones: false,
             shift_pattern: Vec::new(),
+            visit_schedule: None,
             objective: Objective::Lmd,
             lmd_weight: 1,
             exp_weight: 1,
@@ -1052,8 +1057,7 @@ impl Model<'_> {
     fn search_shift(
         &self,
         mut parent: Node,
-        start: i64,
-        end: i64,
+        shift: Shift,
         options: &Options,
         evaluated: &mut usize,
         orundum_active: Option<bool>,
@@ -1074,7 +1078,7 @@ impl Model<'_> {
                 }
                 *evaluated += 1;
                 if let Some(scored) =
-                    self.evaluate(&parent, &plan, start, end, budget, true, orundum_active)?
+                    self.evaluate(&parent, &plan, shift, budget, true, orundum_active)?
                 {
                     next.push((plan, scored));
                 }
@@ -1103,7 +1107,7 @@ impl Model<'_> {
             for (prefix, _) in finalists.iter().take(3) {
                 let mut start_state = parent.state.fork();
                 if self
-                    .apply_actions(&mut start_state, prefix, start)?
+                    .apply_actions(&mut start_state, prefix, shift.start)?
                     .is_none()
                 {
                     continue;
@@ -1125,19 +1129,29 @@ impl Model<'_> {
         &self,
         parent: &Node,
         actions: &[Action],
-        start: i64,
-        end: i64,
+        shift: Shift,
         drone_budget: i64,
         enforce_production: bool,
         orundum_active: Option<bool>,
     ) -> Result<Option<Node>> {
+        let Shift {
+            start,
+            end,
+            visit_at_start,
+            visit_at_end,
+        } = shift;
+        debug_assert!(shift.can_plan() || (actions.is_empty() && orundum_active.is_none()));
+        let manage_orundum = enforce_production && self.options.orundum.is_some();
         let mut next = parent.fork();
         let state = &mut next.state;
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
         let exp_before = self.experience(state);
         let orundum_before = orundum::balance(state);
-        let orundum_inputs = orundum_active
-            .and(self.options.orundum.as_ref())
+        let orundum_inputs = self
+            .options
+            .orundum
+            .as_ref()
+            .filter(|_| manage_orundum && visit_at_end)
             .map(|plan| {
                 self.formulas[&plan.formula]
                     .costs
@@ -1148,7 +1162,7 @@ impl Model<'_> {
             })
             .unwrap_or_default();
         let mut required = Vec::new();
-        if enforce_production {
+        if enforce_production && shift.can_plan() {
             for room in &self.rooms {
                 if let Some(recipe) = &room.production.mandatory {
                     let active =
@@ -1178,94 +1192,99 @@ impl Model<'_> {
         let recovered = drone_balance(state).saturating_sub(before_tick).max(0);
         next.recovered = next.recovered.saturating_add(recovered);
 
-        let collect: Vec<_> = self
-            .rooms
-            .iter()
-            .filter(|r| r.kind == "MANUFACTURE")
-            .filter(|room| {
-                current_formula(state, &room.id).is_some_and(|id| {
-                    self.formulas.get(&id).is_some_and(|f| {
-                        f.item_id == GOLD_BAR
-                            || room.production.enabled && free_formula(f)
-                            || orundum_active.is_some()
-                                && self.options.orundum.as_ref().is_some_and(|o| {
-                                    o.manufacture_slot == room.id && o.formula == id
-                                })
+        let (end_ops, deliveries, used, orundum_drones) = if visit_at_end {
+            let collect: Vec<_> = self
+                .rooms
+                .iter()
+                .filter(|r| r.kind == "MANUFACTURE")
+                .filter(|room| {
+                    current_formula(state, &room.id).is_some_and(|id| {
+                        self.formulas.get(&id).is_some_and(|f| {
+                            f.item_id == GOLD_BAR
+                                || room.production.enabled && free_formula(f)
+                                || manage_orundum
+                                    && self.options.orundum.as_ref().is_some_and(|o| {
+                                        o.manufacture_slot == room.id && o.formula == id
+                                    })
+                        })
                     })
                 })
-            })
-            .map(|r| r.id.clone())
-            .collect();
-        if !collect.is_empty() {
-            rules::settle_manufacture(
-                state,
-                Some(self.package),
-                self.tick.formulas,
-                &collect,
-                1,
-                self.input_capacity,
-                end,
-            )?;
-        }
-        let mut end_ops = Vec::new();
-        if !collect.is_empty() {
-            end_ops.push(collect_action(&collect));
-        }
-        let mut deliveries = self.deliver(state, end)?;
-        if orundum_active.is_some() {
-            deliveries.extend(self.deliver_orundum(state, end, None)?);
-        }
-        end_ops.extend(deliveries.iter().map(delivery_action));
-        let available = drone_budget
-            .saturating_sub(next.drones)
-            .min(drone_balance(state))
-            .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
-        let mut used = 0;
-        if available > used && self.options.drone_priority != DronePriority::TradeFirst {
-            let exp = self.boost_experience(state, end, available - used)?;
-            *state = exp.state;
-            used += exp.cost;
-            end_ops.extend(exp.actions);
-        }
-        let orundum_drones = if available > used
-            && orundum_active.is_some()
-            && self.options.drone_priority != DronePriority::ExperienceOnly
-        {
-            self.boost_orundum_orders(
-                state,
-                end,
-                available - used,
-                orundum_before.saturating_sub(parent.orundum),
-                &mut end_ops,
-                &mut deliveries,
-            )?
+                .map(|r| r.id.clone())
+                .collect();
+            if !collect.is_empty() {
+                rules::settle_manufacture(
+                    state,
+                    Some(self.package),
+                    self.tick.formulas,
+                    &collect,
+                    1,
+                    self.input_capacity,
+                    end,
+                )?;
+            }
+            let mut end_ops = Vec::new();
+            if !collect.is_empty() {
+                end_ops.push(collect_action(&collect));
+            }
+            let mut deliveries = self.deliver(state, end)?;
+            if manage_orundum {
+                deliveries.extend(self.deliver_orundum(state, end, None)?);
+            }
+            end_ops.extend(deliveries.iter().map(delivery_action));
+            let available = drone_budget
+                .saturating_sub(next.drones)
+                .min(drone_balance(state))
+                .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
+            let mut used = 0;
+            if available > used && self.options.drone_priority != DronePriority::TradeFirst {
+                let exp = self.boost_experience(state, end, available - used)?;
+                *state = exp.state;
+                used += exp.cost;
+                end_ops.extend(exp.actions);
+            }
+            let orundum_drones = if available > used
+                && manage_orundum
+                && self.options.drone_priority != DronePriority::ExperienceOnly
+            {
+                self.boost_orundum_orders(
+                    state,
+                    end,
+                    available - used,
+                    orundum_before.saturating_sub(parent.orundum),
+                    &mut end_ops,
+                    &mut deliveries,
+                )?
+            } else {
+                0
+            };
+            used += orundum_drones;
+            if available > used && self.options.drone_priority != DronePriority::ExperienceOnly {
+                let boost = self.boost_plan(state, end, available - used)?;
+                *state = boost.state;
+                used += boost.cost;
+                end_ops.extend(boost.actions);
+                deliveries.extend(boost.deliveries);
+            }
+            if available > used
+                && self.options.drone_priority == DronePriority::TradeFirst
+                && self.rooms.iter().any(|r| r.production.enabled)
+            {
+                let exp = self.boost_experience(state, end, available - used)?;
+                *state = exp.state;
+                used += exp.cost;
+                end_ops.extend(exp.actions);
+            }
+            if self.drain_natural_drones && drone_budget > 0 && available > used {
+                let tail = self.drain_drones(state, end, available - used)?;
+                *state = tail.state;
+                used += tail.cost;
+                end_ops.extend(tail.actions);
+                deliveries.extend(tail.deliveries);
+            }
+            (end_ops, deliveries, used, orundum_drones)
         } else {
-            0
+            (Vec::new(), Vec::new(), 0, 0)
         };
-        used += orundum_drones;
-        if available > used && self.options.drone_priority != DronePriority::ExperienceOnly {
-            let boost = self.boost_plan(state, end, available - used)?;
-            *state = boost.state;
-            used += boost.cost;
-            end_ops.extend(boost.actions);
-            deliveries.extend(boost.deliveries);
-        }
-        if available > used
-            && self.options.drone_priority == DronePriority::TradeFirst
-            && self.rooms.iter().any(|r| r.production.enabled)
-        {
-            let exp = self.boost_experience(state, end, available - used)?;
-            *state = exp.state;
-            used += exp.cost;
-            end_ops.extend(exp.actions);
-        }
-        if self.drain_natural_drones && drone_budget > 0 && available > used {
-            let tail = self.drain_drones(state, end, available - used)?;
-            *state = tail.state;
-            used += tail.cost;
-            end_ops.extend(tail.actions);
-            deliveries.extend(tail.deliveries);
-        }
         next.drones += used;
         let drones_left = drone_balance(state);
         let delta = state
@@ -1307,7 +1326,7 @@ impl Model<'_> {
         next.orders += deliveries.len();
         next.changes += applied.len();
         next.steps.push(
-            json!({"from": start, "through": end, "netLmd": delta, "netExp": exp_delta, "netOrundum": orundum_delta, "goldBars": next.bars,
+            json!({"from": start, "through": end, "visitAtStart": visit_at_start, "visitAtEnd": visit_at_end, "netLmd": delta, "netExp": exp_delta, "netOrundum": orundum_delta, "goldBars": next.bars,
             "staffRoomsChanged": staff_rooms_changed, "orundumDrones": orundum_drones,
             "orundumMaterialsSpent": orundum_materials_spent, "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used,
             "naturalDronesRecovered": recovered, "dronesLeft": drones_left}),
@@ -1506,6 +1525,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
     let finish = start
         .checked_add(options.hours * 3600)
         .ok_or_else(|| anyhow::anyhow!("time overflow"))?;
+    let shifts = schedule::shifts(&options, start, finish)?;
     let formulas = rules::load_manufact_formulas(package);
     let constants = rules::accrue::load_building_constants(package);
     let trading = rules::load_trading_constants(package);
@@ -1753,18 +1773,11 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
     };
     let mut frontier = vec![baseline.fork()];
     let mut evaluated = 0;
-    let mut now = start;
-    let mut shift = 0;
-    while now < finish {
-        let hours = if options.shift_pattern.is_empty() {
-            options.shift_hours
-        } else {
-            options.shift_pattern[shift % options.shift_pattern.len()]
-        };
-        shift += 1;
-        let end = now.saturating_add(hours * 3600).min(finish);
+    for (i, period) in shifts.into_iter().enumerate() {
+        let shift = i + 1;
+        let end = period.end;
         baseline = model
-            .evaluate(&baseline, &[], now, end, 0, false, None)?
+            .evaluate(&baseline, &[], period, 0, false, None)?
             .ok_or_else(|| {
                 anyhow::anyhow!("existing assignment violates the opening gold reserve")
             })?;
@@ -1775,13 +1788,18 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             &[None]
         };
         for mut parent in frontier {
-            if options.refine_rounds == 0 {
+            if !period.can_plan() {
+                evaluated += 1;
+                if let Some(child) = model.evaluate(&parent, &[], period, budget, true, None)? {
+                    candidates.push(child);
+                }
+            } else if options.refine_rounds == 0 {
                 let actions = model.actions(&mut parent.state, options.branches);
                 for &mode in modes {
                     for plan in &actions {
                         evaluated += 1;
                         if let Some(child) =
-                            model.evaluate(&parent, plan, now, end, budget, true, mode)?
+                            model.evaluate(&parent, plan, period, budget, true, mode)?
                         {
                             candidates.push(child);
                         }
@@ -1791,8 +1809,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
                 for &mode in modes {
                     candidates.extend(model.search_shift(
                         parent.fork(),
-                        now,
-                        end,
+                        period,
                         &options,
                         &mut evaluated,
                         mode,
@@ -1887,7 +1904,6 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             candidates.truncate(options.beam);
         }
         frontier = candidates;
-        now = end;
     }
     let best = &frontier[0];
     Ok(json!({

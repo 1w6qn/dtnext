@@ -58,6 +58,7 @@ fn main() -> Result<()> {
     options.shift_hours = args.shift_hours.unwrap_or(options.shift_hours);
     if args.shift_hours.is_some() {
         options.shift_pattern.clear();
+        options.visit_schedule = None;
     }
     options.beam = args.beam.unwrap_or(options.beam);
     options.branches = args.branches.unwrap_or(options.branches);
