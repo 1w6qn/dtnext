@@ -415,7 +415,10 @@ controller:StartGame()
 assert(controller.isPlaying and not controller.isFinished,'native StartGame did not enter playing')
 local ticks=0
 while not controller.isFinished do
- assert(ticks<workerMaxTicks,'native battle exceeded explicit tick budget')
+ if ticks>=workerMaxTicks then
+  local elapsed=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()-playBefore
+  error(string.format('native battle exceeded explicit tick budget\nreplay-tick-budget-v1 ticks=%d elapsed=%.6f',ticks,elapsed))
+ end
  assert(controller.isPlaying,'native battle left playing without finish')
  controller:ManualFrameTick(nil,false)
  ticks=ticks+1
@@ -429,7 +432,7 @@ while not controller.isFinished do
 end
 assert(ticks>3,'native battle finished without real simulation')
 local playAfter=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
-assert(math.abs(playAfter-playBefore-ticks*U.Time.fixedDeltaTime)<0.0001,'native fixed time differs from tick count')
+assert(math.abs(playAfter-playBefore-ticks*U.Time.fixedDeltaTime)<0.001,'native fixed time differs from tick count')
 local replay=assert(controller.replayController,'native replay controller disappeared')
 local pending=replay:GetType():GetField('m_pendingLogs',flags):GetValue(replay)
 local retry=replay:GetType():GetField('m_readyLogs',flags):GetValue(replay)

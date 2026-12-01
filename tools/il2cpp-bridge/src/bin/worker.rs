@@ -1,6 +1,6 @@
 //! Isolated graphics-off Unity worker; never starts the installed game executable.
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, error::ErrorKind};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -13,7 +13,8 @@ struct Args {
     script: Option<PathBuf>,
     #[arg(long, default_value = "worker-report.json")]
     report: PathBuf,
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u64).range(2..=120))]
+    /// Wall-clock limit; above 120 seconds requires a scripted owned worker.
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u64).range(2..=300))]
     timeout_seconds: u64,
     /// End only this process after its task report is durably written.
     #[arg(long)]
@@ -22,6 +23,13 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if args.timeout_seconds > 120 && (args.script.is_none() || !args.owned_process_exit || args.self_test) {
+        clap::Error::raw(
+            ErrorKind::ArgumentConflict,
+            "timeouts above 120 seconds require --script and --owned-process-exit (without --self-test)",
+        )
+        .exit();
+    }
     #[cfg(windows)]
     {
         il2cpp_bridge::windows::worker::run(
