@@ -436,7 +436,8 @@ local checkpointJson=''
 local replayBefore=controller.replayController
 local checkpointTick=workerObserveTick or workerPredictTick
 local checkpointPending,checkpointRetry
-if checkpointTick then
+local previousConsumed,rewindPrevious,rewindConsumed=0,nil,nil
+if checkpointTick or workerRewindOperation then
  assert(countBefore==0 and math.abs(playBefore)<0.000001,'native battle did not start at tick zero')
  assert(replayBefore and controller.isAutoReplayOn,'native checkpoint requires active client replay')
  local replayType=replayBefore:GetType()
@@ -463,13 +464,14 @@ local function observeCheckpoint()
   ..',"trivial":'..rngJson(workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial),trivialAtStart)..'}}'
 end
 if checkpointTick==0 then observeCheckpoint() end
+local isObservation=workerObserveTick~=nil or workerRewindOperation~=nil
 local firstUnsyncedTick,firstBelowSavedHpTick,replaySavedHp
 if workerNativeAutoDeploy then
  assert(controller.isAutoReplayOn,'native auto-deploy did not start')
  replaySavedHp=assert(controller.replayController,'native auto-deploy controller missing').savedRemainingLifePoint
  assert(type(replaySavedHp)=='number' and replaySavedHp>=0,'native saved life point unavailable')
 end
-while not controller.isFinished and not (workerObserveTick and checkpointJson~='') do
+while not controller.isFinished and not (isObservation and checkpointJson~='') do
  if ticks>=workerMaxTicks then
   local elapsed=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()-playBefore
   error(string.format('native battle exceeded explicit tick budget\nreplay-tick-budget-v1 ticks=%d elapsed=%.6f',ticks,elapsed))
@@ -486,7 +488,16 @@ while not controller.isFinished and not (workerObserveTick and checkpointJson~='
   assert(not controller:IsAutoBattleUnsync(),'native replay prefix desynchronized before checkpoint')
   if ticks==checkpointTick then observeCheckpoint() end
  end
- if workerObserveTick and checkpointJson~='' then break end
+ if workerRewindOperation then
+  assert(not controller:IsAutoBattleUnsync(),'native replay desynchronized before requested operation')
+  local consumed=journal.logs.Count-checkpointPending.Count
+  if consumed>=workerRewindOperation then
+   observeCheckpoint()
+   rewindPrevious,rewindConsumed=previousConsumed,consumed
+  end
+  previousConsumed=consumed
+ end
+ if isObservation and checkpointJson~='' then break end
  if ticks%workerBatchTicks==0 then
   workerPresentation.apply()
   local c=CS.Torappu.Battle.BattleController.fixedFrameCnt
@@ -494,11 +505,16 @@ while not controller.isFinished and not (workerObserveTick and checkpointJson~='
   assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
  end
 end
-if workerObserveTick then
+if isObservation then
  assert(checkpointJson~='','native battle finished before checkpoint')
+ local rewindJson=''
+ if workerRewindOperation then
+  rewindJson=',"operationBoundary":{"requested":'..workerRewindOperation..',"from":'..(rewindPrevious+1)
+   ..',"through":'..rewindConsumed..'}'
+ end
  local observed='{"schemaVersion":1,"source":"native-il2cpp","stageId":'
   ..CS.Newtonsoft.Json.JsonConvert.SerializeObject(workerStageId)..',"levelId":'
-  ..CS.Newtonsoft.Json.JsonConvert.SerializeObject(workerLevelId)..checkpointJson..'}'
+  ..CS.Newtonsoft.Json.JsonConvert.SerializeObject(workerLevelId)..checkpointJson..rewindJson..'}'
  local out=assert(io.open(workerResultPath..'.partial','wb'))
  assert(out:write(observed));assert(out:close())
  assert(os.rename(workerResultPath..'.partial',workerResultPath))
