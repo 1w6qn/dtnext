@@ -229,6 +229,7 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
     prefix += "\nlocal workerNativeAutoDeploy=" + ("true" if bindings.get("nativeAutoDeploy") else "false")
     for field, name in (("observeTick", "workerObserveTick"), ("predictTick", "workerPredictTick")):
         prefix += "\nlocal " + name + "=" + (str(bindings[field]) if field in bindings else "nil")
+    prefix += "\nlocal workerRewindOperation=" + (str(bindings["rewindOperation"]) if "rewindOperation" in bindings else "nil")
     prefix += "\nlocal workerResultPath=" + lua_string(destination.as_posix())
     prefix += f"\nlocal workerMaxTicks={max_ticks}\nlocal workerBatchTicks={batch_ticks}\n"
     prefix += "local workerDbProfile=" + lua_string(db_profile) + "\n"
@@ -424,7 +425,7 @@ def replay_budget_diagnostic(probe, timeout, max_ticks):
 
 def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
              presentation_profile="full", *, experimental=False, native_auto_deploy=False,
-             predict_tick=None, observe_tick=None, checkpoint_proof=None):
+             predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None):
     _db_profile_names(db_profile)
     _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
           "Unknown presentation profile")
@@ -438,6 +439,11 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
         _need(_integer(request["journal"]["metadata"].get("remainingLifePoint")),
               "Native auto-deploy needs a saved Journal with recorded remaining life points")
     boundary = predict_tick if predict_tick is not None else observe_tick
+    observing = observe_tick is not None or rewind_operation is not None
+    if rewind_operation is not None:
+        _need(boundary is None and not native_auto_deploy
+              and _integer(rewind_operation, 1, len(request["journal"]["logs"])),
+              "Rewind operation must be an existing 1-based Journal operation")
     if boundary is not None:
         _need(_integer(boundary, 0, max_ticks - 1) and not native_auto_deploy
               and (predict_tick is None or observe_tick is None), "Invalid or conflicting replay checkpoint")
@@ -462,6 +468,8 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     bindings = build_bindings(working, experimental=experimental)
     if observe_tick is not None:
         bindings["observeTick"] = observe_tick
+    if rewind_operation is not None:
+        bindings["rewindOperation"] = rewind_operation
     if predict_tick is not None:
         bindings["predictTick"] = predict_tick
     bindings["nativeAutoDeploy"] = native_auto_deploy
@@ -517,7 +525,7 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
               "Native task did not report a completed successful phase")
         _need(raw.get("blockedNetworkCalls") == 0, "Native task attempted a network operation")
         details = raw.get("details", {})
-        marker = "native-replay-checkpoint-v1" if observe_tick is not None else "native-replay-stats-v1"
+        marker = "native-replay-checkpoint-v1" if observing else "native-replay-stats-v1"
         _need(details.get("results") and details["results"][0].startswith(marker + "\n"),
               "Native task did not finish the expected battle/stats pipeline")
         unity_log = output / "probe/native-report.unity.log"
@@ -529,13 +537,23 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
         raw_result = _json(native_bytes)
         witness_engine = {"gameAssemblySha256": GAME_ASSEMBLY_SHA256, "resourceIndexSha256": RESOURCE_INDEX_SHA256,
                           "scene": scene_provenance, "dbProfile": db_profile, "presentationProfile": presentation_profile}
-        if observe_tick is not None:
+        if observing:
             observed = raw_result.get("checkpoint")
             _need(raw_result.get("schemaVersion") == 1 and raw_result.get("source") == "native-il2cpp"
                   and all(raw_result.get(k) == request[k] for k in ("stageId", "levelId"))
-                  and isinstance(observed, dict) and observed.get("tick") == boundary
+                  and isinstance(observed, dict) and _integer(observed.get("tick"), 0, max_ticks)
+                  and (rewind_operation is not None or observed["tick"] == boundary)
                   and _integer(observed.get("operationsThroughTick"), 0, len(working["journal"]["logs"])),
                   "Native run did not establish the requested checkpoint")
+            if rewind_operation is not None:
+                group = raw_result.get("operationBoundary")
+                total = observed["operationsThroughTick"]
+                _need(isinstance(group, dict) and group.get("requested") == rewind_operation
+                      and _integer(group.get("from"), 1, rewind_operation)
+                      and group.get("through") == total and total >= rewind_operation,
+                      "Native operation boundary could not be verified")
+                result["rewind"] = {**group, "tick": observed["tick"], "policy": "after-native-tick",
+                                    "operation": request["journal"]["logs"][rewind_operation - 1]}
             result.update(status="checkpoint-observed", completed=True, scoreEligible=False,
                           checkpointProof={"requestSha256": src_hash, "checkpoint": observed, "engine": witness_engine})
             (output / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf8")
@@ -619,7 +637,8 @@ def main():
     parser.add_argument("--native-auto-deploy", action="store_true",
                         help="Report the game's natural auto-deploy outcome separately from strict scoring")
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--observe-at-tick", type=int, help="Observe a native boundary while retaining the original Journal")
+    modes.add_argument("--observe-at-tick", "--rewind-to-tick", type=int, help="Observe a native boundary while retaining the original Journal")
+    modes.add_argument("--rewind-to-operation", type=int, help="Observe the end of the native tick consuming this 1-based operation")
     modes.add_argument("--predict-from-tick", type=int, help="Rebuild the native prefix and continue without future input")
     parser.add_argument("--checkpoint-proof", type=Path, help="Observation result to verify the rebuilt prefix against")
     args = parser.parse_args()
@@ -634,7 +653,7 @@ def main():
                           args.timeout, args.max_ticks, args.batch_ticks, args.db_profile, args.presentation_profile,
                           experimental=args.experimental, native_auto_deploy=args.native_auto_deploy,
                           predict_tick=args.predict_from_tick, observe_tick=args.observe_at_tick,
-                          checkpoint_proof=proof)
+                          checkpoint_proof=proof, rewind_operation=args.rewind_to_operation)
     except (NativeReplayError, ReplayInputError, ValueError, OSError, KeyError, RecursionError) as error:
         print(json.dumps({"status": "invalid", "completed": False, "battleStatsProduced": False,
                           "error": str(error)[:1000]}, ensure_ascii=False))
