@@ -27,6 +27,7 @@ local function reloadOverlay(sources)
       if replacement.touchEnabled then replacement:ClampToSafeArea(true)
       else replacement.panelRect.anchoredPosition=CS.UnityEngine.Vector2(old.panelX, old.panelY) end
     end
+    if replacement.SetWide then replacement:SetWide(old.wide==true) end
     replacement:SyncScene()
     replacement:SetVisible(old.visible==true)
     replacement:Select(old.selected or 'home')
