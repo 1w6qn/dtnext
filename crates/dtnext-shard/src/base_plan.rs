@@ -6,6 +6,7 @@ use anyhow::{Result, bail, ensure};
 use dtnext_data::Package;
 use dtnext_rules as rules;
 use dtnext_state::PlayerState;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::building::{self, BuildingTickResources};
@@ -15,6 +16,8 @@ const GOLD_BAR: &str = "3003";
 const LMD: &str = "4001";
 const LOW_MOOD: f64 = rules::FULL_AP as f64 / 3.0;
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "snake_case")]
 pub struct Options {
     pub start: Option<i64>,
     pub hours: i64,
@@ -26,6 +29,95 @@ pub struct Options {
     pub max_drones: i64,
     pub boost_beam: usize,
     pub drain_natural_drones: bool,
+    pub shift_pattern: Vec<i64>,
+    pub objective: Objective,
+    pub lmd_weight: i64,
+    pub exp_weight: i64,
+    pub min_lmd: i64,
+    pub min_exp: i64,
+    pub end_gold_reserve: Option<i64>,
+    pub max_drones_per_shift: Option<i64>,
+    pub drone_priority: DronePriority,
+    pub default_production: Option<Production>,
+    pub room_production: BTreeMap<String, Production>,
+    pub change_staff: bool,
+    pub locked_rooms: BTreeSet<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            start: None,
+            hours: 48,
+            shift_hours: 8,
+            beam: 4,
+            branches: 24,
+            refine_rounds: 0,
+            gold_reserve: None,
+            max_drones: 0,
+            boost_beam: 3,
+            drain_natural_drones: false,
+            shift_pattern: Vec::new(),
+            objective: Objective::Lmd,
+            lmd_weight: 1,
+            exp_weight: 1,
+            min_lmd: 0,
+            min_exp: 0,
+            end_gold_reserve: None,
+            max_drones_per_shift: None,
+            drone_priority: DronePriority::TradeFirst,
+            default_production: None,
+            room_production: BTreeMap::new(),
+            change_staff: true,
+            locked_rooms: BTreeSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Objective {
+    #[default]
+    Lmd,
+    Experience,
+    Balanced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DronePriority {
+    TradeFirst,
+    ExperienceFirst,
+    ExperienceOnly,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Production {
+    Mode(ProductionMode),
+    Formula(ExactFormula),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExactFormula {
+    pub formula: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProductionMode {
+    Keep,
+    Gold,
+    Experience,
+    Auto,
+}
+
+#[derive(Default)]
+struct RoomProduction {
+    options: Vec<String>,
+    mandatory: Option<String>,
+    enabled: bool,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -56,7 +148,8 @@ struct Room {
     id: String,
     kind: String,
     seats: usize,
-    original_formula: Option<String>,
+    production: RoomProduction,
+    auto_assignment: bool,
 }
 
 struct Model<'a> {
@@ -70,11 +163,14 @@ struct Model<'a> {
     input_capacity: i64,
     boost_beam: usize,
     drain_natural_drones: bool,
+    options: &'a Options,
+    exp_items: BTreeMap<String, i64>,
 }
 
 struct Node {
     state: PlayerState,
     lmd: i64,
+    exp: i64,
     bars: i64,
     orders: usize,
     changes: usize,
@@ -88,6 +184,7 @@ impl Node {
         Self {
             state: self.state.fork(),
             lmd: self.lmd,
+            exp: self.exp,
             bars: self.bars,
             orders: self.orders,
             changes: self.changes,
@@ -97,18 +194,10 @@ impl Node {
         }
     }
 
-    fn order(&self) -> (i64, i64, std::cmp::Reverse<i64>, std::cmp::Reverse<usize>) {
-        (
-            self.lmd,
-            self.bars,
-            std::cmp::Reverse(self.drones),
-            std::cmp::Reverse(self.changes),
-        )
-    }
-
     fn json(&self, hours: i64) -> Value {
         json!({
             "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
+            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
             "decisionActions": self.changes, "dronesSpent": self.drones,
             "naturalDronesRecovered": self.recovered, "shifts": self.steps
@@ -148,6 +237,55 @@ fn free_formula(f: &rules::ManufactFormula) -> bool {
 }
 
 impl Model<'_> {
+    fn experience(&self, state: &mut PlayerState) -> i64 {
+        self.exp_items
+            .iter()
+            .map(|(id, exp)| state.inventory_count(id).saturating_mul(*exp))
+            .fold(0_i64, i64::saturating_add)
+    }
+
+    fn rank(&self, node: &Node, terminal: bool) -> (i128, i64, i64, i64, i128, i64, i128) {
+        let legacy = self.options.objective == Objective::Lmd && self.options.min_exp == 0;
+        let (main, secondary, tertiary) = match self.options.objective {
+            Objective::Lmd => (i128::from(node.lmd), if legacy { 0 } else { node.exp }, 0),
+            Objective::Experience => (i128::from(node.exp), node.lmd, 0),
+            Objective::Balanced => (
+                i128::from(node.lmd) * i128::from(self.options.lmd_weight)
+                    + i128::from(node.exp) * i128::from(self.options.exp_weight),
+                node.lmd,
+                node.exp,
+            ),
+        };
+        // 相同目标收益时，仍优先缩小最低收益缺口。
+        let remaining = if terminal {
+            0
+        } else {
+            -i128::from(self.options.min_exp.saturating_sub(node.exp).max(0))
+                - i128::from(self.options.min_lmd.saturating_sub(node.lmd).max(0))
+        };
+        if terminal {
+            (
+                main,
+                secondary,
+                tertiary,
+                -node.drones,
+                -(node.changes as i128),
+                node.bars,
+                0,
+            )
+        } else {
+            (
+                main,
+                secondary,
+                tertiary,
+                node.bars,
+                remaining,
+                -node.drones,
+                -(node.changes as i128),
+            )
+        }
+    }
+
     fn tick(&self, state: &mut PlayerState, ts: i64) -> Result<()> {
         building::tick_elapsed(
             state,
@@ -190,19 +328,27 @@ impl Model<'_> {
         let mut refreshed_all = Vec::new();
         let mut taken = BTreeSet::new();
         for (index, r) in self.rooms.iter().enumerate() {
-            if r.kind == "MANUFACTURE" {
+            if r.kind == "MANUFACTURE" && r.production.mandatory.is_none() {
                 let current = current_formula(state, &r.id);
                 let active =
                     state.get_i64(&["building", "rooms", "MANUFACTURE", &r.id, "state"]) == Some(1);
-                if !active || current.as_deref() != Some(&self.gold_formula) {
-                    let action = Action::Formula(r.id.clone(), self.gold_formula.clone());
+                for (choice, recipe) in r.production.options.iter().enumerate() {
+                    if active && current.as_ref() == Some(recipe)
+                        || !r.production.enabled
+                            && choice > 0
+                            && (!active || current.as_ref() != r.production.options.first())
+                    {
+                        continue;
+                    }
+                    let action = Action::Formula(r.id.clone(), recipe.clone());
                     row[index].push(vec![action.clone()]);
-                    all_gold.push(action);
-                } else if let Some(id) = &r.original_formula {
-                    if id != &self.gold_formula {
-                        row[index].push(vec![Action::Formula(r.id.clone(), id.clone())]);
+                    if choice == 0 {
+                        all_gold.push(action);
                     }
                 }
+            }
+            if !r.auto_assignment {
+                continue;
             }
             if seats[index].len() > r.seats {
                 // 不把旧档的异常超编当成可应用的换班方案。
@@ -275,7 +421,7 @@ impl Model<'_> {
                     let mut actions = vec![Action::Assign(r.id.clone(), updated)];
                     if let Some(&(source, seat)) = occupied.get(&id) {
                         let other = &self.rooms[source];
-                        if seats[source].len() > other.seats {
+                        if !other.auto_assignment || seats[source].len() > other.seats {
                             continue;
                         }
                         let mut other_ids = seats[source].clone();
@@ -292,6 +438,20 @@ impl Model<'_> {
         }
         if !all_gold.is_empty() {
             proposals.push(all_gold.clone());
+        }
+        // 混产既要比较同期开多个经验线，也要保留逐房的混合候选。
+        let mut alternate = Vec::new();
+        for r in &self.rooms {
+            if r.production.enabled && r.production.mandatory.is_none() {
+                if let Some(recipe) = r.production.options.get(1) {
+                    if current_formula(state, &r.id).as_ref() != Some(recipe) {
+                        alternate.push(Action::Formula(r.id.clone(), recipe.clone()));
+                    }
+                }
+            }
+        }
+        if !alternate.is_empty() {
+            proposals.push(alternate);
         }
         if !strategies.is_empty() && !all_gold.is_empty() {
             proposals.push(strategies.iter().chain(&all_gold).cloned().collect());
@@ -582,13 +742,76 @@ impl Model<'_> {
     }
 
     // 收完可立即兑现的收益后，把余额用于会留下真实生产进度的加速。
+    fn boost_experience(&self, state: &PlayerState, now: i64, budget: i64) -> Result<Boost> {
+        let mut result = Boost::initial(state);
+        let per_drone = rules::manufact_reduce_time_unit(self.package).max(1);
+        while result.cost < budget {
+            let left = budget - result.cost;
+            let mut best = None::<(i64, i64, String, PlayerState)>;
+            for room in self.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+                let Some(f) = current_formula(&mut result.state, &room.id)
+                    .and_then(|id| self.formulas.get(&id))
+                    .filter(|f| self.exp_items.contains_key(&f.item_id) && free_formula(f))
+                else {
+                    continue;
+                };
+                let mut trial = result.state.fork();
+                let step = rules::accelerate_solution(
+                    &mut trial,
+                    self.tick.formulas,
+                    &room.id,
+                    None,
+                    per_drone,
+                    now,
+                )?;
+                if !step.applied || step.produced == 0 || !(1..=left).contains(&step.drone_cost) {
+                    continue;
+                }
+                let exp = self.exp_items[&f.item_id]
+                    .saturating_mul(f.count)
+                    .saturating_mul(step.produced);
+                if best.as_ref().is_none_or(|(other, other_cost, _, _)| {
+                    i128::from(exp) * i128::from(*other_cost)
+                        > i128::from(*other) * i128::from(step.drone_cost)
+                }) {
+                    best = Some((exp, step.drone_cost, room.id.clone(), trial));
+                }
+            }
+            let Some((_, cost, slot, mut trial)) = best else {
+                break;
+            };
+            let slots = std::slice::from_ref(&slot);
+            rules::settle_manufacture(
+                &mut trial,
+                Some(self.package),
+                self.tick.formulas,
+                slots,
+                1,
+                self.input_capacity,
+                now,
+            )?;
+            result.state = trial;
+            result.cost += cost;
+            result.actions.extend([
+                json!({"route":"/building/accelerateSolution","body":{"slotId":slot}}),
+                collect_action(slots),
+            ]);
+        }
+        Ok(result)
+    }
+
     fn drain_drones(&self, state: &mut PlayerState, now: i64, budget: i64) -> Result<Boost> {
         let mut tail = Boost::initial(state);
         while tail.cost < budget {
             let left = budget - tail.cost;
             let before = tail.state.get_i64(&["status", "gold"]).unwrap_or_default();
+            let exp_only = self.options.drone_priority == DronePriority::ExperienceOnly;
             let mut trades = Vec::new();
-            for room in self.rooms.iter().filter(|r| r.kind == "TRADING") {
+            for room in self
+                .rooms
+                .iter()
+                .filter(|r| r.kind == "TRADING" && !exp_only)
+            {
                 let Some(id) = tail
                     .state
                     .get_i64(&["building", "rooms", "TRADING", &room.id, "next", "order"])
@@ -642,11 +865,14 @@ impl Model<'_> {
                 let Some(id) = current_formula(&mut trial, &room.id) else {
                     continue;
                 };
-                let Some(f) = self
-                    .formulas
-                    .get(&id)
-                    .filter(|f| f.item_id == GOLD_BAR && f.count > 0 && free_formula(f))
-                else {
+                let Some(f) = self.formulas.get(&id).filter(|f| {
+                    (if exp_only {
+                        self.exp_items.contains_key(&f.item_id)
+                    } else {
+                        f.item_id == GOLD_BAR
+                    }) && f.count > 0
+                        && free_formula(f)
+                }) else {
                     continue;
                 };
                 let progress = trial
@@ -680,7 +906,17 @@ impl Model<'_> {
                     )?;
                     actions.push(collect_action(slots));
                 }
-                next = self.finish_boost(trial, now, before, step.drone_cost, actions, true)?;
+                next = if exp_only {
+                    Some(Boost {
+                        state: trial,
+                        cost: step.drone_cost,
+                        gain: 0,
+                        actions,
+                        deliveries: Vec::new(),
+                    })
+                } else {
+                    self.finish_boost(trial, now, before, step.drone_cost, actions, true)?
+                };
                 if next.is_some() {
                     break;
                 }
@@ -743,6 +979,11 @@ impl Model<'_> {
         options: &Options,
         evaluated: &mut usize,
     ) -> Result<Vec<Node>> {
+        let budget = if options.drain_natural_drones {
+            i64::MAX
+        } else {
+            options.max_drones
+        };
         let mut seen = BTreeSet::new();
         let mut plans = self.actions(&mut parent.state, options.branches);
         let mut finalists = Vec::new();
@@ -753,9 +994,7 @@ impl Model<'_> {
                     continue;
                 }
                 *evaluated += 1;
-                if let Some(scored) =
-                    self.evaluate(&parent, &plan, start, end, options.max_drones)?
-                {
+                if let Some(scored) = self.evaluate(&parent, &plan, start, end, budget, true)? {
                     next.push((plan, scored));
                 }
             }
@@ -763,14 +1002,7 @@ impl Model<'_> {
                 break;
             }
             finalists.extend(next);
-            finalists.sort_by_key(|(_, node)| {
-                (
-                    std::cmp::Reverse(node.lmd),
-                    node.drones,
-                    node.changes,
-                    std::cmp::Reverse(node.bars),
-                )
-            });
+            finalists.sort_by_key(|(_, node)| std::cmp::Reverse(self.rank(node, true)));
             finalists.truncate(options.beam.max(3));
             if round == options.refine_rounds {
                 break;
@@ -804,11 +1036,27 @@ impl Model<'_> {
         start: i64,
         end: i64,
         drone_budget: i64,
+        enforce_production: bool,
     ) -> Result<Option<Node>> {
         let mut next = parent.fork();
         let state = &mut next.state;
         let before = state.get_i64(&["status", "gold"]).unwrap_or_default();
-        let Some(applied) = self.apply_actions(state, actions, start)? else {
+        let exp_before = self.experience(state);
+        let mut required = Vec::new();
+        if enforce_production {
+            for room in &self.rooms {
+                if let Some(recipe) = &room.production.mandatory {
+                    let active =
+                        state.get_i64(&["building", "rooms", "MANUFACTURE", &room.id, "state"])
+                            == Some(1);
+                    if !active || current_formula(state, &room.id).as_ref() != Some(recipe) {
+                        required.push(Action::Formula(room.id.clone(), recipe.clone()));
+                    }
+                }
+            }
+        }
+        required.extend_from_slice(actions);
+        let Some(applied) = self.apply_actions(state, &required, start)? else {
             return Ok(None);
         };
         let before_tick = drone_balance(state);
@@ -822,9 +1070,9 @@ impl Model<'_> {
             .filter(|r| r.kind == "MANUFACTURE")
             .filter(|room| {
                 current_formula(state, &room.id).is_some_and(|id| {
-                    self.formulas
-                        .get(&id)
-                        .is_some_and(|f| f.item_id == GOLD_BAR)
+                    self.formulas.get(&id).is_some_and(|f| {
+                        f.item_id == GOLD_BAR || room.production.enabled && free_formula(f)
+                    })
                 })
             })
             .map(|r| r.id.clone())
@@ -846,18 +1094,32 @@ impl Model<'_> {
         }
         let mut deliveries = self.deliver(state, end)?;
         end_ops.extend(deliveries.iter().map(delivery_action));
-        let available = (drone_budget - next.drones).min(
-            state
-                .get_i64(&["building", "status", "labor", "value"])
-                .unwrap_or_default(),
-        );
+        let available = drone_budget
+            .saturating_sub(next.drones)
+            .min(drone_balance(state))
+            .min(self.options.max_drones_per_shift.unwrap_or(i64::MAX));
         let mut used = 0;
-        if available > 0 {
-            let boost = self.boost_plan(state, end, available)?;
+        if available > 0 && self.options.drone_priority != DronePriority::TradeFirst {
+            let exp = self.boost_experience(state, end, available)?;
+            *state = exp.state;
+            used += exp.cost;
+            end_ops.extend(exp.actions);
+        }
+        if available > used && self.options.drone_priority != DronePriority::ExperienceOnly {
+            let boost = self.boost_plan(state, end, available - used)?;
             *state = boost.state;
-            used = boost.cost;
+            used += boost.cost;
             end_ops.extend(boost.actions);
             deliveries.extend(boost.deliveries);
+        }
+        if available > used
+            && self.options.drone_priority == DronePriority::TradeFirst
+            && self.rooms.iter().any(|r| r.production.enabled)
+        {
+            let exp = self.boost_experience(state, end, available - used)?;
+            *state = exp.state;
+            used += exp.cost;
+            end_ops.extend(exp.actions);
         }
         if self.drain_natural_drones && drone_budget > 0 && available > used {
             let tail = self.drain_drones(state, end, available - used)?;
@@ -873,6 +1135,8 @@ impl Model<'_> {
             .unwrap_or_default()
             .saturating_sub(before);
         next.lmd = next.lmd.saturating_add(delta);
+        let exp_delta = self.experience(state).saturating_sub(exp_before);
+        next.exp = next.exp.saturating_add(exp_delta);
         next.bars = state.inventory_count(GOLD_BAR);
         if next.bars < self.reserve {
             return Ok(None);
@@ -880,7 +1144,7 @@ impl Model<'_> {
         next.orders += deliveries.len();
         next.changes += applied.len();
         next.steps.push(
-            json!({"from": start, "through": end, "netLmd": delta, "goldBars": next.bars,
+            json!({"from": start, "through": end, "netLmd": delta, "netExp": exp_delta, "goldBars": next.bars,
             "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used,
             "naturalDronesRecovered": recovered, "dronesLeft": drones_left}),
         );
@@ -1035,6 +1299,29 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         (1..=8).contains(&options.boost_beam),
         "boost-beam must be 1..=8"
     );
+    ensure!(
+        options.shift_pattern.len() <= 24
+            && options.shift_pattern.iter().all(|h| (1..=24).contains(h)),
+        "shift_pattern must contain at most 24 intervals of 1..=24 hours"
+    );
+    ensure!(
+        options.min_exp >= 0
+            && options.min_lmd >= 0
+            && options.end_gold_reserve.is_none_or(|b| b >= 0),
+        "production targets and ending gold reserve cannot be negative"
+    );
+    ensure!(
+        (0..=1000).contains(&options.lmd_weight)
+            && (0..=1000).contains(&options.exp_weight)
+            && (options.lmd_weight > 0 || options.exp_weight > 0),
+        "weights must be 0..=1000 and not both zero"
+    );
+    ensure!(
+        options
+            .max_drones_per_shift
+            .is_none_or(|d| (0..=2000).contains(&d)),
+        "max_drones_per_shift must be 0..=2000"
+    );
     let mut state = snapshot.fork();
     ensure!(
         state.contains(&["building"]) && state.get_str(&["status", "uid"]).is_some(),
@@ -1073,7 +1360,11 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
     )?;
     let opening_drones = drone_balance(&mut state);
-    let mut options = options;
+    let budget = if options.drain_natural_drones {
+        i64::MAX
+    } else {
+        options.max_drones
+    };
     if options.drain_natural_drones {
         ensure!(
             options.max_drones == 0,
@@ -1086,14 +1377,21 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         // 从空槽开始，只使用规划区间内实际恢复的无人机。
         state.set_i64(&["building", "status", "labor", "value"], 0)?;
         rules::ext::ext_remove(&mut state, &["building", "laborProgress"])?;
-        options.max_drones = i64::MAX;
     }
     let plan_drones = drone_balance(&mut state);
-    let gold_formula = formulas
+    let exp_items: BTreeMap<String, i64> = formulas
+        .values()
+        .filter_map(|f| {
+            let value = package
+                .record("item_table", "ExpItems", &f.item_id)?
+                .i64("GainExp")?;
+            (value > 0).then(|| (f.item_id.clone(), value))
+        })
+        .collect();
+    let unlocked: BTreeMap<_, _> = formulas
         .values()
         .filter(|f| {
-            f.item_id == GOLD_BAR
-                && free_formula(f)
+            free_formula(f)
                 && f.cost_point > 0
                 && f.count > 0
                 && rules::formula_unlock::requirements_satisfied(
@@ -1102,9 +1400,29 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
                     &f.require_stages,
                 )
         })
-        .min_by(|a, b| a.formula_id.cmp(&b.formula_id))
+        .map(|f| (f.formula_id.as_str(), f))
+        .collect();
+    let gold_formula = unlocked
+        .values()
+        .find(|f| f.item_id == GOLD_BAR)
         .map(|f| f.formula_id.clone())
         .ok_or_else(|| anyhow::anyhow!("no unlocked free gold bar formula"))?;
+    let exp_formula = unlocked
+        .values()
+        .filter(|f| exp_items.contains_key(&f.item_id))
+        .max_by(|a, b| {
+            let ratio = |f: &rules::ManufactFormula, cost| {
+                i128::from(exp_items[&f.item_id]) * i128::from(f.count) * i128::from(cost)
+            };
+            ratio(a, b.cost_point)
+                .cmp(&ratio(b, a.cost_point))
+                .then_with(|| b.formula_id.cmp(&a.formula_id))
+        })
+        .map(|f| f.formula_id.clone());
+    let implicit_auto = Production::Mode(ProductionMode::Auto);
+    let default_production = options.default_production.as_ref().or_else(|| {
+        (options.objective != Objective::Lmd || options.min_exp > 0).then_some(&implicit_auto)
+    });
     let slots = state
         .get(&["building", "roomSlots"])
         .and_then(|v| v.as_object().cloned())
@@ -1119,17 +1437,77 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             && matches!(kind, "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
             && ids(&slot).len() <= capacity as usize
         {
-            let original_formula = current_formula(&mut state, &id)
-                .filter(|f| formulas.get(f).is_some_and(free_formula));
+            let mut production = RoomProduction::default();
+            if kind == "MANUFACTURE" {
+                let policy = options.room_production.get(&id).or(default_production);
+                let get_exp = || {
+                    exp_formula
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("no unlocked experience formula for {id}"))
+                };
+                production.enabled = policy.is_some();
+                match policy {
+                    None => {
+                        production.options.push(gold_formula.clone());
+                        if let Some(original) = current_formula(&mut state, &id).filter(|f| {
+                            f != &gold_formula && formulas.get(f).is_some_and(free_formula)
+                        }) {
+                            production.options.push(original);
+                        }
+                    }
+                    Some(Production::Mode(ProductionMode::Keep)) => (),
+                    Some(Production::Mode(ProductionMode::Gold)) => {
+                        production.mandatory = Some(gold_formula.clone())
+                    }
+                    Some(Production::Mode(ProductionMode::Experience)) => {
+                        production.mandatory = Some(get_exp()?)
+                    }
+                    Some(Production::Mode(ProductionMode::Auto)) => {
+                        production.options.push(gold_formula.clone());
+                        if let Some(exp) = exp_formula.clone() {
+                            if options.objective == Objective::Experience {
+                                production.options.insert(0, exp);
+                            } else {
+                                production.options.push(exp);
+                            }
+                        }
+                    }
+                    Some(Production::Formula(f)) => {
+                        ensure!(
+                            unlocked.contains_key(f.formula.as_str()),
+                            "room {id}: formula {} is unknown, locked, or costs materials",
+                            f.formula
+                        );
+                        production.mandatory = Some(f.formula.clone());
+                    }
+                }
+            }
+            let auto_assignment = options.change_staff && !options.locked_rooms.contains(&id);
+            if !auto_assignment {
+                locked.extend(ids(&slot).into_iter().filter(|&id| id > 0));
+            }
             rooms.push(Room {
                 id,
                 kind: kind.to_owned(),
                 seats: capacity as usize,
-                original_formula,
+                production,
+                auto_assignment,
             });
         } else {
             locked.extend(ids(&slot).into_iter().filter(|&id| id > 0));
         }
+    }
+    for id in options.room_production.keys() {
+        ensure!(
+            rooms.iter().any(|r| r.kind == "MANUFACTURE" && &r.id == id),
+            "unknown or ineligible manufacturing room: {id}"
+        );
+    }
+    for id in &options.locked_rooms {
+        ensure!(
+            state.contains(&["building", "roomSlots", id]),
+            "unknown locked room: {id}"
+        );
     }
     rooms.sort_by(|a, b| a.id.cmp(&b.id));
     ensure!(
@@ -1185,10 +1563,13 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         input_capacity: rules::manufact_input_capacity(package),
         boost_beam: options.boost_beam,
         drain_natural_drones: options.drain_natural_drones,
+        options: &options,
+        exp_items,
     };
     let mut baseline = Node {
         state,
         lmd: 0,
+        exp: 0,
         bars: starting_bars,
         orders: 0,
         changes: 0,
@@ -1199,10 +1580,17 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
     let mut frontier = vec![baseline.fork()];
     let mut evaluated = 0;
     let mut now = start;
+    let mut shift = 0;
     while now < finish {
-        let end = now.saturating_add(options.shift_hours * 3600).min(finish);
+        let hours = if options.shift_pattern.is_empty() {
+            options.shift_hours
+        } else {
+            options.shift_pattern[shift % options.shift_pattern.len()]
+        };
+        shift += 1;
+        let end = now.saturating_add(hours * 3600).min(finish);
         baseline = model
-            .evaluate(&baseline, &[], now, end, 0)?
+            .evaluate(&baseline, &[], now, end, 0, false)?
             .ok_or_else(|| {
                 anyhow::anyhow!("existing assignment violates the opening gold reserve")
             })?;
@@ -1212,7 +1600,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
                 for actions in model.actions(&mut parent.state, options.branches) {
                     evaluated += 1;
                     if let Some(child) =
-                        model.evaluate(&parent, &actions, now, end, options.max_drones)?
+                        model.evaluate(&parent, &actions, now, end, budget, true)?
                     {
                         candidates.push(child);
                     }
@@ -1229,22 +1617,24 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
                 )?);
             }
         }
-        // 每轮保留原排班作为候选；相同收益和同一轨迹不重复占宽度。
-        if !options.drain_natural_drones || candidates.is_empty() {
+        // 与强制配方冲突的原始排班只作对照，不能返回为规划结果。
+        if (!options.drain_natural_drones || candidates.is_empty())
+            && !model.rooms.iter().any(|r| r.production.mandatory.is_some())
+        {
             candidates.push(baseline.fork());
         }
         if end == finish {
-            candidates.sort_by_key(|n| {
-                (
-                    std::cmp::Reverse(n.lmd),
-                    n.drones,
-                    n.changes,
-                    std::cmp::Reverse(n.bars),
-                )
+            candidates.retain(|n| {
+                n.lmd >= options.min_lmd
+                    && n.exp >= options.min_exp
+                    && options.end_gold_reserve.is_none_or(|bar| n.bars >= bar)
             });
-        } else {
-            candidates.sort_by_key(|node| std::cmp::Reverse(node.order()));
         }
+        ensure!(
+            !candidates.is_empty(),
+            "no feasible plan found at shift {shift}; check constraints or increase search width"
+        );
+        candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, end == finish)));
         let mut seen = BTreeSet::new();
         candidates.retain(|node| {
             seen.insert(
@@ -1275,6 +1665,8 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "snapshotOpeningDrones": opening_drones, "planOpeningDrones": plan_drones,
         "goldFormulaId": model.gold_formula,
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
-        "improvementLmd": best.lmd.saturating_sub(baseline.lmd)
+        "improvementLmd": best.lmd.saturating_sub(baseline.lmd),
+        "improvementExp": best.exp.saturating_sub(baseline.exp),
+        "experienceFormulaId": exp_formula, "configuration": &options
     }))
 }
