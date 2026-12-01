@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import re
 from pathlib import Path
 import stat
 import struct
@@ -306,6 +307,42 @@ def _experimental_scene(stage, request):
             "evidenceSha256": hashlib.sha256(proof_bytes).hexdigest()}
 
 
+
+_REPLAY_QUEUE_DIAGNOSTIC = re.compile(
+    r"^replay-queue-v1 ticks=(\d{1,6}) finish=(\d{1,6}\.\d{6}) pending=(\d{1,5}) due=(\d{1,5}) retry=(\d{1,5})$",
+    re.M,
+)
+
+
+def replay_queue_diagnostic(probe, max_ticks):
+    """Report the reason for a blocked replay without accepting its settlement."""
+    if (probe.get("terminationReason") or probe.get("managedExceptions") or probe.get("exceptions")
+            or probe.get("diagnosticErrors")):
+        return None
+    native = probe.get("nativeReport") or {}
+    if native.get("phase") != "probe" or native.get("status") != "failed" or native.get("blockedNetworkCalls") != 0:
+        return None
+    error = (native.get("details") or {}).get("error")
+    if not isinstance(error, str):
+        return None
+    match = _REPLAY_QUEUE_DIAGNOSTIC.search(error)
+    if match is None:
+        return None
+    ticks, finish, pending, due, retry = match.groups()
+    ticks, finish, pending, due, retry = int(ticks), float(finish), int(pending), int(due), int(retry)
+    if (not 4 <= ticks <= max_ticks or abs(finish - ticks * FIXED_STEP) >= .001
+            or not 0 < pending + retry <= 10_000 or due > pending):
+        return None
+    if retry:
+        reason = "operation-retry-pending"
+    elif due:
+        reason = "due-operation-still-queued"
+    else:
+        reason = "battle-finished-before-pending-operations"
+    return {"reason": reason, "finishTick": ticks, "finishSeconds": finish,
+            "pendingLogs": pending, "pendingDueLogs": due, "retryLogs": retry}
+
+
 def simulate(stage, request_bytes, output, timeout=90, max_ticks=18000, batch_ticks=120, db_profile="full",
              presentation_profile="full", *, experimental=False):
     _db_profile_names(db_profile)
@@ -349,6 +386,9 @@ def simulate(stage, request_bytes, output, timeout=90, max_ticks=18000, batch_ti
                        **({"max_unity_log": unity_log_limit} if experimental else {}))
     result = {"schemaVersion": 1, "source": "native-il2cpp", "status": "blocked", "completed": False,
               "battleStatsProduced": False, "probeReport": str(output / "probe/result.json")}
+    queues = replay_queue_diagnostic(probe, max_ticks)
+    if queues is not None:
+        result["replayQueue"] = queues
     try:
         _need(probe.get("status") == "probe-passed" and type(probe.get("exitCode")) is int
               and probe["exitCode"] == 0 and probe.get("taskPassed") is True

@@ -434,7 +434,29 @@ local replay=assert(controller.replayController,'native replay controller disapp
 local pending=replay:GetType():GetField('m_pendingLogs',flags):GetValue(replay)
 local retry=replay:GetType():GetField('m_readyLogs',flags):GetValue(replay)
 assert(pending~=nil and retry~=nil,'native journal queues unavailable')
-assert(pending.Count==0 and retry.Count==0,'native replay finished with unconsumed or failed commands: pending='..pending.Count..', retry='..retry.Count)
+if pending.Count~=0 or retry.Count~=0 then
+ -- A replay can finish with later commands still pending, or with commands
+ -- which became due and could not execute. Neither is a complete replay.
+ local message={string.format('native replay finished with unconsumed or failed commands: pending=%d, retry=%d',pending.Count,retry.Count)}
+ local pendingDue=0
+ local it=pending:GetEnumerator()
+ while it:MoveNext() do
+  if it.Current.timestamp<=playAfter+U.Time.fixedDeltaTime/2 then pendingDue=pendingDue+1 end
+ end
+ message[#message+1]=string.format('replay-queue-v1 ticks=%d finish=%.6f pending=%d due=%d retry=%d',
+  ticks,playAfter,pending.Count,pendingDue,retry.Count)
+ local function describe(label,queue)
+  local entries=queue:GetEnumerator()
+  if not entries:MoveNext() then return end
+  local entry=entries.Current
+  message[#message+1]=string.format('%s[1] t=%.6f op=%s uid=%s char=%s pos=(%d,%d)',label,
+   entry.timestamp,tostring(entry.op),tostring(entry.signiture.uniqueId),(entry.signiture.charId or ''):sub(1,128),
+   entry.pos.row,entry.pos.col)
+ end
+ describe('pending',pending)
+ describe('retry',retry)
+ error(table.concat(message,'\n'),0)
+end
 -- capture only reads the existing wrapper/seed arrays. No preview, advance,
 -- reseed, constructor, or RNG mutation is called by the worker.
 local importantState=workerRng.capture(CS.Torappu.Battle.BattleController.randomImp)
