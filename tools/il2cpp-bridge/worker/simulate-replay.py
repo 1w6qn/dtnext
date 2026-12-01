@@ -24,6 +24,10 @@ MAX_RESULT_BYTES = 2 * 1024 * 1024
 MAX_SCRIPT_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 FIXED_STEP = 0.03333330154418945
+DEFAULT_MAX_TICKS = 18_000
+EXPERIMENTAL_MAX_TICKS = 108_000
+DEFAULT_TIMEOUT = 90
+EXPERIMENTAL_MAX_TIMEOUT = 300
 GAME_ASSEMBLY_SHA256 = "cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff"
 RESOURCE_INDEX_SHA256 = "89fa835c6bd08ebb9fa26daff025d4232ae87df58b50488bb0c2d0562d2e4651"
 SCENE_SHA256 = "0b5e583d99e2f080fe69adf5fdfa388749ac1579af00d8732a72e9b996d7c5c7"
@@ -343,16 +347,74 @@ def replay_queue_diagnostic(probe, max_ticks):
             "pendingLogs": pending, "pendingDueLogs": due, "retryLogs": retry}
 
 
-def simulate(stage, request_bytes, output, timeout=90, max_ticks=18000, batch_ticks=120, db_profile="full",
+def replay_limits(request, experimental, timeout=None, max_ticks=None):
+    tick_cap = EXPERIMENTAL_MAX_TICKS if experimental else DEFAULT_MAX_TICKS
+    wall_cap = EXPERIMENTAL_MAX_TIMEOUT if experimental else 120
+    if max_ticks is None:
+        max_ticks = DEFAULT_MAX_TICKS
+        if experimental:
+            journal = request["journal"]
+            horizon = max(journal["metadata"]["standardPlayTime"],
+                          journal["logs"][-1]["timestamp"] if journal["logs"] else 0)
+            # Recorded length is a sizing hint, never a completion signal.
+            allowance = max(60, horizon * 0.10)
+            max_ticks = min(tick_cap, max(max_ticks, math.ceil((horizon + allowance) / FIXED_STEP)))
+    _need(_integer(max_ticks, 4, tick_cap), "Invalid native tick budget")
+    if timeout is None:
+        # Allow native setup plus a conservative dense-wave rate of 320 ticks/s.
+        timeout = min(wall_cap, max(DEFAULT_TIMEOUT, 25 + (max_ticks + 319) // 320)) if experimental else DEFAULT_TIMEOUT
+    _need(_integer(timeout, 2, wall_cap), "Invalid native wall-clock budget")
+    return timeout, max_ticks
+
+
+_TICK_BUDGET_DIAGNOSTIC = re.compile(
+    r"^replay-tick-budget-v1 ticks=(\d{1,6}) elapsed=(\d{1,6}\.\d{6})$", re.M
+)
+
+
+def replay_budget_diagnostic(probe, timeout, max_ticks):
+    native = probe.get("nativeReport") or {}
+    if probe.get("terminationReason") == "parent-timeout":
+        reason = "parent-timeout"
+    elif (not probe.get("terminationReason") and probe.get("exitCode") == 124
+          and native.get("phase") == "timeout" and native.get("status") == "failed"
+          and (native.get("details") or {}).get("seconds") == timeout):
+        reason = "worker-timeout"
+    else:
+        if (probe.get("terminationReason") or probe.get("managedExceptions") or probe.get("exceptions")
+                or probe.get("diagnosticErrors") or native.get("phase") != "probe"
+                or native.get("status") != "failed" or native.get("blockedNetworkCalls") != 0):
+            return None
+        error = (native.get("details") or {}).get("error")
+        match = _TICK_BUDGET_DIAGNOSTIC.search(error) if isinstance(error, str) else None
+        if not match:
+            return None
+        ticks, elapsed = int(match[1]), float(match[2])
+        if ticks != max_ticks or abs(elapsed - ticks * FIXED_STEP) >= .001:
+            return None
+        return {"reason": "tick-limit", "tickLimit": max_ticks, "timeoutSeconds": timeout,
+                "nativeTicks": ticks, "nativeSeconds": elapsed}
+    result = {"reason": reason, "tickLimit": max_ticks, "timeoutSeconds": timeout}
+    last = ((native.get("details") or {}).get("lastReport") or {}) if reason == "worker-timeout" else native
+    if last.get("phase") == "probe" and last.get("status") == "running" and last.get("blockedNetworkCalls") == 0:
+        progress = (last.get("details") or {}).get("progress")
+        if isinstance(progress, list) and progress and isinstance(progress[0], str):
+            match = re.fullmatch(r"native-battle-frame-(\d{1,6})", progress[0])
+            if match and 1 <= int(match[1]) <= max_ticks:
+                result["lastObservedNativeTicks"] = int(match[1])
+    return result
+
+
+def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
              presentation_profile="full", *, experimental=False):
     _db_profile_names(db_profile)
     _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
           "Unknown presentation profile")
     _need(type(experimental) is bool and (not experimental or (db_profile == "full" and presentation_profile == "minimal")),
           "Experimental multi-stage execution requires full DB and silent minimal presentation")
-    _need(_integer(timeout, 2, 120) and _integer(max_ticks, 4, 108000 if experimental else 18000) and _integer(batch_ticks, 1, 240),
-          "Invalid native timeout/tick budget")
+    _need(_integer(batch_ticks, 1, 240), "Invalid native tick batch size")
     request = parse_request(request_bytes, experimental=experimental)
+    timeout, max_ticks = replay_limits(request, experimental, timeout, max_ticks)
     bindings = build_bindings(request, experimental=experimental)
     stage, output = Path(stage).absolute(), Path(output).absolute()
     _no_reparse(stage)
@@ -386,6 +448,9 @@ def simulate(stage, request_bytes, output, timeout=90, max_ticks=18000, batch_ti
                        **({"max_unity_log": unity_log_limit} if experimental else {}))
     result = {"schemaVersion": 1, "source": "native-il2cpp", "status": "blocked", "completed": False,
               "battleStatsProduced": False, "probeReport": str(output / "probe/result.json")}
+    budget = replay_budget_diagnostic(probe, timeout, max_ticks)
+    if budget is not None:
+        result["replayBudget"] = budget
     queues = replay_queue_diagnostic(probe, max_ticks)
     if queues is not None:
         result["replayQueue"] = queues
@@ -443,7 +508,7 @@ def simulate(stage, request_bytes, output, timeout=90, max_ticks=18000, batch_ti
             accepted["sceneProvenance"] = scene_provenance
         result.update(accepted)
     except (NativeReplayError, ValueError, OSError, KeyError, TypeError, RecursionError) as error:
-        result["error"] = str(error)[:1000]
+        result["error"] = ("Native replay budget exceeded: " + budget["reason"]) if budget else str(error)[:1000]
     (output / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf8")
     return result
 
@@ -453,8 +518,8 @@ def main():
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--request", type=Path, required=True, help="Explicit prepare-replay.mjs output; no account config")
     parser.add_argument("--output", type=Path, required=True, help="New isolated result directory")
-    parser.add_argument("--timeout", type=int, default=90)
-    parser.add_argument("--max-ticks", type=int, default=18000)
+    parser.add_argument("--timeout", type=int, help="Explicit wall limit; experimental defaults scale to the tick budget")
+    parser.add_argument("--max-ticks", type=int, help="Explicit tick limit; experimental defaults scale to the Journal duration")
     parser.add_argument("--batch-ticks", type=int, default=120)
     parser.add_argument("--db-profile", choices=tuple(DB_PROFILES), default="full",
                         help="Opt-in experimental DB omissions for the verified 1-7 fixture; default full")

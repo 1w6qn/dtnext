@@ -180,13 +180,15 @@ def execute(args, catalog):
         (folder / "request.json").write_bytes(raw)
         start = time.monotonic()
         try:
-            native = runner(worker, raw, folder / "native", timeout=120, max_ticks=108000,
-                            batch_ticks=args.batch_ticks, presentation_profile="minimal", experimental=True)
+            native = runner(worker, raw, folder / "native", batch_ticks=args.batch_ticks,
+                            presentation_profile="minimal", experimental=True)
             if native.get("status") == "completed" and not check_proof(
                     native, catalog["engine"], stage, digest):
                 native = {"status": "blocked", "error": "Missing or inconsistent native scene proof"}
             grading_suite = dict(stage, engine=catalog["engine"], expectedEnemies=None)
             record.update(grade(grading_suite, {"goal": "clear"}, native, digest))
+            if "replayBudget" in native:
+                record["replayBudget"] = native["replayBudget"]
         except (ValueError, KeyError, OSError, RuntimeError, TypeError) as e:
             record.update(status="unavailable", reason=str(e))
         record["elapsedSeconds"] = round(time.monotonic() - start, 3)
