@@ -1576,6 +1576,8 @@ pub const BUILDING_ELAPSED_WORKSHOP_FORMULA_WIRE: u8 = 41;
 pub const BUILDING_ELAPSED_CONTROL_FACTION_ROSTER: u8 = 42;
 /// Correctly decode training and workshop skills and restore missing manufacturing capacities.
 pub const BUILDING_ELAPSED_SKILL_DATA_FIXES: u8 = 43;
+/// 在建制造站使用已完工相位的基础仓容。
+pub const BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE: u8 = 44;
 /// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 /// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。

@@ -441,6 +441,7 @@ impl<'a> Context<'a> {
                 1 => Some(persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE),
                 2 => Some(persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER),
                 3 => Some(persist::BUILDING_ELAPSED_SKILL_DATA_FIXES),
+                4 => Some(persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE),
                 _ => None,
             }
         });

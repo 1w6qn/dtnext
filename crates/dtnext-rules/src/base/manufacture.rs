@@ -187,8 +187,7 @@ pub fn enable_warehouse(state: &mut PlayerState, now: i64) -> Result<(), RuleErr
     Ok(())
 }
 
-/// 预计还能容纳的完整配方份数；旧存档语义或缺配置时不设仓容限制。
-/// Repair absent capacities in an existing room without discarding its old stock.
+/// v43 的补齐口径；重放该版本时仍按存档等级处理。
 pub fn backfill_warehouse_capacity(
     state: &mut PlayerState, package: &Package,
 ) -> Result<(), RuleError> {
@@ -209,6 +208,49 @@ pub fn backfill_warehouse_capacity(
     Ok(())
 }
 
+const CONSTRUCTION_WAREHOUSE_AT: &[&str] = &["building", "manufactureConstructionWarehouseAt"];
+
+pub fn construction_warehouse_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, CONSTRUCTION_WAREHOUSE_AT).is_some()
+}
+
+/// 施工期间沿用旧级仓容；一级新建沿用建造入口预设的一级仓容。
+pub fn enable_construction_warehouse(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let mut slots = state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default();
+    slots.sort_unstable();
+    for slot in slots {
+        let room = ["building", "roomSlots", slot.as_str()];
+        if state.get_str(&[room[0], room[1], room[2], "roomId"]).as_deref() != Some("MANUFACTURE") {
+            continue;
+        }
+        let slot_state = state.get_i64(&[room[0], room[1], room[2], "state"]).unwrap_or_default();
+        let level = state.get_i64(&[room[0], room[1], room[2], "level"]).unwrap_or_default();
+        if slot_state != 1 || level <= 1 {
+            continue;
+        }
+        let cap = path(&slot, "capacity");
+        let stored = state.get_i64(&cap).filter(|&value| value > 0);
+        let target = manufact_capacity(package, level).filter(|&value| value > 0);
+        // v43 可能已经写入目标级默认值；保留其它显式配置和已入库产物。
+        if stored.is_some() && stored != target {
+            continue;
+        }
+        let completed = crate::construction::completed_slot_level(slot_state, level);
+        if let Some(value) = manufact_capacity(package, completed).filter(|&value| value > 0) {
+            if stored != Some(value) {
+                state.set_i64(&cap, value)?;
+            }
+        }
+    }
+    crate::ext::ext_set_i64(state, CONSTRUCTION_WAREHOUSE_AT, now)?;
+    Ok(())
+}
+
+/// 预计还能容纳的完整配方份数；旧存档语义或缺配置时不设仓容限制。
 pub fn warehouse_available(
     state: &mut PlayerState,
     formula: &ManufactFormula,
