@@ -183,6 +183,12 @@
                   <p class="muted" id="luaGrantStatus" role="status"></p>
                   <input id="luaGrantCode" type="text" readonly autocomplete="off" aria-label="Lua 控制台一次性授权码" hidden>
                 </div>
+                <form id="buildingFastForward" class="module-switch actions" hidden>
+                  <label for="buildingDelta">基建快进（秒）</label>
+                  <input id="buildingDelta" type="number" min="1" max="86400" step="1" value="3600" required>
+                  <button type="submit" id="buildingFastForwardButton">预览快进</button>
+                  <p class="muted" id="buildingFastForwardStatus" role="status"></p>
+                </form>
                 <h3>存档分区</h3>
                 <ul class="partitions" id="partitionList"></ul>
                 <h3 id="partitionTitle">分区内容 <span class="muted" id="partitionMeta"></span></h3>

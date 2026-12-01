@@ -155,6 +155,13 @@ pub trait Backend: Send + Sync {
         request_id: &str,
     ) -> dtnext_core::ops_gold::GoldResult;
 
+    async fn building_fast_forward(
+        &self,
+        uid: &str,
+        now: i64,
+        edit: dtnext_core::ops_building::FastForward,
+    ) -> dtnext_core::ops_building::FastForwardResult;
+
     async fn operator_backup(
         &self,
         uid: &str,

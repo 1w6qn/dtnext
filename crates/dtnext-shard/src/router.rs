@@ -58,6 +58,12 @@ pub enum ControlRequest {
         request_id: String,
         reply: oneshot::Sender<dtnext_core::ops_gold::GoldResult>,
     },
+    BuildingFastForward {
+        uid: String,
+        now: i64,
+        edit: dtnext_core::ops_building::FastForward,
+        reply: oneshot::Sender<dtnext_core::ops_building::FastForwardResult>,
+    },
     OperatorBackup {
         uid: String,
         now: i64,
