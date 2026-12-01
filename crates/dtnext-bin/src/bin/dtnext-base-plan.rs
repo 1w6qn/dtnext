@@ -36,6 +36,9 @@ struct Args {
     /// 同一次收货时比较的加速分支数；传 1 回退到逐单贪心。
     #[arg(long, default_value_t = 3)]
     boost_beam: usize,
+    /// 从无人机空槽起算，每次上线尽量用完实际自然恢复的无人机。
+    #[arg(long)]
+    drain_natural_drones: bool,
 }
 
 fn main() -> Result<()> {
@@ -65,6 +68,7 @@ fn main() -> Result<()> {
             gold_reserve: args.gold_reserve,
             max_drones: args.max_drones,
             boost_beam: args.boost_beam,
+            drain_natural_drones: args.drain_natural_drones,
         },
     )?;
     serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
