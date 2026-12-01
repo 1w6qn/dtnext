@@ -120,18 +120,60 @@ assert(level and level.levelId==workerLevelId,'official level load failed')
 local selectedOptionalRuneCount,appliedOptionalRuneCount=0,0
 local selectedRuneInput=CS.Torappu.RuneTable.PackedRuneInput()
 selectedRuneInput.runes=CS.System.Collections.Generic.List(CS.Torappu.RuneTable.PackedRuneData)()
+local selectedCharms=CS.System.Collections.Generic.List(CS.System.String)()
+local activityRuneSource
+local function getMapped(map,key)
+ if map and map:ContainsKey(key) then return map:get_Item(key) end
+end
+local function isActivity(activity)
+ return workerStageId:sub(1,#activity+1)==activity..'_'
+  and workerLevelId:lower():sub(1,#activity+12)=='activities/'..activity..'/'
+end
+local function findActivityRune(key)
+ if not workerSceneKey then return nil end
+ local tables=CS.Torappu.ActivityDB.instance.instData
+ if key:match('^tree_branch_') and isActivity('act17side') then
+  local activity=getMapped(tables.activity.typeAct17sideData,'act17side')
+  if activity and activity.battleNodeDataMap then
+   local nodes=activity.battleNodeDataMap:GetEnumerator()
+   while nodes:MoveNext() do
+    if nodes.Current.Value.stageId==workerStageId then
+     local branch=getMapped(activity.techTreeBranchDataMap,key)
+     if branch then return branch.runeData,'act17side.techTreeBranchDataMap' end
+     break
+    end
+   end
+  end
+ elseif key:match('^durcar_') and isActivity('act20side') then
+  local car=tables.carData
+  return getMapped(car and car.runeDataDict,key),'act20side.carData.runeDataDict'
+ elseif key:match('^act25side_tech') and isActivity('act25side') then
+  local activity=getMapped(tables.activity.typeAct25SideData,'act25side')
+  local entry=getMapped(activity and activity.battlePerformanceData,key)
+  if entry then return entry.runeData,'act25side.battlePerformanceData' end
+ elseif key:match('^rune_act55side_') and isActivity('act55side') then
+  return getMapped(tables.trapRuneDataDict,key),'act55side.trapRuneDataDict'
+ end
+end
 if journal.runeList and journal.runeList.Count>0 then
  local selected=CS.System.Collections.Generic.List(typeof(CS.Torappu.LegacyInLevelRuneData))()
  if level.runes then for i=0,level.runes.Length-1 do selected:Add(level.runes[i]) end end
  for i=0,journal.runeList.Count-1 do
   local key=journal.runeList[i]
-  local charm=CS.Torappu.CharmDB.instance:GetCharmDataById(key)
-  if charm then
+  local packed,source=findActivityRune(key)
+  local charm=not packed and CS.Torappu.CharmDB.instance:GetCharmDataById(key)
+  if packed then
+   assert(packed.id==key,'activity rune ID differs from recorded selection: '..key)
+   selectedRuneInput.runes:Add(packed)
+   activityRuneSource=source
+   appliedOptionalRuneCount=appliedOptionalRuneCount+1
+  elseif charm then
    assert(charm.runeData~=nil,'native charm definition has no rune data')
    selectedRuneInput.runes:Add(charm.runeData)
+   selectedCharms:Add(key)
    appliedOptionalRuneCount=appliedOptionalRuneCount+1
   else
-   assert(level.optionalRunes and level.optionalRunes:ContainsKey(key),'selected rune has no verified native charm or level definition: '..key)
+   assert(level.optionalRunes and level.optionalRunes:ContainsKey(key),'selected rune has no verified native charm, activity or level definition: '..key)
    local values=level.optionalRunes:get_Item(key)
    assert(values~=nil and values.Count>0,'selected native optional rune has no definitions')
    for j=0,values.Count-1 do selected:Add(values[j]);appliedOptionalRuneCount=appliedOptionalRuneCount+1 end
@@ -225,8 +267,10 @@ input.difficulty=difficulty
 input.diffGroup=nativeStage.diffGroup
 if selectedRuneInput.runes.Count>0 then
  input.runeInput=selectedRuneInput
+end
+if selectedCharms.Count>0 then
  local charmMeta=CS.Torappu.Battle.BattleCharmMeta()
- charmMeta.charmList=journal.runeList
+ charmMeta.charmList=selectedCharms
  input.charmMeta=charmMeta
 end
 input.gameModeMeta=mode
@@ -443,6 +487,7 @@ rows[#rows+1]='nativeManualTicks='..ticks
 rows[#rows+1]='fixedPlayTime='..playAfter
 rows[#rows+1]='nativeState='..tostring(controller.state)
 rows[#rows+1]='nativeGameResult='..tostring(controller.gameResult)
+rows[#rows+1]='activityRuneSource='..(activityRuneSource or '')
 rows[#rows+1]='pendingLogs='..pending.Count
 rows[#rows+1]='retryLogs='..retry.Count
 rows[#rows+1]='nativeStatsBytes='..#json
