@@ -1,0 +1,263 @@
+use super::*;
+
+const SHARD: &str = "3141";
+const ORUNDUM: &str = "4003";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrundumPlan {
+    pub min: i64,
+    pub manufacture_slot: String,
+    pub trade_slot: String,
+    pub formula: String,
+    #[serde(default)]
+    pub accelerate_orders: bool,
+}
+
+pub(super) fn balance(state: &mut PlayerState) -> i64 {
+    state
+        .get_i64(&["status", "diamondShard"])
+        .unwrap_or_default()
+}
+
+pub(super) fn validate(
+    plan: &OrundumPlan,
+    options: &Options,
+    rooms: &[Room],
+    formulas: &std::collections::HashMap<String, rules::ManufactFormula>,
+    state: &mut PlayerState,
+    trading: &rules::TradingConstants,
+) -> Result<()> {
+    ensure!(plan.min > 0, "orundum.min must be positive");
+    ensure!(
+        rooms
+            .iter()
+            .any(|r| r.id == plan.manufacture_slot && r.kind == "MANUFACTURE"),
+        "orundum.manufacture_slot must be a finished manufacturing room"
+    );
+    ensure!(
+        rooms
+            .iter()
+            .any(|r| r.id == plan.trade_slot && r.kind == "TRADING")
+            && state
+                .get_i64(&["building", "roomSlots", &plan.trade_slot, "level"])
+                .is_some_and(|lv| lv >= trading.strategy_unlock_level.max(1)),
+        "orundum.trade_slot must be a finished trading room with the orundum strategy unlocked"
+    );
+    ensure!(
+        !options.room_production.contains_key(&plan.manufacture_slot),
+        "orundum.manufacture_slot conflicts with room_production"
+    );
+    ensure!(
+        formulas.get(&plan.formula).is_some_and(|f| {
+            f.item_id == SHARD
+                && f.count > 0
+                && f.cost_point > 0
+                && !free_formula(f)
+                && rules::formula_unlock::requirements_satisfied(
+                    state,
+                    &f.require_rooms,
+                    &f.require_stages,
+                )
+        }),
+        "orundum.formula must be an unlocked, paid originium-shard recipe"
+    );
+    Ok(())
+}
+
+// 同时保留收益高的班表和尚未结成订单但有玉/碎片进度的班表。
+pub(super) fn retain_frontier(nodes: &mut Vec<Node>, beam: usize, goal: i64, model: &Model<'_>) {
+    let mut all: Vec<Option<Node>> = std::mem::take(nodes).into_iter().map(Some).collect();
+    let mut ready = all
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| n.as_ref().filter(|n| n.orundum >= goal).map(|_| i))
+        .take(beam)
+        .collect::<Vec<_>>();
+    let plan = model.options.orundum.as_ref().expect("orundum search");
+    let mut emerging: Vec<_> = all
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let n = n.as_mut()?;
+            if n.orundum >= goal {
+                return None;
+            }
+            let shards = n.state.inventory_count(SHARD);
+            let active = current_formula(&mut n.state, &plan.manufacture_slot).as_ref()
+                == Some(&plan.formula);
+            // 库存不是交付，但可用于识别尚未交单的候选。
+            Some((i, (n.orundum, active, shards, model.rank(n, false))))
+        })
+        .collect();
+    emerging.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+    ready.extend(emerging.into_iter().take(beam).map(|(i, _)| i));
+    // 另外保留高现金路线，允许先攒钱再开玉站。
+    for n in all.iter_mut().take(beam) {
+        if let Some(node) = n.take() {
+            nodes.push(node);
+        }
+    }
+    for i in ready {
+        if let Some(node) = all[i].take() {
+            nodes.push(node);
+        }
+    }
+}
+
+impl Model<'_> {
+    pub(super) fn orundum_start_actions(
+        &self,
+        state: &mut PlayerState,
+        active: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        let Some(plan) = &self.options.orundum else {
+            return;
+        };
+        let factory = &plan.manufacture_slot;
+        let recipe = if active {
+            &plan.formula
+        } else {
+            &self.gold_formula
+        };
+        let running =
+            state.get_i64(&["building", "rooms", "MANUFACTURE", factory, "state"]) == Some(1);
+        let due = active
+            && state
+                .get_i64(&[
+                    "building",
+                    "rooms",
+                    "MANUFACTURE",
+                    factory,
+                    "remainSolutionCnt",
+                ])
+                .unwrap_or_default()
+                <= self.input_capacity / 3;
+        if !running || due || current_formula(state, factory).as_ref() != Some(recipe) {
+            actions.push(Action::Formula(factory.clone(), recipe.clone()));
+        }
+        let trade = &plan.trade_slot;
+        let strategy = if active { "O_DIAMOND" } else { "O_GOLD" };
+        if state
+            .get_str(&["building", "rooms", "TRADING", trade, "strategy"])
+            .as_deref()
+            != Some(strategy)
+        {
+            actions.push(if active {
+                Action::TradeOrundum(trade.clone())
+            } else {
+                Action::TradeGold(trade.clone())
+            });
+        }
+    }
+
+    pub(super) fn deliver_orundum(
+        &self,
+        state: &mut PlayerState,
+        now: i64,
+        only_order: Option<i64>,
+    ) -> Result<Vec<Value>> {
+        let Some(plan) = &self.options.orundum else {
+            return Ok(vec![]);
+        };
+        let slot = &plan.trade_slot;
+        let orders = state
+            .get(&["building", "rooms", "TRADING", slot, "stock"])
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let mut deliveries = Vec::new();
+        for order in orders {
+            if order["gain"]["id"].as_str() != Some(ORUNDUM) {
+                continue;
+            }
+            let Some(id) = order["instId"].as_i64() else {
+                continue;
+            };
+            if only_order.is_some_and(|expected| expected != id) {
+                continue;
+            }
+            let result = rules::delivery_order(state, Some(self.package), now, slot, Some(id))?;
+            if !result.delivered {
+                continue;
+            }
+            rules::recompute_char_scales_at(state, Some(self.package), now)?;
+            rules::refresh_trading_timeline(
+                state,
+                self.tick.trading,
+                std::slice::from_ref(slot),
+                now,
+            )?;
+            deliveries.push(json!({
+                "slotId": slot, "orderId": id, "goldBars": 0, "lmd": 0,
+                "orundum": result.gains.iter().filter(|g| g.id == ORUNDUM).map(|g| g.count).sum::<i64>(),
+            }));
+        }
+        Ok(deliveries)
+    }
+
+    pub(super) fn boost_orundum_orders(
+        &self,
+        state: &mut PlayerState,
+        now: i64,
+        budget: i64,
+        opening_orundum: i64,
+        actions: &mut Vec<Value>,
+        deliveries: &mut Vec<Value>,
+    ) -> Result<i64> {
+        let Some(plan) = self
+            .options
+            .orundum
+            .as_ref()
+            .filter(|p| p.accelerate_orders)
+        else {
+            return Ok(0);
+        };
+        let slot = &plan.trade_slot;
+        let mut spent = 0;
+        while spent < budget && balance(state).saturating_sub(opening_orundum) < plan.min {
+            let Some(id) = state.get_i64(&["building", "rooms", "TRADING", slot, "next", "order"])
+            else {
+                break;
+            };
+            let locked = rules::ext::ext_get(state, &["building", "pendingTrade", slot])
+                .filter(|o| o["instId"].as_i64() == Some(id));
+            let jade_order = locked.as_ref().map_or_else(
+                || {
+                    state
+                        .get_str(&["building", "rooms", "TRADING", slot, "strategy"])
+                        .as_deref()
+                        == Some("O_DIAMOND")
+                },
+                |o| o["type"].as_str() == Some("O_DIAMOND"),
+            );
+            if !jade_order {
+                break;
+            }
+            let mut trial = state.fork();
+            let outcome = rules::accelerate_order(
+                &mut trial,
+                self.tick.trading,
+                slot,
+                id,
+                Some(budget - spent),
+                now,
+                Some(self.package),
+            )?;
+            if !outcome.applied || outcome.drone_cost <= 0 || outcome.drone_cost > budget - spent {
+                break;
+            }
+            let delivered = self.deliver_orundum(&mut trial, now, Some(id))?;
+            if delivered.is_empty() {
+                break;
+            }
+            spent += outcome.drone_cost;
+            *state = trial;
+            actions.push(json!({"route":"/building/accelerateOrder",
+                "body":{"slotId":slot,"orderId":id,"cost":outcome.drone_cost}}));
+            actions.extend(delivered.iter().map(delivery_action));
+            deliveries.extend(delivered);
+        }
+        Ok(spent)
+    }
+}
