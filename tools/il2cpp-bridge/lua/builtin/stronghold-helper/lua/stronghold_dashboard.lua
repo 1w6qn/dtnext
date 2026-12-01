@@ -1,5 +1,5 @@
 -- Plain dashboard text, kept separate from native UI construction.
-local D={}
+local D={waveRowsPerPage=7}
 local function num(value,format) return type(value)=='number' and string.format(format or '%.0f',value) or '—' end
 local function label(value,limit)
   value=tostring(value or '—'):gsub('[%c]',' ')
@@ -57,9 +57,9 @@ function D.format(view)
   return table.concat(left,'\n'),table.concat(right,'\n'),status
 end
 
-function D.formatWaves(view,selectedRound)
+function D.formatWaves(view,selectedRound,selectedPage)
   local waves=view and view.waves
-  if not waves or not waves.available or view.stale then
+  if not waves or not waves.available or view.stale or not waves.rounds or #waves.rounds==0 then
     local reason=view and view.stale and '清单已过期，请刷新。'
       or (waves and waves.reason) or (view and view.reason) or '等待本局敌波清单'
     return '出怪预览\n'..reason,'本地卫戍协议\n进入棋盘后读取本局已生成的敌波清单。',reason
@@ -88,16 +88,16 @@ function D.formatWaves(view,selectedRound)
     if a.count~=b.count then return a.count>b.count end
     return a.key<b.key
   end)
-  local right={'第 '..num(wave.round)..' 回合  ·  '..num(wave.total)..' 个敌人'}
-  for i=1,math.min(#groups,7) do
-    local group=groups[i]
-    right[#right+1]=label(group.name or group.key,27)..'  ×'..num(group.count)
+  local pageCount=math.max(1,math.ceil(#groups/D.waveRowsPerPage))
+  local page=math.max(1,math.min(selectedPage or 1,pageCount))
+  local rows={}
+  for i=(page-1)*D.waveRowsPerPage+1,math.min(page*D.waveRowsPerPage,#groups) do
+    rows[#rows+1]=groups[i]
   end
-  if #groups>7 then right[#right+1]='剩余 '..(#groups-7)..' 类可从复制的数据查看。' end
-  right[#right+1]='只显示原生已生成的敌波；局内新增敌人可能另行出现。'
-  return table.concat(left,'\n'),table.concat(right,'\n'),
+  return table.concat(left,'\n'),'第 '..num(wave.round)..' 回合  ·  '..num(wave.total)..' 个敌人',
     '本局已生成清单  ·  '..num(view.ageSeconds,'%.1f')..' 秒前',
-    rounds[index-1] and rounds[index-1].round,rounds[index+1] and rounds[index+1].round
+    rounds[index-1] and rounds[index-1].round,rounds[index+1] and rounds[index+1].round,
+    {round=wave.round,rows=rows,page=page,pageCount=pageCount}
 end
 DTNEXT_STRONGHOLD_DASHBOARD=D
 return D
