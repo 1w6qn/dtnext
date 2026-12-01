@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import hashlib
 import importlib
@@ -136,44 +137,51 @@ def execute(args, catalog):
     need(not set(submission["plans"]) - {row["stageId"] for row in catalog["stages"]},
          "Submission references a stage outside the frozen catalog")
     runner = None
+    workers = []
     if not args.validate_only:
-        need(args.worker is not None, "--worker is required for native evaluation")
-        worker = args.worker.resolve()
+        need(1 <= len(args.worker) <= 6, "Provide one to six separate --worker staging directories")
+        need(1 <= args.batch_ticks <= 240, "--batch-ticks must be 1..=240")
         target = args.output.resolve()
-        manifest = load_json(worker / "stage-manifest.json")
-        game = Path(manifest["gameDir"]).resolve()
-        need(target != worker and worker not in target.parents and target not in worker.parents
-             and target != game and game not in target.parents, "Use a separate evidence directory")
+        # Explicit worker slots are independent. Never run two cases in the same stage concurrently.
+        for path in args.worker:
+            worker = path.resolve()
+            need(all(worker != old and worker not in old.parents and old not in worker.parents
+                     for old, _ in workers), "Worker directories must not overlap")
+            manifest = load_json(worker / "stage-manifest.json")
+            game = Path(manifest["gameDir"]).resolve()
+            need(target != worker and worker not in target.parents and target not in worker.parents
+                 and target != game and game not in target.parents, "Use a separate evidence directory")
+            catalog_by_stage = load_json(worker / "scene-catalog.json")["byStage"]
+            workers.append((worker, catalog_by_stage))
         runner = importlib.import_module("simulate-replay").simulate
+    need(len({row["stageId"] for row in rows}) == len(rows), "Repeated stage in selected catalog")
     args.output.mkdir(parents=True, exist_ok=False)
-    reports = []
-    for stage in rows:
+    started = time.monotonic()
+
+    def run_case(stage, worker=None):
         id = stage["stageId"]
         record = {"stageId": id, "levelId": stage["levelId"], "archiveStatus": stage["archiveStatus"]}
-        reports.append(record)
         if id not in submission["plans"]:
-            record["status"] = "missing"
-            continue
+            return dict(record, status="missing")
         try:
             raw = prepare(args.requests, stage, submission["plans"][id])
         except OSError as e:
-            record.update(status="unavailable", reason=str(e))
-            continue
+            return dict(record, status="unavailable", reason=str(e))
         except (ValueError, TypeError, KeyError, OverflowError) as e:
-            record.update(status="invalid", reason=str(e))
-            continue
+            return dict(record, status="invalid", reason=str(e))
         digest = sha(raw)
         record["requestSha256"] = digest
         if not runner:
-            record["status"] = "accepted"
-            continue
+            return dict(record, status="accepted")
+        if worker is None:
+            return dict(record, status="unavailable", reason="No supplied worker has a profile for this scene")
         folder = args.output / id
         folder.mkdir()
         (folder / "request.json").write_bytes(raw)
         start = time.monotonic()
         try:
-            native = runner(args.worker, raw, folder / "native", timeout=120, max_ticks=108000,
-                            presentation_profile="minimal", experimental=True)
+            native = runner(worker, raw, folder / "native", timeout=120, max_ticks=108000,
+                            batch_ticks=args.batch_ticks, presentation_profile="minimal", experimental=True)
             if native.get("status") == "completed" and not check_proof(
                     native, catalog["engine"], stage, digest):
                 native = {"status": "blocked", "error": "Missing or inconsistent native scene proof"}
@@ -184,11 +192,36 @@ def execute(args, catalog):
         record["elapsedSeconds"] = round(time.monotonic() - start, 3)
         if (folder / "native" / "result.json").is_file():
             record["evidence"] = f"{id}/native/result.json"
+        return record
+
+    reports = [None] * len(rows)
+    queues = [[] for _ in workers]
+    for i, row in enumerate(rows):
+        id = row["stageId"]
+        eligible = []
+        if id in submission["plans"]:
+            for n, (_, by_stage) in enumerate(workers):
+                scene = by_stage.get(id, {})
+                if scene.get("status") == "profiled" and scene.get("levelId") == row["levelId"]:
+                    eligible.append(n)
+        if eligible:
+            queues[min(eligible, key=lambda n: len(queues[n]))].append((i, row))
+        else:
+            reports[i] = run_case(row)
+    def run_slot(job):
+        (worker, _), queue = job
+        return [(i, run_case(row, worker)) for i, row in queue]
+    if workers:
+        with ThreadPoolExecutor(max_workers=len(workers)) as pool:
+            for completed in pool.map(run_slot, zip(workers, queues)):
+                for i, result in completed:
+                    reports[i] = result
     counts = Counter(row["status"] for row in reports)
     evaluated = counts["passed"] + counts["failed"]
     report = {"schemaVersion": 1, "catalog": catalog["id"], "profile": args.profile,
               "mode": "validation" if args.validate_only else "native", "selectedCases": len(rows),
               "evaluatedCases": evaluated, "counts": dict(counts), "coverage": evaluated / len(rows),
+              "workerSlots": len(workers), "batchElapsedSeconds": round(time.monotonic() - started, 3),
               "passRateSuite": counts["passed"] / len(rows) if evaluated == len(rows) else None,
               "cases": reports}
     save_json(args.output / "report.json", report)
@@ -206,7 +239,9 @@ def main():
     run.add_argument("--requests", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--catalog", type=Path, default=CATALOG)
-    run.add_argument("--worker", type=Path)
+    run.add_argument("--worker", type=Path, action="append", default=[],
+                     help="A separate staged native worker; repeat for parallel slots")
+    run.add_argument("--batch-ticks", type=int, default=120)
     run.add_argument("--profile", choices=("matched", "all"), default="matched")
     run.add_argument("--stage", action="append")
     run.add_argument("--limit", type=int)
