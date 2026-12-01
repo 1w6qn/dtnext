@@ -25,6 +25,7 @@ pub struct Options {
     pub gold_reserve: Option<i64>,
     pub max_drones: i64,
     pub boost_beam: usize,
+    pub drain_natural_drones: bool,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -68,6 +69,7 @@ struct Model<'a> {
     reserve: i64,
     input_capacity: i64,
     boost_beam: usize,
+    drain_natural_drones: bool,
 }
 
 struct Node {
@@ -77,6 +79,7 @@ struct Node {
     orders: usize,
     changes: usize,
     drones: i64,
+    recovered: i64,
     steps: Vec<Value>,
 }
 
@@ -89,6 +92,7 @@ impl Node {
             orders: self.orders,
             changes: self.changes,
             drones: self.drones,
+            recovered: self.recovered,
             steps: self.steps.clone(),
         }
     }
@@ -106,7 +110,8 @@ impl Node {
         json!({
             "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
             "endGoldBars": self.bars, "ordersDelivered": self.orders,
-            "decisionActions": self.changes, "dronesSpent": self.drones, "shifts": self.steps
+            "decisionActions": self.changes, "dronesSpent": self.drones,
+            "naturalDronesRecovered": self.recovered, "shifts": self.steps
         })
     }
 }
@@ -576,6 +581,118 @@ impl Model<'_> {
         Ok(best)
     }
 
+    // 收完可立即兑现的收益后，把余额用于会留下真实生产进度的加速。
+    fn drain_drones(&self, state: &mut PlayerState, now: i64, budget: i64) -> Result<Boost> {
+        let mut tail = Boost::initial(state);
+        while tail.cost < budget {
+            let left = budget - tail.cost;
+            let before = tail.state.get_i64(&["status", "gold"]).unwrap_or_default();
+            let mut trades = Vec::new();
+            for room in self.rooms.iter().filter(|r| r.kind == "TRADING") {
+                let Some(id) = tail
+                    .state
+                    .get_i64(&["building", "rooms", "TRADING", &room.id, "next", "order"])
+                else {
+                    continue;
+                };
+                let locked =
+                    rules::ext::ext_get(&mut tail.state, &["building", "pendingTrade", &room.id])
+                        .filter(|order| order["instId"].as_i64() == Some(id));
+                if locked
+                    .as_ref()
+                    .is_some_and(|order| gold_order(&room.id, order).is_none())
+                    || (locked.is_none()
+                        && tail
+                            .state
+                            .get_str(&["building", "rooms", "TRADING", &room.id, "strategy"])
+                            .as_deref()
+                            == Some("O_DIAMOND"))
+                {
+                    continue;
+                }
+                let mut trial = tail.state.fork();
+                let step = rules::accelerate_order(
+                    &mut trial,
+                    self.tick.trading,
+                    &room.id,
+                    id,
+                    Some(left),
+                    now,
+                    Some(self.package),
+                )?;
+                if !step.applied || step.drone_cost <= 0 || step.drone_cost > left {
+                    continue;
+                }
+                let actions = vec![json!({"route":"/building/accelerateOrder",
+                    "body":{"slotId":room.id,"orderId":id,"cost":step.drone_cost}})];
+                if let Some(mv) =
+                    self.finish_boost(trial, now, before, step.drone_cost, actions, true)?
+                {
+                    trades.push(mv);
+                }
+            }
+            if let Some(next) = trades.into_iter().max_by_key(Boost::score) {
+                tail = tail.follow(next);
+                continue;
+            }
+            let mut next = None;
+            let per_drone = rules::manufact_reduce_time_unit(self.package);
+            for room in self.rooms.iter().filter(|r| r.kind == "MANUFACTURE") {
+                let mut trial = tail.state.fork();
+                let Some(id) = current_formula(&mut trial, &room.id) else {
+                    continue;
+                };
+                let Some(f) = self
+                    .formulas
+                    .get(&id)
+                    .filter(|f| f.item_id == GOLD_BAR && f.count > 0 && free_formula(f))
+                else {
+                    continue;
+                };
+                let progress = trial
+                    .get_f64(&["building", "rooms", "MANUFACTURE", &room.id, "processPoint"])
+                    .unwrap_or_default();
+                let cost = (((f.cost_point as f64 - progress) / per_drone as f64).ceil() as i64)
+                    .clamp(1, left);
+                let step = rules::accelerate_solution(
+                    &mut trial,
+                    self.tick.formulas,
+                    &room.id,
+                    Some(cost),
+                    per_drone,
+                    now,
+                )?;
+                if !step.applied || step.drone_cost <= 0 || step.drone_cost > left {
+                    continue;
+                }
+                let mut actions = vec![json!({"route":"/building/accelerateSolution",
+                    "body":{"slotId":room.id,"cost":step.drone_cost}})];
+                if step.produced > 0 {
+                    let slots = std::slice::from_ref(&room.id);
+                    rules::settle_manufacture(
+                        &mut trial,
+                        Some(self.package),
+                        self.tick.formulas,
+                        slots,
+                        1,
+                        self.input_capacity,
+                        now,
+                    )?;
+                    actions.push(collect_action(slots));
+                }
+                next = self.finish_boost(trial, now, before, step.drone_cost, actions, true)?;
+                if next.is_some() {
+                    break;
+                }
+            }
+            let Some(next) = next else {
+                break;
+            };
+            tail = tail.follow(next);
+        }
+        Ok(tail)
+    }
+
     fn apply_actions(
         &self,
         state: &mut PlayerState,
@@ -694,7 +811,10 @@ impl Model<'_> {
         let Some(applied) = self.apply_actions(state, actions, start)? else {
             return Ok(None);
         };
+        let before_tick = drone_balance(state);
         self.tick(state, end)?;
+        let recovered = drone_balance(state).saturating_sub(before_tick).max(0);
+        next.recovered = next.recovered.saturating_add(recovered);
 
         let collect: Vec<_> = self
             .rooms
@@ -739,7 +859,15 @@ impl Model<'_> {
             end_ops.extend(boost.actions);
             deliveries.extend(boost.deliveries);
         }
+        if self.drain_natural_drones && drone_budget > 0 && available > used {
+            let tail = self.drain_drones(state, end, available - used)?;
+            *state = tail.state;
+            used += tail.cost;
+            end_ops.extend(tail.actions);
+            deliveries.extend(tail.deliveries);
+        }
         next.drones += used;
+        let drones_left = drone_balance(state);
         let delta = state
             .get_i64(&["status", "gold"])
             .unwrap_or_default()
@@ -753,7 +881,8 @@ impl Model<'_> {
         next.changes += applied.len();
         next.steps.push(
             json!({"from": start, "through": end, "netLmd": delta, "goldBars": next.bars,
-            "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used}),
+            "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used,
+            "naturalDronesRecovered": recovered, "dronesLeft": drones_left}),
         );
         Ok(Some(next))
     }
@@ -811,6 +940,12 @@ fn efficiency_gt(a: &Boost, b: &Boost) -> bool {
     let left = i128::from(a.gain) * i128::from(b.cost);
     let right = i128::from(b.gain) * i128::from(a.cost);
     (left, a.score()) > (right, b.score())
+}
+
+fn drone_balance(state: &mut PlayerState) -> i64 {
+    state
+        .get_i64(&["building", "status", "labor", "value"])
+        .unwrap_or_default()
 }
 
 fn collect_action(slots: &[String]) -> Value {
@@ -937,6 +1072,23 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         start,
         BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
     )?;
+    let opening_drones = drone_balance(&mut state);
+    let mut options = options;
+    if options.drain_natural_drones {
+        ensure!(
+            options.max_drones == 0,
+            "drain-natural-drones cannot be combined with max-drones"
+        );
+        ensure!(
+            state.contains(&["building", "status", "labor", "value"]),
+            "snapshot needs a drone inventory"
+        );
+        // 从空槽开始，只使用规划区间内实际恢复的无人机。
+        state.set_i64(&["building", "status", "labor", "value"], 0)?;
+        rules::ext::ext_remove(&mut state, &["building", "laborProgress"])?;
+        options.max_drones = i64::MAX;
+    }
+    let plan_drones = drone_balance(&mut state);
     let gold_formula = formulas
         .values()
         .filter(|f| {
@@ -1019,7 +1171,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "gold-reserve must be between 0 and opening gold"
     );
     ensure!(
-        (0..=2000).contains(&options.max_drones),
+        options.drain_natural_drones || (0..=2000).contains(&options.max_drones),
         "max-drones must be 0..=2000"
     );
     let model = Model {
@@ -1032,6 +1184,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         reserve,
         input_capacity: rules::manufact_input_capacity(package),
         boost_beam: options.boost_beam,
+        drain_natural_drones: options.drain_natural_drones,
     };
     let mut baseline = Node {
         state,
@@ -1040,6 +1193,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         orders: 0,
         changes: 0,
         drones: 0,
+        recovered: 0,
         steps: Vec::new(),
     };
     let mut frontier = vec![baseline.fork()];
@@ -1076,7 +1230,9 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
             }
         }
         // 每轮保留原排班作为候选；相同收益和同一轨迹不重复占宽度。
-        candidates.push(baseline.fork());
+        if !options.drain_natural_drones || candidates.is_empty() {
+            candidates.push(baseline.fork());
+        }
         if end == finish {
             candidates.sort_by_key(|n| {
                 (
@@ -1113,8 +1269,10 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
         "contentHash": package.content_hash,
         "evaluatedCandidates": evaluated, "openingGoldBars": starting_bars, "openingGoldReserve": reserve,
-        "maxDrones": options.max_drones, "refineRounds": options.refine_rounds,
+        "maxDrones": (!options.drain_natural_drones).then_some(options.max_drones), "refineRounds": options.refine_rounds,
         "boostBeam": options.boost_beam,
+        "drainNaturalDrones": options.drain_natural_drones,
+        "snapshotOpeningDrones": opening_drones, "planOpeningDrones": plan_drones,
         "goldFormulaId": model.gold_formula,
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd)
