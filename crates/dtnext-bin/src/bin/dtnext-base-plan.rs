@@ -24,6 +24,9 @@ struct Args {
     beam: usize,
     #[arg(long, default_value_t = 24)]
     branches: usize,
+    /// 班初组合搜索的轮数；大于 0 时可在同一班次组合多间房的调整。
+    #[arg(long, default_value_t = 0)]
+    refine_rounds: usize,
     /// 赤金安全库存；未传时保留全部期初赤金，传 0 则期初库存全可用于交单。
     #[arg(long)]
     gold_reserve: Option<i64>,
@@ -55,6 +58,7 @@ fn main() -> Result<()> {
             shift_hours: args.shift_hours,
             beam: args.beam,
             branches: args.branches,
+            refine_rounds: args.refine_rounds,
             gold_reserve: args.gold_reserve,
             max_drones: args.max_drones,
         },
