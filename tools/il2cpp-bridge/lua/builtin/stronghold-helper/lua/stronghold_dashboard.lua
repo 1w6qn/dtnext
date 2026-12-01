@@ -99,5 +99,37 @@ function D.formatWaves(view,selectedRound,selectedPage)
     rounds[index-1] and rounds[index-1].round,rounds[index+1] and rounds[index+1].round,
     {round=wave.round,rows=rows,page=page,pageCount=pageCount}
 end
+function D.formatTeammates(view,selectedSeat)
+  if not view or not view.players then
+    return '队友状态\n'..label(view and view.reason or '等待队友监控',32),
+      '只读监控\n仅使用客户端已同步的队友状态。','队友监控'
+  end
+  local index=1
+  for i,p in ipairs(view.players) do if p.seat==selectedSeat then index=i; break end end
+  local p=view.players[index]
+  local left={'队友 '..num(p.seat)..'  ·  第 '..num(view.round)..' 回合',
+    (p.connection or '连接状态未知')..'  /  '..(p.state or '进度未知'),
+    '生命 '..num(p.hp)..'  /  商店等级 '..num(p.shopLevel)}
+  if p.board then
+    left[#left+1]='棋子 '..num(p.board.count)..'  /  已装装备 '..num(p.board.equipped)
+    left[#left+1]='生效盟约 '..num(p.board.bonds)
+  else
+    left[#left+1]='整备详情：请在游戏中观战该队友。'
+  end
+  local t=p.totals
+  left[#left+1]='已观察到的变化'
+  left[#left+1]='准备 '..num(t.ready or 0)..'  /  商店等级 +'..num(t.level or 0)..'  /  连接 '..num(t.connection or 0)
+  left[#left+1]='新增 '..num(t.added or 0)..'  /  移除 '..num(t.removed or 0)
+  left[#left+1]='位置／朝向 '..num(t.moved or 0)..'  /  装备 '..num(t.gear or 0)
+  local right={'最近的状态变化'}
+  for _,event in ipairs(p.events) do
+    right[#right+1]='R'..num(event.round)..'  '..event.label..(event.count>1 and ' ×'..num(event.count) or '')
+  end
+  if #right==1 then right[#right+1]='未观察到变化。' end
+  local nextSeat=#view.players>1 and view.players[index%#view.players+1].seat or nil
+  return table.concat(left,'\n'),table.concat(right,'\n'),
+    '只统计本页打开后观察到的变化，不等同于完整操作日志。',nextSeat
+end
+
 DTNEXT_STRONGHOLD_DASHBOARD=D
 return D

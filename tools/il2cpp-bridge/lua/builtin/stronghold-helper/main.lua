@@ -1,13 +1,14 @@
 -- Explicitly approximate, read-only stronghold dashboard. Captures only on demand/visible refresh.
 local B,S,P=DTNEXT_BATTLE,DTNEXT_STRONGHOLD_SOURCE,DTNEXT_STRONGHOLD_PREDICTOR
+local T=DTNEXT_STRONGHOLD_TEAMMATES
 local M={name='stronghold-helper',enabled=false,intervalMs=250,options={}}
 function M:clear()
   self.snapshot,self.prediction,self.waves,self.sampledAt,self.error=nil,nil,nil,nil,nil
   self.controller,self.center=nil,nil
 end
-function M:configure(options) self.options=options or {}; self:clear() end
-function M:enable() self.enabled=true; self:clear() end
-function M:disable() self.enabled=false; self:clear() end
+function M:configure(options) self.options=options or {}; self.teammateTracker=nil; self:clear() end
+function M:enable() self.enabled=true; self.teammateTracker=nil; self:clear() end
+function M:disable() self.enabled=false; self.teammateTracker=nil; self:clear() end
 function M:refresh()
   self:clear(); self.sampledAt=B.clock()
   local discovered,context,reason=pcall(S.context)
@@ -29,8 +30,26 @@ function M:refresh()
   end
   return true
 end
+function M:teammates(force)
+  if not self.enabled then return {reason='请先启用卫戍协议辅助'} end
+  local ok,ctx,reason=pcall(S.context)
+  if not ok or not ctx then
+    self.teammateTracker=nil
+    return {reason=ok and reason or '无法读取联机场景'}
+  end
+  local interval=force and 0 or (self.options.autoRefresh==false and math.huge or (self.options.refreshMs or 1000)/1000)
+  local read,tracker,result=pcall(T.sample,self.teammateTracker,ctx,B.clock(),interval)
+  if not read then self.teammateTracker=nil; return {reason='无法读取客户端队友状态'} end
+  self.teammateTracker=tracker
+  return result
+end
 function M:update()
   local overlay=DTNEXT_OVERLAY
+  if not (overlay and overlay.visible and overlay.selected==self.name and overlay.strongholdTeammates) then
+    self.teammateTracker=nil
+  else
+    return
+  end
   if not self.enabled or self.options.autoRefresh==false or not overlay or not overlay.visible
     or overlay.selected~=self.name then return end
   if not self.sampledAt or B.clock()-self.sampledAt>=(self.options.refreshMs or 1000)/1000 then self:refresh() end

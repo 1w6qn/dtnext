@@ -4,6 +4,7 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
   local dashboard=DTNEXT_STRONGHOLD_DASHBOARD
   local rows,pageControls={},{}
   local waveRound,wavePage
+  local peerSeat,nextPeer,refreshPeers
   local function enemyName(key)
     local ok,name=pcall(function() return CS.Torappu.EnemyDB.instance:GetEnemyName(key) end)
     if ok and type(name)=='string' and name~='' then return name:gsub('[%c]',' ') end
@@ -35,7 +36,7 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
     if paged then text(pageControls.caption,detail.page..' / '..detail.pageCount) end
   end
   pages:register('stronghold-helper',{
-    fields={'strongholdBox','strongholdLeft','strongholdRight'}, buttons={'strongholdButtons','strongholdWaveButtons','strongholdEnemyRows','strongholdEnemyPageButtons'},
+    fields={'strongholdBox','strongholdLeft','strongholdRight'}, buttons={'strongholdButtons','strongholdWaveButtons','strongholdEnemyRows','strongholdEnemyPageButtons','strongholdTeammateButtons'},
     active=function() return not M.strongholdSettings end,
     build=function(X,CW,W,A)
       M.strongholdBox=box('StrongholdBox',X,250,CW,270,'terminal')
@@ -69,13 +70,25 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
       end,{size=13,pad=4})
       M.strongholdEnemyPageButtons={pageControls.previous,pageControls.next}
       M.strongholdButtons={}
-      local strongholdWidth=CW/4
-      for i,spec in ipairs({{'predict','刷新看板'},{'copy','复制看板数据'},{'waves','出怪预览'},{'settings','插件设置'}}) do
+      local strongholdWidth=CW/5
+      for i,spec in ipairs({{'predict','刷新看板'},{'copy','复制看板数据'},{'waves','出怪预览'},{'teammates','队友监控'},{'settings','插件设置'}}) do
         local key=spec[1]
         M.strongholdButtons[key]=button('Stronghold-'..key,X+(i-1)*strongholdWidth,532,strongholdWidth-8,38,spec[2],function()
           if key=='settings' then M.strongholdSettings=not M.strongholdSettings; M.optionPage=0
+          elseif key=='teammates' then M.strongholdTeammates=true; peerSeat,nextPeer,refreshPeers=nil,nil,true
           elseif key=='waves' then M.strongholdWaves=true; M.strongholdWaveRound=nil; waveRound,wavePage=nil,nil
           elseif manager() then manager():Action('stronghold-helper',key) end
+          M.dirty=true; M.nextRefresh=0
+        end,{size=15})
+      end
+      M.strongholdTeammateButtons={}
+      local peerWidth=CW/3
+      for i,spec in ipairs({{'back','返回交战估算'},{'next','切换队友'},{'refresh','刷新队友数据'}}) do
+        local key=spec[1]
+        M.strongholdTeammateButtons[key]=button('Stronghold-Teammates-'..key,X+(i-1)*peerWidth,532,peerWidth-8,38,spec[2],function()
+          if key=='back' then M.strongholdTeammates=false
+          elseif key=='next' then peerSeat=nextPeer
+          else refreshPeers=true end
           M.dirty=true; M.nextRefresh=0
         end,{size=15})
       end
@@ -97,17 +110,28 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
       active(M.strongholdBox.gameObject,show)
       active(M.strongholdLeft.gameObject,show); active(M.strongholdRight.gameObject,show)
       local strongholdWaves=show and M.strongholdWaves==true
+      local teammates=show and M.strongholdTeammates==true
       for key,b in pairs(M.strongholdButtons) do
-        active(b.go,(show and not strongholdWaves) or (selected and key=='settings' and M.strongholdSettings==true))
+        active(b.go,(show and not strongholdWaves and not teammates) or (selected and key=='settings' and M.strongholdSettings==true))
       end
       text(M.strongholdButtons.settings.label,M.strongholdSettings and '返回辅助看板' or '插件设置')
       local detail
       if show then
         local helper=(DTNEXT_PLUGINS or {})['stronghold-helper']
-        local ok,view=pcall(function() return helper and helper:view() end)
+        local ok,view=pcall(function()
+          if not helper then return {reason='等待卫戍协议辅助加载'} end
+          if teammates then
+            if not helper.teammates then return {reason='请先更新客户端桥'} end
+            return helper:teammates(refreshPeers)
+          end
+          return helper:view()
+        end)
+        refreshPeers=nil
         if not ok then view={reason=tostring(view)} end
         local left,right,status
-        if strongholdWaves then
+        if teammates then
+          left,right,status,nextPeer=dashboard.formatTeammates(view,peerSeat)
+        elseif strongholdWaves then
           if not (view and view.waves and view.waves.available) then M.strongholdWaveRound=nil end
           left,right,status,M.strongholdPreviousRound,M.strongholdNextRound,detail=
             dashboard.formatWaves(view,M.strongholdWaveRound,wavePage)
@@ -123,6 +147,9 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
         text(M.detailStatus,status)
       end
       paintRows(detail)
+      for key,b in pairs(M.strongholdTeammateButtons) do
+        active(b.go,teammates and (key~='next' or nextPeer~=nil))
+      end
       for key,b in pairs(M.strongholdWaveButtons) do
         active(b.go,strongholdWaves and (key~='previous' or M.strongholdPreviousRound~=nil)
           and (key~='next' or M.strongholdNextRound~=nil))
