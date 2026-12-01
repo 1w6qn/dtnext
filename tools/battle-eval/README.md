@@ -62,3 +62,18 @@ python tools/battle-eval/corpus.py run --requests D:/local/native-batch/requests
 ~~~
 
 广覆盖提交为 schemaVersion: 1，plans 按 stageId 映射到原生操作数组，每项为 timestamp、op、direction、pos（row/col）、signiture（uniqueId/charId）；只允许替换操作，不可换编队、资源、种子或固定规则。兼容的原生位置、角色与装置是否合法由 worker 裁决。默认按通关评分；满星和限操作对照仍用 1-7 专项集。用 --stage 多选或者 --limit 小批运行；不指定时覆盖所选组的全部关卡。
+
+## 原生 worker 的资源诊断与并行
+
+一个 worker 进程在单一隔离舞台里跑且用原生固定步长。无需在客户端上调 timeScale；客户端加速保留给需要 UI 或无离线适配的本地模式，不能替代批量判分。
+
+- 多传几个 --worker 目录即可并行（最多 6 个），每个目录一次最多跑一关。批跑器先按 scene-catalog.json 的关卡及原生 LevelId 选舞台，没有对应场景的用例直接记 unavailable。不同进程不要同时使用同一个 staged worker。
+- --batch-ticks 调整每多少原生帧让出 Unity 主线程，合法范围 1–240，默认 120；不改变游戏帧长、随机种子或原生结束条件。报告新增 workerSlots、batchElapsedSeconds。
+- 若日志发现某个 AssetBundle 确实缺失，先可用 --inspect 查具体文件。补资源工具只允许同一个游戏资源索引里登记的缺失包，从本机资源按官方索引校验后复制到新舞台，保留复制后的低完整性；不写原舞台，不覆盖已有包。没有对应资源版本或发生不明确的崩溃时，不会把失败伪装成通过。
+
+~~~powershell
+python tools/il2cpp-bridge/worker/repair-assets.py --stage D:/isolated-v079 --unity-log D:/evidence/native/probe/native-report.unity.log --inspect
+python tools/il2cpp-bridge/worker/repair-assets.py --stage D:/isolated-v079 --unity-log D:/evidence/native/probe/native-report.unity.log --output D:/isolated-v079-fixed
+~~~
+
+可重复提供 --unity-log 汇总同一舞台的缺失包。若原版资源不在安装目录，可用 --resource-root 提供具有完全相同 hot_update_list.json 的本地 AB/Windows 目录。
