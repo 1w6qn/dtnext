@@ -56,20 +56,55 @@
 
 在「玩家管理」选择玩家后查看实际邮箱；只有可写管理台可以预览和发送。附件从正在运行的内容包解析，只接受常用材料、经验卡、龙门币、合成玉及指定通用券；收件人领取后才入账。发件不改玩家分区，不走领取 WAL；所属分片在一次持久化事务内写邮箱、编号及幂等审计回执。重试须复用预览摘要与幂等键。
 
-### 离线龙门币排班
+### 离线基建产出与排班
 
-对存档导出 JSON 和对应的内容包执行；支持裸玩家对象和带 `user` 的导出。不联网、不写回存档：
+以存档导出 JSON 和对应内容包为输入，支持裸玩家对象与包在 `user` 内的导出。只调整副本，不改布局、不联网、不提交动作。要比较不同布局，可对各自已建成的存档快照复用同一个配置。
 
 ```powershell
 . ./scripts/env.ps1
-cargo run --offline -p dtnext-bin --bin dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --hours 48 --shift-hours 8
+cargo run --offline -p dtnext-bin --bin dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --config ./base-plan.json
 ```
 
-从存档业务时间开始；也可用 `--start-ts` 指定不早于存档时钟的 Unix 秒。班次同时规定上线收货和交单的时间；现有排班和候选排班按相同时间结算。报告给出预计净龙门币、日均、赤金结余和逐班动作。以确认完工的原布局为限，搜索制造站、贸易站、中枢、宿舍，允许切赤金配方并切到龙门币策略。只结算赤金产物和只消耗赤金（或无消耗）的龙门币订单，默认保留期初赤金储备且不用无人机。设 `--gold-reserve 300` 可动用超过 300 块的库存，设 `--max-drones 100` 可让求解器按收益选择制造或贸易加速。它会比较同一次上线的多种加速顺序（`--boost-beam`，默认 3，传 1 只试逐单贪心），允许先补赤金再交单；只采用整段加速序列能多交龙门币的方案，不超过设定预算和当时可用量。原排班以同一赤金库存线结算但不额外加速；`operationsAtEnd` 保留收货、加速与交单的实际先后。存档已有成品与订单仍按规则结算，因此结果是该存档在指定区间内的预测，不是稳态承诺。
+`base-plan.json` 示例：每 6、8、10 小时轮换上线，龙门币和经验按 2:1 计入目标；锁住某些房间的配方或人员，其余制造站允许自动在赤金与作战记录之间切换。
 
-当前用有界束搜索筛选排班、用现行规则在副本上复算收益，并在每次上线按可用赤金选择交单组合。可通过 `--beam` / `--branches` 扩大搜索，或用 `--refine-rounds 2` 在同一班初继续组合多个房间的改动。结果是找到的最佳方案，不保证全局最优；不自动提交任何动作。
+```json
+{
+  "hours": 72,
+  "shift_pattern": [6, 8, 10],
+  "objective": "balanced",
+  "lmd_weight": 2,
+  "exp_weight": 1,
+  "gold_reserve": 300,
+  "end_gold_reserve": 500,
+  "min_lmd": 90000,
+  "min_exp": 20000,
+  "drain_natural_drones": true,
+  "max_drones_per_shift": 100,
+  "drone_priority": "trade_first",
+  "default_production": "auto",
+  "room_production": {
+    "slot_5": "experience",
+    "slot_15": "gold",
+    "slot_25": {"formula": "3"}
+  },
+  "locked_rooms": ["slot_34"],
+  "beam": 4,
+  "branches": 24
+}
+```
 
-使用 `--drain-natural-drones` 可在离线副本从无人机空槽起算，只花模拟区间自然恢复的无人机；有剩余预算时也会推进尚不能立即交付的订单。该选项不与 `--max-drones` 同时使用。报告记录原存档与推演的开局无人机数量，以及每班实际恢复、消耗和剩余。
+| 配置 | 用法 |
+| --- | --- |
+| 时间 | `start`（Unix 秒，不早于存档时钟）；`hours`（1–168 小时）；`shift_hours`（1–24 小时，默认 8）；`shift_pattern`（可替换固定间隔，循环使用，最后一段截到计划终点）。每班只在结束时收货、交单和加速。 |
+| 目标与底线 | `objective` 可选 `lmd`、`experience`、`balanced`。混合目标按 `lmd_weight × 龙门币 + exp_weight × 经验` 排序。每次交单后保留 `gold_reserve`，不设则保留期初赤金；`end_gold_reserve`、`min_lmd`、`min_exp` 只在最后校验。要不吃库存，可把每班库存线设为期初赤金数量。 |
+| 制造 | `default_production` 和按槽位优先的 `room_production` 支持 `keep`、`gold`、`experience`、`auto`，也可用 `{"formula":"3"}` 固定指定配方。自动配方从内容包已解锁的无料配方中选；经验按产出的实际经验值统计，按单位基础生产点挑选作战记录配方。不能指定未解锁或消耗材料的配方。经验、混合或设有经验下限时，未指定的默认制造策略为 `auto`。 |
+| 人员 | `change_staff: false` 保留全部驻扎；`locked_rooms` 仅锁定指定槽位的人员，不锁配方。未完成施工的房间不参与。 |
+| 无人机 | 默认不用。用 `max_drones` 指定总预算（可用期初库存）；或设 `drain_natural_drones: true` 从空槽起算，只用计划内恢复的无人机，两者不同时配置。`max_drones_per_shift` 可额外限制每次上线。优先级 `trade_first` 先提升龙门币交付，有剩余可加速经验；`experience_first` 先完成经验，再考虑交付；`experience_only` 不用无人机推进贸易或赤金。设了上限或无可加速房间时，可能留有剩余。 |
+| 搜索 | `beam`、`branches` 控制每班候选；`refine_rounds` 可继续组合多个房间；`boost_beam` 控制同一次上线比较多少种贸易加速顺序（1 为逐单贪心）。 |
+
+不传配置仍支持原有参数，例如 `--hours 48 --shift-hours 8 --gold-reserve 0 --drain-natural-drones`，默认优化龙门币，只收取赤金并用原有排班搜索。显式 CLI 参数覆盖 JSON 同名选项；`--shift-hours` 会覆盖整个间隔表。需要关闭配置文件中的自然恢复模式时，将 `drain_natural_drones` 设为 `false`。未知配置项会报错，不会静默回退。
+
+报告含有效 `configuration`、原排班对照、选中方案的累计龙门币/经验、每班赤金、实际恢复/消耗/剩余无人机和有序动作。`actionsAtStart` 是班初动作，`operationsAtEnd` 保留收货、交单及加速顺序。对照不加速，不执行强制换配方。开局库存、现存订单、原料交付限制与技能耦合由现行规则处理；有界搜索未找到符合下限的方案时会报错，不代表数学上已证明无解。
 
 ### 基建快进
 
