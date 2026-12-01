@@ -375,8 +375,8 @@ _TICK_BUDGET_DIAGNOSTIC = re.compile(
 
 def replay_budget_diagnostic(probe, timeout, max_ticks):
     native = probe.get("nativeReport") or {}
-    if probe.get("terminationReason") == "parent-timeout":
-        reason = "parent-timeout"
+    if probe.get("terminationReason") in ("parent-timeout", "log-limit"):
+        reason = probe["terminationReason"]
     elif (not probe.get("terminationReason") and probe.get("exitCode") == 124
           and native.get("phase") == "timeout" and native.get("status") == "failed"
           and (native.get("details") or {}).get("seconds") == timeout):
@@ -444,7 +444,10 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     output.mkdir(parents=True)
     _no_reparse(output)
     (output / "replay-task.lua").write_text(script, encoding="utf8", newline="\n")
-    unity_log_limit = 32 * 1024 * 1024 if experimental else RUNNER.MAX_LOG
+    unity_log_limit = RUNNER.MAX_LOG
+    if experimental:
+        # Dense long battles can exceed 32 MiB before natural settlement.
+        unity_log_limit = RUNNER.MAX_UNITY_LOG if timeout > 120 else 32 * 1024 * 1024
     probe = RUNNER.run(stage, output / "probe", output / "replay-task.lua", timeout, False, True,
                        **({"max_unity_log": unity_log_limit} if experimental else {}))
     result = {"schemaVersion": 1, "source": "native-il2cpp", "status": "blocked", "completed": False,
@@ -468,10 +471,11 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
         details = raw.get("details", {})
         _need(details.get("results") and details["results"][0].startswith("native-replay-stats-v1\n"),
               "Native task did not finish the expected battle/stats pipeline")
-        log = _read(output / "probe/native-report.unity.log", unity_log_limit).decode("utf8", errors="replace")
-        failures = [line[:500] for line in log.splitlines()
-                    if any(token in line.lower() for token in RESOURCE_FAILURES)]
-        _need(not failures, "Native resource load failed; incomplete resources cannot produce an accepted result")
+        unity_log = output / "probe/native-report.unity.log"
+        _need(0 < unity_log.stat().st_size <= unity_log_limit, "Native Unity log is absent or exceeds its cap")
+        with unity_log.open(encoding="utf8", errors="replace") as stream:
+            _need(not any(any(token in line.lower() for token in RESOURCE_FAILURES) for line in stream),
+                  "Native resource load failed; incomplete resources cannot produce an accepted result")
         native_bytes = _read(destination, MAX_RESULT_BYTES)
         native = validate_result(_json(native_bytes), request, max_ticks, db_profile, presentation_profile)
         validate_db_profile(native["diagnostics"], db_profile)
