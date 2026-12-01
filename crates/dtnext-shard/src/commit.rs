@@ -21,7 +21,7 @@ fn initialize_current_building_skill_scope(
             package: resources.package.as_deref(),
         },
         now,
-        persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
+        persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER,
     )
     .map(|_| ())
     .map_err(anyhow_to_shard)
@@ -446,7 +446,7 @@ impl ShardWorker {
                     return Ok(reply);
                 }
                 if migrated {
-                    payload["buildingSkillScopeVersion"] = serde_json::json!(1);
+                    payload["buildingSkillScopeVersion"] = serde_json::json!(2);
                     if let Some(inst) = scope_inst {
                         payload["buildingSkillScopeInstId"] = serde_json::json!(inst);
                     }
@@ -493,7 +493,7 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker) -> ShardResult,
     ) -> ShardResult {
         payload["version"] = serde_json::json!(3);
-        payload["buildingSkillScopeVersion"] = serde_json::json!(1);
+        payload["buildingSkillScopeVersion"] = serde_json::json!(2);
         let resources = self.resources.clone();
         self.commit_staged_request(
             uid,

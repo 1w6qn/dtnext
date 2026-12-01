@@ -390,6 +390,7 @@ impl<'a> Context<'a> {
         &self,
         state: &mut PlayerState,
         record: &Record,
+        version: u8,
     ) -> bool {
         if self.package.is_none() {
             return true;
@@ -405,7 +406,7 @@ impl<'a> Context<'a> {
                 package: self.package.map(Arc::as_ref),
             },
             record.ts,
-            persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE,
+            version,
         ) {
             Ok(_) => {
                 *state = prepared;
@@ -434,21 +435,23 @@ impl<'a> Context<'a> {
             furniture,
             gacha,
         } = *self;
-        let skill_scope = record_payload(record).filter(|payload| {
-            payload
-                .get("buildingSkillScopeVersion")
-                .and_then(serde_json::Value::as_i64)
-                == Some(1)
+        let payload = record_payload(record);
+        let skill_scope_version = payload.as_ref().and_then(|payload| {
+            match payload.get("buildingSkillScopeVersion")?.as_i64()? {
+                1 => Some(persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE),
+                2 => Some(persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER),
+                _ => None,
+            }
         });
-        let scope_applies = skill_scope.as_ref().is_some_and(|payload| {
-            payload
-                .get("buildingSkillScopeInstId")
-                .and_then(serde_json::Value::as_i64)
-                .is_none_or(|inst| is_stationed_instance(state, inst))
-        });
-        if scope_applies && !self.replay_current_building_skill_scope(state, record)
-        {
-            return;
+        if let Some(version) = skill_scope_version {
+            let scope_inst = payload.as_ref()
+                .and_then(|payload| payload.get("buildingSkillScopeInstId"))
+                .and_then(serde_json::Value::as_i64);
+            if scope_inst.is_none_or(|inst| is_stationed_instance(state, inst))
+                && !self.replay_current_building_skill_scope(state, record, version)
+            {
+                return;
+            }
         }
         if building::timed::is_timed_building(record.op) {
             let Some(payload) = record_payload(record) else {
@@ -2431,10 +2434,7 @@ impl<'a> Context<'a> {
                 ) {
                     Ok(outcome)
                         if outcome.changed
-                            && payload
-                                .get("buildingSkillScopeVersion")
-                                .and_then(serde_json::Value::as_i64)
-                                == Some(1)
+                            && skill_scope_version.is_some()
                             && dtnext_rules::accrue::building_clock(state).is_some() =>
                     {
                         if let Err(err) = dtnext_rules::recompute_char_scales_at(
