@@ -125,7 +125,7 @@ def repair(input_stage, output, reports, resources=None, *, inspect=False):
     manifest["sourceTotalBytes"] = sum(row["sourceBytes"] for row in manifest["files"])
     temporary = destination / "stage-manifest.repaired.json"
     with temporary.open("x", encoding="utf-8", newline="\n") as dst:
-        json.dump(manifest, dst, ensure_ascii=False, indent=2)
+        json.dump(manifest, dst, ensure_ascii=False, separators=(",", ":"))
     temporary.replace(destination / "stage-manifest.json")
     runner._stage(destination)
     return dict(report, status="staged", output=str(destination))

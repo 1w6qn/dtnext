@@ -81,6 +81,17 @@ local keys=ids:GetEnumerator()
 assert(keys:MoveNext() and characters:ContainsKey(keys.Current),'CharacterDB cannot query its own key')
 
 
+if workerSceneKey then
+ -- Match the game's base-assembly registration before the deferred battle UI uses it.
+ local accessor=CS.Torappu.LazySingleton(CS.Torappu.CommonGameDataAccessor)
+ if accessor.instance==nil then accessor.SetInstance(CS.Torappu.DB.GameDataAccessor()) end
+ local styles=assert(accessor.instance.richTextStyles,'common game data has no rich text styles')
+ assert(styles:ContainsKey('eb.key'),'native enemy description style missing')
+ local formatted=CS.Torappu.SharedFormatUtil.SharedFormatRichTextFromData('<@eb.key>probe</>')
+ assert(type(formatted)=='string' and formatted:find('probe',1,true)
+  and not formatted:find('<@',1,true) and formatted~='probe','native rich text style was not applied')
+end
+
 local advancedJson=workerAdvancedJson
 local getter=typeof(CS.Torappu.AIRL.AIRLBattleLoader):GetMethod('get_plainTextConverter',flags)
 local converter=getter:Invoke(nil,flags,nil,nil,nil)
@@ -251,6 +262,62 @@ local cached=typeof(CS.Torappu.Battle.BattleController):GetField('s_cachedModeMe
 assert(cached.isDeterministic and cached.allowManualTick,'initializer overwrote owned manual mode')
 assert(CS.Torappu.Battle.BattleController.isDeterministic,'global deterministic mode not set')
 controller:LoadAutoReplayGame(playerList,level,level.mapData,journal,difficulty)
+if workerSceneKey then
+ -- The UI needs a live replay deck, so its startup is deferred until after load.
+ -- FlyToPredefinedLocation calls the UI singleton even with Null graphics.
+ local loaders=U.Resources.FindObjectsOfTypeAll(typeof(CS.Torappu.Battle.UI.UILoader))
+ local loader
+ for i=0,loaders.Length-1 do
+  if loaders[i].gameObject.scene.name==expectedSceneName then
+   assert(not loader,'multiple battle UI loaders')
+   loader=loaders[i]
+  end
+ end
+ assert(loader and not loader.gameObject.activeInHierarchy,'deferred native UI loader missing')
+ loader.gameObject:SetActive(true)
+ local ui,voice,toast,enemy,autoPanel
+ local uiStart=U.Time.realtimeSinceStartup
+ local frames=0
+ repeat
+  coroutine.yield('init-native-replay-ui')
+  frames=frames+1
+  assert(not controller.isPlaying,'native UI started battle automatically')
+  ui=CS.Torappu.Battle.UI.UIController.instance
+  if ui~=nil then
+   local uiType=ui:GetType()
+   voice=assert(uiType:GetField('m_voicePlayer',flags),'native battle voice field missing'):GetValue(ui)
+   toast=assert(uiType:GetField('_toastController',flags),'native toast controller field missing'):GetValue(ui)
+   autoPanel=assert(uiType:GetMethod('get_autoBattlePanel',flags),'native auto battle panel getter missing'):Invoke(ui,flags,nil,nil,nil)
+   if toast~=nil then
+    enemy=assert(toast:GetType():GetField('_enemyPanel',flags),'native enemy toast field missing'):GetValue(toast)
+   end
+  end
+  assert(U.Time.realtimeSinceStartup-uiStart<10,'native battle UI did not become ready')
+ until frames>=15 and ui~=nil and voice~=nil and toast~=nil and enemy~=nil and autoPanel~=nil
+ -- These listeners joined after LoadAutoReplayGame sent the init events.
+ ui:OnGameReset(controller)
+ ui:OnGameInit(level.options)
+ voice:OnGameReset(controller)
+ voice:OnGameInit(level.options)
+ voice:OnGameReady()
+ local controllerField=assert(enemy:GetType().BaseType:GetField('<controller>k__BackingField',flags))
+ if controllerField:GetValue(enemy)==nil then toast:OnInit() end
+ assert(controllerField:GetValue(enemy)==toast,'native enemy toast panel initialization failed')
+ -- The offline worker exports the native result directly and cannot service the
+ -- auto-deploy confirmation dialog. Finish the presentation panel only.
+ -- Verify the engine's actual card position after the late UI listeners have
+ -- been initialized. Never substitute a synthetic vector for a missing anchor.
+ local card=controller:GetPredefinedLocationPosition(CS.Torappu.Battle.PredefinedLocation.CARD)
+ local function finite(n)return type(n)=='number' and n==n and math.abs(n)<math.huge end
+ assert(card~=nil and finite(card.x) and finite(card.y) and finite(card.z),
+  'native predefined card position unavailable')
+ assert(not controller.isPlaying,'native battle started during UI readiness')
+ rows[#rows+1]='nativePredefinedCardPositionVerified=true'
+ autoPanel:OnAutoReplayFinished()
+ local panelState=assert(autoPanel:GetType():GetField('m_state',flags))
+ assert(panelState:GetValue(autoPanel):ToString()=='FINISHED','native auto battle presentation did not finish')
+ rows[#rows+1]='nativeBattleUIInitializedAfterReplayLoad=true'
+end
 local nativeRuneCount=0
 local nativeRunes=controller.runeManager.runes:GetEnumerator()
 while nativeRunes:MoveNext() do nativeRuneCount=nativeRuneCount+1 end

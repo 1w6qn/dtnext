@@ -77,3 +77,9 @@ python tools/il2cpp-bridge/worker/repair-assets.py --stage D:/isolated-v079 --un
 ~~~
 
 可重复提供 --unity-log 汇总同一舞台的缺失包。若原版资源不在安装目录，可用 --resource-root 提供具有完全相同 hot_update_list.json 的本地 AB/Windows 目录。
+
+### 原生 UI 位置初始化
+
+多关卡回放会在原生战斗牌组加载后才启动场景自己的 UILoader；等待真实 UI、语音和结算面板就绪，再补发它们错过的原生初始化事件。开战前直接核验原生 CARD 位置。等待超时或原生对象仍缺失时终止，仍然保留原生异常、回放队列、局时和输出校验，不用占位坐标或屏蔽异常。
+
+A001 回归使用同一 V079 资源舞台与原录像输入。a001_03 在未初始化 UI 的旧版中稳定复现 GetPredefinedLocationPosition 空引用；启用修复后自然结束、零漏怪。普通 1-7 也在同一份待提交版上复验。修复不替代关卡资源准备。
