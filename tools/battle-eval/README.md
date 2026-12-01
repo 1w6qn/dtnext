@@ -94,3 +94,14 @@ python tools/il2cpp-bridge/worker/simulate-replay.py --stage D:/isolated-v079 --
 ~~~
 
 使用客户端的 LoadAutoReplayGame 和原生重试，不改指令、时间戳或种子。真正结束时返回 auto-deploy-finished，保留原生胜负和统计、结算时队列、首次操作不同步和首次低于存档生命值的原生帧。该模式的 scoreEligible 始终为 false；严格评测仍要求队列清空。离线不渲染代理提示、不提交服务器结算，超预算或引擎异常不会写出战报。
+
+### 指定 tick 后不再操作的原生预测
+
+对同一份已准备好的原生 Journal，可先观察再预测（命令在独立 worker 上运行）：
+
+~~~powershell
+python tools/il2cpp-bridge/worker/simulate-replay.py --stage D:/isolated-v079 --request D:/replay-request.json --output D:/evidence/observe --experimental --presentation-profile minimal --observe-at-tick 2000
+python tools/il2cpp-bridge/worker/simulate-replay.py --stage D:/isolated-v079 --request D:/replay-request.json --output D:/evidence/predict --experimental --presentation-profile minimal --predict-from-tick 2000 --checkpoint-proof D:/evidence/observe/result.json
+~~~
+
+观察在目标原生帧停下，不结算。预测只保留已执行的操作前缀，同一阶段与引擎下从开局在隔离进程重建；到目标帧后没有后续玩家输入，直到原生胜负。凭证核对已执行操作数、血量、费用、击杀、漏怪和完整有效随机流；不一致或前缀操作未消费时拒绝给出预测。没有凭证时可直接指定 tick，以原始操作时间戳选前缀，结果明确标记未与独立观察核对。这个功能不复制正在运行中的客户端内存，不修改原局，不作为正式评测或服务器结算。
