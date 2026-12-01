@@ -33,6 +33,10 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/stronghold-helper/lua/stronghold_source.lua"
     ),
     chunk!(
+        "stronghold-teammates",
+        "lua/builtin/stronghold-helper/lua/stronghold_teammates.lua"
+    ),
+    chunk!(
         "stronghold-predictor",
         "lua/builtin/stronghold-helper/lua/stronghold_predictor.lua"
     ),
