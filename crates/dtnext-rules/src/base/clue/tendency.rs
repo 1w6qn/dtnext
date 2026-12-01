@@ -367,7 +367,8 @@ fn choose(
     constants: &ClueConstants,
     slot: &str,
     room: &Value,
-    (now, salt): (i64, u64),
+    (now, calendar): (i64, i64),
+    (seed_time, salt): (i64, u64),
     guaranteed: Option<&str>,
 ) -> Result<String, RuleError> {
     let meeting = workers(state, package, "MEETING", slot);
@@ -377,7 +378,7 @@ fn choose(
     let mut runs = read_runs(state);
     let in_share = room["infoShare"]["ts"]
         .as_i64()
-        .is_some_and(|end| end > now);
+        .is_some_and(|end| end > calendar);
     let mut weights = vec![1.0; constants.factions.len()];
     let mut meeting_tendencies = Vec::new();
     let mut misses = Vec::new();
@@ -520,7 +521,7 @@ fn choose(
     }
     let faction = guaranteed.map(str::to_owned).unwrap_or_else(|| {
         let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
-        let mut ticket = roll(&uid, now, salt) * weights.iter().sum::<f64>();
+        let mut ticket = roll(&uid, seed_time, salt) * weights.iter().sum::<f64>();
         for (weight, faction) in weights.iter().zip(&constants.factions) {
             if ticket < *weight {
                 return faction.clone();
@@ -568,7 +569,8 @@ pub(super) fn complete(
     constants: &ClueConstants,
     slot: &str,
     room: &Value,
-    (now, salt): (i64, u64),
+    (now, calendar): (i64, i64),
+    (seed_time, salt): (i64, u64),
     guaranteed: Option<&str>,
     (held, full): (bool, bool),
 ) -> Result<Option<String>, RuleError> {
@@ -589,7 +591,7 @@ pub(super) fn complete(
         }
         let uid = state.get_str(&["status", "uid"]).unwrap_or_default();
         return Ok(Some(guaranteed.map(str::to_owned).unwrap_or_else(|| {
-            super::pick_faction(constants, &uid, now, salt)
+            super::pick_faction(constants, &uid, seed_time, salt)
         })));
     }
     let faction = choose(
@@ -598,7 +600,8 @@ pub(super) fn complete(
         constants,
         slot,
         room,
-        (now, salt),
+        (now, calendar),
+        (seed_time, salt),
         guaranteed,
     )?;
     if full {

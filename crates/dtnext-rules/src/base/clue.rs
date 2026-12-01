@@ -769,7 +769,7 @@ pub fn meeting_speed(
     let Some(room) = state.get(&["building", "rooms", "MEETING", slot_id.as_str()]) else {
         return Ok(None);
     };
-    meeting_speed_at(state, package, &slot_id, &room)
+    meeting_speed_at(state, package, &slot_id, &room, None)
 }
 
 /// 会客室基础搜集速度（building_data.MeetingData.Phases[0].GatheringSpeed，缺省 100）。
@@ -1018,6 +1018,16 @@ pub fn next_clue_completion(
     constants: &ClueConstants,
     cursor: i64,
 ) -> Result<Option<i64>, RuleError> {
+    next_clue_completion_at(state, package, constants, cursor, None)
+}
+
+pub(crate) fn next_clue_completion_at(
+    state: &mut PlayerState,
+    package: &Package,
+    constants: &ClueConstants,
+    cursor: i64,
+    fixed_calendar: Option<i64>,
+) -> Result<Option<i64>, RuleError> {
     let Some(enabled_at) = ext_get_i64(state, GUARANTEE_ENABLED_AT) else {
         return Ok(None);
     };
@@ -1046,7 +1056,7 @@ pub fn next_clue_completion(
             last
         } else {
             let Some(speed) =
-                meeting_speed_at(state, package, &slot, &room)?.filter(|speed| speed.speed > 0)
+                meeting_speed_at(state, package, &slot, &room, fixed_calendar)?.filter(|speed| speed.speed > 0)
             else {
                 continue;
             };
@@ -1079,12 +1089,36 @@ fn refresh_daily_boundary(
     Ok(had_reward)
 }
 
+/// For fast-forward, persist a per-account completion number independent of request boundaries.
+/// A full room remembers the same draw number until the already completed clue is released.
+fn fast_forward_clue_serial(
+    state: &mut PlayerState, slot: &str, held: bool, full: bool,
+) -> Result<Option<i64>, RuleError> {
+    let held_key = ["clue", "fastForwardHeldSerial", slot];
+    if held {
+        let serial = ext_get_i64(state, &held_key);
+        if !full {
+            crate::ext::ext_remove(state, &held_key)?;
+        }
+        return Ok(serial);
+    }
+    let key = ["clue", "fastForwardDrawSerial"];
+    let serial = ext_get_i64(state, &key).unwrap_or(0).max(0).checked_add(1)
+        .ok_or_else(|| RuleError::internal("线索序号溢出"))?;
+    ext_set_i64(state, &key, serial)?;
+    if full {
+        ext_set_i64(state, &held_key, serial)?;
+    }
+    Ok(Some(serial))
+}
+
 /// 生产一张会客室线索（确定性伪随机；WAL 重放按 uid/now/salt 复现）。
 fn make_clue(
     state: &mut PlayerState,
     constants: &ClueConstants,
     now: i64,
-    salt: u64,
+    (seed_time, salt): (i64, u64),
+    stable_serial: Option<i64>,
     guaranteed: Option<&str>,
 ) -> Result<(Value, String), RuleError> {
     let uid = state
@@ -1093,9 +1127,10 @@ fn make_clue(
     let nick_name = state.get_str(&["status", "nickName"]).unwrap_or_default();
     let nick_number = state.get_str(&["status", "nickNumber"]).unwrap_or_default();
     let faction =
-        guaranteed.map_or_else(|| pick_faction(constants, &uid, now, salt), str::to_owned);
-    let number = 1 + (roll(&uid, now, salt ^ 0xF0) * 3.0) as i64;
-    let serial = 1000 + (roll(&uid, now, salt ^ 0x0F) * 9000.0) as i64;
+        guaranteed.map_or_else(|| pick_faction(constants, &uid, seed_time, salt), str::to_owned);
+    let number = 1 + (roll(&uid, seed_time, salt ^ 0xF0) * 3.0) as i64;
+    let serial = stable_serial.map(|serial| 10_000_u64 + serial as u64)
+        .unwrap_or_else(|| 1000 + (roll(&uid, seed_time, salt ^ 0x0F) * 9000.0) as u64);
     let clue_id = format!("{uid}#{serial}#{now}");
     let clue = json!({
         "id": clue_id,
@@ -1118,7 +1153,7 @@ pub fn accrue_meeting(
     constants: &ClueConstants,
     now: i64,
 ) -> Result<MeetingAccrual, RuleError> {
-    accrue_meeting_interval(state, package, constants, now, now)
+    accrue_meeting_interval(state, package, constants, now, None)
 }
 
 pub(crate) fn accrue_meeting_interval(
@@ -1126,8 +1161,9 @@ pub(crate) fn accrue_meeting_interval(
     package: Option<&Package>,
     constants: &ClueConstants,
     now: i64,
-    calendar: i64,
+    fixed_calendar: Option<i64>,
 ) -> Result<MeetingAccrual, RuleError> {
+    let calendar = fixed_calendar.unwrap_or(now);
     let mut outcome = MeetingAccrual::default();
     let Some(package) = package else {
         return Ok(outcome);
@@ -1156,7 +1192,7 @@ pub(crate) fn accrue_meeting_interval(
         let last = last.max(earliest_work.unwrap_or(last));
         let initial = room["processPoint"].as_i64().unwrap_or(0);
         let held = enabled_at.is_some() && initial >= threshold;
-        let speed = meeting_speed_at(state, package, &slot_id, &room)?;
+        let speed = meeting_speed_at(state, package, &slot_id, &room, fixed_calendar)?;
         if speed.is_none() && !held {
             // 无干员不搜集，先前完成的滞留线索除外。
             if earliest_work.is_some() && now >= last {
@@ -1202,10 +1238,19 @@ pub(crate) fn accrue_meeting_interval(
                 guarantee.finish_clue(held, full)
             });
             let salt = 1 + own.len() as u64;
+            let stable_serial = if fixed_calendar.is_some() {
+                fast_forward_clue_serial(state, &slot_id, held, full)?
+            } else if held && !full {
+                // A clue completed by fast-forward may be released by a later natural tick.
+                fast_forward_clue_serial(state, &slot_id, true, false)?
+            } else {
+                None
+            };
+            let draw = stable_serial.map_or((completed_at, salt), |serial| (0, (serial as u64) ^ 0xB17D_0000_517E_0000));
             let weighted = if use_tendency {
                 tendency::complete(
                     state, package, constants, &slot_id, &room,
-                    (completed_at, salt), faction, (held, full),
+                    (completed_at, fixed_calendar.unwrap_or(completed_at)), draw, faction, (held, full),
                 )?
             } else {
                 None
@@ -1217,7 +1262,11 @@ pub(crate) fn accrue_meeting_interval(
             }
             process -= threshold;
             remaining = remaining.saturating_add(threshold);
-            let (clue, _) = make_clue(state, constants, now, salt, weighted.as_deref().or(faction))?;
+            let (clue, _) = make_clue(
+                state, constants, calendar,
+                if stable_serial.is_some() { draw } else { (now, salt) },
+                stable_serial, weighted.as_deref().or(faction),
+            )?;
             own.push(clue);
             produced += 1;
         }
@@ -1252,6 +1301,7 @@ fn meeting_speed_at(
     package: &Package,
     slot_id: &str,
     room: &Value,
+    fixed_calendar: Option<i64>,
 ) -> Result<Option<MeetingSpeed>, RuleError> {
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
@@ -1264,7 +1314,7 @@ fn meeting_speed_at(
     let elapsed_clock_active = clock.is_some();
     // 仅在具名技能需要比对同伴时建索引，同一次速度计算内复用。
     let mut names = None;
-    let in_exchange = match clock {
+    let in_exchange = match fixed_calendar.or(clock) {
         Some(cursor) => room["infoShare"]["ts"]
             .as_i64()
             .is_some_and(|deadline| deadline > cursor),

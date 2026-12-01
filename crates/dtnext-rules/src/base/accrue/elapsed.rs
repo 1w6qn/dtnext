@@ -70,7 +70,7 @@ fn advance_interval(
                 .min(now)
                 .min(next_order_completion(state, trading, cursor).unwrap_or(now))
                 .min(
-                    crate::clue::next_clue_completion(state, package, clue, cursor)?
+                    crate::clue::next_clue_completion_at(state, package, clue, cursor, wall_now)?
                         .unwrap_or(now),
                 )
                 .min(super::hire::next_hire_full(state, package, cursor).unwrap_or(now))
@@ -90,7 +90,7 @@ fn advance_interval(
         if let Some(package) = package.filter(|_| track_contacts) {
             super::hire::advance_hire(state, package, next)?;
         }
-        crate::clue::accrue_meeting_interval(state, package, clue, next, wall_now.unwrap_or(next))?;
+        crate::clue::accrue_meeting_interval(state, package, clue, next, wall_now)?;
         if let Some(package) = package {
             if !track_contacts {
                 super::hire::advance_hire(state, package, next)?;
@@ -177,7 +177,7 @@ pub fn fast_forward_work(
                 crate::specialization::translate_training_deadline(state, &slot, seconds)?;
             }
             if kind == "MEETING" {
-                translate_meeting(state, &mut before, &slot, seconds)?;
+                translate_meeting(state, &slot, seconds)?;
             }
         }
     }
@@ -224,28 +224,9 @@ fn translate_anchor(
 
 fn translate_meeting(
     state: &mut PlayerState,
-    before: &mut PlayerState,
     slot: &str,
     seconds: i64,
 ) -> anyhow::Result<()> {
-    let path = ["building", "rooms", "MEETING", slot, "ownStock"];
-    if let Some(mut stock) = state.get(&path).and_then(|v| v.as_array().cloned()) {
-        let old = before.get(&path).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-        // Existing stock and social expiry dates stay on the actual calendar.
-        // New entries use the simulation instant in their IDs to retain uniqueness.
-        let mut changed = false;
-        for clue in &mut stock {
-            if !old.iter().any(|item| item["id"] == clue["id"]) {
-                if let Some(expires) = clue["ts"].as_i64().filter(|&expires| expires > 0) {
-                    clue["ts"] = Value::from(expires.saturating_sub(seconds).max(1));
-                    changed = true;
-                }
-            }
-        }
-        if changed {
-            state.set_value(&path, Value::Array(stock))?;
-        }
-    }
     let path = ["clue", "guaranteeRun", slot];
     if let Some(mut run) = ext_get(state, &path) {
         for field in ["through", "warmup_start"] {
