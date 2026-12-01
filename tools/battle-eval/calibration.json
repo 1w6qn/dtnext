@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "plans": {
+    "reference-perfect": {
+      "squad": [
+        "char_151_myrtle",
+        "char_222_bpipe",
+        "char_401_elysm",
+        "char_213_mostma",
+        "char_180_amgoat",
+        "char_103_angel",
+        "char_128_plosis"
+      ],
+      "actions": [
+        {
+          "at": 0.466666222,
+          "type": "deploy",
+          "charId": "char_151_myrtle",
+          "row": 3,
+          "col": 1,
+          "direction": "right"
+        },
+        {
+          "at": 3.66666317,
+          "type": "skill",
+          "charId": "char_151_myrtle"
+        },
+        {
+          "at": 18.99998,
+          "type": "deploy",
+          "charId": "char_213_mostma",
+          "row": 1,
+          "col": 3,
+          "direction": "down"
+        },
+        {
+          "at": 29.1999722,
+          "type": "retreat",
+          "charId": "char_151_myrtle"
+        },
+        {
+          "at": 30.5333042,
+          "type": "deploy",
+          "charId": "char_222_bpipe",
+          "row": 3,
+          "col": 1,
+          "direction": "left"
+        },
+        {
+          "at": 55.03328,
+          "type": "skill",
+          "charId": "char_213_mostma"
+        },
+        {
+          "at": 90.29991,
+          "type": "deploy",
+          "charId": "char_401_elysm",
+          "row": 3,
+          "col": 2,
+          "direction": "up"
+        },
+        {
+          "at": 104.533234,
+          "type": "skill",
+          "charId": "char_401_elysm"
+        },
+        {
+          "at": 114.799889,
+          "type": "deploy",
+          "charId": "char_128_plosis",
+          "row": 1,
+          "col": 2,
+          "direction": "down"
+        },
+        {
+          "at": 126.16655,
+          "type": "device",
+          "charId": "trap_002_emp"
+        },
+        {
+          "at": 127.799881,
+          "type": "retreat",
+          "charId": "char_401_elysm"
+        }
+      ]
+    },
+    "empty-defense": {
+      "squad": [
+        "char_151_myrtle"
+      ],
+      "actions": []
+    }
+  }
+}
