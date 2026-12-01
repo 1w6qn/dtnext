@@ -414,6 +414,12 @@ workerPresentation.apply()
 controller:StartGame()
 assert(controller.isPlaying and not controller.isFinished,'native StartGame did not enter playing')
 local ticks=0
+local firstUnsyncedTick,firstBelowSavedHpTick,replaySavedHp
+if workerNativeAutoDeploy then
+ assert(controller.isAutoReplayOn,'native auto-deploy did not start')
+ replaySavedHp=assert(controller.replayController,'native auto-deploy controller missing').savedRemainingLifePoint
+ assert(type(replaySavedHp)=='number' and replaySavedHp>=0,'native saved life point unavailable')
+end
 while not controller.isFinished do
  if ticks>=workerMaxTicks then
   local elapsed=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()-playBefore
@@ -422,6 +428,10 @@ while not controller.isFinished do
  assert(controller.isPlaying,'native battle left playing without finish')
  controller:ManualFrameTick(nil,false)
  ticks=ticks+1
+ if workerNativeAutoDeploy then
+  if not firstUnsyncedTick and controller:IsAutoBattleUnsync() then firstUnsyncedTick=ticks end
+  if not firstBelowSavedHpTick and controller:GetLifePoint(controller.playerSide)<replaySavedHp then firstBelowSavedHpTick=ticks end
+ end
  assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
  if ticks%workerBatchTicks==0 then
   workerPresentation.apply()
@@ -437,15 +447,16 @@ local replay=assert(controller.replayController,'native replay controller disapp
 local pending=replay:GetType():GetField('m_pendingLogs',flags):GetValue(replay)
 local retry=replay:GetType():GetField('m_readyLogs',flags):GetValue(replay)
 assert(pending~=nil and retry~=nil,'native journal queues unavailable')
-if pending.Count~=0 or retry.Count~=0 then
- -- A replay can finish with later commands still pending, or with commands
- -- which became due and could not execute. Neither is a complete replay.
- local message={string.format('native replay finished with unconsumed or failed commands: pending=%d, retry=%d',pending.Count,retry.Count)}
- local pendingDue=0
+local pendingDue=0
+if workerNativeAutoDeploy or pending.Count~=0 or retry.Count~=0 then
  local it=pending:GetEnumerator()
  while it:MoveNext() do
   if it.Current.timestamp<=playAfter+U.Time.fixedDeltaTime/2 then pendingDue=pendingDue+1 end
  end
+end
+if not workerNativeAutoDeploy and (pending.Count~=0 or retry.Count~=0) then
+ -- Strict replay requires that the original journal was fully reproduced.
+ local message={string.format('native replay finished with unconsumed or failed commands: pending=%d, retry=%d',pending.Count,retry.Count)}
  message[#message+1]=string.format('replay-queue-v1 ticks=%d finish=%.6f pending=%d due=%d retry=%d',
   ticks,playAfter,pending.Count,pendingDue,retry.Count)
  local function describe(label,queue)
@@ -502,7 +513,13 @@ local rngStates='{"important":'..rngJson(importantState)..',"trivial":'..rngJson
 local rngAtStart='{"important":'..rngJson(importantAtStart)..',"trivial":'..rngJson(trivialAtStart)..'}'
 local presentationJson=workerPresentation.report()
 presentationJson=presentationJson:sub(1,-2)..',"selectedOptionalRuneCount":'..selectedOptionalRuneCount..',"appliedOptionalRuneCount":'..appliedOptionalRuneCount..',"nativeRuneCount":'..nativeRuneCount..'}'
-local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..'}}'
+local autoDeployJson=''
+if workerNativeAutoDeploy then
+ autoDeployJson=',"nativeAutoDeploy":{"savedRemainingLifePoint":'..replaySavedHp
+  ..',"firstUnsyncedTick":'..(firstUnsyncedTick or 'null')..',"firstBelowSavedHpTick":'..(firstBelowSavedHpTick or 'null')
+  ..',"pendingDueLogs":'..pendingDue..'}'
+end
+local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..'}'..autoDeployJson..'}'
 local out=assert(io.open(workerResultPath..'.partial','wb'))
 assert(out:write(resultJson));assert(out:close())
 assert(os.rename(workerResultPath..'.partial',workerResultPath))

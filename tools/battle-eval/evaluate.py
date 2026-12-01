@@ -102,7 +102,7 @@ def compile_plan(suite, case, plan):
 
 def grade(suite, case, result, request_hash):
     if (result.get("status") != "completed" or result.get("completed") is not True
-            or result.get("battleStatsProduced") is not True):
+            or result.get("battleStatsProduced") is not True or result.get("scoreEligible") is False):
         return {"status": "unavailable", "reason": result.get("error") or result.get("status")}
     if result.get("source") != "native-il2cpp":
         return {"status": "unavailable", "reason": "Not a native IL2CPP battle result"}

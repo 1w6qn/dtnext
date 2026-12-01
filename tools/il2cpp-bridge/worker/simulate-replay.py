@@ -18,7 +18,7 @@ from pathlib import Path
 import stat
 import struct
 
-from replay_input import parse_request, build_bindings, ReplayInputError, MAX_REQUEST_BYTES
+from replay_input import MAX_OPERATIONS, MAX_REQUEST_BYTES, ReplayInputError, build_bindings, parse_request
 
 MAX_RESULT_BYTES = 2 * 1024 * 1024
 MAX_SCRIPT_BYTES = 1024 * 1024
@@ -142,7 +142,8 @@ def official_percent(progress):
     return int(round(scaled))
 
 
-def validate_result(value, request, max_ticks, db_profile="full", presentation_profile="full"):
+def validate_result(value, request, max_ticks, db_profile="full", presentation_profile="full", *,
+                    native_auto_deploy=False):
     _db_profile_names(db_profile)
     if db_profile != "full":
         _need(request.get("stageId") == "main_01-07"
@@ -163,9 +164,21 @@ def validate_result(value, request, max_ticks, db_profile="full", presentation_p
     validate_presentation(diagnostics, presentation_profile, allow_legacy_full=True)
     ticks = diagnostics.get("nativeTicks")
     _need(_integer(ticks, 4, max_ticks), "Native tick count exceeds budget or is invalid")
-    _need(type(diagnostics.get("pendingLogs")) is int and diagnostics["pendingLogs"] == 0
-          and type(diagnostics.get("retryLogs")) is int and diagnostics["retryLogs"] == 0,
-          "Native replay has unconsumed or failed operations")
+    pending, retry = diagnostics.get("pendingLogs"), diagnostics.get("retryLogs")
+    if native_auto_deploy:
+        report = value.get("nativeAutoDeploy")
+        _need(isinstance(report, dict) and _integer(pending, 0, MAX_OPERATIONS)
+              and _integer(retry, 0, MAX_OPERATIONS) and pending + retry <= len(request["journal"]["logs"])
+              and _integer(report.get("pendingDueLogs"), 0, pending), "Invalid native auto-deploy queue counts")
+        _need(_integer(report.get("savedRemainingLifePoint"))
+              and report["savedRemainingLifePoint"] == request["journal"]["metadata"].get("remainingLifePoint"),
+              "Native auto-deploy life-point reference differs from the recording")
+        for field in ("firstUnsyncedTick", "firstBelowSavedHpTick"):
+            _need(field in report and (report[field] is None or _integer(report[field], 1, ticks)),
+                  "Invalid native auto-deploy observation: " + field)
+    else:
+        _need("nativeAutoDeploy" not in value and _integer(pending, 0, 0) and _integer(retry, 0, 0),
+              "Native replay has unconsumed or failed operations")
     delta, elapsed = diagnostics.get("fixedDeltaTime"), value.get("completeTime")
     _need(_finite(delta) and abs(delta - FIXED_STEP) < 1e-8, "Native fixed step differs from official TimeManager")
     _need(_finite(elapsed) and elapsed > 0 and abs(elapsed - ticks * FIXED_STEP) < 0.001,
@@ -213,6 +226,7 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
           "Unknown presentation profile")
     prefix = "\n".join("local worker" + name[0].upper() + name[1:] + "=" + lua_string(bindings[name])
                        for name in ("stageId", "levelId", "journalJson", "advancedJson"))
+    prefix += "\nlocal workerNativeAutoDeploy=" + ("true" if bindings.get("nativeAutoDeploy") else "false")
     prefix += "\nlocal workerResultPath=" + lua_string(destination.as_posix())
     prefix += f"\nlocal workerMaxTicks={max_ticks}\nlocal workerBatchTicks={batch_ticks}\n"
     prefix += "local workerDbProfile=" + lua_string(db_profile) + "\n"
@@ -407,7 +421,7 @@ def replay_budget_diagnostic(probe, timeout, max_ticks):
 
 
 def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
-             presentation_profile="full", *, experimental=False):
+             presentation_profile="full", *, experimental=False, native_auto_deploy=False):
     _db_profile_names(db_profile)
     _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
           "Unknown presentation profile")
@@ -416,7 +430,12 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     _need(_integer(batch_ticks, 1, 240), "Invalid native tick batch size")
     request = parse_request(request_bytes, experimental=experimental)
     timeout, max_ticks = replay_limits(request, experimental, timeout, max_ticks)
+    _need(type(native_auto_deploy) is bool, "Invalid native auto-deploy mode")
+    if native_auto_deploy:
+        _need(_integer(request["journal"]["metadata"].get("remainingLifePoint")),
+              "Native auto-deploy needs a saved Journal with recorded remaining life points")
     bindings = build_bindings(request, experimental=experimental)
+    bindings["nativeAutoDeploy"] = native_auto_deploy
     stage, output = Path(stage).absolute(), Path(output).absolute()
     _no_reparse(stage)
     _no_reparse(output)
@@ -477,7 +496,8 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
             _need(not any(any(token in line.lower() for token in RESOURCE_FAILURES) for line in stream),
                   "Native resource load failed; incomplete resources cannot produce an accepted result")
         native_bytes = _read(destination, MAX_RESULT_BYTES)
-        native = validate_result(_json(native_bytes), request, max_ticks, db_profile, presentation_profile)
+        native = validate_result(_json(native_bytes), request, max_ticks, db_profile, presentation_profile,
+                                 native_auto_deploy=native_auto_deploy)
         validate_db_profile(native["diagnostics"], db_profile)
         validate_presentation(native["diagnostics"], presentation_profile)
         if experimental:
@@ -505,6 +525,8 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
                                            for key, actual in comparisons if key in recorded
                                            and (abs(recorded[key] - actual) > 0.001 if _finite(recorded[key])
                                                 else recorded[key] != actual)}
+        if native_auto_deploy:
+            accepted.update(status="auto-deploy-finished", scoreEligible=False)
         accepted["sessionFieldsReady"] = False
         accepted["sessionNote"] = ("Offline empty session: protocol access/beginTs/endTs/battleId remain consumer-owned. "
                                  "Native hash/packageName are retained exactly; no network settlement was attempted.")
@@ -532,11 +554,13 @@ def main():
                         help="minimal requires --disable-audio stage; retains animation events/bones and skips mesh updates")
     parser.add_argument("--experimental", action="store_true",
                         help="Explicit multi-stage experiment; requires a profiled scene catalog, full DB, and silent minimal presentation")
+    parser.add_argument("--native-auto-deploy", action="store_true",
+                        help="Report the game's natural auto-deploy outcome separately from strict scoring")
     args = parser.parse_args()
     try:
         result = simulate(args.stage, _read(args.request, MAX_REQUEST_BYTES), args.output,
                           args.timeout, args.max_ticks, args.batch_ticks, args.db_profile, args.presentation_profile,
-                          experimental=args.experimental)
+                          experimental=args.experimental, native_auto_deploy=args.native_auto_deploy)
     except (NativeReplayError, ReplayInputError, ValueError, OSError, KeyError, RecursionError) as error:
         print(json.dumps({"status": "invalid", "completed": False, "battleStatsProduced": False,
                           "error": str(error)[:1000]}, ensure_ascii=False))
@@ -544,7 +568,7 @@ def main():
     print(json.dumps({"status": result["status"], "completed": result["completed"],
                       "battleStatsProduced": result["battleStatsProduced"],
                       "report": str(args.output.resolve() / "result.json")}, ensure_ascii=False))
-    return 0 if result["status"] == "completed" else 3
+    return 0 if result["completed"] else 3
 
 
 if __name__ == "__main__":
