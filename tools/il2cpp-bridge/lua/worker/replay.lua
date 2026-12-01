@@ -228,9 +228,30 @@ local side=CS.System.Enum.ToObject(typeof(CS.Torappu.PlayerSide),0)
 local difficultyType=typeof(CS.Torappu.LevelData):GetNestedType('Difficulty',flags)
 local difficulty=CS.System.Enum.ToObject(difficultyType,1)
 local nativeStages=CS.Torappu.StageDB.instance.instData.stages
-assert(nativeStages:ContainsKey(workerStageId),'recorded stage is absent from native StageDB')
-local nativeStage=nativeStages:get_Item(workerStageId)
-assert(nativeStage and nativeStage.levelId:lower()==workerLevelId:lower(),'native StageDB level differs from recorded level')
+local nativeStage,rogue,rogueMode
+if workerRoguelikeJson then
+ local rogueType=typeof(CS.Torappu.Battle.Roguelike.RoguelikeInput)
+ local settings=CS.Newtonsoft.Json.JsonSerializerSettings()
+ settings.MissingMemberHandling=CS.Newtonsoft.Json.MissingMemberHandling.Error
+ settings.TypeNameHandling=CS.Newtonsoft.Json.TypeNameHandling.None
+ rogue=assert(CS.Newtonsoft.Json.JsonConvert.DeserializeObject(workerRoguelikeJson,rogueType,settings),'native RoguelikeInput unavailable')
+ assert(rogue.meta.topicId==workerRoguelikeTopic and rogue.hp==workerRoguelikeHp
+  and rogue.maxHp==workerRoguelikeMaxHp and rogue.shield==workerRoguelikeShield
+  and rogue.meta.seed==workerRoguelikeSeed,'native roguelike input fields lost')
+ assert(rogue.outerBuffs and rogue.outerBuffs.Count==workerRoguelikeOuterCount
+  and rogue.relicBuffs and rogue.relicBuffs.Count==workerRoguelikeRelicCount
+  and rogue.extraBuffs and rogue.extraBuffs.Count==workerRoguelikeExtraCount,'native roguelike buffs lost')
+ local detail=assert(getMapped(CS.Torappu.RoguelikeTopicDB.instance.instData.details,rogue.meta.topicId),
+  'native roguelike topic missing')
+ nativeStage=assert(getMapped(detail.stages,workerStageId),'native roguelike stage missing')
+ assert(nativeStage.levelId:lower()==workerLevelId:lower(),'resolved roguelike level differs from native stage mapping')
+ local rogueModeType=typeof(CS.Torappu.Battle.GameModeMeta):GetNestedType('GameModeType',flags)
+ rogueMode=CS.System.Enum.Parse(rogueModeType,'ROGUELIKE')
+else
+ assert(nativeStages:ContainsKey(workerStageId),'recorded stage is absent from native StageDB')
+ nativeStage=nativeStages:get_Item(workerStageId)
+ assert(nativeStage and nativeStage.levelId:lower()==workerLevelId:lower(),'native StageDB level differs from recorded level')
+end
 difficulty=nativeStage.difficulty
 local team=CS.Torappu.Battle.BattleDataConverter.ConvertToBattlePlayerData(slots,level,difficulty,nil,false,side,true,false)
 assert(team~=nil and team.characters~=nil,'native team conversion returned null')
@@ -264,7 +285,13 @@ input.playerDataList=playerList
 input.isAutoBattle=true
 input.autoBattleJournal=journal
 input.difficulty=difficulty
-input.diffGroup=nativeStage.diffGroup
+if rogue then
+ input.roguelikeMeta=rogue.meta
+ mode.modeType=rogueMode
+ mode.extraData=rogue
+else
+ input.diffGroup=nativeStage.diffGroup
+end
 if selectedRuneInput.runes.Count>0 then
  input.runeInput=selectedRuneInput
 end
@@ -329,7 +356,14 @@ end
 local cached=typeof(CS.Torappu.Battle.BattleController):GetField('s_cachedModeMeta',flags):GetValue(nil)
 assert(cached.isDeterministic and cached.allowManualTick,'initializer overwrote owned manual mode')
 assert(CS.Torappu.Battle.BattleController.isDeterministic,'global deterministic mode not set')
+if rogue then
+ assert(cached.modeType:ToString()=='ROGUELIKE' and cached.extraData:GetType()==rogue:GetType(),
+  'native roguelike game mode was not retained')
+end
 controller:LoadAutoReplayGame(playerList,level,level.mapData,journal,difficulty)
+if rogue then
+ assert(controller.gameMode:GetType().Name=='RoguelikeGameMode','native roguelike battle mode did not initialize')
+end
 if workerSceneKey then
  -- The UI needs a live replay deck, so its startup is deferred until after load.
  -- FlyToPredefinedLocation calls the UI singleton even with Null graphics.
