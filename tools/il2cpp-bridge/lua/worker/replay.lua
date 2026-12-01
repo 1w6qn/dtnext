@@ -147,12 +147,34 @@ for i=0,slots.Length-1 do
  local original=journal.squad[i]
  local query=CS.Torappu.CharQuery.FromSkinId(original.skinId)
  assert(not query:IsEmpty() and not query.isToken,'SkinDB cannot resolve original operator skin')
- assert((query.tmplId or '')==(original.tmplId or ''),'native template identity differs')
- local data=assert(characters:GetValueOrDefault(query.charId),'mapped character missing')
- assert(original.skillIndex>=-1 and original.skillIndex<data.skills.Length,'snapshot skill index invalid')
+ local recordedTemplate=original.tmplId or ''
+ local nativeTemplate=query.tmplId or ''
+ local identityContext=' slot='..i..' skin='..original.skinId
+ assert(recordedTemplate==nativeTemplate or (workerSceneKey and recordedTemplate==''),
+  'native template identity differs:'..identityContext..' expected='..recordedTemplate..' actual='..nativeTemplate)
+ -- Legacy journals can omit tmplId even though the exact skin resolves to a template.
+ slot.tmplId=query.tmplId
+ local data=assert(CS.Torappu.CharacterUtil.GetCharDataOrNull(query),'mapped native character missing:'..identityContext)
+ assert(original.skillIndex>=-1,'snapshot skill index invalid:'..identityContext)
  if original.skillIndex>=0 then
-  assert(data.skills[original.skillIndex].skillId==original.skillId,'snapshot skill differs from native DB')
- else assert(original.skillId==nil or original.skillId=='','skill-less snapshot has a skill ID') end
+  assert(data.skills~=nil,'native template skills unavailable:'..identityContext)
+  local index=original.skillIndex
+  local skill=original.skillId
+  if index>=data.skills.Length or data.skills[index].skillId~=skill then
+   assert(workerSceneKey and skill and skill~='','snapshot skill differs from native DB:'..identityContext)
+   -- SkillId is the stable identity. Recover a moved slot only with a unique native match.
+   local recovered=nil
+   for k=0,data.skills.Length-1 do
+    if data.skills[k].skillId==skill then
+     assert(recovered==nil,'snapshot skill ID ambiguous in native template:'..identityContext..' skill='..skill)
+     recovered=k
+    end
+   end
+   assert(recovered~=nil,'snapshot skill absent from native template:'..identityContext..' skill='..skill)
+   index=recovered
+  end
+  slot.skillIndex=index
+ else assert(original.skillId==nil or original.skillId=='','skill-less snapshot has a skill ID:'..identityContext) end
  inst.characterKey=query.charId
  inst.playerInstId=original.charInstId
  slot.inst=inst
@@ -178,9 +200,11 @@ for i=0,slots.Length-1 do
  assert(unit.potentialRank==slots[i].inst.potentialRank,'native potential differs from snapshot')
  assert(unit.favorBattlePhase==slots[i].inst.favorBattlePhase,'native favor differs from snapshot')
  assert(unit.id==slots[i].inst.characterKey,'native character identity differs')
+ assert((unit.tmplId or '')==(slots[i].tmplId or ''),'native effective template differs: '..journal.squad[i].skinId)
  assert(unit.uniqueId==2147483648+journal.squad[i].charInstId,'native replay instance ID mapping differs')
  if slots[i].skillIndex>=0 then
-  assert(unit.mainSkill~=nil and unit.mainSkill.level==slots[i].mainSkillLvl,'native effective skill level differs')
+  assert(unit.mainSkill~=nil and unit.mainSkill.isValid and unit.mainSkill.level==slots[i].mainSkillLvl,'native effective skill level differs')
+  assert(unit.mainSkill.skillId==journal.squad[i].skillId,'native effective skill ID differs: '..journal.squad[i].skinId)
  else assert(unit.mainSkill==nil or not unit.mainSkill.isValid,'skill-less snapshot acquired a valid skill') end
 end
 
