@@ -413,14 +413,63 @@ local trivialAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.random
 workerPresentation.apply()
 controller:StartGame()
 assert(controller.isPlaying and not controller.isFinished,'native StartGame did not enter playing')
+local function sameBase(first,last)
+ if first.base.inext~=last.base.inext or first.base.inextp~=last.base.inextp then return false end
+ for i=1,56 do if first.base.seed[i]~=last.base.seed[i] then return false end end
+ return true
+end
+local function rngJson(state,checkpointBase)
+ local quote=CS.Newtonsoft.Json.JsonConvert.SerializeObject
+ local function part(value)
+  local seeds={}
+  for i=1,#value.seed do seeds[i]=string.format('%.0f',value.seed[i]) end
+  return '{"inext":'..string.format('%.0f',value.inext)..',"inextp":'..string.format('%.0f',value.inextp)..',"seed":['..table.concat(seeds,',')..']}'
+ end
+ if checkpointBase and state.legacy then
+  assert(sameBase(checkpointBase,state),'inherited random stream advanced before checkpoint')
+  return '{"kind":'..quote(state.kind)..',"legacy":'..part(state.legacy)..'}'
+ end
+ return '{"kind":'..quote(state.kind)..',"base":'..part(state.base)..(state.legacy and ',"legacy":'..part(state.legacy) or '')..'}'
+end
 local ticks=0
+local checkpointJson=''
+local replayBefore=controller.replayController
+local checkpointTick=workerObserveTick or workerPredictTick
+local checkpointPending,checkpointRetry
+if checkpointTick then
+ assert(countBefore==0 and math.abs(playBefore)<0.000001,'native battle did not start at tick zero')
+ assert(replayBefore and controller.isAutoReplayOn,'native checkpoint requires active client replay')
+ local replayType=replayBefore:GetType()
+ checkpointPending=assert(replayType:GetField('m_pendingLogs',flags):GetValue(replayBefore))
+ checkpointRetry=assert(replayType:GetField('m_readyLogs',flags):GetValue(replayBefore))
+end
+local function observeCheckpoint()
+ assert(not controller.isFinished,'prediction checkpoint must precede natural finish')
+ assert(checkpointRetry.Count==0,'native checkpoint has unresolved retry operations')
+ if workerPredictTick then
+  assert(checkpointPending.Count==0,'prediction prefix still has pending operations at checkpoint')
+ end
+ local sch=controller.scheduler
+ local remaining=controller:GetLifePoint(controller.playerSide)
+ local kills=sch.killedEnemiesCnt
+ local leaks=sch.validMissedEnemiesCnt
+ local dp=controller:GetCost(controller.playerSide)
+ assert(type(remaining)=='number' and type(kills)=='number' and type(leaks)=='number' and type(dp)=='number',
+  'native checkpoint counters unavailable')
+ checkpointJson=',"checkpoint":{"tick":'..ticks..',"remainingLifePoint":'..remaining..',"killedEnemies":'..kills
+  ..',"missedEnemies":'..leaks..',"deploymentPoints":'..dp
+  ..',"operationsThroughTick":'..(journal.logs.Count-checkpointPending.Count)
+  ..',"rngStates":{"important":'..rngJson(workerRng.capture(CS.Torappu.Battle.BattleController.randomImp),importantAtStart)
+  ..',"trivial":'..rngJson(workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial),trivialAtStart)..'}}'
+end
+if checkpointTick==0 then observeCheckpoint() end
 local firstUnsyncedTick,firstBelowSavedHpTick,replaySavedHp
 if workerNativeAutoDeploy then
  assert(controller.isAutoReplayOn,'native auto-deploy did not start')
  replaySavedHp=assert(controller.replayController,'native auto-deploy controller missing').savedRemainingLifePoint
  assert(type(replaySavedHp)=='number' and replaySavedHp>=0,'native saved life point unavailable')
 end
-while not controller.isFinished do
+while not controller.isFinished and not (workerObserveTick and checkpointJson~='') do
  if ticks>=workerMaxTicks then
   local elapsed=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()-playBefore
   error(string.format('native battle exceeded explicit tick budget\nreplay-tick-budget-v1 ticks=%d elapsed=%.6f',ticks,elapsed))
@@ -433,6 +482,11 @@ while not controller.isFinished do
   if not firstBelowSavedHpTick and controller:GetLifePoint(controller.playerSide)<replaySavedHp then firstBelowSavedHpTick=ticks end
  end
  assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
+ if checkpointTick and ticks<=checkpointTick then
+  assert(not controller:IsAutoBattleUnsync(),'native replay prefix desynchronized before checkpoint')
+  if ticks==checkpointTick then observeCheckpoint() end
+ end
+ if workerObserveTick and checkpointJson~='' then break end
  if ticks%workerBatchTicks==0 then
   workerPresentation.apply()
   local c=CS.Torappu.Battle.BattleController.fixedFrameCnt
@@ -440,7 +494,20 @@ while not controller.isFinished do
   assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
  end
 end
+if workerObserveTick then
+ assert(checkpointJson~='','native battle finished before checkpoint')
+ local observed='{"schemaVersion":1,"source":"native-il2cpp","stageId":'
+  ..CS.Newtonsoft.Json.JsonConvert.SerializeObject(workerStageId)..',"levelId":'
+  ..CS.Newtonsoft.Json.JsonConvert.SerializeObject(workerLevelId)..checkpointJson..'}'
+ local out=assert(io.open(workerResultPath..'.partial','wb'))
+ assert(out:write(observed));assert(out:close())
+ assert(os.rename(workerResultPath..'.partial',workerResultPath))
+ assert(U.SystemInfo.graphicsDeviceType==U.Rendering.GraphicsDeviceType.Null,'graphics became active')
+ assert((CS.Torappu.PlayerData.instance.accessToken or '')=='','owned worker unexpectedly has an access token')
+ return 'native-replay-checkpoint-v1\ntick='..ticks
+end
 assert(ticks>3,'native battle finished without real simulation')
+assert(not checkpointTick or checkpointJson~='','native battle finished before checkpoint')
 local playAfter=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
 assert(math.abs(playAfter-playBefore-ticks*U.Time.fixedDeltaTime)<0.001,'native fixed time differs from tick count')
 local replay=assert(controller.replayController,'native replay controller disappeared')
@@ -475,11 +542,6 @@ end
 -- reseed, constructor, or RNG mutation is called by the worker.
 local importantState=workerRng.capture(CS.Torappu.Battle.BattleController.randomImp)
 local trivialState=workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial)
-local function sameBase(first,last)
- if first.base.inext~=last.base.inext or first.base.inextp~=last.base.inextp then return false end
- for i=1,56 do if first.base.seed[i]~=last.base.seed[i] then return false end end
- return true
-end
 local importantBaseUnchanged=sameBase(importantAtStart,importantState)
 local trivialBaseUnchanged=sameBase(trivialAtStart,trivialState)
 assert(importantBaseUnchanged and trivialBaseUnchanged,'unexpected use of inherited System.Random state')
@@ -501,14 +563,6 @@ local function dbNamesJson(names)
  return '['..table.concat(values,',')..']'
 end
 local dbProfileJson='{"name":'..quote(workerDbProfile)..',"configuredCount":'..configuredDbCount..',"retainedCount":'..#retainedDbTypes..',"omittedCount":'..#omittedDbTypes..',"retainedTypes":'..dbNamesJson(retainedDbTypes)..',"omittedTypes":'..dbNamesJson(omittedDbTypes)..'}'
-local function rngJson(state)
- local function part(value)
-  local seeds={}
-  for i=1,#value.seed do seeds[i]=string.format('%.0f',value.seed[i]) end
-  return '{"inext":'..string.format('%.0f',value.inext)..',"inextp":'..string.format('%.0f',value.inextp)..',"seed":['..table.concat(seeds,',')..']}'
- end
- return '{"kind":'..quote(state.kind)..',"base":'..part(state.base)..(state.legacy and ',"legacy":'..part(state.legacy) or '')..'}'
-end
 local rngStates='{"important":'..rngJson(importantState)..',"trivial":'..rngJson(trivialState)..'}'
 local rngAtStart='{"important":'..rngJson(importantAtStart)..',"trivial":'..rngJson(trivialAtStart)..'}'
 local presentationJson=workerPresentation.report()
@@ -519,7 +573,7 @@ if workerNativeAutoDeploy then
   ..',"firstUnsyncedTick":'..(firstUnsyncedTick or 'null')..',"firstBelowSavedHpTick":'..(firstBelowSavedHpTick or 'null')
   ..',"pendingDueLogs":'..pendingDue..'}'
 end
-local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..'}'..autoDeployJson..'}'
+local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..'}'..autoDeployJson..checkpointJson..'}'
 local out=assert(io.open(workerResultPath..'.partial','wb'))
 assert(out:write(resultJson));assert(out:close())
 assert(os.rename(workerResultPath..'.partial',workerResultPath))
