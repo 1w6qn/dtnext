@@ -12,6 +12,8 @@ if ([IO.Path]::GetPathRoot($repo) -ieq 'C:\') { throw '请将仓库放到非 C �
 . (Join-Path $PSScriptRoot 'env.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopGui.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopFeatures.ps1')
+. (Join-Path $PSScriptRoot 'lib/DesktopClient.ps1')
+. (Join-Path $PSScriptRoot 'lib/DesktopPlayer.ps1')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::SetHighDpiMode('PerMonitorV2') | Out-Null
@@ -31,6 +33,9 @@ $script:service = $null
 $script:probe = $null
 $script:api = $null
 $script:runtime = $null
+$script:playerFormRevision = 0
+$script:playerPlan = $null
+$script:pendingLaunch = $null
 $script:roomCursor = $null
 $script:ready = $false
 $script:serviceFailed = $false
@@ -431,7 +436,7 @@ function Start-Service {
         $regulation = Get-LocalPath $strongholdConfig.Text.Trim()
         if (-not [IO.File]::Exists($regulation)) { throw '卫戍规程配置不存在。' }
     }
-    $script:runtime = Write-DesktopProfile (Selected-Release) $desktopHome $ports[0] $ports[1] $maxedCheck.Checked $regulation
+    $script:runtime = Write-DesktopProfile (Selected-Release) $desktopHome $ports[0] $ports[1] $maxedCheck.Checked $regulation $adminWrite.Checked
     $script:serviceFailed = $false
     $script:roomCursor = $null
     $serviceOutput.Clear()
@@ -448,36 +453,124 @@ function Start-Service {
 
 function Stop-Service {
     if (-not $script:service -or $script:service.StopRequested) { return }
+    $script:pendingLaunch = $null
+    Reset-DeskPlayerPlan
     $script:service.StopRequested = $true
     $script:ready = $false
     $script:service.Process.StandardInput.Close()
     $statusText.Text = '正在停止服务并写入快照…'
 }
 
+function Set-DesktopClientLocation([string]$Location,[string]$Source) {
+    $clientPathInput.Text = $Location
+    $version = if ($Location) { try { Get-DesktopClientVersion $Location } catch { '未识别' } }
+    $clientStatus.Text = if ($Location) { "已检测：$Source  ·  客户端 $version" } else { $Source }
+}
+
+function Refresh-DesktopClientLocation {
+    $found = Find-DesktopArknights $installPath
+    if ($found.Path) { Set-DesktopClientLocation $found.Path $found.Source }
+    elseif ($found.Candidates.Count -gt 1) {
+        Set-DesktopClientLocation '' '找到多个安装，请手动选择；不会自动修改任何目录。'
+        foreach ($dir in $found.Candidates) { Add-Line $taskOutput "候选：$dir" }
+    } else { Set-DesktopClientLocation '' '未在非 C 盘找到已签名的客户端。可手动选择。' }
+}
+
 function Get-GameDir {
-    $install = Get-Content -LiteralPath $installPath -Raw | ConvertFrom-Json
-    $dir = Get-LocalPath $install.gameDir
-    if (-not [IO.File]::Exists((Join-Path $dir 'Arknights.exe'))) { throw '桥安装记录中的游戏目录无效。' }
+    $dir = Get-DesktopArknightsDirectory $clientPathInput.Text
+    if (-not $dir) { throw '请选择非 C 盘上完整的国服 PC 游戏目录，需通过官方签名检查。' }
     return $dir
 }
 
-function Open-PrivateClient {
+function Get-DesktopClientReady([string]$Dir,[switch]$Private) {
+    if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '游戏正在运行，请先正常退出；未结束任何进程。' }
+    $bridge = Get-DesktopBridgeStatus $Dir $installPath
+    if ($Private -and $bridge -ne 'registered') {
+        throw '私服需要已安装且通过校验的客户端桥；不会自动替换 DLL。'
+    }
+    if ($bridge -eq 'unverified') { throw '客户端桥文件与记录不一致，未改文件或启动游戏。' }
+    return $bridge
+}
+
+function Submit-DesktopPrivateClient($Request) {
     if (-not $script:ready -or -not $script:service -or
-        -not (Test-DesktopListener $script:runtime.Game $script:service.Process.Id)) { throw '先启动本窗口的私服。' }
+        -not (Test-DesktopListener $script:runtime.Game $script:service.Process.Id)) { throw '本窗口的私服尚未就绪。' }
+    if ($script:runtime.Release.Id -cne $Request.ReleaseId) { throw '所选资源发布已切换，取消启动。' }
     $dir = Get-GameDir
-    $expected = $script:runtime.Release.Client
+    if ($dir -ine $Request.Dir) { throw '游戏目录已变化，取消启动。' }
+    $null = Get-DesktopClientReady $dir -Private
+    $configStatus = if ($Request.ConfigureOnly) { '准备私服连接配置' } else { '校验配置并启动私服客户端' }
+    $clientArgs = @('-Mode','Private','-Port',[string]$script:runtime.Game,'-WorkDir',$script:runtime.Work,
+        '-GameDir',$dir,'-InstallStatePath',$installPath)
+    if ($Request.ConfigureOnly) { $clientArgs += '-ConfigureOnly' }
+    else { $clientArgs += '-UseRunningService' }
+    Start-ScriptTask $configStatus 'scripts/start-client.ps1' $clientArgs
+    Show-DeskTask
+}
+
+function Open-PrivateClient([bool]$ConfigureOnly) {
+    if ($script:pendingLaunch -or $script:worker) { throw '已有启动或工具任务在进行中。' }
+    $dir = Get-GameDir
+    $null = Get-DesktopClientReady $dir -Private
+    $release = Selected-Release
     $actual = Get-DesktopClientVersion $dir
-    if ($actual -cne $expected) { throw "所选资源要求客户端 $expected；本机游戏是 $actual。没有修改游戏。" }
-    Start-ScriptTask '启动私服客户端' 'scripts/start-client.ps1' @('-Mode','Private','-UseRunningService',
-        '-Port',[string]$script:runtime.Game,'-WorkDir',$script:runtime.Work,'-GameDir',$dir)
+    if ($actual -cne $release.Client) { throw "本机游戏是 $actual，所选发布要求 $($release.Client)。没有修改游戏文件。" }
+    $request = @{ Dir=$dir; ReleaseId=$release.Id; ConfigureOnly=$ConfigureOnly }
+    if ($script:ready) { Submit-DesktopPrivateClient $request; return }
+    if (-not $script:service) { Start-Service }
+    if ($script:service.StopRequested) { throw '服务正在停服，请稍后重试。' }
+    $script:pendingLaunch = $request
+    $statusText.Text = '服务就绪后自动配置私服连接。可在启动台停服取消。'
 }
 
 function Open-OfficialClient([bool]$ConfigureOnly) {
+    if ($script:pendingLaunch -or $script:worker) { throw '已有客户端操作在进行中。' }
     $dir = Get-GameDir
+    $bridge = Get-DesktopClientReady $dir
+    if ($bridge -eq 'clean') {
+        if ($ConfigureOnly) { $statusText.Text = '这是未改装的官服客户端，无需切换。'; return }
+        $game = Start-Process -FilePath (Join-Path $dir 'Arknights.exe') -WorkingDirectory $dir -PassThru
+        try { $statusText.Text = "已请求启动官服客户端（PID $($game.Id)）。" } finally { $game.Dispose() }
+        return
+    }
     $work = Join-Path $desktopHome 'client-switch'
-    $argsList = @('-Mode','Official','-WorkDir',$work,'-GameDir',$dir)
+    $argsList = @('-Mode','Official','-WorkDir',$work,'-GameDir',$dir,'-InstallStatePath',$installPath)
     if ($ConfigureOnly) { $argsList += '-ConfigureOnly' }
     Start-ScriptTask '切换官服客户端' 'scripts/start-client.ps1' $argsList
+    Show-DeskTask
+}
+
+function Refresh-DesktopBridgeInventory {
+    $dir = Get-GameDir
+    $items = @(Get-DesktopBridgeInventory $dir $installPath $repo)
+    $bridgeOutput.Text = if ($items.Count) { ConvertTo-Json -InputObject $items -Depth 4 }
+        else { '这台电脑没有已安装桥或本地构建。' }
+}
+
+$editablePluginIds = @('frame-rate','postprocess','unity-log','battle','maa','stronghold-helper','friend-login-time')
+function Refresh-DesktopPlugins {
+    $dir = Get-GameDir
+    $cfg = Get-DesktopPluginConfig $dir
+    $ids = @(($editablePluginIds + @($cfg.Doc.plugins.Keys)) | Where-Object { $_ -cmatch '^[a-z][a-z0-9-]{0,63}$' } | Sort-Object -Unique)
+    $rows = foreach ($id in $ids) {
+        $enabled = $cfg.Doc.plugins[$id].enabled
+        [pscustomobject]@{
+            插件=$id
+            启用=if ($enabled -is [bool]) { $enabled } else { '未显式设置' }
+            管理=if ($id -cin $editablePluginIds) { '可切换' } elseif ($id -ceq 'local-service') { '由客户端启动页管理' } else { '仅查看' }
+        }
+    }
+    $pluginOutput.Text = ConvertTo-Json -InputObject @($rows) -Depth 4
+}
+
+function Set-DesktopBuiltinPlugin([bool]$Enabled) {
+    if ($script:worker -or $script:pendingLaunch) { throw '请先等待客户端任务结束。' }
+    $dir = Get-GameDir
+    $null = Get-DesktopClientReady $dir -Private
+    $id = [string]$pluginSelection.SelectedItem
+    $changed = Save-DesktopPlugin $dir $id $Enabled (Join-Path $desktopHome 'plugin-backups')
+    Refresh-DesktopPlugins
+    $statusText.Text = if ($changed) { "$id 已保存，下次游戏启动时生效。" } else { "$id 已处于所选状态。" }
 }
 
 function Start-AdminQuery($Panel) {
@@ -490,28 +583,74 @@ function Start-AdminQuery($Panel) {
     Start-DeskRead $route $Panel.Output
 }
 
-function Start-DeskRead([string]$Route,$Output,[switch]$RoomList) {
+function Start-DeskRead([string]$Route,$Output,[switch]$RoomList,[byte[]]$Body,$Context,[scriptblock]$Complete) {
     if ($script:api) { return }
     if (-not $script:ready -or -not $script:service -or
         -not (Test-DesktopListener $script:runtime.Manage $script:service.Process.Id)) { throw '请先启动本窗口的私服。' }
     $tokenAt = Join-Path $script:runtime.Work 'state/admin-token'
     $token = [IO.File]::ReadAllText($tokenAt).Trim()
-    $request = [Net.Http.HttpRequestMessage]::new('GET',"http://127.0.0.1:$($script:runtime.Manage)/admin/v1/$route")
+    $verb = if ($null -eq $Body) { 'GET' } else { 'POST' }
+    if ($verb -eq 'POST' -and -not $script:runtime.AdminWrite) { throw '此实例为只读模式。' }
+    $request = [Net.Http.HttpRequestMessage]::new($verb,"http://127.0.0.1:$($script:runtime.Manage)/admin/v1/$route")
     try {
         $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$token)
-        $script:api = [pscustomobject]@{ Job=$http.SendAsync($request); Request=$request; Output=$Output; RoomList=[bool]$RoomList }
+        if ($verb -eq 'POST') {
+            $request.Content = [Net.Http.ByteArrayContent]::new($Body)
+            $request.Content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('application/json')
+        }
+        $script:api = [pscustomobject]@{ Job=$http.SendAsync($request); Request=$request; Output=$Output; RoomList=[bool]$RoomList; Context=$Context; Complete=$Complete }
         $Output.Text = '正在读取…'
     } catch { $request.Dispose(); throw }
 }
 
 $launch = Add-Page '启动台' '运行' '启动台' '查看资源与存档状态，启停本地私服。'
-$clientPage = Add-Page '客户端' '运行' '客户端切换' '切换官服或私服前，请先正常退出游戏。'
-$clientCard = Add-Card $clientPage '选择连接' '私服需要先在启动台启用本地服务，且客户端版本必须匹配。' 120
-$launchRow2 = Add-Bar $clientCard 41
-$privateButton = Add-Button $launchRow2 '启动私服客户端' { Open-PrivateClient }
+$clientPage = Add-Page '客户端' '运行' '客户端启动' '自动检测国服 PC 安装。仅切换本地连接配置，不改游戏程序或 DLL。'
+$clientCard = Add-Card $clientPage '配置与启动' '私服按钮会先启动本地服务，待版本和监听检查通过后再启动游戏。' 169
+$launchRow2 = Add-Bar $clientCard 43
+$privateButton = Add-Button $launchRow2 '启动私服客户端' { Open-PrivateClient $false } -Primary
 $officialButton = Add-Button $launchRow2 '启动官服客户端' { Open-OfficialClient $false }
-$restoreButton = Add-Button $launchRow2 '只切回官服' { Open-OfficialClient $true }
+$clientConfigRow = Add-Bar $clientCard 43
+$configurePrivateButton = Add-Button $clientConfigRow '只配置私服连接' { Open-PrivateClient $true }
+$restoreButton = Add-Button $clientConfigRow '只切回官服' { Open-OfficialClient $true }
 
+$clientLocationCard = Add-Card $clientPage '游戏安装位置' '' 132
+$clientStatus = Add-BandLabel $clientLocationCard '正在检查本机安装…' 30 9.5 $muted
+$clientLocationRow = Add-Bar $clientLocationCard 43
+$clientPathInput = Add-Input $clientLocationRow 345
+$clientPathInput.ReadOnly = $true
+$clientDetectButton = Add-Button $clientLocationRow '自动检测' { Refresh-DesktopClientLocation }
+$clientBrowseButton = Add-Button $clientLocationRow '手动选择…' {
+    $picker = [Windows.Forms.FolderBrowserDialog]::new()
+    $picker.Description = '选择包含 Arknights.exe 的游戏目录'
+    $picker.SelectedPath = if ($clientPathInput.Text) { $clientPathInput.Text } else { $repo }
+    try {
+        if ($picker.ShowDialog($form) -ne 'OK') { return }
+        $dir = Get-DesktopArknightsDirectory $picker.SelectedPath
+        if (-not $dir) { throw '目录不完整、位于 C 盘或未通过官方签名检查。' }
+        Set-DesktopClientLocation $dir '手动选择'
+    } finally { $picker.Dispose() }
+}
+
+$bridgePage = Add-Page '客户端桥' '运行' '客户端桥版本' '查看已安装与本地构建的桥、校验状态和 SHA-256；不会替换 DLL。'
+$bridgeOutput = Add-Log $bridgePage
+$bridgeOutput.Text = '点击刷新读取已安装版本和本地候选。'
+$bridgeBar = Add-Bar $bridgePage
+$bridgeRefresh = Add-Button $bridgeBar '刷新桥版本' { Refresh-DesktopBridgeInventory } -Primary
+
+$pluginsPage = Add-Page '客户端插件' '运行' '客户端插件' '读取本地配置。切换内置插件前请退出游戏，下次启动生效。'
+$pluginOutput = Add-Log $pluginsPage
+$pluginOutput.Text = '点击刷新读取当前设置；未显式设置的插件继续使用桥的默认值。'
+$pluginsBar = Add-Bar $pluginsPage
+$pluginSelection = [Windows.Forms.ComboBox]::new()
+$pluginSelection.DropDownStyle = 'DropDownList'
+$pluginSelection.Width = 170
+$pluginSelection.Margin = [Windows.Forms.Padding]::new(3,7,6,0)
+$pluginSelection.Items.AddRange([object[]]$editablePluginIds)
+$pluginSelection.SelectedIndex = 0
+$pluginsBar.Controls.Add($pluginSelection)
+$pluginEnable = Add-Button $pluginsBar '启用' { Set-DesktopBuiltinPlugin $true } -Primary
+$pluginDisable = Add-Button $pluginsBar '停用' { Set-DesktopBuiltinPlugin $false }
+$pluginRefresh = Add-Button $pluginsBar '刷新' { Refresh-DesktopPlugins }
 
 $localCard = Add-Card $launch '本地服务' '满配档只在该发布的独立目录首次建档，不影响常用存档。' 161
 $serviceActions = Add-Bar $localCard 43
@@ -535,6 +674,11 @@ $maxedCheck.Checked = [bool]$Maxed
 $maxedCheck.Text = '使用满配测试账号'
 $maxedCheck.Margin = [Windows.Forms.Padding]::new(10,10,0,0)
 $launchRow1.Controls.Add($maxedCheck)
+$adminWrite = [Windows.Forms.CheckBox]::new()
+$adminWrite.AutoSize = $true
+$adminWrite.Text = '允许存档写入'
+$adminWrite.Margin = [Windows.Forms.Padding]::new(8,10,0,0)
+$serviceActions.Controls.Add($adminWrite)
 
 $dashboard = Add-Card $launch '运行概览' '' 116
 $metricsGrid = [Windows.Forms.TableLayoutPanel]::new()
@@ -655,6 +799,34 @@ $adminCapture = Add-Page '抓包' '管理' '请求抓包摘要' '读取本窗口
 $capturePanel = Add-AdminPanel $adminCapture @('抓包摘要') @('capture?limit=30')
 $adminPanels = @($adminService,$playersPanel,$contentPanel,$capturePanel)
 
+$savePage = Add-Page '存档操作' '管理' '玩家存档操作' '只管理本窗口启动的本机实例。此页不删除玩家账号。'
+$saveOutput = Add-Log $savePage
+$saveOutput.Text = '可查询备份。若要创建、覆盖或恢复存档，在启动台勾选允许存档写入后启动服务。'
+$saveCard = Add-Card $savePage '操作和预览' '' 253
+$saveReview = Add-BandLabel $saveCard '先预览目标与影响，再提交。' 26 9.5 $muted
+$saveActionRow = Add-Bar $saveCard 43
+$savePreview = Add-Button $saveActionRow '预览 / 查询' { Start-DeskPlayerPreview } -Primary
+$saveCommit = Add-Button $saveActionRow '确认执行' { Submit-DeskPlayerPlan }
+$saveDataRow = Add-Bar $saveCard 43
+$saveFileLabel = Add-Text $saveDataRow '存档 JSON'
+$saveFile = Add-Input $saveDataRow 350
+$saveBrowse = Add-Button $saveDataRow '选择…' { Select-File $saveFile '存档 JSON (*.json)|*.json' }
+$saveIdRow = Add-Bar $saveCard 43
+$null = Add-Text $saveIdRow '备份 ID'
+$saveBackupId = Add-Input $saveIdRow 290
+$saveModeRow = Add-Bar $saveCard 43
+$saveMode = [Windows.Forms.ComboBox]::new()
+$saveMode.DropDownStyle = 'DropDownList'
+$saveMode.Width = 172
+$saveMode.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+$saveMode.Items.AddRange([object[]]@('查询全部备份','创建新存档','覆盖现有存档','创建手动备份','从备份恢复','删除备份（不删玩家）'))
+$saveMode.SelectedIndex = 0
+$saveModeRow.Controls.Add($saveMode)
+$null = Add-Text $saveModeRow '目标 UID'
+$saveUid = Add-Input $saveModeRow 100 '1'
+$saveMode.Add_SelectedIndexChanged({ Reset-DeskPlayerPlan })
+foreach ($inputBox in @($saveUid,$saveFile,$saveBackupId)) { $inputBox.Add_TextChanged({ Reset-DeskPlayerPlan }) }
+
 $toolsPage = Add-Page '基建规划' '工具' '离线基建规划' '从指定快照运行基建规划并导出结果，不改存档。'
 $planner = Add-Card $toolsPage '规划输入' '使用在资源页选中的内容包。' 224
 $planAction = Add-Bar $planner
@@ -767,6 +939,8 @@ $timer.Add_Tick({
                 $stopped = $script:service.StopRequested -and $code -eq 0
                 $script:serviceFailed = -not $stopped
                 $script:service.Process.Dispose()
+                $script:pendingLaunch = $null
+                Reset-DeskPlayerPlan
                 $script:service = $null
                 $script:ready = $false
                 $statusText.Text = if ($stopped) { '服务已正常停止。' } else { "服务已退出（$code）。请检查服务日志。" }
@@ -776,6 +950,10 @@ $timer.Add_Tick({
                 }
             } elseif (-not $script:service.StopRequested -and -not $script:ready) {
                 if ([datetime]::UtcNow -gt $script:startupLimit) {
+                    if ($script:pendingLaunch) {
+                        $script:pendingLaunch = $null
+                        Add-Line $serviceOutput '等待服务就绪超时，已取消排队的客户端启动。'
+                    }
                     $statusText.Text = '服务还未就绪，请查看日志；可点击「正常停服」。'
                 }
                 if ($script:probe -and $script:probe[0].IsCompleted -and $script:probe[1].IsCompleted -and $script:probe[2].IsCompleted) {
@@ -829,6 +1007,7 @@ $timer.Add_Tick({
                     $parsed = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
                     if ($parsed.ok -ne $true) { throw '管理服务拒绝了查询。' }
                     $requestState.Output.Text = ConvertTo-Json -InputObject $parsed.data -Depth 40
+                    if ($requestState.Complete) { & $requestState.Complete $parsed.data $requestState.Context }
                     if ($requestState.RoomList -and $script:ready -and $strongholdMode.SelectedIndex -eq 0) {
                         $script:roomCursor = $parsed.data.nextCursor
                     }
@@ -836,22 +1015,41 @@ $timer.Add_Tick({
             } catch { $requestState.Output.Text = $_.Exception.Message }
             finally { $requestState.Request.Dispose() }
         }
+        if ($script:ready -and $script:pendingLaunch) {
+            $queued = $script:pendingLaunch
+            $script:pendingLaunch = $null
+            try { Submit-DesktopPrivateClient $queued } catch { Show-Failure $_.Exception.Message }
+        }
         Update-DeskSummary
         $busy = [bool]$script:service
         $op = [bool]$script:worker
-        foreach ($control in @($rootInput,$browseRoot,$refreshRoot,$releases,$maxedCheck,$gamePortInput,$managePortInput,$strongholdConfig,$strongholdBrowseConfig)) {
+        foreach ($control in @($rootInput,$browseRoot,$refreshRoot,$releases,$maxedCheck,$gamePortInput,$managePortInput,$adminWrite,$strongholdConfig,$strongholdBrowseConfig)) {
             $control.Enabled = -not $busy
         }
         $startButton.Enabled = -not $busy -and -not $op -and $releases.SelectedIndex -ge 0
         $stopButton.Enabled = $busy -and -not $script:service.StopRequested -and -not $op
-        $privateButton.Enabled = $script:ready -and -not $op
+        $noClientJob = -not $op -and -not $script:pendingLaunch
+        $hasPath = -not [string]::IsNullOrWhiteSpace($clientPathInput.Text)
+        $canPrivate = $noClientJob -and $hasPath -and $releases.SelectedIndex -ge 0 -and
+            (-not $busy -or -not $script:service.StopRequested)
+        $privateButton.Enabled = $configurePrivateButton.Enabled = $canPrivate
+        $officialButton.Enabled = $restoreButton.Enabled = $noClientJob -and $hasPath
+        $clientDetectButton.Enabled = $clientBrowseButton.Enabled = $noClientJob
+        $bridgeRefresh.Enabled = $pluginRefresh.Enabled = $hasPath
+        $pluginEnable.Enabled = $pluginDisable.Enabled = $noClientJob -and $hasPath
         $canQuery = $script:ready -and -not $script:api
         foreach ($panel in $adminPanels) { $panel.Button.Enabled = $canQuery }
+        $writeAllowed = $script:ready -and $script:runtime.AdminWrite
+        $savePreview.Enabled = $canQuery -and ($saveMode.SelectedIndex -eq 0 -or $writeAllowed)
+        $saveCommit.Enabled = $canQuery -and $writeAllowed -and [bool]$script:playerPlan
+        $saveFile.Enabled = $saveBrowse.Enabled = $saveMode.SelectedIndex -in 1,2
+        $saveBackupId.Enabled = $saveMode.SelectedIndex -in 4,5
         $strongholdQuery.Enabled = $canQuery
         $strongholdNext.Enabled = $strongholdQuery.Enabled -and $strongholdMode.SelectedIndex -eq 0 -and [bool]$script:roomCursor
         $strongholdMode.Enabled = -not $script:api
         $historyCatalogButton.Enabled = $assetProfileButton.Enabled = -not $op -and $releases.SelectedIndex -ge 0
-        $officialButton.Enabled = $restoreButton.Enabled = $historyButton.Enabled = $buildButton.Enabled = -not $op
+        $historyButton.Enabled = $noClientJob -and $hasPath -and $releases.SelectedIndex -ge 0
+        $buildButton.Enabled = -not $op
         $resourceCheck.Enabled = -not $op -and -not $busy -and $releases.SelectedIndex -ge 0
         if ($script:closeAfterStop -and -not $script:service -and -not $script:worker) { $form.Close(); return }
         if ($Smoke) {
@@ -899,6 +1097,7 @@ $form.Add_FormClosing({
 })
 try {
     Refresh-Releases
+    Refresh-DesktopClientLocation
     Select-DesktopPage $launch
     Update-DeskSummary
     $form.AutoScaleDimensions = [Drawing.SizeF]::new(96,96)

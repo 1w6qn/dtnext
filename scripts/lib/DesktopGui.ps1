@@ -23,7 +23,7 @@ function Get-ReleaseChoices([string]$Root) {
     }
 }
 
-function Write-DesktopProfile($Release, [string]$HomeDir, [int]$GamePort, [int]$ManagePort, [bool]$Maxed, [string]$RegulationPath) {
+function Write-DesktopProfile($Release, [string]$HomeDir, [int]$GamePort, [int]$ManagePort, [bool]$Maxed, [string]$RegulationPath, [bool]$AdminWrite) {
     if ($GamePort -eq $ManagePort) { throw '游戏端口和管理端口不能相同。' }
     $base = Join-Path $HomeDir $Release.Id
     $work = Join-Path $base $(if ($Maxed) { 'maxed' } else { 'normal' })
@@ -56,7 +56,7 @@ region = "cn"
 mode = "current"
 [manage]
 listen = "127.0.0.1:$ManagePort"
-readonly = true
+readonly = $((-not $AdminWrite).ToString().ToLowerInvariant())
 token_file = "state/admin-token"
 health_public = true
 "@
@@ -68,7 +68,7 @@ health_public = true
     } finally {
         if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
-    [pscustomobject]@{ Config = $config; Work = $work; Game = $GamePort; Manage = $ManagePort; Release = $Release }
+    [pscustomobject]@{ Config = $config; Work = $work; Game = $GamePort; Manage = $ManagePort; Release = $Release; AdminWrite = $AdminWrite }
 }
 
 function Start-DesktopChild([string]$File, [string[]]$Arguments, [string]$Work, [switch]$Service, [string]$OutputPath) {
