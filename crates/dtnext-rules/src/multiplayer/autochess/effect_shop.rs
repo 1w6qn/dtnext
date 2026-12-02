@@ -69,9 +69,7 @@ impl EffectState {
                 garrison::on_sale(context, unit, &mut next, &mut effects)?;
             }
         }
-        for id in std::mem::take(&mut effects.overflow_character_rewards) {
-            effects.grant_or_defer_character(context, &mut next, &id)?;
-        }
+        effects.retry_reward_characters(context, &mut next)?;
         effects.on_new_characters(context.season, context.mode_id, economy, &mut next)?;
         effects.reveal_special_recruit(context, &mut next)?;
         effects.retry_reward_equipment(context.season, &mut next)?;
@@ -349,7 +347,18 @@ impl EffectState {
         )
     }
 
-    fn retry_reward_equipment(
+    pub(super) fn retry_reward_characters(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+    ) -> Result<(), RuleError> {
+        for id in std::mem::take(&mut self.overflow_character_rewards) {
+            self.grant_or_defer_character(context, economy, &id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn retry_reward_equipment(
         &mut self,
         season: &Value,
         economy: &mut Economy,
