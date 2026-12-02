@@ -613,46 +613,40 @@ impl Economy {
         Ok(())
     }
 
-    pub(super) fn grant_random_character(
+    pub(super) fn draw_reward_character(
         &mut self,
         data: &AutoChessData,
         season: &Value,
         mode_id: &str,
         squad: &Value,
         tier: i32,
-    ) -> Result<(), RuleError> {
+    ) -> Result<String, RuleError> {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let candidates = shop.characters(tier, true)?;
-        let mut next = self.clone();
-        let index = next
+        let index = self
             .sample(candidates.len())
             .ok_or_else(|| RuleError::bad_request("卫戍协议奖励干员池为空"))?;
-        next.grant_character(data, season, mode_id, squad, &candidates[index].chess_id)?;
-        *self = next;
-        Ok(())
+        Ok(candidates[index].chess_id.clone())
     }
 
-    pub(super) fn grant_random_equipment(
+    pub(super) fn draw_reward_equipment(
         &mut self,
         data: &AutoChessData,
         season: &Value,
         mode_id: &str,
         squad: &Value,
         tier: i32,
-    ) -> Result<(), RuleError> {
+    ) -> Result<String, RuleError> {
         let shop = Shop::new(data, season, mode_id, squad)?;
         let mut candidates = shop.equipment(tier)?;
         candidates.retain(|good| {
             season["trapShopChessDatas"][&good.chess_id]["itemLevel"].as_i64()
                 == Some(i64::from(tier))
         });
-        let mut next = self.clone();
-        let index = next
+        let index = self
             .sample(candidates.len())
             .ok_or_else(|| RuleError::bad_request("卫戍协议奖励装备池为空"))?;
-        next.grant_equipment(season, &candidates[index].chess_id, 0)?;
-        *self = next;
-        Ok(())
+        Ok(candidates[index].chess_id.clone())
     }
 
     pub(super) fn grant_coin(&mut self, count: i32) -> Result<(), RuleError> {

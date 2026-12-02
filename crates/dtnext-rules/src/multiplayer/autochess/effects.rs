@@ -169,6 +169,8 @@ impl EffectState {
             band_id,
             round,
         };
+        effects.retry_reward_characters(&context, &mut prepared)?;
+        effects.retry_reward_equipment(season, &mut prepared)?;
         for buff in band_buffs(season, band_id).filter(|row| {
             matches!(
                 row.key,
@@ -180,7 +182,8 @@ impl EffectState {
             }
             if buff.key == "prep_start_random_equip_in_round" {
                 let tier = prepared.shop_level;
-                prepared.grant_random_equipment(data, season, mode_id, squad, tier)?;
+                let chess = prepared.draw_reward_equipment(data, season, mode_id, squad, tier)?;
+                effects.grant_or_defer_equipment(season, &mut prepared, &chess)?;
                 continue;
             }
             let count = buff.number("count")?;
@@ -206,10 +209,14 @@ impl EffectState {
                 return Err(RuleError::internal("卫戍协议回合奖励无效"));
             }
             for _ in 0..count {
-                prepared.grant_random_character(data, season, mode_id, squad, tier)?;
+                let chess = prepared.draw_reward_character(data, season, mode_id, squad, tier)?;
+                effects.grant_or_defer_character(&context, &mut prepared, &chess)?;
             }
         }
         garrison::start_round(&context, &mut prepared, &mut effects)?;
+        // A round-start promotion can make space after the initial retry.
+        effects.retry_reward_characters(&context, &mut prepared)?;
+        effects.retry_reward_equipment(season, &mut prepared)?;
         effects.on_new_characters(season, mode_id, economy, &mut prepared)?;
         let mut bonds = prepared.bonds.clone();
         garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
@@ -286,8 +293,6 @@ impl EffectState {
         self.finish_skill_preparation(season, band_id)?;
         self.credit_next_round(next_round_coin)?;
         self.carry_coin = carry;
-        self.overflow_rewards.clear();
-        self.overflow_character_rewards.clear();
         self.pending_special_recruits.clear();
         for (id, price) in sale_prices {
             if let Some(unit) = economy.characters.get_mut(&id) {

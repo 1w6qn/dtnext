@@ -538,11 +538,25 @@ async fn connection(
                             BattleProjection::Preparation,
                             ticket.legacy_season,
                         )?),
-                        Reply::Position => Some(projection::battle_status(
-                            &snapshot,
-                            BattleProjection::Position,
-                            ticket.legacy_season,
-                        )?),
+                        Reply::Position => {
+                            let before = &old["economy"];
+                            let after = &snapshot["economy"];
+                            if before["characters"] != after["characters"]
+                                || before["equipment"] != after["equipment"]
+                            {
+                                // Deploying a reserve piece can release a queued reward.
+                                // The position reply alone does not describe newly granted pieces.
+                                send(
+                                    &mut writer,
+                                    projection::battle_status(&snapshot, BattleProjection::Preparation, ticket.legacy_season)?,
+                                ).await?;
+                            }
+                            Some(projection::battle_status(
+                                &snapshot,
+                                BattleProjection::Position,
+                                ticket.legacy_season,
+                            )?)
+                        }
                         Reply::Purchase(id) => Some(projection::battle_status(
                             &snapshot,
                             BattleProjection::Purchase(id),
