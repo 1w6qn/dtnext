@@ -79,11 +79,15 @@ $plan | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 run/resource-plan.
 默认链路：官方 Windows `version` → 相同 `resVersion` 下的 `hot_update_list.json` → 全部 `anon/*.bin` 对应 `.dat`。表名藏在 bundle 内，不能仅下载上一版本识别到的表，否则会漏掉新增或换名的表。
 
 - `version_url` 和含 `{resVersion}` 的 `assets_url` 可配置，便于使用受信任镜像。
-- `client_version` 可固定兼容版本；样例固定 `2.7.91`。官方客户端版本变化时先核对 schema，再调整配置。
+- `client_version` 可固定兼容版本；样例固定国服 Windows `2.8.01`。官方客户端版本变化时先核对 schema，再调整配置。
 - 清单 `totalSize` 是 ZIP 长度，`abSize` 是解压后的 bundle 长度。完整 MD5 存在且 `meta&1 == 0` 时校验 MD5；anon 的四位短令牌不是完整 MD5。文件名中的 32hex 也不是下载内容 MD5。
 - 所有下载校验 ZIP 单条目、大小及 CRC；缓存 sidecar 同时绑定清单条目的元数据和本地 SHA-256。缓存不完整或摘要不符时重新下载。
 - 必须包含工具白名单全部 63 张表，FBO 表必须有匹配 schema 并成功生成容器索引，之后执行 `verify` 和实际 `Package::open`。缺表／缺 schema 不发布半个包。
 - 清单和 schema 摘要都未变化时复用已校验包，不重新生成索引；资源发布 ID 由完整 manifest 的 SHA-256 决定，相同输入得到相同发布。
+
+Windows 2.8.01 / V080 已对资源版本 `26-11-27-15-08-30-14016618` 验证：63 张表、257 个索引通过校验；隔离服用明确的候选发布 ID 验证了 Windows 版本接口、清单摘要、测试账号登录和 `syncData`。这不代表已在真实客户端验证新 UI、桥接或所有协议。
+
+同机 PC 元数据的 `ServiceCode` 对照显示，2.8.01 新增 `/charRotation/setPresetRandom`、`/pay/createOrderV2` 和 `/pay/pollUnconfirmedOrders`，且不再声明 `/pay/getUnconfirmedOrderIdList`。本轮不改变这些路由的服务端实现；声明也不证明客户端的实际触发条件。
 
 schema 漂移的自动校验只能发现缺失和解析错误，不能证明所有字段语义仍兼容。schema 应通过客户端契约或内容包核验后更新，不自动猜测新字段布局。
 
