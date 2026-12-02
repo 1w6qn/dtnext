@@ -10,6 +10,20 @@ use crate::RuleError;
 
 const MAX_BOND_LAYERS: i32 = 999;
 const MAX_COIN: i32 = u8::MAX as i32;
+const FIXED_ROUND_REWARD: &str = "preparation_start_gain_chess_from_round";
+
+pub(super) fn fixed_strategy_characters<'a>(
+    season: &'a Value,
+    band_id: &str,
+) -> impl Iterator<Item = Result<&'a str, RuleError>> {
+    band_buffs(season, band_id)
+        .filter(|buff| buff.key == FIXED_ROUND_REWARD)
+        .filter_map(|buff| match buff.text("type") {
+            Ok("char") => Some(buff.text("chess")),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+}
 const COIN_JAR_EFFECT: &str = "equip_destory_gain_coin";
 
 pub(super) fn is_coin_jar(season: &Value, chess_id: &str) -> bool {
@@ -145,34 +159,7 @@ impl EffectState {
         economy: &mut Economy,
         round: u8,
     ) -> Result<(), RuleError> {
-        let mut candidate = None;
-        for buff in band_buffs(season, band_id).filter(|row| {
-            matches!(
-                row.key,
-                "prep_start_gain_chess_from_pool_in_round" | "prep_start_random_equip_in_round"
-            )
-        }) {
-            if buff.number("round")? != i32::from(round) {
-                continue;
-            }
-            let candidate = candidate.get_or_insert_with(|| economy.clone());
-            if buff.key == "prep_start_random_equip_in_round" {
-                let tier = candidate.shop_level;
-                candidate.grant_random_equipment(data, season, mode_id, squad, tier)?;
-                continue;
-            }
-            let pool = buff.text("pool")?;
-            let tier = effect_shop::reward_tier(pool)
-                .ok_or_else(|| RuleError::internal("卫戍协议干员奖励池无效"))?;
-            let count = buff.number("count")?;
-            if buff.text("type")? != "char" || count <= 0 {
-                return Err(RuleError::internal("卫戍协议回合奖励无效"));
-            }
-            for _ in 0..count {
-                candidate.grant_random_character(data, season, mode_id, squad, tier)?;
-            }
-        }
-        let mut prepared = candidate.unwrap_or_else(|| economy.clone());
+        let mut prepared = economy.clone();
         let mut effects = self.clone();
         let context = EffectContext {
             data,
@@ -182,6 +169,46 @@ impl EffectState {
             band_id,
             round,
         };
+        for buff in band_buffs(season, band_id).filter(|row| {
+            matches!(
+                row.key,
+                FIXED_ROUND_REWARD | "prep_start_gain_chess_from_pool_in_round" | "prep_start_random_equip_in_round"
+            )
+        }) {
+            if buff.number("round")? != i32::from(round) {
+                continue;
+            }
+            if buff.key == "prep_start_random_equip_in_round" {
+                let tier = prepared.shop_level;
+                prepared.grant_random_equipment(data, season, mode_id, squad, tier)?;
+                continue;
+            }
+            let count = buff.number("count")?;
+            let kind = buff.text("type")?;
+            if buff.key == FIXED_ROUND_REWARD {
+                if !(1..=16).contains(&count) {
+                    return Err(buff.invalid_parameter("count"));
+                }
+                let chess = buff.text("chess")?;
+                for _ in 0..count {
+                    match kind {
+                        "char" => effects.grant_or_defer_character(&context, &mut prepared, chess)?,
+                        "equip" => effects.grant_or_defer_equipment(season, &mut prepared, chess)?,
+                        _ => return Err(buff.invalid_parameter("type")),
+                    }
+                }
+                continue;
+            }
+            let pool = buff.text("pool")?;
+            let tier = effect_shop::reward_tier(pool)
+                .ok_or_else(|| RuleError::internal("卫戍协议干员奖励池无效"))?;
+            if kind != "char" || count <= 0 {
+                return Err(RuleError::internal("卫戍协议回合奖励无效"));
+            }
+            for _ in 0..count {
+                prepared.grant_random_character(data, season, mode_id, squad, tier)?;
+            }
+        }
         garrison::start_round(&context, &mut prepared, &mut effects)?;
         effects.on_new_characters(season, mode_id, economy, &mut prepared)?;
         let mut bonds = prepared.bonds.clone();

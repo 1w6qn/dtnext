@@ -319,7 +319,7 @@ impl EffectState {
         Ok(())
     }
 
-    fn grant_or_defer_character(
+    pub(super) fn grant_or_defer_character(
         &mut self,
         context: &EffectContext<'_>,
         economy: &mut Economy,

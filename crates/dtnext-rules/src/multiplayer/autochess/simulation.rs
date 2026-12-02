@@ -690,6 +690,7 @@ fn choose_strategy(
         }
         run.economy.set_opening_bans(bans);
     }
+    super::chess_pool::add_strategy_reward_slots(package, data, season, &run.band_id, &mut run.squad)?;
     run.hp = int(selected.1, "totalHp");
     if data.is_legacy() {
         run.phase = Phase::Loading;
