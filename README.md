@@ -38,6 +38,8 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 集成战略支持按主题和层号覆盖地图生成参数，见[地图配置](docs/rlv2-map.md)。
 
+[战斗求解器](tools/battle-solver/README.md)按玩家实际练度搜索编队、部署和技能时机，支持 H8-4 原生验证与冻结测评集。
+
 ## PC 客户端接入
 
 游戏内按 **F8** 打开插件面板，选择“官服／私服切换”，点击对应服务器按钮即可清理旧会话并回到资源更新阶段；私服服务须事先启动。切换不需要退出游戏进程。

@@ -15,6 +15,7 @@ members = [
     "crates/dtnext-mail",
     "crates/dtnext-manage",
     "tools/apk-build",
+    "tools/battle-solver",
     "tools/contract-gen",
     "tools/data-package",
     "tools/il2cpp-bridge",

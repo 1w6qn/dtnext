@@ -1,0 +1,341 @@
+mod burst;
+mod hold;
+mod input;
+mod level;
+mod model;
+mod native_search;
+mod opening;
+mod proposals;
+mod roster;
+mod search;
+mod simulation;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::Instant;
+
+use anyhow::{ensure, Context, Result};
+use clap::Parser;
+use model::{Action, Cell, Goal, Placement};
+use serde_json::{json, Value};
+
+use input::StageInfo;
+use roster::Operator;
+use search::Plan;
+use simulation::Battle;
+
+#[derive(Parser)]
+#[command(about = "按自有干员的练度搜索关卡的编队与操作")]
+struct Args {
+    /// 关卡编号或 stageId，如 1-7、main_01-07
+    #[arg(long)]
+    stage: String,
+    /// 玩家存档、同步响应、troop 分区或简化练度名单 JSON
+    #[arg(long, visible_alias = "save")]
+    roster: PathBuf,
+    /// LevelData 目录或所选关卡的原始 JSON
+    #[arg(long, default_value = "data/levels")]
+    levels: PathBuf,
+    /// 已索引的 DoctorateNext 内容包，缺省使用当前资源发布
+    #[arg(long)]
+    package: Option<PathBuf>,
+    /// perfect 要求满生命且零漏怪，clear 允许漏怪通关
+    #[arg(long, value_enum, default_value = "perfect")]
+    goal: Goal,
+    /// 最多编入的自有干员数
+    #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u8).range(1..=12))]
+    max_squad: u8,
+    /// 包含部署和主动开技的玩家操作上限
+    #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u16).range(1..=1024))]
+    max_actions: u16,
+    /// 允许最后一次操作的游戏内秒数
+    #[arg(long, default_value_t = 3600, value_parser = clap::value_parser!(u16).range(1..=3600))]
+    max_seconds: u16,
+    /// 离线模拟次数上限，原生搜索时为快速筛选的候选上限
+    #[arg(long, default_value_t = 192, value_parser = clap::value_parser!(u16).range(1..=2000))]
+    max_evaluations: u16,
+    /// 原生 worker 目录。可多次指定已准备好所选场景的独立副本并行搜索
+    #[arg(long, value_name = "WORKER_DIR")]
+    verify_with: Vec<PathBuf>,
+    /// 保存原生复验过程的新目录，缺省在 tmp 下创建
+    #[arg(long, requires = "verify_with")]
+    native_output: Option<PathBuf>,
+    /// 接续本工具以前为同一关卡、练度和种子生成的搜索目录
+    #[arg(long, requires = "verify_with")]
+    continue_from: Option<PathBuf>,
+    /// 原生引擎的随机种子
+    #[arg(long, default_value_t = 1, allow_hyphen_values = true)]
+    seed: i32,
+    /// 仅改变搜索顺序，原生战斗仍使用 --seed
+    #[arg(long)]
+    search_seed: Option<u64>,
+    /// 仅生成第 N 个原生候选，供冻结编队测评使用，N 从 0 开始
+    #[arg(long, conflicts_with = "verify_with")]
+    draft_index: Option<usize>,
+    /// 原生搜索候选预算，达成目标即停止
+    #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u16).range(1..=2000))]
+    native_candidates: u16,
+    /// 输出可供脚本读取的完整 JSON
+    #[arg(long)]
+    json: bool,
+}
+
+fn member(op: &Operator) -> Value {
+    json!({
+        "charId": op.char_id, "instId":op.inst_id, "name": op.name, "skinId": op.skin_id, "tmplId": op.tmpl_id,
+        "phase": op.phase, "level": op.level, "potentialRank": op.potential_rank,
+        "favorPercent": op.favor_percent, "favorBattlePhase": op.favor_battle_phase,
+        "skillIndex": op.skill_index, "skillId": op.skill_id, "skillName": op.skill_name,
+        "skillLevel": op.skill_level, "uniequipId": op.module_id, "uniequipLevel": op.module_level
+    })
+}
+
+fn report(
+    plan: &Plan,
+    battle: &Battle<'_>,
+    info: &StageInfo,
+    args: &Args,
+    hash: &str,
+    evaluations: usize,
+) -> Value {
+    let out = &plan.outcome;
+    let mut warnings: BTreeSet<_> = battle.stage.warnings.iter().cloned().collect();
+    let mut squad = Vec::new();
+    for choice in &plan.choices {
+        let op = &battle.roster[choice.operator];
+        warnings.extend(
+            op.limitations
+                .iter()
+                .map(|text| format!("{} · {text}", op.name)),
+        );
+        squad.push(member(op));
+    }
+    if squad.is_empty() {
+        if let Some(op) = battle
+            .roster
+            .iter()
+            .find(|op| !battle.stage.excluded.contains(&op.char_id))
+        {
+            squad.push(member(op));
+        }
+    }
+    let actions: Vec<_> = out.actions.iter().map(|action| match *action {
+        Action::Deploy { at, choice } => {
+            let op = &battle.roster[choice.operator];
+            json!({"type":"deploy", "at":at, "charId":op.char_id, "name":op.name, "cost":op.cost,
+                "row":choice.cell.row, "col":choice.cell.col, "direction":choice.direction, "facing":choice.direction.label()})
+        }
+        Action::Skill { at, operator } => {
+            let op = &battle.roster[operator];
+            json!({"type":"skill", "at":at, "charId":op.char_id, "name":op.name, "skillId":op.skill_id, "skillName":op.skill_name})
+        }
+    }).collect();
+    json!({
+        "status": if out.meets(args.goal, battle.expected) { "predicted" } else { "not-found" },
+        "stageId":info.id, "code":info.code, "stageName":info.name, "levelId":info.level_id, "contentHash":hash,
+        "goal":args.goal, "seed":args.seed, "expectedEnemies":battle.expected, "evaluations":evaluations,
+        "squad":squad, "actions":actions, "warnings":warnings, "native":null,
+        "prediction":{"killed":out.killed, "leaked":out.leaked, "remainingLife":out.life, "maxLife":battle.stage.life_points,
+            "seconds":out.seconds, "finished":out.finished}
+    })
+}
+
+fn verify(worker: &Path, directory: &Path, candidate: &Value) -> Result<Value> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("verify_native.py");
+    let mut child = Command::new("python")
+        .arg("-B")
+        .arg(script)
+        .arg("--worker")
+        .arg(worker)
+        .arg("--output")
+        .arg(directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("启动原生复验适配器")?;
+    let sent = serde_json::to_writer(
+        child.stdin.take().context("原生复验输入管道不可用")?,
+        candidate,
+    );
+    let output = child.wait_with_output()?;
+    sent.context("传递候选编队和操作")?;
+    serde_json::from_slice(&output.stdout)
+        .with_context(|| format!("原生适配器没有返回有效 JSON（{}）", output.status))
+}
+
+fn show(r: &Value) {
+    let message = match r["status"].as_str() {
+        Some("verified") => "原生复验通关",
+        Some("predicted") => "模拟找到通关方案",
+        Some("candidate") => "已生成候选，等待原生验证",
+        Some("unverified") => "原生复验未能给出通关结论",
+        _ => "本次搜索未找到达标方案",
+    };
+    println!(
+        "{} {}　{}（评估 {} 次）",
+        r["code"].as_str().unwrap_or(""),
+        r["stageName"].as_str().unwrap_or(""),
+        message,
+        r["evaluations"]
+    );
+    let p = &r["prediction"];
+    if !p.is_null() {
+        println!(
+            "模拟击杀 {}/{}，漏怪 {}，剩余生命 {}/{}",
+            p["killed"], r["expectedEnemies"], p["leaked"], p["remainingLife"], p["maxLife"]
+        );
+    }
+    let native = &r["native"];
+    if !native.is_null() {
+        if native["battleRank"].is_number() {
+            let total = if r["exactEnemyCount"] == false {
+                "动态出兵".to_owned()
+            } else {
+                r["expectedEnemies"].to_string()
+            };
+            println!(
+                "原生结算 {}/{}，漏怪 {}，剩余生命 {}/{}，{} 星",
+                native["killedEnemies"],
+                total,
+                native["missedEnemies"],
+                native["remainingLife"],
+                native["maxLife"],
+                native["battleRank"]
+            );
+        } else if let Some(err) = native["error"].as_str().or(native["reason"].as_str()) {
+            println!("原生复验　{err}");
+        }
+        println!("复验记录 {}", r["nativeOutput"].as_str().unwrap_or(""));
+    }
+    if let Some(ms) = r["elapsedMs"].as_u64() {
+        println!("搜索耗时 {:.2} 秒", ms as f64 / 1000.0);
+    }
+    for m in r["squad"].as_array().into_iter().flatten() {
+        let skill = m["skillName"]
+            .as_str()
+            .map(|s| format!("　{s} 等级 {}", m["skillLevel"]))
+            .unwrap_or_default();
+        println!(
+            "  {}　精英 {} 等级 {}{}",
+            m["name"].as_str().unwrap_or(""),
+            m["phase"],
+            m["level"],
+            skill
+        );
+    }
+    if r["actions"].as_array().is_some_and(|ops| !ops.is_empty()) {
+        println!("操作时间按游戏内秒数，坐标为（行, 列），左下角为（0, 0）");
+    }
+    for a in r["actions"].as_array().into_iter().flatten() {
+        let at = a["at"].as_f64().unwrap_or_default();
+        let name = a["name"]
+            .as_str()
+            .or_else(|| a["charId"].as_str())
+            .unwrap_or("");
+        if a["type"] == "deploy" || a["type"] == "tokenDeploy" {
+            let facing = a["facing"]
+                .as_str()
+                .or_else(|| {
+                    model::Direction::ALL
+                        .iter()
+                        .find(|direction| json!(direction) == a["direction"])
+                        .map(|dir| dir.label())
+                })
+                .unwrap_or("");
+            let cost = a["cost"]
+                .as_i64()
+                .map(|n| format!("，{n} 费"))
+                .unwrap_or_default();
+            println!(
+                "  {at:>6.2} 秒　部署 {name}（{}, {}）朝{}{}",
+                a["row"], a["col"], facing, cost
+            );
+        } else if a["type"] == "retreat" {
+            println!("  {at:>6.2} 秒　撤退 {name}");
+        } else {
+            println!(
+                "  {at:>6.2} 秒　{name} 开启 {}",
+                a["skillName"].as_str().unwrap_or("技能")
+            );
+        }
+    }
+    for warning in r["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        println!("  · {warning}");
+    }
+}
+
+fn run(args: Args) -> Result<ExitCode> {
+    let start = Instant::now();
+    let pkg = input::package(args.package.as_deref())?;
+    let info = input::resolve_stage(
+        &pkg,
+        args.stage.trim(),
+        !args.verify_with.is_empty() || args.draft_index.is_some(),
+    )?;
+    let path = input::level_path(&args.levels, &info.level_id)?;
+    let raw_level = input::read_json(&path)?;
+    if let Some(recorded) = raw_level["levelId"].as_str().filter(|s| !s.is_empty()) {
+        ensure!(
+            recorded.eq_ignore_ascii_case(&info.level_id),
+            "JSON 内的 LevelId 与 {} 不匹配",
+            info.level_id
+        );
+    }
+    let save = input::read_json(&args.roster)?;
+    let roster = roster::load_roster(&pkg, &save)?;
+    let report = if !args.verify_with.is_empty()
+        || args.draft_index.is_some()
+        || level::has_ursus_civilians(&raw_level)
+    {
+        let map = level::native_geometry(&pkg, &raw_level)?;
+        let skills = roster::skill_options(&pkg, &save, &roster)?;
+        native_search::solve(&pkg, &info, &map, &skills, &args, start)?
+    } else {
+        let stage = level::load_stage(&pkg, &raw_level)?;
+        let battle = Battle::new(
+            &stage,
+            &roster,
+            usize::from(args.max_actions),
+            f64::from(args.max_seconds),
+        );
+        ensure!(battle.expected > 0, "关卡没有可推演的敌人");
+        let result = search::search(
+            &battle,
+            info.squad_limit.min(args.max_squad.into()),
+            args.max_evaluations.into(),
+            args.goal,
+            1,
+        );
+        report(
+            result.plans.first().context("搜索未产生候选")?,
+            &battle,
+            &info,
+            &args,
+            &pkg.content_hash,
+            result.evaluations,
+        )
+    };
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        show(&report);
+    }
+    Ok(match report["status"].as_str() {
+        Some("predicted" | "verified") => ExitCode::SUCCESS,
+        Some("not-found") => ExitCode::from(1),
+        _ => ExitCode::from(2),
+    })
+}
+
+fn main() -> ExitCode {
+    run(Args::parse()).unwrap_or_else(|e| {
+        eprintln!("battle-solver · {e:#}");
+        ExitCode::from(2)
+    })
+}
