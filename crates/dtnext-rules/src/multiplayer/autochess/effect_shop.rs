@@ -67,7 +67,7 @@ impl EffectState {
             effects.after_strategy_refresh(context, &mut next)?;
         }
         if let Some(purchased) = &purchased {
-            effects.after_shop_purchase(context.season, context.band_id, purchased)?;
+            effects.after_shop_purchase(context, &next, purchased)?;
             if args["isSpecial"] != true {
                 effects.count_discount_purchase(context.season, context.band_id, purchased)?;
                 effects.after_strategy_purchase(context, &mut next, purchased)?;

@@ -64,6 +64,8 @@ pub struct EffectState {
     purchase_bonus_coin: i32,
     round_refreshes: u32,
     skill_uses: u8,
+    selected_directive: Option<String>,
+    directive_choice: Option<effect_skill::DirectiveChoice>,
     skill_available_round: u8,
     round_skill_uses: u8,
     skill_cost_discount: i32,
@@ -219,6 +221,7 @@ impl EffectState {
                 effects.grant_or_defer_character(&context, &mut prepared, &chess)?;
             }
         }
+        effects.open_directive_choice(&context, &prepared)?;
         effects.grant_round_recruits(&context, &mut prepared)?;
         garrison::start_round(&context, &mut prepared, &mut effects)?;
         // A round-start promotion can make space after the initial retry.
@@ -297,7 +300,8 @@ impl EffectState {
         let next_round_coin =
             garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
         let sale_prices = garrison::end_sale_prices(season, economy)?;
-        self.finish_skill_preparation(season, band_id)?;
+        self.finish_skill_preparation(season, band_id, round, economy)?;
+        self.directive_choice = None;
         self.credit_next_round(next_round_coin)?;
         self.carry_coin = carry;
         self.pending_special_recruits.clear();
@@ -358,12 +362,14 @@ impl EffectState {
         Ok(())
     }
 
-    pub fn after_shop_purchase(
+    pub(super) fn after_shop_purchase(
         &mut self,
-        season: &Value,
-        band_id: &str,
+        context: &EffectContext<'_>,
+        economy: &Economy,
         purchased: &ShopGood,
     ) -> Result<(), RuleError> {
+        let season = context.season;
+        let band_id = context.band_id;
         let mut purchased_coin = self.purchase_bonus_coin;
         let bonds = season["charChessDataDict"][&purchased.chess_id]["bondIds"].as_array();
         for buff in band_buffs(season, band_id).filter(|row| row.key == "buy_bond_char_gain_coin") {
@@ -373,7 +379,7 @@ impl EffectState {
                     add_coin(purchased_coin, buff.number("count")?)?.min(buff.number("max_count")?);
             }
         }
-        self.discount_skill_for_purchase(season, band_id, purchased)?;
+        self.discount_skill_for_purchase(context, economy, purchased)?;
         self.credit_next_round(purchased_coin - self.purchase_bonus_coin)?;
         self.purchase_bonus_coin = purchased_coin;
         Ok(())

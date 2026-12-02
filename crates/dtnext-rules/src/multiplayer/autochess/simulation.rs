@@ -278,6 +278,11 @@ impl Run {
             }
         }
         view["contentHash"] = json!(self.content_hash);
+        if self.phase == Phase::Preparation {
+            if let Some(choice) = self.effects.directive_choice() {
+                view["selfChoice"] = json!(choice);
+            }
+        }
         view
     }
 }
@@ -1292,6 +1297,10 @@ pub fn socket_command(
         (false, "addBondLayers", Phase::Battle) if run.boss.is_none() => {
             apply_bond_packet(&mut run, season, args)?
         }
+        (false, "selfChoicePick", Phase::Preparation) => {
+            run.effects.pick_directive(args)?;
+            true
+        }
         (false, "useSkill", Phase::Preparation) => {
             apply_player_skill(&mut run, data, season, args)?;
             true
@@ -1476,7 +1485,8 @@ fn apply_player_skill(
         band_id: &run.band_id,
         round: run.round,
     };
-    if run.band_id != "band_treasure" {
+    let directive = run.effects.directive_id(season, &run.band_id, run.round, &run.economy);
+    if season["skillInfoDataDict"][directive]["bandId"] != "band_treasure" {
         return run
             .effects
             .use_skill_with_context(&context, &mut run.economy, target, &params);
@@ -1485,7 +1495,7 @@ fn apply_player_skill(
         run.effects
             .use_treasure_skill(&context, &mut run.economy, target, &params)?;
     let effect = BountyEffect {
-        effect_id: text(&season["bandDataListDict"][&run.band_id], "effectId").to_owned(),
+        effect_id: directive.to_owned(),
         enemy_id,
         count: 1,
         coin,

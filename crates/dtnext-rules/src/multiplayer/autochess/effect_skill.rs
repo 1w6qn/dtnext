@@ -10,6 +10,7 @@ use super::{
     add_coin, band_buffs, band_effect, buffs, garrison, Buff, EffectContext, EffectState,
     PlayerSkillStatus,
 };
+use super::super::special_preparation::PreparationSlot;
 use crate::RuleError;
 
 const NO_TARGET: u8 = 0;
@@ -35,7 +36,121 @@ enum BattleSkillTarget {
     Equipment,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in super::super) struct DirectiveChoice {
+    id: String,
+    options: Vec<PreparationSlot>,
+}
+
 impl EffectState {
+    pub(super) fn open_directive_choice(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &Economy,
+    ) -> Result<(), RuleError> {
+        let season = context.season;
+        let Some(effect) = band_buffs(season, context.band_id)
+            .find(|buff| buff.key == "gain_band_skill_from_pool_in_prep")
+        else {
+            return Ok(());
+        };
+        let id = effect.text("choice_event")?;
+        let choice = &season["effectChoiceInfoDict"][id];
+        if choice["choiceEventId"] != id || choice["choiceType"] != 5 {
+            return Err(effect.invalid_parameter("choice_event"));
+        }
+        let bands = season["bandDataListDict"]
+            .as_object()
+            .ok_or_else(|| RuleError::internal("卫戍协议缺少随机指令来源"))?;
+        let current = self
+            .resolve_skill(season, context.band_id, context.round, economy)
+            .0;
+        let multi = context.mode_id.starts_with("mode_multi_");
+        let mut pool = BTreeSet::new();
+        for (band_id, band) in bands {
+            if band_id == context.band_id
+                || (!multi && band_id == "band_protect")
+                || band["inactiveModeIdList"]
+                    .as_array()
+                    .is_some_and(|modes| modes.iter().any(|mode| mode == context.mode_id))
+            {
+                continue;
+            }
+            let (skill_id, progress, target) = self.resolve_skill_from(
+                season,
+                band_effect(season, band_id),
+                context.round,
+                economy,
+            );
+            let skill = &season["skillInfoDataDict"][skill_id];
+            if skill_id != current
+                && progress >= target
+                && (skill["skillType"] == 2 || skill["skillType"] == "ACTIVE")
+                && active_skill(season, skill_id).is_some()
+            {
+                pool.insert(skill_id);
+            }
+        }
+        let mut pool: Vec<_> = pool.into_iter().collect();
+        let seed = (u64::from(self.seed as u32) << 8) | u64::from(context.round);
+        pool.shuffle(&mut StdRng::seed_from_u64(seed ^ 0x736b_696c_6c32));
+        if pool.len() < 2 {
+            return Err(RuleError::internal("卫戍协议随机指令不足两个"));
+        }
+        self.directive_choice = Some(DirectiveChoice {
+            id: id.to_owned(),
+            options: pool
+                .into_iter()
+                .take(2)
+                .enumerate()
+                .map(|(slot, id)| PreparationSlot {
+                    unit_id: id.to_owned(),
+                    slot_id: slot as u8,
+                    price: 0,
+                })
+                .collect(),
+        });
+        Ok(())
+    }
+
+    pub(in super::super) fn directive_choice(&self) -> Option<&DirectiveChoice> {
+        self.directive_choice.as_ref()
+    }
+
+    pub(in super::super) fn pick_directive(&mut self, args: &Value) -> Result<(), RuleError> {
+        let slot = args["slotId"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or_else(|| RuleError::bad_request("无效的卫戍协议指令槽位"))?;
+        let choice = self
+            .directive_choice
+            .as_ref()
+            .ok_or_else(|| RuleError::bad_request("没有待选的卫戍协议指令"))?;
+        let option = choice
+            .options
+            .iter()
+            .find(|option| option.slot_id == slot)
+            .ok_or_else(|| RuleError::bad_request("卫戍协议指令选项不存在"))?;
+        self.selected_directive = Some(option.unit_id.clone());
+        self.directive_choice = None;
+        self.skill_uses = 0;
+        self.round_skill_uses = 0;
+        self.skill_cost_discount = 0;
+        self.skill_available_round = 0;
+        Ok(())
+    }
+
+    pub(in super::super) fn directive_id<'a>(
+        &self,
+        season: &'a Value,
+        band_id: &str,
+        round: u8,
+        economy: &Economy,
+    ) -> &'a str {
+        self.resolve_skill(season, band_id, round, economy).0
+    }
+
     pub fn skill_status<'a>(
         &self,
         season: &'a Value,
@@ -65,6 +180,7 @@ impl EffectState {
             .saturating_add(growth)
             .saturating_sub(self.skill_cost_discount)
             .clamp(0, i32::from(u8::MAX)) as u8;
+        let skill_band = skill["bandId"].as_str().unwrap_or(band_id);
         let yan_summons = band_id == "band_yan2"
             && buffs(season, "bondeffect_yan")
                 .find_map(|buff| buff.number("power_bond_char_cnt").ok())
@@ -79,7 +195,8 @@ impl EffectState {
             active: (skill["skillType"] == 2 || skill["skillType"] == "ACTIVE")
                 && active_skill(season, id).is_some()
                 && !yan_summons
-                && (band_id != "band_protect"
+                && self.directive_choice.is_none()
+                && (skill_band != "band_protect"
                     || season["modeDataDict"][mode_id]["modeType"] == "MULTI"
                     || season["modeDataDict"][mode_id]["modeType"] == 2)
                 && round >= self.skill_available_round
@@ -100,7 +217,21 @@ impl EffectState {
         round: u8,
         economy: &Economy,
     ) -> (&'a str, i32, i32) {
-        let mut effect = band_effect(season, band_id);
+        let effect = self
+            .selected_directive
+            .as_deref()
+            .and_then(|id| season["skillInfoDataDict"].as_object()?.get_key_value(id))
+            .map_or_else(|| band_effect(season, band_id), |(id, _)| id.as_str());
+        self.resolve_skill_from(season, effect, round, economy)
+    }
+
+    fn resolve_skill_from<'a>(
+        &self,
+        season: &'a Value,
+        mut effect: &'a str,
+        round: u8,
+        economy: &Economy,
+    ) -> (&'a str, i32, i32) {
         let mut seen = BTreeSet::new();
         while seen.insert(effect) {
             let skill = &season["skillInfoDataDict"][effect];
@@ -571,8 +702,10 @@ impl EffectState {
         &mut self,
         season: &Value,
         band_id: &str,
+        round: u8,
+        economy: &Economy,
     ) -> Result<(), RuleError> {
-        for effect in band_buffs(season, band_id)
+        for effect in buffs(season, self.directive_id(season, band_id, round, economy))
             .filter(|effect| effect.key == "skill_cost_round_grow_reset_on_use")
         {
             self.skill_cost_discount = self
@@ -584,12 +717,16 @@ impl EffectState {
 
     pub(super) fn discount_skill_for_purchase(
         &mut self,
-        season: &Value,
-        band_id: &str,
+        context: &EffectContext<'_>,
+        economy: &Economy,
         purchased: &ShopGood,
     ) -> Result<(), RuleError> {
-        for effect in band_buffs(season, band_id)
-            .filter(|effect| effect.key == "skill_cost_reduce_on_buy_bond")
+        let season = context.season;
+        for effect in buffs(
+            season,
+            self.directive_id(season, context.band_id, context.round, economy),
+        )
+        .filter(|effect| effect.key == "skill_cost_reduce_on_buy_bond")
         {
             if has_bond(season, &purchased.chess_id, effect.text("bond")?) {
                 self.skill_cost_discount = self

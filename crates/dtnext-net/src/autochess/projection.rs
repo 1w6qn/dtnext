@@ -177,6 +177,7 @@ pub(super) enum BattleProjection {
     Phase,
     PauseExit,
     Preparation,
+    OwnPreparation,
     Position,
     Purchase(i32),
     Frozen(bool),
@@ -246,6 +247,7 @@ struct SeatBoard<'a> {
     positions: Vec<ChessPosition>,
     bonds: Vec<ChessBond>,
     effect_enemies: Vec<EffectEnemy<'a>>,
+    directive_slots: Vec<PreparationSlot<'a>>,
     battle_effects: Vec<SpecialEffect<'a>>,
 }
 
@@ -322,6 +324,7 @@ impl<'a> SeatBoard<'a> {
             positions,
             bonds,
             effect_enemies,
+            directive_slots: preparation_slots(&view["selfChoice"]),
             battle_effects,
         }
     }
@@ -409,6 +412,10 @@ impl<'a> SeatBoard<'a> {
             bonds: &self.bonds,
             max_deployment: number(self.view, "maxDeployment") as u8,
             effect_enemies: &self.effect_enemies,
+            self_choice: (!self.directive_slots.is_empty()).then(|| SelfChoice {
+                options: &self.directive_slots,
+                id: string(&self.view["selfChoice"], "id"),
+            }),
             effects: &self.battle_effects,
             coin_cost: number(self.view, "roundCoinCost").clamp(0, i64::from(u8::MAX)) as u8,
             player_skill: PlayerSkill {
@@ -562,6 +569,14 @@ pub(super) fn battle_status(
     let characters = board.characters();
     let preparation = board.preparation(&characters);
     match kind {
+        BattleProjection::OwnPreparation => {
+            let own_board = SeatBoard::read(own_view, own as u8);
+            let own_characters = own_board.characters();
+            return Ok(frame(
+                codec::message_id::BATTLE_PREPARATION_STATUS_DN,
+                own_board.preparation(&own_characters).encode(legacy_season)?,
+            ));
+        }
         BattleProjection::Preparation => {
             return Ok(frame(
                 codec::message_id::BATTLE_PREPARATION_STATUS_DN,
