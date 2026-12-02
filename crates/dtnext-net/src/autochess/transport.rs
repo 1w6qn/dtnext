@@ -526,6 +526,9 @@ async fn connection(
                             send_chat(&mut writer, &ticket, &snapshot).await?;
                             None
                         }
+                        Reply::Preparation if command == "selfChoicePick" => Some(
+                            projection::battle_status(&snapshot, BattleProjection::OwnPreparation, ticket.legacy_season)?,
+                        ),
                         Reply::Preparation if command == "shopRefresh" && !ticket.legacy_season => {
                             send(
                                 &mut writer,

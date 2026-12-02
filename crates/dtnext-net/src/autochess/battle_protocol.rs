@@ -343,7 +343,7 @@ pub struct PreparationStatus<'a> {
     pub traps: &'a [ItemChess],
     pub positions: &'a [ChessPosition],
     pub bonds: &'a [ChessBond],
-    pub self_choice: Option<&'a SelfChoice<'a>>,
+    pub self_choice: Option<SelfChoice<'a>>,
     pub max_deployment: u8,
     pub effect_enemies: &'a [EffectEnemy<'a>],
     pub gained_chess: &'a [ChessCount],
@@ -387,7 +387,7 @@ impl PreparationStatus<'_> {
             self.bonds,
             legacy_season,
         )?;
-        writer.write_nullable(self.self_choice, |writer, choice| {
+        writer.write_nullable(self.self_choice.as_ref(), |writer, choice| {
             writer.write_list2(choice.options, |writer, slot| slot.write(writer))?;
             writer.write_string2(choice.id)?;
             Ok(())

@@ -1519,10 +1519,17 @@ impl Room {
                     return Ok(self.view_observing(index, team, data, observation(args)));
                 }
             }
+            (false, "selfChoicePick", RoomPhase::Preparation)
+                if self.seats[index].alive() && !self.seats[index].ready =>
+            {
+                self.seats[index].run.effects.pick_directive(args)?;
+            }
             (false, "useSkill", RoomPhase::Preparation)
                 if self.seats[index].alive() && !self.seats[index].ready =>
             {
-                if self.seats[index].run.band_id == "band_protect" {
+                let run = &self.seats[index].run;
+                let directive = run.effects.directive_id(season, &run.band_id, run.round, &run.economy);
+                if season["skillInfoDataDict"][directive]["bandId"] == "band_protect" {
                     self.use_protection(index, data, season, args)?;
                 } else {
                     apply_player_skill(&mut self.seats[index].run, data, season, args)?;
@@ -2000,8 +2007,12 @@ impl Room {
         view["seats"] = json!(self
             .seats
             .iter()
-            .map(|seat| {
+            .enumerate()
+            .map(|(seat_index, seat)| {
                 let mut player = seat.run.view(false, data);
+                if seat_index != index {
+                    player["selfChoice"] = Value::Null;
+                }
                 player["ready"] = json!(seat.ready);
                 player["finished"] = json!(!seat.alive());
                 player["reported"] = json!(seat.report.is_some());
