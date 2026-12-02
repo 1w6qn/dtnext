@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$ReleaseRoot, [switch]$Smoke, [switch]$Maxed, [ValidateRange(1024,65535)][int]$GamePort=18443,
+param([string]$ReleaseRoot, [switch]$Smoke, [switch]$Maxed, [string]$RegulationPath, [ValidateRange(1024,65535)][int]$GamePort=18443,
     [ValidateRange(1024,65535)][int]$ManagePort=18444)
 
 $ErrorActionPreference = 'Stop'
@@ -11,6 +11,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 if ([IO.Path]::GetPathRoot($repo) -ieq 'C:\') { throw '请将仓库放到非 C 盘。' }
 . (Join-Path $PSScriptRoot 'env.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopGui.ps1')
+. (Join-Path $PSScriptRoot 'lib/DesktopFeatures.ps1')
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::SetHighDpiMode('PerMonitorV2') | Out-Null
@@ -30,6 +31,7 @@ $script:service = $null
 $script:probe = $null
 $script:api = $null
 $script:runtime = $null
+$script:roomCursor = $null
 $script:ready = $false
 $script:serviceFailed = $false
 $script:fault = $null
@@ -163,8 +165,8 @@ function Add-Page([string]$Name,[string]$Code,[string]$Title,[string]$Descriptio
     $null = Add-BandLabel $head $Code 20 9 $blue -Bold
 
     $button = [Windows.Forms.Button]::new()
-    $button.Size = [Drawing.Size]::new(150,43)
-    $button.Margin = [Windows.Forms.Padding]::new(0,0,0,5)
+    $button.Size = [Drawing.Size]::new(150,37)
+    $button.Margin = [Windows.Forms.Padding]::new(0,0,0,4)
     $button.FlatStyle = 'Flat'
     $button.FlatAppearance.BorderSize = 0
     $button.FlatAppearance.MouseOverBackColor = $railSelected
@@ -297,8 +299,8 @@ function Add-Line($Box,[string]$Value) {
 function Show-Failure([string]$Message) {
     Add-Line $taskOutput ("[错误] " + $Message)
     $statusText.Text = $Message
-    if ($Smoke) { $script:fault = $Message; return }
-    $null = [Windows.Forms.MessageBox]::Show($form, $Message, 'DoctorateNext', 'OK', 'Warning')
+    # Report validation failures without entering a nested modal message loop.
+    if ($Smoke) { $script:fault = $Message }
 }
 
 function Get-LocalPath([string]$Value) {
@@ -371,8 +373,14 @@ function Start-Service {
     $ports = @([int]$gamePortInput.Value,[int]$managePortInput.Value)
     if (@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         Where-Object { $_.Port -in $ports }).Count) { throw '目标端口已被占用，未启动或停止任何外部服务。' }
-    $script:runtime = Write-DesktopProfile (Selected-Release) $desktopHome $ports[0] $ports[1] $maxedCheck.Checked
+    $regulation = $null
+    if ($strongholdConfig.Text.Trim()) {
+        $regulation = Get-LocalPath $strongholdConfig.Text.Trim()
+        if (-not [IO.File]::Exists($regulation)) { throw '卫戍规程配置不存在。' }
+    }
+    $script:runtime = Write-DesktopProfile (Selected-Release) $desktopHome $ports[0] $ports[1] $maxedCheck.Checked $regulation
     $script:serviceFailed = $false
+    $script:roomCursor = $null
     $serviceOutput.Clear()
     Add-Line $serviceOutput "资源发布：$($script:runtime.Release.Id)"
     Add-Line $serviceOutput "存档目录：$($script:runtime.Work)"
@@ -420,21 +428,25 @@ function Open-OfficialClient([bool]$ConfigureOnly) {
 }
 
 function Start-AdminQuery {
-    if ($script:api) { return }
-    if (-not $script:ready -or -not $script:service -or
-        -not (Test-DesktopListener $script:runtime.Manage $script:service.Process.Id)) { throw '请先启动本窗口的私服。' }
     $route = $adminRoutes[$adminChoice.SelectedIndex]
     if ($route -eq 'players/UID') {
         if ($uidInput.Text.Trim() -cnotmatch '^[A-Za-z0-9_-]{1,64}$') { throw '请输入有效的 UID。' }
         $route = 'players/' + $uidInput.Text.Trim()
     }
+    Start-DeskRead $route $adminOutput
+}
+
+function Start-DeskRead([string]$Route,$Output,[switch]$RoomList) {
+    if ($script:api) { return }
+    if (-not $script:ready -or -not $script:service -or
+        -not (Test-DesktopListener $script:runtime.Manage $script:service.Process.Id)) { throw '请先启动本窗口的私服。' }
     $tokenAt = Join-Path $script:runtime.Work 'state/admin-token'
     $token = [IO.File]::ReadAllText($tokenAt).Trim()
     $request = [Net.Http.HttpRequestMessage]::new('GET',"http://127.0.0.1:$($script:runtime.Manage)/admin/v1/$route")
     try {
         $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$token)
-        $script:api = [pscustomobject]@{ Job=$http.SendAsync($request); Request=$request }
-        $adminOutput.Text = '正在读取…'
+        $script:api = [pscustomobject]@{ Job=$http.SendAsync($request); Request=$request; Output=$Output; RoomList=[bool]$RoomList }
+        $Output.Text = '正在读取…'
     } catch { $request.Dispose(); throw }
 }
 
@@ -500,7 +512,10 @@ function Update-DeskSummary {
 }
 
 $resources = Add-Page '资源' '02  /  RELEASES' '资源发布' '选择本地版本并检查 Windows 资源分发。不会改写全局默认版本。'
-$detailsCard = Add-Card $resources '发布明细' '' 202
+$detailsCard = Add-Card $resources '发布明细' '' 170
+$resourceTools = Add-Bar $resources 43
+$historyCatalogButton = Add-Button $resourceTools '导出历史活动目录' { Start-HistoryCatalog }
+$assetProfileButton = Add-Button $resourceTools '检查分发 TOML…' { Start-AssetProfileAudit }
 $resourceOutput = Add-Log $detailsCard
 $resourceOutput.WordWrap = $true
 $resourceOutput.BackColor = $white
@@ -593,7 +608,52 @@ $buildButton = Add-Button $buildRow '构建桌面所需工具' {
 $null = Add-Button $buildRow '插件源码' { Open-LocalFolder (Join-Path $repo 'tools/il2cpp-bridge/lua') }
 $null = Add-Button $buildRow '游戏安装目录' { Open-LocalFolder (Get-GameDir) }
 
-$logPage = Add-Page '日志' '05  /  OUTPUT' '运行日志' '服务与工具分开显示；完整的基建报告保存在 reports 目录。'
+$replayPage = Add-Page '回放检查' '05  /  REPLAY' '战斗回放检查' '直接读取已有 Journal 或离线原生结果，不执行脚本、不启动客户端。'
+$replayOutput = Add-Log $replayPage
+$replayOutput.Text = '选择准备好的 Journal 请求 JSON，或原生回放生成的 result.json。'
+$replayOutput.BackColor = $consoleBg
+$replayOutput.ForeColor = $consoleFg
+$replayOutput.Font = [Drawing.Font]::new('Consolas',10)
+$replayCard = Add-Card $replayPage '回放文件' 'Journal 显示编队规模和操作时间线；原生结果显示结算、漏怪与失败摘要。' 175
+$replayActionRow = Add-Bar $replayCard 43
+$replayInspect = Add-Button $replayActionRow '读取并分析' { Show-DeskBattleDocument } -Primary
+$null = Add-Button $replayActionRow '打开文件目录' {
+    $path = Get-LocalPath $battleFile.Text.Trim()
+    if (-not [IO.File]::Exists($path)) { throw '请先选择存在的 JSON 文件。' }
+    Open-LocalFolder (Split-Path -Parent $path)
+}
+$replayFileRow = Add-Bar $replayCard 43
+$null = Add-Text $replayFileRow 'JSON 文件'
+$battleFile = Add-Input $replayFileRow 375
+$null = Add-Button $replayFileRow '选择…' { Select-File $battleFile '回放 JSON (*.json)|*.json' }
+
+$strongholdPage = Add-Page '卫戍协议' '06  /  STRONGHOLD' '卫戍协议诊断' '查看本窗口服务的协作房间、房间详情和玩家所在房间；不关闭房间。'
+$strongholdOutput = Add-Log $strongholdPage
+$strongholdOutput.Text = '请先启动本地服务。房间列表每页 20 条。若发布未带卫戍数据，可在此选择规程配置。'
+$strongholdCard = Add-Card $strongholdPage '协作房间' '默认使用发布内置数据，可选用匹配的规程表，重启服务后生效。' 171
+$strongholdRow = Add-Bar $strongholdCard 43
+$strongholdMode = [Windows.Forms.ComboBox]::new()
+$strongholdMode.DropDownStyle = 'DropDownList'
+$strongholdMode.Width = 138
+$strongholdMode.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+$strongholdMode.Items.AddRange([object[]]@('房间列表','按房间号查询','按玩家 UID 查询'))
+$strongholdMode.SelectedIndex = 0
+$strongholdRow.Controls.Add($strongholdMode)
+$null = Add-Text $strongholdRow '房间号 / UID'
+$strongholdKey = Add-Input $strongholdRow 105
+$strongholdKey.Enabled = $false
+$strongholdMode.Add_SelectedIndexChanged({
+    $strongholdKey.Enabled = $strongholdMode.SelectedIndex -gt 0
+    $script:roomCursor = $null
+})
+$strongholdQuery = Add-Button $strongholdRow '查询' { Start-StrongholdRead } -Primary
+$strongholdNext = Add-Button $strongholdRow '下一页' { Start-StrongholdRead -Next }
+$strongholdConfigRow = Add-Bar $strongholdCard 43
+$null = Add-Text $strongholdConfigRow '规程配置'
+$strongholdConfig = Add-Input $strongholdConfigRow 360 $RegulationPath
+$strongholdBrowseConfig = Add-Button $strongholdConfigRow '可选…' { Select-File $strongholdConfig '规程 JSON (*.json)|*.json' }
+
+$logPage = Add-Page '日志' '07  /  OUTPUT' '运行日志' '服务与工具分开显示；完整的基建报告保存在 reports 目录。'
 $logTabs = [Windows.Forms.TabControl]::new()
 $logTabs.Dock = 'Fill'
 $logPage.Controls.Add($logTabs)
@@ -632,7 +692,7 @@ $timer.Add_Tick({
                 $statusText.Text = if ($stopped) { '服务已正常停止。' } else { "服务已退出（$code）。请检查服务日志。" }
                 if ($Smoke) {
                     if ($stopped -and $script:smokePhase -eq 2) { $script:smokeDone = $true }
-                    else { $script:fault = "服务提前退出：$code。$($serviceOutput.Text)" }
+                    elseif (-not $script:fault) { $script:fault = "服务提前退出：$code。$($serviceOutput.Text)" }
                 }
             } elseif (-not $script:service.StopRequested -and -not $script:ready) {
                 if ([datetime]::UtcNow -gt $script:startupLimit) {
@@ -677,24 +737,39 @@ $timer.Add_Tick({
             try {
                 $response = $requestState.Job.GetAwaiter().GetResult()
                 try {
-                    if (-not $response.IsSuccessStatusCode) { throw ('管理请求失败：HTTP ' + [int]$response.StatusCode) }
+                    if (-not $response.IsSuccessStatusCode) {
+                        $refusal = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                        $detail = try { ($refusal | ConvertFrom-Json).error.message } catch { $null }
+                        if ($requestState.Output -eq $strongholdOutput -and [int]$response.StatusCode -eq 503) {
+                            $detail = '卫戍房间库不可用。确认发布含卫戍数据，或选用匹配的规程 JSON 后重启本机服务。'
+                        }
+                        if (-not $detail) { $detail = '请核对查询条件和服务日志。' }
+                        throw ('查询失败：HTTP ' + [int]$response.StatusCode + ' · ' + $detail)
+                    }
                     $parsed = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
                     if ($parsed.ok -ne $true) { throw '管理服务拒绝了查询。' }
-                    $adminOutput.Text = ConvertTo-Json -InputObject $parsed.data -Depth 40
+                    $requestState.Output.Text = ConvertTo-Json -InputObject $parsed.data -Depth 40
+                    if ($requestState.RoomList -and $script:ready -and $strongholdMode.SelectedIndex -eq 0) {
+                        $script:roomCursor = $parsed.data.nextCursor
+                    }
                 } finally { $response.Dispose() }
-            } catch { $adminOutput.Text = $_.Exception.Message }
+            } catch { $requestState.Output.Text = $_.Exception.Message }
             finally { $requestState.Request.Dispose() }
         }
         Update-DeskSummary
         $busy = [bool]$script:service
         $op = [bool]$script:worker
-        foreach ($control in @($rootInput,$browseRoot,$refreshRoot,$releases,$maxedCheck,$gamePortInput,$managePortInput)) {
+        foreach ($control in @($rootInput,$browseRoot,$refreshRoot,$releases,$maxedCheck,$gamePortInput,$managePortInput,$strongholdConfig,$strongholdBrowseConfig)) {
             $control.Enabled = -not $busy
         }
         $startButton.Enabled = -not $busy -and -not $op -and $releases.SelectedIndex -ge 0
         $stopButton.Enabled = $busy -and -not $script:service.StopRequested -and -not $op
         $privateButton.Enabled = $script:ready -and -not $op
         $adminButton.Enabled = $script:ready -and -not $script:api
+        $strongholdQuery.Enabled = $adminButton.Enabled
+        $strongholdNext.Enabled = $strongholdQuery.Enabled -and $strongholdMode.SelectedIndex -eq 0 -and [bool]$script:roomCursor
+        $strongholdMode.Enabled = -not $script:api
+        $historyCatalogButton.Enabled = $assetProfileButton.Enabled = -not $op -and $releases.SelectedIndex -ge 0
         $officialButton.Enabled = $restoreButton.Enabled = $historyButton.Enabled = $buildButton.Enabled = -not $op
         $resourceCheck.Enabled = -not $op -and -not $busy -and $releases.SelectedIndex -ge 0
         if ($script:closeAfterStop -and -not $script:service -and -not $script:worker) { $form.Close(); return }
@@ -709,6 +784,13 @@ $timer.Add_Tick({
                 $adminButton.PerformClick()
             } elseif ($script:smokePhase -eq 1 -and -not $script:api) {
                 if ($adminOutput.Text -notmatch '"players"') { throw ('管理查询没有得到预期字段：' + $adminOutput.Text) }
+                $script:smokePhase = 3
+                Select-DesktopPage $strongholdPage
+                $strongholdQuery.PerformClick()
+            } elseif ($script:smokePhase -eq 3 -and -not $script:api) {
+                if ($strongholdOutput.Text -match '"rooms"') { $script:smokeRoomResult = 'rooms returned' }
+                elseif (-not $RegulationPath -and $strongholdOutput.Text -match 'HTTP 503') { $script:smokeRoomResult = 'unavailable correctly reported' }
+                else { throw ('卫戍查询没有得到预期结果：' + $strongholdOutput.Text) }
                 $script:smokePhase = 2
                 Stop-Service
             }
@@ -753,7 +835,7 @@ try {
     $null = $form.ShowDialog()
     if ($Smoke) {
         if (-not $script:smokeDone) { throw $script:fault }
-        Write-Output "PASS: native form / release / loopback readiness / read-only management / graceful stop; $desktopHome"
+        Write-Output "PASS: native form / release / loopback readiness / read-only management / Stronghold ($script:smokeRoomResult) / graceful stop; $desktopHome"
     }
 } finally {
     $timer.Dispose()

@@ -23,13 +23,14 @@ function Get-ReleaseChoices([string]$Root) {
     }
 }
 
-function Write-DesktopProfile($Release, [string]$HomeDir, [int]$GamePort, [int]$ManagePort, [bool]$Maxed) {
+function Write-DesktopProfile($Release, [string]$HomeDir, [int]$GamePort, [int]$ManagePort, [bool]$Maxed, [string]$RegulationPath) {
     if ($GamePort -eq $ManagePort) { throw '游戏端口和管理端口不能相同。' }
     $base = Join-Path $HomeDir $Release.Id
     $work = Join-Path $base $(if ($Maxed) { 'maxed' } else { 'normal' })
     $null = New-Item -Path $work -ItemType Directory -Force
     $quote = { param($value) ConvertTo-Json -InputObject $value -Compress }
     $maxedConfig = if ($Maxed) { 'version_test_account_dir = ' + (& $quote (Join-Path $work 'accounts')) }
+    $regulationConfig = if ($RegulationPath) { 'autochess_regulation_path = ' + (& $quote $RegulationPath) }
     $toml = @"
 listen = "127.0.0.1:$GamePort"
 auth_mode = "single"
@@ -44,6 +45,7 @@ social_path = "state/social.redb"
 pay_orders_path = "state/pay-orders.json"
 mail_path = "state/mails.json"
 $maxedConfig
+$regulationConfig
 [resource_update]
 root = $(& $quote $Release.Root)
 required = true
