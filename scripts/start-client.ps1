@@ -12,6 +12,7 @@ param(
     [Parameter(Position = 0)][ValidateSet('Official', 'Private', 'History')][string]$Mode = 'Private',
     [switch]$ConfigureOnly,
     [switch]$HistoryResources,
+    [switch]$UseRunningService,
     [switch]$PassThru,
     [string]$GameDir,
     [string]$InstallStatePath,
@@ -90,8 +91,11 @@ if ($HistoryResources -and $Mode -ne 'Private') {
 if ($PassThru -and (-not $HistoryResources -or $ConfigureOnly)) {
     throw 'PassThru 仅用于通过漫游启动器实际启动客户端。'
 }
+if ($UseRunningService -and ($Mode -ne 'Private' -or $ConfigureOnly -or $HistoryResources)) {
+    throw 'UseRunningService 仅用于启动已运行的常规本机私服客户端。'
+}
 Assert-GameClosed
-if ($Mode -eq 'Official' -or $ConfigureOnly) {
+if ($Mode -eq 'Official' -or $ConfigureOnly -or $UseRunningService) {
     $privateOnly = @('ManagePort', 'AuthMode', 'ServiceOnly', 'EnableSaveImport', 'SeedSave', 'Package', 'VoucherPath', 'BuildTargetDir', 'ServerExe',
         'BridgeDll', 'BridgeExe', 'SkipBuild', 'StartupTimeoutSeconds', 'FrozenTime')
     if ($Mode -eq 'Official') { $privateOnly += 'Port' }
@@ -116,7 +120,7 @@ if ($env:DTNEXT_PLUGIN_CONFIG -and [IO.Path]::GetFullPath($env:DTNEXT_PLUGIN_CON
     throw 'DTNEXT_PLUGIN_CONFIG 指向其它配置文件，请先清除该环境变量后切换。'
 }
 
-if ($Mode -eq 'Private' -and -not $ConfigureOnly -and -not $HistoryResources) {
+if ($Mode -eq 'Private' -and -not $ConfigureOnly -and -not $HistoryResources -and -not $UseRunningService) {
     $forward = @{}
     foreach ($key in $PSBoundParameters.Keys) {
         if ($key -notin @('Mode', 'ConfigureOnly', 'HistoryResources')) { $forward[$key] = $PSBoundParameters[$key] }
@@ -126,7 +130,7 @@ if ($Mode -eq 'Private' -and -not $ConfigureOnly -and -not $HistoryResources) {
 }
 
 Assert-NoDeferredUpdate
-if ($HistoryResources) {
+if ($HistoryResources -or $UseRunningService) {
     try {
         $assetVersion = Invoke-RestMethod -Uri "http://127.0.0.1:${Port}/config/prod/official/Windows/version" -TimeoutSec 5 -MaximumRedirection 0 -NoProxy
         if ($assetVersion.clientVersion -notmatch '^\d+(\.\d+)+$' -or

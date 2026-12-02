@@ -40,6 +40,10 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 [战斗求解器](tools/battle-solver/README.md)按玩家实际练度搜索编队、部署和技能时机，支持 H8-4 原生验证与冻结测评集。
 
+## Windows 桌面启动
+
+双击 `start-gui.cmd` 打开 [原生桌面控制台](docs/gui-design.md#windows-原生桌面控制台)，统一启动私服与客户端、切换资源发布、查看日志及只读管理。
+
 ## PC 客户端接入
 
 游戏内按 **F8** 打开插件面板，选择“官服／私服切换”，点击对应服务器按钮即可清理旧会话并回到资源更新阶段；私服服务须事先启动。切换不需要退出游戏进程。

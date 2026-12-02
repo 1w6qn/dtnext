@@ -30,7 +30,7 @@ fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<
     })
 }
 
-async fn history_parent_closed(enabled: bool) {
+async fn launcher_input_closed(enabled: bool) {
     if !enabled {
         return std::future::pending().await;
     }
@@ -107,6 +107,9 @@ struct Args {
     /// 启动器持有 stdin；关闭管道时正常停服。
     #[arg(long, requires = "history_activity")]
     history_parent_stdin: bool,
+    /// 普通服务由本机启动器托管；输入管道关闭后写快照并正常停服。
+    #[arg(long, requires = "config", conflicts_with_all = ["check_config", "prepare_resources", "check_asset_distribution"])]
+    launcher_stdin: bool,
     /// 准备并检查候选资源发布，输出 JSON；不切 current、不启动服务。
     #[arg(long, requires = "config", conflicts_with_all = ["resource_release", "history_list", "history_activity", "check_asset_distribution", "listen", "seed_save", "frozen_time"])]
     prepare_resources: bool,
@@ -712,8 +715,8 @@ async fn main() -> anyhow::Result<()> {
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutdown signal received");
         }
-        _ = history_parent_closed(args.history_parent_stdin) => {
-            tracing::info!("history launcher closed its input pipe");
+        _ = launcher_input_closed(args.history_parent_stdin || args.launcher_stdin) => {
+            tracing::info!("launcher closed its input pipe");
         }
     }
     // 优雅关停：所有分片写最终快照并关闭 WAL（kill -9 时则依赖周期快照 + WAL 重放）。
