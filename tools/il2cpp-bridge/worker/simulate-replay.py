@@ -141,6 +141,12 @@ def validate_presentation(diagnostics, profile="full", allow_legacy_full=False):
         return
     _need(isinstance(report, dict) and report.get("name") == profile,
           "Native presentation profile differs from request or is missing")
+    if not allow_legacy_full or "audioAssetLoadingDisabled" in report:
+        _need(report.get("audioAssetLoadingDisabled") is True and report.get("audioPreloadDisabled") is True
+              and _integer(report.get("audioAssetRequestsSkipped"), 0, 2**31 - 1)
+              and _integer(report.get("audioClipObjects"), 0, 10000)
+              and _integer(report.get("loadedAudioClipObjects"), 0, 0),
+              "Native worker did not confirm its disabled audio resource pipeline")
     if profile == "full":
         return
     for key in ("audioPreloadDisabled", "lazyAnimation", "meshUpdatesDisabled", "animationEventsRetained"):

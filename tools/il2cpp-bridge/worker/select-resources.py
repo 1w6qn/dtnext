@@ -113,7 +113,7 @@ def _selectors(values, label: str, *, prefix: bool = False) -> list[str]:
 
 
 def select_bundles(manifest_bytes: bytes, hot_update_bytes: bytes,
-                   prefixes: list[str], assets: list[str]) -> tuple[list[str], dict[str, Any]]:
+                   prefixes: list[str], assets: list[str], *, silent_battle: bool = False) -> tuple[list[str], dict[str, Any]]:
     """Return sorted explicit names and evidence; never read or write a file.
 
     All rows, including unselected rows, are checked before graph traversal.
@@ -164,6 +164,7 @@ def select_bundles(manifest_bytes: bytes, hot_update_bytes: bytes,
             names.append(name)
             dependencies.append(edges)
         asset_map, folded_assets = {}, set()
+        clip_bundles, mixed_bundles = set(), set()
         for row in rows:
             _ensure(isinstance(row, dict), "Manifest asset mappings must be objects")
             key = _key(row.get("assetName"))
@@ -173,6 +174,13 @@ def select_bundles(manifest_bytes: bytes, hot_update_bytes: bytes,
             _ensure(type(bundle) is int and 0 <= bundle < len(bundles),
                     f"Asset bundleIndex is out of bounds: {key!r}")
             asset_map[key] = bundle
+            if silent_battle and names[bundle].startswith("audio/"):
+                path = row.get("path")
+                if (key.startswith("audio/") and isinstance(path, str)
+                        and path.lower().endswith((".wav", ".ogg", ".aif", ".aiff", ".mp3"))):
+                    clip_bundles.add(bundle)
+                else:
+                    mixed_bundles.add(bundle)
 
         sorted_keys = sorted(asset_map)
         intervals, prefix_evidence = [], []
@@ -201,6 +209,8 @@ def select_bundles(manifest_bytes: bytes, hot_update_bytes: bytes,
             selected_assets.add(key)
             roots.add(asset_map[key])
             exact_evidence.append({"asset": key, "bundleIndex": asset_map[key], "bundle": names[asset_map[key]]})
+        audio_roots = roots.intersection(clip_bundles - mixed_bundles)
+        roots.difference_update(audio_roots)
         closed, pending = set(), list(roots)
         while pending:
             current = pending.pop()
@@ -235,6 +245,8 @@ def select_bundles(manifest_bytes: bytes, hot_update_bytes: bytes,
         "sortOrder": "bundle-name-ascending", "assetKeysUsedAsFilesystemPaths": False,
         "engineReady": False, "battleStatsProduced": False,
     }
+    if silent_battle:
+        evidence["omittedAudioOnlyBundles"] = sorted(names[i] for i in audio_roots - closed)
     return selected, evidence
 
 
@@ -261,6 +273,8 @@ def main(argv=None) -> int:
     parser.add_argument("--hot-update-list", type=Path, required=True, help="Explicit same-version streaming hot_update_list.json")
     parser.add_argument("--prefix", action="append", default=[], help="Literal asset-key prefix; repeat as needed, usually ending in /")
     parser.add_argument("--asset", action="append", default=[], help="Exact literal asset key; repeat as needed")
+    parser.add_argument("--silent-battle", action="store_true",
+                        help="Omit roots containing only indexed audio clips; retain the full dependencies of every remaining root")
     parser.add_argument("--out", type=Path, required=True, help="New JSON file containing only explicit bundle-name strings")
     parser.add_argument("--evidence", type=Path, help="Optional separate new evidence JSON file")
     args = parser.parse_args(argv)
@@ -270,7 +284,8 @@ def main(argv=None) -> int:
         evidence_path = _output_path(args.evidence, inputs | {output}) if args.evidence else None
         names, evidence = select_bundles(
             _read_file(args.manifest, MAX_MANIFEST_BYTES, "Manifest"),
-            _read_file(args.hot_update_list, MAX_INDEX_BYTES, "Hot-update list"), args.prefix, args.asset)
+            _read_file(args.hot_update_list, MAX_INDEX_BYTES, "Hot-update list"), args.prefix, args.asset,
+            silent_battle=args.silent_battle)
         encoded_names = (json.dumps(names, ensure_ascii=False, indent=2) + "\n").encode("utf8")
         encoded_evidence = (json.dumps(evidence, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf8")
         with output.open("xb") as stream:

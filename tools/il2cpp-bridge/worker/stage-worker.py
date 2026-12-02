@@ -346,7 +346,7 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
             battle_scene_profile: str | None = None,
             local_avg_controller: bool = False,
             local_grading_options: bool = False,
-            disable_audio: bool = False,
+            disable_audio: bool | None = None,
             resource_root: Path | None = None, expected_resource_version: str | None = None,
             unpacked_resources: bool = False) -> dict[str, Any]:
     if unpacked_resources and resource_root is None:
@@ -355,6 +355,10 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
         raise StageError("--resource-root requires --local-resources and --expected-resource-version")
     if expected_resource_version is not None and not local_resources:
         raise StageError("--expected-resource-version requires --local-resources")
+    if disable_audio is None:
+        # Multi-stage workers install the scene catalog after staging the battle options.
+        battle_worker = battle_scene_profile is not None or (local_avg_controller and local_grading_options)
+        disable_audio = stock_player_settings and battle_worker
     if disable_audio and not stock_player_settings:
         raise StageError("--disable-audio requires --stock-player-settings")
     if stock_player_settings and unity_player is None:
@@ -698,7 +702,7 @@ def stage(game_dir: Path, worker_exe: Path, output: Path, dry_run=False,
           battle_scene_profile: str | None = None,
           local_avg_controller: bool = False,
           local_grading_options: bool = False,
-          disable_audio: bool = False,
+          disable_audio: bool | None = None,
           resource_root: Path | None = None, expected_resource_version: str | None = None,
           unpacked_resources: bool = False) -> dict[str, Any]:
     prepared = prepare(game_dir, worker_exe, output, unity_player, stock_player_settings,
@@ -803,8 +807,12 @@ def main(argv=None) -> int:
                         help="Explicit local UnityPlayer.dll; exact serialized-data/ProductVersion match required, not ABI proof")
     parser.add_argument("--stock-player-settings", action="store_true",
                         help="Explicit global-f1 worker-only settings recipe; requires --unity-player and optional UnityPy, not a lossless client-settings conversion")
-    parser.add_argument("--disable-audio", action="store_true",
-                        help="Explicitly set only native AudioManager.m_DisableAudio in the isolated worker; requires --stock-player-settings")
+    audio = parser.add_mutually_exclusive_group()
+    audio.add_argument("--disable-audio", dest="disable_audio", action="store_true",
+                       help="Set native AudioManager.m_DisableAudio on a stock worker; default for battle staging")
+    audio.add_argument("--keep-audio", dest="disable_audio", action="store_false",
+                       help="Preserve the source AudioManager for diagnostics")
+    parser.set_defaults(disable_audio=None)
     parser.add_argument("--local-resources", action="store_true",
                         help="Expose three typed local options and copy unchanged streaming index/manifest; does not initialize DB/Lua or assert battle readiness")
     parser.add_argument("--resource-root", type=Path,

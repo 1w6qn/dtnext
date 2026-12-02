@@ -93,6 +93,7 @@ if workerSceneKey then
 end
 
 -- Per-battle state starts here. The warm replay runner shares only the preceding resource/DB setup.
+workerPresentation.beginBattle()
 local advancedJson=workerAdvancedJson
 local getter=typeof(CS.Torappu.AIRL.AIRLBattleLoader):GetMethod('get_plainTextConverter',flags)
 local converter=getter:Invoke(nil,flags,nil,nil,nil)
