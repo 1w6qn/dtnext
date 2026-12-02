@@ -403,6 +403,22 @@ if rogue then
  assert(cached.modeType:ToString()=='ROGUELIKE' and cached.extraData:GetType()==rogue:GetType(),
   'native roguelike game mode was not retained')
 end
+local ds1ShellGrass=0
+if workerStageId=='act56side_01' then
+ -- The DS-1 shell grass registers a vendor camera depth pass absent in the Null player.
+ assert(workerPresentationProfile=='minimal' and U.SystemInfo.graphicsDeviceType==U.Rendering.GraphicsDeviceType.Null)
+ local effects=U.Resources.FindObjectsOfTypeAll(typeof(CS.Torappu.Rendering.SceneShellGrass))
+ for i=0,effects.Length-1 do
+  local effect=effects[i]
+  if effect.gameObject.scene.name==expectedSceneName and effect.enabled then
+   effect.enabled=false
+   assert(not effect.enabled,'DS-1 shell grass still enabled')
+   ds1ShellGrass=ds1ShellGrass+1
+  end
+ end
+ assert(ds1ShellGrass==1,'expected one DS-1 shell grass effect')
+ rows[#rows+1]='disabledShellGrass='..ds1ShellGrass
+end
 controller:LoadAutoReplayGame(playerList,level,level.mapData,journal,difficulty)
 if rogue then
  assert(controller.gameMode:GetType().Name=='RoguelikeGameMode','native roguelike battle mode did not initialize')

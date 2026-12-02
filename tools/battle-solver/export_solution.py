@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from battle_replay_export import build_battle_replay
-from maa_export import render_maa
+from maa_export import automatic_retreat_notice, render_maa, require_maa_retreats
 
 
 FORMATS = {"text": "operations.txt", "maa": "maa.json", "battlereplay": "battleReplay.b64"}
@@ -37,13 +37,15 @@ def timeline(solution):
         at = action["at"]
         if type(at) not in (int, float) or not math.isfinite(at) or at < previous:
             raise ValueError(f"第 {step} 步的游戏内时间无效")
-        if not action.get("charId") or action["type"] not in ("deploy", "tokenDeploy", "skill", "retreat"):
+        kind = action["type"]
+        if not action.get("charId") or kind not in ("deploy", "tokenDeploy", "skill", "retreat", "tokenRetreat"):
             raise ValueError(f"第 {step} 步的操作或目标无效")
-        if action["type"] in ("deploy", "tokenDeploy"):
-            if action.get("direction") not in DIRECTIONS or any(
-                type(action.get(k)) is not int or action[k] < 0 for k in ("row", "col")
-            ):
-                raise ValueError(f"第 {step} 步缺少有效的部署坐标或朝向")
+        if kind in ("deploy", "tokenDeploy", "tokenRetreat") and any(
+            type(action.get(k)) is not int or action[k] < 0 for k in ("row", "col")
+        ):
+            raise ValueError(f"第 {step} 步缺少有效的格子坐标")
+        if kind in ("deploy", "tokenDeploy") and action.get("direction") not in DIRECTIONS:
+            raise ValueError(f"第 {step} 步缺少有效的部署朝向")
         previous = at
     return actions
 
@@ -146,16 +148,21 @@ def readable(solution, actions, names):
             details.append(f"模组 {member['uniequipId']} 等级 {member['uniequipLevel']}")
         lines.append("　".join(details))
 
-    lines += ["", f"操作（{len(actions)} 步）", "开局为 0 秒。格子按（行, 列）计，左下角为（0, 0）。"]
+    notice = automatic_retreat_notice(solution)
+    heading = "原生复放中的玩家操作" if notice else "操作"
+    lines += ["", f"{heading}（{len(actions)} 步）"]
+    if notice:
+        lines.append(f"{notice}直接照此手动操作会漏步，请使用包含主动撤退的复验方案。")
+    lines.append("开局为 0 秒。格子按（行, 列）计，左下角为（0, 0）。")
     for index, action in enumerate(actions, 1):
         kind, char_id = action["type"], action["charId"]
         actor = squad.get(char_id, {})
         name = action.get("name") or actor.get("name") or names.get(char_id, {}).get("name") or char_id
         pos = f"（{action['row']}, {action['col']}）" if "row" in action and "col" in action else ""
+        if kind in ("tokenDeploy", "tokenRetreat"):
+            owner = action["ownerCharId"]
+            name = f"{squad.get(owner, {}).get('name', owner)}的召唤物「{name}」"
         if kind in ("deploy", "tokenDeploy"):
-            if kind == "tokenDeploy":
-                owner = action["ownerCharId"]
-                name = f"{squad.get(owner, {}).get('name', owner)}的召唤物「{name}」"
             description = f"部署{name}到{pos}，朝{DIRECTIONS[action['direction']]}"
         elif kind == "skill":
             label = action.get("skillName") or actor.get("skillName")
@@ -181,6 +188,9 @@ def export(args):
     if args.out.exists():
         raise ValueError(f"输出目录已经存在，请指定新目录：{args.out}")
     actions = timeline(solution)
+    if "maa" in selected:
+        # Historic plans can also lack map dimensions. Report the missing commands first.
+        require_maa_retreats(solution)
     names = character_rows(solution, actions, args.characters, args.forms)
     files = {}
     if "text" in selected:

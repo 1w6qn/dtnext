@@ -80,7 +80,7 @@ def freeze(problem, members, plan):
         raise ValueError("Proposal uses a different stage")
     ids = {member["charId"] for member in members}
     for action in plan["actions"]:
-        token = action.get("type") == "tokenDeploy"
+        token = action.get("type") in ("tokenDeploy", "tokenRetreat")
         owner = action.get("ownerCharId") if token else action["charId"]
         if owner not in ids or token and action["charId"] in ids:
             raise ValueError("Action references an operator outside the frozen squad")
@@ -90,8 +90,9 @@ def freeze(problem, members, plan):
 
 def authored_logs(plan, native_result=None):
     actions = native_result.get("resolvedActions", plan["actions"]) if native_result else plan["actions"]
-    cards = ((native_result or {}).get("feedback") or {}).get("tokenCards", [])
-    if any(a.get("type") == "tokenDeploy" for a in actions):
+    native = native_result or {}
+    cards = native.get("nativeTokenCards") or (native.get("feedback") or {}).get("tokenCards", [])
+    if any(a.get("type") in ("tokenDeploy", "tokenRetreat") for a in actions):
         if (not native_result or not native_result.get("strictReplayed") or native_result.get("strictReplayRequired") is not False
                 or native_result.get("status") not in ("verified", "not-cleared")):
             raise ValueError("A token submission requires an independent replay of the authored actions")
@@ -99,7 +100,7 @@ def authored_logs(plan, native_result=None):
                    for r in cards}
         owners = {m["charId"]: (1 << 31) | m["instId"] for m in plan["squad"]}
         for action in actions:
-            if action.get("type") != "tokenDeploy": continue
+            if action.get("type") not in ("tokenDeploy", "tokenRetreat"): continue
             card = (action["charId"], action["uniqueId"], action["ownerCharId"], action["ownerUniqueId"])
             if card not in witness or owners.get(card[2]) != card[3] or card[1] in owners.values():
                 raise ValueError("Token identity or owner disagrees with the native deck and frozen squad")

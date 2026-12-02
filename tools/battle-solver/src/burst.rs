@@ -852,9 +852,12 @@ impl<'a> BurstPool<'a> {
             .as_f64()
             .or_else(|| native["completeTime"].as_f64())?;
         let valid = feedback["validKilledEnemies"].as_u64()? as usize;
+        let imperfect_clear = feedback["gameResult"] == 1
+            && draft["goal"] == "perfect"
+            && feedback["remainingLife"].as_i64()? < feedback["maxLife"].as_i64()?;
         if self.rows.is_empty()
             || valid + 1 < self.map.expected.saturating_sub(self.map.civilian_count)
-            || feedback["gameResult"] != 2
+            || (feedback["gameResult"] != 2 && !imperfect_clear)
             || !finish.is_finite()
         {
             return None;
@@ -876,7 +879,12 @@ impl<'a> BurstPool<'a> {
             .collect();
         cooldowns.sort_by(f64::total_cmp);
         let typical = *cooldowns.get(cooldowns.len() / 2)?;
-        let cut = (finish - typical * [0.50, 0.60, 0.42][iteration % 3]).max(0.0);
+        let protect_until = if imperfect_clear {
+            feedback["firstLifeLoss"].as_f64().unwrap_or(finish)
+        } else {
+            finish
+        };
+        let cut = (protect_until - typical * [0.50, 0.60, 0.42][iteration % 3]).max(0.0);
         let mut actions: Vec<_> = records
             .iter()
             .filter(|a| a["at"].as_f64().is_some_and(|t| t < cut))
@@ -1133,6 +1141,12 @@ impl<'a> BurstPool<'a> {
             return None;
         }
         let mut plan = draft.clone();
+        if let Some(cards) = native["nativeTokenCards"]
+            .as_array()
+            .filter(|cards| !cards.is_empty())
+        {
+            plan["nativeTokenCards"] = json!(cards);
+        }
         let cap = plan["maxActions"].as_u64().unwrap_or(u64::MAX) as usize;
         let end = plan["maxSeconds"].as_f64().unwrap_or(f64::INFINITY);
         actions.extend(

@@ -11,6 +11,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   for id in pairs(selected) do firstSkillAt = math.min(firstSkillAt, notBefore[id] or 0) end
   local lastProtected, hitCells, hitCellCount = {}, {}, 0
   local protectedSeen = {}
+  local firstLifeLoss
   local side = controller.playerSide
   local sent, declined, waiting = 0, 0, {}
   local replay = controller.replayController
@@ -22,6 +23,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   local templates, sequence, deployed, nextAttempt = {}, {}, {}, {}
   local replacements, reserveCount, rejected, inFlight = 0, 0, 0, nil
   local tokenCount, tokenCards, tokenEvidence = 0, {}, {}
+  local tokenRetreats = {}
   local recentHealth, stanceOwner = {}, {}
   local phaseState, phaseEvents, guardOrder, guardUntil = {}, {}, {}, -1
   for id in pairs(guardEnemies) do guardOrder[#guardOrder + 1] = id end
@@ -56,6 +58,38 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     local f = assert(io.open(path .. '.partial', 'wb'))
     assert(f:write(data)); assert(f:close()); assert(os.rename(path .. '.partial', path))
   end
+  local function extraCount() return sent + replacements + reserveCount + tokenCount + #tokenRetreats end
+  local function witnessToken(key, id, host)
+    if not tokenCards[key] then
+      tokenCards[key] = true
+      tokenEvidence[#tokenEvidence + 1] = string.format('{"charId":%s,"uniqueId":%u,"ownerCharId":%s,"ownerUniqueId":%u}',
+        json.SerializeObject(id), key, json.SerializeObject(owners[host]), host)
+    end
+  end
+  local function releaseBlockingToken(head, at, pos)
+    if head.released or extraCount() >= extraBudget then return end
+    local units, blocker = controller.unitManager.characters, nil
+    for i = 0, size(units) - 1 do
+      local unit = units[i]
+      local cell = unit and unit.isAlive and (unit.gridPosition or unit.rootTile)
+      if cell and cell.row == pos.row and cell.col == pos.col then
+        local data = unit.data
+        if blocker or unit.playerSide ~= side or not unit.manuallyWithdrawable or not data or not data.isToken
+          or data.id:sub(1, 6) ~= 'token_' or data.uniqueId >= 2147483648
+          or not owners[data.tokenOrHostUniqueId] or data.tokenOrHostKey ~= owners[data.tokenOrHostUniqueId] then return end
+        blocker = data
+      end
+    end
+    if not blocker then return end
+    local row, col, key, id = pos.row, pos.col, blocker.uniqueId, blocker.id
+    local raw = string.format('{"timestamp":%s,"op":1,"direction":0,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
+      json.SerializeObject(at), row, col, key, json.SerializeObject(id))
+    pending:Enqueue(json.DeserializeObject(raw, logType))
+    head.released = true
+    witnessToken(key, id, blocker.tokenOrHostUniqueId)
+    tokenRetreats[#tokenRetreats + 1] = string.format('{"at":%s,"row":%d,"col":%d,"uniqueId":%u}',
+      json.SerializeObject(at), row, col, key)
+  end
   local function scheduleHead(at)
     local head = ordered[nextPlanned]
     if not head or pending.Count ~= 0 or retry.Count ~= 0 then return end
@@ -66,11 +100,17 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       for i = 0, size(cards) - 1 do
         local card = cards[i]
         if card and card.uniqueId == head.deployKey then
-          if card.readyToSpawn and card.cost <= controller:GetCost(side) then
+          local money = controller:GetCost(side)
+          -- Release an occupied square one DP ahead so the two player commands can run in order.
+          if card.readyToSpawn or (card.readyToSpawnWithoutCheckCost and card.cost == money + 1) then
             local pos, map = op.pos, controller.map
             if pos.row >= 0 and pos.row < map.height and pos.col >= 0 and pos.col < map.width then
               local tile = map:GetTile(pos.row, pos.col)
-              ready = tile ~= nil and card:CheckBuildable(tile, true, true, false)
+              local buildable = tile ~= nil and card:CheckBuildable(tile, true, true, false)
+              ready = buildable and card.readyToSpawn and card.cost <= money
+              if tile and not buildable and not card.buildCondition:CanBuildOrOverlap(tile, card.data, true) then
+                releaseBlockingToken(head, at, pos)
+              end
             end
           end
           break
@@ -110,7 +150,6 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
     inFlight = nil
   end
-  local function extraCount() return sent + replacements + reserveCount + tokenCount end
   local function spawn(at, card, id, row, col, direction, kind)
     local raw = string.format('{"timestamp":%s,"op":0,"direction":%s,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
       json.SerializeObject(at), direction, row, col, card.uniqueId, json.SerializeObject(id))
@@ -177,11 +216,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       if card and card.data and card.data.isToken and card.uniqueId < 2147483648 and card.data.id:sub(1, 6) == 'token_' then
         local data, key, id = card.data, card.uniqueId, card.data.id
         local host = tokenOwner(card, cards)
-        if host and not tokenCards[key] then
-          tokenCards[key] = true
-          tokenEvidence[#tokenEvidence + 1] = string.format('{"charId":%s,"uniqueId":%u,"ownerCharId":%s,"ownerUniqueId":%u}',
-            json.SerializeObject(id), key, json.SerializeObject(owners[host]), host)
-        end
+        if host then witnessToken(key, id, host) end
         if host and card.readyToSpawn and card.cost <= money and at >= (nextAttempt[id] or 0) then
           for _, site in ipairs(tokenTiles) do
             local row, col = site.row, site.col
@@ -266,6 +301,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
   end
   local function observeProtected(at)
+    if not firstLifeLoss and controller:GetLifePoint(side) < controller.maxLifePoint then firstLifeLoss = at end
     local current, present, enemies = {}, {}, controller.unitManager.allUnits
     for i = 0, size(enemies) - 1 do
       local enemy = enemies[i]
@@ -399,6 +435,8 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       replacements, reserveCount, tokenCount, rejected, serialize(at), controller.maxLifePoint, table.concat(phaseEvents, ','), table.concat(minimums, ','),
       table.concat(allies, ','), table.concat(cooldowns, ','), controller:GetCost(side), table.concat(tokenEvidence, ','),
       observedCount, observedCount > 0 and serialize(observedMin) or 'null', watchProtected and protectedJson() or '')
+    extra = extra .. '"tokenRetreats":[' .. table.concat(tokenRetreats, ',') .. '],'
+    if firstLifeLoss then extra = extra .. '"firstLifeLoss":' .. serialize(firstLifeLoss) .. ',' end
     local progress = string.format('{%s"queuedSkills":%d,"readinessErrors":%d,"remainingLife":%d,"killedEnemies":%d,"validKilledEnemies":%d,"missedEnemies":%d,"remainingEnemies":%d,"gameResult":%s}', extra,
       sent, declined, controller:GetLifePoint(side), sch.killedEnemiesCnt, sch.validKilledEnemiesCnt,
       sch.validMissedEnemiesCnt, controller.remainingEnemiesCnt, serialize(controller.gameResult))

@@ -269,6 +269,11 @@ fn show(r: &Value) {
                 "  {at:>6.2} 秒　部署 {name}（{}, {}）朝{}{}",
                 a["row"], a["col"], facing, cost
             );
+        } else if a["type"] == "tokenRetreat" {
+            println!(
+                "  {at:>6.2} 秒　撤退召唤物 {name}（{}, {}）",
+                a["row"], a["col"]
+            );
         } else if a["type"] == "retreat" {
             println!("  {at:>6.2} 秒　撤退 {name}");
         } else {
@@ -290,7 +295,7 @@ fn show(r: &Value) {
 
 fn exporter() -> Command {
     let mut cmd = Command::new("python");
-    cmd.arg("-B")
+    cmd.args(["-B", "-X", "utf8"])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("export_solution.py"));
     cmd
 }
@@ -346,6 +351,11 @@ fn run(args: Args) -> Result<ExitCode> {
             result.evaluations,
         )
     };
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        show(&report);
+    }
     if let Some(dir) = &args.export_dir {
         let mut cmd = exporter();
         cmd.arg("-").arg("--out").arg(dir);
@@ -361,11 +371,6 @@ fn run(args: Args) -> Result<ExitCode> {
         let status = child.wait()?;
         ensure!(status.success(), "操作导出失败（{status}）");
         sent.context("传递求解结果")?;
-    }
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    } else {
-        show(&report);
     }
     Ok(match report["status"].as_str() {
         Some("predicted" | "verified") => ExitCode::SUCCESS,

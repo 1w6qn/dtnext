@@ -1,9 +1,9 @@
-"""Run the verified ordinary 1-7 replay with the real owned Null-graphics worker.
+"""Replay a prepared Journal on a matching isolated native worker.
 
 Input is prepare-replay.mjs JSON, with the original Journal intact. Native
 LevelUtils and CharQuery resolve actual local data; no account/config discovery,
 network battle, model simulation or historical-stat fallback is performed.
-Only the explicitly validated game build/profile is supported for now.
+Each supported release is paired with its tested resources and scene profile.
 """
 from __future__ import annotations
 
@@ -29,9 +29,26 @@ DEFAULT_MAX_TICKS = 18_000
 EXPERIMENTAL_MAX_TICKS = 108_000
 DEFAULT_TIMEOUT = 90
 EXPERIMENTAL_MAX_TIMEOUT = 420
-GAME_ASSEMBLY_SHA256 = "cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff"
-RESOURCE_INDEX_SHA256 = "89fa835c6bd08ebb9fa26daff025d4232ae87df58b50488bb0c2d0562d2e4651"
-SCENE_SHA256 = "0b5e583d99e2f080fe69adf5fdfa388749ac1579af00d8732a72e9b996d7c5c7"
+NATIVE_RELEASES = {
+    "V079": {
+        "assembly": "cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff",
+        "index": "89fa835c6bd08ebb9fa26daff025d4232ae87df58b50488bb0c2d0562d2e4651",
+        "profile": "main-01-07",
+        "scene": "0b5e583d99e2f080fe69adf5fdfa388749ac1579af00d8732a72e9b996d7c5c7",
+    },
+    "V080": {
+        "assembly": "814b3bc4344cc46df5d1e0b5817acb41510f46d22e611c509688e9829e660c81",
+        "index": "050137925e2c636f5020673e5050f36e1c5ac0ba871461718352ddd86462b8b0",
+        "profile": "experimental-native-scene-v1",
+        "scene": "8b3020f9cff95d696a3c4e8a88b3c07dfcac1cac8148474c53735c8eb260e041",
+        "sourceScene": "d5ed75b29c2e61f2e73a2ab2b00c903fd8630dc851a6f88c1ab36420f37d1811",
+        "version": "26-11-27-15-08-30-14016618",
+        "manifest": "548a7d3273d7afddb4f3079e4b0309c5.idx",
+        "manifestSha256": "b8f8c81237ef9d45540d7f9e79dbf452e0a5aa513a06e9cd6b6458cbad9263ec",
+        "stageId": "act56side_01",
+        "levelId": "Activities/act56side/level_act56side_01",
+    },
+}
 RESOURCE_FAILURES = ("can not load assetbundle:", "failed to read data for the assetbundle",
                      "; failed to load asset:", "[objectpool] failed to create new object:")
 PRESENTATION_PROFILES = ("full", "minimal")
@@ -312,18 +329,37 @@ def _stage(stage, cache=None):
     _need(runtime.get("exactVersionMatch") is True and runtime.get("playerVersion") == "2021.3.39f1"
           and runtime.get("sourceDataVersion") == "2021.3.39f1", "Only the verified global f1 runtime is supported")
     resources = manifest.get("localResources", {})
-    _need(resources.get("manifestVersion") == "V079" and resources.get("indexSha256") == RESOURCE_INDEX_SHA256,
+    release = NATIVE_RELEASES.get(resources.get("manifestVersion"))
+    _need(release is not None and resources.get("indexSha256") == release["index"],
           "Unvalidated local resource version")
     profile = manifest.get("battleSceneProfile", {})
-    _need(profile.get("profileName") == "main-01-07" and profile.get("outputSha256") == SCENE_SHA256
+    _need(profile.get("profileName") == release["profile"] and profile.get("outputSha256") == release["scene"]
           and profile.get("changedSerializedBytes") == 2, "Verified original battle scene isolation profile required")
     options = manifest.get("localOptionsExport", {})
     _need(all(options.get(key) is True for key in
               ("audioOptionsExported", "avgControllerPrefabExported", "gradingOptionsExported")),
           "Native replay requires explicit audio, AVG prefab and grading options")
     assembly = [row for row in manifest.get("files", []) if Path(row["destination"]).name == "GameAssembly.dll"]
-    _need(len(assembly) == 1 and assembly[0].get("stagedSha256") == GAME_ASSEMBLY_SHA256,
+    _need(len(assembly) == 1 and assembly[0].get("stagedSha256") == release["assembly"],
           "Only the explicitly validated GameAssembly build is supported")
+    if "stageId" in release:
+        _need(resources.get("streamingVersionId") == release["version"] and resources.get("manifestName") == release["manifest"]
+              and profile.get("sourceSha256") == release["sourceScene"]
+              and profile.get("gameAssemblySha256") == release["assembly"]
+              and profile.get("sourceIndexSha256") == release["index"]
+              and profile.get("officialResourceVersion") == release["version"], "Scene and installed resource release differ")
+        index = Path(resources["externalResourceRoot"]) / "hot_update_list.json"
+        bundles = stage / "worker_Data/StreamingAssets/AB/Windows"
+        _need(hashlib.sha256(_read(index, MAX_MANIFEST_BYTES)).hexdigest() == release["index"]
+              and hashlib.sha256(_read(bundles / release["manifest"], 64 * 1024 * 1024)).hexdigest() == release["manifestSha256"],
+              "Installed resource index or staged native manifest differs from the verified release")
+        executable = stage / "GameAssembly.dll"
+        _no_reparse(executable)
+        with executable.open("rb") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        _need(digest.hexdigest() == release["assembly"], "Staged GameAssembly differs from the tested build")
     if cache is not None:
         cache.update(stage=stage, raw=raw, verified=(manifest, source))
     return manifest, source
@@ -602,8 +638,14 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
     _no_reparse(output)
     stage = stage.resolve(strict=True)
     manifest, source = _stage(stage, stage_cache)
+    release = NATIVE_RELEASES[manifest["localResources"]["manifestVersion"]]
+    if "stageId" in release:
+        _need(experimental and (request["stageId"], request["levelId"]) == (release["stageId"], release["levelId"]),
+              "This release requires its verified experimental stage and level")
     scene_provenance = _experimental_scene(stage, request) if experimental else None
     if scene_provenance:
+        if "stageId" in release:
+            _need(scene_provenance["sceneSha256"] == release["scene"], "Experimental stage differs from validated release scene")
         bindings["sceneKey"] = scene_provenance["sceneKey"]
     _verify_presentation_stage(stage, manifest, presentation_profile)
     output = output.resolve(strict=False)
@@ -651,12 +693,15 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
         reports = details.get("results") or []
         _need(len(reports) > probe_index and reports[probe_index].startswith(marker + "\n"),
               "Native task did not finish the expected battle/stats pipeline")
+        if release.get("stageId") == "act56side_01":
+            _need("disabledShellGrass=1" in reports[probe_index].splitlines(),
+                  "DS-1 native worker did not confirm its Null graphics scene setting")
         if probe_dir != output / "probe":
             _need("sessionRequestSha256=" + src_hash in reports[probe_index].splitlines(),
                   "Native batch case differs from the prepared request")
         native_bytes = _read(destination, MAX_RESULT_BYTES)
         raw_result = _json(native_bytes)
-        witness_engine = {"gameAssemblySha256": GAME_ASSEMBLY_SHA256, "resourceIndexSha256": RESOURCE_INDEX_SHA256,
+        witness_engine = {"gameAssemblySha256": release["assembly"], "resourceIndexSha256": release["index"],
                           "scene": scene_provenance, "dbProfile": db_profile, "presentationProfile": presentation_profile}
         if rogue:
             witness_engine["roguelikeInputSha256"] = hashlib.sha256(rogue.encode()).hexdigest()
@@ -705,8 +750,8 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
                   "Original selected runes were not applied natively")
         accepted = dict(native)
         accepted.update(status="completed", battleStatsProduced=True,
-                      provenance={"gameAssemblySha256": GAME_ASSEMBLY_SHA256,
-                                  "resourceIndexSha256": RESOURCE_INDEX_SHA256,
+                      provenance={"gameAssemblySha256": release["assembly"],
+                                  "resourceIndexSha256": release["index"],
                                   "resourceVersion": manifest["localResources"]["manifestVersion"],
                                   "requestSha256": hashlib.sha256(request_bytes).hexdigest(),
                                   "nativeOutputSha256": hashlib.sha256(native_bytes).hexdigest(),
