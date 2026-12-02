@@ -624,7 +624,10 @@ pub fn solve(
     let mut units = Vec::new();
     let mut policies = Vec::new();
     for variants in choices {
-        if variants.first().is_some_and(|op| map.excluded.contains(&op.char_id)) {
+        if variants
+            .first()
+            .is_some_and(|op| map.excluded.contains(&op.char_id))
+        {
             continue;
         }
         let mut options: Vec<_> = variants.iter().map(|v| (v, skill_rating(pkg, v))).collect();
@@ -820,7 +823,10 @@ pub fn solve(
                 && (long_fight || (!breaches.is_empty() && i >= 6))
                 && (i % 3 == 0 || (elites.is_empty() && i % 3 == 1));
             let mut plan = if from_burst {
-                burst.as_ref().unwrap().propose(initial_burst + i / 4, cap, seed)
+                burst
+                    .as_ref()
+                    .unwrap()
+                    .propose(initial_burst + i / 4, cap, seed)
             } else if repair {
                 late.unwrap().1.clone()
             } else if from_hold {
@@ -970,7 +976,9 @@ pub fn solve(
             let handles: Vec<_> = workers
                 .iter()
                 .zip(&batch)
-                .map(|(w, (_, path, _, r))| scope.spawn(move || verify(w, path, r)))
+                .map(|(w, (_, path, _, r))| {
+                    scope.spawn(move || verify(w, path, r, args.low_latency))
+                })
                 .collect();
             handles
                 .into_iter()

@@ -78,14 +78,14 @@ def score_predefined(stage, raw, output, engine):
     return {**row, "status": "unscored", "reason": reason}
 
 
-def run_predefined(stage, seed, worker, output, engine):
+def run_predefined(stage, seed, worker, output, engine, *, low_latency=False):
     """Run one immutable zero-action request; preserve the exact input and native evidence."""
     tick = time.monotonic()
     worker, output = Path(worker).resolve(strict=True), Path(output)
     raw = predefined_request(stage, seed)
     prepared = replay_input.parse_request(raw, experimental=True)
     manifest = load(worker / "stage-manifest.json")
-    run_native(worker, output, raw, manifest, prepared, None)
+    run_native(worker, output, raw, manifest, prepared, None, low_latency=low_latency)
     (output / "request.json").write_bytes(raw)
     row = score_predefined(stage, raw, output, engine)
     row["wallSeconds"] = round(time.monotonic() - tick, 3)

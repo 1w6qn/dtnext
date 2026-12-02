@@ -85,12 +85,38 @@ static VM_READY: AtomicUsize = AtomicUsize::new(0);
 static LUA_ROOT: AtomicU32 = AtomicU32::new(0);
 static MAIN_STEPS: AtomicUsize = AtomicUsize::new(0);
 static CONFIG: OnceLock<Config> = OnceLock::new();
+static LUA_API: OnceLock<(WinHost, u64)> = OnceLock::new();
+static SUPERVISOR: OnceLock<std::thread::Thread> = OnceLock::new();
 static REPORT: Mutex<Option<Value>> = Mutex::new(None);
 struct Config {
     script: String,
     report: PathBuf,
     main_thread: u32,
     owned_process_exit: bool,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StageManifest {
+    schema_version: u64,
+    engine_ready: bool,
+    company_name: String,
+    product_name: String,
+    output: PathBuf,
+    game_dir: PathBuf,
+    files: Vec<StageFile>,
+    identity_changes: Value,
+    #[serde(default)]
+    runtime_version_check: Value,
+    #[serde(default)]
+    player_runtime_override: Value,
+    #[serde(default)]
+    native_bootstrap: Value,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StageFile {
+    destination: PathBuf,
+    staged_sha256: String,
 }
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
@@ -147,7 +173,7 @@ fn sha256(path: &Path) -> Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn verify_file(manifest: &Value, directory: &Path, relative: &str) -> Result<()> {
+fn verify_file(manifest: &StageManifest, directory: &Path, relative: &str) -> Result<()> {
     use std::os::windows::fs::MetadataExt;
     let path = directory.join(relative);
     anyhow::ensure!(
@@ -159,18 +185,18 @@ fn verify_file(manifest: &Value, directory: &Path, relative: &str) -> Result<()>
         path.starts_with(directory),
         "file escapes stage: {relative}"
     );
-    let entries = manifest["files"].as_array().context("stage files")?;
-    let entry = entries
+    let entry = manifest
+        .files
         .iter()
         .find(|entry| {
-            entry["destination"]
-                .as_str()
-                .and_then(|value| Path::new(value).canonicalize().ok())
-                .is_some_and(|value| value == path)
+            entry
+                .destination
+                .canonicalize()
+                .is_ok_and(|value| value == path)
         })
         .with_context(|| format!("missing stage file hash: {relative}"))?;
     anyhow::ensure!(
-        entry["stagedSha256"].as_str() == Some(sha256(&path)?.as_str()),
+        entry.staged_sha256 == sha256(&path)?,
         "staged file hash differs: {relative}"
     );
     Ok(())
@@ -229,11 +255,11 @@ fn verify_identity(bytes: &[u8], changes: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn verify_runtime_override(manifest: &Value) -> Result<()> {
-    if manifest["playerRuntimeOverride"].is_null() {
+fn verify_runtime_override(manifest: &StageManifest) -> Result<()> {
+    if manifest.player_runtime_override.is_null() {
         return Ok(());
     }
-    let versions = &manifest["runtimeVersionCheck"];
+    let versions = &manifest.runtime_version_check;
     anyhow::ensure!(
         versions["explicitOverride"] == true
             && versions["exactVersionMatch"] == true
@@ -434,15 +460,20 @@ fn on_main_thread() -> Result<bool> {
     if thread != config.main_thread {
         bail!("pump ran on unexpected thread {thread}");
     }
-    let host = WinHost::attach()?;
-    let class = host
-        .find_class(None, "XLua", "LuaEnv")?
-        .context("XLua.LuaEnv")?;
+    let &(ref host, class) = if let Some(runtime) = LUA_API.get() {
+        runtime
+    } else {
+        let host = WinHost::attach()?;
+        let class = host
+            .find_class(None, "XLua", "LuaEnv")?
+            .context("XLua.LuaEnv")?;
+        LUA_API.get_or_init(|| (host, class))
+    };
     let env = if LUA_ROOT.load(Ordering::Acquire) == 0 {
         save("mainThread", "running", json!({"threadId":thread}));
         let env = host.new_object(class)?;
         root_env(env as Ptr)?;
-        checked_invoke(&host, class, ".ctor", Some(env))?;
+        checked_invoke(host, class, ".ctor", Some(env))?;
         save("lua", "running", json!({"threadId":thread}));
         lua::eval_now(
             env as Ptr,
@@ -461,7 +492,7 @@ fn on_main_thread() -> Result<bool> {
     } else {
         rooted_env()?
     };
-    checked_invoke(&host, class, "Tick", Some(env as u64))?;
+    checked_invoke(host, class, "Tick", Some(env as u64))?;
     let step = MAIN_STEPS.fetch_add(1, Ordering::AcqRel) + 1;
     let result = lua::eval_now(
         env,
@@ -526,18 +557,22 @@ unsafe extern "C" fn pump(_: usize, _: usize, _: usize, _: usize) {
         return;
     }
     let result = std::panic::catch_unwind(on_main_thread);
-    match result {
-        Ok(Ok(true)) => {
-            PUMP.store(2, Ordering::Release);
-        }
-        Ok(Ok(false)) => PUMP.store(0, Ordering::Release),
+    let state = match result {
+        Ok(Ok(true)) => 2,
+        Ok(Ok(false)) => 0,
         Ok(Err(error)) => {
             save("probe", "failed", json!({"error":format!("{error:#}")}));
-            PUMP.store(3, Ordering::Release);
+            3
         }
         Err(_) => {
             save("probe", "failed", json!({"error":"Rust callback panic"}));
-            PUMP.store(3, Ordering::Release);
+            3
+        }
+    };
+    PUMP.store(state, Ordering::Release);
+    if state >= 2 {
+        if let Some(thread) = SUPERVISOR.get() {
+            thread.unpark();
         }
     }
 }
@@ -614,39 +649,42 @@ pub fn run(
         "stage as worker.exe first"
     );
     let manifest = directory.join("stage-manifest.json");
-    let manifest: Value =
+    let manifest: StageManifest =
         serde_json::from_slice(&std::fs::read(&manifest).context("run stage-worker.py first")?)?;
     anyhow::ensure!(
-        manifest["schemaVersion"] == 1
-            && manifest["engineReady"] == false
-            && manifest["companyName"] == "DTNextLab_"
-            && manifest["productName"] == "DTWorker_",
+        manifest.schema_version == 1
+            && !manifest.engine_ready
+            && manifest.company_name == "DTNextLab_"
+            && manifest.product_name == "DTWorker_",
         "invalid isolated stage manifest"
     );
     verify_runtime_override(&manifest)?;
-    let staged =
-        Path::new(manifest["output"].as_str().context("manifest output")?).canonicalize()?;
-    let source =
-        Path::new(manifest["gameDir"].as_str().context("manifest gameDir")?).canonicalize()?;
+    let staged = manifest.output.canonicalize()?;
+    let source = manifest.game_dir.canonicalize()?;
     anyhow::ensure!(
         staged == directory && !directory.starts_with(&source),
         "refusing installed game or a different stage directory"
     );
-    for file in [
-        "worker.exe",
-        "UnityPlayer.dll",
-        "GameAssembly.dll",
-        "worker_Data/globalgamemanagers",
-        "worker_Data/app.info",
-        "worker_Data/RuntimeInitializeOnLoads.json",
-        "worker_Data/level0",
-    ] {
-        verify_file(&manifest, &directory, file)?;
-    }
+    std::thread::scope(|scope| -> Result<()> {
+        let assembly = scope.spawn(|| verify_file(&manifest, &directory, "GameAssembly.dll"));
+        for file in [
+            "worker.exe",
+            "UnityPlayer.dll",
+            "worker_Data/globalgamemanagers",
+            "worker_Data/app.info",
+            "worker_Data/RuntimeInitializeOnLoads.json",
+            "worker_Data/level0",
+        ] {
+            verify_file(&manifest, &directory, file)?;
+        }
+        assembly
+            .join()
+            .map_err(|_| anyhow::anyhow!("GameAssembly hash verifier panicked"))?
+    })?;
     let data = directory.join("worker_Data");
     verify_identity(
         &std::fs::read(data.join("globalgamemanagers"))?,
-        &manifest["identityChanges"],
+        &manifest.identity_changes,
     )?;
     let app = std::fs::read_to_string(data.join("app.info"))?;
     anyhow::ensure!(
@@ -698,7 +736,7 @@ pub fn run(
         "startup",
         "running",
         json!({"guards":installed_guards,"directory":directory,
-            "runtimeVersionCheck":manifest["runtimeVersionCheck"]}),
+            "runtimeVersionCheck":manifest.runtime_version_check}),
     );
     std::env::set_current_dir(&directory)?;
     let plugin = data.join("Plugins/x86_64");
@@ -718,7 +756,9 @@ pub fn run(
         SetDllDirectoryW(stage_search.as_ptr());
     }
     let start = Instant::now();
+    let skip_pump = std::env::var_os("DTNEXT_WORKER_SKIP_PUMP").is_some();
     std::thread::spawn(move || {
+        let _ = SUPERVISOR.set(std::thread::current());
         let mut installed = false;
         let mut error = String::new();
         while start.elapsed() < Duration::from_secs(timeout) {
@@ -729,7 +769,7 @@ pub fn run(
                 return;
             }
             if !installed
-                && std::env::var_os("DTNEXT_WORKER_SKIP_PUMP").is_none()
+                && !skip_pump
                 && VM_READY.load(Ordering::Acquire) != 0
                 && !unsafe { GetModuleHandleW(wide("GameAssembly.dll").as_ptr()) }.is_null()
             {
@@ -741,7 +781,12 @@ pub fn run(
             if PUMP.load(Ordering::Acquire) == 3 {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            let remaining = Duration::from_secs(timeout).saturating_sub(start.elapsed());
+            std::thread::park_timeout(if installed || skip_pump {
+                remaining
+            } else {
+                remaining.min(Duration::from_millis(10))
+            });
         }
         if PUMP.load(Ordering::Acquire) != 3 {
             let last_report = REPORT.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -760,7 +805,7 @@ pub fn run(
     // UnityMain. Only a staged local copy may participate; never search the
     // installed game directory or patch the vendor initialization code.
     let base = directory.join("ArknightsBase.dll");
-    if manifest["nativeBootstrap"] == "ArknightsBase.dll" {
+    if manifest.native_bootstrap == "ArknightsBase.dll" {
         verify_file(&manifest, &directory, "ArknightsBase.dll")?;
         save(
             "nativeBootstrap",
@@ -769,7 +814,7 @@ pub fn run(
         );
         let _ = load(&base)?;
     }
-    if std::env::var_os("DTNEXT_WORKER_SKIP_PUMP").is_none() {
+    if !skip_pump {
         let assembly = load(&directory.join("GameAssembly.dll"))?;
         let invoke = unsafe { resolve(assembly, "il2cpp_runtime_invoke")? };
         super::install_trace_hook_at(
