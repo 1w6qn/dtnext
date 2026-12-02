@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 mod activity_history;
+mod version_test_account;
 mod manage_backend;
 mod manage_catalog;
 mod resources;
@@ -207,6 +208,16 @@ async fn main() -> anyhow::Result<()> {
     let listen = args.listen.clone().unwrap_or_else(|| cfg.listen.clone());
     let mut frozen = args.frozen_time.or(cfg.frozen_time);
     let auth_mode = validate_auth(&cfg)?;
+    let test_root = cfg.version_test_account_dir.clone();
+    if let Some(root) = &test_root {
+        let addr: std::net::SocketAddr = listen.parse().context("版本测试服需要数字回环监听地址")?;
+        anyhow::ensure!(addr.ip().is_loopback() && auth_mode == dtnext_net::AuthMode::Single,
+            "版本测试账号只允许在 single 回环服务启用");
+        anyhow::ensure!(root.is_absolute() && history.is_none(), "版本测试账号需要独立绝对路径，不能与历史活动漫游合用");
+        anyhow::ensure!(args.package.is_none() && cfg.package.is_none()
+            && args.seed_save.is_none() && cfg.seed_save.is_none(),
+            "版本测试账号使用已验证的完整发布，不能指定独立 package 或 seed_save");
+    }
 
     if args.prepare_resources {
         let resource_config = cfg.resource_update.as_ref().context("no resource_update configured")?;
@@ -242,6 +253,17 @@ async fn main() -> anyhow::Result<()> {
             println!("resVersion={} patched={}", result.active, result.patched);
         }
         return Ok(());
+    }
+    if let Some(root) = &test_root {
+        let release = resource_release.as_ref().context("版本测试账号需要已验证的完整资源发布")?;
+        let res_version = release.manifest.res_version.as_deref().filter(|v| !v.is_empty())
+            .context("版本测试账号需要发布记录中的 res_version")?;
+        anyhow::ensure!(release.manifest.package.is_some(), "版本测试账号需要发布自带的内容包");
+        if let Some(distribution) = &assets {
+            anyhow::ensure!(distribution.active == res_version && distribution.patched == 0,
+                "当前资源分发与测试账号内容包不一致；请选择同版本未叠加的资源");
+        }
+        version_test_account::configure(&mut cfg, root, release)?;
     }
     let plugin_delivery = cfg.plugin_delivery.as_ref()
         .map(dtnext_net::plugin_delivery::PluginDelivery::load)
@@ -449,6 +471,13 @@ async fn main() -> anyhow::Result<()> {
     };
     let router =
         dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?;
+    if test_root.is_some() {
+        let release = resource_release.as_ref().context("版本测试发布未加载")?;
+        let package = manage_package.as_deref().context("版本测试内容包未加载")?;
+        let created = version_test_account::create(&router, &cfg.server_uid, package,
+            Clock::new(frozen).server_time_seconds()).await.context("准备版本测试账号")?;
+        tracing::info!(release = %release.id, uid = %cfg.server_uid, created, "版本测试账号就绪");
+    }
     tracing::info!(
         shards,
         max_players_per_shard = cfg.max_players_per_shard,
@@ -463,7 +492,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("open social state: {social_path}"))?;
     // 旧 data/social.json 首次启动一次性导入控制面库；之后以库为准。
     // 旧 JSON 损坏/不可读时拒绝启动（与旧实现「文件损坏 fail-fast」一致），不静默丢社交关系。
-    let imported = if history.is_none() {
+    let imported = if history.is_none() && test_root.is_none() {
         social.import_legacy("data/social.json").context("import legacy social state: data/social.json")?
     } else {
         false
