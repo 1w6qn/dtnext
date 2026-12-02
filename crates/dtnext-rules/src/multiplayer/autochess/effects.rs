@@ -10,6 +10,12 @@ use crate::RuleError;
 
 const MAX_BOND_LAYERS: i32 = 999;
 const MAX_COIN: i32 = u8::MAX as i32;
+const COIN_JAR_EFFECT: &str = "equip_destory_gain_coin";
+
+pub(super) fn is_coin_jar(season: &Value, chess_id: &str) -> bool {
+    season["trapChessDataDict"][chess_id]["effectId"].as_str()
+        .is_some_and(|effect| buffs(season, effect).any(|row| row.key == COIN_JAR_EFFECT))
+}
 
 #[path = "garrison.rs"]
 mod garrison;

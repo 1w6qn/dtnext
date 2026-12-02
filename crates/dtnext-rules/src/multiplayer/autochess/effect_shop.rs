@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use super::super::economy::{character_candidates, Economy, ShopGood};
 use super::super::AutoChessData;
-use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState};
+use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
 use crate::RuleError;
 
 #[path = "garrison_pools.rs"]
@@ -400,7 +400,8 @@ impl EffectState {
                 "equip_destory_gain_random_coin" | "gain_coin_when_round_start" | "use_equip_bond_layer"
             ) || regulation && matches!(
                 row.key,
-                "use_equip_next_gold"
+                COIN_JAR_EFFECT
+                    | "use_equip_next_gold"
                     | "use_equip_take_shop"
                     | "equip_destory_first_bond_char"
                     | "use_equip_reward_same_tier"
@@ -411,8 +412,7 @@ impl EffectState {
             // 这些道具需要专用逻辑；不能当普通装备挂接或替换掉原装备。
             if regulation && buffs(context.season, item_effect).any(|row| matches!(
                 row.key,
-                "equip_destory_gain_coin"
-                    | "equip_destory_skill_pool"
+                "equip_destory_skill_pool"
                     | "equip_tier_recr_gift"
                     | "equip_use_deploy"
                     | "equip_use_main_bond"
@@ -427,6 +427,7 @@ impl EffectState {
             .and_then(|id| economy.characters.get(&id))
             .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
         let target_inst = unit.inst_id;
+        let held_rounds = item.coin_jar_rounds;
         let target_chess = unit.chess_id.clone();
         let target_bonds = &context.season["charChessDataDict"][&target_chess]["bondIds"];
 
@@ -440,6 +441,25 @@ impl EffectState {
             &json!({"instId": inst_id, "chessType": 1}),
         )?;
         match effect.key {
+            COIN_JAR_EFFECT => {
+                let value = effect.number("value")?;
+                let interval = effect.number("n")?;
+                let delta = effect.number("delta")?;
+                if value < 0 {
+                    return Err(effect.invalid_parameter("value"));
+                }
+                if interval <= 0 {
+                    return Err(effect.invalid_parameter("n"));
+                }
+                if delta < 0 {
+                    return Err(effect.invalid_parameter("delta"));
+                }
+                let payout = (i32::from(held_rounds) / interval)
+                    .saturating_mul(delta)
+                    .saturating_add(value)
+                    .min(super::MAX_COIN);
+                economy.coin = add_coin(economy.coin, payout)?;
+            }
             "equip_destory_gain_random_coin" => {
                 let min = effect.number("min")?;
                 let max = effect.number("max")?;

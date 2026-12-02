@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{effects::is_round_projection, AutoChessData};
+use super::{effects::{is_coin_jar, is_round_projection}, AutoChessData};
 use crate::RuleError;
 
 const CHAR: u8 = 0;
@@ -38,6 +38,9 @@ pub struct Equipment {
     pub inst_id: i32,
     pub chess_id: String,
     pub chess_identifier: i32,
+    // Old saves did not track the passbook; accrue only rounds observed after loading.
+    #[serde(default)]
+    pub(super) coin_jar_rounds: u8,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -187,6 +190,13 @@ impl Economy {
         let mut next = self.clone();
         let shop = Shop::new(data, season, mode_id, squad)?;
         next.coin = round_income;
+        if !data.is_legacy() {
+            for item in next.equipment.values_mut() {
+                if is_coin_jar(season, &item.chess_id) {
+                    item.coin_jar_rounds = item.coin_jar_rounds.saturating_add(1);
+                }
+            }
+        }
         for bond in next.bonds.values_mut() {
             bond.stack_tmp_cnt = 0;
         }
@@ -1068,6 +1078,7 @@ impl Economy {
                 inst_id,
                 chess_id: id.to_string(),
                 chess_identifier: number(&rows[id], "identifier")?,
+                coin_jar_rounds: 0,
             },
         );
         if let Some(counters) = &mut self.title_counters {
