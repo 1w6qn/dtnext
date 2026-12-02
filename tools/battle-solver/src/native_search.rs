@@ -405,7 +405,7 @@ fn make_plan(
         }
     }
     let mut report = json!({"status":"candidate","stageId":info.id,"code":info.code,"stageName":info.name,
-        "levelId":info.level_id,"contentHash":hash,"goal":args.goal,"seed":args.seed,
+        "levelId":info.level_id,"mapHeight":map.map_height,"contentHash":hash,"goal":args.goal,"seed":args.seed,
         "expectedEnemies":map.expected,"exactEnemyCount":map.exact_count,"hostileCount":map.expected-map.civilian_count,
         "civilianCount":map.civilian_count,"maxLife":map.life_points,"squad":squad,
         "actions":commands,"autoSkills":skills,"deployOnReady":true,"emergencySkills":emergency,
@@ -1054,6 +1054,13 @@ pub fn solve(
                             .as_array()
                             .and_then(|s| s.iter().find(|o| o["charId"] == action["charId"]))
                         else {
+                            if let Some(name) = action["charId"]
+                                .as_str()
+                                .and_then(|id| pkg.record("character_table", "Characters", id))
+                                .and_then(|record| record.str("Name"))
+                            {
+                                action["name"] = json!(name);
+                            }
                             continue;
                         };
                         let Some(op) = units.iter().find(|op| {

@@ -10,6 +10,7 @@ mod runes;
 
 #[derive(Clone)]
 pub struct Stage {
+    pub map_height: usize,
     pub tiles: Vec<(Cell, Placement)>,
     pub routes: Vec<Route>,
     pub waves: Vec<Wave>,
@@ -25,6 +26,7 @@ pub struct Stage {
 
 #[derive(Clone, Debug)]
 pub struct Geometry {
+    pub map_height: usize,
     pub tiles: Vec<(Cell, Placement)>,
     pub routes: Vec<Lane>,
     /// 同一格上所有平民的计划停留人秒。
@@ -211,6 +213,7 @@ fn motion_mask(value: &Value) -> Result<u8> {
 }
 
 struct Grid {
+    height: usize,
     tiles: Vec<(Cell, Placement)>,
     passable: BTreeMap<Cell, u8>,
     blocked_edges: BTreeMap<(Cell, Cell), u8>,
@@ -234,6 +237,7 @@ impl Grid {
             "地图尺寸无效"
         );
         let mut grid = Self {
+            height: rows.len(),
             tiles: Vec::new(),
             passable: BTreeMap::new(),
             blocked_edges: BTreeMap::new(),
@@ -1167,6 +1171,7 @@ pub fn native_geometry(
         Vec::new()
     };
     Ok(Geometry {
+        map_height: grid.height,
         tiles: grid.tiles,
         routes,
         civilians,
@@ -1268,6 +1273,7 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
         );
     }
     Ok(Stage {
+        map_height: grid.height,
         tiles: grid.tiles,
         routes,
         waves,

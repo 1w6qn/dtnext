@@ -39,6 +39,23 @@ $worker = "D:/workers/v079/slot-0"
 
 `not-found` 表示预算内未达标，`unverified` 表示现有回放未能给出达标证明。达标返回退出码 0，未找到返回 1，待验证、资源不足或输入错误返回 2。原生搜索需要所选地图的场景和所用干员资源。条件出兵、额外路线和战中分支可能改变实际目标数，这时 `exactEnemyCount` 为 false，通关以原生结算为准。冻结阵容从同版皮肤表与形态表还原升变干员，使用基底实例和对应形态的技能。输入须使用自有干员。
 
+## 导出操作与录像
+
+求解时加 `--export-dir <新目录>`，或对已有的求解结果运行 `export`。默认一次生成以下三个文件。
+
+| 文件 | 用法 |
+| --- | --- |
+| `operations.txt` | 中文编队、练度和逐步操作。时间从开局起算，坐标为左下角起算的（行, 列）。 |
+| `maa.json` | MAA 本地作业。坐标已换成左上角起算的 [列, 行]，指定一倍速，在识别开局卡组后按绝对毫秒执行。连续点击和设备延迟会影响实战时机。 |
+| `battleReplay.b64` | 客户端 `battleReplay` 字段使用的 Base64 ZIP。保留原生 Journal、种子、编队实例和通关结算，可交给 worker 的录像读取器。 |
+
+```powershell
+.\target\release\battle-solver.exe export tmp/h8-search --out tmp/h8-exports
+.\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster $player --export-dir tmp/1-7-exports --export-format text,maa
+```
+
+导出录像需要入选候选的原生通关证据。在移动整个搜索目录后仍可直接导出，证据单独存放时用 `--proof-dir` 指定。候选和模拟预测可选 `--format text,maa`。旧版结果用 `--levels` 补地图高度，需要召唤物名称或升变职业时再提供 `--characters character_table.json`、`--forms char_patch_table.json`。每次导出使用一个新目录。[MAA 战斗流程协议](https://docs.maa.plus/zh-cn/protocol/copilot-schema.html)
+
 ## 冻结测评
 
 主线测评从 V079 冻结题库按章节选关，导出只含阵容、练度、规则与种子的题面。轻量基线、原生候选和失败反馈改进三轮提交均由同一原生裁判逐关评分。默认还会针对残余滞空敌人补查，并仅对改变的提交重新判分。输出保存每关的状态、操作、用时和原生证据，缺少候选的题保留在分母中。需要准备冻结请求目录和同版干员表。[主线测评入口](mainline_benchmark.py)
