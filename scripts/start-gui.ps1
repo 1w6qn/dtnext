@@ -31,6 +31,7 @@ $script:probe = $null
 $script:api = $null
 $script:runtime = $null
 $script:ready = $false
+$script:serviceFailed = $false
 $script:fault = $null
 $script:smokeDone = $false
 $script:nextProbe = [datetime]::MinValue
@@ -43,53 +44,172 @@ $http = [Net.Http.HttpClient]::new($handler)
 $http.Timeout = [timespan]::FromSeconds(3)
 $http.MaxResponseContentBufferSize = 2MB
 
-$ink = [Drawing.ColorTranslator]::FromHtml('#182536')
-$muted = [Drawing.ColorTranslator]::FromHtml('#4D6075')
-$blue = [Drawing.ColorTranslator]::FromHtml('#134F77')
-$paper = [Drawing.ColorTranslator]::FromHtml('#F0F4F8')
+function New-Color([string]$Hex) { [Drawing.ColorTranslator]::FromHtml($Hex) }
+
+$ink = New-Color '#122238'
+$muted = New-Color '#506178'
+$blue = New-Color '#125BC4'
+$paper = New-Color '#F1F5FA'
 $white = [Drawing.Color]::White
+$railColor = New-Color '#101D2E'
+$railText = New-Color '#BCD0E4'
+$railSelected = New-Color '#24405F'
+$edge = New-Color '#D3DFEB'
+$softBlue = New-Color '#EAF2FF'
+$green = New-Color '#086B4D'
+$amber = New-Color '#854508'
+$consoleBg = New-Color '#122033'
+$consoleFg = New-Color '#E1EDFA'
+
 $form = [Windows.Forms.Form]::new()
-$form.Text = 'DoctorateNext · 原生桌面控制台'
-$form.Size = [Drawing.Size]::new(1080,730)
-$form.MinimumSize = [Drawing.Size]::new(880,650)
+$form.Text = 'DoctorateNext · 控制中心'
+$form.Size = [Drawing.Size]::new(1040,650)
+$form.MinimumSize = [Drawing.Size]::new(880,595)
 $form.StartPosition = 'CenterScreen'
-$form.AutoScaleMode = 'Dpi'
 $form.BackColor = $paper
 $form.ForeColor = $ink
 $form.Font = [Drawing.Font]::new('Microsoft YaHei UI',10)
-$form.Padding = [Windows.Forms.Padding]::new(16,8,16,12)
-$header = [Windows.Forms.Panel]::new()
-$header.Dock = 'Top'
-$header.Height = 73
-$brand = [Windows.Forms.Label]::new()
-$brand.AutoSize = $true
-$brand.Font = [Drawing.Font]::new('Microsoft YaHei UI',21,[Drawing.FontStyle]::Bold)
-$brand.Text = 'DoctorateNext  /  CONTROL DESK'
-$brand.Location = [Drawing.Point]::new(0,3)
-$header.Controls.Add($brand)
-$subtitle = [Windows.Forms.Label]::new()
-$subtitle.AutoSize = $true
-$subtitle.ForeColor = $muted
-$subtitle.Text = '本地开发工作台  ·  Windows 原生窗口  ·  每个资源版本独立存档'
-$subtitle.Location = [Drawing.Point]::new(3,45)
-$header.Controls.Add($subtitle)
-$tabs = [Windows.Forms.TabControl]::new()
-$tabs.Dock = 'Fill'
-$tabs.Padding = [Drawing.Point]::new(15,8)
+$form.SuspendLayout()
+$body = [Windows.Forms.Panel]::new()
+$body.Dock = 'Fill'
+$body.BackColor = $paper
+$rail = [Windows.Forms.Panel]::new()
+$rail.Dock = 'Left'
+$rail.Width = 174
+$rail.BackColor = $railColor
+$rail.ForeColor = $railText
+$rail.Padding = [Windows.Forms.Padding]::new(12,16,12,12)
 $footer = [Windows.Forms.StatusStrip]::new()
 $footer.SizingGrip = $false
+$footer.BackColor = $white
+$footer.Padding = [Windows.Forms.Padding]::new(12,0,12,0)
 $statusText = [Windows.Forms.ToolStripStatusLabel]::new()
+$statusText.ForeColor = $muted
+$statusText.Spring = $true
+$statusText.TextAlign = 'MiddleLeft'
 $null = $footer.Items.Add($statusText)
-$form.Controls.Add($tabs)
-$form.Controls.Add($header)
+$footerFlag = [Windows.Forms.ToolStripStatusLabel]::new('仅本机访问')
+$footerFlag.ForeColor = $blue
+$null = $footer.Items.Add($footerFlag)
+$form.Controls.Add($body)
+$form.Controls.Add($rail)
 $form.Controls.Add($footer)
 
-function Add-Page([string]$Name) {
-    $page = [Windows.Forms.TabPage]::new($Name)
-    $page.BackColor = $paper
-    $page.Padding = [Windows.Forms.Padding]::new(12)
-    $tabs.TabPages.Add($page)
+function Add-BandLabel($Parent,[string]$Caption,[int]$Height,[float]$Size,$Color,[switch]$Bold) {
+    $label = [Windows.Forms.Label]::new()
+    $label.Dock = 'Top'
+    $label.Height = $Height
+    $label.Text = $Caption
+    $label.AutoEllipsis = $true
+    $label.TextAlign = 'MiddleLeft'
+    $style = if ($Bold) { [Drawing.FontStyle]::Bold } else { [Drawing.FontStyle]::Regular }
+    $label.Font = [Drawing.Font]::new('Microsoft YaHei UI',$Size,$style)
+    $label.ForeColor = $Color
+    $Parent.Controls.Add($label)
+    return $label
+}
+
+$railFoot = [Windows.Forms.Label]::new()
+$railFoot.Dock = 'Bottom'
+$railFoot.Height = 43
+$railFoot.Text = "DESKTOP EDITION" + [Environment]::NewLine + '存档按发布隔离'
+$railFoot.Padding = [Windows.Forms.Padding]::new(10,0,0,0)
+$railFoot.ForeColor = $railText
+$railFoot.Font = [Drawing.Font]::new('Microsoft YaHei UI',9)
+$rail.Controls.Add($railFoot)
+$nav = [Windows.Forms.FlowLayoutPanel]::new()
+$nav.Dock = 'Fill'
+$nav.FlowDirection = 'TopDown'
+$nav.WrapContents = $false
+$rail.Controls.Add($nav)
+$brandBox = [Windows.Forms.Panel]::new()
+$brandBox.Dock = 'Top'
+$brandBox.Height = 90
+$brandBox.Padding = [Windows.Forms.Padding]::new(9,0,0,0)
+$rail.Controls.Add($brandBox)
+$null = Add-BandLabel $brandBox '本地控制中心' 23 10 $railText
+$null = Add-BandLabel $brandBox 'DoctorateNext' 31 13 $white -Bold
+$null = Add-BandLabel $brandBox 'D T N E X T    /    O P S' 21 8.5 (New-Color '#7FB7FA') -Bold
+
+$navEntries = @{}
+$script:selectedPage = $null
+function Select-DesktopPage($Page) {
+    if (-not $Page) { return }
+    $script:selectedPage = $Page
+    foreach ($entry in $navEntries.Values) {
+        $selected = $entry.Tag.Page -eq $Page
+        $entry.Tag.Page.Parent.Visible = $selected
+        $entry.BackColor = if ($selected) { $railSelected } else { $railColor }
+        $entry.ForeColor = if ($selected) { $white } else { $railText }
+    }
+}
+
+function Add-Page([string]$Name,[string]$Code,[string]$Title,[string]$Description) {
+    $frame = [Windows.Forms.Panel]::new()
+    $frame.Dock = 'Fill'
+    $frame.Padding = [Windows.Forms.Padding]::new(26,17,26,19)
+    $frame.BackColor = $paper
+    $frame.Visible = $false
+    $body.Controls.Add($frame)
+    $page = [Windows.Forms.Panel]::new()
+    $page.Dock = 'Fill'
+    $frame.Controls.Add($page)
+    $head = [Windows.Forms.Panel]::new()
+    $head.Dock = 'Top'
+    $head.Height = 93
+    $frame.Controls.Add($head)
+    $null = Add-BandLabel $head $Description 26 10 $muted
+    $null = Add-BandLabel $head $Title 42 23 $ink -Bold
+    $null = Add-BandLabel $head $Code 20 9 $blue -Bold
+
+    $button = [Windows.Forms.Button]::new()
+    $button.Size = [Drawing.Size]::new(150,43)
+    $button.Margin = [Windows.Forms.Padding]::new(0,0,0,5)
+    $button.FlatStyle = 'Flat'
+    $button.FlatAppearance.BorderSize = 0
+    $button.FlatAppearance.MouseOverBackColor = $railSelected
+    $button.BackColor = $railColor
+    $button.ForeColor = $railText
+    $button.TextAlign = 'MiddleLeft'
+    $button.Padding = [Windows.Forms.Padding]::new(13,0,0,0)
+    $button.Text = $Code.Substring(0,2) + '    ' + $Name
+    $button.AccessibleName = $Name
+    $button.Tag = @{ Page = $page }
+    $button.Add_Click({ param($sender,$eventArgs) Select-DesktopPage $sender.Tag.Page })
+    $nav.Controls.Add($button)
+    $navEntries[$Name] = $button
     return $page
+}
+
+function Add-Card($Parent,[string]$Name,[string]$Description,[int]$Height) {
+    $gap = [Windows.Forms.Panel]::new()
+    $gap.Height = 12
+    $gap.Dock = 'Top'
+    $Parent.Controls.Add($gap)
+    $card = [Windows.Forms.Panel]::new()
+    $card.Height = $Height
+    $card.Dock = 'Top'
+    $card.BackColor = $white
+    $card.Padding = [Windows.Forms.Padding]::new(14,10,14,7)
+    $Parent.Controls.Add($card)
+    $layout = [Windows.Forms.Panel]::new()
+    $layout.Dock = 'Fill'
+    $card.Controls.Add($layout)
+    if ($Description) { $null = Add-BandLabel $card $Description 27 9.5 $muted }
+    $null = Add-BandLabel $card $Name 30 12 $ink -Bold
+    return $layout
+}
+
+function Add-DashboardMetric($Grid,[string]$Name,[int]$Column) {
+    $cell = [Windows.Forms.Panel]::new()
+    $cell.Dock = 'Fill'
+    $cell.BackColor = $softBlue
+    $cell.Padding = [Windows.Forms.Padding]::new(12,7,8,3)
+    $cell.Margin = [Windows.Forms.Padding]::new(0,0,8,0)
+    $Grid.Controls.Add($cell,$Column,0)
+    $value = Add-BandLabel $cell '—' 29 11 $ink -Bold
+    $null = Add-BandLabel $cell $Name 21 9 $muted
+    return $value
 }
 
 function Add-Bar($Parent, [int]$Height=48) {
@@ -106,6 +226,7 @@ function Add-Text($Parent, [string]$Caption) {
     $label = [Windows.Forms.Label]::new()
     $label.AutoSize = $true
     $label.Margin = [Windows.Forms.Padding]::new(4,10,8,0)
+    $label.ForeColor = $muted
     $label.Text = $Caption
     $Parent.Controls.Add($label)
     return $label
@@ -115,9 +236,23 @@ function Add-Button($Parent, [string]$Caption, [scriptblock]$Action, [switch]$Pr
     $button = [Windows.Forms.Button]::new()
     $button.Text = $Caption
     $button.AutoSize = $true
+    $button.AutoSizeMode = 'GrowAndShrink'
     $button.Height = 34
     $button.Padding = [Windows.Forms.Padding]::new(9,0,9,0)
-    if ($Primary) { $button.FlatStyle = 'Flat'; $button.BackColor = $blue; $button.ForeColor = $white }
+    $button.FlatStyle = 'Flat'
+    $button.UseVisualStyleBackColor = $false
+    $button.Margin = [Windows.Forms.Padding]::new(3,3,6,3)
+    $button.MinimumSize = [Drawing.Size]::new(68,33)
+    $button.FlatAppearance.BorderColor = $edge
+    $button.FlatAppearance.MouseOverBackColor = $softBlue
+    $button.BackColor = $white
+    $button.ForeColor = $ink
+    if ($Primary) {
+        $button.FlatAppearance.BorderColor = $blue
+        $button.FlatAppearance.MouseOverBackColor = New-Color '#0D4C9E'
+        $button.BackColor = $blue
+        $button.ForeColor = $white
+    }
     $button.Tag = $Action
     $button.Add_Click({
         param($sender,$eventArgs)
@@ -131,6 +266,7 @@ function Add-Input($Parent, [int]$Width, [string]$Value='') {
     $box = [Windows.Forms.TextBox]::new()
     $box.Width = $Width
     $box.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+    $box.BorderStyle = 'FixedSingle'
     $box.Text = $Value
     $Parent.Controls.Add($box)
     return $box
@@ -142,7 +278,9 @@ function Add-Log($Parent) {
     $box.ReadOnly = $true
     $box.DetectUrls = $false
     $box.WordWrap = $false
+    $box.BorderStyle = 'None'
     $box.BackColor = $white
+    $box.ForeColor = $ink
     $box.Font = [Drawing.Font]::new('Microsoft YaHei UI',10)
     $Parent.Controls.Add($box)
     return $box
@@ -234,6 +372,7 @@ function Start-Service {
     if (@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         Where-Object { $_.Port -in $ports }).Count) { throw '目标端口已被占用，未启动或停止任何外部服务。' }
     $script:runtime = Write-DesktopProfile (Selected-Release) $desktopHome $ports[0] $ports[1] $maxedCheck.Checked
+    $script:serviceFailed = $false
     $serviceOutput.Clear()
     Add-Line $serviceOutput "资源发布：$($script:runtime.Release.Id)"
     Add-Line $serviceOutput "存档目录：$($script:runtime.Work)"
@@ -299,22 +438,9 @@ function Start-AdminQuery {
     } catch { $request.Dispose(); throw }
 }
 
-$launch = Add-Page '启动台'
-$launchNotes = Add-Log $launch
-$launchNotes.Text = @'
-本地服务
-
-1   在「资源」页选择发布，再返回这里启动服务。
-2   等待游戏、管理接口都就绪，再点击「启动私服客户端」。
-3   切换客户端模式前先正常退出游戏。切换版本前先停服。
-
-满配测试账号首次启动按当前内容包建档，不会改常用存档或重填已有账号。
-官服按钮仅复用现有客户端切换器；不会启动本地服务。
-历史活动使用既有漫游窗口，仍有独立存档、原期次与资源检查。
-服务与工具输出可在「日志」查看。
-'@
-$launchRow2 = Add-Bar $launch
-$stopButton = Add-Button $launchRow2 '正常停服' { Stop-Service }
+$launch = Add-Page '启动台' '01  /  OVERVIEW' '启动台' '启动本地服务或进入历史活动。切换客户端模式前，请先退出游戏。'
+$clientCard = Add-Card $launch '客户端与历史活动' '' 91
+$launchRow2 = Add-Bar $clientCard 41
 $privateButton = Add-Button $launchRow2 '启动私服客户端' { Open-PrivateClient }
 $officialButton = Add-Button $launchRow2 '启动官服客户端' { Open-OfficialClient $false }
 $restoreButton = Add-Button $launchRow2 '只切回官服' { Open-OfficialClient $true }
@@ -323,8 +449,12 @@ $historyButton = Add-Button $launchRow2 '历史活动…' {
     Start-ScriptTask '历史活动' 'scripts/start-history.ps1' @('-GameDir',(Get-GameDir),'-Package',$r.Package,
         '-MainWorkDir',(Join-Path $repo 'run/client-service'),'-HistoryRoot',(Join-Path $desktopHome 'history'))
 }
-$launchRow1 = Add-Bar $launch
-$startButton = Add-Button $launchRow1 '启动私服' { Start-Service } -Primary
+$localCard = Add-Card $launch '本地服务' '满配档只在该发布的独立目录首次建档，不影响常用存档。' 161
+$serviceActions = Add-Bar $localCard 43
+$startButton = Add-Button $serviceActions '启动本地服务' { Start-Service } -Primary
+$stopButton = Add-Button $serviceActions '正常停服' { Stop-Service }
+$null = Add-Button $serviceActions '选择资源…' { Select-DesktopPage $resources }
+$launchRow1 = Add-Bar $localCard 42
 $null = Add-Text $launchRow1 '游戏端口'
 $gamePortInput = [Windows.Forms.NumericUpDown]::new()
 $launchRow1.Controls.Add($gamePortInput)
@@ -342,13 +472,45 @@ $maxedCheck.Text = '使用满配测试账号'
 $maxedCheck.Margin = [Windows.Forms.Padding]::new(10,10,0,0)
 $launchRow1.Controls.Add($maxedCheck)
 
-$resources = Add-Page '资源'
-$resourceOutput = Add-Log $resources
-$versionRow = Add-Bar $resources
+$dashboard = Add-Card $launch '运行概览' '' 116
+$metricsGrid = [Windows.Forms.TableLayoutPanel]::new()
+$metricsGrid.Dock = 'Fill'
+$metricsGrid.ColumnCount = 3
+$metricsGrid.RowCount = 1
+foreach ($width in @(27,45,28)) {
+    $null = $metricsGrid.ColumnStyles.Add([Windows.Forms.ColumnStyle]::new('Percent',$width))
+}
+$null = $metricsGrid.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
+$dashboard.Controls.Add($metricsGrid)
+$serviceMetric = Add-DashboardMetric $metricsGrid '服务状态' 0
+$versionMetric = Add-DashboardMetric $metricsGrid '资源版本' 1
+$profileMetric = Add-DashboardMetric $metricsGrid '本地存档' 2
+
+function Update-DeskSummary {
+    $snapshot = $releases.SelectedItem
+    $serviceState = if ($script:ready) { '● 运行中' } elseif ($script:service) {
+        if ($script:service.StopRequested) { '● 正在停服' } else { '● 正在启动' }
+    } elseif ($script:serviceFailed) { '● 异常退出' } else { '○ 未启动' }
+    $stateColor = if ($script:ready) { $green } elseif ($script:service -or $script:serviceFailed) { $amber } else { $ink }
+    $version = if ($snapshot) { [string]$snapshot.Assets } else { '未选择' }
+    $profile = if ($maxedCheck.Checked) { '满配测试档' } else { '普通独立档' }
+    if ($serviceMetric.Text -cne $serviceState) { $serviceMetric.Text = $serviceState; $serviceMetric.ForeColor = $stateColor }
+    if ($versionMetric.Text -cne $version) { $versionMetric.Text = $version }
+    if ($profileMetric.Text -cne $profile) { $profileMetric.Text = $profile }
+}
+
+$resources = Add-Page '资源' '02  /  RELEASES' '资源发布' '选择本地版本并检查 Windows 资源分发。不会改写全局默认版本。'
+$detailsCard = Add-Card $resources '发布明细' '' 202
+$resourceOutput = Add-Log $detailsCard
+$resourceOutput.WordWrap = $true
+$resourceOutput.BackColor = $white
+$resourceOutput.ForeColor = $ink
+$sourceCard = Add-Card $resources '选择发布' '' 146
+$versionRow = Add-Bar $sourceCard
 $null = Add-Text $versionRow '本地发布'
 $releases = [Windows.Forms.ComboBox]::new()
 $releases.DropDownStyle = 'DropDownList'
-$releases.Width = 510
+$releases.Width = 385
 $releases.DisplayMember = 'Label'
 $releases.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
 $versionRow.Controls.Add($releases)
@@ -357,11 +519,11 @@ $resourceCheck = Add-Button $versionRow '校验分发' {
     $conf = Write-DesktopProfile $r $desktopHome ([int]$gamePortInput.Value) ([int]$managePortInput.Value) $maxedCheck.Checked
     Start-Task '校验资源分发' $serverExe @('--config',$conf.Config,'--resource-release',$r.Id,'--check-asset-distribution','--asset-conflicts')
     $logTabs.SelectedTab = $taskLogPage
-    $tabs.SelectedTab = $logPage
+    Select-DesktopPage $logPage
 }
-$rootRow = Add-Bar $resources
+$rootRow = Add-Bar $sourceCard
 $null = Add-Text $rootRow '发布根目录'
-$rootInput = Add-Input $rootRow 460 $(if ($ReleaseRoot) { Get-LocalPath $ReleaseRoot } else { Join-Path $repo 'data/resources' })
+$rootInput = Add-Input $rootRow 357 $(if ($ReleaseRoot) { Get-LocalPath $ReleaseRoot } else { Join-Path $repo 'data/resources' })
 $browseRoot = Add-Button $rootRow '选择…' { Select-Folder $rootInput; Refresh-Releases }
 $refreshRoot = Add-Button $rootRow '刷新' { Refresh-Releases }
 $releases.Add_SelectedIndexChanged({
@@ -371,11 +533,11 @@ $releases.Add_SelectedIndexChanged({
         "资源版本     $($r.Assets)" + [Environment]::NewLine +
         "发布 ID      $($r.Id)" + [Environment]::NewLine +
         "内容包       $($r.Package)" + [Environment]::NewLine +
-        '选择此发布不会改写 current.json。下次启动服务时才生效。'
+        '下次启动服务时生效。'
     } else { '该目录未找到可用发布。请选择包含 releases 目录的资源根目录。' }
 })
 
-$admin = Add-Page '只读管理'
+$admin = Add-Page '只读管理' '03  /  INSPECT' '只读管理' '查看本机服务数据；不修改玩家存档或运营配置。'
 $adminOutput = Add-Log $admin
 $adminRow = Add-Bar $admin
 $adminChoice = [Windows.Forms.ComboBox]::new()
@@ -391,10 +553,10 @@ $uidInput = Add-Input $adminRow 105 '1'
 $adminButton = Add-Button $adminRow '读取' { Start-AdminQuery } -Primary
 $adminOutput.Text = '启动本窗口管理的服务后可查询。只读，不提供存档或管理写入。'
 
-$toolsPage = Add-Page '工具'
-$toolNotes = Add-Log $toolsPage
-$toolNotes.Text = '基建规划只读指定存档副本，使用「资源」页所选发布的内容包。插件目录入口不会修改配置。'
-$planAction = Add-Bar $toolsPage
+$toolsPage = Add-Page '工具' '04  /  TOOLKIT' '开发工具' '从指定快照运行基建规划，或构建服务和规划器。'
+$buildCard = Add-Card $toolsPage '项目维护' '构建本地工具、打开游戏或插件目录。' 126
+$planner = Add-Card $toolsPage '基建规划' '使用所选资源发布的内容包，只读快照并导出报告。' 224
+$planAction = Add-Bar $planner
 $null = Add-Button $planAction '运行基建规划' {
     $save = Get-LocalPath $saveInput.Text.Trim()
     if (-not [IO.File]::Exists($save)) { throw '请选择存档 JSON。' }
@@ -411,27 +573,27 @@ $null = Add-Button $planAction '运行基建规划' {
     Start-Task '基建规划' (Join-Path $repo 'target/debug/dtnext-base-plan.exe') $argsList $resultFile
     Add-Line $taskOutput "完整输出（成功时为 JSON）：$resultFile"
     $logTabs.SelectedTab = $taskLogPage
-    $tabs.SelectedTab = $logPage
+    Select-DesktopPage $logPage
 }
-$planRow = Add-Bar $toolsPage
+$planRow = Add-Bar $planner
 $null = Add-Text $planRow '规划配置'
-$planInput = Add-Input $planRow 450
+$planInput = Add-Input $planRow 380
 $null = Add-Button $planRow '选择…' { Select-File $planInput 'JSON 配置 (*.json)|*.json' }
-$saveRow = Add-Bar $toolsPage
+$saveRow = Add-Bar $planner
 $null = Add-Text $saveRow '快照 JSON'
-$saveInput = Add-Input $saveRow 450
+$saveInput = Add-Input $saveRow 380
 $null = Add-Button $saveRow '选择…' { Select-File $saveInput 'JSON 存档 (*.json)|*.json' }
-$buildRow = Add-Bar $toolsPage
+$buildRow = Add-Bar $buildCard
 $buildButton = Add-Button $buildRow '构建桌面所需工具' {
     Start-Task '构建服务与基建规划器（离线）' (Get-Command cargo -ErrorAction Stop).Source @(
         'build','--offline','-p','dtnext-bin','--bin','dtnext','--bin','dtnext-base-plan')
     $logTabs.SelectedTab = $taskLogPage
-    $tabs.SelectedTab = $logPage
+    Select-DesktopPage $logPage
 }
 $null = Add-Button $buildRow '插件源码' { Open-LocalFolder (Join-Path $repo 'tools/il2cpp-bridge/lua') }
 $null = Add-Button $buildRow '游戏安装目录' { Open-LocalFolder (Get-GameDir) }
 
-$logPage = Add-Page '日志'
+$logPage = Add-Page '日志' '05  /  OUTPUT' '运行日志' '服务与工具分开显示；完整的基建报告保存在 reports 目录。'
 $logTabs = [Windows.Forms.TabControl]::new()
 $logTabs.Dock = 'Fill'
 $logPage.Controls.Add($logTabs)
@@ -441,6 +603,11 @@ $logTabs.TabPages.Add($serviceLogPage)
 $logTabs.TabPages.Add($taskLogPage)
 $serviceOutput = Add-Log $serviceLogPage
 $taskOutput = Add-Log $taskLogPage
+foreach ($logBox in @($serviceOutput, $taskOutput)) {
+    $logBox.BackColor = $consoleBg
+    $logBox.ForeColor = $consoleFg
+    $logBox.Font = [Drawing.Font]::new('Consolas',10)
+}
 $logBar = Add-Bar $logPage
 $null = Add-Button $logBar '打开本次存档目录' {
     if (-not $script:runtime) { throw '本窗口尚未启动过服务。' }
@@ -458,6 +625,7 @@ $timer.Add_Tick({
             if ($null -ne $script:service.ExitCode) {
                 $code = $script:service.ExitCode
                 $stopped = $script:service.StopRequested -and $code -eq 0
+                $script:serviceFailed = -not $stopped
                 $script:service.Process.Dispose()
                 $script:service = $null
                 $script:ready = $false
@@ -517,6 +685,7 @@ $timer.Add_Tick({
             } catch { $adminOutput.Text = $_.Exception.Message }
             finally { $requestState.Request.Dispose() }
         }
+        Update-DeskSummary
         $busy = [bool]$script:service
         $op = [bool]$script:worker
         foreach ($control in @($rootInput,$browseRoot,$refreshRoot,$releases,$maxedCheck,$gamePortInput,$managePortInput)) {
@@ -536,7 +705,7 @@ $timer.Add_Tick({
             }
             if ($script:ready -and $script:smokePhase -eq 0) {
                 $script:smokePhase = 1
-                $tabs.SelectedTab = $admin
+                Select-DesktopPage $admin
                 $adminButton.PerformClick()
             } elseif ($script:smokePhase -eq 1 -and -not $script:api) {
                 if ($adminOutput.Text -notmatch '"players"') { throw ('管理查询没有得到预期字段：' + $adminOutput.Text) }
@@ -567,6 +736,11 @@ $form.Add_FormClosing({
 })
 try {
     Refresh-Releases
+    Select-DesktopPage $launch
+    Update-DeskSummary
+    $form.AutoScaleDimensions = [Drawing.SizeF]::new(96,96)
+    $form.AutoScaleMode = 'Dpi'
+    $form.ResumeLayout($true)
     $timer.Start()
     if ($Smoke) {
         $smokeUntil = [datetime]::UtcNow.AddSeconds(65)
