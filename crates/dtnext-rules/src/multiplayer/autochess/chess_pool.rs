@@ -362,6 +362,31 @@ fn fixed_slot(
     Ok(slot)
 }
 
+pub(super) fn add_strategy_reward_slots(
+    package: &Package,
+    data: &AutoChessData,
+    season: &Value,
+    band_id: &str,
+    squad: &mut Value,
+) -> Result<(), RuleError> {
+    let squad = squad
+        .as_object_mut()
+        .ok_or_else(|| RuleError::internal("invalid AutoChess squad"))?;
+    for chess_id in super::effects::fixed_strategy_characters(season, band_id) {
+        let chess_id = chess_id?;
+        let row = &season["charShopChessDatas"][chess_id];
+        if row["isHidden"] != true || squad.contains_key(chess_id) {
+            continue;
+        }
+        // Strategy-only characters need a profile in the battle squad, not in
+        // the saved roster or regular shop. Hidden rows stay excluded from rolls.
+        let mut slot = fixed_slot(package, data, season, &Roster::new(), chess_id, row, None)?;
+        slot["bonds"] = season["charChessDataDict"][chess_id]["bondIds"].clone();
+        squad.insert(chess_id.to_owned(), slot);
+    }
+    Ok(())
+}
+
 pub(crate) fn template_matches(left: &str, right: &str, char_id: &str) -> bool {
     let left = if left.is_empty() { char_id } else { left };
     let right = if right.is_empty() { char_id } else { right };
