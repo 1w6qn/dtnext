@@ -183,7 +183,7 @@ impl PreparationLab {
             .begin_round(season, BAND, round, 3 + i32::from(round))?;
         episode
             .economy
-            .begin_round(&self.data, season, MODE, &self.squad, round, income)?;
+            .begin_round(&self.data, season, BAND, MODE, &self.squad, round, income)?;
         episode.effects.grant_preparation_rewards(
             &self.data,
             season,

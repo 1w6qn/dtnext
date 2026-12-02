@@ -787,7 +787,7 @@ fn begin_round(
         run.economy.use_solo_boss_board(data.is_legacy());
     }
     run.economy
-        .begin_round(data, season, &run.mode_id, &run.squad, run.round, income)?;
+        .begin_round(data, season, &run.band_id, &run.mode_id, &run.squad, run.round, income)?;
     run.effects.grant_preparation_rewards(
         data,
         season,

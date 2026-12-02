@@ -537,6 +537,23 @@ fn band_effect<'a>(season: &'a Value, band_id: &str) -> &'a str {
         .unwrap_or("")
 }
 
+pub(super) fn round_promotion_bonus(
+    season: &Value,
+    band_id: &str,
+) -> Result<Option<(u8, u8)>, RuleError> {
+    let Some(effect) = band_buffs(season, band_id)
+        .find(|effect| effect.key == "promote_char_extra_award")
+    else {
+        return Ok(None);
+    };
+    let positive = |key| {
+        u8::try_from(effect.number(key)?).ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| effect.invalid_parameter(key))
+    };
+    Ok(Some((positive("n")?, positive("count")?)))
+}
+
 fn band_buffs<'a>(season: &'a Value, band_id: &str) -> impl Iterator<Item = Buff<'a>> {
     buffs(season, band_effect(season, band_id))
 }

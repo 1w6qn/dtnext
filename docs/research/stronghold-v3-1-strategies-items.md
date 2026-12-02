@@ -79,7 +79,7 @@
 | 打包速递 `band_closeout` | 部分 | `aceffect_band_75`；`skill_cost_round_grow_reset_on_use`、`skill_gain_all_shop_char` | 主动分支：`skill_gain_all_shop_char`；费用按轮增长并在施放后重置；现取本地可见商店候选；满手、候选顺序待测 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
 | 优等生 `band_pith` | 服务端有逻辑 | `aceffect_band_14`；`preparation_start_gain_chess_from_round` | 第 1 回合发放指定调和棋子；隐藏棋子资料只进入本局，不进入调度中心或持久编队 | — |
 | 正直教官 `band_limit` | 服务端有逻辑 | `aceffect_band_87`；`skill_layer_limit_grow_round` | 主动分支：`skill_layer_limit_grow_round` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
-| 二重奏 `band_bonus` | 未接 | `aceffect_band_76`；`promote_char_extra_award` | 策略专属晋升额外奖励未接（普通晋升奖励存在）  | `mode_single_funny` |
+| 二重奏 `band_bonus` | 服务端有逻辑 | `aceffect_band_76`；`promote_char_extra_award` | 每回合首次实际晋升精锐额外排入一次晋升奖励；保留正在选择的奖励。V3_1_1 初始生命 18 | `mode_single_funny` |
 | 黑白相易 `band_yan2` | 服务端＋客户端 | `aceffect_band_83`；`auto_chess_effect_replace`、`skill_remove_gain_bond_char` | 主动分支：`skill_remove_gain_bond_char`；服务端部分盟约效果选取采用替代项，战斗由客户端 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
 | 广交豪杰 `band_yan` | 服务端有逻辑 | `aceffect_band_79`；`skill_refresh_shop_bond_char` | 主动分支：`skill_refresh_shop_bond_char` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | — |
 | 沙洲梦魇 `band_sargon` | 部分 | `aceffect_band_69`；`auto_chess_effect_replace`、`gain_bond_cnt_shop_up_discount` | 服务端部分盟约效果选取采用替代项，战斗由客户端；盟约人数驱动商店升级折扣未接 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |

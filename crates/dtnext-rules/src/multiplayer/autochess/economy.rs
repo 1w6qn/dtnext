@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{effects::{is_coin_jar, is_round_projection}, AutoChessData};
+use super::{effects::{is_coin_jar, is_round_projection, round_promotion_bonus}, AutoChessData};
 use crate::RuleError;
 
 const CHAR: u8 = 0;
@@ -129,6 +129,8 @@ pub struct Economy {
     pub special_goods: BTreeMap<i32, ShopGood>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     pending_promotion_shops: VecDeque<BTreeMap<i32, ShopGood>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    promotion_bonus: Option<RoundPromotionBonus>,
     pub characters: BTreeMap<i32, Character>,
     pub equipment: BTreeMap<i32, Equipment>,
     pub positions: BTreeMap<i32, Position>,
@@ -139,6 +141,13 @@ pub struct Economy {
     title_counters: Option<TitleCounters>,
     rng: u64,
     next_inst_id: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoundPromotionBonus {
+    before_award: u8,
+    extra_choices: u8,
 }
 
 impl Economy {
@@ -154,6 +163,7 @@ impl Economy {
             goods: BTreeMap::new(),
             special_goods: BTreeMap::new(),
             pending_promotion_shops: VecDeque::new(),
+            promotion_bonus: None,
             characters: BTreeMap::new(),
             equipment: BTreeMap::new(),
             positions: BTreeMap::new(),
@@ -178,6 +188,7 @@ impl Economy {
         &mut self,
         data: &AutoChessData,
         season: &Value,
+        band_id: &str,
         mode_id: &str,
         squad: &Value,
         round: u8,
@@ -190,6 +201,12 @@ impl Economy {
         let mut next = self.clone();
         let shop = Shop::new(data, season, mode_id, squad)?;
         next.coin = round_income;
+        next.promotion_bonus = if data.is_legacy() {
+            None
+        } else {
+            round_promotion_bonus(season, band_id)?
+                .map(|(before_award, extra_choices)| RoundPromotionBonus { before_award, extra_choices })
+        };
         if !data.is_legacy() {
             for item in next.equipment.values_mut() {
                 if is_coin_jar(season, &item.chess_id) {
@@ -457,10 +474,7 @@ impl Economy {
         upgrade: &str,
     ) -> Result<(), RuleError> {
         self.change_character_identity(shop, inst_id, upgrade)?;
-        self.open_promotion_shop(shop)?;
-        if let Some(counters) = &mut self.title_counters {
-            counters.character_promotions = counters.character_promotions.saturating_add(1);
-        }
+        self.reward_promotion(shop)?;
         Ok(())
     }
 
@@ -974,10 +988,7 @@ impl Economy {
                 self.characters.remove(&id);
                 self.positions.remove(&id);
             }
-            self.open_promotion_shop(shop)?;
-            if let Some(counters) = &mut self.title_counters {
-                counters.character_promotions = counters.character_promotions.saturating_add(1);
-            }
+            self.reward_promotion(shop)?;
         } else if self.reserve_count(shop.season) >= limit(shop.season, "maxDeckChessCnt")? {
             return Err(RuleError::bad_request("卫戍协议干员整备区已满"));
         }
@@ -996,6 +1007,24 @@ impl Economy {
         }
         self.characters.insert(inst_id, unit);
         Ok(inst_id)
+    }
+
+    fn reward_promotion(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
+        self.open_promotion_shop(shop)?;
+        let extra = self.promotion_bonus.as_mut().map_or(0, |bonus| {
+            if bonus.before_award == 0 {
+                return 0;
+            }
+            bonus.before_award -= 1;
+            if bonus.before_award == 0 { bonus.extra_choices } else { 0 }
+        });
+        for _ in 0..extra {
+            self.open_promotion_shop(shop)?;
+        }
+        if let Some(counters) = &mut self.title_counters {
+            counters.character_promotions = counters.character_promotions.saturating_add(1);
+        }
+        Ok(())
     }
 
     fn open_promotion_shop(&mut self, shop: &Shop<'_>) -> Result<(), RuleError> {
