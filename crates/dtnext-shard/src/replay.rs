@@ -2803,6 +2803,11 @@ impl<'a> Context<'a> {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationSetCurrent has no instId; skipping");
                     return;
                 };
+                // 旧记录在校验前落盘；当时没有 profile 的预设不会生效。
+                if !state.get(&["charRotation", "preset", inst_id, "profile"])
+                    .is_some_and(|value| value.is_string()) {
+                    return;
+                }
                 if let Err(err) =
                     dtnext_rules::set_current(state, package.map(|value| &**value), inst_id)
                 {

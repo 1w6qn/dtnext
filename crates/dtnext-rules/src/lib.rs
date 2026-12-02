@@ -113,7 +113,7 @@ pub use char_ops::{
     validate_char_instances, CharCostItem, CharOutcome,
 };
 pub use char_rotation::{
-    create_preset, delete_preset, set_current, update_preset, DEFAULT_BACKGROUND,
+    create_preset, delete_preset, set_current, set_preset_random, update_preset, DEFAULT_BACKGROUND,
     DEFAULT_PRESET_NAME, DEFAULT_PROFILE, DEFAULT_PROFILE_INST, DEFAULT_THEME,
 };
 pub use cg_gallery::{add_cg_collection, cg_collection, remove_cg_collection};

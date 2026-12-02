@@ -10792,6 +10792,36 @@
       "envelope": "plain"
     },
     {
+      "path": "/charRotation/setPresetRandom",
+      "request": {
+        "class": "CharRotationSetPresetRandomizedRequest",
+        "confidence": "exact",
+        "base": null,
+        "fields": [
+          {
+            "name": "enabled",
+            "ty": "bool"
+          },
+          {
+            "name": "instId",
+            "ty": "string"
+          }
+        ]
+      },
+      "response": {
+        "class": "CharRotationSetPresetRandomizedResponse",
+        "confidence": "exact",
+        "base": "PlayerDeltaResponse",
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "ty": "PlayerDataDelta"
+          }
+        ]
+      },
+      "envelope": "delta"
+    },
+    {
       "path": "/charRotation/updatePreset",
       "request": {
         "class": "CharRotationUpdatePresetRequest",

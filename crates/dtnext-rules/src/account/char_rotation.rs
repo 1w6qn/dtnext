@@ -379,7 +379,10 @@ pub fn set_current(
     validate_background(state, package, &background)?;
     validate_theme(state, package, &theme)?;
     let catalog = OwnedAppearance::read(state, package)?;
-    let profile = preset_profile(&catalog, preset)?;
+    // V080 presets only contain background, theme and slots. Preserve global
+    // secretary when applying one; continue honoring explicit older data.
+    let profile = preset.get("profile").filter(|value| !value.is_null())
+        .map(|_| preset_profile(&catalog, preset)).transpose()?;
     let slots = preset
         .get("slots")
         .ok_or_else(|| RuleError::bad_request("缺少轮换皮肤列表"))?;
@@ -389,7 +392,24 @@ pub fn set_current(
         .ok_or_else(|| RuleError::internal("charRotation 存档必须是对象"))?
         .insert("current".to_string(), Value::String(preset_id.to_string()));
     let changed = state.set_value(&["charRotation"], rotation)?;
-    Ok(apply_selected(state, Some(&background), Some(&theme), Some(&profile))? || changed)
+    Ok(apply_selected(state, Some(&background), Some(&theme), profile.as_ref())? || changed)
+}
+
+/// 开启时客户端本地抽取预设；关闭时固定到客户端当时展示的实例。
+pub fn set_preset_random(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    enabled: bool,
+    preset_id: &str,
+) -> Result<(), RuleError> {
+    if !enabled && !preset_id.is_empty() {
+        if !state.contains(&["charRotation", "preset", preset_id]) {
+            return Err(RuleError::bad_request("未知界面配置预设"));
+        }
+        set_current(state, package, preset_id)?;
+    }
+    state.set_value(&["charRotation", "presetRandomized"], Value::Bool(enabled))?;
+    Ok(())
 }
 
 /// 新建预设使用内容包默认值与玩家实际拥有的干员实例，不切换 current。
