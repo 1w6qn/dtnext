@@ -198,8 +198,11 @@ impl ShardWorker {
                         &mut player.player,
                         uid,
                         context,
+                        self.resources.package.as_deref(),
                     ),
-                    None => dtnext_rules::social_profile(&mut player.player, uid),
+                    None => dtnext_rules::social_profile::social_profile_with_package(
+                        &mut player.player, uid, self.resources.package.as_deref(),
+                    ),
                 };
                 if let Some(package) = self.resources.package.as_ref() {
                     dtnext_rules::social_profile::project_amiya_assist_templates(
@@ -230,7 +233,9 @@ impl ShardWorker {
                 // 非驻留账号统一回退到种子基线（见 profile_baseline 注释）；模板只建一次。
                 if self.profile_baseline.is_none() {
                     let mut state = self.seed.load().map_err(anyhow_to_shard)?;
-                    self.profile_baseline = Some(dtnext_rules::social_profile(&mut state, uid));
+                    self.profile_baseline = Some(dtnext_rules::social_profile::social_profile_with_package(
+                        &mut state, uid, self.resources.package.as_deref(),
+                    ));
                 }
                 self.profile_baseline
                     .clone()

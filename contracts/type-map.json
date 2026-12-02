@@ -20024,16 +20024,8 @@
         "base": null,
         "fields": [
           {
-            "name": "type",
-            "ty": "NameCardMedalType"
-          },
-          {
-            "name": "customIndex",
-            "ty": "string"
-          },
-          {
-            "name": "templateGroup",
-            "ty": "string"
+            "name": "medalBoardList",
+            "ty": "List<SetCardShowMedalItemData>"
           }
         ]
       },

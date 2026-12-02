@@ -815,14 +815,13 @@ pub(super) async fn dispatch(
             else {
                 return Ok(bad_request());
             };
+            let Some(boards) = card_medal_boards(req) else { return Ok(bad_request()); };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetCardShowMedal {
                 uid: uid_for_shard,
                 now,
-                board_type: req.board_type,
-                custom_index: req.custom_index.unwrap_or_default(),
-                template_group: req.template_group.unwrap_or_default(),
+                boards,
                 reply,
             })
             .await;
@@ -1368,4 +1367,49 @@ fn info_share_visitor_entry(profile: &serde_json::Value, ts: i64) -> serde_json:
         "secretarySkinId": profile_text(profile, "secretarySkinId"),
         "secretarySkinSp": profile.get("secretarySkinSp").and_then(serde_json::Value::as_bool).unwrap_or(false),
     })
+}
+
+// 2.8.01 sends an ordered list. Earlier clients send one selection.
+fn card_medal_boards(
+    req: dtnext_contract::request::SetCardShowMedalRequest,
+) -> Option<Vec<dtnext_rules::MedalBoardChoice>> {
+    use dtnext_rules::MedalBoardChoice;
+    use serde_json::Value;
+    if req.medal_board_list.is_null() {
+        let board_type = req.board_type?;
+        if board_type == "EMPTY" {
+            return Some(Vec::new());
+        }
+        return Some(vec![MedalBoardChoice {
+            board_type,
+            custom_index: req.custom_index.unwrap_or_default(),
+            template_group: req.template_group.unwrap_or_default(),
+        }]);
+    }
+    if req.board_type.is_some() || req.custom_index.is_some() || req.template_group.is_some() {
+        return None;
+    }
+    fn optional_text(value: Option<&Value>) -> Option<String> {
+        match value {
+            None | Some(Value::Null) => Some(String::new()),
+            Some(v) => v.as_str().map(str::to_owned),
+        }
+    }
+    let list = req.medal_board_list.as_array()?;
+    if list.len() > 32 { return None; }
+    list.iter().map(|row| {
+        let row = row.as_object()?;
+        let tag = row.get("type")?;
+        let board_type = match tag.as_i64() {
+            Some(0) => "EMPTY",
+            Some(1) => "CUSTOM",
+            Some(2) => "TEMPLATE",
+            _ => tag.as_str()?,
+        };
+        Some(MedalBoardChoice {
+            board_type: board_type.to_owned(),
+            custom_index: optional_text(row.get("customIndex"))?,
+            template_group: optional_text(row.get("templateGroup"))?,
+        })
+    }).collect()
 }

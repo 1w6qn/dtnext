@@ -763,13 +763,11 @@ pub enum ShardRequest {
         assist_char_list: Vec<serde_json::Value>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 社交：设置名片展示勋章板（WAL op=47）。
+    /// 社交：原子设置名片勋章展示列表。
     SetCardShowMedal {
         uid: String,
         now: i64,
-        board_type: String,
-        custom_index: String,
-        template_group: String,
+        boards: Vec<dtnext_rules::MedalBoardChoice>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 社交：领取昨日社交信用（WAL op=48）。

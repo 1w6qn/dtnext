@@ -295,7 +295,7 @@ pub use settings::{
 };
 pub use social_ops::{
     receive_social_point, set_assist_char_list, set_card_show_medal, AssistOutcome, MedalOutcome,
-    SocialPointOutcome,
+    set_card_show_medals, MedalBoardChoice, SocialPointOutcome,
 };
 pub use social_profile::social_profile;
 pub use six_star::{

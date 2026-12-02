@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "classes": {
+    "clz_Torappu_MedalData": [
+      {
+        "name": "MedalList",
+        "ty": "vec:clz_Torappu_MedalPerData",
+        "slot": 4
+      },
+      {
+        "name": "MedalTypeData",
+        "ty": "vec:dict__string__clz_Torappu_MedalTypeData",
+        "slot": 6
+      },
+      {
+        "name": "MedalLinkData",
+        "ty": "vec:dict__string__clz_Torappu_MedalLinkData",
+        "slot": 8
+      },
+      {
+        "name": "MedalGroupTypeData",
+        "ty": "vec:dict__int__clz_Torappu_MedalGroupTypeData",
+        "slot": 10
+      },
+      {
+        "name": "ConstData",
+        "ty": "clz_Torappu_MedalConstData",
+        "slot": 12
+      }
+    ],
+    "clz_Torappu_MedalTypeData": [
+      {
+        "name": "TypeId",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "SortId",
+        "ty": "enum",
+        "slot": 6
+      },
+      {
+        "name": "MedalName",
+        "ty": "string",
+        "slot": 8
+      },
+      {
+        "name": "SubTypeDatas",
+        "ty": "vec:clz_Torappu_MedalSubTypeData",
+        "slot": 10
+      },
+      {
+        "name": "GroupData",
+        "ty": "vec:clz_Torappu_MedalGroupData",
+        "slot": 12
+      }
+    ],
+    "clz_Torappu_MedalGroupData": [
+      {
+        "name": "GroupId",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "GroupName",
+        "ty": "string",
+        "slot": 6
+      },
+      {
+        "name": "GroupDesc",
+        "ty": "string",
+        "slot": 8
+      },
+      {
+        "name": "GroupType",
+        "ty": "enum",
+        "slot": 10
+      },
+      {
+        "name": "MedalId",
+        "ty": "vec:string",
+        "slot": 12
+      },
+      {
+        "name": "SortId",
+        "ty": "enum",
+        "slot": 14
+      },
+      {
+        "name": "GroupBackColor",
+        "ty": "string",
+        "slot": 16
+      },
+      {
+        "name": "GroupGetTime",
+        "ty": "long",
+        "slot": 18
+      },
+      {
+        "name": "SharedExpireTimes",
+        "ty": "vec:clz_Torappu_MedalExpireTime",
+        "slot": 20
+      },
+      {
+        "name": "LinkedActIds",
+        "ty": "vec:string",
+        "slot": 22
+      }
+    ],
+    "clz_Torappu_MedalPerData": [
+      {
+        "name": "MedalId",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "MedalName",
+        "ty": "string",
+        "slot": 6
+      },
+      {
+        "name": "MedalType",
+        "ty": "string",
+        "slot": 8
+      },
+      {
+        "name": "MedalSubType",
+        "ty": "string",
+        "slot": 10
+      },
+      {
+        "name": "LinkId",
+        "ty": "string",
+        "slot": 12
+      },
+      {
+        "name": "SlotId",
+        "ty": "enum",
+        "slot": 14
+      },
+      {
+        "name": "PreMedalIdList",
+        "ty": "vec:string",
+        "slot": 16
+      },
+      {
+        "name": "Rarity",
+        "ty": "enum",
+        "slot": 18
+      },
+      {
+        "name": "Template",
+        "ty": "string",
+        "slot": 20
+      },
+      {
+        "name": "UnlockParam",
+        "ty": "vec:string",
+        "slot": 22
+      },
+      {
+        "name": "GetMethod",
+        "ty": "string",
+        "slot": 24
+      },
+      {
+        "name": "Description",
+        "ty": "string",
+        "slot": 26
+      },
+      {
+        "name": "AdvancedMedal",
+        "ty": "string",
+        "slot": 28
+      },
+      {
+        "name": "OriginMedal",
+        "ty": "string",
+        "slot": 30
+      },
+      {
+        "name": "DisplayTime",
+        "ty": "long",
+        "slot": 32
+      },
+      {
+        "name": "ExpireTimes",
+        "ty": "vec:clz_Torappu_MedalExpireTime",
+        "slot": 34
+      },
+      {
+        "name": "MedalRewardGroup",
+        "ty": "vec:clz_Torappu_MedalRewardGroupData",
+        "slot": 36
+      },
+      {
+        "name": "IsHidden",
+        "ty": "bool",
+        "slot": 38
+      }
+    ],
+    "clz_Torappu_MedalSubTypeData": [
+      {
+        "name": "MedalSubType",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "SortId",
+        "ty": "int",
+        "slot": 6
+      },
+      {
+        "name": "MedalSubTypeName",
+        "ty": "string",
+        "slot": 8
+      },
+      {
+        "name": "MedalParentType",
+        "ty": "string",
+        "slot": 10
+      },
+      {
+        "name": "MedalIds",
+        "ty": "vec:string",
+        "slot": 12
+      }
+    ],
+    "clz_Torappu_MedalLinkData": [
+      {
+        "name": "LinkId",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "MedalIds",
+        "ty": "vec:string",
+        "slot": 6
+      }
+    ],
+    "clz_Torappu_MedalGroupTypeData": [
+      {
+        "name": "GroupType",
+        "ty": "enum",
+        "slot": 4
+      },
+      {
+        "name": "GroupTypeName",
+        "ty": "string",
+        "slot": 6
+      },
+      {
+        "name": "SortId",
+        "ty": "int",
+        "slot": 8
+      }
+    ],
+    "clz_Torappu_MedalConstData": [
+      {
+        "name": "MedalRemakeCountDownTime",
+        "ty": "int",
+        "slot": 4
+      }
+    ],
+    "dict__string__clz_Torappu_MedalLinkData": [
+      {
+        "name": "Key",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "Value",
+        "ty": "clz_Torappu_MedalLinkData",
+        "slot": 6
+      }
+    ],
+    "dict__int__clz_Torappu_MedalGroupTypeData": [
+      {
+        "name": "Key",
+        "ty": "int",
+        "slot": 4
+      },
+      {
+        "name": "Value",
+        "ty": "clz_Torappu_MedalGroupTypeData",
+        "slot": 6
+      }
+    ],
+    "dict__string__clz_Torappu_MedalTypeData": [
+      {
+        "name": "Key",
+        "ty": "string",
+        "slot": 4
+      },
+      {
+        "name": "Value",
+        "ty": "clz_Torappu_MedalTypeData",
+        "slot": 6
+      }
+    ]
+  }
+}

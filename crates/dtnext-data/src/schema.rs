@@ -141,6 +141,27 @@ impl Schema {
         Ok(Schema { classes, enums })
     }
 
+    /// 2.8.01 medal_table has three additional root fields; early V080 packages
+    /// may still carry the V079 nested layout. Their MedalList key index is unchanged.
+    pub(crate) fn resolve_medal_layout(&mut self, fbo: &[u8]) -> Result<()> {
+        const ROOT: &str = "clz_Torappu_MedalData";
+        if !self.class(ROOT).is_some_and(|root| root.field("MedalTypeData").is_some()
+            && root.field("MedalLinkData").is_none()) {
+            return Ok(());
+        }
+        let Some(head) = fbo.get(..4) else { return Ok(()) };
+        let pos = u32::from_le_bytes(head.try_into().expect("four byte slice")) as usize;
+        let updated = Self::from_bytes(include_bytes!("medal-v080-schema.json"))?;
+        let class = updated.class(ROOT).expect("compiled medal schema root");
+        if crate::Record::new(fbo, pos, class, &updated).is_some_and(|root| {
+            root.has("MedalLinkData") && root.has("MedalGroupTypeData") && root.has("ConstData")
+                && root.list("MedalTypeData").is_some()
+        }) {
+            self.classes.extend(updated.classes);
+        }
+        Ok(())
+    }
+
     pub fn class(&self, name: &str) -> Option<&ClassDef> {
         self.classes.get(name)
     }

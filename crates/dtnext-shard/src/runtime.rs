@@ -640,18 +640,10 @@ pub(super) fn run_shard(
             ShardRequest::SetCardShowMedal {
                 uid,
                 now,
-                board_type,
-                custom_index,
-                template_group,
+                boards,
                 reply,
             } => {
-                let out = worker.set_card_show_medal(
-                    &uid,
-                    now,
-                    &board_type,
-                    &custom_index,
-                    &template_group,
-                );
+                let out = worker.set_card_show_medal(&uid, now, &boards);
                 let _ = reply.send(out);
             }
             ShardRequest::ReceiveSocialPoint { uid, now, reply } => {
