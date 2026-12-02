@@ -33,6 +33,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 | 参数 | 用途 |
 | --- | --- |
 | `SeedSave`、`Package` | 玩家种子和内容包。未指定包时优先使用当前资源发布，缺少发布时从 `data/pkg` 选择 |
+| `CustomContent` | 为本机私服加载[自定义干员、关卡和剧情](data/01-tables.md#自定义内容)，使用配套客户端资产 |
 | `VoucherPath` | 凭证配置源文件，在新配置库首次导入。调试自定义凭证时可与显式 `Package` 一起使用，当前资源发布会覆盖发布中同名的配置 |
 | `WorkDir` | 隔离目录，默认 `run/client-service`；切换到另一份存档时使用新目录 |
 | `Port`、`ManagePort` | 不同的可用本机端口 |

@@ -1,6 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
 use dtnext_core::{Clock, Config};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -64,6 +65,15 @@ struct Args {
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
     #[arg(long)]
     package: Option<String>,
+    /// 自定义内容 JSON，优先于主配置的 custom_content_path。
+    #[arg(long, conflicts_with_all = ["history_list", "history_activity", "check_config", "prepare_resources", "check_asset_distribution"])]
+    custom_content: Option<std::path::PathBuf>,
+    /// 用 --package 离线校验自定义内容并输出 JSON。
+    #[arg(long, requires = "package", conflicts_with_all = [
+        "history_list", "history_activity", "check_config", "prepare_resources", "resource_release",
+        "check_asset_distribution", "asset_profile", "launcher_stdin", "listen", "seed_save", "frozen_time"
+    ])]
+    check_custom_content: bool,
     /// 列出指定内容包中的历史活动时间表，不启动服务。
     #[arg(long, requires = "package", conflicts_with_all = ["history_activity", "config", "listen", "seed_save", "frozen_time", "asset_profile", "check_asset_distribution"])]
     history_list: bool,
@@ -140,6 +150,16 @@ fn validate_auth(cfg: &Config) -> anyhow::Result<dtnext_net::AuthMode> {
     Ok(mode)
 }
 
+fn load_package(dir: &Path, custom_content_path: Option<&Path>) -> anyhow::Result<dtnext_data::Package> {
+    let package = dtnext_data::Package::open(dir)
+        .with_context(|| format!("open package: {}", dir.display()))?;
+    match custom_content_path {
+        Some(path) => package.with_custom_content(path)
+            .with_context(|| format!("load custom content: {}", path.display())),
+        None => Ok(package),
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
@@ -157,6 +177,20 @@ async fn main() -> anyhow::Result<()> {
     if args.check_config {
         validate_auth(&cfg)?;
         println!("配置校验通过（未加载运行数据或启动服务）");
+        return Ok(());
+    }
+    let custom_content_path = args.custom_content.as_ref().or(cfg.custom_content_path.as_ref()).cloned();
+    if args.check_custom_content {
+        let dir = args.package.as_deref().context("--check-custom-content 需要 --package")?;
+        let path = custom_content_path.as_deref()
+            .context("--check-custom-content 需要 --custom-content 或 custom_content_path")?;
+        let package = load_package(Path::new(dir), Some(path))?;
+        let (hash, rows) = package.custom_content_summary().context("自定义内容未加载")?;
+        println!("{}", serde_json::json!({
+            "contentHash": package.content_hash,
+            "customContentHash": hash,
+            "rows": rows,
+        }));
         return Ok(());
     }
     let history_package = if args.history_list || args.history_activity.is_some() {
@@ -220,6 +254,7 @@ async fn main() -> anyhow::Result<()> {
         anyhow::ensure!(args.package.is_none() && cfg.package.is_none()
             && args.seed_save.is_none() && cfg.seed_save.is_none(),
             "版本测试账号使用已验证的完整发布，不能指定独立 package 或 seed_save");
+        anyhow::ensure!(custom_content_path.is_none(), "版本测试账号不能加载自定义内容");
     }
 
     if args.prepare_resources {
@@ -320,8 +355,7 @@ async fn main() -> anyhow::Result<()> {
     let package = match (&package_dir, history_package.clone()) {
         (_, Some(package)) => Some(package),
         (Some(dir), None) => {
-            let pkg = dtnext_data::Package::open(dir)
-                .with_context(|| format!("open package: {}", dir.display()))?;
+            let pkg = load_package(dir, custom_content_path.as_deref())?;
             let (classes, enums) = pkg.schema_stats();
             tracing::info!(
                 tables = pkg.table_count(),
@@ -330,9 +364,16 @@ async fn main() -> anyhow::Result<()> {
                 content_hash = %pkg.content_hash,
                 "package loaded"
             );
+            if let Some((hash, rows)) = pkg.custom_content_summary() {
+                tracing::info!(custom_content_hash = %hash, rows, "custom content loaded");
+            }
             Some(Arc::new(pkg))
         }
-        (None, None) => None,
+        (None, None) => {
+            anyhow::ensure!(custom_content_path.is_none(),
+                "自定义内容需要基础内容包，请指定 --package、配置 package 或使用含内容包的资源发布");
+            None
+        }
     };
     // 配置库：data/ 下的非内容包配置（商店/危机/凭证/寻访详情/邮件种子）首次启动一次性
     // 导入 redb，之后以库为准；外置 JSON 仅作为迁移来源保留。

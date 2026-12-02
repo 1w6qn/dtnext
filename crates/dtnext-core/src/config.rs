@@ -47,6 +47,8 @@ pub struct Config {
     pub log_dir: Option<String>,
     /// 内容包目录（pkg/<content_hash>/）；缺省时 useItem 等模块不可用
     pub package: Option<String>,
+    /// 可选的服务端自定义内容 JSON，相对进程工作目录。
+    pub custom_content_path: Option<std::path::PathBuf>,
     /// 可选国服逐局掉落模式快照，缺省时使用旧估算。
     pub stage_drop_patterns_path: Option<String>,
     /// 集成战略地图配置（JSON）；相对进程工作目录，缺省用内置地图。
@@ -375,6 +377,7 @@ impl Default for Config {
             major_version: default_major_version(),
             log_dir: None,
             package: None,
+            custom_content_path: None,
             stage_drop_patterns_path: None,
             rlv2_map_path: None,
             rlv2_pool_path: None,
@@ -444,6 +447,9 @@ impl Config {
             || config.system_content.switch_releases_path.as_os_str().is_empty()
         {
             return Err(crate::Error::config("[system_content] paths must not be empty"));
+        }
+        if config.custom_content_path.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
+            return Err(crate::Error::config("custom_content_path must not be empty"));
         }
         Ok(config)
     }

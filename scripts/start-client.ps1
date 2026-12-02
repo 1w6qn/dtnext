@@ -31,7 +31,8 @@ param(
     [string]$BridgeExe,
     [switch]$SkipBuild,
     [ValidateRange(5, 180)][int]$StartupTimeoutSeconds = 45,
-    [long]$FrozenTime
+    [long]$FrozenTime,
+    [string]$CustomContent
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -96,7 +97,7 @@ if ($UseRunningService -and ($Mode -ne 'Private' -or $ConfigureOnly -or $History
 }
 Assert-GameClosed
 if ($Mode -eq 'Official' -or $ConfigureOnly -or $UseRunningService) {
-    $privateOnly = @('ManagePort', 'AuthMode', 'ServiceOnly', 'EnableSaveImport', 'SeedSave', 'Package', 'VoucherPath', 'BuildTargetDir', 'ServerExe',
+    $privateOnly = @('ManagePort', 'AuthMode', 'ServiceOnly', 'EnableSaveImport', 'SeedSave', 'Package', 'CustomContent', 'VoucherPath', 'BuildTargetDir', 'ServerExe',
         'BridgeDll', 'BridgeExe', 'SkipBuild', 'StartupTimeoutSeconds', 'FrozenTime')
     if ($Mode -eq 'Official') { $privateOnly += 'Port' }
     foreach ($key in $privateOnly) {

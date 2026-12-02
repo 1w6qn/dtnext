@@ -21,6 +21,7 @@ max_hot_players_per_shard = 1   # 0 不限制热缓存数量
 # seed_save = "run/player-seed.json"  # 只为新建玩家提供初始状态
 # version_test_account_dir = "D:/develop/DoctorateNext/run/version-test" # 与 seed_save / package 互斥
 # package = "data/pkg/<content_hash>" # 如要固定独立包，请移除下面整个 [resource_update]
+# custom_content_path = "config/custom-content.json" # 可选，要求已选定基础内容包
 
 # 3. 按需玩法数据（省略使用内置规则或默认数据源）
 # stage_drop_patterns_path = "data/stage-drops-cn.json"

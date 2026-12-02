@@ -19,7 +19,8 @@ param(
     [string]$BridgeExe,
     [switch]$SkipBuild,
     [ValidateRange(5, 180)][int]$StartupTimeoutSeconds = 45,
-    [long]$FrozenTime
+    [long]$FrozenTime,
+    [string]$CustomContent
 )
 $ErrorActionPreference = 'Stop'
 $AuthMode = $AuthMode.ToLowerInvariant()
@@ -115,6 +116,9 @@ if (-not $install.originalSha256 -or
 }
 if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
 $seedConfig = if ($SeedSave) { 'seed_save = ' + (Toml-String (Resolve-Path -LiteralPath $SeedSave).Path) }
+$customContentConfig = if ($CustomContent) {
+    'custom_content_path = ' + (Toml-String (Resolve-Path -LiteralPath $CustomContent).Path)
+}
 $regulationConfig = if ($AutoChessRegulationPath) {
     'autochess_regulation_path = ' + (Toml-String (Resolve-Path -LiteralPath $AutoChessRegulationPath).Path)
 }
@@ -192,6 +196,7 @@ client_lua_console = true
 major_version = "446"$clockConfig
 $seedConfig
 $packageConfig
+$customContentConfig
 $regulationConfig
 log_dir = "state/logs"
 config_path = "state/config.redb"

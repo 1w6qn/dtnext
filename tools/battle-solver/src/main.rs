@@ -44,6 +44,9 @@ struct Args {
     /// 已索引的 DoctorateNext 内容包，缺省使用当前资源发布
     #[arg(long)]
     package: Option<PathBuf>,
+    /// 用于离线验证的自制内容清单 JSON
+    #[arg(long, value_name = "JSON", conflicts_with_all = ["verify_with", "draft_index"])]
+    custom_content: Option<PathBuf>,
     /// perfect 要求满生命且零漏怪，clear 允许漏怪通关
     #[arg(long, value_enum, default_value = "perfect")]
     goal: Goal,
@@ -306,7 +309,7 @@ fn exporter() -> Command {
 
 fn run(args: Args) -> Result<ExitCode> {
     let start = Instant::now();
-    let pkg = input::package(args.package.as_deref())?;
+    let pkg = input::package(args.package.as_deref(), args.custom_content.as_deref())?;
     let info = input::resolve_stage(
         &pkg,
         args.stage.trim(),
