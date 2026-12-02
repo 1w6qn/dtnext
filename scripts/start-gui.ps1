@@ -133,40 +133,52 @@ $null = Add-BandLabel $brandBox '本地控制中心' 23 10 $railText
 $null = Add-BandLabel $brandBox 'DoctorateNext' 31 13 $white -Bold
 $null = Add-BandLabel $brandBox 'D T N E X T    /    O P S' 21 8.5 (New-Color '#7FB7FA') -Bold
 
-$navEntries = @{}
+$pageHost = [Windows.Forms.Panel]::new()
+$pageHost.Dock = 'Fill'
+$body.Controls.Add($pageHost)
+$subnav = [Windows.Forms.FlowLayoutPanel]::new()
+$subnav.Dock = 'Top'
+$subnav.Height = 42
+$subnav.BackColor = $white
+$subnav.Padding = [Windows.Forms.Padding]::new(24,5,12,0)
+$subnav.WrapContents = $false
+$body.Controls.Add($subnav)
+
+$navEntries = [ordered]@{}
+$navGroups = [ordered]@{}
 $script:selectedPage = $null
+$script:selectedGroup = $null
 function Select-DesktopPage($Page) {
-    if (-not $Page) { return }
+    if (-not $Page -or $script:selectedPage -eq $Page) { return }
+    $group = $Page.Tag.Group
     $script:selectedPage = $Page
-    foreach ($entry in $navEntries.Values) {
-        $selected = $entry.Tag.Page -eq $Page
-        $entry.Tag.Page.Parent.Visible = $selected
-        $entry.BackColor = if ($selected) { $railSelected } else { $railColor }
-        $entry.ForeColor = if ($selected) { $white } else { $railText }
+    $script:selectedGroup = $group
+    $navGroups[$group].Tag.LastPage = $Page
+    $subnav.SuspendLayout()
+    $pageHost.SuspendLayout()
+    try {
+        foreach ($entry in $navEntries.Values) {
+            $active = $entry.Tag.Page -eq $Page
+            $entry.Tag.Page.Parent.Visible = $active
+            $entry.Visible = $entry.Tag.Group -eq $group
+            $entry.BackColor = if ($active) { $softBlue } else { $white }
+            $entry.ForeColor = if ($active) { $blue } else { $muted }
+        }
+        foreach ($entry in $navGroups.Values) {
+            $active = $entry.Tag.Group -eq $group
+            $entry.BackColor = if ($active) { $railSelected } else { $railColor }
+            $entry.ForeColor = if ($active) { $white } else { $railText }
+        }
+    } finally {
+        $pageHost.ResumeLayout($true)
+        $subnav.ResumeLayout($true)
     }
 }
 
-function Add-Page([string]$Name,[string]$Code,[string]$Title,[string]$Description) {
-    $frame = [Windows.Forms.Panel]::new()
-    $frame.Dock = 'Fill'
-    $frame.Padding = [Windows.Forms.Padding]::new(26,17,26,19)
-    $frame.BackColor = $paper
-    $frame.Visible = $false
-    $body.Controls.Add($frame)
-    $page = [Windows.Forms.Panel]::new()
-    $page.Dock = 'Fill'
-    $frame.Controls.Add($page)
-    $head = [Windows.Forms.Panel]::new()
-    $head.Dock = 'Top'
-    $head.Height = 93
-    $frame.Controls.Add($head)
-    $null = Add-BandLabel $head $Description 26 10 $muted
-    $null = Add-BandLabel $head $Title 42 23 $ink -Bold
-    $null = Add-BandLabel $head $Code 20 9 $blue -Bold
-
+function Add-DesktopGroup([string]$Group) {
     $button = [Windows.Forms.Button]::new()
-    $button.Size = [Drawing.Size]::new(150,37)
-    $button.Margin = [Windows.Forms.Padding]::new(0,0,0,4)
+    $button.Size = [Drawing.Size]::new(150,39)
+    $button.Margin = [Windows.Forms.Padding]::new(0,0,0,5)
     $button.FlatStyle = 'Flat'
     $button.FlatAppearance.BorderSize = 0
     $button.FlatAppearance.MouseOverBackColor = $railSelected
@@ -174,12 +186,53 @@ function Add-Page([string]$Name,[string]$Code,[string]$Title,[string]$Descriptio
     $button.ForeColor = $railText
     $button.TextAlign = 'MiddleLeft'
     $button.Padding = [Windows.Forms.Padding]::new(13,0,0,0)
-    $button.Text = $Code.Substring(0,2) + '    ' + $Name
-    $button.AccessibleName = $Name
-    $button.Tag = @{ Page = $page }
-    $button.Add_Click({ param($sender,$eventArgs) Select-DesktopPage $sender.Tag.Page })
+    $button.Text = ('{0:00}    {1}' -f ($navGroups.Count + 1), $Group)
+    $button.AccessibleName = $Group
+    $button.Tag = @{ Group = $Group; LastPage = $null }
+    $button.Add_Click({ param($sender,$eventArgs) Select-DesktopPage $sender.Tag.LastPage })
     $nav.Controls.Add($button)
+    $navGroups[$Group] = $button
+}
+
+foreach ($group in @('运行','资源','管理','工具','日志')) { Add-DesktopGroup $group }
+
+function Add-Page([string]$Name,[string]$Group,[string]$Title,[string]$Description) {
+    if (-not $navGroups.Contains($Group) -or $navEntries.Contains($Name)) { throw "无效的页面分类：$Group / $Name" }
+    $frame = [Windows.Forms.Panel]::new()
+    $frame.Dock = 'Fill'
+    $frame.Padding = [Windows.Forms.Padding]::new(26,14,26,17)
+    $frame.BackColor = $paper
+    $frame.Visible = $false
+    $pageHost.Controls.Add($frame)
+    $page = [Windows.Forms.Panel]::new()
+    $page.Dock = 'Fill'
+    $page.Tag = @{ Group = $Group }
+    $frame.Controls.Add($page)
+    $head = [Windows.Forms.Panel]::new()
+    $head.Dock = 'Top'
+    $head.Height = 86
+    $frame.Controls.Add($head)
+    $null = Add-BandLabel $head $Description 24 10 $muted
+    $null = Add-BandLabel $head $Title 42 23 $ink -Bold
+    $null = Add-BandLabel $head "$Group  /  $Name" 20 9 $blue -Bold
+
+    $button = [Windows.Forms.Button]::new()
+    $button.AutoSize = $true
+    $button.AutoSizeMode = 'GrowAndShrink'
+    $button.MinimumSize = [Drawing.Size]::new(68,29)
+    $button.Margin = [Windows.Forms.Padding]::new(0,0,6,0)
+    $button.Padding = [Windows.Forms.Padding]::new(8,0,8,0)
+    $button.FlatStyle = 'Flat'
+    $button.FlatAppearance.BorderSize = 0
+    $button.FlatAppearance.MouseOverBackColor = $softBlue
+    $button.Text = $Name
+    $button.AccessibleName = "$Group / $Name"
+    $button.Tag = @{ Page = $page; Group = $Group }
+    $button.Visible = $false
+    $button.Add_Click({ param($sender,$eventArgs) Select-DesktopPage $sender.Tag.Page })
+    $subnav.Controls.Add($button)
     $navEntries[$Name] = $button
+    if (-not $navGroups[$Group].Tag.LastPage) { $navGroups[$Group].Tag.LastPage = $page }
     return $page
 }
 
@@ -258,7 +311,7 @@ function Add-Button($Parent, [string]$Caption, [scriptblock]$Action, [switch]$Pr
     $button.Tag = $Action
     $button.Add_Click({
         param($sender,$eventArgs)
-        try { & $sender.Tag } catch { Show-Failure $_.Exception.Message }
+        try { & $sender.Tag $sender } catch { Show-Failure $_.Exception.Message }
     })
     $Parent.Controls.Add($button)
     return $button
@@ -427,13 +480,14 @@ function Open-OfficialClient([bool]$ConfigureOnly) {
     Start-ScriptTask '切换官服客户端' 'scripts/start-client.ps1' $argsList
 }
 
-function Start-AdminQuery {
-    $route = $adminRoutes[$adminChoice.SelectedIndex]
+function Start-AdminQuery($Panel) {
+    $route = $Panel.Routes[$Panel.Choice.SelectedIndex]
     if ($route -eq 'players/UID') {
-        if ($uidInput.Text.Trim() -cnotmatch '^[A-Za-z0-9_-]{1,64}$') { throw '请输入有效的 UID。' }
-        $route = 'players/' + $uidInput.Text.Trim()
+        $key = $Panel.Uid.Text.Trim()
+        if ($key -cnotmatch '^[A-Za-z0-9_-]{1,64}$') { throw '请输入有效的 UID。' }
+        $route = 'players/' + $key
     }
-    Start-DeskRead $route $adminOutput
+    Start-DeskRead $route $Panel.Output
 }
 
 function Start-DeskRead([string]$Route,$Output,[switch]$RoomList) {
@@ -450,17 +504,15 @@ function Start-DeskRead([string]$Route,$Output,[switch]$RoomList) {
     } catch { $request.Dispose(); throw }
 }
 
-$launch = Add-Page '启动台' '01  /  OVERVIEW' '启动台' '启动本地服务或进入历史活动。切换客户端模式前，请先退出游戏。'
-$clientCard = Add-Card $launch '客户端与历史活动' '' 91
+$launch = Add-Page '启动台' '运行' '启动台' '查看资源与存档状态，启停本地私服。'
+$clientPage = Add-Page '客户端' '运行' '客户端切换' '切换官服或私服前，请先正常退出游戏。'
+$clientCard = Add-Card $clientPage '选择连接' '私服需要先在启动台启用本地服务，且客户端版本必须匹配。' 120
 $launchRow2 = Add-Bar $clientCard 41
 $privateButton = Add-Button $launchRow2 '启动私服客户端' { Open-PrivateClient }
 $officialButton = Add-Button $launchRow2 '启动官服客户端' { Open-OfficialClient $false }
 $restoreButton = Add-Button $launchRow2 '只切回官服' { Open-OfficialClient $true }
-$historyButton = Add-Button $launchRow2 '历史活动…' {
-    $r = Selected-Release
-    Start-ScriptTask '历史活动' 'scripts/start-history.ps1' @('-GameDir',(Get-GameDir),'-Package',$r.Package,
-        '-MainWorkDir',(Join-Path $repo 'run/client-service'),'-HistoryRoot',(Join-Path $desktopHome 'history'))
-}
+
+
 $localCard = Add-Card $launch '本地服务' '满配档只在该发布的独立目录首次建档，不影响常用存档。' 161
 $serviceActions = Add-Bar $localCard 43
 $startButton = Add-Button $serviceActions '启动本地服务' { Start-Service } -Primary
@@ -511,11 +563,8 @@ function Update-DeskSummary {
     if ($profileMetric.Text -cne $profile) { $profileMetric.Text = $profile }
 }
 
-$resources = Add-Page '资源' '02  /  RELEASES' '资源发布' '选择本地版本并检查 Windows 资源分发。不会改写全局默认版本。'
+$resources = Add-Page '发布版本' '资源' '资源发布' '选择本地版本，不会改写全局默认版本。'
 $detailsCard = Add-Card $resources '发布明细' '' 170
-$resourceTools = Add-Bar $resources 43
-$historyCatalogButton = Add-Button $resourceTools '导出历史活动目录' { Start-HistoryCatalog }
-$assetProfileButton = Add-Button $resourceTools '检查分发 TOML…' { Start-AssetProfileAudit }
 $resourceOutput = Add-Log $detailsCard
 $resourceOutput.WordWrap = $true
 $resourceOutput.BackColor = $white
@@ -529,13 +578,8 @@ $releases.Width = 385
 $releases.DisplayMember = 'Label'
 $releases.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
 $versionRow.Controls.Add($releases)
-$resourceCheck = Add-Button $versionRow '校验分发' {
-    $r = Selected-Release
-    $conf = Write-DesktopProfile $r $desktopHome ([int]$gamePortInput.Value) ([int]$managePortInput.Value) $maxedCheck.Checked
-    Start-Task '校验资源分发' $serverExe @('--config',$conf.Config,'--resource-release',$r.Id,'--check-asset-distribution','--asset-conflicts')
-    $logTabs.SelectedTab = $taskLogPage
-    Select-DesktopPage $logPage
-}
+
+
 $rootRow = Add-Bar $sourceCard
 $null = Add-Text $rootRow '发布根目录'
 $rootInput = Add-Input $rootRow 357 $(if ($ReleaseRoot) { Get-LocalPath $ReleaseRoot } else { Join-Path $repo 'data/resources' })
@@ -552,25 +596,67 @@ $releases.Add_SelectedIndexChanged({
     } else { '该目录未找到可用发布。请选择包含 releases 目录的资源根目录。' }
 })
 
-$admin = Add-Page '只读管理' '03  /  INSPECT' '只读管理' '查看本机服务数据；不修改玩家存档或运营配置。'
-$adminOutput = Add-Log $admin
-$adminRow = Add-Bar $admin
-$adminChoice = [Windows.Forms.ComboBox]::new()
-$adminChoice.DropDownStyle = 'DropDownList'
-$adminChoice.Width = 180
-$adminRoutes = @('overview','shards','players?limit=50','players/UID','catalog/activities?limit=40',
-    'catalog/pools?limit=40','catalog/items?limit=40','config','capture?limit=30')
-$adminChoice.Items.AddRange([object[]]@('服务概览','分片','玩家列表','按 UID 查玩家','活动','寻访','物品','脱敏配置','抓包摘要'))
-$adminChoice.SelectedIndex = 0
-$adminRow.Controls.Add($adminChoice)
-$null = Add-Text $adminRow 'UID'
-$uidInput = Add-Input $adminRow 105 '1'
-$adminButton = Add-Button $adminRow '读取' { Start-AdminQuery } -Primary
-$adminOutput.Text = '启动本窗口管理的服务后可查询。只读，不提供存档或管理写入。'
+$distributionPage = Add-Page '分发诊断' '资源' '资源分发诊断' '核对所选发布的 Windows 分发，或审查已有的资源分发配置。'
+$distributionCard = Add-Card $distributionPage '离线校验' '结果在工具日志或报告目录查看；不会应用配置。' 121
+$distributionBar = Add-Bar $distributionCard 43
+$resourceCheck = Add-Button $distributionBar '校验所选发布' {
+    $r = Selected-Release
+    $conf = Write-DesktopProfile $r (Join-Path $desktopHome 'asset-audit') 18443 18444 $false
+    Start-Task '校验资源分发' $serverExe @('--config',$conf.Config,'--resource-release',$r.Id,'--check-asset-distribution','--asset-conflicts')
+    Show-DeskTask
+} -Primary
+$assetProfileButton = Add-Button $distributionBar '检查分发 TOML…' { Start-AssetProfileAudit }
 
-$toolsPage = Add-Page '工具' '04  /  TOOLKIT' '开发工具' '从指定快照运行基建规划，或构建服务和规划器。'
-$buildCard = Add-Card $toolsPage '项目维护' '构建本地工具、打开游戏或插件目录。' 126
-$planner = Add-Card $toolsPage '基建规划' '使用所选资源发布的内容包，只读快照并导出报告。' 224
+$historyPage = Add-Page '历史活动' '资源' '历史活动' '进入独立的历史活动选择器，或导出所选内容包的活动目录。'
+$historyCard = Add-Card $historyPage '漫游与目录' '漫游活动与常用私服使用不同存档。' 121
+$historyBar = Add-Bar $historyCard 43
+$historyButton = Add-Button $historyBar '打开漫游选择器…' {
+    $r = Selected-Release
+    Start-ScriptTask '历史活动' 'scripts/start-history.ps1' @('-GameDir',(Get-GameDir),'-Package',$r.Package,
+        '-MainWorkDir',(Join-Path $repo 'run/client-service'),'-HistoryRoot',(Join-Path $desktopHome 'history'))
+} -Primary
+$historyCatalogButton = Add-Button $historyBar '导出历史活动目录' { Start-HistoryCatalog }
+
+function Add-AdminPanel($Page,[string[]]$Labels,[string[]]$Routes,[switch]$HasUid) {
+    $output = Add-Log $Page
+    $output.Text = '启动本窗口管理的服务后可查询；此页只读。'
+    $bar = Add-Bar $Page
+    $choice = [Windows.Forms.ComboBox]::new()
+    $choice.DropDownStyle = 'DropDownList'
+    $choice.Width = 173
+    $choice.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+    $choice.Items.AddRange([object[]]$Labels)
+    $choice.SelectedIndex = 0
+    $bar.Controls.Add($choice)
+    $uid = $null
+    if ($HasUid) {
+        $null = Add-Text $bar 'UID'
+        $uid = Add-Input $bar 105 '1'
+        $uid.Enabled = $false
+        $choice.Tag = $uid
+        $choice.Add_SelectedIndexChanged({
+            param($sender,$eventArgs)
+            $sender.Tag.Enabled = $sender.SelectedIndex -eq 1
+        })
+    }
+    $button = Add-Button $bar '读取' { param($owner) Start-AdminQuery $owner.Parent.Tag } -Primary
+    $panel = @{ Choice = $choice; Routes = $Routes; Uid = $uid; Output = $output; Button = $button }
+    # Add-Button calls its Tag; keep the query context on the parent bar.
+    $bar.Tag = $panel
+    return $panel
+}
+$admin = Add-Page '服务状态' '管理' '服务状态' '查看服务概览、分片或脱敏配置。'
+$adminService = Add-AdminPanel $admin @('服务概览','分片','脱敏配置') @('overview','shards','config')
+$adminPlayers = Add-Page '玩家' '管理' '玩家查询' '查看玩家列表，或按 UID 查找一名玩家。'
+$playersPanel = Add-AdminPanel $adminPlayers @('玩家列表','按 UID 查玩家') @('players?limit=50','players/UID') -HasUid
+$adminContent = Add-Page '游戏内容' '管理' '游戏内容查询' '查看运行中的服务所用活动、寻访和物品数据。'
+$contentPanel = Add-AdminPanel $adminContent @('活动','寻访','物品') @('catalog/activities?limit=40','catalog/pools?limit=40','catalog/items?limit=40')
+$adminCapture = Add-Page '抓包' '管理' '请求抓包摘要' '读取本窗口服务最近 30 条抓包记录，不修改捕获配置。'
+$capturePanel = Add-AdminPanel $adminCapture @('抓包摘要') @('capture?limit=30')
+$adminPanels = @($adminService,$playersPanel,$contentPanel,$capturePanel)
+
+$toolsPage = Add-Page '基建规划' '工具' '离线基建规划' '从指定快照运行基建规划并导出结果，不改存档。'
+$planner = Add-Card $toolsPage '规划输入' '使用在资源页选中的内容包。' 224
 $planAction = Add-Bar $planner
 $null = Add-Button $planAction '运行基建规划' {
     $save = Get-LocalPath $saveInput.Text.Trim()
@@ -587,8 +673,7 @@ $null = Add-Button $planAction '运行基建规划' {
     $resultFile = Join-Path $resultDir ("base-plan-" + [guid]::NewGuid().ToString('N') + ".json")
     Start-Task '基建规划' (Join-Path $repo 'target/debug/dtnext-base-plan.exe') $argsList $resultFile
     Add-Line $taskOutput "完整输出（成功时为 JSON）：$resultFile"
-    $logTabs.SelectedTab = $taskLogPage
-    Select-DesktopPage $logPage
+    Show-DeskTask
 }
 $planRow = Add-Bar $planner
 $null = Add-Text $planRow '规划配置'
@@ -598,17 +683,18 @@ $saveRow = Add-Bar $planner
 $null = Add-Text $saveRow '快照 JSON'
 $saveInput = Add-Input $saveRow 380
 $null = Add-Button $saveRow '选择…' { Select-File $saveInput 'JSON 存档 (*.json)|*.json' }
+$maintenancePage = Add-Page '项目维护' '工具' '项目维护' '构建本地工具，或定位游戏与插件文件。'
+$buildCard = Add-Card $maintenancePage '开发环境' '构建服务和基建规划器，不会启动游戏。' 126
 $buildRow = Add-Bar $buildCard
 $buildButton = Add-Button $buildRow '构建桌面所需工具' {
     Start-Task '构建服务与基建规划器（离线）' (Get-Command cargo -ErrorAction Stop).Source @(
         'build','--offline','-p','dtnext-bin','--bin','dtnext','--bin','dtnext-base-plan')
-    $logTabs.SelectedTab = $taskLogPage
-    Select-DesktopPage $logPage
+    Show-DeskTask
 }
 $null = Add-Button $buildRow '插件源码' { Open-LocalFolder (Join-Path $repo 'tools/il2cpp-bridge/lua') }
 $null = Add-Button $buildRow '游戏安装目录' { Open-LocalFolder (Get-GameDir) }
 
-$replayPage = Add-Page '回放检查' '05  /  REPLAY' '战斗回放检查' '直接读取已有 Journal 或离线原生结果，不执行脚本、不启动客户端。'
+$replayPage = Add-Page '回放检查' '工具' '战斗回放检查' '直接读取已有 Journal 或离线原生结果，不执行脚本、不启动客户端。'
 $replayOutput = Add-Log $replayPage
 $replayOutput.Text = '选择准备好的 Journal 请求 JSON，或原生回放生成的 result.json。'
 $replayOutput.BackColor = $consoleBg
@@ -627,7 +713,7 @@ $null = Add-Text $replayFileRow 'JSON 文件'
 $battleFile = Add-Input $replayFileRow 375
 $null = Add-Button $replayFileRow '选择…' { Select-File $battleFile '回放 JSON (*.json)|*.json' }
 
-$strongholdPage = Add-Page '卫戍协议' '06  /  STRONGHOLD' '卫戍协议诊断' '查看本窗口服务的协作房间、房间详情和玩家所在房间；不关闭房间。'
+$strongholdPage = Add-Page '卫戍协议' '管理' '卫戍协议诊断' '查看本窗口服务的协作房间、房间详情和玩家所在房间；不关闭房间。'
 $strongholdOutput = Add-Log $strongholdPage
 $strongholdOutput.Text = '请先启动本地服务。房间列表每页 20 条。若发布未带卫戍数据，可在此选择规程配置。'
 $strongholdCard = Add-Card $strongholdPage '协作房间' '默认使用发布内置数据，可选用匹配的规程表，重启服务后生效。' 171
@@ -653,14 +739,8 @@ $null = Add-Text $strongholdConfigRow '规程配置'
 $strongholdConfig = Add-Input $strongholdConfigRow 360 $RegulationPath
 $strongholdBrowseConfig = Add-Button $strongholdConfigRow '可选…' { Select-File $strongholdConfig '规程 JSON (*.json)|*.json' }
 
-$logPage = Add-Page '日志' '07  /  OUTPUT' '运行日志' '服务与工具分开显示；完整的基建报告保存在 reports 目录。'
-$logTabs = [Windows.Forms.TabControl]::new()
-$logTabs.Dock = 'Fill'
-$logPage.Controls.Add($logTabs)
-$serviceLogPage = [Windows.Forms.TabPage]::new('服务')
-$taskLogPage = [Windows.Forms.TabPage]::new('工具')
-$logTabs.TabPages.Add($serviceLogPage)
-$logTabs.TabPages.Add($taskLogPage)
+$serviceLogPage = Add-Page '服务日志' '日志' '服务日志' '查看本窗口启动和管理的服务输出。'
+$taskLogPage = Add-Page '工具日志' '日志' '工具日志' '查看刚运行的工具输出，或打开 JSON 报告目录。'
 $serviceOutput = Add-Log $serviceLogPage
 $taskOutput = Add-Log $taskLogPage
 foreach ($logBox in @($serviceOutput, $taskOutput)) {
@@ -668,13 +748,13 @@ foreach ($logBox in @($serviceOutput, $taskOutput)) {
     $logBox.ForeColor = $consoleFg
     $logBox.Font = [Drawing.Font]::new('Consolas',10)
 }
-$logBar = Add-Bar $logPage
-$null = Add-Button $logBar '打开本次存档目录' {
+$serviceLogBar = Add-Bar $serviceLogPage
+$null = Add-Button $serviceLogBar '打开本次存档目录' {
     if (-not $script:runtime) { throw '本窗口尚未启动过服务。' }
     Open-LocalFolder $script:runtime.Work
 }
-
-$null = Add-Button $logBar '打开规划报告目录' { Open-LocalFolder (Join-Path $desktopHome 'reports') }
+$taskLogBar = Add-Bar $taskLogPage
+$null = Add-Button $taskLogBar '打开报告目录' { Open-LocalFolder (Join-Path $desktopHome 'reports') }
 
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 180
@@ -765,8 +845,9 @@ $timer.Add_Tick({
         $startButton.Enabled = -not $busy -and -not $op -and $releases.SelectedIndex -ge 0
         $stopButton.Enabled = $busy -and -not $script:service.StopRequested -and -not $op
         $privateButton.Enabled = $script:ready -and -not $op
-        $adminButton.Enabled = $script:ready -and -not $script:api
-        $strongholdQuery.Enabled = $adminButton.Enabled
+        $canQuery = $script:ready -and -not $script:api
+        foreach ($panel in $adminPanels) { $panel.Button.Enabled = $canQuery }
+        $strongholdQuery.Enabled = $canQuery
         $strongholdNext.Enabled = $strongholdQuery.Enabled -and $strongholdMode.SelectedIndex -eq 0 -and [bool]$script:roomCursor
         $strongholdMode.Enabled = -not $script:api
         $historyCatalogButton.Enabled = $assetProfileButton.Enabled = -not $op -and $releases.SelectedIndex -ge 0
@@ -781,9 +862,9 @@ $timer.Add_Tick({
             if ($script:ready -and $script:smokePhase -eq 0) {
                 $script:smokePhase = 1
                 Select-DesktopPage $admin
-                $adminButton.PerformClick()
+                $adminService.Button.PerformClick()
             } elseif ($script:smokePhase -eq 1 -and -not $script:api) {
-                if ($adminOutput.Text -notmatch '"players"') { throw ('管理查询没有得到预期字段：' + $adminOutput.Text) }
+                if ($adminService.Output.Text -notmatch '"players"') { throw ('管理查询没有得到预期字段：' + $adminService.Output.Text) }
                 $script:smokePhase = 3
                 Select-DesktopPage $strongholdPage
                 $strongholdQuery.PerformClick()
