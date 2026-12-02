@@ -335,6 +335,37 @@ checkin 的新增消费入口为显式离线调用，保留默认combat行为与
 
 ## 性能基准
 
+单关优先使用 release 版宿主。在 Windows 上加 `--low-latency` 可为这一个 worker 请求高性能调度。实际生效状态记录在 `probe/result.json` 的 `scheduling` 字段。该选项也可从 `battle-solver --verify-with` 传入。
+
+~~~powershell
+. ./scripts/env.ps1
+cargo build --release -p il2cpp-bridge --bin worker
+python -B tools/il2cpp-bridge/worker/simulate-replay.py --stage $worker --experimental --presentation-profile minimal --low-latency --batch-ticks 240 --request $request --output tmp/replay-single
+~~~
+
+对多个已准备好的 Journal 可以重复传 `--request`。worker 只初始化一次完整数据库，每局重新加载原生场景、编队和 Journal，上一场结束后卸载场景。带额外符文或固定编队的请求使用独立进程。每份请求保存原生结果、输入指纹与场景证据，共用进程出错时逐局使用独立进程复判。
+
+~~~powershell
+python -B tools/il2cpp-bridge/worker/simulate-replay.py --stage $worker --experimental --presentation-profile minimal --low-latency --batch-ticks 240 --request $first --request $second --output tmp/replay-series
+~~~
+
+批次根目录的 `result.json` 给出总墙钟、实际启动进程数和逐局报告路径。后续局的 `caseSeconds` 从上一局完成起计，包含卸载旧场景、加载新场景、完整逐帧演算和导出战报。首局还承担共享数据库初始化。单局命令沿用原有结果格式。
+
+如果求解器仍在生成操作，可以提前启动一颗 worker，只为下一场战斗预热。命令中的请求路径可暂不存在。看到输出目录生成 `ready.json` 后，将完整的 prepared request 从临时文件原子重命名到该路径。worker 会校验实际提交的数据、运行一场真实战斗并退出。`--prewarm-wait` 控制就绪后的等待秒数，战报的 `prewarm` 字段分别记录准备、请求至判分和整体耗时。
+
+~~~powershell
+python -B tools/il2cpp-bridge/worker/simulate-replay.py --prewarm --stage $worker --experimental --presentation-profile minimal --low-latency --batch-ticks 240 --request tmp/next-replay/request.json --output tmp/next-replay
+~~~
+
+2026-12-02 在 i9-14900HX、V079 引擎和相同胜局操作上串行测得以下中位数，单位为秒。独立进程两列各做 5 次交替测量，计入命令启动、数据库加载、战斗和写出结果；操作系统文件缓存保留。新版本的独立进程与连续回放开启 Windows 高性能调度。单次预热使用系统默认调度，各做 3 次。连续回放在同一进程插入另一种子的空操作败局，再测量相同胜局 3 次。
+
+| 关卡 | 旧 release 独立进程 | 新 release 独立进程 | 单次预热后提交至返回 | 连续回放中的后续胜局 |
+| --- | ---: | ---: | ---: | ---: |
+| 1-3 | 9.33 | 8.27 | 3.92 | 3.20 |
+| H8-4 | 22.97 | 19.06 | 16.01 | 14.27 |
+
+单次预热到就绪另用 4.71 秒和 4.80 秒。两关分别完整演算 3,844 帧和 13,616 帧；逐项核对结算、伤害与技能统计、部署实例及两路实际随机流的初末状态。完整数据库保留 61 张表，BuffTemplateDB 的 BSON 解码与官方支持异步读取的 FlatBuffer 表并行，完成后仍按原有顺序初始化。
+
 `benchmark-replay.py` 对显式指定的已验证录像分别测量原生 Python runner 和 checkin CLI。
 每种方式先预热一次，再串行交替测量，每次都新建进程。依赖 `psutil`，不改变正式执行器依赖。
 使用 `--stage`、`--request`、`--replay`、`--checkin`、`--expected` 和全新的 `--output` 明确提供路径；

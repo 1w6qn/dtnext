@@ -60,7 +60,7 @@ if #workerOmitDbTypes>0 then
  for i=1,#retainedDbTables do selected:SetValue(retainedDbTables[i],i-1) end
  tableField:SetValue(dbOptions,selected)
 end
-assert(CS.Torappu.DB.DBLoader.LoadTablesSync(true,false),'native synchronous DB loader failed')
+local dbLoad=workerLoadDb(tableField:GetValue(dbOptions),flags)
 local tables=tableField:GetValue(dbOptions)
 assert(tables~=nil and tables.Length>0,'configured DB list is empty')
 assert(tables.Length==#retainedDbTypes,'DB loader changed selected table count')
@@ -92,6 +92,7 @@ if workerSceneKey then
   and not formatted:find('<@',1,true) and formatted~='probe','native rich text style was not applied')
 end
 
+-- Per-battle state starts here. The warm replay runner shares only the preceding resource/DB setup.
 local advancedJson=workerAdvancedJson
 local getter=typeof(CS.Torappu.AIRL.AIRLBattleLoader):GetMethod('get_plainTextConverter',flags)
 local converter=getter:Invoke(nil,flags,nil,nil,nil)
@@ -483,8 +484,9 @@ local host=typeof(CS.Torappu.Battle.BattleController):GetField('m_externalPlugin
 assert(host:GetType():GetField('m_checker',flags):GetValue(host),'native tutorial checker not initialized')
 assert(math.abs(U.Time.fixedDeltaTime-0.03333330154418945)<0.000000001,'official fixed step changed')
 rows[#rows+1]='nativeTutorialCheckerInitialized=true'
-local countBefore=CS.Torappu.Battle.BattleController.fixedFrameCnt
-local playBefore=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+local battleClock=CS.Torappu.Battle.BattleController
+local countBefore=battleClock.fixedFrameCnt
+local playBefore=battleClock.fixedPlayTime:AsFloat()
 local importantAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.randomImp)
 local trivialAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial)
 workerPresentation.apply()
@@ -548,19 +550,22 @@ if workerNativeAutoDeploy then
  replaySavedHp=assert(controller.replayController,'native auto-deploy controller missing').savedRemainingLifePoint
  assert(type(replaySavedHp)=='number' and replaySavedHp>=0,'native saved life point unavailable')
 end
-while not controller.isFinished and not (isObservation and checkpointJson~='') do
+while not (isObservation and checkpointJson~='') do
+ if not controller.isPlaying then
+  assert(controller.isFinished,'native battle left playing without finish')
+  break
+ end
  if ticks>=workerMaxTicks then
-  local elapsed=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()-playBefore
+  local elapsed=battleClock.fixedPlayTime:AsFloat()-playBefore
   error(string.format('native battle exceeded explicit tick budget\nreplay-tick-budget-v1 ticks=%d elapsed=%.6f',ticks,elapsed))
  end
- assert(controller.isPlaying,'native battle left playing without finish')
  controller:ManualFrameTick(nil,false)
  ticks=ticks+1
  if workerNativeAutoDeploy then
   if not firstUnsyncedTick and controller:IsAutoBattleUnsync() then firstUnsyncedTick=ticks end
   if not firstBelowSavedHpTick and controller:GetLifePoint(controller.playerSide)<replaySavedHp then firstBelowSavedHpTick=ticks end
  end
- assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
+ assert(battleClock.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
  if checkpointTick and ticks<=checkpointTick then
   assert(not controller:IsAutoBattleUnsync(),'native replay prefix desynchronized before checkpoint')
   if ticks==checkpointTick then observeCheckpoint() end
@@ -577,9 +582,9 @@ while not controller.isFinished and not (isObservation and checkpointJson~='') d
  if isObservation and checkpointJson~='' then break end
  if ticks%workerBatchTicks==0 then
   workerPresentation.apply()
-  local c=CS.Torappu.Battle.BattleController.fixedFrameCnt
+  local c=countBefore+ticks
   coroutine.yield('native-battle-frame-'..ticks)
-  assert(CS.Torappu.Battle.BattleController.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
+  assert(battleClock.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
  end
 end
 if isObservation then
@@ -601,7 +606,7 @@ if isObservation then
 end
 assert(ticks>3,'native battle finished without real simulation')
 assert(not checkpointTick or checkpointJson~='','native battle finished before checkpoint')
-local playAfter=CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+local playAfter=battleClock.fixedPlayTime:AsFloat()
 assert(math.abs(playAfter-playBefore-ticks*U.Time.fixedDeltaTime)<0.001,'native fixed time differs from tick count')
 local replay=assert(controller.replayController,'native replay controller disappeared')
 local pending=replay:GetType():GetField('m_pendingLogs',flags):GetValue(replay)
@@ -655,7 +660,7 @@ local function dbNamesJson(names)
  for i=1,#names do values[i]=quote(names[i]) end
  return '['..table.concat(values,',')..']'
 end
-local dbProfileJson='{"name":'..quote(workerDbProfile)..',"configuredCount":'..configuredDbCount..',"retainedCount":'..#retainedDbTypes..',"omittedCount":'..#omittedDbTypes..',"retainedTypes":'..dbNamesJson(retainedDbTypes)..',"omittedTypes":'..dbNamesJson(omittedDbTypes)..'}'
+local dbProfileJson='{"name":'..quote(workerDbProfile)..',"configuredCount":'..configuredDbCount..',"retainedCount":'..#retainedDbTypes..',"omittedCount":'..#omittedDbTypes..',"retainedTypes":'..dbNamesJson(retainedDbTypes)..',"omittedTypes":'..dbNamesJson(omittedDbTypes)..',"loader":'..quote(dbLoad.loader)..',"parallelFlatBuffers":'..dbLoad.flatBuffers..',"loadSeconds":'..number(dbLoad.seconds)..'}'
 local rngStates='{"important":'..rngJson(importantState)..',"trivial":'..rngJson(trivialState)..'}'
 local rngAtStart='{"important":'..rngJson(importantAtStart)..',"trivial":'..rngJson(trivialAtStart)..'}'
 local presentationJson=workerPresentation.report()
@@ -695,4 +700,7 @@ rows[#rows+1]='pendingLogs='..pending.Count
 rows[#rows+1]='retryLogs='..retry.Count
 rows[#rows+1]='nativeStatsBytes='..#json
 rows[#rows+1]='battleStatsProduced=true'
+if workerReplayBatch then
+ return table.concat(rows,'\n'),controller.gameObject.scene.name,avgObject
+end
 return table.concat(rows,'\n')

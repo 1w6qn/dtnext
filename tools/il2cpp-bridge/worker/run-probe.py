@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 
 MAX_LOG = 2 * 1024 * 1024
@@ -23,6 +24,8 @@ REPORTED_EXCEPTION = re.compile(
 
 
 def _exception_heading(line, following):
+    if "Exception:" not in line:
+        return None
     match = MANAGED_EXCEPTION.match(line)
     if match:
         return match
@@ -66,9 +69,45 @@ def inspect_unity_log(lines, resource_failure_tokens=()):
     return found, resource_failure
 
 
+def _request_high_qos(process):
+    report = {"requested": "windows-high-qos", "platform": sys.platform, "verified": False}
+    if os.name != "nt":
+        return {**report, "reason": "HighQoS requires native Windows process scheduling"}
+    import ctypes
+    from ctypes import wintypes
+
+    class PowerThrottlingState(ctypes.Structure):
+        _fields_ = [("version", wintypes.DWORD), ("control", wintypes.DWORD), ("state", wintypes.DWORD)]
+
+    power_throttling, execution_speed = 4, 1
+    try:
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        read, write = api.GetProcessInformation, api.SetProcessInformation
+        for fn in (read, write):
+            fn.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.POINTER(PowerThrottlingState), wintypes.DWORD)
+            fn.restype = wintypes.BOOL
+        handle = int(process._handle)
+        settings = PowerThrottlingState(version=1)
+        args = (handle, power_throttling, ctypes.byref(settings), ctypes.sizeof(settings))
+        if not read(*args):
+            raise ctypes.WinError(ctypes.get_last_error())
+        settings.control |= execution_speed
+        settings.state &= ~execution_speed
+        if not write(*args):
+            raise ctypes.WinError(ctypes.get_last_error())
+        settings = PowerThrottlingState(version=1)
+        if not read(handle, power_throttling, ctypes.byref(settings), ctypes.sizeof(settings)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        report.update(controlMask=settings.control, stateMask=settings.state,
+                      verified=bool(settings.control & execution_speed) and not (settings.state & execution_speed))
+    except (AttributeError, OSError) as error:
+        report["reason"] = str(error)
+    return report
+
+
 def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump: bool,
         owned_process_exit: bool = False, *, max_unity_log: int = MAX_LOG,
-        resource_failure_tokens=()):
+        resource_failure_tokens=(), low_latency=False, cancel_event=None):
     if type(max_unity_log) is not int or not MAX_LOG <= max_unity_log <= MAX_UNITY_LOG:
         raise ValueError("Unity diagnostic budget must be 2..64 MiB")
     stage = stage.resolve(strict=True)
@@ -112,7 +151,12 @@ def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump:
                                    stderr=subprocess.STDOUT,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
+            scheduling = _request_high_qos(process) if low_latency else None
             while process.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    reason = "cancelled"
+                    process.kill()
+                    break
                 if time.monotonic() - begin > timeout + 5:
                     reason = "parent-timeout"
                     process.kill()
@@ -121,7 +165,11 @@ def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump:
                     reason = "log-limit"
                     process.kill()
                     break
-                time.sleep(0.05)
+                try:
+                    process.wait(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    continue
+                break
             code = process.wait(timeout=5)
         finally:
             if process.poll() is None:
@@ -186,6 +234,10 @@ def run(stage: Path, output: Path, script: Path | None, timeout: int, skip_pump:
                "exceptions": exceptions, "diagnosticErrors": diagnostic_errors,
                "resourceFailure": resource_failure, "stage": str(stage),
                "script": str(script) if script else "built-in native object / Null graphics probe"}
+    if scheduling is not None:
+        summary["scheduling"] = scheduling
+    if cancel_event is not None:
+        summary["processId"] = process.pid
     (output / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
                                       encoding="utf-8")
     return summary
@@ -196,6 +248,7 @@ def main():
     parser.add_argument("--stage", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--script", type=Path)
+    parser.add_argument("--low-latency", action="store_true", help="Request Windows HighQoS for the worker process")
     parser.add_argument("--timeout", default=20, type=int, choices=range(2, 121))
     parser.add_argument("--skip-pump", action="store_true",
                         help="Diagnostic: enter Unity without any IL2CPP pump hook")
@@ -204,7 +257,7 @@ def main():
     args = parser.parse_args()
     try:
         result = run(args.stage, args.output, args.script, args.timeout, args.skip_pump,
-                     args.owned_process_exit)
+                     args.owned_process_exit, low_latency=args.low_latency)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
         print(json.dumps({"status": "invalid", "engineReady": False, "error": str(error)}))
         return 2

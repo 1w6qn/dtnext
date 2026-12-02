@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 import stat
 import struct
+import sys
 
 from replay_input import MAX_OPERATIONS, MAX_REQUEST_BYTES, ReplayInputError, build_bindings, parse_request
 
@@ -224,8 +225,12 @@ def validate_result(value, request, max_ticks, db_profile="full", presentation_p
     return result
 
 
+LUA_STRING_BYTES = tuple(chr(byte) if 32 <= byte < 127 and chr(byte) not in '"\\'
+                         else f"\\{byte:03d}" for byte in range(256))
+
+
 def lua_string(value):
-    return '"' + "".join(f"\\{byte:03d}" for byte in value.encode("utf8")) + '"'
+    return '"' + "".join(map(LUA_STRING_BYTES.__getitem__, value.encode("utf8"))) + '"'
 
 
 def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full", presentation_profile="full"):
@@ -252,6 +257,8 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
     prefix += f"\nlocal workerMaxTicks={max_ticks}\nlocal workerBatchTicks={batch_ticks}\n"
     prefix += "local workerDbProfile=" + lua_string(db_profile) + "\n"
     prefix += "local workerOmitDbTypes={" + ",".join(lua_string(name) for name in omitted_db_types) + "}\n"
+    db_source = (Path(__file__).parent.parent / "lua/worker/db.lua").read_text(encoding="utf8")
+    prefix += "local workerLoadDb=(function()\n" + db_source + "\nend)()\n"
     rng_source = (Path(__file__).parent.parent / "lua/runtime/battle/rng.lua").read_text(encoding="utf8")
     prefix += "local workerRng=(function()\n" + rng_source + "\nend)()\n"
     presentation_source = (Path(__file__).parent.parent / "lua/worker/presentation.lua").read_text(encoding="utf8")
@@ -284,18 +291,19 @@ def _read(path, maximum):
 
 def _json(data):
     def pairs(items):
-        result = {}
-        for key, value in items:
-            _need(key not in result, "Duplicate native JSON key")
-            result[key] = value
+        result = dict(items)
+        _need(len(result) == len(items), "Duplicate native JSON key")
         return result
     def constant(_value):
         raise NativeReplayError("Nonfinite native JSON number")
     return json.loads(data.decode("utf-8-sig"), object_pairs_hook=pairs, parse_constant=constant)
 
 
-def _stage(stage):
-    manifest = _json(_read(stage / "stage-manifest.json", MAX_MANIFEST_BYTES))
+def _stage(stage, cache=None):
+    raw = _read(stage / "stage-manifest.json", MAX_MANIFEST_BYTES)
+    if cache and cache["stage"] == stage and cache["raw"] == raw:
+        return cache["verified"]
+    manifest = _json(raw)
     _need(manifest.get("schemaVersion") == 1 and manifest.get("engineReady") is False
           and Path(manifest["output"]).resolve() == stage, "Explicit isolated stage manifest is required")
     source = Path(manifest["gameDir"]).resolve(strict=True)
@@ -316,6 +324,8 @@ def _stage(stage):
     assembly = [row for row in manifest.get("files", []) if Path(row["destination"]).name == "GameAssembly.dll"]
     _need(len(assembly) == 1 and assembly[0].get("stagedSha256") == GAME_ASSEMBLY_SHA256,
           "Only the explicitly validated GameAssembly build is supported")
+    if cache is not None:
+        cache.update(stage=stage, raw=raw, verified=(manifest, source))
     return manifest, source
 
 
@@ -493,7 +503,42 @@ def roguelike_snapshot(request, artifact, request_sha):
 def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
              presentation_profile="full", *, experimental=False, native_auto_deploy=False,
              predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None,
-             roguelike_context=None):
+             roguelike_context=None, low_latency=False):
+    job = _replay_job(stage, request_bytes, output, timeout, max_ticks, batch_ticks, db_profile,
+                      presentation_profile, experimental=experimental, native_auto_deploy=native_auto_deploy,
+                      predict_tick=predict_tick, observe_tick=observe_tick, checkpoint_proof=checkpoint_proof,
+                      rewind_operation=rewind_operation, roguelike_context=roguelike_context)
+    task = next(job)
+    probe_dir = task["output"] / "probe"
+    probe = RUNNER.run(task["stage"], probe_dir, task["output"] / "replay-task.lua", task["timeout"], False, True,
+                       max_unity_log=task["logLimit"], resource_failure_tokens=RESOURCE_FAILURES, low_latency=low_latency)
+    return _finish_replay(job, probe, probe_dir, 0)
+
+
+def _finish_replay(job, probe, probe_dir, index):
+    try:
+        job.send((probe, probe_dir, index))
+    except StopIteration as done:
+        return done.value
+    raise RuntimeError("Replay unexpectedly requested a second execution")
+
+
+def _verify_presentation_stage(stage, manifest, profile):
+    if profile == "minimal":
+        audio = manifest.get("audioSettingsProfile", {})
+        _need(audio.get("profileName") == "stock-global-f1-worker-disable-audio-v1"
+              and audio.get("targetDisableAudio") is True and audio.get("typedRoundtripVerified") is True
+              and audio.get("metadataPreserved") is True and _integer(audio.get("fieldOffset"), 0, 16 * 1024 * 1024),
+              "Minimal presentation requires an explicitly staged native audio-disabled profile")
+        manager = _read(stage / "worker_Data/globalgamemanagers", 16 * 1024 * 1024)
+        _need(audio["fieldOffset"] < len(manager) and manager[audio["fieldOffset"]] == 1,
+              "Native audio-disable field differs from verified stage evidence")
+
+
+def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
+                presentation_profile="full", *, experimental=False, native_auto_deploy=False,
+                predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None,
+                roguelike_context=None, stage_cache=None):
     _db_profile_names(db_profile)
     _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
           "Unknown presentation profile")
@@ -556,19 +601,11 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     _no_reparse(stage)
     _no_reparse(output)
     stage = stage.resolve(strict=True)
-    manifest, source = _stage(stage)
+    manifest, source = _stage(stage, stage_cache)
     scene_provenance = _experimental_scene(stage, request) if experimental else None
     if scene_provenance:
         bindings["sceneKey"] = scene_provenance["sceneKey"]
-    if presentation_profile == "minimal":
-        audio = manifest.get("audioSettingsProfile", {})
-        _need(audio.get("profileName") == "stock-global-f1-worker-disable-audio-v1"
-              and audio.get("targetDisableAudio") is True and audio.get("typedRoundtripVerified") is True
-              and audio.get("metadataPreserved") is True and _integer(audio.get("fieldOffset"), 0, 16 * 1024 * 1024),
-              "Minimal presentation requires an explicitly staged native audio-disabled profile")
-        manager = _read(stage / "worker_Data/globalgamemanagers", 16 * 1024 * 1024)
-        _need(audio["fieldOffset"] < len(manager) and manager[audio["fieldOffset"]] == 1,
-              "Native audio-disable field differs from verified stage evidence")
+    _verify_presentation_stage(stage, manifest, presentation_profile)
     output = output.resolve(strict=False)
     _need(output != source and source not in output.parents, "Output must not enter installed client")
     _need(output != stage and output not in stage.parents and stage not in output.parents,
@@ -583,10 +620,12 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     if experimental:
         # Dense long battles can exceed 32 MiB before natural settlement.
         unity_log_limit = RUNNER.MAX_UNITY_LOG if timeout > 120 else 32 * 1024 * 1024
-    probe = RUNNER.run(stage, output / "probe", output / "replay-task.lua", timeout, False, True,
-                       max_unity_log=unity_log_limit, resource_failure_tokens=RESOURCE_FAILURES)
+    probe, probe_dir, probe_index = yield {
+        "stage": stage, "output": output, "bindings": bindings, "timeout": timeout, "ticks": max_ticks,
+        "logLimit": unity_log_limit, "requestSha256": src_hash,
+    }
     result = {"schemaVersion": 1, "source": "native-il2cpp", "status": "blocked", "completed": False,
-              "battleStatsProduced": False, "probeReport": str(output / "probe/result.json")}
+              "battleStatsProduced": False, "probeReport": str(probe_dir / "result.json")}
     budget = replay_budget_diagnostic(probe, timeout, max_ticks)
     if budget is not None:
         result["replayBudget"] = budget
@@ -609,8 +648,12 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
         _need(raw.get("blockedNetworkCalls") == 0, "Native task attempted a network operation")
         details = raw.get("details", {})
         marker = "native-replay-checkpoint-v1" if observing else "native-replay-stats-v1"
-        _need(details.get("results") and details["results"][0].startswith(marker + "\n"),
+        reports = details.get("results") or []
+        _need(len(reports) > probe_index and reports[probe_index].startswith(marker + "\n"),
               "Native task did not finish the expected battle/stats pipeline")
+        if probe_dir != output / "probe":
+            _need("sessionRequestSha256=" + src_hash in reports[probe_index].splitlines(),
+                  "Native batch case differs from the prepared request")
         native_bytes = _read(destination, MAX_RESULT_BYTES)
         raw_result = _json(native_bytes)
         witness_engine = {"gameAssemblySha256": GAME_ASSEMBLY_SHA256, "resourceIndexSha256": RESOURCE_INDEX_SHA256,
@@ -703,14 +746,30 @@ def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_t
     return result
 
 
+def simulate_batch(stage, requests, output, **options):
+    import replay_batch
+    return replay_batch.run(sys.modules.get(__name__) or importlib.import_module("simulate-replay"),
+                            stage, requests, output, **options)
+
+
+def simulate_prewarmed(stage, request_file, output, **options):
+    import prewarm_replay
+    return prewarm_replay.run(sys.modules.get(__name__) or importlib.import_module("simulate-replay"),
+                              stage, request_file, output, **options)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
-    parser.add_argument("--request", type=Path, required=True, help="Explicit prepare-replay.mjs output; no account config")
+    parser.add_argument("--request", type=Path, action="append", required=True,
+                        help="Prepared Journal. Repeat for sequential strict replays with a fresh scene for each")
     parser.add_argument("--output", type=Path, required=True, help="New isolated result directory")
     parser.add_argument("--timeout", type=int, help="Explicit wall limit; experimental defaults scale to the tick budget")
     parser.add_argument("--max-ticks", type=int, help="Explicit tick limit; experimental defaults scale to the Journal duration")
     parser.add_argument("--batch-ticks", type=int, default=120)
+    parser.add_argument("--low-latency", action="store_true", help="Request Windows HighQoS for each native worker")
+    parser.add_argument("--prewarm", action="store_true", help="Boot one native player and wait for one prepared JSON file after ready.json")
+    parser.add_argument("--prewarm-wait", type=int, help="Seconds to wait for input after readiness, within --timeout (default 30)")
     parser.add_argument("--db-profile", choices=tuple(DB_PROFILES), default="full",
                         help="Opt-in experimental DB omissions for the verified 1-7 fixture; default full")
     parser.add_argument("--presentation-profile", choices=PRESENTATION_PROFILES, default="full",
@@ -733,18 +792,33 @@ def main():
             _need(isinstance(doc, dict) and isinstance(doc.get("checkpointProof"), dict),
                   "Invalid native checkpoint proof")
             proof = doc["checkpointProof"]
-        result = simulate(args.stage, _read(args.request, MAX_REQUEST_BYTES), args.output,
-                          args.timeout, args.max_ticks, args.batch_ticks, args.db_profile, args.presentation_profile,
-                          experimental=args.experimental, native_auto_deploy=args.native_auto_deploy,
-                          predict_tick=args.predict_from_tick, observe_tick=args.observe_at_tick,
-                          checkpoint_proof=proof, rewind_operation=args.rewind_to_operation,
-                          roguelike_context=_json(_read(args.roguelike_context, 256 * 1024)) if args.roguelike_context else None)
+        options = dict(timeout=args.timeout, max_ticks=args.max_ticks, batch_ticks=args.batch_ticks,
+                       db_profile=args.db_profile, presentation_profile=args.presentation_profile,
+                       experimental=args.experimental, low_latency=args.low_latency)
+        _need(args.prewarm or args.prewarm_wait is None, "--prewarm-wait requires --prewarm")
+        if args.prewarm:
+            _need(len(args.request) == 1 and not args.native_auto_deploy and all(value is None for value in
+                  (args.predict_from_tick, args.observe_at_tick, args.rewind_to_operation, args.roguelike_context, proof)),
+                  "Prewarm requires one ordinary strict replay")
+            result = simulate_prewarmed(args.stage, args.request[0], args.output, **options,
+                                        wait_seconds=30 if args.prewarm_wait is None else args.prewarm_wait)
+        elif len(args.request) == 1:
+            result = simulate(args.stage, _read(args.request[0], MAX_REQUEST_BYTES), args.output, **options,
+                              native_auto_deploy=args.native_auto_deploy,
+                              predict_tick=args.predict_from_tick, observe_tick=args.observe_at_tick,
+                              checkpoint_proof=proof, rewind_operation=args.rewind_to_operation,
+                              roguelike_context=_json(_read(args.roguelike_context, 256 * 1024)) if args.roguelike_context else None)
+        else:
+            _need(not args.native_auto_deploy and all(value is None for value in
+                  (args.predict_from_tick, args.observe_at_tick, args.rewind_to_operation, args.roguelike_context, proof)),
+                  "Multiple requests require ordinary strict replay mode")
+            result = simulate_batch(args.stage, [_read(path, MAX_REQUEST_BYTES) for path in args.request], args.output, **options)
     except (NativeReplayError, ReplayInputError, ValueError, OSError, KeyError, RecursionError) as error:
         print(json.dumps({"status": "invalid", "completed": False, "battleStatsProduced": False,
                           "error": str(error)[:1000]}, ensure_ascii=False))
         return 2
     print(json.dumps({"status": result["status"], "completed": result["completed"],
-                      "battleStatsProduced": result["battleStatsProduced"],
+                      "battleStatsProduced": result.get("battleStatsProduced", result["completed"]),
                       "report": str(args.output.resolve() / "result.json")}, ensure_ascii=False))
     return 0 if result["completed"] else 3
 

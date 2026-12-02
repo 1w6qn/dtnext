@@ -6,6 +6,9 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   tokenTiles, owners = tokenTiles or {}, owners or {}
   protectedTypes = protectedTypes or {}
   local watchProtected = next(protectedTypes) ~= nil
+  local watchHealth = next(emergencySkills) ~= nil
+  local firstSkillAt = math.huge
+  for id in pairs(selected) do firstSkillAt = math.min(firstSkillAt, notBefore[id] or 0) end
   local lastProtected, hitCells, hitCellCount = {}, {}, 0
   local protectedSeen = {}
   local side = controller.playerSide
@@ -40,7 +43,10 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
   end
   if deployOnReady then
-    for i = 1, pending.Count do ordered[i] = pending:Dequeue() end
+    for i = 1, pending.Count do
+      local op = pending:Dequeue()
+      ordered[i] = {op=op, deployKey=json.SerializeObject(op.op) == '0' and op.signiture.uniqueId}
+    end
   end
   local function size(list)
     return assert(list.Count or list.Length or list.count, 'native collection count unavailable')
@@ -51,14 +57,15 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     assert(f:write(data)); assert(f:close()); assert(os.rename(path .. '.partial', path))
   end
   local function scheduleHead(at)
-    local op = ordered[nextPlanned]
-    if not op or pending.Count ~= 0 or retry.Count ~= 0 then return end
-    if json.SerializeObject(op.op) == '0' then
+    local head = ordered[nextPlanned]
+    if not head or pending.Count ~= 0 or retry.Count ~= 0 then return end
+    local op = head.op
+    if head.deployKey then
       local cards = controller:GetDeck(side).cards
       local ready = false
       for i = 0, size(cards) - 1 do
         local card = cards[i]
-        if card and card.uniqueId == op.signiture.uniqueId then
+        if card and card.uniqueId == head.deployKey then
           ready = card.readyToSpawn == true
           break
         end
@@ -185,7 +192,6 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
   end
   local function emergency(at, units)
-    if not next(emergencySkills) then return false end
     local wounded, hitTogether, critical = 0, 0, false
     local current = {}
     for i = 0, size(units) - 1 do
@@ -300,13 +306,15 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
     if refillEnabled then settleTicket(at) end
     if watchProtected then observeProtected(at) end
-    if controller.isFinished or at > lastSecond then return end
+    if at > lastSecond then return end
     if deployOnReady then scheduleHead(at) end
-    local units = controller.unitManager.characters
+    if not inFlight and extraCount() >= extraBudget then return end
+    local units = (refillEnabled or watchHealth or at >= firstSkillAt) and controller.unitManager.characters
     if refillEnabled then refill(at, units) end
     if extraCount() >= extraBudget then return end
-    local threatened = emergency(at, units)
+    local threatened = watchHealth and emergency(at, units)
     local guarding = phaseWindow(at)
+    if at < firstSkillAt then return end
     local currentStances = {}
     for i = 0, size(units) - 1 do
       local unit = units[i]

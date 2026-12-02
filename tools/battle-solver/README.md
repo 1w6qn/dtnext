@@ -8,11 +8,11 @@
 
 ```powershell
 . ./scripts/env.ps1
-cargo build -p battle-solver
+cargo build --release -p battle-solver
 $player = "D:/GameData/player.json"
 $levels = "D:/GameData/zh_CN/gamedata/levels"
 $worker = "D:/workers/v079/slot-0"
-.\target\debug\battle-solver.exe --stage H8-4 --roster $player --levels $levels --verify-with $worker --goal perfect --seed 17 --max-evaluations 15 --native-candidates 5 --max-actions 150 --max-seconds 1150
+.\target\release\battle-solver.exe --stage H8-4 --roster $player --levels $levels --verify-with $worker --low-latency --goal perfect --seed 17 --max-evaluations 15 --native-candidates 5 --max-actions 150 --max-seconds 1150
 ```
 
 - 关卡接受编号或 stageId。H8-4 的地图在 `obt/hard/level_hard_08-04.json`，也接受用双下划线展开目录的文件名，或直接指定该 JSON。
@@ -20,6 +20,7 @@ $worker = "D:/workers/v079/slot-0"
 - 缺省内容包跟随 `data/resources/current.json`，可用 `--package` 指定已索引内容包。[内容包说明](../../docs/data/01-tables.md)
 - `--max-squad`、`--max-actions`、`--max-seconds` 分别限制编队人数、玩家操作数与最后可操作的游戏秒数。`--max-evaluations` 限制快速评估的草案数，`--native-candidates` 限制原生候选数。可重复传入 `--verify-with`，每个路径必须是独立的 worker 副本。并行批次完成后即检查是否已达标。
 - `--json` 输出结构化结果。`--native-output` 可指定新的证据目录。目录下的 `solution.json` 保存最佳结果，每个评估目录保存当时提议的操作与原生报告。部署格的行、列从 0 开始，原点在左下角。
+- 在 Windows 上专门求解一个关卡时可加 `--low-latency`，候选生成与最终复放都会向系统请求该 worker 的高性能调度。
 - `--continue-from` 可将同关卡、内容包、种子、目标和干员练度的既有搜索用作下一次的起点。程序重新验证新方案。`--draft-index N` 可单独导出指定编号的原生候选，用于把实战评估交给冻结测评集。
 
 ## 搜索与判定
@@ -33,7 +34,7 @@ $worker = "D:/workers/v079/slot-0"
 不提供 worker 时，含乌萨斯平民的关卡返回待验证候选 `candidate`。普通静态关卡可以使用轻量模拟搜索，结果标为 `predicted`。下面的命令可直接使用示例练度。轻量模型用格点寻路和 0.25 秒步长模拟伤害、治疗、阻挡、费用和已建模技能，输出会列出相关限制。[战斗机制知识库](../../docs/kb/index.md#combat)
 
 ```powershell
-.\target\debug\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
+.\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
 ```
 
 `not-found` 表示预算内未达标，`unverified` 表示现有回放未能给出达标证明。达标返回退出码 0，未找到返回 1，待验证、资源不足或输入错误返回 2。原生搜索需要所选地图的场景和所用干员资源。条件出兵、额外路线和战中分支可能改变实际目标数，这时 `exactEnemyCount` 为 false，通关以原生结算为准。冻结阵容从同版皮肤表与形态表还原升变干员，使用基底实例和对应形态的技能。输入须使用自有干员。
@@ -44,7 +45,7 @@ $worker = "D:/workers/v079/slot-0"
 
 ```powershell
 $pkg = "D:/GameData/indexed-package"
-python -B tools/battle-solver/mainline_benchmark.py --requests D:/native-batch/requests --solver target/debug/battle-solver.exe --package $pkg --levels $levels --characters D:/GameData/zh_CN/gamedata/excel/character_table.json --worker $worker --output tmp/mainline-evaluation
+python -B tools/battle-solver/mainline_benchmark.py --requests D:/native-batch/requests --solver target/release/battle-solver.exe --package $pkg --levels $levels --characters D:/GameData/zh_CN/gamedata/excel/character_table.json --worker $worker --output tmp/mainline-evaluation
 ```
 
 `benchmark.py` 读取仓库 1-7 V079 正式组的名单、技能、种子、目标与操作预算，在各自独立的原生战斗中逐例计分。同条件可以复用求解器自己生成的候选，八个种子分别由现有裁判核对。[测评集及评分规则](../battle-eval/README.md)

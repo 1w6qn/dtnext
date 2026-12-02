@@ -26,7 +26,9 @@ for path in sorted(STAGE.rglob('*')):
     rel=path.relative_to(STAGE)
     group='resources' if rel.as_posix().startswith('worker_Data/StreamingAssets/AB/') else 'core'
     groups[group].append((path,str(STAGE_ARC/PurePosixPath(rel.as_posix()))))
-for rel in ('worker/prepare-replay.mjs','worker/simulate-replay.py','worker/run-probe.py','worker/replay_input.py','lua/worker/replay.lua','lua/runtime/battle/rng.lua','lua/worker/presentation.lua'):
+for rel in ('worker/prepare-replay.mjs','worker/simulate-replay.py','worker/run-probe.py','worker/replay_input.py',
+            'worker/local_resources.py','worker/prewarm_replay.py','worker/replay_batch.py','lua/worker/replay.lua','lua/worker/prewarm.lua',
+            'lua/worker/replay_batch.lua','lua/runtime/battle/rng.lua','lua/worker/db.lua','lua/worker/presentation.lua'):
     groups['core'].append((BRIDGE/rel,'drive-d/develop/DoctorateNext/tools/il2cpp-bridge/'+rel))
 for name in ('python.exe','python3.dll','python314.dll','vcruntime140.dll','vcruntime140_1.dll','LICENSE.txt'):
     groups['core'].append((PY/name,'drive-d/runtime/python/'+name))

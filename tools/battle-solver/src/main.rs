@@ -58,6 +58,9 @@ struct Args {
     /// 原生 worker 目录。可多次指定已准备好所选场景的独立副本并行搜索
     #[arg(long, value_name = "WORKER_DIR")]
     verify_with: Vec<PathBuf>,
+    /// 优先降低单关原生耗时，在 Windows 为该 worker 请求高性能调度
+    #[arg(long, requires = "verify_with")]
+    low_latency: bool,
     /// 保存原生复验过程的新目录，缺省在 tmp 下创建
     #[arg(long, requires = "verify_with")]
     native_output: Option<PathBuf>,
@@ -141,15 +144,20 @@ fn report(
     })
 }
 
-fn verify(worker: &Path, directory: &Path, candidate: &Value) -> Result<Value> {
+fn verify(worker: &Path, directory: &Path, candidate: &Value, low_latency: bool) -> Result<Value> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("verify_native.py");
-    let mut child = Command::new("python")
+    let mut command = Command::new("python");
+    command
         .arg("-B")
         .arg(script)
         .arg("--worker")
         .arg(worker)
         .arg("--output")
-        .arg(directory)
+        .arg(directory);
+    if low_latency {
+        command.arg("--low-latency");
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

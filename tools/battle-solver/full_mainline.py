@@ -127,7 +127,7 @@ def evaluate(args, row, worker, problems, chars):
     if row["isPredefined"] or row["isHardPredefined"]:
         output = directory / f"preset-{time.time_ns()}"
         try:
-            fixed = run_predefined(row, args.seed, worker, output, args.engine)
+            fixed = run_predefined(row, args.seed, worker, output, args.engine, low_latency=args.low_latency)
         except (ValueError, OSError, RuntimeError, KeyError) as error:
             return {**row, "input": "predefined", "status": "unscored", "attempts": [], "reason": str(error)}
         trial = {"index": "predefined", "status": fixed["status"], "seconds": fixed["wallSeconds"],
@@ -188,7 +188,7 @@ def evaluate(args, row, worker, problems, chars):
                 start = time.monotonic()
                 # An interrupted attempt keeps its diagnostics. Write fresh evidence separately.
                 evidence = path / f"run-{time.time_ns()}"
-                result = verify(plan, worker, evidence)
+                result = verify(plan, worker, evidence, low_latency=args.low_latency)
                 save(path / "result.json", result)
                 grade, outcome = native_grade(result, args.engine, row)
                 trial = {"index": index, "policy": key, "status": grade,
@@ -261,6 +261,7 @@ def main():
     inputs.add_argument("--frozen", type=Path, help="Complete operation-free corpus export for these stages")
     p.add_argument("--catalog", type=Path, default=CORPUS.with_name("v079-stage-catalog.json"))
     p.add_argument("--worker", action="append", type=Path, required=True)
+    p.add_argument("--low-latency", action="store_true", help="Request high-performance scheduling for each native worker")
     p.add_argument("--min-free-mib", type=int, default=0,
                    help="Defer new workers below this amount of available memory when sharing the host")
     p.add_argument("--stage", action="append", help="Re-evaluate particular full stage IDs; default is the entire inventory")

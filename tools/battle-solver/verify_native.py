@@ -195,11 +195,11 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
     return runner
 
 
-def run_native(worker, output, request, manifest, prepared, driver):
+def run_native(worker, output, request, manifest, prepared, driver, *, low_latency=False):
     runner = generation_runner(*driver) if driver is not None else importlib.import_module("simulate-replay")
     audio = manifest.get("audioSettingsProfile") or {}
     experimental = prepared["stageId"] != replay_input.SUPPORTED_STAGE
-    options = {"experimental": experimental, "batch_ticks": 240,
+    options = {"experimental": experimental, "batch_ticks": 240, "low_latency": low_latency,
                "presentation_profile": "minimal" if experimental or audio.get("targetDisableAudio") is True else "full"}
     if experimental:
         # H8-4 can run past ten minutes even when all player commands occur early.
@@ -254,11 +254,11 @@ def run_native(worker, output, request, manifest, prepared, driver):
     return native
 
 
-def verify_once(plan, worker, output, driver=None):
+def verify_once(plan, worker, output, driver=None, *, low_latency=False):
     request = compile_request(plan)
     prepared = replay_input.parse_request(request, experimental=plan["stageId"] != replay_input.SUPPORTED_STAGE)
     manifest = json.loads((worker / "stage-manifest.json").read_text(encoding="utf-8-sig"))
-    native = run_native(worker, output, request, manifest, prepared, driver)
+    native = run_native(worker, output, request, manifest, prepared, driver, low_latency=low_latency)
     with (output / "request.json").open("xb") as saved:
         saved.write(request)
 
@@ -386,7 +386,7 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
     return result, added, replaced, called, consumed, side_effects
 
 
-def verify(plan, worker, output):
+def verify(plan, worker, output, *, low_latency=False):
     if plan["stageId"] == replay_input.SUPPORTED_STAGE:
         level_id = replay_input.SUPPORTED_LEVEL
     else:
@@ -407,13 +407,13 @@ def verify(plan, worker, output):
     plan = {**plan, "actions": bounded}
     prior = plan.get("native") or {}
     if prior.get("strictReplayed") and not truncated and prior.get("resolvedActions") == bounded:
-        return verify_once(plan, worker, output)
+        return verify_once(plan, worker, output, low_latency=low_latency)
     deploy_on_ready = plan.get("deployOnReady", False)
     redeploy = plan.get("redeploy", False)
     if type(deploy_on_ready) is not bool or type(redeploy) is not bool:
         raise replay_input.ReplayInputError("deployOnReady 和 redeploy 必须为布尔值")
     if not any(k in plan for k in ("autoSkills", "emergencySkills", "skillNotBefore", "stanceSkills", "reserves", "phaseGuards", "tokenTiles", "protectedTypes")) and not deploy_on_ready and not redeploy:
-        return verify_once(plan, worker, output)
+        return verify_once(plan, worker, output, low_latency=low_latency)
     roster = {unit["charId"] for unit in plan["squad"]}
     def names(key, values):
         if (type(values) is not list or len(values) > 12 or any(type(i) is not str or i not in roster for i in values)
@@ -468,7 +468,8 @@ def verify(plan, worker, output):
     generation = output / "generation"
     observed = verify_once(plan, worker, generation, (selected, cap - len(bounded), last_second, deploy_on_ready,
                                                      redeploy, emergency, not_before, stances, reserves,
-                                                     guard_enemies, guard_skills, token_tiles, keys, protected_types))
+                                                     guard_enemies, guard_skills, token_tiles, keys, protected_types),
+                           low_latency=low_latency)
     observed["strictReplayRequired"] = True
     progress = generation / "solver-feedback.json.progress.json"
     if progress.is_file():
@@ -513,7 +514,8 @@ def verify(plan, worker, output):
                         and (not plan.get("exactEnemyCount", True) or raw["killedEnemies"] == plan["expectedEnemies"]))
     if not (truncated or observed["status"] == "verified" or possible_win):
         return observed
-    strict = verify_once({**plan, "actions": within_limits, "nativeTokenCards": cards}, worker, output / "strict")
+    strict = verify_once({**plan, "actions": within_limits, "nativeTokenCards": cards}, worker, output / "strict",
+                         low_latency=low_latency)
     if side_effects and not truncated and strict["status"] in ("verified", "not-cleared") and any(
             strict.get(k) != raw.get(k) for k in ("remainingLife", "killedEnemies", "validKilledEnemies", "missedEnemies", "gameResult")):
         strict = {**strict, "status": "error", "error": "包含原生召唤物撤离的动作在普通回放中出现结算差异"}
@@ -529,6 +531,7 @@ def verify(plan, worker, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", type=Path, required=True)
+    parser.add_argument("--low-latency", action="store_true")
     parser.add_argument("--output", type=Path, required=True, help="New directory for native evidence")
     args = parser.parse_args()
     try:
@@ -536,7 +539,7 @@ def main():
         if len(raw) > replay_input.MAX_REQUEST_BYTES:
             raise replay_input.ReplayInputError("候选输入超过回放大小上限")
         plan = json.loads(raw.decode("utf-8-sig"))
-        result = verify(plan, args.worker, args.output)
+        result = verify(plan, args.worker, args.output, low_latency=args.low_latency)
     except replay_input.ReplayInputError as error:
         result = {"status": "unsupported", "error": str(error)}
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError, OverflowError) as error:
