@@ -397,7 +397,9 @@ impl<'a> SeatBoard<'a> {
                 refresh_price: number(economy, "refreshPrice") as u8,
                 goods_type: u8::from(special),
                 free_refreshes: number(economy, "freeRefreshCnt") as i8,
-                special_refresh: special || list(&economy["bondRefreshes"]).next().is_some(),
+                special_refresh: special
+                    || list(&economy["bondRefreshes"]).next().is_some()
+                    || list(&economy["preferentialRefreshes"]).next().is_some(),
                 goods: &self.goods,
                 refresh_sequence: number(economy, "refreshSeq") as u8,
             },

@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{effects::{is_coin_jar, is_round_projection, round_promotion_bonus}, AutoChessData};
+use super::{
+    AutoChessData,
+    effects::{is_coin_jar, is_round_projection, round_equipment_bonus, round_promotion_bonus},
+};
 use crate::RuleError;
 
 const CHAR: u8 = 0;
@@ -131,6 +134,10 @@ pub struct Economy {
     pending_promotion_shops: VecDeque<BTreeMap<i32, ShopGood>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     promotion_bonus: Option<RoundPromotionBonus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equipment_promotion_bonus: Option<RoundPromotionBonus>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    preferential_refreshes: VecDeque<String>,
     pub characters: BTreeMap<i32, Character>,
     pub equipment: BTreeMap<i32, Equipment>,
     pub positions: BTreeMap<i32, Position>,
@@ -164,6 +171,8 @@ impl Economy {
             special_goods: BTreeMap::new(),
             pending_promotion_shops: VecDeque::new(),
             promotion_bonus: None,
+            equipment_promotion_bonus: None,
+            preferential_refreshes: VecDeque::new(),
             characters: BTreeMap::new(),
             equipment: BTreeMap::new(),
             positions: BTreeMap::new(),
@@ -207,6 +216,13 @@ impl Economy {
             round_promotion_bonus(season, band_id)?
                 .map(|(before_award, extra_choices)| RoundPromotionBonus { before_award, extra_choices })
         };
+        next.equipment_promotion_bonus =
+            round_equipment_bonus(season, band_id)?.map(|(before_award, extra_choices)| {
+                RoundPromotionBonus {
+                    before_award,
+                    extra_choices,
+                }
+            });
         if !data.is_legacy() {
             for item in next.equipment.values_mut() {
                 if is_coin_jar(season, &item.chess_id) {
@@ -663,6 +679,17 @@ impl Economy {
         Ok(candidates[index].chess_id.clone())
     }
 
+    pub(super) fn draw_equipment_up_to(
+        &mut self,
+        season: &Value,
+        tier: i32,
+    ) -> Result<Option<String>, RuleError> {
+        let choices = equipment_candidates(season, tier)?;
+        Ok(self
+            .sample(choices.len())
+            .map(|index| choices[index].chess_id.clone()))
+    }
+
     pub(super) fn grant_coin(&mut self, count: i32) -> Result<(), RuleError> {
         self.coin = self
             .coin
@@ -678,6 +705,64 @@ impl Economy {
             .filter(|total| *total <= i32::from(i8::MAX))
             .ok_or_else(|| RuleError::internal("卫戍协议免费刷新数量超限"))?;
         Ok(())
+    }
+
+    pub(super) fn grant_preferential_refresh(&mut self, bond: &str) -> Result<(), RuleError> {
+        self.grant_free_refreshes(1)?;
+        self.preferential_refreshes.push_back(bond.to_owned());
+        Ok(())
+    }
+
+    pub(super) fn swap_sold_character(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        mode: &str,
+        squad: &Value,
+        inst_id: i32,
+    ) -> Result<Option<String>, RuleError> {
+        let Some(unit) = self.characters.get(&inst_id) else {
+            return Ok(None);
+        };
+        let shop = Shop::new(data, season, mode, squad)?;
+        if shop.normal_id(&unit.chess_id) != unit.chess_id
+            || season["charShopChessDatas"][&unit.chess_id].is_null()
+        {
+            return Ok(None);
+        }
+        let slots: Vec<_> = self
+            .goods
+            .iter()
+            .filter(|(_, good)| good.chess_type == CHAR && good.chess_id != unit.chess_id)
+            .map(|(slot, _)| *slot)
+            .collect();
+        let mut next = self.clone();
+        let Some(index) = next.sample(slots.len()) else {
+            return Ok(None);
+        };
+        let current = next
+            .goods
+            .remove(&slots[index])
+            .expect("sampled existing shop slot");
+        let unit = next
+            .characters
+            .remove(&inst_id)
+            .expect("validated character");
+        next.positions.remove(&inst_id);
+        let price = number(shop.char_price(&unit.chess_id)?, "purchasePrice")?;
+        let mut replacement = offer(
+            &unit.chess_id,
+            &season["charChessDataDict"][&unit.chess_id],
+            CHAR,
+            price,
+        )?;
+        replacement.slot_id = current.slot_id;
+        replacement.is_frozen = current.is_frozen;
+        next.goods.insert(replacement.slot_id, replacement);
+        next.fill_bench();
+        next.refresh_bonds(season, shop.mode)?;
+        *self = next;
+        Ok(Some(current.chess_id))
     }
 
     pub(super) fn grant_bond_refresh(
@@ -897,9 +982,23 @@ impl Economy {
             .count() as i32;
         let char_vacancies =
             ((char_count - frozen_char_count).max(0) as usize).min(vacancies.len());
+        let preference = manual
+            .then(|| self.preferential_refreshes.pop_front())
+            .flatten();
         let mut guaranteed = Vec::new();
-        let guaranteed_slots = if let Some(refresh) = self.bond_refreshes.front().filter(|_| manual)
-        {
+        let guaranteed_slots = if let Some(bond) = &preference {
+            guaranteed.extend(
+                characters
+                    .iter()
+                    .filter(|good| shop.character_has_bond(&good.chess_id, bond))
+                    .cloned(),
+            );
+            if guaranteed.is_empty() {
+                0
+            } else {
+                char_vacancies
+            }
+        } else if let Some(refresh) = self.bond_refreshes.front().filter(|_| manual) {
             let matching = |good: &ShopGood| {
                 good.chess_type == CHAR && shop.character_has_bond(&good.chess_id, &refresh.bond_id)
             };
@@ -1095,6 +1194,9 @@ impl Economy {
             }
         }
         let inst_id = self.allocate_id()?;
+        if id != good.chess_id {
+            self.reward_equipment_promotion(season)?;
+        }
         self.equipment.insert(
             inst_id,
             Equipment {
@@ -1107,6 +1209,33 @@ impl Economy {
         if let Some(counters) = &mut self.title_counters {
             counters.equipment_obtained = counters.equipment_obtained.saturating_add(1);
         }
+        Ok(())
+    }
+
+    fn reward_equipment_promotion(&mut self, season: &Value) -> Result<(), RuleError> {
+        let Some(bonus) = &mut self.equipment_promotion_bonus else {
+            return Ok(());
+        };
+        if bonus.before_award == 0 {
+            return Ok(());
+        }
+        bonus.before_award -= 1;
+        if bonus.before_award != 0 {
+            return Ok(());
+        }
+        let count = bonus.extra_choices;
+        let mut pool = equipment_candidates(season, self.shop_level.saturating_add(1))?;
+        let mut offers = BTreeMap::new();
+        for slot in 0..i32::from(count) {
+            let Some(index) = self.sample(pool.len()) else {
+                break;
+            };
+            let mut good = pool.swap_remove(index);
+            good.slot_id = slot;
+            good.price = 0;
+            offers.insert(slot, good);
+        }
+        self.enqueue_special_goods(offers);
         Ok(())
     }
 
@@ -1447,23 +1576,26 @@ impl<'a> Shop<'a> {
     }
 
     fn equipment(&self, level: i32) -> Result<Vec<ShopGood>, RuleError> {
-        let rows = object(&self.season["trapShopChessDatas"])?;
-        let mut slots: Vec<_> = rows.keys().collect();
-        slots.sort_unstable();
-        let mut pool = Vec::new();
-        for id in slots {
-            let shop_row = &rows[id];
-            if number(shop_row, "itemLevel")? > level
-                || shop_row["hideInShop"].as_bool() == Some(true)
-            {
-                continue;
-            }
-            let row = &self.season["trapChessDataDict"][id];
-            let price = number(row, "purchasePrice")?;
-            pool.push(offer(id, row, EQUIP, price)?);
-        }
-        Ok(pool)
+        equipment_candidates(self.season, level)
     }
+}
+
+fn equipment_candidates(season: &Value, level: i32) -> Result<Vec<ShopGood>, RuleError> {
+    let rows = object(&season["trapShopChessDatas"])?;
+    let mut slots: Vec<_> = rows.keys().collect();
+    slots.sort_unstable();
+    let mut pool = Vec::new();
+    for id in slots {
+        let shop_row = &rows[id];
+        if number(shop_row, "itemLevel")? > level || shop_row["hideInShop"].as_bool() == Some(true)
+        {
+            continue;
+        }
+        let row = &season["trapChessDataDict"][id];
+        let price = number(row, "purchasePrice")?;
+        pool.push(offer(id, row, EQUIP, price)?);
+    }
+    Ok(pool)
 }
 
 fn offer(id: &str, row: &Value, chess_type: u8, price: i32) -> Result<ShopGood, RuleError> {
