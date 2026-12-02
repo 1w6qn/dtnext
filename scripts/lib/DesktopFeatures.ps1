@@ -5,8 +5,7 @@ function New-DeskReportPath([string]$Stem,[string]$Extension) {
 }
 
 function Show-DeskTask {
-    $logTabs.SelectedTab = $taskLogPage
-    Select-DesktopPage $logPage
+    Select-DesktopPage $taskLogPage
 }
 
 function Start-HistoryCatalog {
