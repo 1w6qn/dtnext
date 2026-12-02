@@ -1087,6 +1087,10 @@ pub(super) fn run_shard(
                 let out = worker.npc_audio_change_lan(&uid, now, &char_id, &voice_lan);
                 let _ = reply.send(out);
             }
+            ShardRequest::CharRotationSetPresetRandom { uid, now, enabled, preset_id, reply } => {
+                let out = worker.char_rotation_set_preset_random(&uid, now, enabled, &preset_id);
+                let _ = reply.send(out);
+            }
             ShardRequest::CharRotationSetCurrent {
                 uid,
                 now,

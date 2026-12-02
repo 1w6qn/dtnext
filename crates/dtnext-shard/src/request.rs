@@ -1126,6 +1126,13 @@ pub enum ShardRequest {
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #7：/charRotation/setCurrent（WAL op=84）。
+    CharRotationSetPresetRandom {
+        uid: String,
+        now: i64,
+        enabled: bool,
+        preset_id: String,
+        reply: oneshot::Sender<ShardResult>,
+    },
     CharRotationSetCurrent {
         uid: String,
         now: i64,
@@ -2742,6 +2749,7 @@ impl ShardRequest {
             | Self::SetFriendPrivate { uid, now, .. }
             | Self::SetLowPower { uid, now, .. }
             | Self::NpcAudioChangeLan { uid, now, .. }
+            | Self::CharRotationSetPresetRandom { uid, now, .. }
             | Self::CharRotationSetCurrent { uid, now, .. }
             | Self::CharRotationCreatePreset { uid, now, .. }
             | Self::CharRotationDeletePreset { uid, now, .. }

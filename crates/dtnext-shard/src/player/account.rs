@@ -72,6 +72,17 @@ impl PlayerWorker {
         })
     }
 
+    pub(crate) fn char_rotation_set_preset_random_response(
+        &mut self, enabled: bool, preset_id: &str, package: Option<&Package>,
+    ) -> ShardResult {
+        dtnext_rules::set_preset_random(&mut self.player, package, enabled, preset_id)?;
+        let part = self.take_delta_part();
+        Ok(ShardReply {
+            bytes: Bytes::from(response::char_rotation_set_preset_random_body(part.as_bytes())),
+            gzip: false,
+        })
+    }
+
     /// 模块 #7：/charRotation/setCurrent 的规则处理。
     pub(crate) fn char_rotation_set_current_response(
         &mut self,

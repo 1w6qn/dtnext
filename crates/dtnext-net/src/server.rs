@@ -2669,6 +2669,21 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
+        Handler::CharRotationSetPresetRandom => {
+            let Ok(req) = dtnext_contract::request::CharRotationSetPresetRandomizedRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let uid_for_shard = uid.clone();
+            let now = clock.server_time_seconds();
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CharRotationSetPresetRandom {
+                uid: uid_for_shard,
+                now,
+                enabled: req.enabled,
+                preset_id: req.inst_id.unwrap_or_default(),
+                reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::CharRotationCreatePreset => {
             if dtnext_contract::request::CharRotationCreatePresetRequest::parse(&body).is_err() {
                 return Ok(bad_request());

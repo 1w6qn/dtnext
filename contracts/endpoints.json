@@ -10478,6 +10478,51 @@
       }
     },
     {
+      "service": "charRotation/setPresetRandom",
+      "path": "/charRotation/setPresetRandom",
+      "method": "POST",
+      "request": "CharRotationSetPresetRandomizedRequest",
+      "response": "CharRotationSetPresetRandomizedResponse",
+      "envelope": "delta",
+      "priority": 1,
+      "status": 200,
+      "state": "implemented",
+      "source": "client-observed",
+      "handler": "char-rotation-set-preset-random",
+      "auth": true,
+      "body": {
+        "mode": "strict-object",
+        "fields": [
+          {
+            "name": "enabled",
+            "wire": [
+              "enabled"
+            ],
+            "ty": "bool",
+            "required": true,
+            "source": "client"
+          },
+          {
+            "name": "inst_id",
+            "wire": [
+              "instId"
+            ],
+            "ty": "string",
+            "required": false,
+            "source": "client"
+          }
+        ]
+      },
+      "response_layout": {
+        "fields": [
+          {
+            "name": "playerDataDelta",
+            "kind": "delta"
+          }
+        ]
+      }
+    },
+    {
       "service": "charRotation/createPreset",
       "path": "/charRotation/createPreset",
       "method": "POST",

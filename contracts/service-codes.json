@@ -3264,6 +3264,13 @@
    "refs": 0
   },
   {
+    "code": "CHAR_ROTATION_SET_PRESET_RANDOM",
+    "path": "/charRotation/setPresetRandom",
+    "raw_path": "/charRotation/setPresetRandom",
+    "match": "exact",
+    "refs": 1
+  },
+  {
    "code": "CHAR_ROTATION_UPDATE_PRESET",
    "path": "/charRotation/updatePreset",
    "raw_path": "/charRotation/updatePreset",

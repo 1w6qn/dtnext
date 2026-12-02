@@ -129,6 +129,8 @@ pub const OP_BACKFLOW: u16 = 380;
 pub const OP_BUILDING_FAST_FORWARD: u16 = 381;
 /// 名片勋章展示列表；实际改动通过 OP_USER_COMMIT_V2 原子保存。
 pub const OP_SET_CARD_SHOW_MEDALS: u16 = 382;
+/// 界面配置随机轮换开关；与选中预设的改变一起提交。
+pub const OP_CHAR_ROTATION_SET_PRESET_RANDOM: u16 = 383;
 
 /// 模块 #2：/building/changePresetName（payload = {slotId,name?}，ts=请求 now）。
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;

@@ -29,6 +29,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 
 - 请求字段、别名、必填、类型和值域在 `body` 声明；不要在网络分发中另起一套不一致的解析。
 - `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定空体、null 与对象的处理；宽松模式也不是任意字节都接受。
+- PC 2.8.01 的 /charRotation/setPresetRandom 使用 enabled 与 instId。开启只保存随机开关，预设轮换由客户端本地完成；关闭可固定到客户端当时展示的预设。没有旧版助理字段的预设不会改全局助理。
 - PC 2.8.01 的 `/social/setCardShowMedal` 接受有序 `medalBoardList`（每项 `type/customIndex/templateGroup`）；空列表清除展示。先校验整批，再提交玩家状态。旧客户端单套请求仍可用。自己的同步与增量使用 `type/customIndex/templateGroupId`；好友名片列表则下发展开后的自定义布局或模板勋章，保留旧版首项投影。
 - 路由表生成后，`dtnext-net` 仍需匹配 handler 并向正确的处理层投递。
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。

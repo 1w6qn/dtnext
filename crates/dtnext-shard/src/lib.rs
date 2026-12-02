@@ -2192,18 +2192,19 @@ impl ShardWorker {
         player.npc_audio_change_lan_response(char_id, voice_lan, package.as_deref())
     }
 
-    /// 模块 #7：/charRotation/setCurrent（先写 WAL，再同步整套界面配置）。
+    fn char_rotation_set_preset_random(
+        &mut self, uid: &str, now: i64, enabled: bool, preset_id: &str,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, persist::OP_CHAR_ROTATION_SET_PRESET_RANDOM, |player, package| {
+            player.char_rotation_set_preset_random_response(enabled, preset_id, package)
+        })
+    }
+
+    /// 先校验完整外观，再冻结构成界面所需的实际状态。
     fn char_rotation_set_current(&mut self, uid: &str, now: i64, preset_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "instId": preset_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHAR_ROTATION_SET_CURRENT, &payload);
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.char_rotation_set_current_response(preset_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_CHAR_ROTATION_SET_CURRENT, |player, package| {
+            player.char_rotation_set_current_response(preset_id, package)
+        })
     }
 
     /// 模块 #7：/charRotation/createPreset（先写 WAL，再新建默认预设）。
