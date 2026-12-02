@@ -6,10 +6,15 @@ use serde_json::{Map, Value};
 
 pub const ACTIVITY_ID: &str = "act3autochess";
 pub const VERSION_ID: &str = "V3_1";
+const REGULATION_EXPANSION_ID: &str = "V3_1_1";
 const TABLE: &str = "activity_table";
 const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
 const MODE_TYPE_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
 const MODE_DIFFICULTY_ENUM: &str = "enum__Torappu_ActAutoChessModeDifficultyType";
+
+pub(super) fn is_regulation_version(version_id: &str) -> bool {
+    matches!(version_id, VERSION_ID | REGULATION_EXPANSION_ID)
+}
 
 pub fn is_legacy_activity(activity_id: &str) -> bool {
     matches!(activity_id, "act1autochess" | "act2autochess")
@@ -102,11 +107,20 @@ impl AutoChessData {
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::regulation_default(),
             legacy_reward_ends: None,
         };
-        let version = data.version(VERSION_ID)?;
+        for id in [VERSION_ID, REGULATION_EXPANSION_ID] {
+            if id == VERSION_ID || data.version(id).is_some() || data.season(ACTIVITY_ID, id).is_some() {
+                data.validate_regulation_version(id)?;
+            }
+        }
+        Some(data)
+    }
+
+    fn validate_regulation_version(&self, id: &str) -> Option<()> {
+        let version = self.version(id)?;
         if version.get("activityId")?.as_str()? != ACTIVITY_ID {
             return None;
         }
-        let season = data.season(ACTIVITY_ID, VERSION_ID)?;
+        let season = self.season(ACTIVITY_ID, id)?;
         for name in [
             "modeDataDict",
             "chessNormalIdLookupDict",
@@ -127,7 +141,7 @@ impl AutoChessData {
         ] {
             season.get(name)?.as_object()?;
         }
-        Some(data)
+        Some(())
     }
 
     fn from_legacy(
@@ -224,7 +238,11 @@ impl AutoChessData {
 
     pub fn active_version(&self, now: i64) -> Option<(&str, &str)> {
         self.select_version(now, |_, version| {
-            now < version["endTime"].as_i64().unwrap_or(i64::MIN)
+            version["endTime"].as_i64().is_some_and(|end| {
+                // V080 ends V3_1 one second before V3_1_1 starts; the
+                // Regulation data stores the last active second, not a boundary.
+                if self.is_legacy() { now < end } else { now <= end }
+            })
         })
     }
 

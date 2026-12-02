@@ -430,7 +430,8 @@ pub fn create_team(
     let mode = text(args, "modeId");
     let address = text(args, "serverAddress");
     if let Some(mut run) = Run::read(state, activity)? {
-        if run.phase.is_lobby() && run.mode_id == mode && run.content_hash == data.content_hash {
+        if run.phase.is_lobby() && run.mode_id == mode && run.content_hash == data.content_hash
+            && run.version_id == version {
             if run.address != address {
                 run.address = address.to_owned();
                 season::set_team(state, activity, run.team_info())?;
@@ -438,7 +439,7 @@ pub fn create_team(
             }
             return Ok(json!({"result": 0, "team": run.team_info()}));
         }
-        if !run.phase.is_lobby() || run.content_hash == data.content_hash {
+        if !run.phase.is_lobby() || run.content_hash == data.content_hash && run.version_id == version {
             return Ok(json!({"result": 1, "team": empty_team()}));
         }
     }
@@ -1038,7 +1039,7 @@ fn round_enemy_ranges(
 // Original V3_1 scene plans also use types 8 and 9. They occur in
 // ordinary waves as well as boss rounds and must retain their wire IDs.
 fn valid_native_enemy_type(version: &str, enemy_type: u8) -> bool {
-    enemy_type <= 7 || (version == super::data::VERSION_ID && matches!(enemy_type, 8 | 9))
+    enemy_type <= 7 || (super::data::is_regulation_version(version) && matches!(enemy_type, 8 | 9))
 }
 
 fn load_enemies(run: &mut Run, args: &Value) -> Result<(), RuleError> {
@@ -1319,7 +1320,7 @@ pub fn socket_command(
             run.phase = Phase::Paused;
             true
         }
-        (false, "pause", Phase::Paused) if run.version_id == super::data::VERSION_ID => false,
+        (false, "pause", Phase::Paused) if super::data::is_regulation_version(&run.version_id) => false,
         (false, "resume", Phase::Paused)
             if run.legacy_reconnect_until.is_none_or(|end| now < end) => {
             run.legacy_reconnect_until = None;
@@ -1585,7 +1586,7 @@ pub fn http_command(
             // The native pause exit closes the battle scene without completing a run.
             // Its HTTP callback must not record a finish or require a terminal report.
             if run.phase == Phase::Paused
-                && run.version_id == super::data::VERSION_ID
+                && super::data::is_regulation_version(&run.version_id)
                 && run.login_time.is_some()
             {
                 return Ok(finish_report_response());
