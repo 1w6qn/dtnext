@@ -70,11 +70,11 @@
 | 利滚利 `band_cannot` | 服务端有逻辑 | `aceffect_band_15`；`coin_carry_over` | 资金结转 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | — |
 | “神秘顾客” `band_ducklord` | 未接 | `aceffect_band_16`；`round_start_all_player_change_enemy_2` | 队伍敌波替换及击杀即时金币未接；不等于盟约下半已有的悬赏修补  | `mode_single_funny` |
 | 最佳品味 `band_rich` | 服务端有逻辑 | `aceffect_band_53`、`aceffect_band_54`、`aceffect_band_55`；`skill_take_shop_char` | 主动分支：`skill_take_shop_char` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
-| 替身娃娃 `band_substitute` | 未接 | `aceffect_band_98`；`sell_char_swap_shop_char` | 出售时改为与商店棋子交换未接  | `mode_single_funny` |
+| 替身娃娃 `band_substitute` | 已接 | `aceffect_band_98`；`sell_char_swap_shop_char` | 每回合首次出售初始干员时与随机干员商品交换（不收取／结算资金，整备区满则延发）  | `mode_single_funny` |
 | 东之极道 `band_sell` | 服务端有逻辑 | `aceffect_band_105`；`skill_sell_char_bond_layer` | 主动分支：`skill_sell_char_bond_layer` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
 | 人才锁定 `band_support` | 服务端有逻辑 | `aceffect_band_74`；`skill_refresh_shop_high_tier` | 主动分支：`skill_refresh_shop_high_tier` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
 | 专享情报 `band_high` | 服务端有逻辑 | `aceffect_band_106`；`skill_refresh_shop_board_char` | 主动分支：`skill_refresh_shop_board_char` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
-| 精巧设计 `band_equipment` | 部分 | `aceffect_band_78`；`promote_equip_extra_award`、`skill_change_shop_equip` | 主动分支：`skill_change_shop_equip`；策略专属装备进阶奖励未接；指令分支有代码；被动进阶奖励缺失 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
+| 精巧设计 `band_equipment` | 已接 | `aceffect_band_78`；`promote_equip_extra_award`、`skill_change_shop_equip` | 主动分支：`skill_change_shop_equip`；每回合首次装备合并额外出现免费装备三选一；指令保留原有刷新 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
 | 电气化！ `band_pudd` | 服务端＋客户端 | `aceffect_band_86`；`skill_mark_shop_equip_tag` | 主动分支：`skill_mark_shop_equip_tag` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
 | 打包速递 `band_closeout` | 部分 | `aceffect_band_75`；`skill_cost_round_grow_reset_on_use`、`skill_gain_all_shop_char` | 主动分支：`skill_gain_all_shop_char`；费用按轮增长并在施放后重置；现取本地可见商店候选；满手、候选顺序待测 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | `mode_single_funny` |
 | 优等生 `band_pith` | 服务端有逻辑 | `aceffect_band_14`；`preparation_start_gain_chess_from_round` | 第 1 回合发放指定调和棋子；隐藏棋子资料只进入本局，不进入调度中心或持久编队 | — |
@@ -82,10 +82,10 @@
 | 二重奏 `band_bonus` | 服务端有逻辑 | `aceffect_band_76`；`promote_char_extra_award` | 每回合首次实际晋升精锐额外排入一次晋升奖励；保留正在选择的奖励。V3_1_1 初始生命 18 | `mode_single_funny` |
 | 黑白相易 `band_yan2` | 服务端＋客户端 | `aceffect_band_83`；`auto_chess_effect_replace`、`skill_remove_gain_bond_char` | 主动分支：`skill_remove_gain_bond_char`；服务端部分盟约效果选取采用替代项，战斗由客户端 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
 | 广交豪杰 `band_yan` | 服务端有逻辑 | `aceffect_band_79`；`skill_refresh_shop_bond_char` | 主动分支：`skill_refresh_shop_bond_char` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | — |
-| 沙洲梦魇 `band_sargon` | 部分 | `aceffect_band_69`；`auto_chess_effect_replace`、`gain_bond_cnt_shop_up_discount` | 服务端部分盟约效果选取采用替代项，战斗由客户端；盟约人数驱动商店升级折扣未接 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
-| 博学多通 `band_pepe` | 未接 | `aceffect_band_29`；`shop_up_bond_refresh_once` | 商店升指定等级触发阵营特殊刷新未接（不等于驻守刷新）  | — |
-| 自发制造 `band_victoria` | 部分 | `aceffect_band_66`；`auto_chess_effect_replace`、`buy_bond_char_cnt_gain_equip` | 服务端部分盟约效果选取采用替代项，战斗由客户端；购买达到阈值发装备未接 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
-| 人才盲盒 `band_harold` | 未接 | `aceffect_band_30`；`gain_bond_char_per_round` | 每轮抽取对应盟约棋子未接  | — |
+| 沙洲梦魇 `band_sargon` | 已接 | `aceffect_band_69`；`auto_chess_effect_replace`、`gain_bond_cnt_shop_up_discount` | 服务端部分盟约效果选取采用替代项，战斗由客户端；每级获取指定数量萨尔贡干员后立即减升级费用，升级后重新计数 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
+| 博学多通 `band_pepe` | 已接 | `aceffect_band_29`；`shop_up_bond_refresh_once` | 升指定等级获得免费特殊刷新，萨尔贡候选优先，无符合条件候选时回退至正常池  | — |
+| 自发制造 `band_victoria` | 已接 | `aceffect_band_66`；`auto_chess_effect_replace`、`buy_bond_char_cnt_gain_equip` | 服务端部分盟约效果选取采用替代项，战斗由客户端；购买维多利亚干员累计达阈值后发放不高于当前商店等级的随机装备，满仓延发 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
+| 人才盲盒 `band_harold` | 已接 | `aceffect_band_30`；`gain_bond_char_per_round` | 从第 4 回合起每 2 回合发放维多利亚干员，满仓延发  | — |
 | 猎人战法 `band_egir` | 服务端＋客户端 | `aceffect_band_67`、`aceffect_band_68`；`auto_chess_effect_replace`、`skill_gain_bond_char` | 主动分支：`skill_gain_bond_char`；服务端部分盟约效果选取采用替代项，战斗由客户端 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
 | 崇高牺牲 `band_clementia` | 部分 | `aceffect_band_9`；`env_gbuff_new_with_verify` | 原生战斗 buff；核对下行与实机表现；普通战斗接收叠层回报；Boss/联防增层入口未接  | — |
 | 骑士团长 `band_kazimier` | 服务端＋客户端 | `aceffect_band_62`；`auto_chess_effect_replace`、`skill_cost_round_grow_reset_on_use`、`skill_gain_bond_char` | 主动分支：`skill_gain_bond_char`；服务端部分盟约效果选取采用替代项，战斗由客户端；费用按轮增长并在施放后重置 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
@@ -93,7 +93,7 @@
 | 不融信念 `band_kjerag2` | 部分 | `aceffect_band_104`；`auto_chess_effect_replace`、`preparation_start_gain_chess_from_round` | 服务端按内容版本在第 4、7、10、13 回合发放：V3_1 为不融冰，V3_1_1 为耶拉；六人战斗效果由客户端执行 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
 | 雪域礼赠 `band_kjerag` | 服务端有逻辑 | `aceffect_band_81`；`round_buy_bond_char_price` | 每轮购买计数与重定价 [effect_shop](../../crates/dtnext-rules/src/multiplayer/autochess/effect_shop.rs) | — |
 | 量体裁衣 `band_siracusa` | 服务端＋客户端 | `aceffect_band_65`；`auto_chess_effect_replace`、`n_round_refresh_cnt_gain_coin` | 服务端部分盟约效果选取采用替代项，战斗由客户端；刷新返资 [effects](../../crates/dtnext-rules/src/multiplayer/autochess/effects.rs) | `mode_single_funny` |
-| 团伙行动 `band_bond` | 未接 | `aceffect_band_82`；`refresh_shop_count_gain_coin_bond_char_chess` | 按刷新计数发资金和盟约棋子未接  | — |
+| 团伙行动 `band_bond` | 已接 | `aceffect_band_82`；`refresh_shop_count_gain_coin_bond_char_chess` | 每回合主动刷新到配置次数时发放叙拉古干员，满仓延发；V3_1_1 没有资金参数  | — |
 | 流动乐章 `band_lethania` | 服务端有逻辑 | `aceffect_band_70`；`skill_cost_grow_per_use`、`skill_gain_bond_char` | 主动分支：`skill_gain_bond_char`；按使用次数调整费用 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | — |
 | 无惧风雪 `band_ursus` | 服务端有逻辑 | `aceffect_band_71`；`skill_cost_reduce_on_buy_bond`、`skill_gain_bond_char` | 主动分支：`skill_gain_bond_char`；购买对应阵营棋子减费用 [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | — |
 | 出航时刻 `band_iberia` | 服务端有逻辑 | `aceffect_band_84`、`aceffect_band_85`；`skill_remove_gain_bond_char` | 主动分支：`skill_remove_gain_bond_char` [effect_skill](../../crates/dtnext-rules/src/multiplayer/autochess/effect_skill.rs) | — |

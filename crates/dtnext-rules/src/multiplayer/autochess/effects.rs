@@ -74,6 +74,10 @@ pub struct EffectState {
     equipment_discount: i32,
     next_round_income_bonus: i32,
     strategy_bond_purchases: i32,
+    strategy_equipment_progress: i32,
+    strategy_upgrade_progress: i32,
+    strategy_sale_swaps: i32,
+    strategy_manual_refreshes: i32,
     peak_bond_layers: BTreeMap<String, i32>,
     earned_traits: BTreeMap<String, i32>,
     overflow_rewards: Vec<String>,
@@ -130,6 +134,8 @@ impl EffectState {
         self.extra_preparation_end = None;
         self.battle_skill_effects.clear();
         self.strategy_bond_purchases = 0;
+        self.strategy_sale_swaps = 0;
+        self.strategy_manual_refreshes = 0;
         self.previous_coin_cost = self.previous_coin_cost.saturating_add(self.round_coin_cost);
         self.round_coin_cost = 0;
         self.round_gained_characters = 0;
@@ -213,11 +219,12 @@ impl EffectState {
                 effects.grant_or_defer_character(&context, &mut prepared, &chess)?;
             }
         }
+        effects.grant_round_recruits(&context, &mut prepared)?;
         garrison::start_round(&context, &mut prepared, &mut effects)?;
         // A round-start promotion can make space after the initial retry.
         effects.retry_reward_characters(&context, &mut prepared)?;
         effects.retry_reward_equipment(season, &mut prepared)?;
-        effects.on_new_characters(season, mode_id, economy, &mut prepared)?;
+        effects.on_new_characters(&context, economy, &mut prepared)?;
         let mut bonds = prepared.bonds.clone();
         garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
         prepared.bonds = bonds;
@@ -550,6 +557,27 @@ pub(super) fn round_promotion_bonus(
         u8::try_from(effect.number(key)?).ok()
             .filter(|value| *value > 0)
             .ok_or_else(|| effect.invalid_parameter(key))
+    };
+    Ok(Some((positive("n")?, positive("count")?)))
+}
+
+pub(super) fn round_equipment_bonus(
+    season: &Value,
+    band_id: &str,
+) -> Result<Option<(u8, u8)>, RuleError> {
+    let Some(buff) =
+        band_buffs(season, band_id).find(|buff| buff.key == "promote_equip_extra_award")
+    else {
+        return Ok(None);
+    };
+    if buff.number("select_count")? != 1 {
+        return Err(buff.invalid_parameter("select_count"));
+    }
+    let positive = |key| {
+        u8::try_from(buff.number(key)?)
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| buff.invalid_parameter(key))
     };
     Ok(Some((positive("n")?, positive("count")?)))
 }

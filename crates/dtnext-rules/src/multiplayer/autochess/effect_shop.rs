@@ -33,7 +33,12 @@ impl EffectState {
             "shopBuy" => purchased_good(&next, args).cloned(),
             _ => None,
         };
-        if action != "useEquip" || !effects.use_consumable(context, &mut next, args)? {
+        let swapped = action == "destroyChess"
+            && args["chessType"].as_i64() == Some(0)
+            && effects.try_sale_swap(context, &mut next, args)?;
+        if !swapped
+            && (action != "useEquip" || !effects.use_consumable(context, &mut next, args)?)
+        {
             next.apply(
                 context.data,
                 context.season,
@@ -49,6 +54,9 @@ impl EffectState {
                 .round_coin_cost
                 .saturating_add(economy.coin.saturating_sub(next.coin).max(0));
         }
+        if action == "shopUpgrade" {
+            effects.after_strategy_upgrade(context, &mut next)?;
+        }
         if action == "shopRefresh" {
             effects.after_shop_refresh(
                 context.season,
@@ -56,21 +64,23 @@ impl EffectState {
                 context.round,
                 &mut next,
             )?;
+            effects.after_strategy_refresh(context, &mut next)?;
         }
         if let Some(purchased) = &purchased {
             effects.after_shop_purchase(context.season, context.band_id, purchased)?;
             if args["isSpecial"] != true {
                 effects.count_discount_purchase(context.season, context.band_id, purchased)?;
+                effects.after_strategy_purchase(context, &mut next, purchased)?;
             }
         }
-        if action == "destroyChess" && args["chessType"].as_i64() == Some(0) {
+        if !swapped && action == "destroyChess" && args["chessType"].as_i64() == Some(0) {
             if let Some(unit) = argument(args, "instId").and_then(|id| economy.characters.get(&id))
             {
                 garrison::on_sale(context, unit, &mut next, &mut effects)?;
             }
         }
         effects.retry_reward_characters(context, &mut next)?;
-        effects.on_new_characters(context.season, context.mode_id, economy, &mut next)?;
+        effects.on_new_characters(context, economy, &mut next)?;
         effects.reveal_special_recruit(context, &mut next)?;
         effects.retry_reward_equipment(context.season, &mut next)?;
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
@@ -138,8 +148,7 @@ impl EffectState {
 
     pub(super) fn on_new_characters(
         &mut self,
-        season: &Value,
-        mode_id: &str,
+        context: &EffectContext<'_>,
         before: &Economy,
         after: &mut Economy,
     ) -> Result<(), RuleError> {
@@ -153,7 +162,186 @@ impl EffectState {
             .round_gained_characters
             .saturating_add(i32::try_from(gained.len()).unwrap_or(i32::MAX));
         for unit in gained {
-            garrison::on_gain(season, mode_id, &unit, after, self)?;
+            self.after_strategy_acquisition(context, after, &unit.chess_id)?;
+            garrison::on_gain(context.season, context.mode_id, &unit, after, self)?;
+        }
+        Ok(())
+    }
+
+    fn try_sale_swap(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        args: &Value,
+    ) -> Result<bool, RuleError> {
+        let Some(buff) = band_buffs(context.season, context.band_id)
+            .find(|row| row.key == "sell_char_swap_shop_char")
+        else {
+            return Ok(false);
+        };
+        let Some(id) = argument(args, "instId") else {
+            return Ok(false);
+        };
+        if self.strategy_sale_swaps >= buff.number("count")? {
+            return Ok(false);
+        }
+        let Some(chess) = economy.swap_sold_character(
+            context.data,
+            context.season,
+            context.mode_id,
+            context.squad,
+            id,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.grant_or_defer_character(context, economy, &chess)?;
+        self.strategy_sale_swaps += 1;
+        Ok(true)
+    }
+
+    fn after_strategy_acquisition(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        chess: &str,
+    ) -> Result<(), RuleError> {
+        for buff in band_buffs(context.season, context.band_id)
+            .filter(|row| row.key == "gain_bond_cnt_shop_up_discount")
+        {
+            let threshold = positive(&buff, "count")?;
+            if self.strategy_upgrade_progress < threshold
+                && has_bond(context.season, chess, buff.text("bond")?)
+            {
+                self.strategy_upgrade_progress += 1;
+                if self.strategy_upgrade_progress == threshold {
+                    economy.upgrade_price = economy
+                        .upgrade_price
+                        .saturating_sub(positive(&buff, "value")?)
+                        .max(0);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn after_strategy_upgrade(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+    ) -> Result<(), RuleError> {
+        self.strategy_upgrade_progress = 0;
+        for buff in band_buffs(context.season, context.band_id)
+            .filter(|row| row.key == "shop_up_bond_refresh_once")
+        {
+            let mut matched = false;
+            for level in buff.text("lvlist")?.split(',') {
+                matched |= level
+                    .parse::<i32>()
+                    .map_err(|_| buff.invalid_parameter("lvlist"))?
+                    == economy.shop_level;
+            }
+            if matched {
+                let bond = buff.text("bond")?;
+                economy.grant_preferential_refresh(bond)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn after_strategy_purchase(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        good: &ShopGood,
+    ) -> Result<(), RuleError> {
+        for buff in band_buffs(context.season, context.band_id)
+            .filter(|row| row.key == "buy_bond_char_cnt_gain_equip")
+        {
+            if good.chess_type != 0 || !has_bond(context.season, &good.chess_id, buff.text("bond")?)
+            {
+                continue;
+            }
+            let threshold = positive(&buff, "count")?;
+            self.strategy_equipment_progress += 1;
+            if self.strategy_equipment_progress >= threshold {
+                self.strategy_equipment_progress -= threshold;
+                for _ in 0..positive(&buff, "count2")? {
+                    if let Some(id) =
+                        economy.draw_equipment_up_to(context.season, economy.shop_level)?
+                    {
+                        self.grant_or_defer_equipment(context.season, economy, &id)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn after_strategy_refresh(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+    ) -> Result<(), RuleError> {
+        for buff in band_buffs(context.season, context.band_id)
+            .filter(|row| row.key == "refresh_shop_count_gain_coin_bond_char_chess")
+        {
+            let interval = positive(&buff, "refresh_count")?;
+            self.strategy_manual_refreshes = self.strategy_manual_refreshes.saturating_add(1);
+            let count = self.strategy_manual_refreshes;
+            if count % interval == 0 && count / interval <= positive(&buff, "max_count")? {
+                if buff.parameter("coin").is_some() {
+                    economy.grant_coin(buff.number("coin")?)?;
+                }
+                self.grant_faction_recruits(context, economy, buff.text("bond")?, 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn grant_round_recruits(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+    ) -> Result<(), RuleError> {
+        for buff in band_buffs(context.season, context.band_id)
+            .filter(|row| row.key == "gain_bond_char_per_round")
+        {
+            let elapsed = i32::from(context.round) - positive(&buff, "round")?;
+            if elapsed >= 0 && elapsed % positive(&buff, "preround")? == 0 {
+                self.grant_faction_recruits(
+                    context,
+                    economy,
+                    buff.text("bond")?,
+                    positive(&buff, "count")?,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn grant_faction_recruits(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        bond: &str,
+        count: i32,
+    ) -> Result<(), RuleError> {
+        let pool: Vec<_> = character_candidates(
+            context.data,
+            context.season,
+            context.mode_id,
+            context.squad,
+            economy.shop_level,
+        )?
+        .into_iter()
+        .filter(|good| has_bond(context.season, &good.chess_id, bond))
+        .collect();
+        for _ in 0..count {
+            let Some(index) = economy.sample(pool.len()) else {
+                break;
+            };
+            self.grant_or_defer_character(context, economy, &pool[index].chess_id)?;
         }
         Ok(())
     }
@@ -641,6 +829,14 @@ pub(super) fn enabled_bonds<'a>(
     ids.filter(|id| !inactive.is_some_and(|rows| rows.iter().any(|row| row.as_str() == Some(*id))))
         .map(str::to_owned)
         .collect()
+}
+
+fn positive(buff: &super::Buff<'_>, key: &str) -> Result<i32, RuleError> {
+    let value = buff.number(key)?;
+    if value <= 0 {
+        return Err(buff.invalid_parameter(key));
+    }
+    Ok(value)
 }
 
 fn integer(value: &Value) -> Result<i32, RuleError> {
