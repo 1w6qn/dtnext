@@ -60,6 +60,8 @@ packageName为空。没有将这些离线会话字段伪装为可提交的在线
 --resource-bundle-list tmp/worker-battle-bundles-full-20261115.json --standardize-asset-bundles --battle-scene-profile main-01-07
 ~~~
 
+使用 stock PlayerSettings 并选择战斗场景，或同时导出 AVG 和 Grading 选项时，stager 默认写入并核验原生 `AudioManager.m_DisableAudio`。普通诊断可用 `--disable-audio` 显式关闭设备，或用 `--keep-audio` 保留源设置。为无声战斗生成资源清单时，给 `select-resources.py` 加 `--silent-battle`。它从所选根中排除原生清单内仅登记音频剪辑的声音包，再完整展开其余根的依赖。证据文件的 `omittedAudioOnlyBundles` 列出最终排除的包。
+
 该清单当前为303个包；正式stager从原安装只读复制并验证，不依赖实验性手工补丁。
 不支持的关卡、助战、非空 rune/master/override、未知操作码等明确拒绝，扩展前需要独立验证。
 Python工具完整回归 **170项通过、无跳过**，原始录像准备器 **9项通过**。
@@ -332,6 +334,8 @@ worker 也会拒绝没有精确版本预检证据的旧版显式 override stage�
 checkin 的新增消费入口为显式离线调用，保留默认combat行为与现有工作树改动。
 
 ## 性能基准
+
+full 和 minimal 两种战斗配置在加载数据库前关闭音频预加载，并在游戏自身的音频资源入口返回空音频对象。每局分别记录 `audioAssetRequestsSkipped`、`audioClipObjects` 和 `loadedAudioClipObjects`。V080 DS-1 在实际移除 28 个纯音频包的隔离副本中跳过 505 次请求，V079 H8-4 跳过 2754 次。两局创建的音频对象均为 0，结束帧、伤害、技能统计和两路随机流的初末状态均与各自原录像一致。
 
 单关优先使用 release 版宿主。在 Windows 上加 `--low-latency` 可为这一个 worker 请求高性能调度。实际生效状态记录在 `probe/result.json` 的 `scheduling` 字段。该选项也可从 `battle-solver --verify-with` 传入。
 
