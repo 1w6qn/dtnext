@@ -362,11 +362,10 @@ local sceneKey=workerSceneKey or canonicalSceneKey
 assert(sceneKey==canonicalSceneKey,'selected scene differs from official LevelUtils mapping')
 local expectedSceneName=sceneKey:match('([^/]+)$')
 local operation=assert(CS.Torappu.Resource.ResourceManager.LoadSceneAsync(sceneKey,U.SceneManagement.LoadSceneMode.Additive),'scene load operation missing')
-local steps=0
+local deadline=U.Time.realtimeSinceStartup+45
 while not operation.isDone do
- steps=steps+1
- assert(steps<1800,'scene load did not complete')
- coroutine.yield('load-real-battle-scene-'..steps)
+ assert(U.Time.realtimeSinceStartup<deadline,'native scene loading timed out: '..sceneKey)
+ coroutine.yield('load-real-battle-scene')
 end
 local controllers=U.Resources.FindObjectsOfTypeAll(typeof(CS.Torappu.Battle.BattleController))
 assert(controllers.Length==1,'expected one real BattleController, got '..controllers.Length)
