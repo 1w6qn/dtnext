@@ -437,6 +437,12 @@ pub fn prepare(
             }
         }
     }
+    if let Some(social) = root.get_mut("social").and_then(Value::as_object_mut) {
+        if !social.get("medalBoardList").is_some_and(Value::is_array) {
+            let list = crate::social_ops::legacy_medal_board_list(social);
+            social.insert("medalBoardList".into(), Value::Array(list));
+        }
+    }
     repair_records(root);
     references::repair(root, package);
     repair_completed_training(root);

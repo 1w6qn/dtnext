@@ -3880,7 +3880,7 @@ pub mod types {
         TypeMapping { path: "/social/searchPlayer", request: Some("SearchPlayerRequest"), response: Some("SearchPlayerResponse"), response_base: None, envelope: EnvelopeKind::Plain, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "idList", ty: "List<string>" }, ], response_fields: &[FieldSpec { name: "players", ty: "List<FriendDataWithNameCard>" }, FieldSpec { name: "friendStatusList", ty: "List<FriendStatus>" }, FieldSpec { name: "resultIdList", ty: "List<string>" }, ] },
         TypeMapping { path: "/social/sendFriendRequest", request: Some("SendFriendRequest"), response: Some("SendFriendResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "friendId", ty: "string" }, FieldSpec { name: "afterBattle", ty: "int" }, FieldSpec { name: "originType", ty: "int" }, FieldSpec { name: "battleOrigin", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "pushMessage", ty: "List<PlayerPushMessage>" }, FieldSpec { name: "result", ty: "int" }, ] },
         TypeMapping { path: "/social/setAssistCharList", request: Some("SetAssistCharListRequest"), response: Some("SetAssistCharListResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "assistCharList", ty: "List<RequestAssistChar>" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
-        TypeMapping { path: "/social/setCardShowMedal", request: Some("SetCardShowMedalRequest"), response: Some("SetCardShowMedalResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "type", ty: "NameCardMedalType" }, FieldSpec { name: "customIndex", ty: "string" }, FieldSpec { name: "templateGroup", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
+        TypeMapping { path: "/social/setCardShowMedal", request: Some("SetCardShowMedalRequest"), response: Some("SetCardShowMedalResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "medalBoardList", ty: "List<SetCardShowMedalItemData>" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, ] },
         TypeMapping { path: "/social/setFriendAlias", request: Some("SetFriendAliasRequest"), response: Some("SetAssistAliasResponse"), response_base: Some("ExaminResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "friendId", ty: "string" }, FieldSpec { name: "alias", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "pushMessage", ty: "List<PlayerPushMessage>" }, FieldSpec { name: "result", ty: "ExaminResultType" }, ] },
         TypeMapping { path: "/social/setStarFriendList", request: Some("SetStarFriendListRequest"), response: Some("SetStarFriendListResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "manual-override", request_fields: &[FieldSpec { name: "idList", ty: "List<string>" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "pushMessage", ty: "List<PlayerPushMessage>" }, FieldSpec { name: "result", ty: "SetStarFriendListResponse.Result" }, FieldSpec { name: "newIdList", ty: "List<string>" }, ] },
         TypeMapping { path: "/story/finishStory", request: Some("FinishStoryRequest"), response: Some("FinishStoryResponse"), response_base: Some("PlayerDeltaResponse"), envelope: EnvelopeKind::Delta, confidence: "domain-stripped", request_fields: &[FieldSpec { name: "storyId", ty: "string" }, ], response_fields: &[FieldSpec { name: "playerDataDelta", ty: "PlayerDataDelta" }, FieldSpec { name: "items", ty: "ItemBundle[]" }, ] },
@@ -17724,7 +17724,8 @@ pub mod request {
     /// /social/setCardShowMedal 的请求体（SetCardShowMedalRequest；body mode optional-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SetCardShowMedalRequest {
-        pub board_type: String,
+        pub medal_board_list: serde_json::Value,
+        pub board_type: Option<String>,
         pub custom_index: Option<String>,
         pub template_group: Option<String>,
     }
@@ -17735,7 +17736,8 @@ pub mod request {
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                board_type: body.required_string(&["type"])?,
+                medal_board_list: body.json(&["medalBoardList"])?,
+                board_type: body.string(&["type"])?,
                 custom_index: body.string(&["customIndex"])?,
                 template_group: body.string(&["templateGroup"])?,
             })

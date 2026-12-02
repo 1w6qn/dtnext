@@ -327,31 +327,87 @@ pub fn set_card_show_medal(
     custom_index: &str,
     template_group: &str,
 ) -> Result<MedalOutcome, RuleError> {
-    set_card_show_medal_inner(
-        state,
-        package,
-        board_type,
-        custom_index,
-        template_group,
-        true,
-    )
+    let (board, medal_ids) = resolve_medal_board(state, package, board_type, custom_index, template_group)?;
+    state.set_value(&["social", "medalBoard"], board)?;
+    Ok(MedalOutcome { medal_ids })
 }
 
-fn set_card_show_medal_inner(
+#[derive(Debug)]
+pub struct MedalBoardChoice {
+    pub board_type: String,
+    pub custom_index: String,
+    pub template_group: String,
+}
+
+/// 先校验全部展示项，再写列表和旧面板的首项投影。
+pub fn set_card_show_medals(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    choices: &[MedalBoardChoice],
+) -> Result<(), RuleError> {
+    // 限制工作量，不把这个服务端边界视为客户端的 UI 上限。
+    if choices.len() > 32 {
+        return Err(RuleError::bad_request("名片勋章展示项过多"));
+    }
+    let mut list = Vec::with_capacity(choices.len());
+    let mut first = json!({ "type":"EMPTY", "custom":null, "template":"", "templateMedalList":[] });
+    for (i, entry) in choices.iter().enumerate() {
+        let (board, _) = resolve_medal_board(
+            state, package, &entry.board_type, &entry.custom_index, &entry.template_group,
+        )?;
+        if i == 0 { first = board; }
+        list.push(json!({
+            "type": entry.board_type,
+            "customIndex": if entry.board_type == "CUSTOM" { entry.custom_index.as_str() } else { "" },
+            "templateGroupId": if entry.board_type == "TEMPLATE" { entry.template_group.as_str() } else { "" },
+        }));
+    }
+    state.set_value(&["social", "medalBoardList"], Value::Array(list))?;
+    state.set_value(&["social", "medalBoard"], first)?;
+    Ok(())
+}
+
+/// 旧存档只有单套投影时，初始化新列表而不覆盖显式的空列表。
+pub(crate) fn legacy_medal_board_list(social: &Map<String, Value>) -> Vec<Value> {
+    let Some(board) = social.get("medalBoard").and_then(Value::as_object) else { return Vec::new() };
+    let custom = board.get("customIndex").or_else(|| board.get("custom"))
+        .and_then(Value::as_str).unwrap_or_default();
+    let group = board.get("templateGroupId").or_else(|| board.get("template"))
+        .and_then(Value::as_str).unwrap_or_default();
+    match board.get("type") {
+        Some(v) if (v.as_str() == Some("CUSTOM") || v.as_i64() == Some(1)) && !custom.is_empty() =>
+            vec![json!({"type":"CUSTOM","customIndex":custom,"templateGroupId":""})],
+        Some(v) if (v.as_str() == Some("TEMPLATE") || v.as_i64() == Some(2)) && !group.is_empty() =>
+            vec![json!({"type":"TEMPLATE","customIndex":"","templateGroupId":group})],
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn owned_template_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    template_group: &str,
+) -> Option<Vec<String>> {
+    let base = medal_group_medals(package, template_group, false)?;
+    let mut ids = expand_advanced_medals(package, &base);
+    ids.retain(|id| medal_owned(state, id));
+    Some(ids)
+}
+
+fn resolve_medal_board(
     state: &mut PlayerState,
     package: Option<&Package>,
     board_type: &str,
     custom_index: &str,
     template_group: &str,
-    validate_ownership: bool,
-) -> Result<MedalOutcome, RuleError> {
+) -> Result<(Value, Vec<String>), RuleError> {
     if !MEDAL_BOARD_TYPES.contains(&board_type) {
         return Err(RuleError::bad_request(format!(
             "未知名片勋章板类型: {board_type}"
         )));
     }
     let mut medal_ids = Vec::new();
-    if validate_ownership && board_type == "CUSTOM" {
+    if board_type == "CUSTOM" {
         let saved = state
             .get(&["medal", "custom", "customs", custom_index])
             .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局不存在"))?;
@@ -379,21 +435,9 @@ fn set_card_show_medal_inner(
     if board_type == "TEMPLATE" {
         let package =
             package.ok_or_else(|| RuleError::internal("内容包未加载，无法校验勋章模板"))?;
-        let base =
-            medal_group_medals(package, template_group, !validate_ownership).ok_or_else(|| {
-                RuleError::bad_request(format!("未知名片勋章模板组: {template_group}"))
-            })?;
-        medal_ids = expand_advanced_medals(package, &base);
-        if validate_ownership {
-            medal_ids.retain(|medal_id| medal_owned(state, medal_id));
-        } else {
-            let owned: HashSet<String> = state
-                .object_keys(&["medal", "medals"])
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            medal_ids.retain(|medal_id| owned.contains(medal_id));
-        }
+        medal_ids = owned_template_medals(state, package, template_group).ok_or_else(|| {
+            RuleError::bad_request(format!("未知名片勋章模板组: {template_group}"))
+        })?;
     }
     let board = if board_type == "CUSTOM" {
         json!({
@@ -417,8 +461,7 @@ fn set_card_show_medal_inner(
             "templateMedalList": [],
         })
     };
-    state.set_value(&["social", "medalBoard"], board)?;
-    Ok(MedalOutcome { medal_ids })
+    Ok((board, medal_ids))
 }
 
 fn medal_owned(state: &mut PlayerState, medal_id: &str) -> bool {

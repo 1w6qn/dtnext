@@ -225,27 +225,13 @@ impl PlayerWorker {
         })
     }
 
-    /// 社交：写 social.medalBoard 并回传 delta 信封（setCardShowMedal）。
+    /// 社交：写勋章展示列表并回传 delta 信封。
     pub(crate) fn set_card_show_medal_response(
         &mut self,
-        board_type: &str,
-        custom_index: &str,
-        template_group: &str,
+        boards: &[dtnext_rules::MedalBoardChoice],
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::set_card_show_medal(
-            &mut self.player,
-            package,
-            board_type,
-            custom_index,
-            template_group,
-        )
-        .map_err(ShardError::from)?;
-        tracing::info!(
-            board_type = board_type,
-            medals = outcome.medal_ids.len(),
-            "setCardShowMedal"
-        );
+        dtnext_rules::set_card_show_medals(&mut self.player, package, boards)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::set_card_show_medal_body(part.as_bytes())),

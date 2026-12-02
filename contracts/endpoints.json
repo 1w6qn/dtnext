@@ -8708,13 +8708,22 @@
         "mode": "optional-object",
         "fields": [
           {
+            "name": "medal_board_list",
+            "wire": [
+              "medalBoardList"
+            ],
+            "ty": "json",
+            "required": false,
+            "source": "client"
+          },
+          {
             "name": "board_type",
             "wire": [
               "type"
             ],
             "ty": "string",
-            "required": true,
-            "source": "client"
+            "required": false,
+            "source": "compat"
           },
           {
             "name": "custom_index",
@@ -8723,7 +8732,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           },
           {
             "name": "template_group",
@@ -8732,7 +8741,7 @@
             ],
             "ty": "string",
             "required": false,
-            "source": "client"
+            "source": "compat"
           }
         ]
       },

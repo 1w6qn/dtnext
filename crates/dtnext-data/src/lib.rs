@@ -156,12 +156,15 @@ impl Package {
             .and_then(|v| v.as_str())
             .unwrap_or("schema.json");
         let schema_path = root.join(schema_file);
-        let schema = if schema_path.is_file() {
+        let mut schema = if schema_path.is_file() {
             Schema::load(&schema_path)?
         } else {
             Schema::default()
         };
 
+        if let Some(fbo) = tables.get("medal_table").and_then(|table| table.fbo.as_deref()) {
+            schema.resolve_medal_layout(fbo).context("resolve medal_table schema")?;
+        }
         Ok(Package {
             root,
             content_hash,

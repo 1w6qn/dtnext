@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -100,8 +101,9 @@ pub fn social_profile_for(
     target: &mut PlayerState,
     target_uid: &str,
     context: &SocialProfileContext,
+    package: Option<&Package>,
 ) -> Value {
-    let mut profile = social_profile(target, target_uid);
+    let mut profile = social_profile_with_package(target, target_uid, package);
     // 没有请求者身份时不猜测关系，自查询也不能将自产/旧版自环线索算作好友赠送。
     if context.viewer_uid.is_empty() || context.viewer_uid == target_uid {
         return profile;
@@ -173,6 +175,12 @@ fn profile_bool(state: &mut PlayerState, path: &[&str]) -> bool {
 /// 此兼容入口没有观察者，关系字段保持协议默认值；带观察者的社交端点用
 /// `social_profile_for`。特别不能把参数 uid 当作请求者来计算跨玩家关系。
 pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
+    social_profile_with_package(state, uid, None)
+}
+
+pub fn social_profile_with_package(
+    state: &mut PlayerState, uid: &str, package: Option<&Package>,
+) -> Value {
     let nick_name = text(state, &["status", "nickName"]);
     let nick_number = number_text(state, &["status", "nickNumber"]);
     let level = int(state, &["status", "level"]);
@@ -215,6 +223,7 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
         .get(&["nameCardStyle", "skin", "tmpl"])
         .unwrap_or_else(|| json!({}));
     let medal_board = medal_board(state);
+    let medal_board_list = medal_board_list(state, package, &medal_board);
 
     json!({
         "nickName": nick_name,
@@ -246,6 +255,7 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
         "friendPrivate": friend_private,
         "birthday": birthday,
         "medalBoard": medal_board,
+        "medalBoardList": medal_board_list,
         "nameCardStyle": name_card,
     })
 }
@@ -546,22 +556,54 @@ fn medal_board(state: &mut PlayerState) -> Value {
         .and_then(Value::as_str)
         .unwrap_or("EMPTY")
         .to_string();
-    if let Some(custom_index) = board.get("custom").and_then(Value::as_str) {
-        if !custom_index.is_empty() {
-            let custom = state
-                .get(&["medal", "custom", "customs", custom_index])
-                .unwrap_or(Value::Null);
-            return json!({ "type": board_type, "custom": custom, "template": null });
+    if board_type == "CUSTOM" {
+        if let Some(index) = board.get("customIndex").or_else(|| board.get("custom")).and_then(Value::as_str) {
+            return json!({ "type": board_type, "custom": custom_medal_layout(state, index), "template": null });
         }
+    } else if board_type == "TEMPLATE" {
+        let group = board.get("templateGroupId").or_else(|| board.get("template"))
+            .and_then(Value::as_str).unwrap_or_default();
+        let medals = board.get("templateMedalList").cloned().unwrap_or_else(|| json!([]));
+        return json!({"type":board_type,"custom":null,"template":{"groupId":group,"medalList":medals}});
     }
-    let group_id = board.get("template").cloned().unwrap_or_else(|| json!(""));
-    let medal_list = board
-        .get("templateMedalList")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    json!({
-        "type": board_type,
-        "custom": null,
-        "template": { "groupId": group_id, "medalList": medal_list },
-    })
+    json!({"type":"EMPTY","custom":null,"template":null})
+}
+
+fn custom_medal_layout(state: &mut PlayerState, index: &str) -> Value {
+    match state.get(&["medal", "custom", "customs", index]) {
+        Some(value @ Value::Object(_)) => value,
+        Some(Value::String(text)) => serde_json::from_str::<Value>(&text).ok()
+            .filter(Value::is_object).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+fn medal_board_list(state: &mut PlayerState, package: Option<&Package>, legacy: &Value) -> Vec<Value> {
+    let selections = match state.get(&["social", "medalBoardList"]) {
+        Some(Value::Array(list)) => list,
+        _ => state.get(&["social"]).and_then(|social| social.as_object()
+            .map(crate::social_ops::legacy_medal_board_list)).unwrap_or_default(),
+    };
+    selections.into_iter().filter_map(|board| {
+        match board.get("type")? {
+            v if v.as_str() == Some("CUSTOM") || v.as_i64() == Some(1) => {
+                let index = board.get("customIndex")?.as_str()?;
+                let layout = custom_medal_layout(state, index);
+                if layout.is_null() { return None; }
+                Some(json!({"type":"CUSTOM","custom":layout,"template":null}))
+            }
+            v if v.as_str() == Some("TEMPLATE") || v.as_i64() == Some(2) => {
+                let group = board.get("templateGroupId")?.as_str()?;
+                let medals = package.and_then(|package| crate::social_ops::owned_template_medals(state, package, group))
+                    .map(|ids| json!(ids))
+                    .or_else(|| (legacy.pointer("/template/groupId").and_then(Value::as_str) == Some(group))
+                        .then(|| legacy.pointer("/template/medalList").cloned()).flatten())
+                    .unwrap_or_else(|| json!([]));
+                Some(json!({"type":"TEMPLATE","custom":null,"template":{"groupId":group,"medalList":medals}}))
+            }
+            v if v.as_str() == Some("EMPTY") || v.as_i64() == Some(0) =>
+                Some(json!({"type":"EMPTY","custom":null,"template":null})),
+            _ => None,
+        }
+    }).collect()
 }

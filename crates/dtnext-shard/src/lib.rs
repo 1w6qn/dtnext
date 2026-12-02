@@ -6950,35 +6950,16 @@ impl ShardWorker {
         Ok(response)
     }
 
-    /// 社交：/social/setCardShowMedal（校验成功才记录 v2 WAL）。
+    /// 冻结实际社交分区，重放不按新内容包重新校验已提交选择。
     fn set_card_show_medal(
         &mut self,
         uid: &str,
         now: i64,
-        board_type: &str,
-        custom_index: &str,
-        template_group: &str,
+        boards: &[dtnext_rules::MedalBoardChoice],
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "type": board_type,
-            "customIndex": custom_index,
-            "templateGroup": template_group,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let response = player.set_card_show_medal_response(
-            board_type,
-            custom_index,
-            template_group,
-            package.as_deref(),
-        )?;
-        self.log_record(now, uid, persist::OP_SET_CARD_SHOW_MEDAL_V2, &payload);
-        Ok(response)
+        self.commit_user_request_checked(uid, now, persist::OP_SET_CARD_SHOW_MEDALS, |player, package| {
+            player.set_card_show_medal_response(boards, package)
+        })
     }
 
     /// 社交：/social/receiveSocialPoint（成功领取后记录 v2 WAL）。
