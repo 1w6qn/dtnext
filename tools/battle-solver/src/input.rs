@@ -1,9 +1,23 @@
-use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::{collections::BTreeMap, fs};
 
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_data::{resources, Package, Record};
-use serde_json::Value;
+use serde_json::{value::RawValue, Map, Value};
+
+const BATTLE_TABLES: &[&str] = &[
+    "stage_table",
+    "enemy_database",
+    "enemy_handbook_table",
+    "character_table",
+    "char_patch_table",
+    "skin_table",
+    "skill_table",
+    "range_table",
+    "favor_table",
+    "uniequip_table",
+    "battle_equip_table",
+];
 
 pub fn package(path: Option<&Path>) -> Result<Package> {
     let root = match path {
@@ -13,13 +27,75 @@ pub fn package(path: Option<&Path>) -> Result<Package> {
             .package_path()
             .context("当前资源发布没有内容包，请指定 --package")?,
     };
-    Package::open(root)
+    Package::open_tables(root, BATTLE_TABLES)
 }
 
 pub fn read_json(path: &Path) -> Result<Value> {
+    read_json_with(path, |bytes| serde_json::from_slice(bytes))
+}
+
+fn read_json_with<T>(path: &Path, parse: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> Result<T> {
     let bytes = fs::read(path).with_context(|| format!("读取 {}", path.display()))?;
-    serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+    parse(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
         .with_context(|| format!("解析 {} 的 JSON", path.display()))
+}
+
+pub struct RosterInput {
+    pub explicit: Option<Vec<Value>>,
+    pub chars: Option<Map<String, Value>>,
+}
+
+type Members<'a> = BTreeMap<String, &'a RawValue>;
+
+fn members(raw: &RawValue) -> serde_json::Result<Members<'_>> {
+    if raw.get().starts_with('{') {
+        serde_json::from_str(raw.get())
+    } else {
+        Ok(Members::new())
+    }
+}
+
+pub fn read_roster(path: &Path) -> Result<RosterInput> {
+    read_json_with(path, |bytes| {
+        let root: &RawValue = serde_json::from_slice(bytes)?;
+        if root.get().starts_with('[') {
+            return Ok(RosterInput {
+                explicit: Some(serde_json::from_str(root.get())?),
+                chars: None,
+            });
+        }
+        let root = members(root)?;
+        let nested_user = root.get("user").map(|raw| members(raw)).transpose()?;
+        let user = nested_user.as_ref().unwrap_or(&root);
+        let mut partition = user.get("troop").copied();
+        if partition.is_none() {
+            if let Some(data) = root.get("data") {
+                let data = members(data)?;
+                if data
+                    .get("key")
+                    .and_then(|key| serde_json::from_str::<String>(key.get()).ok())
+                    .as_deref()
+                    == Some("troop")
+                {
+                    partition = data.get("json").copied();
+                }
+            }
+        }
+        let troop = partition.map(members).transpose()?;
+        let chars = troop
+            .as_ref()
+            .unwrap_or(user)
+            .get("chars")
+            .filter(|raw| raw.get().starts_with('{'))
+            .map(|raw| serde_json::from_str(raw.get()))
+            .transpose()?;
+        let explicit = root
+            .get("roster")
+            .filter(|raw| raw.get().starts_with('['))
+            .map(|raw| serde_json::from_str(raw.get()))
+            .transpose()?;
+        Ok(RosterInput { explicit, chars })
+    })
 }
 
 pub struct StageInfo {

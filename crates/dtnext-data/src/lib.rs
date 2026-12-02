@@ -52,7 +52,16 @@ pub struct RecordRef<'a> {
 
 impl Package {
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
-        let root = dir.as_ref().to_path_buf();
+        Self::load(dir.as_ref(), None)
+    }
+
+    /// 只打开所列业务表及其全部登记索引，使用与完整内容包相同的 schema 和记录读取规则。
+    pub fn open_tables(dir: impl AsRef<Path>, names: &[&str]) -> Result<Self> {
+        Self::load(dir.as_ref(), Some(names))
+    }
+
+    fn load(dir: &Path, selected: Option<&[&str]>) -> Result<Self> {
+        let root = dir.to_path_buf();
         let manifest_path = root.join("manifest.json");
         let text = std::fs::read_to_string(&manifest_path)
             .with_context(|| format!("read manifest {}", manifest_path.display()))?;
@@ -69,14 +78,11 @@ impl Package {
 
         let mut tables = HashMap::new();
         for table in tables_json {
-            let name = table
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if name.is_empty() {
+            let name = table.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if name.is_empty() || selected.is_some_and(|wanted| !wanted.contains(&name)) {
                 continue;
             }
+            let name = name.to_owned();
             let decode = table
                 .get("decode")
                 .and_then(|v| v.as_str())

@@ -1,3 +1,4 @@
+mod adapt;
 mod burst;
 mod hold;
 mod input;
@@ -79,6 +80,9 @@ struct Args {
     /// 仅生成第 N 个原生候选，供冻结编队测评使用，N 从 0 开始
     #[arg(long, conflicts_with = "verify_with")]
     draft_index: Option<usize>,
+    /// 用同一题面的上一候选目录（candidate.json 和 result.json）修正部署
+    #[arg(long, requires = "draft_index")]
+    draft_feedback: Option<PathBuf>,
     /// 原生搜索候选预算，达成目标即停止
     #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u16).range(1..=2000))]
     native_candidates: u16,
@@ -317,17 +321,25 @@ fn run(args: Args) -> Result<ExitCode> {
             info.level_id
         );
     }
-    let save = input::read_json(&args.roster)?;
+    let save = input::read_roster(&args.roster)?;
     let roster = roster::load_roster(&pkg, &save)?;
-    let report = if !args.verify_with.is_empty()
+    let mut deferred = None;
+    let static_stage = if !args.verify_with.is_empty()
         || args.draft_index.is_some()
-        || level::has_ursus_civilians(&raw_level)
+        || level::has_escorts(&raw_level)
     {
-        let map = level::native_geometry(&pkg, &raw_level, &info, &roster)?;
-        let skills = roster::skill_options(&pkg, &save, &roster)?;
-        native_search::solve(&pkg, &info, &map, &skills, &args, start)?
+        None
     } else {
-        let stage = level::load_stage(&pkg, &raw_level)?;
+        match level::load_stage(&pkg, &raw_level) {
+            Ok(stage) => Some(stage),
+            Err(error) if error.is::<level::NativeOnly>() => {
+                deferred = Some(format!("{error:#}，需用匹配版本的原生 worker 验证候选"));
+                None
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let report = if let Some(stage) = static_stage {
         let battle = Battle::new(
             &stage,
             &roster,
@@ -350,6 +362,11 @@ fn run(args: Args) -> Result<ExitCode> {
             &pkg.content_hash,
             result.evaluations,
         )
+    } else {
+        let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster)?;
+        map.warnings.extend(deferred);
+        let skills = roster::skill_options(&pkg, &save, &roster)?;
+        native_search::solve(&pkg, &info, &map, &skills, &args, start)?
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);

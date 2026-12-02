@@ -292,10 +292,11 @@ def verify_once(plan, worker, output, driver=None, *, low_latency=False):
                 reason += ". " + evidence[:500]
         return {"status": "error", "error": reason, "report": report, "probeReport": native.get("probeReport"),
                 "replayQueue": native.get("replayQueue")}
-    deployed = {op["charId"] for op in plan["actions"] if op["type"] == "deploy"}
-    missing = deployed.difference(native["stats"].get("idList") or [])
-    if missing:
-        return {"status": "error", "error": "原生部署记录缺少 " + ", ".join(sorted(missing)), "report": report}
+    recorded = native["stats"].get("idList") or []
+    if driver is None:
+        missing = {op["charId"] for op in plan["actions"] if op["type"] == "deploy"}.difference(recorded)
+        if missing:
+            return {"status": "error", "error": "原生部署记录缺少 " + ", ".join(sorted(missing)), "report": report}
 
     outcome, finish = native["outcome"], native["finishOutcome"]
     won = outcome["gameResult"] == 1 and outcome["remainingLifePoint"] > 0
@@ -306,6 +307,7 @@ def verify_once(plan, worker, output, driver=None, *, low_latency=False):
     goal = plan.get("goal", "perfect")
     passed = perfect if goal == "perfect" else won
     return {"status": "verified" if passed else "not-cleared", "goal": goal, "won": won, "perfectClear": perfect,
+            **({"recordedDeployments": recorded} if driver is not None else {}),
             "gameResult": outcome["gameResult"], "completeState": finish["completeState"],
             "killedEnemies": outcome["killedEnemiesCnt"], "missedEnemies": outcome["missedEnemiesCnt"],
             "validKilledEnemies": outcome["validKilledEnemiesCnt"],
@@ -507,6 +509,13 @@ def verify(plan, worker, output, *, low_latency=False):
     observed.update(resolvedActions=actions, autoSkillCount=added, redeployCount=replaced, reserveCount=called,
                     tokenCount=token_count, nativeTokenCards=cards,
                     nativeSideEffects=side_effects, plannedActionsConsumed=consumed)
+    # A native defeat can precede a planned deployment. Match the actions the
+    # Journal actually recorded against BattleStats before using that feedback.
+    recorded = observed.pop("recordedDeployments", None)
+    if recorded is not None:
+        missing = {op["charId"] for op in actions if op["type"] == "deploy"}.difference(recorded)
+        if missing:
+            return {**observed, "status": "error", "error": "原生部署记录缺少 " + ", ".join(sorted(missing))}
     if observed.get("replayQueue"):
         return observed
     # An on-ready formation may finish the map before its last deployment.

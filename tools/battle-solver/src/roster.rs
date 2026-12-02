@@ -1,3 +1,4 @@
+use crate::input::RosterInput;
 use crate::model::{Cell, Placement};
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_data::{List, Package, Record};
@@ -329,29 +330,14 @@ impl<'a> Tables<'a> {
     }
 }
 
-fn troop_partition(save: &Value) -> &Value {
-    let user = save.get("user").unwrap_or(save);
-    user.get("troop")
-        .or_else(|| {
-            let data = save.get("data")?;
-            (data.get("key")?.as_str()? == "troop")
-                .then(|| data.get("json"))
-                .flatten()
-        })
-        .unwrap_or(user)
-}
-
 /// 保留默认配置，并只枚举存档在当前形态下实际解锁的技能及各自专精。
 pub fn skill_options(
     pkg: &Package,
-    save: &Value,
+    save: &RosterInput,
     roster: &[Operator],
 ) -> Result<Vec<Vec<Operator>>> {
     let mut options: Vec<_> = roster.iter().map(|op| vec![op.clone()]).collect();
-    let Some(chars) = troop_partition(save)
-        .get("chars")
-        .and_then(Value::as_object)
-    else {
+    let Some(chars) = &save.chars else {
         return Ok(options);
     };
     let tables = Tables::new(pkg)?;
@@ -376,14 +362,10 @@ pub fn skill_options(
     Ok(options)
 }
 
-pub fn load_roster(pkg: &Package, save: &Value) -> Result<Vec<Operator>> {
+pub fn load_roster(pkg: &Package, save: &RosterInput) -> Result<Vec<Operator>> {
     let tables = Tables::new(pkg)?;
-    let troop = troop_partition(save);
     let mut roster = Vec::new();
-    if let Some(entries) = save
-        .as_array()
-        .or_else(|| save.get("roster").and_then(Value::as_array))
-    {
+    if let Some(entries) = &save.explicit {
         for (i, raw) in entries.iter().enumerate() {
             let mut owned =
                 Owned::deserialize(raw).with_context(|| format!("名单第 {} 项", i + 1))?;
@@ -393,9 +375,9 @@ pub fn load_roster(pkg: &Package, save: &Value) -> Result<Vec<Operator>> {
             roster.push(operator);
         }
     } else {
-        let chars = troop
-            .get("chars")
-            .and_then(Value::as_object)
+        let chars = save
+            .chars
+            .as_ref()
             .context("需要 syncData.user、含 troop.chars 的存档、troop 分区或 roster 数组")?;
         for (key, raw) in chars {
             let build = || build_operator(&tables, read_character(key, raw, None)?);
