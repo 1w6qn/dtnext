@@ -313,7 +313,7 @@ pub fn refresh_version(
                 json!({"actId":activity_id,"modeId":id}))?;
         }
     }
-    if version_id == super::data::VERSION_ID {
+    if super::data::is_regulation_version(version_id) {
         let mode_snapshot = Value::Object(modes.clone());
         let earned = refresh_regulation_bands(object(current, "band")?, season, &mode_snapshot)?;
         let unlocks = object(root_object, "band")?;
