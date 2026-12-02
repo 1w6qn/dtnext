@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use memmap2::Mmap;
 
+mod custom_content;
 pub mod index;
 pub mod record;
 pub mod schema;
@@ -24,6 +25,7 @@ pub struct Package {
     pub tables: HashMap<String, Table>,
     /// 合并后的类字段表 + 枚举名表（运行期解码用）。
     pub schema: Schema,
+    custom_content: Option<custom_content::CustomContent>,
 }
 
 /// 顶层容器（dict/vec 字段）的元信息：manifest 里每条索引登记一份。
@@ -176,7 +178,27 @@ impl Package {
             content_hash,
             tables,
             schema,
+            custom_content: None,
         })
+    }
+
+    /// 给当前基础包添加启动时读取的自定义记录。
+    pub fn with_custom_content(mut self, path: impl AsRef<Path>) -> Result<Self> {
+        ensure!(self.custom_content.is_none(), "内容包已加载自定义内容");
+        let path = path.as_ref();
+        let content = custom_content::CustomContent::load(&self, path)
+            .with_context(|| format!("加载自定义内容 {}", path.display()))?;
+        self.custom_content = Some(content);
+        if let Some(content) = &self.custom_content {
+            content
+                .validate_references(&self)
+                .with_context(|| format!("校验自定义内容引用 {}", path.display()))?;
+        }
+        Ok(self)
+    }
+
+    pub fn custom_content_summary(&self) -> Option<(&str, usize)> {
+        self.custom_content.as_ref().map(|content| content.summary())
     }
 
     pub fn table(&self, name: &str) -> Option<&Table> {
@@ -189,12 +211,18 @@ impl Package {
 
     /// 按 (表, 容器字段, 主键) 取一条只读记录视图（零拷贝、按字段名取值）。
     pub fn record(&self, table: &str, field: &str, key: &str) -> Option<Record<'_>> {
+        let custom = self.custom_content.as_ref()
+            .and_then(|content| content.rows(table, field))
+            .and_then(|rows| rows.get(key));
         let table = self.table(table)?;
         if table.decode != "fbo" {
             return None;
         }
         let class_name = table.containers.get(field)?.class.as_deref()?;
         let class = self.schema.class(class_name)?;
+        if let Some(value) = custom {
+            return Record::from_json(value, class, &self.schema);
+        }
         let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
         let buf: &[u8] = table.fbo.as_ref()?;
         Record::new(buf, offset, class, &self.schema)
@@ -216,18 +244,22 @@ impl Package {
         List::from_vector(buf, offset, class, &self.schema)
     }
 
-    /// 枚举某容器的主键（顺序与索引文件一致；调用方自行排序以保持确定性）。
+    /// 枚举某容器的主键。基础键沿索引顺序，自定义键按字典序追加。
     ///
     /// 用于需要遍历容器而非按主键取单条的场景（如按名称建 `character_table.Characters` 索引）。
     pub fn keys(&self, table: &str, field: &str) -> Option<Vec<String>> {
         let table = self.table(table)?;
         let index = table.indexes.get(field)?;
-        Some(
-            index
-                .iter()
-                .map(|(key, _)| String::from_utf8_lossy(key).into_owned())
-                .collect(),
-        )
+        let mut keys: Vec<_> = index
+            .iter()
+            .map(|(key, _)| String::from_utf8_lossy(key).into_owned())
+            .collect();
+        if let Some(rows) = self.custom_content.as_ref()
+            .and_then(|content| content.rows(&table.name, field))
+        {
+            keys.extend(rows.keys().cloned());
+        }
+        Some(keys)
     }
 
     /// FBO 表的根记录视图（顶层标量字段，如 building_data 的 LaborRecoverTime）。

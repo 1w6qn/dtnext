@@ -19,7 +19,7 @@ const BATTLE_TABLES: &[&str] = &[
     "battle_equip_table",
 ];
 
-pub fn package(path: Option<&Path>) -> Result<Package> {
+pub fn package(path: Option<&Path>, custom_content: Option<&Path>) -> Result<Package> {
     let root = match path {
         Some(path) => path.to_path_buf(),
         None => resources::load_current(Path::new("data/resources"))
@@ -27,7 +27,10 @@ pub fn package(path: Option<&Path>) -> Result<Package> {
             .package_path()
             .context("当前资源发布没有内容包，请指定 --package")?,
     };
-    Package::open_tables(root, BATTLE_TABLES)
+    match custom_content {
+        Some(path) => Package::open(root)?.with_custom_content(path),
+        None => Package::open_tables(root, BATTLE_TABLES),
+    }
 }
 
 pub fn read_json(path: &Path) -> Result<Value> {

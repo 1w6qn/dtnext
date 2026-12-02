@@ -23,6 +23,14 @@
 
 这两条命令只读取指定 TOML，检查字段、类型和本地可判断的约束，不创建存档、不占用端口、不读凭据、不访问上游。要校验版本组合或分发清单，用[资源准备工作流](resource-updates.md)的 `--prepare-resources` 或 `--check-asset-distribution`；是否能连接外部依赖和完成客户端登录仍需运行验证。
 
+以下命令使用显式指定的基础内容包离线校验[自定义内容](data/01-tables.md#自定义内容)。
+
+```powershell
+./target/debug/dtnext.exe --check-custom-content --package 'data/pkg/<content_hash>' --custom-content config/custom-content.json
+```
+
+也可以传入 `--config`，从 `custom_content_path` 读取文件路径。校验成功后输出基础内容包哈希、自定义文件 SHA-256 和条数。此命令只读配置、基础内容包与自定义内容文件。
+
 ## 主配置字段
 
 以下列的是代码缺省行为，不一定等于开发样例的显式设置。可选字段省略即不启用或使用所列回退。
@@ -34,7 +42,7 @@
 | 版本测试账号 | `version_test_account_dir` 默认不启用。指定测试专用绝对目录，仅允许回环 `single`；详见[资源发布](resource-updates.md#版本测试账号)。 |
 | 玩家与仓库 | `log_dir` 未设则不持久化玩家分片；`seed_save` 仅用于新玩家。 `config_path` 默认 `data/config.redb`；`social_path` 默认 `data/social.redb`。 `mail_path` 和 `pay_orders_path` 是一次性旧数据迁移源，默认 `data/mails.json` 和 `data/pay/orders.json`；`mail_seed_file` 可选邮件种子。 |
 | 分片与时钟 | `shards` 默认 0，自动取可用并行度；`max_players_per_shard` 默认 512，运行时最少 1；`max_hot_players_per_shard` 默认 0，不限热缓存；`snapshot_interval_ms` 默认 60000，0 仅关闭周期快照。 `frozen_time` 以 Unix 秒冻结业务时钟，正常服省略。 |
-| 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 `rlv2_map_path` 与 `rlv2_pool_path` 的示例在 `config/`。 `specialization_time_zero` 默认 false，只建议联调使用。 |
+| 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `custom_content_path` 按需加载[自定义内容](data/01-tables.md#自定义内容)，要求有基础内容包，并与版本测试账号互斥。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 `rlv2_map_path` 与 `rlv2_pool_path` 的示例在 `config/`。 `specialization_time_zero` 默认 false，只建议联调使用。 |
 | 默认静态源 | `shop_path` → `data/shop`；`voucher_path` → `data/depot/voucher.json`；`gacha_detail_path` → `data/gacha/gacha_detail_table.json`； `crisis_v1_path`／`crisis_v2_path` → `data/crisis`／`data/crisisV2`。商店等配置首次导入后以库内值为准，新的资源发布只覆盖发布列出的键。 |
 | 危机合约 | `crisis_v1_season`、`crisis_v2_season` 默认 `cc1`；`crisis_v2_start_ts` 可给归档赛期另设起始 Unix 秒；`rune_archive_day` 选初代归档日（1–14 作战，15–21 只开放商店）。 |
 | 联机 | `arkhub_listen`、`autochess_listen`、`enemy_duel_listen`、`multiplay_listen`、`multiplay_v3_listen` 可单独设 TCP 地址；省略时使用游戏监听 IP，端口按各网关规则分配。`arkhub_host`、`autochess_host`、`enemy_duel_host`、`multiplay_host`、`multiplay_v3_host` 可指定返回给客户端的主机名；否则取请求 Host。 `autochess_hidden_boss` 为选用的隐藏首领配置。 |
@@ -64,4 +72,5 @@
 
 - `--listen`、`--seed-save`、`--frozen-time` 优先于主配置对应字段；没有 `--admin-listen` 参数。
 - `--package` 优先选择内容包；如果已加载的资源发布包含包，必须与其指向同一目录。 `--resource-release <ID>` 固定不可变发布，不读取 `current.json` 或执行启动更新。
+- `--custom-content` 优先于 `custom_content_path`，与历史活动模式互斥。
 - `--asset-profile` 替换整个资源分发区段。历史活动启动器使用隔离端口、历史业务时钟和专用存档，不继承常规主配置；参见[历史活动](client-service-2026-11-16.md#漫游历史活动)。

@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "base_content_hash": "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3",
+  "records": [
+    {
+      "table": "character_table",
+      "container": "Characters",
+      "id": "char_9901_lantern",
+      "fields": {
+        "Name": "渡灯",
+        "Appellation": "Lantern",
+        "Description": "为夜间渡船标记航路的巡灯员。",
+        "Position": 1,
+        "Profession": 1,
+        "SubProfessionId": "fighter",
+        "Rarity": 2,
+        "Phases": [
+          {
+            "CharacterPrefabKey": "char_9901_lantern",
+            "RangeId": "1-1",
+            "MaxLevel": 30,
+            "AttributesKeyFrames": [
+              { "Level": 1, "Data": { "MaxHp": 750, "Atk": 140, "Def": 50, "Cost": 8, "BlockCnt": 1, "AttackSpeed": 100, "BaseAttackTime": 1.0, "RespawnTime": 70 } },
+              { "Level": 30, "Data": { "MaxHp": 1050, "Atk": 200, "Def": 80, "Cost": 8, "BlockCnt": 1, "AttackSpeed": 100, "BaseAttackTime": 1.0, "RespawnTime": 70 } }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "table": "skin_table",
+      "container": "CharSkins",
+      "id": "char_9901_lantern#1",
+      "fields": {
+        "SkinId": "char_9901_lantern#1",
+        "CharId": "char_9901_lantern",
+        "IllustId": "char_9901_lantern_1",
+        "AvatarId": "char_9901_lantern_1",
+        "PortraitId": "char_9901_lantern_1"
+      }
+    },
+    {
+      "table": "zone_table",
+      "container": "Zones",
+      "id": "custom_lantern",
+      "fields": {
+        "ZoneID": "custom_lantern",
+        "Type": 7,
+        "ZoneNameFirst": "潮线以外",
+        "ZoneNameSecond": "最后一盏灯"
+      }
+    },
+    {
+      "table": "stage_table",
+      "container": "Stages",
+      "id": "custom_lantern_prologue",
+      "fields": {
+        "StageId": "custom_lantern_prologue",
+        "ZoneId": "custom_lantern",
+        "Code": "LD-ST",
+        "Name": "过河的人",
+        "StageType": 7,
+        "IsStoryOnly": true,
+        "StageDropInfo": {
+          "DisplayDetailRewards": [{ "Id": "char_9901_lantern", "Type": 1, "DropType": 1 }]
+        }
+      }
+    },
+    {
+      "table": "stage_table",
+      "container": "Stages",
+      "id": "custom_lantern_path",
+      "fields": {
+        "StageId": "custom_lantern_path",
+        "ZoneId": "custom_lantern",
+        "LevelId": "custom/level_dtnext_lantern",
+        "Code": "LD-1",
+        "Name": "照见航道",
+        "StageType": 5,
+        "Difficulty": 1,
+        "MaxSlot": 4,
+        "CanPractice": true,
+        "UnlockCondition": [{ "StageId": "custom_lantern_prologue", "CompleteState": 3 }]
+      }
+    },
+    {
+      "table": "story_table",
+      "container": "Stories",
+      "id": "custom/lantern_prologue",
+      "fields": {
+        "Id": "custom/lantern_prologue",
+        "NeedCommit": true,
+        "Trigger": { "Type": 1, "Key": "custom_lantern_prologue", "UseRegex": false }
+      }
+    },
+    {
+      "table": "story_review_table",
+      "container": "StoryReviews",
+      "id": "custom_lantern",
+      "fields": {
+        "Id": "custom_lantern",
+        "Name": "潮线以外",
+        "EntryType": 1,
+        "InfoUnlockDatas": [
+          {
+            "StoryId": "custom_lantern_prologue",
+            "StoryName": "过河的人",
+            "StoryTxt": "custom/lantern_prologue",
+            "StoryReviewType": 1,
+            "UnLockType": 0,
+            "StageCount": 1,
+            "RequiredStages": [{ "StageId": "custom_lantern_prologue", "MinState": 3, "MaxState": 3 }]
+          }
+        ]
+      }
+    }
+  ]
+}
