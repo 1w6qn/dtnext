@@ -66,7 +66,13 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       for i = 0, size(cards) - 1 do
         local card = cards[i]
         if card and card.uniqueId == head.deployKey then
-          ready = card.readyToSpawn == true
+          if card.readyToSpawn and card.cost <= controller:GetCost(side) then
+            local pos, map = op.pos, controller.map
+            if pos.row >= 0 and pos.row < map.height and pos.col >= 0 and pos.col < map.width then
+              local tile = map:GetTile(pos.row, pos.col)
+              ready = tile ~= nil and card:CheckBuildable(tile, true, true, false)
+            end
+          end
           break
         end
       end
