@@ -1,0 +1,502 @@
+use std::cmp::Ordering;
+
+use crate::level::{Enemy, Stage, Waypoint};
+use crate::model::{Action, Cell, Deploy, Goal};
+use crate::roster::{Operator, SpType, Trigger};
+
+const STEP: f64 = 0.25;
+const MAX_SECONDS: usize = 3600;
+
+pub struct Battle<'a> {
+    pub stage: &'a Stage,
+    pub roster: &'a [Operator],
+    pub expected: usize,
+    max_actions: usize,
+    max_seconds: f64,
+    // 从每个检查点到终点的剩余路程，用于索敌和比较未通关候选。
+    distance_left: Vec<Vec<f64>>,
+}
+
+pub struct Outcome {
+    pub actions: Vec<Action>,
+    pub killed: usize,
+    pub leaked: usize,
+    pub life: i32,
+    pub finished: bool,
+    pub seconds: f64,
+    pub route_leaks: Vec<usize>,
+    pub deployed: usize,
+    damage_fraction: f64,
+    first_leak: Option<f64>,
+}
+
+impl Outcome {
+    pub fn meets(&self, goal: Goal, expected: usize) -> bool {
+        self.finished
+            && self.life > 0
+            && self.killed + self.leaked == expected
+            && (goal == Goal::Clear || self.leaked == 0)
+    }
+
+    pub fn compare(&self, other: &Self, goal: Goal, expected: usize) -> Ordering {
+        let met = self.meets(goal, expected);
+        let other_met = other.meets(goal, expected);
+        met.cmp(&other_met)
+            .then_with(|| self.finished.cmp(&other.finished))
+            .then_with(|| self.life.cmp(&other.life))
+            .then_with(|| self.killed.cmp(&other.killed))
+            .then_with(|| {
+                if met && other_met {
+                    other.deployed.cmp(&self.deployed)
+                } else {
+                    Ordering::Equal
+                }
+            })
+            .then_with(|| self.damage_fraction.total_cmp(&other.damage_fraction))
+            .then_with(|| {
+                self.first_leak
+                    .unwrap_or(f64::MAX)
+                    .total_cmp(&other.first_leak.unwrap_or(f64::MAX))
+            })
+            .then_with(|| other.deployed.cmp(&self.deployed))
+            .then_with(|| other.seconds.total_cmp(&self.seconds))
+    }
+}
+
+struct Unit {
+    choice: Deploy,
+    range: Vec<Cell>,
+    hp: f64,
+    next_attack: f64,
+    sp: f64,
+    placed_at: f64,
+    skill_until: f64,
+    powered_strike: bool,
+}
+
+struct Mob<'a> {
+    kind: &'a Enemy,
+    route: usize,
+    wave: usize,
+    blocks_wave: bool,
+    next: usize,
+    row: f64,
+    col: f64,
+    wait: f64,
+    remaining: f64,
+    hp: f64,
+    blocker: Option<usize>,
+    next_attack: f64,
+}
+
+impl Mob<'_> {
+    fn cell(&self) -> Cell {
+        Cell {
+            row: self.row.round() as i32,
+            col: self.col.round() as i32,
+        }
+    }
+
+    fn travel(&mut self, battle: &Battle<'_>, mut seconds: f64) -> bool {
+        let route = &battle.stage.routes[self.route].points;
+        loop {
+            if self.wait > 0.0 {
+                let used = seconds.min(self.wait);
+                self.wait -= used;
+                seconds -= used;
+                if seconds <= 0.0 {
+                    return false;
+                }
+            }
+            let Some(&point) = route.get(self.next) else {
+                return true;
+            };
+            match point {
+                Waypoint::Wait(wait) => self.wait = f64::from(wait),
+                Waypoint::Move(cell) => {
+                    let dy = f64::from(cell.row) - self.row;
+                    let dx = f64::from(cell.col) - self.col;
+                    let distance = dx.hypot(dy);
+                    let speed = f64::from(self.kind.speed);
+                    self.remaining = distance + battle.distance_left[self.route][self.next];
+                    if distance > 0.0 && speed == 0.0 {
+                        return false;
+                    }
+                    if distance > seconds * speed {
+                        let fraction = seconds * speed / distance;
+                        self.row += dy * fraction;
+                        self.col += dx * fraction;
+                        self.remaining -= seconds * speed;
+                        return false;
+                    }
+                    self.row = f64::from(cell.row);
+                    self.col = f64::from(cell.col);
+                    if distance > 0.0 {
+                        seconds -= distance / speed;
+                    }
+                }
+            }
+            self.next += 1;
+        }
+    }
+}
+
+pub fn attack_cells(op: &Operator, deploy: Deploy) -> Vec<Cell> {
+    op.range
+        .iter()
+        .map(|offset| {
+            let delta = deploy.direction.offset(*offset);
+            Cell {
+                row: deploy.cell.row + delta.row,
+                col: deploy.cell.col + delta.col,
+            }
+        })
+        .collect()
+}
+
+impl<'a> Battle<'a> {
+    pub fn new(
+        stage: &'a Stage,
+        roster: &'a [Operator],
+        max_actions: usize,
+        max_seconds: f64,
+    ) -> Self {
+        let distance_left = stage
+            .routes
+            .iter()
+            .map(|route| {
+                let mut suffix = vec![0.0; route.points.len()];
+                let mut last: Option<Cell> = None;
+                let mut distance = 0.0;
+                for (i, point) in route.points.iter().enumerate().rev() {
+                    if let Waypoint::Move(cell) = point {
+                        if let Some(to) = last {
+                            distance +=
+                                f64::from(to.row - cell.row).hypot(f64::from(to.col - cell.col));
+                        }
+                        last = Some(*cell);
+                    }
+                    suffix[i] = distance;
+                }
+                suffix
+            })
+            .collect();
+        Self {
+            stage,
+            roster,
+            expected: stage.waves.iter().map(|w| w.spawns.len()).sum(),
+            max_actions,
+            max_seconds,
+            distance_left,
+        }
+    }
+
+    pub fn run(&self, plan: &[Deploy]) -> Outcome {
+        let stage = self.stage;
+        let mut result = Outcome {
+            actions: Vec::new(),
+            killed: 0,
+            leaked: 0,
+            life: stage.life_points,
+            finished: false,
+            seconds: 0.0,
+            route_leaks: vec![0; stage.routes.len()],
+            deployed: 0,
+            damage_fraction: 0.0,
+            first_leak: None,
+        };
+        let mut units: Vec<Unit> = Vec::with_capacity(plan.len());
+        let mut mobs = Vec::new();
+        let mut dp = stage.initial_dp;
+        let mut next_dp = f64::from(stage.dp_interval);
+        let mut wave_index = 0;
+        let mut wave_start = 0.0;
+        let mut next_spawn = 0;
+        let mut transition_at = None;
+        for tick in 0..=MAX_SECONDS * 4 {
+            let now = tick as f64 * STEP;
+            result.seconds = now;
+            if let Some(wave) = stage.waves.get(wave_index) {
+                while let Some(spawn) = wave.spawns.get(next_spawn) {
+                    if f64::from(spawn.time) > now - wave_start + 1e-6 {
+                        break;
+                    }
+                    let route = &stage.routes[spawn.route];
+                    let Some(Waypoint::Move(start)) = route.points.first() else {
+                        unreachable!()
+                    };
+                    let kind = &stage.enemies[&spawn.enemy];
+                    mobs.push(Mob {
+                        kind,
+                        route: spawn.route,
+                        wave: wave_index,
+                        blocks_wave: spawn.blocks_wave,
+                        next: 1,
+                        row: f64::from(start.row),
+                        col: f64::from(start.col),
+                        wait: 0.0,
+                        hp: f64::from(kind.hp),
+                        remaining: self.distance_left[spawn.route][0],
+                        blocker: None,
+                        next_attack: now + f64::from(kind.interval) * 0.5,
+                    });
+                    next_spawn += 1;
+                }
+            }
+            if stage.dp_interval > 0.0 && now + 1e-8 >= next_dp {
+                let interval = f64::from(stage.dp_interval);
+                let points = ((now + 1e-8 - next_dp) / interval).floor() + 1.0;
+                dp = (dp + points as f32).min(stage.max_dp);
+                next_dp += points * interval;
+            }
+            // 同一刻只下一个干员，输出的顺序可按游戏内操作逐步执行。
+            if let Some(&choice) = plan.get(units.len()) {
+                let op = &self.roster[choice.operator];
+                if now >= 0.5
+                    && now <= self.max_seconds
+                    && result.actions.len() < self.max_actions
+                    && dp >= op.cost as f32
+                    && units.iter().filter(|u| u.hp > 0.0).count() < stage.deploy_limit
+                {
+                    dp -= op.cost as f32;
+                    units.push(Unit {
+                        choice,
+                        range: attack_cells(op, choice),
+                        hp: op.hp,
+                        next_attack: now + op.attack_interval * 0.5,
+                        sp: op.skill.as_ref().map_or(0.0, |s| s.initial_sp),
+                        placed_at: now,
+                        skill_until: -1.0,
+                        powered_strike: false,
+                    });
+                    result.actions.push(Action::Deploy { at: now, choice });
+                }
+            }
+            self.allies_act(now, &mut units, &mut mobs, &mut dp, &mut result);
+            self.enemies_act(now, &mut units, &mut mobs, &mut result);
+            if result.life <= 0 {
+                break;
+            }
+            if let Some(wave) = stage.waves.get(wave_index) {
+                let script_end = wave_start + f64::from(wave.duration);
+                if next_spawn == wave.spawns.len() && now >= script_end {
+                    let timed_out =
+                        wave.max_wait >= 0.0 && now >= script_end + f64::from(wave.max_wait);
+                    if timed_out || !mobs.iter().any(|m| m.wave == wave_index && m.blocks_wave) {
+                        transition_at.get_or_insert(now + f64::from(wave.post_delay));
+                    }
+                    if transition_at.is_some_and(|at| now >= at) {
+                        wave_index += 1;
+                        wave_start = now;
+                        next_spawn = 0;
+                        transition_at = None;
+                    }
+                }
+            }
+            if wave_index == stage.waves.len() && mobs.is_empty() {
+                result.finished = true;
+                break;
+            }
+        }
+        result.deployed = units.len();
+        result
+    }
+
+    fn allies_act(
+        &self,
+        now: f64,
+        units: &mut [Unit],
+        mobs: &mut [Mob<'_>],
+        dp: &mut f32,
+        out: &mut Outcome,
+    ) {
+        for index in 0..units.len() {
+            let unit = &units[index];
+            if unit.hp <= 0.0 {
+                continue;
+            }
+            let op = &self.roster[unit.choice.operator];
+            let mut enemy_target = None;
+            let mut heal_target = None;
+            if op.heals {
+                heal_target = units
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, ally)| {
+                        ally.hp > 0.0
+                            && ally.hp < self.roster[ally.choice.operator].hp
+                            && unit.range.contains(&ally.choice.cell)
+                    })
+                    .min_by(|(_, a), (_, b)| {
+                        (a.hp / self.roster[a.choice.operator].hp)
+                            .total_cmp(&(b.hp / self.roster[b.choice.operator].hp))
+                    })
+                    .map(|(i, _)| i);
+            } else if op.can_attack {
+                enemy_target = mobs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        m.hp > 0.0
+                            && (m.blocker == Some(index)
+                                || (op.hits_air || !self.stage.routes[m.route].flying)
+                                    && unit.range.contains(&m.cell()))
+                    })
+                    .min_by(|(_, a), (_, b)| {
+                        (b.blocker == Some(index))
+                            .cmp(&(a.blocker == Some(index)))
+                            .then_with(|| a.remaining.total_cmp(&b.remaining))
+                    })
+                    .map(|(i, _)| i);
+            }
+            let unit = &mut units[index];
+            if let Some(skill) = &op.skill {
+                if now >= unit.skill_until && !unit.powered_strike {
+                    if matches!(skill.sp_type, SpType::Time)
+                        && now > unit.placed_at
+                        && now > unit.skill_until
+                    {
+                        unit.sp += STEP;
+                    }
+                    let useful = skill.dp > 0 || heal_target.is_some() || enemy_target.is_some();
+                    let allowed = skill.trigger == Trigger::Auto
+                        || (now <= self.max_seconds && out.actions.len() < self.max_actions);
+                    if unit.sp >= skill.sp_cost && useful && allowed {
+                        unit.sp = 0.0;
+                        unit.skill_until = now + skill.duration;
+                        unit.powered_strike = skill.duration <= 0.0
+                            && (skill.attack_scale != 1.0
+                                || skill.atk_bonus != 0.0
+                                || skill.hits > 1);
+                        *dp = (*dp + skill.dp as f32).min(self.stage.max_dp);
+                        if matches!(skill.trigger, Trigger::Manual) {
+                            out.actions.push(Action::Skill {
+                                at: now,
+                                operator: unit.choice.operator,
+                            });
+                        }
+                    }
+                }
+            }
+            if now < unit.next_attack || (heal_target.is_none() && enemy_target.is_none()) {
+                continue;
+            }
+            let active = op
+                .skill
+                .as_ref()
+                .filter(|_| unit.powered_strike || now < unit.skill_until);
+            let attack = active.map_or(op.atk, |s| op.atk * (1.0 + s.atk_bonus) * s.attack_scale);
+            let interval = active.map_or(op.attack_interval, |s| {
+                op.attack_interval * op.attack_speed
+                    / (op.attack_speed + s.attack_speed_bonus).clamp(10.0, 600.0)
+            });
+            let hits = active.map_or(1, |s| s.hits);
+            unit.next_attack = next_attack(now, unit.next_attack, interval);
+            unit.powered_strike = false;
+            if let Some(skill) = &op.skill {
+                if now >= unit.skill_until && matches!(skill.sp_type, SpType::Attack) {
+                    unit.sp = (unit.sp + 1.0).min(skill.sp_cost);
+                }
+            }
+            if let Some(i) = enemy_target {
+                let m = &mut mobs[i];
+                let damage =
+                    damage(attack, op.arts, m.kind.def.into(), m.kind.res.into()) * f64::from(hits);
+                out.damage_fraction += damage.min(m.hp) / f64::from(m.kind.hp);
+                m.hp -= damage;
+                if m.hp <= 0.0 {
+                    out.killed += 1;
+                }
+            } else if let Some(i) = heal_target {
+                let max_hp = self.roster[units[i].choice.operator].hp;
+                units[i].hp = (units[i].hp + attack * f64::from(hits)).min(max_hp);
+            }
+        }
+    }
+
+    fn enemies_act(
+        &self,
+        now: f64,
+        units: &mut [Unit],
+        mobs: &mut Vec<Mob<'_>>,
+        out: &mut Outcome,
+    ) {
+        let mut blocked = [0; 12];
+        for m in mobs.iter_mut().filter(|m| m.hp > 0.0) {
+            m.blocker = m.blocker.filter(|i| units[*i].hp > 0.0);
+            if let Some(i) = m.blocker {
+                blocked[i] += m.kind.block_cost;
+            }
+        }
+        for m in mobs.iter_mut().filter(|m| m.hp > 0.0) {
+            m.blocker = m.blocker.filter(|i| units[*i].hp > 0.0);
+            if m.blocker.is_none() && !self.stage.routes[m.route].flying && m.kind.block_cost > 0 {
+                for (i, unit) in units.iter().enumerate() {
+                    let op = &self.roster[unit.choice.operator];
+                    if unit.hp > 0.0
+                        && op.block - blocked[i] >= m.kind.block_cost
+                        && unit.choice.cell == m.cell()
+                    {
+                        m.blocker = Some(i);
+                        blocked[i] += m.kind.block_cost;
+                        break;
+                    }
+                }
+            }
+            let mut attacked = false;
+            if m.kind.atk > 0.0 && now >= m.next_attack {
+                let target = m.blocker.or_else(|| {
+                    if !m.kind.ranged {
+                        return None;
+                    }
+                    units.iter().rposition(|u| {
+                        u.hp > 0.0
+                            && (f64::from(u.choice.cell.row) - m.row)
+                                .hypot(f64::from(u.choice.cell.col) - m.col)
+                                <= f64::from(m.kind.range)
+                    })
+                });
+                if let Some(i) = target {
+                    let unit = &mut units[i];
+                    let op = &self.roster[unit.choice.operator];
+                    let defense = op
+                        .skill
+                        .as_ref()
+                        .filter(|_| now < unit.skill_until)
+                        .map_or(op.def, |s| op.def * (1.0 + s.def_bonus));
+                    unit.hp -= damage(m.kind.atk.into(), m.kind.arts, defense, op.res);
+                    if let Some(skill) = &op.skill {
+                        if matches!(skill.sp_type, SpType::Hit) && now >= unit.skill_until {
+                            unit.sp = (unit.sp + 1.0).min(skill.sp_cost);
+                        }
+                    }
+                    m.next_attack = next_attack(now, m.next_attack, f64::from(m.kind.interval));
+                    attacked = true;
+                }
+            }
+            if m.blocker.is_none() && !attacked && m.travel(self, STEP) {
+                out.leaked += 1;
+                out.route_leaks[m.route] += 1;
+                out.first_leak.get_or_insert(now);
+                out.life = (out.life - m.kind.life_loss).max(0);
+                m.hp = 0.0;
+            }
+        }
+        mobs.retain(|m| m.hp > 0.0);
+    }
+}
+
+fn damage(attack: f64, arts: bool, defense: f64, res: f64) -> f64 {
+    let reduced = if arts {
+        attack * (1.0 - res / 100.0)
+    } else {
+        attack - defense
+    };
+    reduced.max(attack * 0.05)
+}
+
+// 连续攻击保留亚步长余量；脱战空等不能积攒下次攻击的时间。
+fn next_attack(now: f64, due: f64, interval: f64) -> f64 {
+    let start = if now - due < STEP { due } else { now };
+    start + interval
+}

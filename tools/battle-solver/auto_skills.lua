@@ -1,0 +1,416 @@
+-- Candidate generation only. The ordinary worker replays the resulting Journal independently.
+return function(controller, selected, destination, flags, extraBudget, lastSecond, deployOnReady, redeploy,
+    emergencySkills, notBefore, stanceSkills, reserves, guardEnemies, guardSkills, tokenTiles, owners, protectedTypes)
+  emergencySkills, notBefore, stanceSkills, reserves = emergencySkills or {}, notBefore or {}, stanceSkills or {}, reserves or {}
+  guardEnemies, guardSkills = guardEnemies or {}, guardSkills or {}
+  tokenTiles, owners = tokenTiles or {}, owners or {}
+  protectedTypes = protectedTypes or {}
+  local watchProtected = next(protectedTypes) ~= nil
+  local lastProtected, hitCells, hitCellCount = {}, {}, 0
+  local protectedSeen = {}
+  local side = controller.playerSide
+  local sent, declined, waiting = 0, 0, {}
+  local replay = controller.replayController
+  local pending = assert(replay:GetType():GetField('m_pendingLogs', flags)):GetValue(replay)
+  local retry = assert(replay:GetType():GetField('m_readyLogs', flags)):GetValue(replay)
+  local logType = pending:GetType():GetGenericArguments()[0]
+  local json = CS.Newtonsoft.Json.JsonConvert
+  local ordered, nextPlanned = {}, 1
+  local templates, sequence, deployed, nextAttempt = {}, {}, {}, {}
+  local replacements, reserveCount, rejected, inFlight = 0, 0, 0, nil
+  local tokenCount, tokenCards, tokenEvidence = 0, {}, {}
+  local recentHealth, stanceOwner = {}, {}
+  local phaseState, phaseEvents, guardOrder, guardUntil = {}, {}, {}, -1
+  for id in pairs(guardEnemies) do guardOrder[#guardOrder + 1] = id end
+  table.sort(guardOrder)
+  local refillEnabled = redeploy or #reserves > 0 or #tokenTiles > 0
+  if refillEnabled then
+    for _, spec in ipairs(reserves) do
+      templates[spec.id], sequence[#sequence + 1] = spec, spec.id
+    end
+    local originals = pending:ToArray()
+    for i = 0, originals.Length - 1 do
+      local op = originals[i]
+      if json.SerializeObject(op.op) == '0' then
+        local id = op.signiture.charId
+        if not templates[id] then sequence[#sequence + 1] = id end
+        templates[id] = {id=id,key=op.signiture.uniqueId,row=op.pos.row,col=op.pos.col,
+          direction=json.SerializeObject(op.direction)}
+      end
+    end
+  end
+  if deployOnReady then
+    for i = 1, pending.Count do ordered[i] = pending:Dequeue() end
+  end
+  local function size(list)
+    return assert(list.Count or list.Length or list.count, 'native collection count unavailable')
+  end
+  local function write(path, data)
+    assert(#data <= 2 * 1024 * 1024, 'solver observation too large')
+    local f = assert(io.open(path .. '.partial', 'wb'))
+    assert(f:write(data)); assert(f:close()); assert(os.rename(path .. '.partial', path))
+  end
+  local function scheduleHead(at)
+    local op = ordered[nextPlanned]
+    if not op or pending.Count ~= 0 or retry.Count ~= 0 then return end
+    if json.SerializeObject(op.op) == '0' then
+      local cards = controller:GetDeck(side).cards
+      local ready = false
+      for i = 0, size(cards) - 1 do
+        local card = cards[i]
+        if card and card.uniqueId == op.signiture.uniqueId then
+          ready = card.readyToSpawn == true
+          break
+        end
+      end
+      if not ready then return end
+    elseif at < op.timestamp then
+      return
+    end
+    op.timestamp = at
+    pending:Enqueue(op)
+    nextPlanned = nextPlanned + 1
+  end
+  local function sameTicket(op)
+    return op.signiture.uniqueId == inFlight.key and op.timestamp == inFlight.at
+      and json.SerializeObject(op.op) == '0' and op.pos.row == inFlight.row and op.pos.col == inFlight.col
+  end
+  local function settleTicket(at)
+    if not inFlight or at <= inFlight.at then return end
+    -- Only withdraw our optional command if native replay deferred it. Scheduled player logs stay in order.
+    local removed = false
+    for i = retry.Count - 1, 0, -1 do
+      if sameTicket(retry[i]) then retry:RemoveAt(i); removed = true end
+    end
+    for i = 1, pending.Count do
+      local op = pending:Dequeue()
+      if sameTicket(op) then removed = true else pending:Enqueue(op) end
+    end
+    if removed then
+      if inFlight.kind == 'token' then tokenCount = tokenCount - 1
+      elseif inFlight.kind == 'reserve' then reserveCount = reserveCount - 1
+      else replacements = replacements - 1 end
+      rejected = rejected + 1
+      nextAttempt[inFlight.id] = at + 2
+    elseif inFlight.kind == 'reserve' then
+      deployed[inFlight.id] = true
+    end
+    inFlight = nil
+  end
+  local function extraCount() return sent + replacements + reserveCount + tokenCount end
+  local function spawn(at, card, id, row, col, direction, kind)
+    local raw = string.format('{"timestamp":%s,"op":0,"direction":%s,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
+      json.SerializeObject(at), direction, row, col, card.uniqueId, json.SerializeObject(id))
+    local command = json.DeserializeObject(raw, logType)
+    pending:Enqueue(command)
+    inFlight = {at=command.timestamp, id=id, key=card.uniqueId, row=row, col=col, kind=kind}
+    if kind == 'token' then tokenCount = tokenCount + 1
+    elseif kind == 'reserve' then reserveCount = reserveCount + 1
+    else replacements = replacements + 1 end
+  end
+  local function tokenOwner(card, cards)
+    local data = card.data
+    local key = data.tokenOrHostUniqueId
+    if owners[key] then return key end
+    for i = 0, size(cards) - 1 do
+      local host = cards[i]
+      if host and owners[host.uniqueId] and host.data then
+        if data.tokenOrHostKey == owners[host.uniqueId]
+          or (host.data.tokenOrHostUniqueId == card.uniqueId and host.data.tokenOrHostKey == data.id) then
+          return host.uniqueId
+        end
+      end
+    end
+  end
+  local function refill(at, units)
+    local live, occupied = {}, {}
+    for i = 0, size(units) - 1 do
+      local unit = units[i]
+      if unit and unit.isAlive then
+        local pos = unit.gridPosition or unit.rootTile
+        if pos then occupied[pos.row .. ',' .. pos.col] = true end
+        if unit.playerSide == side and unit.data then
+          local id = unit.data.id
+          if templates[id] and templates[id].key == unit.data.uniqueId then
+            deployed[id], live[id] = true, true
+          end
+        end
+      end
+    end
+    -- The original sequence owns its cards, tiles and DP until its final command is consumed.
+    if inFlight or nextPlanned <= #ordered or pending.Count > 0 or retry.Count > 0
+      or extraCount() >= extraBudget or controller:GetRemainingAvailableCharacterCnt(side) <= 0 then return end
+    local cards, money = controller:GetDeck(side).cards, controller:GetCost(side)
+    for _, id in ipairs(sequence) do
+      local original = templates[id]
+      local row, col = original.row, original.col
+      local reserve = original.reserve and not deployed[id]
+      if (reserve or redeploy and deployed[id]) and not live[id] and row >= 0 and row < controller.map.height
+        and col >= 0 and col < controller.map.width and not occupied[row .. ',' .. col] and at >= (nextAttempt[id] or 0) then
+        local tile = controller.map:GetTile(row, col)
+        for i = 0, size(cards) - 1 do
+          local card = cards[i]
+          if tile and card and card.uniqueId == original.key and card.readyToSpawn
+            and card.cost <= money and card:CheckBuildable(tile, true, true, false) then
+            spawn(at, card, id, row, col, original.direction, reserve and 'reserve' or 'redeploy')
+            return
+          end
+        end
+      end
+    end
+    if #tokenTiles == 0 then return end
+    for i = 0, size(cards) - 1 do
+      local card = cards[i]
+      if card and card.data and card.data.isToken and card.uniqueId < 2147483648 and card.data.id:sub(1, 6) == 'token_' then
+        local data, key, id = card.data, card.uniqueId, card.data.id
+        local host = tokenOwner(card, cards)
+        if host and not tokenCards[key] then
+          tokenCards[key] = true
+          tokenEvidence[#tokenEvidence + 1] = string.format('{"charId":%s,"uniqueId":%u,"ownerCharId":%s,"ownerUniqueId":%u}',
+            json.SerializeObject(id), key, json.SerializeObject(owners[host]), host)
+        end
+        if host and card.readyToSpawn and card.cost <= money and at >= (nextAttempt[id] or 0) then
+          for _, site in ipairs(tokenTiles) do
+            local row, col = site.row, site.col
+            if row < controller.map.height and col < controller.map.width and not occupied[row .. ',' .. col] then
+              local tile = controller.map:GetTile(row,col)
+              if tile and card:CheckBuildable(tile, true, true, false) then
+                spawn(at, card, id, row, col, site.direction, 'token')
+                return
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  local function emergency(at, units)
+    if not next(emergencySkills) then return false end
+    local wounded, hitTogether, critical = 0, 0, false
+    local current = {}
+    for i = 0, size(units) - 1 do
+      local unit = units[i]
+      if unit and unit.isAlive and unit.playerSide == side and unit.data then
+        local key, hp = unit.data.uniqueId, unit.hpRatio
+        if type(hp) ~= 'number' then hp = hp:AsFloat() end
+        critical = critical or hp < 0.65
+        if hp < 0.82 then wounded = wounded + 1 end
+        local previous = recentHealth[key]
+        if not previous or previous.owner ~= unit or at - previous.start > 1 then
+          previous = {owner=unit, start=at, high=hp}
+        end
+        previous.high = math.max(previous.high, hp)
+        if previous.high - hp >= 0.12 then hitTogether = hitTogether + 1 end
+        current[key] = previous
+      end
+    end
+    recentHealth = current
+    return critical or wounded >= 2 or hitTogether >= 3
+  end
+  local function phaseWindow(at)
+    if not next(guardEnemies) then return false end
+    local enemies, visible = controller.unitManager.allUnits, {}
+    for i = 0, size(enemies) - 1 do
+      local enemy = enemies[i]
+      local id = enemy and tostring(enemy.id)
+      if id and guardEnemies[id] then
+        local hp = enemy.hpRatio
+        if type(hp) ~= 'number' then hp = hp:AsFloat() end
+        if hp >= 0 then visible[id] = math.min(visible[id] or 1, hp) end
+      end
+    end
+    for _, id in ipairs(guardOrder) do
+      local hp = visible[id]
+      if hp then
+        local phase = phaseState[id] or {min=1}
+        local event
+        if not phase.low and hp <= 0.12 then
+          phase.low, event = true, 'low'
+        elseif not phase.revived and phase.min <= 0.30 and hp >= 0.98 then
+          phase.revived, event = true, 'recovered'
+        end
+        phase.min = math.min(phase.min, hp)
+        phaseState[id] = phase
+        if event then
+          guardUntil = at + 25
+          phaseEvents[#phaseEvents + 1] = string.format('{"enemy":%s,"event":%s,"at":%s}',
+            json.SerializeObject(id), json.SerializeObject(event), json.SerializeObject(at))
+        end
+      end
+    end
+    return at <= guardUntil
+  end
+  local function protectHit(row, col, at, hp, disappeared)
+    local cell = row .. ',' .. col
+    local summary = hitCells[cell]
+    if not summary and hitCellCount >= 96 then return end
+    local hit = {row=row,col=col,at=at,hp=hp,disappeared=disappeared}
+    if not summary then
+      hitCells[cell] = {first=hit, lowest=hit, last=hit}
+      hitCellCount = hitCellCount + 1
+    else
+      if hp < summary.lowest.hp then summary.lowest = hit end
+      summary.last = hit
+    end
+  end
+  local function observeProtected(at)
+    local current, present, enemies = {}, {}, controller.unitManager.allUnits
+    for i = 0, size(enemies) - 1 do
+      local enemy = enemies[i]
+      if enemy and protectedTypes[tostring(enemy.id)] and enemy.rootTile then
+        local tile, hp, key = enemy.rootTile, enemy.hpRatio, enemy.instanceUid
+        if type(hp) ~= 'number' then hp = hp:AsFloat() end
+        if hp >= 0 then
+          present[key] = true
+          protectedSeen[key] = math.min(protectedSeen[key] or 1, hp)
+          local previous = lastProtected[key]
+          if previous and hp < previous.hp - 0.00001 then protectHit(tile.row, tile.col, at, hp, false) end
+          if enemy.isAlive then current[key] = {row=tile.row, col=tile.col, hp=hp} end
+        end
+      end
+    end
+    for enemy, last in pairs(lastProtected) do
+      if not present[enemy] and last.hp <= 0.15 then protectHit(last.row, last.col, at, last.hp, true) end
+    end
+    lastProtected = current
+  end
+  local function protectedJson()
+    local seen, items, values = {}, {}, {}
+    for _, group in pairs(hitCells) do
+      for _, tag in ipairs({'first','lowest','last'}) do
+        local hit = group[tag]
+        if not seen[hit] then seen[hit] = true; items[#items + 1] = hit end
+      end
+    end
+    table.sort(items, function(a,b)
+      if a.at ~= b.at then return a.at < b.at end
+      if a.row ~= b.row then return a.row < b.row end
+      if a.col ~= b.col then return a.col < b.col end
+      if a.hp ~= b.hp then return a.hp > b.hp end
+      return not a.disappeared and b.disappeared
+    end)
+    for _, h in ipairs(items) do
+      values[#values + 1] = string.format('{"row":%d,"col":%d,"at":%s,"hp":%s%s}', h.row,h.col,
+        json.SerializeObject(h.at),json.SerializeObject(h.hp),h.disappeared and ',"disappeared":true' or '')
+    end
+    return table.concat(values, ',')
+  end
+  local function step(tick)
+    local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+    if tick % 3 ~= 0 then return end
+    if refillEnabled then settleTicket(at) end
+    if watchProtected then observeProtected(at) end
+    if controller.isFinished or at > lastSecond then return end
+    if deployOnReady then scheduleHead(at) end
+    local units = controller.unitManager.characters
+    if refillEnabled then refill(at, units) end
+    if extraCount() >= extraBudget then return end
+    local threatened = emergency(at, units)
+    local guarding = phaseWindow(at)
+    local currentStances = {}
+    for i = 0, size(units) - 1 do
+      local unit = units[i]
+      if unit and unit.isAlive and unit.playerSide == side then
+        local id = unit.data.id
+        if stanceOwner[id] == unit then currentStances[id] = unit end
+        if selected[id] and extraCount() < extraBudget and at >= (notBefore[id] or 0)
+          and (not guardSkills[id] or guarding)
+          and (guardSkills[id] or not emergencySkills[id] or threatened)
+          and (not stanceSkills[id] or stanceOwner[id] ~= unit) then
+          local skill = unit.skill
+          if skill and waiting[id] and (not skill.spEnough or skill.isAffecting or skill.triggerCnt ~= waiting[id]) then
+            waiting[id] = nil
+          end
+          if skill and not waiting[id] and skill.spEnough and not skill.isAffecting and skill.owner then
+            local ok, ready = pcall(function() return skill:IsOpTriggerable(side) end)
+            if ok and ready == true then
+              local pos = unit.gridPosition or unit.rootTile
+              local raw = string.format('{"timestamp":%s,"op":2,"direction":0,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
+                json.SerializeObject(at), pos.row, pos.col, unit.data.uniqueId, json.SerializeObject(id))
+              local command = json.DeserializeObject(raw, logType)
+              -- Preserve equal-tick order. Native replay handles legality, cost and execution.
+              local inserted = false
+              for j = 1, pending.Count do
+                local scheduled = pending:Dequeue()
+                if not inserted and scheduled.timestamp > at then pending:Enqueue(command); inserted = true end
+                pending:Enqueue(scheduled)
+              end
+              if not inserted then pending:Enqueue(command) end
+              waiting[id] = skill.triggerCnt
+              if stanceSkills[id] then currentStances[id] = unit end
+              sent = sent + 1
+            elseif not ok then
+              declined = declined + 1
+            end
+          end
+        end
+      end
+    end
+    stanceOwner = currentStances
+  end
+  local function finish()
+    local settings = typeof(CS.Torappu.PlayerDataRequestHandler):GetField('SERIALIZE_SETTINGS', flags):GetValue(nil)
+    local serialize = CS.Newtonsoft.Json.JsonConvert.SerializeObject
+    local sch = controller.scheduler
+    local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+    if refillEnabled then settleTicket(at) end
+    if watchProtected then observeProtected(at) end
+    local minimums = {}
+    for _, id in ipairs(guardOrder) do
+      if phaseState[id] then minimums[#minimums + 1] = serialize(id) .. ':' .. serialize(phaseState[id].min) end
+    end
+    local allies, cooldowns = {}, {}
+    local units, cards = controller.unitManager.characters, controller:GetDeck(side).cards
+    for i = 0, size(units) - 1 do
+      local u = units[i]
+      if u and u.isAlive and u.playerSide == side and u.data and owners[u.data.uniqueId] == u.data.id then
+        local pos, hp = u.gridPosition or u.rootTile, u.hpRatio
+        if pos and hp then
+          if type(hp) ~= 'number' then hp = hp:AsFloat() end
+          allies[#allies + 1] = string.format('{"id":%s,"row":%d,"col":%d,"hpFraction":%s}', serialize(u.data.id), pos.row, pos.col, serialize(hp))
+        end
+      end
+    end
+    for i = 0, size(cards) - 1 do
+      local card = cards[i]
+      if card and owners[card.uniqueId] then
+        local cooling = card.respawnRemainingTime
+        if type(cooling) ~= 'number' then cooling = cooling:AsFloat() end
+        if cooling > 0 then cooldowns[#cooldowns + 1] = serialize(owners[card.uniqueId]) .. ':' .. serialize(cooling) end
+      end
+    end
+    local observedCount, observedMin = 0, 1
+    for _, hp in pairs(protectedSeen) do observedCount = observedCount + 1; observedMin = math.min(hp, observedMin) end
+    local extra = string.format('"queuedRedeploys":%d,"queuedReserves":%d,"queuedTokens":%d,"declinedRedeploys":%d,"completeTime":%s,"maxLife":%d,"phaseEvents":[%s],"phaseMinHp":{%s},"activeAllies":[%s],"redeployCooldowns":{%s},"dp":%d,"tokenCards":[%s],"protectedSeen":%d,"protectedMinHp":%s,"protectedHits":[%s],',
+      replacements, reserveCount, tokenCount, rejected, serialize(at), controller.maxLifePoint, table.concat(phaseEvents, ','), table.concat(minimums, ','),
+      table.concat(allies, ','), table.concat(cooldowns, ','), controller:GetCost(side), table.concat(tokenEvidence, ','),
+      observedCount, observedCount > 0 and serialize(observedMin) or 'null', watchProtected and protectedJson() or '')
+    local progress = string.format('{%s"queuedSkills":%d,"readinessErrors":%d,"remainingLife":%d,"killedEnemies":%d,"validKilledEnemies":%d,"missedEnemies":%d,"remainingEnemies":%d,"gameResult":%s}', extra,
+      sent, declined, controller:GetLifePoint(side), sch.killedEnemiesCnt, sch.validKilledEnemiesCnt,
+      sch.validMissedEnemiesCnt, controller.remainingEnemiesCnt, serialize(controller.gameResult))
+    write(destination .. '.progress.json', progress)
+    local stats = controller.logger:AchieveStats(controller)
+    write(destination .. '.stats.json', serialize(stats, CS.Newtonsoft.Json.Formatting.None, settings))
+    local saved = controller.logger:AchieveJournal(controller)
+    local logs = serialize(saved.logs, CS.Newtonsoft.Json.Formatting.None, settings)
+    local meta = saved.metadata
+    local active, enemies = {}, controller.unitManager.enemies
+    for i = 0, math.min(size(enemies), 2048) - 1 do
+      local enemy = enemies[i]
+      if enemy and enemy.isAlive then
+        local tile = enemy.rootTile
+        if tile then
+          local hp = enemy.hpRatio
+          local fraction = type(hp) == 'number' and hp or hp:AsFloat()
+          active[#active + 1] = string.format('{"id":%s,"row":%d,"col":%d,"hpFraction":%s}',
+            serialize(enemy.id), tile.row, tile.col, serialize(fraction))
+        end
+      end
+    end
+    local data = string.format('{%s"queuedSkills":%d,"readinessErrors":%d,"remainingLife":%d,"killedEnemies":%d,"validKilledEnemies":%d,"missedEnemies":%d,"remainingEnemies":%d,"gameResult":%s,"activeEnemies":[%s],"logs":%s}', extra,
+      sent, declined, meta.remainingLifePoint, meta.killedEnemiesCnt, meta.validKilledEnemiesCnt,
+      meta.missedEnemiesCnt, controller.remainingEnemiesCnt, serialize(meta.gameResult), table.concat(active, ','), logs)
+    write(destination, data)
+  end
+  return {step = step, finish = finish}
+end

@@ -1,0 +1,10 @@
+{
+  "roster": [
+    { "charId": "char_123_fang", "phase": 1, "level": 55, "skillIndex": 0, "skillLevel": 7 },
+    { "charId": "char_122_beagle", "phase": 1, "level": 55, "skillIndex": 0, "skillLevel": 7 },
+    { "charId": "char_124_kroos", "phase": 1, "level": 55, "skillIndex": 0, "skillLevel": 7 },
+    { "charId": "char_121_lava", "phase": 1, "level": 55, "skillIndex": 0, "skillLevel": 7 },
+    { "charId": "char_120_hibisc", "phase": 1, "level": 55, "skillIndex": 0, "skillLevel": 7 },
+    { "charId": "char_208_melan", "phase": 1, "level": 55, "skillIndex": 0, "skillLevel": 7 }
+  ]
+}

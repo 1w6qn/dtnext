@@ -1,0 +1,125 @@
+"""Adapt an operation-free corpus export to the solver and its public submission format."""
+
+import argparse
+import json
+from pathlib import Path
+
+from verify_native import compile_request
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def frozen_squad(problem, characters):
+    journal = problem["journal"]
+    if "logs" in journal or journal["randomSeed"] != problem["randomSeed"]:
+        raise ValueError("Expected an operation-free public problem with matching seeds")
+    squad = journal["squad"]
+    if not squad or len(squad) != len(problem["players"]):
+        raise ValueError("Frozen squad and players disagree")
+    members = []
+    for i, (actor, slot) in enumerate(zip(problem["players"], squad)):
+        if actor["squadIndex"] != i or actor["squad"] != slot or actor["charInstId"] != slot["charInstId"]:
+            raise ValueError(f"Player {i} differs from the frozen journal")
+        # A skin namespace identifies its owner. The equipped skill must belong to
+        # the same operator at this slot, even when this skill is shared by others.
+        skin = slot["skinId"].partition("@")[0].partition("#")[0]
+        identity = actor.get("charId") or slot.get("charId") or skin
+        form = slot.get("tmplId") or identity
+        if (identity != skin or any(value and value != identity for value in (actor.get("charId"), slot.get("charId")))
+                or identity not in characters or form not in characters):
+            raise ValueError(f"Ambiguous character or unsupported alternate form at slot {i}")
+        skills = characters[form]["skills"]
+        skill_index = slot["skillIndex"]
+        if (skill_index is None or skill_index < 0) and slot["skillId"]:
+            raise ValueError(f"Frozen skill has no slot for {identity}")
+        if skill_index is not None and skill_index >= 0 and (skill_index >= len(skills) or skills[skill_index]["skillId"] != slot["skillId"]):
+            raise ValueError(f"Frozen skill disagrees with official character table for {identity}")
+        members.append({
+            **{k: slot[k] for k in ("skinId", "tmplId", "skillId", "skillIndex", "level",
+                                     "phase", "potentialRank", "favorBattlePhase", "isAssistChar",
+                                     "uniequipId", "uniequipLevel")},
+            "instId": slot["charInstId"], "charId": identity, "skillLevel": slot["skillLvl"],
+        })
+    if len({m["charId"] for m in members}) != len(members):
+        raise ValueError("Duplicate character identity in frozen squad")
+    return members
+
+
+def solver_roster(members):
+    roster = []
+    for member in members:
+        row = {k: v for k, v in member.items() if k != "isAssistChar"}
+        if member["isAssistChar"] or member["tmplId"]:
+            raise ValueError("Current solver cannot represent this frozen assist or alternate form")
+        if not row["uniequipId"]:
+            row["uniequipId"] = None
+            row["uniequipLevel"] = None
+        roster.append(row)
+    return {"roster": roster}
+
+
+def freeze(problem, members, plan):
+    if plan.get("stageId") != problem["stageId"] or plan["levelId"].lower() != problem["levelId"].lower():
+        raise ValueError("Proposal uses a different stage")
+    if problem["journal"]["runeList"]:
+        raise ValueError("Current solver cannot represent frozen runes")
+    ids = {member["charId"] for member in members}
+    for action in plan["actions"]:
+        token = action.get("type") == "tokenDeploy"
+        owner = action.get("ownerCharId") if token else action["charId"]
+        if owner not in ids or token and action["charId"] in ids:
+            raise ValueError("Action references an operator outside the frozen squad")
+    return {**plan, "seed": problem["randomSeed"], "levelId": problem["levelId"], "squad": members}
+
+
+def authored_logs(plan, native_result=None):
+    actions = native_result.get("resolvedActions", plan["actions"]) if native_result else plan["actions"]
+    cards = ((native_result or {}).get("feedback") or {}).get("tokenCards", [])
+    if any(a.get("type") == "tokenDeploy" for a in actions):
+        if (not native_result or not native_result.get("strictReplayed") or native_result.get("strictReplayRequired") is not False
+                or native_result.get("status") not in ("verified", "not-cleared")):
+            raise ValueError("A token submission requires an independent replay of the authored actions")
+        witness = {(r["charId"], r["uniqueId"], r["ownerCharId"], r["ownerUniqueId"])
+                   for r in cards}
+        owners = {m["charId"]: (1 << 31) | m["instId"] for m in plan["squad"]}
+        for action in actions:
+            if action.get("type") != "tokenDeploy": continue
+            card = (action["charId"], action["uniqueId"], action["ownerCharId"], action["ownerUniqueId"])
+            if card not in witness or owners.get(card[2]) != card[3] or card[1] in owners.values():
+                raise ValueError("Token identity or owner disagrees with the native deck and frozen squad")
+    return json.loads(compile_request({**plan, "actions": actions, "nativeTokenCards": cards}))["journal"]["logs"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("roster", "freeze", "submission"))
+    parser.add_argument("--problem", type=Path, required=True)
+    parser.add_argument("--stage", required=True)
+    parser.add_argument("--characters", type=Path, required=True, help="Official character_table.json")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--result", type=Path, help="Native result for this authored plan")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        problem = load(args.problem)["cases"][args.stage]
+        members = frozen_squad(problem, load(args.characters))
+        if args.mode == "roster":
+            result = solver_roster(members)
+        else:
+            if not args.plan:
+                raise ValueError("--plan is required")
+            result = freeze(problem, members, load(args.plan))
+            if args.mode == "submission":
+                logs = authored_logs(result, load(args.result) if args.result else None)
+                result = {"schemaVersion": 1, "plans": {args.stage: logs}}
+        with args.output.open("x", encoding="utf-8") as out:
+            json.dump(result, out, ensure_ascii=False, indent=2, allow_nan=False)
+            out.write("\n")
+    except (OSError, ValueError, KeyError, IndexError) as exc:
+        parser.exit(2, f"{exc}\n")
+
+
+if __name__ == "__main__":
+    main()

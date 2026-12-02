@@ -182,7 +182,7 @@ def execute(args, catalog):
         start = time.monotonic()
         try:
             native = runner(worker, raw, folder / "native", batch_ticks=args.batch_ticks,
-                            presentation_profile="minimal", experimental=True)
+                            presentation_profile="minimal", experimental=True, timeout=args.timeout_seconds)
             if native.get("status") == "completed" and not check_proof(
                     native, catalog["engine"], stage, digest):
                 native = {"status": "blocked", "error": "Missing or inconsistent native scene proof"}
@@ -245,6 +245,8 @@ def main():
     run.add_argument("--worker", type=Path, action="append", default=[],
                      help="A separate staged native worker; repeat for parallel slots")
     run.add_argument("--batch-ticks", type=int, default=120)
+    run.add_argument("--timeout-seconds", type=int, metavar="SECONDS",
+                     help="Native worker wall-clock limit (2 through 420), independent of the game's tick budget")
     run.add_argument("--profile", choices=("matched", "all"), default="matched")
     run.add_argument("--stage", action="append")
     run.add_argument("--limit", type=int)
@@ -253,6 +255,8 @@ def main():
     mode.add_argument("--export-problems", action="store_true")
     run.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
+    if args.action == "run" and args.timeout_seconds is not None and not 2 <= args.timeout_seconds <= 420:
+        parser.error("--timeout-seconds must be between 2 and 420")
     try:
         if args.action == "index":
             result = build_index(args.source, args.baseline_proof)

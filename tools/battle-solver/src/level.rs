@@ -1,0 +1,1272 @@
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+use anyhow::{bail, ensure, Context, Result};
+use dtnext_data::Package;
+use serde_json::Value;
+
+use crate::{Cell, Placement};
+
+#[derive(Clone)]
+pub struct Stage {
+    pub tiles: Vec<(Cell, Placement)>,
+    pub routes: Vec<Route>,
+    pub waves: Vec<Wave>,
+    pub enemies: BTreeMap<String, Enemy>,
+    pub initial_dp: f32,
+    pub max_dp: f32,
+    pub dp_interval: f32,
+    pub deploy_limit: usize,
+    pub life_points: i32,
+    pub excluded: BTreeSet<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Geometry {
+    pub tiles: Vec<(Cell, Placement)>,
+    pub routes: Vec<Lane>,
+    /// 同一格上所有平民的计划停留人秒。
+    pub civilians: Vec<(Cell, f64)>,
+    pub fire_corridors: Vec<FireCorridor>,
+    /// 关卡排程计数，包括抵达终点时也记入击杀计数的平民。
+    pub expected: usize,
+    pub exact_count: bool,
+    pub civilian_count: usize,
+    pub protected_types: BTreeSet<String>,
+    pub deploy_limit: usize,
+    pub initial_dp: f64,
+    pub max_dp: f64,
+    pub dp_interval: f64,
+    pub life_points: i32,
+    pub excluded: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FireCorridor {
+    pub civilian: Cell,
+    pub weight: f64,
+    /// 不息恶火从场地左边缘逐行向右，按碰撞先后排列可部署格。
+    pub blockers: Vec<Cell>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Lane {
+    pub cells: Vec<Cell>,
+    pub flying: bool,
+    pub count: usize,
+    pub enemies: Vec<String>,
+    /// 面板按本路线各类敌人的实际出兵数加权。速度单位为格/秒。
+    pub hp: f64,
+    pub def: f64,
+    pub res: f64,
+    pub speed: f64,
+    pub wait_seconds: f64,
+    pub wait_cells: Vec<(Cell, f64)>,
+    /// 前波若须等清场，实战出生时间可能晚于排程下界。
+    pub first_spawn: f64,
+    /// 按各类敌人的首次出生、格心路程、静态移速和路线停留求最早抵达。
+    pub first_arrival: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LevelUse {
+    StaticBattle,
+    NativeGeometry,
+}
+
+const URSUS_CIVILIAN: &str = "enemy_3001_upeopl";
+const MAX_SPAWNS: usize = 65_535;
+
+pub fn has_ursus_civilians(level: &Value) -> bool {
+    level["enemyDbRefs"]
+        .as_array()
+        .is_some_and(|refs| refs.iter().any(|entry| entry["id"] == URSUS_CIVILIAN))
+}
+
+#[derive(Clone)]
+pub struct Enemy {
+    pub hp: f32,
+    pub atk: f32,
+    pub def: f32,
+    pub res: f32,
+    pub speed: f32,
+    pub interval: f32,
+    pub range: f32,
+    pub arts: bool,
+    pub ranged: bool,
+    pub life_loss: i32,
+    pub block_cost: i32,
+    flying: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Route {
+    pub flying: bool,
+    pub points: Vec<Waypoint>,
+    teleport_distance: f64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Waypoint {
+    Move(Cell),
+    Wait(f32),
+}
+
+#[derive(Clone)]
+pub struct Wave {
+    pub spawns: Vec<Spawn>,
+    exact_count: bool,
+    /// 本波最后一个排程动作发生的相对秒数。清场/超时后才开始 post_delay。
+    pub duration: f32,
+    pub max_wait: f32,
+    pub post_delay: f32,
+}
+
+#[derive(Clone)]
+pub struct Spawn {
+    pub time: f32,
+    pub enemy: String,
+    pub route: usize,
+    pub blocks_wave: bool,
+    escort: bool,
+}
+
+fn array(value: &Value) -> Result<&[Value]> {
+    match value {
+        Value::Null => Ok(&[]),
+        Value::Array(items) => Ok(items),
+        _ => bail!("关卡数组格式错误"),
+    }
+}
+
+fn nonempty(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+fn number(value: &Value, key: &str, default: f32) -> Result<f32> {
+    if value[key].is_null() {
+        return Ok(default);
+    }
+    let n = value[key]
+        .as_f64()
+        .with_context(|| format!("{key} 应为数值"))? as f32;
+    ensure!(n.is_finite(), "{key} 超出数值范围");
+    Ok(n)
+}
+
+fn integer(value: &Value, key: &str, default: i32) -> Result<i32> {
+    match value.get(key) {
+        Some(n) => n
+            .as_i64()
+            .and_then(|i| i32::try_from(i).ok())
+            .with_context(|| format!("{key} 应为整数")),
+        None => Ok(default),
+    }
+}
+
+fn enum_name<'a>(value: &'a Value, names: &[&'static str]) -> Result<&'a str> {
+    if let Some(s) = value.as_str() {
+        return Ok(s);
+    }
+    value
+        .as_u64()
+        .and_then(|i| names.get(usize::try_from(i).ok()?))
+        .copied()
+        .with_context(|| format!("无法识别枚举 {value}"))
+}
+
+fn cell(value: &Value) -> Result<Cell> {
+    Ok(Cell {
+        row: value["row"]
+            .as_i64()
+            .and_then(|n| n.try_into().ok())
+            .context("缺少有效 row")?,
+        col: value["col"]
+            .as_i64()
+            .and_then(|n| n.try_into().ok())
+            .context("缺少有效 col")?,
+    })
+}
+
+const MOTION_MASK: &[&str] = &["NONE", "WALK_ONLY", "FLY_ONLY", "ALL"];
+
+fn motion_mask(value: &Value) -> Result<u8> {
+    let name = enum_name(value, MOTION_MASK)?;
+    MOTION_MASK
+        .iter()
+        .position(|&s| s == name)
+        .map(|n| n as u8)
+        .with_context(|| format!("未知通行类型 {name}"))
+}
+
+struct Grid {
+    tiles: Vec<(Cell, Placement)>,
+    passable: BTreeMap<Cell, u8>,
+    blocked_edges: BTreeMap<(Cell, Cell), u8>,
+}
+
+impl Grid {
+    fn load(
+        map: &Value,
+        unavailable: &BTreeSet<Cell>,
+        warnings: &mut BTreeSet<String>,
+    ) -> Result<Self> {
+        let defs = array(&map["tiles"])?;
+        let rows = array(&map["map"])?;
+        let width = rows
+            .first()
+            .and_then(Value::as_array)
+            .context("缺少地图行")?
+            .len();
+        ensure!(
+            width > 0 && width <= i32::MAX as usize && rows.len() <= i32::MAX as usize,
+            "地图尺寸无效"
+        );
+        let mut grid = Self {
+            tiles: Vec::new(),
+            passable: BTreeMap::new(),
+            blocked_edges: BTreeMap::new(),
+        };
+        // map 的首行在画面顶部，路径和预设单位的 row 则从底部开始。
+        for (row, indices) in rows.iter().rev().enumerate() {
+            let indices = array(indices)?;
+            ensure!(indices.len() == width, "地图各行宽度不同");
+            for (col, index) in indices.iter().enumerate() {
+                let pos = Cell {
+                    row: row as i32,
+                    col: col as i32,
+                };
+                let tile = index
+                    .as_u64()
+                    .and_then(|i| defs.get(usize::try_from(i).ok()?))
+                    .with_context(|| format!("地格 {pos:?} 的索引 {index} 无效"))?;
+                let tile_key = tile["tileKey"].as_str().context("缺少 tileKey")?;
+                let mut pass = motion_mask(&tile["passableMask"])?;
+                match tile_key {
+                    "tile_forbidden" | "tile_floor" | "tile_road" | "tile_wall" | "tile_empty"
+                    | "tile_start" | "tile_end" | "tile_flystart" | "tile_fence"
+                    | "tile_fence_bound" => {}
+                    "tile_hole" => pass &= !1, // 固定路线走入坑洞时按不可模拟处理。
+                    other => {
+                        warnings.insert(format!("地形 {other} 仅计入部署与通行属性"));
+                    }
+                }
+                if nonempty(&tile["effects"]) {
+                    warnings.insert(format!("地形 {tile_key} 的附加效果未模拟"));
+                }
+                grid.passable.insert(pos, pass);
+                ensure!(
+                    tile["playerSideMask"].is_null()
+                        || tile["playerSideMask"] == "ALL"
+                        || tile["playerSideMask"] == 0,
+                    "不支持多人分区部署"
+                );
+                let kind =
+                    match enum_name(&tile["buildableType"], &["NONE", "MELEE", "RANGED", "ALL"])? {
+                        "NONE" => continue,
+                        "MELEE" => Placement::Melee,
+                        "RANGED" => Placement::Ranged,
+                        "ALL" => Placement::All,
+                        other => bail!("未知部署类型 {other}"),
+                    };
+                if !unavailable.contains(&pos) && tile["isNonebuildableLike"] != true {
+                    grid.tiles.push((pos, kind));
+                }
+            }
+        }
+        for edge in array(&map["blockEdges"])? {
+            let from = cell(&edge["pos"])?;
+            ensure!(
+                grid.passable.contains_key(&from),
+                "阻断边起点 {from:?} 超出地图"
+            );
+            let (dr, dc) = match enum_name(&edge["direction"], &["UP", "RIGHT", "DOWN", "LEFT"])? {
+                "UP" => (1, 0),
+                "RIGHT" => (0, 1),
+                "DOWN" => (-1, 0),
+                "LEFT" => (0, -1),
+                other => bail!("未知阻断边方向 {other}"),
+            };
+            let to = Cell {
+                row: from.row + dr,
+                col: from.col + dc,
+            };
+            *grid
+                .blocked_edges
+                .entry((from.min(to), from.max(to)))
+                .or_default() |= motion_mask(&edge["blockMask"])?;
+        }
+        Ok(grid)
+    }
+
+    fn can_step(&self, from: Cell, to: Cell, mask: u8) -> bool {
+        self.passable
+            .get(&to)
+            .is_some_and(|allowed| allowed & mask != 0)
+            && self
+                .blocked_edges
+                .get(&(from.min(to), from.max(to)))
+                .copied()
+                .unwrap_or(0)
+                & mask
+                == 0
+    }
+
+    fn path(&self, start: Cell, goal: Cell, mask: u8, diagonal: bool) -> Result<Vec<Cell>> {
+        ensure!(
+            self.passable.contains_key(&start) && self.passable.contains_key(&goal),
+            "路径端点 {start:?} 或 {goal:?} 超出地图"
+        );
+        let mut frontier = BinaryHeap::from([Reverse((0_u64, start))]);
+        let mut distance = BTreeMap::from([(start, 0)]);
+        let mut parent = BTreeMap::new();
+        while let Some(Reverse((cost, here))) = frontier.pop() {
+            if here == goal {
+                let mut path = Vec::new();
+                let mut pos = goal;
+                while pos != start {
+                    path.push(pos);
+                    pos = parent[&pos];
+                }
+                path.reverse();
+                return Ok(path);
+            }
+            if distance[&here] != cost {
+                continue;
+            }
+            for (dr, dc) in [
+                (0, 1),
+                (1, 0),
+                (0, -1),
+                (-1, 0),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                let next = Cell {
+                    row: here.row + dr,
+                    col: here.col + dc,
+                };
+                if !self.can_step(here, next, mask) {
+                    continue;
+                }
+                let is_diagonal = dr != 0 && dc != 0;
+                if is_diagonal {
+                    let sides = [
+                        Cell {
+                            row: here.row,
+                            col: next.col,
+                        },
+                        Cell {
+                            row: next.row,
+                            col: here.col,
+                        },
+                    ];
+                    if !diagonal
+                        || !sides
+                            .iter()
+                            .all(|&p| self.can_step(here, p, mask) && self.can_step(p, next, mask))
+                    {
+                        continue;
+                    }
+                }
+                let new_cost = cost + if is_diagonal { 1414 } else { 1000 };
+                if distance.get(&next).map_or(true, |&prev| new_cost < prev) {
+                    distance.insert(next, new_cost);
+                    parent.insert(next, here);
+                    frontier.push(Reverse((new_cost, next)));
+                }
+            }
+        }
+        bail!("路径 {start:?} 到 {goal:?} 被地形阻断")
+    }
+}
+
+fn offset_is_set(offset: &Value) -> bool {
+    ["x", "y"]
+        .iter()
+        .any(|key| offset[key].as_f64().is_some_and(|v| v != 0.0))
+}
+
+fn load_route(
+    raw: &Value,
+    grid: &Grid,
+    ignore_start_tile: bool,
+    usage: LevelUse,
+    warnings: &mut BTreeSet<String>,
+) -> Result<Route> {
+    let flying = match enum_name(&raw["motionMode"], &["WALK", "FLY", "E_NUM"])? {
+        "WALK" => false,
+        "FLY" => true,
+        other => bail!("出兵使用了无效移动类型 {other}"),
+    };
+    let mask = if flying { 2 } else { 1 };
+    let mut current = cell(&raw["startPosition"])?;
+    let start_mask = grid
+        .passable
+        .get(&current)
+        .with_context(|| format!("出生点 {current:?} 超出地图"))?;
+    ensure!(
+        ignore_start_tile || start_mask & mask != 0,
+        "出生点 {current:?} 不允许此移动类型"
+    );
+    let mut points = vec![Waypoint::Move(current)];
+    let mut teleport_distance = 0.0;
+    let diagonal = raw["allowDiagonalMove"].as_bool().unwrap_or(true);
+    let mut has_offset =
+        offset_is_set(&raw["spawnRandomRange"]) || offset_is_set(&raw["spawnOffset"]);
+    let checkpoints = array(&raw["checkpoints"])?;
+    for checkpoint in checkpoints {
+        match enum_name(
+            &checkpoint["type"],
+            &[
+                "MOVE",
+                "WAIT_FOR_SECONDS",
+                "WAIT_FOR_PLAY_TIME",
+                "WAIT_CURRENT_FRAGMENT_TIME",
+                "WAIT_CURRENT_WAVE_TIME",
+                "DISAPPEAR",
+                "APPEAR_AT_POS",
+                "ALERT",
+                "PATROL_MOVE",
+                "WAIT_BOSSRUSH_WAVE",
+                "MAP_OFFSET_MOVE",
+            ],
+        )? {
+            "MOVE" => {
+                let next = cell(&checkpoint["position"])?;
+                points.extend(
+                    grid.path(current, next, mask, diagonal)?
+                        .into_iter()
+                        .map(Waypoint::Move),
+                );
+                current = next;
+                has_offset |= offset_is_set(&checkpoint["reachOffset"])
+                    || checkpoint["randomizeReachOffset"] == true
+                    || number(checkpoint, "reachDistance", 0.0)? != 0.0;
+            }
+            "WAIT_FOR_SECONDS" => {
+                let wait = number(checkpoint, "time", 0.0)?;
+                ensure!(wait >= 0.0, "路线等待时长无效");
+                points.push(Waypoint::Wait(wait));
+            }
+            "DISAPPEAR" if usage == LevelUse::NativeGeometry => {}
+            "APPEAR_AT_POS" if usage == LevelUse::NativeGeometry => {
+                let next = cell(&checkpoint["position"])?;
+                ensure!(grid.passable.contains_key(&next), "再出现位置超出地图");
+                teleport_distance +=
+                    f64::from(next.row - current.row).hypot(f64::from(next.col - current.col));
+                points.push(Waypoint::Move(next));
+                current = next;
+            }
+            other => bail!("暂不支持路径指令 {other}"),
+        }
+    }
+    points.extend(
+        grid.path(current, cell(&raw["endPosition"])?, mask, diagonal)?
+            .into_iter()
+            .map(Waypoint::Move),
+    );
+    if has_offset {
+        warnings.insert("路线含出生或到达偏移，按格心行进".into());
+    }
+    Ok(Route {
+        flying,
+        points,
+        teleport_distance,
+    })
+}
+
+const ACTIONS: &[&str] = &[
+    "SPAWN",
+    "PREVIEW_CURSOR",
+    "STORY",
+    "TUTORIAL",
+    "PLAY_BGM",
+    "DISPLAY_ENEMY_INFO",
+    "ACTIVATE_PREDEFINED",
+    "PLAY_OPERA",
+    "TRIGGER_PREDEFINED",
+    "BATTLE_EVENTS",
+    "WITHDRAW_PREDEFINED",
+    "DIALOG",
+    "SHOW_ALL_HIDDEN_CARDS",
+    "EMPTY",
+    "E_NUM",
+];
+
+fn non_spawning_action(kind: &str) -> bool {
+    matches!(
+        kind,
+        "PREVIEW_CURSOR"
+            | "STORY"
+            | "TUTORIAL"
+            | "PLAY_BGM"
+            | "DISPLAY_ENEMY_INFO"
+            | "ACTIVATE_PREDEFINED"
+            | "PLAY_OPERA"
+            | "TRIGGER_PREDEFINED"
+            | "WITHDRAW_PREDEFINED"
+            | "DIALOG"
+            | "SHOW_ALL_HIDDEN_CARDS"
+            | "EMPTY"
+    )
+}
+
+fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave> {
+    let mut exact_count = true;
+    let mut end = number(raw, "preDelay", 0.0)?;
+    ensure!(end >= 0.0, "波次 preDelay 为负");
+    let mut spawns = Vec::new();
+    for fragment in array(&raw["fragments"])? {
+        let delay = number(fragment, "preDelay", 0.0)?;
+        ensure!(delay >= 0.0, "fragment 的 preDelay 为负");
+        let start = end + delay;
+        end = start;
+        // 同一 fragment 的动作并行，最后一个动作执行完再等待下一段 preDelay。
+        for a in array(&fragment["actions"])? {
+            let kind = enum_name(&a["actionType"], ACTIONS)?;
+            if usage == LevelUse::StaticBattle {
+                for key in [
+                    "hiddenGroup",
+                    "randomSpawnGroupKey",
+                    "randomSpawnGroupPackKey",
+                ] {
+                    ensure!(!nonempty(&a[key]), "暂不支持 {key}={} 的出兵条件", a[key]);
+                }
+                for key in ["randomType", "refreshType"] {
+                    ensure!(
+                        a[key].is_null() || a[key] == "ALWAYS" || a[key] == 0,
+                        "暂不支持 {key}={} 的出兵条件",
+                        a[key]
+                    );
+                }
+                ensure!(
+                    a["managedByScheduler"] != false
+                        && a["blockFragment"] != true
+                        && a["forceBlockWaveInBranch"] != true,
+                    "暂不支持动态执行或阻塞 fragment 的动作 {kind}"
+                );
+            } else if kind == "SPAWN" {
+                exact_count &= [
+                    "hiddenGroup",
+                    "randomSpawnGroupKey",
+                    "randomSpawnGroupPackKey",
+                ]
+                .iter()
+                .all(|k| !nonempty(&a[k]))
+                    && ["randomType", "refreshType"]
+                        .iter()
+                        .all(|k| a[k].is_null() || a[k] == "ALWAYS" || a[k] == 0);
+            } else if kind == "BATTLE_EVENTS" {
+                exact_count = false;
+            }
+            let count: usize = integer(a, "count", 1)?.try_into().context("动作数量为负")?;
+            let delay = number(a, "preDelay", 0.0)?;
+            let interval = number(a, "interval", 0.0)?;
+            ensure!(delay >= 0.0 && interval >= 0.0, "{kind} 时序为负");
+            let first = start + delay;
+            end = end.max(first + interval * count.saturating_sub(1) as f32);
+            match kind {
+                "PREVIEW_CURSOR" | "STORY" | "PLAY_BGM" | "DISPLAY_ENEMY_INFO" | "EMPTY" => {
+                    continue
+                }
+                "SPAWN" => {}
+                other
+                    if usage == LevelUse::NativeGeometry
+                        && (non_spawning_action(other) || other == "BATTLE_EVENTS") =>
+                {
+                    continue
+                }
+                other => bail!("暂不支持会改变战斗状态的关卡动作 {other}"),
+            }
+            let enemy = a["key"]
+                .as_str()
+                .filter(|key| !key.is_empty())
+                .context("SPAWN 缺少敌人 ID")?;
+            ensure!(
+                a["isUnharmfulAndAlwaysCountAsKilled"] != true || usage == LevelUse::NativeGeometry,
+                "暂不支持自动记为击杀的目标 {enemy}"
+            );
+            let route = a["routeIndex"]
+                .as_u64()
+                .and_then(|n| n.try_into().ok())
+                .context("SPAWN 路线索引无效")?;
+            *remaining = remaining
+                .checked_sub(count)
+                .with_context(|| format!("出兵数量超过 {MAX_SPAWNS}"))?;
+            for i in 0..count {
+                spawns.push(Spawn {
+                    time: first + interval * i as f32,
+                    enemy: enemy.to_owned(),
+                    route,
+                    blocks_wave: a["dontBlockWave"] != true,
+                    escort: a["isUnharmfulAndAlwaysCountAsKilled"] == true,
+                });
+            }
+        }
+    }
+    ensure!(end.is_finite(), "波次时序超出范围");
+    spawns.sort_by(|a, b| a.time.total_cmp(&b.time));
+    Ok(Wave {
+        spawns,
+        exact_count,
+        duration: end,
+        max_wait: number(raw, "maxTimeWaitingForNextWave", -1.0)?,
+        post_delay: number(raw, "postDelay", 0.0)?.max(0.0),
+    })
+}
+
+// 关卡 JSON 的 Undefinable 写作 m_defined/m_value，包的 Record::json 写作 mDefined/mValue。
+// 即使 m_value 是 0，只要该层声明了它就必须覆盖。
+fn apply_enemy_fields(fields: &mut Value, layer: &Value) -> Result<()> {
+    let Some(obj) = layer.as_object() else {
+        ensure!(layer.is_null(), "敌人属性格式错误");
+        return Ok(());
+    };
+    for (key, mut value) in obj {
+        if key == "attributes" {
+            apply_enemy_fields(fields, value)?;
+            continue;
+        }
+        if let Some(defined) = value.get("m_defined").or_else(|| value.get("mDefined")) {
+            if defined != true {
+                continue;
+            }
+            value = value
+                .get("m_value")
+                .or_else(|| value.get("mValue"))
+                .context("已定义敌人属性缺少值")?;
+        }
+        if !nonempty(value) {
+            continue;
+        }
+        let field = if key == "def_" { "def" } else { key };
+        fields[field] = value.clone();
+    }
+    Ok(())
+}
+
+fn apply_database(pkg: &Package, id: &str, level: i32, fields: &mut Value) -> Result<()> {
+    let list = pkg
+        .record_list("enemy_database", "Enemies", id)
+        .with_context(|| format!("内容包没有 enemy_database.Enemies[{id}]"))?;
+    let mut layers = BTreeMap::new();
+    for n in 0..list.len() {
+        let row = list.table(n).context("敌人等级记录损坏")?;
+        let rank = row.i64("Level").unwrap_or(0);
+        if rank <= i64::from(level) {
+            ensure!(layers.insert(rank, row).is_none(), "重复敌人等级 {rank}");
+        }
+    }
+    ensure!(
+        layers.contains_key(&0) && layers.contains_key(&i64::from(level)),
+        "缺少敌人 {id} 的等级 {level}"
+    );
+    // 例如行星碎屑的 2 级只改重量，生命、双防仍取 1 级覆盖值。
+    for row in layers.into_values() {
+        let data = row
+            .table("EnemyData")
+            .and_then(|r| r.json())
+            .context("敌人等级没有有效 EnemyData")?;
+        apply_enemy_fields(fields, &data)?;
+    }
+    Ok(())
+}
+
+fn enemy_fields(pkg: &Package, id: &str, level: &Value) -> Result<Value> {
+    let mut fields = Value::Object(Default::default());
+    let reference = array(&level["enemyDbRefs"])?.iter().find(|r| r["id"] == id);
+    if let Some(r) = reference {
+        if r["useDb"].as_bool().context("enemyDbRefs 缺少 useDb")? {
+            apply_database(pkg, id, integer(r, "level", 0)?, &mut fields)?;
+        } else {
+            ensure!(
+                r["overwrittenData"].is_object(),
+                "useDb=false 的敌人缺少本地属性"
+            );
+        }
+        apply_enemy_fields(&mut fields, &r["overwrittenData"])?;
+    } else {
+        let inline = array(&level["enemies"])?
+            .iter()
+            .find(|data| {
+                data["alias"]
+                    .as_str()
+                    .filter(|alias| !alias.is_empty())
+                    .or_else(|| data["key"].as_str())
+                    == Some(id)
+            })
+            .context("出兵目标未在 enemyDbRefs 或 enemies 声明")?;
+        apply_enemy_fields(&mut fields, inline)?;
+    }
+
+    Ok(fields)
+}
+
+struct EnemyPanel {
+    hp: f32,
+    def: f32,
+    res: f32,
+    speed: f32,
+}
+
+fn enemy_panel(fields: &Value, speed_scale: f32) -> Result<EnemyPanel> {
+    let hp = number(fields, "maxHp", 0.0)?;
+    let speed = number(fields, "moveSpeed", 1.0)? * speed_scale;
+    ensure!(
+        hp > 0.0 && speed.is_finite() && speed >= 0.0,
+        "敌人的生命或移速无效"
+    );
+    Ok(EnemyPanel {
+        hp,
+        def: number(fields, "def", 0.0)?,
+        res: number(fields, "magicResistance", 0.0)?,
+        speed,
+    })
+}
+
+fn load_enemy(
+    pkg: &Package,
+    id: &str,
+    level: &Value,
+    speed_scale: f32,
+    warnings: &mut BTreeSet<String>,
+) -> Result<Enemy> {
+    let fields = enemy_fields(pkg, id, level)?;
+    let panel = enemy_panel(&fields, speed_scale)?;
+    let prefab = fields["prefabKey"]
+        .as_str()
+        .or_else(|| fields["key"].as_str())
+        .unwrap_or(id);
+    let handbook = pkg
+        .record("enemy_handbook_table", "EnemyData", id)
+        .or_else(|| pkg.record("enemy_handbook_table", "EnemyData", prefab));
+    let dmg = handbook.and_then(|h| h.list("DamageType"));
+    let damage: Vec<_> = dmg
+        .into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |i| list.i64(i)))
+        .collect();
+    ensure!(damage != [2], "治疗型敌人的治疗行为尚未建模");
+    let arts = damage.iter().find(|&&kind| kind == 0 || kind == 1) == Some(&1);
+    let method = if fields["applyWay"].is_null() {
+        "MELEE"
+    } else {
+        enum_name(&fields["applyWay"], &["NONE", "MELEE", "RANGED", "ALL"])?
+    };
+    ensure!(
+        matches!(method, "NONE" | "MELEE" | "RANGED" | "ALL"),
+        "未知攻击方式 {method}"
+    );
+    let atk = number(&fields, "atk", 0.0)?;
+    let base_time = number(&fields, "baseAttackTime", 1.0)?;
+    let attack_speed = number(&fields, "attackSpeed", 100.0)?;
+    let attacking =
+        method != "NONE" && damage != [3] && atk > 0.0 && attack_speed > 0.0 && base_time > 0.0;
+    if attacking && damage.is_empty() {
+        warnings.insert(format!("{id} 缺少图鉴伤害类型，普攻按物理计算"));
+    } else if attacking && damage.len() > 1 {
+        let label = if arts { "法术" } else { "物理" };
+        warnings.insert(format!("{id} 有多种伤害类型，普攻按图鉴首项{label}计算"));
+    }
+    let block = integer(&fields, "blockCnt", 1)?;
+    let mut block_cost = integer(&fields, "blockVolume", block)?;
+    let mut special_ability = nonempty(&fields["skills"])
+        || nonempty(&fields["talentBlackboard"])
+        || number(&fields, "hpRecoveryPerSec", 0.0)? != 0.0;
+    if let Some(abilities) = handbook.and_then(|h| h.list("AbilityList")) {
+        for i in 0..abilities.len() {
+            let info = abilities
+                .table(i)
+                .and_then(|row| row.str("Text"))
+                .unwrap_or("");
+            // 有些早期敌人的占用阻挡数定义在 prefab 中，国服图鉴同时提供了数值。
+            if let Some((digits, rest)) = info
+                .strip_prefix("只能被阻挡数大于等于")
+                .and_then(|s| s.split_once("的单位阻挡"))
+            {
+                if let Ok(needed) = digits.parse::<i32>() {
+                    block_cost = block_cost.max(needed);
+                    special_ability |= !rest.trim_matches(['。', ' ']).is_empty();
+                    continue;
+                }
+            }
+            special_ability |= !info.is_empty();
+        }
+    }
+    if special_ability {
+        warnings.insert(format!(
+            "{id} 含特殊能力或生命回复，模拟采用静态面板与普通攻击"
+        ));
+    }
+    let flying = if fields["motion"].is_null() {
+        false
+    } else {
+        match enum_name(&fields["motion"], &["WALK", "FLY", "E_NUM"])? {
+            "FLY" => true,
+            "WALK" => false,
+            other => bail!("未知敌人移动方式 {other}"),
+        }
+    };
+    ensure!(
+        fields["notCountInTotal"] != true,
+        "暂不支持不计入作战目标的敌人"
+    );
+    let range = number(&fields, "rangeRadius", -1.0)?;
+    let life_loss = integer(&fields, "lifePointReduce", 1)?;
+    ensure!(
+        life_loss >= 0 && block_cost >= 0,
+        "敌人的目标价值或占用阻挡数无效"
+    );
+    if matches!(method, "RANGED" | "ALL") && attacking && range <= 0.0 {
+        warnings.insert(format!("{id} 没有可用攻击半径，只模拟受阻时普攻"));
+    }
+    Ok(Enemy {
+        hp: panel.hp,
+        atk: if attacking { atk } else { 0.0 },
+        def: panel.def,
+        res: panel.res,
+        speed: panel.speed,
+        interval: if attacking {
+            base_time * 100.0 / attack_speed
+        } else {
+            1.0
+        },
+        range: range.max(0.0),
+        ranged: attacking && range > 0.0,
+        arts,
+        life_loss,
+        block_cost,
+        flying,
+    })
+}
+
+fn normal_rune(mask: &Value) -> Result<bool> {
+    if let Some(bits) = mask.as_u64() {
+        return Ok(bits & 1 != 0);
+    }
+    let mut normal = false;
+    for flag in mask
+        .as_str()
+        .context("符文缺少难度掩码")?
+        .split([',', '|'])
+        .map(str::trim)
+    {
+        match flag {
+            "ALL" | "NORMAL" => normal = true,
+            "NONE" | "FOUR_STAR" | "SIX_STAR" | "EASY" => {}
+            other => bail!("未知符文难度 {other}"),
+        }
+    }
+    Ok(normal)
+}
+
+fn stage_exclusions(level: &Value, usage: LevelUse) -> Result<BTreeSet<String>> {
+    let mut excluded = BTreeSet::new();
+    for id in array(&level["excludeCharIdList"])? {
+        excluded.insert(
+            id.as_str()
+                .context("excludeCharIdList 有非字符串")?
+                .to_owned(),
+        );
+    }
+    for rune in array(&level["runes"])? {
+        if !normal_rune(&rune["difficultyMask"])? {
+            continue;
+        }
+        let key = rune["key"].as_str().context("缺少符文 key")?;
+        if !matches!(key, "cbuff_excluded" | "char_exclude") {
+            ensure!(
+                usage == LevelUse::NativeGeometry,
+                "暂不支持普通难度符文 {key}"
+            );
+            continue;
+        }
+        let id = array(&rune["blackboard"])?
+            .iter()
+            .find(|v| v["key"] == "char")
+            .and_then(|v| v["valueStr"].as_str())
+            .context("暂不支持按职业或地形排除干员的符文")?;
+        for char_id in id.split('|').filter(|s| !s.is_empty()) {
+            excluded.insert(char_id.to_owned());
+        }
+    }
+    Ok(excluded)
+}
+
+fn unavailable_tiles(
+    level: &Value,
+    usage: LevelUse,
+    warnings: &mut BTreeSet<String>,
+) -> Result<BTreeSet<Cell>> {
+    let mut occupied = array(&level["tilesDisallowToLocate"])?
+        .iter()
+        .map(cell)
+        .collect::<Result<BTreeSet<_>>>()?;
+    let pre = &level["predefines"];
+    ensure!(
+        usage == LevelUse::NativeGeometry
+            || (!nonempty(&pre["characterCards"]) && !nonempty(&pre["tokenCards"])),
+        "暂不支持带预设部署卡的关卡"
+    );
+    for field in ["characterInsts", "tokenInsts"] {
+        for instance in array(&pre[field])? {
+            if instance["hidden"] == true {
+                continue;
+            }
+            if usage == LevelUse::StaticBattle {
+                let id = instance["inst"]["characterKey"]
+                    .as_str()
+                    .context("预设单位缺少 characterKey")?;
+                ensure!(id == "trap_002_emp", "暂不支持预设单位 {id}");
+                warnings.insert("震撼装置保留占格，作业按不主动开启计算".into());
+            }
+            occupied.insert(cell(&instance["position"])?);
+        }
+    }
+    Ok(occupied)
+}
+
+struct DeploymentOptions {
+    initial_dp: f32,
+    max_dp: f32,
+    dp_interval: f32,
+    deploy_limit: usize,
+    life_points: i32,
+}
+
+fn deployment_options(options: &Value) -> Result<DeploymentOptions> {
+    ensure!(options.is_object(), "缺少 LevelData.options");
+    let initial_dp = number(options, "initialCost", 3.0)?;
+    let max_dp = number(options, "maxCost", 99.0)?;
+    let life_points = integer(options, "maxLifePoint", 15)?;
+    ensure!(
+        initial_dp >= 0.0 && initial_dp <= max_dp && life_points > 0,
+        "初始费用、费用上限或防守点耐久无效"
+    );
+    Ok(DeploymentOptions {
+        initial_dp,
+        max_dp,
+        dp_interval: number(options, "costIncreaseTime", 1.0)?,
+        deploy_limit: integer(options, "characterLimit", 99)?
+            .try_into()
+            .context("部署上限为负")?,
+        life_points,
+    })
+}
+
+fn native_spawn_count_is_exact(level: &Value) -> Result<bool> {
+    let mut exact = !nonempty(&level["extraRoutes"]);
+    if nonempty(&level["branches"]) {
+        let branches = level["branches"].as_object().context("branches 应为对象")?;
+        for branch in branches.values() {
+            for phase in array(&branch["phases"])? {
+                for action in array(&phase["actions"])? {
+                    let kind = enum_name(&action["actionType"], ACTIONS)?;
+                    exact &= non_spawning_action(kind);
+                }
+            }
+        }
+    }
+    Ok(exact)
+}
+
+#[derive(Default)]
+struct RouteSpawns {
+    civilians: usize,
+    /// 同一敌种共享速度和面板，只需保存数量及最早出生时刻。
+    enemies: BTreeMap<String, (usize, f64)>,
+}
+
+fn summarize_lane(
+    cells: Vec<Cell>,
+    flying: bool,
+    wait_seconds: f64,
+    wait_cells: Vec<(Cell, f64)>,
+    teleport_distance: f64,
+    groups: &BTreeMap<String, (usize, f64)>,
+    panels: &BTreeMap<String, EnemyPanel>,
+) -> Lane {
+    let distance = cells
+        .windows(2)
+        .map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            (f64::from(b.row) - f64::from(a.row)).hypot(f64::from(b.col) - f64::from(a.col))
+        })
+        .sum::<f64>();
+    let count: usize = groups.values().map(|(n, _)| n).sum();
+    let mut lane = Lane {
+        cells,
+        flying,
+        count,
+        enemies: groups.keys().cloned().collect(),
+        hp: 0.0,
+        def: 0.0,
+        res: 0.0,
+        speed: 0.0,
+        wait_seconds,
+        wait_cells,
+        first_spawn: f64::INFINITY,
+        first_arrival: f64::INFINITY,
+    };
+    for (id, &(n, first)) in groups {
+        let panel = &panels[id];
+        let weight = n as f64 / count as f64;
+        lane.hp += f64::from(panel.hp) * weight;
+        lane.def += f64::from(panel.def) * weight;
+        lane.res += f64::from(panel.res) * weight;
+        lane.speed += f64::from(panel.speed) * weight;
+        let distance = (distance - teleport_distance).max(0.0);
+        let travel = if distance == 0.0 {
+            0.0
+        } else {
+            distance / f64::from(panel.speed)
+        };
+        lane.first_arrival = lane.first_arrival.min(first + wait_seconds + travel);
+        lane.first_spawn = lane.first_spawn.min(first);
+    }
+    lane
+}
+
+pub fn native_geometry(pkg: &Package, level: &Value) -> Result<Geometry> {
+    let mut exact_count = native_spawn_count_is_exact(level)?;
+    let mut uncounted = BTreeSet::new();
+    let mut protected_types = BTreeSet::new();
+    let mut omit_from_total = 0;
+    let options = &level["options"];
+    let deployment = deployment_options(options)?;
+    let mut warnings = BTreeSet::new();
+    let occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings)?;
+    let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
+    let mut used = BTreeMap::<usize, RouteSpawns>::new();
+    let speed_scale = number(options, "moveMultiplier", 0.5)?;
+    ensure!(speed_scale > 0.0, "无效的关卡移速倍率");
+    let mut panels = BTreeMap::new();
+    let mut has_screen_attack = false;
+    let mut remaining = MAX_SPAWNS;
+    let mut wave_start = 0.0;
+    for (i, raw) in array(&level["waves"])?.iter().enumerate() {
+        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry)
+            .with_context(|| format!("第 {} 波", i + 1))?;
+        exact_count &= wave.exact_count;
+        for spawn in wave.spawns {
+            let usage = used.entry(spawn.route).or_default();
+            if spawn.escort || spawn.enemy == URSUS_CIVILIAN {
+                protected_types.insert(spawn.enemy);
+                usage.civilians += 1;
+            } else {
+                if !panels.contains_key(&spawn.enemy) {
+                    let fields = enemy_fields(pkg, &spawn.enemy, level)
+                        .with_context(|| format!("解析敌人 {}", spawn.enemy))?;
+                    // 同一首领的 SummonFlame 分支只部署能量聚合体，其预设坐标与全场火球无关。
+                    has_screen_attack |= fields["prefabKey"] == "enemy_1515_bsnake"
+                        && array(&fields["skills"])?
+                            .iter()
+                            .any(|s| s["prefabKey"] == "ScreenAttack");
+                    if fields["notCountInTotal"] == true {
+                        uncounted.insert(spawn.enemy.clone());
+                    }
+                    panels.insert(spawn.enemy.clone(), enemy_panel(&fields, speed_scale)?);
+                }
+                let first = wave_start + f64::from(spawn.time);
+                omit_from_total += usize::from(uncounted.contains(&spawn.enemy));
+                let (count, _) = usage.enemies.entry(spawn.enemy).or_insert((0, first));
+                *count += 1;
+            }
+        }
+        wave_start += f64::from(wave.duration) + f64::from(wave.post_delay);
+    }
+    ensure!(!used.is_empty(), "关卡没有可计数的出兵");
+    let raw_routes = array(&level["routes"])?;
+    let mut routes = Vec::new();
+    let mut civilian_stops = BTreeMap::<Cell, f64>::new();
+    let mut civilian_count = 0;
+    for (index, usage) in used {
+        let raw = raw_routes
+            .get(index)
+            .with_context(|| format!("SPAWN 引用了不存在的路线 {index}"))?;
+        let route = load_route(
+            raw,
+            &grid,
+            options["reachableCheckIgnoreStartTile"] == true,
+            LevelUse::NativeGeometry,
+            &mut warnings,
+        )
+        .with_context(|| format!("路线 {index}"))?;
+        let mut cells = Vec::new();
+        let mut wait_seconds = 0.0;
+        let mut wait_cells = BTreeMap::<Cell, f64>::new();
+        for point in route.points {
+            match point {
+                Waypoint::Move(cell) => cells.push(cell),
+                Waypoint::Wait(seconds) => {
+                    wait_seconds += f64::from(seconds);
+                    if let Some(&position) = cells.last() {
+                        *wait_cells.entry(position).or_default() += f64::from(seconds);
+                    }
+                    if usage.civilians > 0 && seconds > 0.0 {
+                        let position = *cells.last().context("平民等待点缺少位置")?;
+                        *civilian_stops.entry(position).or_default() +=
+                            f64::from(seconds) * usage.civilians as f64;
+                    }
+                }
+            }
+        }
+        civilian_count += usage.civilians;
+        if !usage.enemies.is_empty() {
+            routes.push(summarize_lane(
+                cells,
+                route.flying,
+                wait_seconds,
+                wait_cells.into_iter().collect(),
+                route.teleport_distance,
+                &usage.enemies,
+                &panels,
+            ));
+        }
+    }
+    let civilians: Vec<_> = civilian_stops.into_iter().collect();
+    // PRTS “不死的黑蛇” r447006 的不息恶火规则确定入射边和首碰；
+    // 关卡未给出投射物的精确出生坐标。待保护格来自该关平民路线。
+    let fire_corridors = if has_screen_attack {
+        civilians
+            .iter()
+            .map(|&(civilian, weight)| {
+                let blockers = grid
+                    .tiles
+                    .iter()
+                    .filter_map(|&(cell, _)| {
+                        (cell.row == civilian.row && cell.col < civilian.col).then_some(cell)
+                    })
+                    .collect();
+                FireCorridor {
+                    civilian,
+                    weight,
+                    blockers,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Geometry {
+        tiles: grid.tiles,
+        routes,
+        civilians,
+        fire_corridors,
+        expected: MAX_SPAWNS - remaining - omit_from_total,
+        exact_count,
+        civilian_count,
+        protected_types,
+        deploy_limit: deployment.deploy_limit,
+        initial_dp: f64::from(deployment.initial_dp),
+        max_dp: f64::from(deployment.max_dp),
+        dp_interval: f64::from(deployment.dp_interval),
+        life_points: deployment.life_points,
+        excluded: stage_exclusions(level, LevelUse::NativeGeometry)?,
+    })
+}
+
+pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
+    ensure!(
+        !nonempty(&level["branches"]),
+        "暂不支持动态出兵分支 branches"
+    );
+    ensure!(
+        !nonempty(&level["extraRoutes"]),
+        "暂不支持额外生成单位使用的 extraRoutes"
+    );
+    ensure!(
+        !nonempty(&level["globalBuffs"]),
+        "暂不支持关卡全局效果 globalBuffs"
+    );
+    let options = &level["options"];
+    let deployment = deployment_options(options)?;
+    ensure!(
+        options["functionDisableMask"].is_null()
+            || options["functionDisableMask"] == "NONE"
+            || options["functionDisableMask"] == 0,
+        "暂不支持带操作禁用掩码的关卡"
+    );
+    ensure!(
+        number(options, "maxPlayTime", -1.0)? <= 0.0,
+        "暂不支持限时胜负条件"
+    );
+    ensure!(
+        !nonempty(&options["configBlackBoard"]),
+        "暂不支持关卡选项中的特殊机制 configBlackBoard"
+    );
+    let excluded = stage_exclusions(level, LevelUse::StaticBattle)?;
+    let mut warnings = BTreeSet::new();
+    let occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings)?;
+    let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
+    if nonempty(&level["mapData"]["effects"]) || nonempty(&level["mapData"]["layerRects"]) {
+        warnings.insert("地图附加区域效果未模拟".into());
+    }
+    let mut remaining = MAX_SPAWNS;
+    let waves = array(&level["waves"])?
+        .iter()
+        .enumerate()
+        .map(|(i, wave)| {
+            load_wave(wave, &mut remaining, LevelUse::StaticBattle)
+                .with_context(|| format!("第 {} 波", i + 1))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let spawns = waves.iter().flat_map(|wave| &wave.spawns);
+    let used_routes: BTreeSet<_> = spawns.clone().map(|spawn| spawn.route).collect();
+    ensure!(!used_routes.is_empty(), "关卡没有可模拟的敌人出兵");
+    let raw_routes = array(&level["routes"])?;
+    ensure!(
+        used_routes.iter().all(|&i| i < raw_routes.len()),
+        "SPAWN 引用了不存在的路线"
+    );
+    // 表现动作会带有 E_NUM 占位路线，维持原始索引，只展开真实出兵引用的路线。
+    let mut routes = vec![Route::default(); raw_routes.len()];
+    for i in used_routes {
+        routes[i] = load_route(
+            &raw_routes[i],
+            &grid,
+            options["reachableCheckIgnoreStartTile"] == true,
+            LevelUse::StaticBattle,
+            &mut warnings,
+        )
+        .with_context(|| format!("路线 {i}"))?;
+    }
+    let speed_scale = number(options, "moveMultiplier", 0.5)?;
+    ensure!(speed_scale > 0.0, "无效的关卡移速倍率");
+    let mut enemies = BTreeMap::new();
+    for spawn in spawns {
+        if !enemies.contains_key(&spawn.enemy) {
+            let enemy = load_enemy(pkg, &spawn.enemy, level, speed_scale, &mut warnings)
+                .with_context(|| format!("解析敌人 {}", spawn.enemy))?;
+            enemies.insert(spawn.enemy.clone(), enemy);
+        }
+        ensure!(
+            enemies[&spawn.enemy].flying == routes[spawn.route].flying,
+            "{} 行动方式与路线 {} 不同，暂不支持该组合",
+            spawn.enemy,
+            spawn.route
+        );
+    }
+    Ok(Stage {
+        tiles: grid.tiles,
+        routes,
+        waves,
+        enemies,
+        initial_dp: deployment.initial_dp,
+        max_dp: deployment.max_dp,
+        dp_interval: deployment.dp_interval,
+        deploy_limit: deployment.deploy_limit,
+        life_points: deployment.life_points,
+        excluded,
+        warnings: warnings.into_iter().collect(),
+    })
+}
