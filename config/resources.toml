@@ -11,7 +11,7 @@ excel = true                        # false 时只处理配置 JSON 或指定的
 # 国服 Windows 版本来源
 version_url = "https://ak-conf.hypergryph.com/config/prod/official/Windows/version"
 assets_url = "https://ak.hycdn.cn/assetbundle/official/Windows/assets/{resVersion}"
-client_version = "2.7.91"           # 版本漂移先停，确认协议/schema 后再改
+client_version = "2.8.01"           # 版本漂移先停，确认协议/schema 后再改
 timeout_sec = 120
 retries = 2                         # 0..5；仅公开下载重试
 
