@@ -2,6 +2,7 @@ use crate::level::{Geometry, Lane};
 use crate::model::{Cell, Deploy, Direction, Placement};
 use crate::roster::Operator;
 use crate::simulation::attack_cells;
+use dtnext_data::Package;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Threat<'a> {
@@ -92,6 +93,7 @@ struct Position {
 }
 
 fn positions(
+    pkg: &Package,
     map: &Geometry,
     units: &[Operator],
     threats: &[Threat<'_>],
@@ -99,14 +101,30 @@ fn positions(
 ) -> Vec<Position> {
     let mut out = Vec::new();
     let variants: BTreeSet<_> = base.iter().map(|d| d.operator).collect();
+    let base_cost: f64 = base.iter().map(|d| f64::from(units[d.operator].cost)).sum();
+    let income = if map.dp_interval > 0.0 {
+        map.dp_interval.recip()
+    } else {
+        0.0
+    };
     let mut ready_actors: Vec<_> = units
         .iter()
         .enumerate()
-        .filter(|(_, op)| {
+        .filter(|(i, op)| {
+            let upkeep = crate::proposals::merchant_upkeep(pkg, op);
+            let extra_cost = if variants.contains(i) {
+                0.0
+            } else {
+                f64::from(op.cost)
+            };
             !map.excluded.contains(&op.char_id)
                 && f64::from(op.cost) <= map.max_dp
                 && op.can_attack
                 && !op.heals
+                && (upkeep == 0.0
+                    || upkeep < income
+                    || base.len() == 1
+                    || base_cost + extra_cost <= map.initial_dp)
         })
         .map(|(i, op)| {
             let power = threats
@@ -211,6 +229,7 @@ fn overlap(a: &Position, b: &Position) -> bool {
 }
 
 pub fn repair(
+    pkg: &Package,
     map: &Geometry,
     units: &[Operator],
     base: &[Deploy],
@@ -221,7 +240,7 @@ pub fn repair(
     if cap == 0 || threats.is_empty() {
         return base[..cap].to_vec();
     }
-    let positions = positions(map, units, &threats, base);
+    let positions = positions(pkg, map, units, &threats, base);
     let mut openers = Vec::new();
     for (index, p) in positions.iter().enumerate() {
         let op = &units[p.deploy.operator];

@@ -44,6 +44,7 @@ struct Kit {
     score: [f64; 10],
     skill_range: Vec<Cell>,
     manual: bool,
+    global_range: bool,
 }
 
 fn kit(pkg: &Package, op: &Operator, ranges: &BTreeMap<String, Range>) -> Kit {
@@ -176,6 +177,7 @@ fn kit(pkg: &Package, op: &Operator, ranges: &BTreeMap<String, Range>) -> Kit {
         score,
         skill_range,
         manual,
+        global_range: desc.contains("整个战场"),
     }
 }
 
@@ -497,6 +499,9 @@ impl<'a> BurstPool<'a> {
         if self.air.is_empty() || self.ground.is_empty() {
             return Vec::new();
         }
+        if self.map.civilian_count > 0 && self.map.fire_corridors.is_empty() {
+            return self.escort(iteration, cap);
+        }
         let variant = iteration % 4;
         let mut order = BASE;
         if variant == 1 {
@@ -518,6 +523,184 @@ impl<'a> BurstPool<'a> {
             }
         }
         deployed
+    }
+
+    fn escort(&self, iteration: usize, cap: usize) -> Vec<Deploy> {
+        let mut plan = Vec::new();
+        let mut coverage = vec![0.0; self.map.routes.len()];
+        let limit = cap.min(self.map.deploy_limit);
+        let opening = self
+            .map
+            .routes
+            .iter()
+            .filter(|l| !l.flying)
+            .min_by(|a, b| a.first_arrival.total_cmp(&b.first_arrival))
+            .and_then(|l| l.cells.first())
+            .copied()
+            .unwrap_or_default();
+        let danger: BTreeMap<_, _> = self
+            .map
+            .tiles
+            .iter()
+            .map(|&(cell, _)| {
+                let risk = self
+                    .map
+                    .routes
+                    .iter()
+                    .filter(|l| l.flying && l.attack_radius > 0.0)
+                    .map(|l| {
+                        let close = |p: &Cell| {
+                            f64::from(p.row - cell.row).hypot(f64::from(p.col - cell.col))
+                                <= l.attack_radius + 0.15
+                        };
+                        let wait: f64 = l
+                            .wait_cells
+                            .iter()
+                            .filter(|(p, _)| close(p))
+                            .map(|v| v.1)
+                            .sum();
+                        wait / l.wait_seconds.max(1.0)
+                            + 0.5 * l.cells.iter().filter(|p| close(p)).count() as f64
+                                / l.cells.len().max(1) as f64
+                    })
+                    .sum::<f64>();
+                (cell, risk)
+            })
+            .collect();
+        if let Some(income) = self
+            .pick(Job::Income, &plan, None, 0)
+            .filter(|_| limit >= 5)
+        {
+            let safe = self
+                .map
+                .tiles
+                .iter()
+                .filter(|(_, t)| t.accepts(self.units[income.operator].placement))
+                .min_by(|(a, _), (b, _)| danger[a].total_cmp(&danger[b]))
+                .unwrap();
+            plan.push(Deploy {
+                cell: safe.0,
+                ..income
+            });
+        }
+        while plan.len() < limit {
+            let healer_needed =
+                plan.len() >= 2 && !plan.iter().any(|d| self.units[d.operator].heals);
+            let mut best = None;
+            for (i, op) in self.units.iter().enumerate() {
+                if self.map.excluded.contains(&op.char_id)
+                    || plan
+                        .iter()
+                        .any(|d| self.units[d.operator].char_id == op.char_id)
+                    || f64::from(op.cost) > self.map.max_dp
+                    || !op.can_attack && !op.heals
+                {
+                    continue;
+                }
+                for &(cell, terrain) in &self.map.tiles {
+                    if !terrain.accepts(op.placement) || plan.iter().any(|d| d.cell == cell) {
+                        continue;
+                    }
+                    for direction in Direction::ALL {
+                        let d = Deploy {
+                            operator: i,
+                            cell,
+                            direction,
+                        };
+                        let range = footprint(&op.range, d);
+                        let mut gains = Vec::with_capacity(coverage.len());
+                        let mut score = 0.0;
+                        for (j, lane) in self.map.routes.iter().enumerate() {
+                            let mut dwell: f64 = lane
+                                .wait_cells
+                                .iter()
+                                .filter(|(p, _)| range.contains(p))
+                                .map(|v| v.1)
+                                .sum();
+                            dwell += lane.cells.iter().filter(|p| range.contains(p)).count() as f64
+                                / lane.speed.max(0.1);
+                            if self.kit[i].global_range {
+                                dwell += 0.3 * lane.wait_seconds;
+                            }
+                            if !lane.flying && op.block > 0 && lane.cells.contains(&cell) {
+                                dwell += 15.0;
+                            }
+                            let damage = if op.heals || lane.flying && !op.hits_air {
+                                0.0
+                            } else if op.arts {
+                                op.atk * (1.0 - lane.res / 100.0).max(0.05)
+                            } else {
+                                (op.atk - lane.def).max(0.05 * op.atk)
+                            };
+                            let fraction =
+                                damage * dwell.min(65.0) / (op.attack_interval * lane.hp).max(1.0);
+                            let urgency = 1.0
+                                / (1.0 + lane.first_spawn / (25.0 + 12.0 * plan.len() as f64))
+                                    .powi(2);
+                            let weight = lane.count as f64
+                                * urgency
+                                * if lane.flying {
+                                    1.0 + 0.5 * (iteration % 3) as f64
+                                } else {
+                                    1.0
+                                };
+                            score += weight * (fraction / (1.0 + coverage[j])).ln_1p();
+                            gains.push(fraction);
+                        }
+                        if op.heals {
+                            let allies: f64 = plan
+                                .iter()
+                                .filter(|a| range.contains(&a.cell))
+                                .map(|a| {
+                                    if self.units[a.operator].sub_profession == "bearer" {
+                                        0.1
+                                    } else {
+                                        1.0 + danger[&a.cell]
+                                    }
+                                })
+                                .sum();
+                            score = if healer_needed {
+                                1.5 + 7.0 * allies
+                            } else {
+                                0.0
+                            };
+                        }
+                        let healed = plan.iter().any(|&a| {
+                            self.units[a.operator].heals
+                                && footprint(&self.units[a.operator].range, a).contains(&cell)
+                        });
+                        let splash = plan
+                            .iter()
+                            .filter(|a| {
+                                a.cell.row.abs_diff(cell.row) + a.cell.col.abs_diff(cell.col) <= 1
+                            })
+                            .map(|a| danger[&a.cell].max(danger[&cell]))
+                            .sum::<f64>();
+                        score /= 1.0
+                            + danger[&cell] * if healed || op.heals { 2.0 } else { 14.0 }
+                            + 5.0 * splash;
+                        if plan.len() < 5 {
+                            let distance = f64::from(
+                                opening.row.abs_diff(cell.row) + opening.col.abs_diff(cell.col),
+                            );
+                            score /= 1.0 + 0.15 * distance.powi(2);
+                        }
+                        if plan.len() < 3 {
+                            score /= 1.0 + f64::from(op.cost) / 40.0;
+                        }
+                        if score > 0.0 && best.as_ref().is_none_or(|(s, _, _)| score > *s) {
+                            best = Some((score, d, gains));
+                        }
+                    }
+                }
+            }
+            let Some((_, d, gains)) = best else { break };
+            plan.push(d);
+            for (total, gain) in coverage.iter_mut().zip(gains) {
+                *total += gain;
+            }
+        }
+        plan
     }
 
     /// Extend a burst formation with the toughest available first-contact units for distinct civilian rows.
@@ -556,6 +739,9 @@ impl<'a> BurstPool<'a> {
         }
         report["reserves"] = json!(reserves);
         report["redeploy"] = true.into();
+        if self.map.civilian_count > 0 && self.map.fire_corridors.is_empty() {
+            self.reinforce_escort(report, plan, cap);
+        }
         let guard: Vec<_> = plan
             .iter()
             .filter(|d| self.units[d.operator].heals && self.kit[d.operator].manual)
@@ -566,6 +752,97 @@ impl<'a> BurstPool<'a> {
                 report["phaseGuards"] = json!({"enemies":lane.enemies,"skills":guard});
             }
         }
+    }
+
+    fn reinforce_escort(&self, report: &mut Value, plan: &[Deploy], cap: usize) {
+        let initial: Vec<_> = plan
+            .iter()
+            .filter(|d| self.units[d.operator].can_attack)
+            .map(|&d| footprint(&self.units[d.operator].range, d))
+            .collect();
+        let mut gaps = BTreeMap::<Cell, Vec<_>>::new();
+        for lane in self
+            .map
+            .routes
+            .iter()
+            .filter(|l| !l.flying && l.first_spawn > 0.0)
+        {
+            let Some((&first, &last)) = lane.cells.first().zip(lane.cells.last()) else {
+                continue;
+            };
+            if !initial
+                .iter()
+                .any(|r| r.contains(&first) || r.contains(&last))
+            {
+                gaps.entry(last).or_default().push(lane);
+            }
+        }
+        let Some(lanes) = gaps
+            .values()
+            .max_by_key(|lanes| lanes.iter().map(|l| l.count).sum::<usize>())
+        else {
+            return;
+        };
+        let actions = report["actions"].as_array().unwrap();
+        if actions.len() != plan.len() || report["squad"].as_array().unwrap().len() >= cap {
+            return;
+        }
+        let mut best = None;
+        for (i, op) in self.units.iter().enumerate().filter(|(_, o)| {
+            o.can_attack
+                && !self.map.excluded.contains(&o.char_id)
+                && plan
+                    .iter()
+                    .all(|a| self.units[a.operator].char_id != o.char_id)
+        }) {
+            for &(cell, terrain) in &self.map.tiles {
+                if !terrain.accepts(op.placement) || plan.iter().any(|a| a.cell == cell) {
+                    continue;
+                }
+                for direction in Direction::ALL {
+                    let d = Deploy {
+                        operator: i,
+                        cell,
+                        direction,
+                    };
+                    let base = footprint(&op.range, d);
+                    let skill = footprint(&self.kit[i].skill_range, d);
+                    let score: f64 = lanes
+                        .iter()
+                        .map(|lane| {
+                            let damage = if op.arts {
+                                op.atk * (1.0 - lane.res / 100.0).max(0.05)
+                            } else {
+                                (op.atk - lane.def).max(0.05 * op.atk)
+                            };
+                            let target = &lane.cells[0];
+                            let reach = f64::from(base.contains(target))
+                                + 0.65 * f64::from(skill.contains(target))
+                                + 0.3 * f64::from(lane.cells.contains(&cell));
+                            reach * damage / op.attack_interval.max(0.1)
+                        })
+                        .sum();
+                    if score > 0.0 && best.as_ref().is_none_or(|(value, _)| score > *value) {
+                        best = Some((score, d));
+                    }
+                }
+            }
+        }
+        let Some((_, d)) = best else { return };
+        let op = &self.units[d.operator];
+        report["squad"]
+            .as_array_mut()
+            .unwrap()
+            .push(crate::member(op));
+        if self.kit[d.operator].manual {
+            report["autoSkills"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(op.char_id));
+        }
+        report["reserves"].as_array_mut().unwrap().push(
+            json!({"charId":op.char_id,"row":d.cell.row,"col":d.cell.col,"direction":d.direction}),
+        );
     }
 
     /// Freeze the observed prefix, then spend the late DP on the civilian rows which lost their guards.

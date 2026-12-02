@@ -11,7 +11,20 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def frozen_squad(problem, characters):
+def load_form_tables(characters_path, directory=None):
+    root = directory or characters_path.parent
+    skin_path, patch_path = root / "skin_table.json", root / "char_patch_table.json"
+    if directory is None and not (skin_path.is_file() and patch_path.is_file()):
+        return {}
+    skins, patches = load(skin_path)["charSkins"], load(patch_path)
+    return {
+        skin_id: (skin["charId"], skin["tmplId"], patches["patchChars"].get(skin["tmplId"]))
+        for skin_id, skin in skins.items()
+        if skin.get("tmplId") in patches["infos"].get(skin["charId"], {}).get("tmplIds", ())
+    }
+
+
+def frozen_squad(problem, characters, form_skins=None):
     journal = problem["journal"]
     if "logs" in journal or journal["randomSeed"] != problem["randomSeed"]:
         raise ValueError("Expected an operation-free public problem with matching seeds")
@@ -22,24 +35,26 @@ def frozen_squad(problem, characters):
     for i, (actor, slot) in enumerate(zip(problem["players"], squad)):
         if actor["squadIndex"] != i or actor["squad"] != slot or actor["charInstId"] != slot["charInstId"]:
             raise ValueError(f"Player {i} differs from the frozen journal")
-        # A skin namespace identifies its owner. The equipped skill must belong to
-        # the same operator at this slot, even when this skill is shared by others.
         skin = slot["skinId"].partition("@")[0].partition("#")[0]
-        identity = actor.get("charId") or slot.get("charId") or skin
-        form = slot.get("tmplId") or identity
-        if (identity != skin or any(value and value != identity for value in (actor.get("charId"), slot.get("charId")))
-                or identity not in characters or form not in characters):
-            raise ValueError(f"Ambiguous character or unsupported alternate form at slot {i}")
-        skills = characters[form]["skills"]
+        recorded = slot.get("tmplId") or ""
+        identity, form, patch = (form_skins or {}).get(slot["skinId"], (skin, skin, None))
+        if identity not in characters or any(
+            value and value != identity for value in (actor.get("charId"), slot.get("charId"))
+        ):
+            raise ValueError(f"Cannot resolve the frozen skin owner at slot {i}: {slot['skinId']}")
+        if (recorded or identity) != form or (form != identity and not patch):
+            raise ValueError(f"Frozen template and skin disagree at slot {i}: {recorded}, {slot['skinId']}")
+        skills = (patch if form != identity else characters[identity])["skills"]
         skill_index = slot["skillIndex"]
         if (skill_index is None or skill_index < 0) and slot["skillId"]:
             raise ValueError(f"Frozen skill has no slot for {identity}")
         if skill_index is not None and skill_index >= 0 and (skill_index >= len(skills) or skills[skill_index]["skillId"] != slot["skillId"]):
             raise ValueError(f"Frozen skill disagrees with official character table for {identity}")
         members.append({
-            **{k: slot[k] for k in ("skinId", "tmplId", "skillId", "skillIndex", "level",
-                                     "phase", "potentialRank", "favorBattlePhase", "isAssistChar",
-                                     "uniequipId", "uniequipLevel")},
+            **{k: slot[k] for k in ("skinId", "skillId", "skillIndex", "level",
+                                     "phase", "potentialRank", "favorBattlePhase", "isAssistChar")},
+            "tmplId": slot.get("tmplId"), "uniequipId": slot.get("uniequipId", ""),
+            "uniequipLevel": slot.get("uniequipLevel", 0),
             "instId": slot["charInstId"], "charId": identity, "skillLevel": slot["skillLvl"],
         })
     if len({m["charId"] for m in members}) != len(members):
@@ -51,8 +66,8 @@ def solver_roster(members):
     roster = []
     for member in members:
         row = {k: v for k, v in member.items() if k != "isAssistChar"}
-        if member["isAssistChar"] or member["tmplId"]:
-            raise ValueError("Current solver cannot represent this frozen assist or alternate form")
+        if member["isAssistChar"]:
+            raise ValueError("Current solver cannot represent this frozen assist")
         if not row["uniequipId"]:
             row["uniequipId"] = None
             row["uniequipLevel"] = None
@@ -63,15 +78,14 @@ def solver_roster(members):
 def freeze(problem, members, plan):
     if plan.get("stageId") != problem["stageId"] or plan["levelId"].lower() != problem["levelId"].lower():
         raise ValueError("Proposal uses a different stage")
-    if problem["journal"]["runeList"]:
-        raise ValueError("Current solver cannot represent frozen runes")
     ids = {member["charId"] for member in members}
     for action in plan["actions"]:
         token = action.get("type") == "tokenDeploy"
         owner = action.get("ownerCharId") if token else action["charId"]
         if owner not in ids or token and action["charId"] in ids:
             raise ValueError("Action references an operator outside the frozen squad")
-    return {**plan, "seed": problem["randomSeed"], "levelId": problem["levelId"], "squad": members}
+    return {**plan, "seed": problem["randomSeed"], "levelId": problem["levelId"], "squad": members,
+            "runeList": problem["journal"]["runeList"]}
 
 
 def authored_logs(plan, native_result=None):
@@ -98,13 +112,14 @@ def main():
     parser.add_argument("--problem", type=Path, required=True)
     parser.add_argument("--stage", required=True)
     parser.add_argument("--characters", type=Path, required=True, help="Official character_table.json")
+    parser.add_argument("--form-tables", type=Path, help="Directory with skin_table.json and char_patch_table.json")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--result", type=Path, help="Native result for this authored plan")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         problem = load(args.problem)["cases"][args.stage]
-        members = frozen_squad(problem, load(args.characters))
+        members = frozen_squad(problem, load(args.characters), load_form_tables(args.characters, args.form_tables))
         if args.mode == "roster":
             result = solver_roster(members)
         else:

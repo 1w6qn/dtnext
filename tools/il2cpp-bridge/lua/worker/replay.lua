@@ -113,7 +113,7 @@ local journalJson=workerJournalJson
 local journalType=typeof(CS.Torappu.Battle.BattleLogger):GetNestedType('Journal',flags)
 assert(journalType,'native Journal type missing')
 local journal=CS.Newtonsoft.Json.JsonConvert.DeserializeObject(journalJson,journalType)
-assert(journal~=nil and journal.squad.Count>0,'native Journal squad missing')
+assert(journal and journal.squad and (workerPredefinedSquad or journal.squad.Count>0),'native Journal squad missing')
 local slots=decode(advancedJson,typeof(CS.Torappu.AdvancedCharacterInst):MakeArrayType())
 local level=CS.Torappu.Battle.LevelUtils.LoadLevel(workerLevelId)
 assert(level and level.levelId==workerLevelId,'official level load failed')
@@ -255,7 +255,19 @@ end
 difficulty=nativeStage.difficulty
 local team=CS.Torappu.Battle.BattleDataConverter.ConvertToBattlePlayerData(slots,level,difficulty,nil,false,side,true,false)
 assert(team~=nil and team.characters~=nil,'native team conversion returned null')
-assert(team.characters.Length==slots.Length,'native team character count differs')
+if workerPredefinedSquad then
+ assert(not rogue and nativeStage.stageId==workerStageId and nativeStage.isPredefined,'native stage has no fixed squad')
+ assert(not nativeStage.isHardPredefined and not nativeStage.isSkillSelectablePredefined,'unsupported fixed squad variant')
+ assert(slots.Length==0 and journal.logs.Count==0,'unexpected player squad or command on fixed stage')
+ local cards=level.predefines and level.predefines.characterCards
+ assert(team.characters.Length==(cards and cards.Length or 0),'native fixed squad card count differs')
+ for i=0,team.characters.Length-1 do
+  assert(team.characters[i].id==cards[i].inst.characterKey and team.characters[i].level==cards[i].inst.level,
+   'fixed squad differs from native LevelData')
+ end
+else
+ assert(team.characters.Length==slots.Length,'native team character count differs')
+end
 for i=0,slots.Length-1 do
  local unit=team.characters[i]
  assert(unit.level==slots[i].inst.level,'native level differs from snapshot')
@@ -309,7 +321,38 @@ local audioOptions=assert(U.Resources.Load('dtnext-worker/audio-options'))
 assert(audioOptions:GetType().FullName=='Torappu.Audio.AudioOptions')
 local avgPrefab=assert(U.Resources.Load('dtnext-worker/avg-controller'),'original AVG prefab alias missing')
 assert(avgPrefab:GetType().FullName=='UnityEngine.GameObject' and avgPrefab.name=='AVGController','wrong original AVG prefab')
-local avgObject=assert(U.Object.Instantiate(avgPrefab),'original AVG prefab instantiation failed')
+local scheduledStory=false
+if workerPredefinedSquad then
+ for wi=0,level.waves.Length-1 do
+  local fragments=level.waves[wi].fragments
+  for fi=0,(fragments and fragments.Length or 0)-1 do
+   local actions=fragments[fi].actions
+   for ai=0,(actions and actions.Length or 0)-1 do
+    if actions[ai].actionType:ToString()=='STORY' then scheduledStory=true end
+   end
+  end
+ end
+end
+local avgObject
+if scheduledStory then
+ -- The original bootstrap scene serializes exactly one field on AVG, its controller prefab.
+ -- Install that reference before Awake so the native host initializes its own controller.
+ if CS.Torappu.Video.VideoManager.instance==nil then
+  U.GameObject('VideoManager'):AddComponent(typeof(CS.Torappu.Video.VideoManager))
+  assert(CS.Torappu.Video.VideoManager.instance,'native story video service did not initialize'):OnInitSDK(true)
+ end
+ local host=U.GameObject('AVG')
+ host:SetActive(false)
+ local hostType=typeof(CS.Torappu.AVG.AVG)
+ local component=assert(host:AddComponent(hostType))
+ local field=assert(hostType:GetField('_prefab',flags))
+ field:SetValue(component,avgPrefab)
+ host:SetActive(true)
+ assert(host.transform.childCount==1,'native AVG host did not instantiate its controller')
+ avgObject=host.transform:GetChild(0).gameObject
+else
+ avgObject=assert(U.Object.Instantiate(avgPrefab),'original AVG prefab instantiation failed')
+end
 local avg=assert(avgObject:GetComponent(typeof(CS.Torappu.AVG.AVGController)),'instantiated AVGController missing')
 assert(not avgObject.activeSelf,'official AVG OnInit did not hide its own root')
 local nativeSceneId=CS.Torappu.Battle.LevelUtils.GetSceneName(level):lower()
@@ -617,13 +660,27 @@ local rngStates='{"important":'..rngJson(importantState)..',"trivial":'..rngJson
 local rngAtStart='{"important":'..rngJson(importantAtStart)..',"trivial":'..rngJson(trivialAtStart)..'}'
 local presentationJson=workerPresentation.report()
 presentationJson=presentationJson:sub(1,-2)..',"selectedOptionalRuneCount":'..selectedOptionalRuneCount..',"appliedOptionalRuneCount":'..appliedOptionalRuneCount..',"nativeRuneCount":'..nativeRuneCount..'}'
+local squadSourceJson=''
+if workerPredefinedSquad then
+ local function nativeIds(entries)
+  local ids={}
+  for i=0,(entries and entries.Length or 0)-1 do
+   ids[#ids+1]=entries[i].inst.characterKey
+  end
+  return dbNamesJson(ids)
+ end
+ local preset=level.predefines
+ squadSourceJson=',"predefinedSquad":{"stageId":'..quote(nativeStage.stageId)..',"levelId":'..quote(level.levelId)
+  ..',"playerSlots":'..slots.Length..',"operatorCards":'..nativeIds(preset and preset.characterCards)
+  ..',"preplacedOperators":'..nativeIds(preset and preset.characterInsts)..'}'
+end
 local autoDeployJson=''
 if workerNativeAutoDeploy then
  autoDeployJson=',"nativeAutoDeploy":{"savedRemainingLifePoint":'..replaySavedHp
   ..',"firstUnsyncedTick":'..(firstUnsyncedTick or 'null')..',"firstBelowSavedHpTick":'..(firstBelowSavedHpTick or 'null')
   ..',"pendingDueLogs":'..pendingDue..'}'
 end
-local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..'}'..autoDeployJson..checkpointJson..'}'
+local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..squadSourceJson..'}'..autoDeployJson..checkpointJson..'}'
 local out=assert(io.open(workerResultPath..'.partial','wb'))
 assert(out:write(resultJson));assert(out:close())
 assert(os.rename(workerResultPath..'.partial',workerResultPath))

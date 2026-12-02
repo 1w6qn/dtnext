@@ -27,6 +27,7 @@ pub struct StageInfo {
     pub code: String,
     pub name: String,
     pub level_id: String,
+    pub difficulty: u64,
     pub squad_limit: usize,
 }
 
@@ -72,7 +73,7 @@ pub fn resolve_stage(pkg: &Package, label: &str, exact_native: bool) -> Result<S
     );
     ensure!(
         stage.bool("IsPredefined") != Some(true),
-        "{label} 使用固定编队"
+        "{label} 使用关卡固定编队，当前求解器仅支持生成自有干员的部署及技能操作"
     );
     let level_id = stage
         .str("LevelId")
@@ -84,6 +85,10 @@ pub fn resolve_stage(pkg: &Package, label: &str, exact_native: bool) -> Result<S
         code: stage.str("Code").unwrap_or(label).to_owned(),
         name: stage.str("Name").unwrap_or("").to_owned(),
         level_id: level_id.to_owned(),
+        difficulty: stage
+            .i64("Difficulty")
+            .and_then(|n| n.try_into().ok())
+            .context("缺少关卡难度掩码")?,
         squad_limit: if slots < 0 {
             12
         } else {
