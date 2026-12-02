@@ -42,6 +42,7 @@ pub struct Operator {
     pub name: String,
     pub skin_id: String,
     pub tmpl_id: Option<String>,
+    pub has_alternate_forms: bool,
     pub level: i32,
     pub phase: i32,
     pub potential_rank: i32,
@@ -878,13 +879,13 @@ fn build_operator(tables: &Tables<'_>, owned: Owned) -> Result<Operator> {
         .record("character_table", "Characters", &owned.char_id)
         .context("当前内容包没有该干员")?;
     let form = owned.tmpl_id.as_deref().unwrap_or(&owned.char_id);
+    let templates = pkg
+        .record("char_patch_table", "Infos", &owned.char_id)
+        .and_then(|info| info.list("TmplIds"));
     let data = if form == owned.char_id {
         base
     } else {
-        let templates = pkg
-            .record("char_patch_table", "Infos", &owned.char_id)
-            .and_then(|info| info.list("TmplIds"))
-            .context("该干员没有升变形态")?;
+        let templates = templates.context("该干员没有升变形态")?;
         ensure!(
             (0..templates.len()).any(|i| templates.str(i) == Some(form)),
             "形态 {form} 不属于该干员"
@@ -1012,6 +1013,7 @@ fn build_operator(tables: &Tables<'_>, owned: Owned) -> Result<Operator> {
         name: data.str("Name").context("缺少干员名称")?.to_owned(),
         skin_id,
         tmpl_id: owned.tmpl_id,
+        has_alternate_forms: templates.is_some(),
         level: owned.level,
         phase: owned.phase,
         potential_rank: owned.potential_rank,

@@ -26,7 +26,10 @@ use search::Plan;
 use simulation::Battle;
 
 #[derive(Parser)]
-#[command(about = "按自有干员的练度搜索关卡的编队与操作")]
+#[command(
+    about = "按自有干员的练度搜索关卡的编队与操作",
+    after_help = "已有求解结果可用 battle-solver export --help 查看导出方式。"
+)]
 struct Args {
     /// 关卡编号或 stageId，如 1-7、main_01-07
     #[arg(long)]
@@ -79,6 +82,12 @@ struct Args {
     /// 原生搜索候选预算，达成目标即停止
     #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u16).range(1..=2000))]
     native_candidates: u16,
+    /// 将本次求解结果导出到新目录
+    #[arg(long, visible_alias = "export")]
+    export_dir: Option<PathBuf>,
+    /// 逗号分隔的导出格式 text、maa、battleReplay，默认全部
+    #[arg(long, requires = "export_dir")]
+    export_format: Option<String>,
     /// 输出可供脚本读取的完整 JSON
     #[arg(long)]
     json: bool,
@@ -87,6 +96,7 @@ struct Args {
 fn member(op: &Operator) -> Value {
     json!({
         "charId": op.char_id, "instId":op.inst_id, "name": op.name, "skinId": op.skin_id, "tmplId": op.tmpl_id,
+        "profession": op.profession, "hasAlternateForms": op.has_alternate_forms,
         "phase": op.phase, "level": op.level, "potentialRank": op.potential_rank,
         "favorPercent": op.favor_percent, "favorBattlePhase": op.favor_battle_phase,
         "skillIndex": op.skill_index, "skillId": op.skill_id, "skillName": op.skill_name,
@@ -137,7 +147,7 @@ fn report(
     json!({
         "status": if out.meets(args.goal, battle.expected) { "predicted" } else { "not-found" },
         "stageId":info.id, "code":info.code, "stageName":info.name, "levelId":info.level_id, "contentHash":hash,
-        "goal":args.goal, "seed":args.seed, "expectedEnemies":battle.expected, "evaluations":evaluations,
+        "mapHeight":battle.stage.map_height, "goal":args.goal, "seed":args.seed, "expectedEnemies":battle.expected, "evaluations":evaluations,
         "squad":squad, "actions":actions, "warnings":warnings, "native":null,
         "prediction":{"killed":out.killed, "leaked":out.leaked, "remainingLife":out.life, "maxLife":battle.stage.life_points,
             "seconds":out.seconds, "finished":out.finished}
@@ -278,6 +288,13 @@ fn show(r: &Value) {
     }
 }
 
+fn exporter() -> Command {
+    let mut cmd = Command::new("python");
+    cmd.arg("-B")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("export_solution.py"));
+    cmd
+}
+
 fn run(args: Args) -> Result<ExitCode> {
     let start = Instant::now();
     let pkg = input::package(args.package.as_deref())?;
@@ -329,6 +346,22 @@ fn run(args: Args) -> Result<ExitCode> {
             result.evaluations,
         )
     };
+    if let Some(dir) = &args.export_dir {
+        let mut cmd = exporter();
+        cmd.arg("-").arg("--out").arg(dir);
+        if let Some(formats) = &args.export_format {
+            cmd.arg("--format").arg(formats);
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .spawn()
+            .context("启动操作导出器")?;
+        let sent =
+            serde_json::to_writer(child.stdin.take().context("导出输入管道不可用")?, &report);
+        let status = child.wait()?;
+        ensure!(status.success(), "操作导出失败（{status}）");
+        sent.context("传递求解结果")?;
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -342,7 +375,23 @@ fn run(args: Args) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    run(Args::parse()).unwrap_or_else(|e| {
+    let mut args = std::env::args_os().skip(1);
+    let result = if args.next().is_some_and(|sub| sub == "export") {
+        exporter()
+            .args(args)
+            .status()
+            .context("启动操作导出器")
+            .map(|status| {
+                if status.success() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(2)
+                }
+            })
+    } else {
+        run(Args::parse())
+    };
+    result.unwrap_or_else(|e| {
         eprintln!("battle-solver · {e:#}");
         ExitCode::from(2)
     })
