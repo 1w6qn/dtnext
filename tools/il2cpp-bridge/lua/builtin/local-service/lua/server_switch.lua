@@ -10,8 +10,12 @@ local function mode(enabled) return enabled and '私服' or '官服' end
 local function notify(message)
   mgr.message=tostring(message); mgr.revision=mgr.revision+1
 end
+local restartMessage='已保存官服模式。请正常退出并重新启动游戏；本次进程仍使用原连接。'
 local function copy(value)
   local out={}; for key,item in pairs(value) do out[key]=item end; return out
+end
+local function activeScene()
+  return CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene().name
 end
 function S:preflight()
   if self.pending then error('正在切换服务器，请等待资源更新完成',0) end
@@ -20,8 +24,8 @@ function S:preflight()
   B.privateAccess(T.UI.Login.LoginViewController)
   local flow=T.GameFlowController.instance
   if not flow or B.get(T.GameFlowController,'isTransiting')~=false then error('正在切换场景，请稍后重试',0) end
-  local scene=CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene().name
-  if scene~='home' and scene~='login' then error('请回到大厅或登录界面后切换服务器',0) end
+  local scene=activeScene()
+  if scene~='home' and scene~='login' then error('请在大厅或登录界面切换；资源更新时只支持保存官服并重启',0) end
   local net,N=service:network()
   if not net or B.get(net,'isBusy')~=false or T.UI.UISender.IsBusy() then
     error('仍有网络请求处理中，请稍后重试',0)
@@ -38,7 +42,25 @@ function S:preflight()
   end
   return net,N.Networker.LoginInfo(),T.PlayerData.instance.data
 end
+-- The downloader can retain URLs already resolved for this process. Persist
+-- an escape route without touching its jobs, routes or authentication.
+function S:saveOfficialForRestart(before)
+  local config,err=dtnext.config_set('local-service','enabled',false)
+  if not config then notify(err); return false,tostring(err) end
+  self.restartFrom=before
+  self.pending=nil
+  self.oldPlayerModel=nil
+  self.error=nil
+  self.sequence=self.sequence+1
+  self.phase='restart-required'
+  mgr.config=config
+  notify(restartMessage); return true,mgr.message
+end
 function S:change(key,value,reset)
+  if self.restartFrom then
+    notify(restartMessage)
+    return not reset and key=='enabled' and value==false,mgr.message
+  end
   local before=copy(mgr:Get('local-service'))
   local target=copy(before)
   if reset then target={enabled=false,port=8443}
@@ -51,6 +73,11 @@ function S:change(key,value,reset)
     end
     target.port=value
   else return false,'未知连接设置' end
+  if not reset and key=='enabled' and not target.enabled and before.enabled
+    and (not self.pending or self.phase=='error') then
+    local ok,scene=pcall(activeScene)
+    if ok and scene=='hot_update' then return self:saveOfficialForRestart(before) end
+  end
   if self.pending then return false,'正在切换服务器，请等待资源更新完成' end
   if target.enabled==before.enabled and target.port==before.port then
     notify('当前已选择'..mode(target.enabled)); return true,mgr.message
@@ -140,13 +167,18 @@ function S:update()
 end
 function S:state()
   return {phase=self.phase,sequence=self.sequence,pending=self.pending~=nil,
-    target=self.pending and mode(self.pending.target.enabled) or mode(mgr:Get('local-service').enabled),
+    target=self.restartFrom and mode(false) or (self.pending and mode(self.pending.target.enabled) or mode(mgr:Get('local-service').enabled)),
     sawHotUpdate=self.sawHotUpdate==true,loginCleared=self.loginCleared==true,
     sequenceCleared=self.sequenceCleared==true,playerDataReplaced=self.playerDataReplaced==true,error=self.error}
 end
 
 -- Keep the existing manager/UI/MCP entry points on a single guarded path.
-local setOption,reset,action,apply,update,snapshot=mgr.SetOption,mgr.Reset,mgr.Action,mgr.Apply,mgr.Update,mgr.Snapshot
+local setOption,reset,action,apply,update,snapshot,get=mgr.SetOption,mgr.Reset,mgr.Action,mgr.Apply,mgr.Update,mgr.Snapshot,mgr.Get
+function mgr:Get(id)
+  -- Other settings may refresh mgr.config from disk before the restart.
+  if id=='local-service' and S.restartFrom then return S.restartFrom end
+  return get(self,id)
+end
 function mgr:SetOption(id,key,value)
   if id=='local-service' then return S:change(key,value) end
   return setOption(self,id,key,value)
@@ -164,7 +196,7 @@ function mgr:Action(id,key,payload)
   return action(self,id,key,payload)
 end
 function mgr:Apply(id)
-  if id=='local-service' and S.pending then return true end
+  if id=='local-service' and (S.pending or S.restartFrom) then return true end
   return apply(self,id)
 end
 function mgr:Update()
@@ -177,14 +209,15 @@ function mgr:Snapshot()
   local result=snapshot(self)
   result.serverSwitch=S:state()
   for _,row in ipairs(result.plugins) do if row.id=='local-service' then
-    row.status=S.error and '切换失败' or (S.pending and '正在返回资源更新' or ('当前：'..mode(row.enabled)))
+    if S.restartFrom then row.status='官服模式已保存，重启后生效'
+    else row.status=S.error and '切换失败' or (S.pending and '正在返回资源更新' or ('当前：'..mode(row.enabled))) end
     row.error=S.error or row.error
   end end
   return result
 end
 for _,def in ipairs(mgr.catalog) do if def.id=='local-service' then
   def.name='官服／私服切换'
-  def.description='在大厅或登录界面切换服务器，清理旧会话后返回资源更新阶段。私服须事先启动；资源保持原更新通道。'
+  def.description='大厅或登录界面可直接切换。资源更新时可保存官服模式，重启游戏后生效。私服须事先启动。'
   def.settings={
     {key='port',label='本机私服端口',type='int',min=1024,max=65535,step=1},
     {key='official',label='切换到官服并检查资源',type='action'},
