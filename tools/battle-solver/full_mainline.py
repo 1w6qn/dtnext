@@ -69,9 +69,11 @@ def level_file(levels, level_id):
                  if p.is_file()), None)
 
 
-def proposal(args, stage, map_path, roster, seed, index):
+def proposal(args, stage, map_path, roster, seed, index, feedback=None):
     command = [str(args.solver), "--stage", stage, "--package", str(args.package), "--levels", str(map_path),
                "--roster", str(roster), "--goal", "clear", "--seed", str(seed), "--draft-index", str(index), "--json"]
+    if feedback is not None:
+        command += ["--draft-feedback", str(feedback)]
     process = subprocess.run(command, capture_output=True)
     if process.stdout.lstrip().startswith(b"{"):
         plan = json.loads(process.stdout)
@@ -154,8 +156,8 @@ def evaluate(args, row, worker, problems, chars):
             save(roster, solver_roster(members))
         case["seed"] = seed
         waiting_air = has_waiting_air_route(args.levels, row["levelId"])
-        def draft(index):
-            plan = proposal(args, stage, map_path, roster, seed, index)
+        def draft(index, feedback=None):
+            plan = proposal(args, stage, map_path, roster, seed, index, feedback)
             return freeze(problem, members, plan) if problem else plan
         while (indices or pending) and len(attempts) < args.candidates:
             if pending:
@@ -210,7 +212,10 @@ def evaluate(args, row, worker, problems, chars):
                 break
             if args.draft:
                 continue
-            if len(attempts) == 1 and waiting_air and 10 in indices:
+            if len(attempts) == 1 and args.candidates > 1 and trial["status"] == "failed" and not plan.get("civilianCount") and indices:
+                index = indices.pop(0)
+                pending.append((index, draft(index, path)))
+            elif len(attempts) == 1 and waiting_air and 10 in indices:
                 indices.remove(10)
                 indices.insert(0, 10)
             elif len(attempts) == 1 and trial["status"] == "failed" and 12 in indices:

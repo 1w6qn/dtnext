@@ -363,6 +363,92 @@ fn add_reserves(
     report["reserves"] = json!(reserves);
 }
 
+/// Keep a replacement in the squad for exposed positions. A reserve can enter only after its
+/// assigned tile becomes free, through the same native cost, slot and placement checks.
+fn add_line_replacements(
+    report: &mut Value,
+    map: &Geometry,
+    units: &[Operator],
+    policies: &[SkillPolicy],
+    plan: &[Deploy],
+    cap: usize,
+) {
+    let count = plan
+        .len()
+        .min(report["actions"].as_array().map_or(0, Vec::len));
+    if !map.civilians.is_empty() || count >= cap || count == 0 {
+        return;
+    }
+    let mut taken = plan[..count]
+        .iter()
+        .map(|d| units[d.operator].char_id.as_str())
+        .collect::<BTreeSet<_>>();
+    let mut front: Vec<_> = plan[..count].iter().collect();
+    front.sort_by(|a, b| {
+        let vulnerability = |d: &&Deploy| {
+            let op = &units[d.operator];
+            let melee = if op.placement != Placement::Ranged && op.block > 0 {
+                2.8
+            } else {
+                1.0
+            };
+            melee * (1.0 + f64::from(op.profession == "PIONEER") * 0.4)
+                / (op.hp.sqrt() * (1.0 + op.def / 1200.0)).max(1.0)
+        };
+        vulnerability(b).total_cmp(&vulnerability(a))
+    });
+    let mut spares = Vec::new();
+    for &d in &front {
+        if taken.len() >= cap {
+            break;
+        }
+        let current = &units[d.operator];
+        let Some(&(_, terrain)) = map.tiles.iter().find(|(cell, _)| *cell == d.cell) else {
+            continue;
+        };
+        let option = units
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| {
+                !taken.contains(o.char_id.as_str())
+                    && !map.excluded.contains(&o.char_id)
+                    && f64::from(o.cost) <= map.max_dp
+                    && terrain.accepts(o.placement)
+                    && o.heals == current.heals
+                    && (current.block == 0 || o.block > 0)
+                    && o.sub_profession != "librator"
+                    && o.sub_profession != "bearer"
+            })
+            .max_by(|(_, a), (_, b)| {
+                let score = |o: &Operator| {
+                    let damage = o.atk / o.attack_interval.max(0.1);
+                    let hold = if current.placement != Placement::Ranged {
+                        o.hp.sqrt() * (1.0 + o.def / 300.0) * f64::from(o.block.max(1))
+                    } else {
+                        0.0
+                    };
+                    (damage + hold) / (1.0 + f64::from(o.cost) / 45.0)
+                };
+                score(a).total_cmp(&score(b))
+            });
+        let Some((idx, op)) = option else { continue };
+        taken.insert(op.char_id.as_str());
+        report["squad"].as_array_mut().unwrap().push(member(op));
+        if policies[idx].manual {
+            report["autoSkills"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(op.char_id));
+        }
+        spares.push(
+            json!({"charId":op.char_id,"row":d.cell.row,"col":d.cell.col,"direction":d.direction}),
+        );
+    }
+    if !spares.is_empty() {
+        report["reserves"] = json!(spares);
+    }
+}
+
 fn make_plan(
     info: &StageInfo,
     map: &Geometry,
@@ -405,12 +491,15 @@ fn make_plan(
         }
     }
     let mut report = json!({"status":"candidate","stageId":info.id,"code":info.code,"stageName":info.name,
-        "levelId":info.level_id,"mapHeight":map.map_height,"contentHash":hash,"goal":args.goal,"seed":args.seed,
+        "levelId":info.level_id,"mapHeight":map.map_height,"contentHash":hash,"goal":args.goal,"seed":args.seed,"warnings":map.warnings,
         "expectedEnemies":map.expected,"exactEnemyCount":map.exact_count,"hostileCount":map.expected-map.civilian_count,
         "civilianCount":map.civilian_count,"maxLife":map.life_points,"squad":squad,
         "actions":commands,"autoSkills":skills,"deployOnReady":true,"emergencySkills":emergency,
         "stanceSkills":stances,"skillNotBefore":wait,"protectedTypes":map.protected_types,
         "maxActions":args.max_actions,"maxSeconds":args.max_seconds,"evaluations":0});
+    if map.civilians.is_empty() && actions.len() > 1 {
+        report["redeploy"] = true.into();
+    }
     if info.id != "main_01-07"
         && actions
             .iter()
@@ -706,6 +795,37 @@ pub fn solve(
     }
     if workers.is_empty() {
         let i = args.draft_index.unwrap_or(0);
+        if let Some(previous) = &args.draft_feedback {
+            let draft = crate::input::read_json(&previous.join("candidate.json"))?;
+            ensure!(
+                draft["stageId"] == info.id
+                    && draft["seed"] == args.seed
+                    && draft["goal"] == json!(args.goal)
+                    && draft["contentHash"] == pkg.content_hash,
+                "原生反馈与本次关卡、种子、目标或内容包不一致"
+            );
+            let result = crate::input::read_json(&previous.join("result.json"))?;
+            let base = crate::adapt::previous_formation(&draft, &units);
+            if let Some(next) = base.and_then(|plan| {
+                crate::adapt::Losses::from_native(&result)
+                    .and_then(|loss| crate::adapt::repair(map, &units, &plan, &loss))
+            }) {
+                let mut candidate = make_plan(
+                    info,
+                    map,
+                    &units,
+                    &policies,
+                    &next,
+                    args,
+                    &pkg.content_hash,
+                    None,
+                );
+                candidate["redeploy"] = true.into();
+                candidate["nativeFeedbackUsed"] = true.into();
+                add_line_replacements(&mut candidate, map, &units, &policies, &next, cap);
+                return Ok(candidate);
+            }
+        }
         let burst_plan = burst
             .as_ref()
             .filter(|_| (i % 3 == 0 || (!long_fight && i >= 10)) && !matches!(i, 12..=18))
@@ -750,6 +870,9 @@ pub fn solve(
                 cap,
             );
         }
+        if !is_burst && !long_fight && !matches!(i, 12..=18) {
+            add_line_replacements(&mut candidate, map, &units, &policies, &plan, cap);
+        }
         return Ok(candidate);
     }
     let root = args.native_output.clone().unwrap_or_else(|| {
@@ -769,6 +892,7 @@ pub fn solve(
     let mut trace = Vec::new();
     let mut best = None;
     let mut best_score = None;
+    let mut adaptive = None;
     let mut proposal = 0;
     let mut breaches = BTreeSet::new();
     if let Some(prev) = &args.continue_from {
@@ -792,6 +916,10 @@ pub fn solve(
         while proposal < until {
             let i = proposal;
             proposal += 1;
+            if let Some(plan) = adaptive.take() {
+                drafts.push((5e5, 3, plan, None, i));
+                continue;
+            }
             let parent = if elites.is_empty() || i % 5 == 0 {
                 None
             } else {
@@ -944,7 +1072,10 @@ pub fn solve(
                 &pkg.content_hash,
                 horizon.map(|s| s as f64),
             );
-            if family == 2 {
+            if family == 3 {
+                report["redeploy"] = true.into();
+                add_line_replacements(&mut report, map, &units, &policies, &plan, cap);
+            } else if family == 2 {
                 burst
                     .as_ref()
                     .unwrap()
@@ -964,6 +1095,8 @@ pub fn solve(
                     }
                 }
                 add_reserves(&mut report, &reserves, map, &units, &policies, &plan, cap);
+            } else {
+                add_line_replacements(&mut report, map, &units, &policies, &plan, cap);
             }
             let number = trace.len() + batch.len() + 1;
             let path = root.join(format!("{number:04}"));
@@ -1000,6 +1133,16 @@ pub fn solve(
                 .collect::<Vec<_>>());
             save(&path.join("candidate.json"), &report)?;
             let score = feedback(&native, &path);
+            if number < budget
+                && proposal < draft_budget
+                && !long_fight
+                && map.civilians.is_empty()
+                && native["status"] != "verified"
+                && (best_score.is_none_or(|best| score >= best) || adaptive.is_none())
+            {
+                adaptive = crate::adapt::Losses::from_native(&native)
+                    .and_then(|loss| crate::adapt::repair(map, &units, &plan, &loss));
+            }
             if long_fight
                 && native["status"] != "verified"
                 && native["resolvedActions"].is_array()

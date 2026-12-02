@@ -47,6 +47,7 @@ pub(super) struct Restrictions {
     pub excluded: BTreeSet<String>,
     pub squad_limit: usize,
     pub cost_scales: BTreeMap<String, f64>,
+    pub native_rules: BTreeSet<String>,
 }
 
 fn field<'a>(board: &'a [Value], key: &str) -> Option<&'a Value> {
@@ -95,6 +96,7 @@ pub(super) fn restrictions(
         excluded: excluded_ids(level)?,
         squad_limit: stage.squad_limit,
         cost_scales: BTreeMap::new(),
+        native_rules: BTreeSet::new(),
     };
     for rune in array(&level["runes"])? {
         if !applies(rune, stage.difficulty)? {
@@ -155,7 +157,9 @@ pub(super) fn restrictions(
                     }
                 }
             }
-            _ => {}
+            key => {
+                rules.native_rules.insert(key.to_owned());
+            }
         }
     }
     Ok(rules)

@@ -27,6 +27,7 @@ pub struct Stage {
 #[derive(Clone, Debug)]
 pub struct Geometry {
     pub map_height: usize,
+    pub warnings: Vec<String>,
     pub tiles: Vec<(Cell, Placement)>,
     pub routes: Vec<Lane>,
     /// 同一格上所有平民的计划停留人秒。
@@ -84,10 +85,33 @@ enum LevelUse {
 const URSUS_CIVILIAN: &str = "enemy_3001_upeopl";
 const MAX_SPAWNS: usize = 65_535;
 
-pub fn has_ursus_civilians(level: &Value) -> bool {
+pub fn has_escorts(level: &Value) -> bool {
     level["enemyDbRefs"]
         .as_array()
         .is_some_and(|refs| refs.iter().any(|entry| entry["id"] == URSUS_CIVILIAN))
+        || level["waves"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|wave| wave["fragments"].as_array().into_iter().flatten())
+            .flat_map(|fragment| fragment["actions"].as_array().into_iter().flatten())
+            .any(|action| action["isUnharmfulAndAlwaysCountAsKilled"] == true)
+}
+
+#[derive(Debug)]
+pub struct NativeOnly(String);
+
+impl std::fmt::Display for NativeOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NativeOnly {}
+
+macro_rules! model_supports {
+    ($condition:expr, $($arg:tt)+) => {
+        ensure!($condition, NativeOnly(format!($($arg)+)))
+    };
 }
 
 #[derive(Clone)]
@@ -136,6 +160,7 @@ pub struct Spawn {
     pub route: usize,
     pub blocks_wave: bool,
     escort: bool,
+    count: usize,
 }
 
 fn array(value: &Value) -> Result<&[Value]> {
@@ -188,6 +213,18 @@ fn enum_name<'a>(value: &'a Value, names: &[&'static str]) -> Result<&'a str> {
         .with_context(|| format!("无法识别枚举 {value}"))
 }
 
+// New integer tags from a later content release may control native events.
+fn schedule_tag<'a>(value: &'a Value, names: &[&'static str]) -> Result<&'a str> {
+    if let Some(tag) = value.as_u64() {
+        return Ok(usize::try_from(tag)
+            .ok()
+            .and_then(|i| names.get(i))
+            .copied()
+            .unwrap_or("UNKNOWN"));
+    }
+    enum_name(value, names)
+}
+
 fn cell(value: &Value) -> Result<Cell> {
     Ok(Cell {
         row: value["row"]
@@ -214,8 +251,9 @@ fn motion_mask(value: &Value) -> Result<u8> {
 
 struct Grid {
     height: usize,
+    width: usize,
     tiles: Vec<(Cell, Placement)>,
-    passable: BTreeMap<Cell, u8>,
+    passable: Vec<u8>,
     blocked_edges: BTreeMap<(Cell, Cell), u8>,
 }
 
@@ -238,8 +276,9 @@ impl Grid {
         );
         let mut grid = Self {
             height: rows.len(),
+            width,
             tiles: Vec::new(),
-            passable: BTreeMap::new(),
+            passable: Vec::with_capacity(width.checked_mul(rows.len()).context("地图尺寸溢出")?),
             blocked_edges: BTreeMap::new(),
         };
         // map 的首行在画面顶部，路径和预设单位的 row 则从底部开始。
@@ -269,7 +308,7 @@ impl Grid {
                 if nonempty(&tile["effects"]) {
                     warnings.insert(format!("地形 {tile_key} 的附加效果未模拟"));
                 }
-                grid.passable.insert(pos, pass);
+                grid.passable.push(pass);
                 ensure!(
                     tile["playerSideMask"].is_null()
                         || tile["playerSideMask"] == "ALL"
@@ -291,10 +330,7 @@ impl Grid {
         }
         for edge in array(&map["blockEdges"])? {
             let from = cell(&edge["pos"])?;
-            ensure!(
-                grid.passable.contains_key(&from),
-                "阻断边起点 {from:?} 超出地图"
-            );
+            ensure!(grid.index(from).is_some(), "阻断边起点 {from:?} 超出地图");
             let (dr, dc) = match enum_name(&edge["direction"], &["UP", "RIGHT", "DOWN", "LEFT"])? {
                 "UP" => (1, 0),
                 "RIGHT" => (0, 1),
@@ -314,17 +350,23 @@ impl Grid {
         Ok(grid)
     }
 
+    fn index(&self, cell: Cell) -> Option<usize> {
+        let row = cell.row as usize;
+        let col = cell.col as usize;
+        (row < self.height && col < self.width).then(|| row * self.width + col)
+    }
+
     fn can_step(&self, from: Cell, to: Cell, mask: u8) -> bool {
-        self.passable
-            .get(&to)
-            .is_some_and(|allowed| allowed & mask != 0)
-            && self
-                .blocked_edges
-                .get(&(from.min(to), from.max(to)))
-                .copied()
-                .unwrap_or(0)
-                & mask
-                == 0
+        self.index(to)
+            .is_some_and(|index| self.passable[index] & mask != 0)
+            && (self.blocked_edges.is_empty()
+                || self
+                    .blocked_edges
+                    .get(&(from.min(to), from.max(to)))
+                    .copied()
+                    .unwrap_or(0)
+                    & mask
+                    == 0)
     }
 
     fn path(
@@ -336,24 +378,28 @@ impl Grid {
         usage: LevelUse,
     ) -> Result<Vec<Cell>> {
         ensure!(
-            self.passable.contains_key(&start) && self.passable.contains_key(&goal),
+            self.index(start).is_some() && self.index(goal).is_some(),
             "路径端点 {start:?} 或 {goal:?} 超出地图"
         );
+        if start == goal {
+            return Ok(Vec::new());
+        }
         let mut frontier = BinaryHeap::from([Reverse((0_u64, start))]);
-        let mut distance = BTreeMap::from([(start, 0)]);
-        let mut parent = BTreeMap::new();
+        let mut distance = vec![u64::MAX; self.passable.len()];
+        let mut parent = vec![start; self.passable.len()];
+        distance[self.index(start).unwrap()] = 0;
         while let Some(Reverse((cost, here))) = frontier.pop() {
             if here == goal {
                 let mut path = Vec::new();
                 let mut pos = goal;
                 while pos != start {
                     path.push(pos);
-                    pos = parent[&pos];
+                    pos = parent[self.index(pos).unwrap()];
                 }
                 path.reverse();
                 return Ok(path);
             }
-            if distance[&here] != cost {
+            if distance[self.index(here).unwrap()] != cost {
                 continue;
             }
             for (dr, dc) in [
@@ -394,9 +440,10 @@ impl Grid {
                     }
                 }
                 let new_cost = cost + if is_diagonal { 1414 } else { 1000 };
-                if distance.get(&next).map_or(true, |&prev| new_cost < prev) {
-                    distance.insert(next, new_cost);
-                    parent.insert(next, here);
+                let next_index = self.index(next).unwrap();
+                if new_cost < distance[next_index] {
+                    distance[next_index] = new_cost;
+                    parent[next_index] = here;
                     frontier.push(Reverse((new_cost, next)));
                 }
             }
@@ -405,7 +452,9 @@ impl Grid {
             // 动态地图可能在开战后开放通路。保留官方路径端点，以直线距离估计到达时间。
             return Ok(vec![goal]);
         }
-        bail!("路径 {start:?} 到 {goal:?} 被地形阻断")
+        bail!(NativeOnly(format!(
+            "路径 {start:?} 到 {goal:?} 的动态通行状态需要原生推演"
+        )))
     }
 }
 
@@ -430,10 +479,10 @@ fn load_route(
     let mask = if flying { 2 } else { 1 };
     let mut current = cell(&raw["startPosition"])?;
     let start_mask = grid
-        .passable
-        .get(&current)
+        .index(current)
+        .map(|i| grid.passable[i])
         .with_context(|| format!("出生点 {current:?} 超出地图"))?;
-    ensure!(
+    model_supports!(
         usage == LevelUse::NativeGeometry || ignore_start_tile || start_mask & mask != 0,
         "出生点 {current:?} 不允许此移动类型"
     );
@@ -444,7 +493,7 @@ fn load_route(
         offset_is_set(&raw["spawnRandomRange"]) || offset_is_set(&raw["spawnOffset"]);
     let checkpoints = array(&raw["checkpoints"])?;
     for checkpoint in checkpoints {
-        match enum_name(
+        match schedule_tag(
             &checkpoint["type"],
             &[
                 "MOVE",
@@ -483,13 +532,16 @@ fn load_route(
             "DISAPPEAR" if usage == LevelUse::NativeGeometry => {}
             "APPEAR_AT_POS" if usage == LevelUse::NativeGeometry => {
                 let next = cell(&checkpoint["position"])?;
-                ensure!(grid.passable.contains_key(&next), "再出现位置超出地图");
+                ensure!(grid.index(next).is_some(), "再出现位置超出地图");
                 teleport_distance +=
                     f64::from(next.row - current.row).hypot(f64::from(next.col - current.col));
                 points.push(Waypoint::Move(next));
                 current = next;
             }
-            other => bail!("暂不支持路径指令 {other}"),
+            other if usage == LevelUse::NativeGeometry => {
+                warnings.insert(format!("路径指令 {other} 由原生执行，候选沿已知路径点布防"));
+            }
+            other => bail!(NativeOnly(format!("路径指令 {other} 需要原生推演"))),
         }
     }
     points.extend(
@@ -555,23 +607,27 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
         end = start;
         // 同一 fragment 的动作并行，最后一个动作执行完再等待下一段 preDelay。
         for a in array(&fragment["actions"])? {
-            let kind = enum_name(&a["actionType"], ACTIONS)?;
+            let kind = schedule_tag(&a["actionType"], ACTIONS)?;
             if usage == LevelUse::StaticBattle {
                 for key in [
                     "hiddenGroup",
                     "randomSpawnGroupKey",
                     "randomSpawnGroupPackKey",
                 ] {
-                    ensure!(!nonempty(&a[key]), "暂不支持 {key}={} 的出兵条件", a[key]);
+                    model_supports!(
+                        !nonempty(&a[key]),
+                        "{key}={} 的出兵条件需要原生推演",
+                        a[key]
+                    );
                 }
                 for key in ["randomType", "refreshType"] {
-                    ensure!(
+                    model_supports!(
                         a[key].is_null() || a[key] == "ALWAYS" || a[key] == 0,
                         "暂不支持 {key}={} 的出兵条件",
                         a[key]
                     );
                 }
-                ensure!(
+                model_supports!(
                     a["managedByScheduler"] != false
                         && a["blockFragment"] != true
                         && a["forceBlockWaveInBranch"] != true,
@@ -588,7 +644,7 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
                     && ["randomType", "refreshType"]
                         .iter()
                         .all(|k| a[k].is_null() || a[k] == "ALWAYS" || a[k] == 0);
-            } else if kind == "BATTLE_EVENTS" {
+            } else if !non_spawning_action(kind) {
                 exact_count = false;
             }
             let count: usize = integer(a, "count", 1)?.try_into().context("动作数量为负")?;
@@ -602,13 +658,8 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
                     continue
                 }
                 "SPAWN" => {}
-                other
-                    if usage == LevelUse::NativeGeometry
-                        && (non_spawning_action(other) || other == "BATTLE_EVENTS") =>
-                {
-                    continue
-                }
-                other => bail!("暂不支持会改变战斗状态的关卡动作 {other}"),
+                _ if usage == LevelUse::NativeGeometry => continue,
+                other => bail!(NativeOnly(format!("关卡动作 {other} 需要原生推演"))),
             }
             let enemy = a["key"]
                 .as_str()
@@ -625,8 +676,19 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
             *remaining = remaining
                 .checked_sub(count)
                 .with_context(|| format!("出兵数量超过 {MAX_SPAWNS}"))?;
-            for i in 0..count {
+            // Geometry uses only the count and first arrival, including for long spawn trains.
+            let groups = if usage == LevelUse::NativeGeometry {
+                count.min(1)
+            } else {
+                count
+            };
+            for i in 0..groups {
                 spawns.push(Spawn {
+                    count: if usage == LevelUse::NativeGeometry {
+                        count
+                    } else {
+                        1
+                    },
                     time: first + interval * i as f32,
                     enemy: enemy.to_owned(),
                     route,
@@ -677,10 +739,10 @@ fn apply_enemy_fields(fields: &mut Value, layer: &Value) -> Result<()> {
     Ok(())
 }
 
-fn apply_database(pkg: &Package, id: &str, level: i32, fields: &mut Value) -> Result<()> {
-    let list = pkg
-        .record_list("enemy_database", "Enemies", id)
-        .with_context(|| format!("内容包没有 enemy_database.Enemies[{id}]"))?;
+fn apply_database(pkg: &Package, id: &str, level: i32, fields: &mut Value) -> Result<bool> {
+    let Some(list) = pkg.record_list("enemy_database", "Enemies", id) else {
+        return Ok(false);
+    };
     let mut layers = BTreeMap::new();
     for n in 0..list.len() {
         let row = list.table(n).context("敌人等级记录损坏")?;
@@ -701,15 +763,19 @@ fn apply_database(pkg: &Package, id: &str, level: i32, fields: &mut Value) -> Re
             .context("敌人等级没有有效 EnemyData")?;
         apply_enemy_fields(fields, &data)?;
     }
-    Ok(())
+    Ok(true)
 }
 
-fn enemy_fields(pkg: &Package, id: &str, level: &Value) -> Result<Value> {
+fn enemy_fields(pkg: &Package, id: &str, level: &Value, usage: LevelUse) -> Result<Value> {
     let mut fields = Value::Object(Default::default());
     let reference = array(&level["enemyDbRefs"])?.iter().find(|r| r["id"] == id);
     if let Some(r) = reference {
         if r["useDb"].as_bool().context("enemyDbRefs 缺少 useDb")? {
-            apply_database(pkg, id, integer(r, "level", 0)?, &mut fields)?;
+            let found = apply_database(pkg, id, integer(r, "level", 0)?, &mut fields)?;
+            model_supports!(
+                found || usage == LevelUse::NativeGeometry,
+                "关卡声明的敌人 {id} 需要原生数据"
+            );
         } else {
             ensure!(
                 r["overwrittenData"].is_object(),
@@ -743,6 +809,7 @@ struct EnemyPanel {
 }
 
 fn enemy_panel(fields: &Value, speed_scale: f32) -> Result<EnemyPanel> {
+    model_supports!(!fields["maxHp"].is_null(), "敌人的生命由原生战斗决定");
     let hp = number(fields, "maxHp", 0.0)?;
     let speed = number(fields, "moveSpeed", 1.0)? * speed_scale;
     ensure!(
@@ -765,7 +832,7 @@ fn load_enemy(
     speed_scale: f32,
     warnings: &mut BTreeSet<String>,
 ) -> Result<Enemy> {
-    let fields = enemy_fields(pkg, id, level)?;
+    let fields = enemy_fields(pkg, id, level, LevelUse::StaticBattle)?;
     let panel = enemy_panel(&fields, speed_scale)?;
     let prefab = fields["prefabKey"]
         .as_str()
@@ -779,14 +846,14 @@ fn load_enemy(
         .into_iter()
         .flat_map(|list| (0..list.len()).filter_map(move |i| list.i64(i)))
         .collect();
-    ensure!(damage != [2], "治疗型敌人的治疗行为尚未建模");
+    model_supports!(damage != [2], "敌人的治疗行为需要原生推演");
     let arts = damage.iter().find(|&&kind| kind == 0 || kind == 1) == Some(&1);
     let method = if fields["applyWay"].is_null() {
         "MELEE"
     } else {
-        enum_name(&fields["applyWay"], &["NONE", "MELEE", "RANGED", "ALL"])?
+        schedule_tag(&fields["applyWay"], &["NONE", "MELEE", "RANGED", "ALL"])?
     };
-    ensure!(
+    model_supports!(
         matches!(method, "NONE" | "MELEE" | "RANGED" | "ALL"),
         "未知攻击方式 {method}"
     );
@@ -834,13 +901,13 @@ fn load_enemy(
     let flying = if fields["motion"].is_null() {
         false
     } else {
-        match enum_name(&fields["motion"], &["WALK", "FLY", "E_NUM"])? {
+        match schedule_tag(&fields["motion"], &["WALK", "FLY", "E_NUM"])? {
             "FLY" => true,
             "WALK" => false,
-            other => bail!("未知敌人移动方式 {other}"),
+            other => bail!(NativeOnly(format!("敌人移动方式 {other} 需要原生推演"))),
         }
     };
-    ensure!(
+    model_supports!(
         fields["notCountInTotal"] != true,
         "暂不支持不计入作战目标的敌人"
     );
@@ -893,13 +960,13 @@ fn static_exclusions(level: &Value) -> Result<BTreeSet<String>> {
         }
         let key = rune["key"].as_str().context("缺少符文 key")?;
         if !matches!(key, "cbuff_excluded" | "char_exclude") {
-            bail!("暂不支持普通难度符文 {key}");
+            bail!(NativeOnly(format!("关卡符文 {key} 需要原生推演")));
         }
         let id = array(&rune["blackboard"])?
             .iter()
             .find(|v| v["key"] == "char")
             .and_then(|v| v["valueStr"].as_str())
-            .context("暂不支持按职业或地形排除干员的符文")?;
+            .ok_or_else(|| NativeOnly("职业或地形排除符文需要原生推演".to_owned()))?;
         for char_id in id.split('|').filter(|s| !s.is_empty()) {
             excluded.insert(char_id.to_owned());
         }
@@ -917,7 +984,7 @@ fn unavailable_tiles(
         .map(cell)
         .collect::<Result<BTreeSet<_>>>()?;
     let pre = &level["predefines"];
-    ensure!(
+    model_supports!(
         usage == LevelUse::NativeGeometry
             || (!nonempty(&pre["characterCards"]) && !nonempty(&pre["tokenCards"])),
         "暂不支持带预设部署卡的关卡"
@@ -931,7 +998,7 @@ fn unavailable_tiles(
                 let id = instance["inst"]["characterKey"]
                     .as_str()
                     .context("预设单位缺少 characterKey")?;
-                ensure!(id == "trap_002_emp", "暂不支持预设单位 {id}");
+                model_supports!(id == "trap_002_emp", "预设单位 {id} 需要原生推演");
                 warnings.insert("震撼装置保留占格，作业按不主动开启计算".into());
             }
             occupied.insert(cell(&instance["position"])?);
@@ -975,7 +1042,7 @@ fn native_spawn_count_is_exact(level: &Value) -> Result<bool> {
         for branch in branches.values() {
             for phase in array(&branch["phases"])? {
                 for action in array(&phase["actions"])? {
-                    let kind = enum_name(&action["actionType"], ACTIONS)?;
+                    let kind = schedule_tag(&action["actionType"], ACTIONS)?;
                     exact &= non_spawning_action(kind);
                 }
             }
@@ -998,7 +1065,7 @@ fn summarize_lane(
     wait_cells: Vec<(Cell, f64)>,
     teleport_distance: f64,
     groups: &BTreeMap<String, (usize, f64)>,
-    panels: &BTreeMap<String, EnemyPanel>,
+    panels: &BTreeMap<String, Option<EnemyPanel>>,
 ) -> Lane {
     let distance = cells
         .windows(2)
@@ -1023,9 +1090,19 @@ fn summarize_lane(
         first_spawn: f64::INFINITY,
         first_arrival: f64::INFINITY,
     };
+    let known_count: usize = groups
+        .iter()
+        .filter(|(id, _)| panels[*id].is_some())
+        .map(|(_, (n, _))| n)
+        .sum();
     for (id, &(n, first)) in groups {
-        let panel = &panels[id];
-        let weight = n as f64 / count as f64;
+        lane.first_spawn = lane.first_spawn.min(first);
+        let Some(panel) = &panels[id] else {
+            // With no native movement/HP sample, the earliest bound is the spawn itself.
+            lane.first_arrival = lane.first_arrival.min(first);
+            continue;
+        };
+        let weight = n as f64 / known_count as f64;
         lane.hp += f64::from(panel.hp) * weight;
         lane.def += f64::from(panel.def) * weight;
         lane.res += f64::from(panel.res) * weight;
@@ -1038,7 +1115,6 @@ fn summarize_lane(
             distance / f64::from(panel.speed)
         };
         lane.first_arrival = lane.first_arrival.min(first + wait_seconds + travel);
-        lane.first_spawn = lane.first_spawn.min(first);
     }
     lane
 }
@@ -1058,6 +1134,17 @@ pub fn native_geometry(
     let mut warnings = BTreeSet::new();
     let mut occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings)?;
     let rules = runes::restrictions(pkg, level, stage, roster, &mut deployment, &mut occupied)?;
+    if !rules.native_rules.is_empty() {
+        exact_count = false;
+        warnings.insert(format!(
+            "由原生引擎执行关卡符文 {}，出兵总数以结算为准",
+            rules
+                .native_rules
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join("、")
+        ));
+    }
     let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
     let mut used = BTreeMap::<usize, RouteSpawns>::new();
     let speed_scale = number(options, "moveMultiplier", 0.5)?;
@@ -1074,10 +1161,10 @@ pub fn native_geometry(
             let usage = used.entry(spawn.route).or_default();
             if spawn.escort || spawn.enemy == URSUS_CIVILIAN {
                 protected_types.insert(spawn.enemy);
-                usage.civilians += 1;
+                usage.civilians += spawn.count;
             } else {
                 if !panels.contains_key(&spawn.enemy) {
-                    let fields = enemy_fields(pkg, &spawn.enemy, level)
+                    let fields = enemy_fields(pkg, &spawn.enemy, level, LevelUse::NativeGeometry)
                         .with_context(|| format!("解析敌人 {}", spawn.enemy))?;
                     // 同一首领的 SummonFlame 分支只部署能量聚合体，其预设坐标与全场火球无关。
                     has_screen_attack |= fields["prefabKey"] == "enemy_1515_bsnake"
@@ -1087,17 +1174,34 @@ pub fn native_geometry(
                     if fields["notCountInTotal"] == true {
                         uncounted.insert(spawn.enemy.clone());
                     }
-                    panels.insert(spawn.enemy.clone(), enemy_panel(&fields, speed_scale)?);
+                    let panel = match enemy_panel(&fields, speed_scale) {
+                        Ok(panel) => Some(panel),
+                        Err(error) if error.is::<NativeOnly>() => {
+                            exact_count = false;
+                            warnings.insert(format!(
+                                "{} 缺少静态面板，按出兵位置和时刻布防",
+                                spawn.enemy
+                            ));
+                            None
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    panels.insert(spawn.enemy.clone(), panel);
                 }
                 let first = wave_start + f64::from(spawn.time);
-                omit_from_total += usize::from(uncounted.contains(&spawn.enemy));
+                if uncounted.contains(&spawn.enemy) {
+                    omit_from_total += spawn.count;
+                }
                 let (count, _) = usage.enemies.entry(spawn.enemy).or_insert((0, first));
-                *count += 1;
+                *count += spawn.count;
             }
         }
         wave_start += f64::from(wave.duration) + f64::from(wave.post_delay);
     }
     ensure!(!used.is_empty(), "关卡没有可计数的出兵");
+    if !exact_count {
+        warnings.insert("静态出兵排程用于布防，实际目标总数取原生结算".into());
+    }
     let raw_routes = array(&level["routes"])?;
     let mut routes = Vec::new();
     let mut civilian_stops = BTreeMap::<Cell, f64>::new();
@@ -1171,6 +1275,7 @@ pub fn native_geometry(
         Vec::new()
     };
     Ok(Geometry {
+        warnings: warnings.into_iter().collect(),
         map_height: grid.height,
         tiles: grid.tiles,
         routes,
@@ -1192,31 +1297,31 @@ pub fn native_geometry(
 }
 
 pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
-    ensure!(
+    model_supports!(
         !nonempty(&level["branches"]),
         "暂不支持动态出兵分支 branches"
     );
-    ensure!(
+    model_supports!(
         !nonempty(&level["extraRoutes"]),
         "暂不支持额外生成单位使用的 extraRoutes"
     );
-    ensure!(
+    model_supports!(
         !nonempty(&level["globalBuffs"]),
         "暂不支持关卡全局效果 globalBuffs"
     );
     let options = &level["options"];
     let deployment = deployment_options(options)?;
-    ensure!(
+    model_supports!(
         options["functionDisableMask"].is_null()
             || options["functionDisableMask"] == "NONE"
             || options["functionDisableMask"] == 0,
         "暂不支持带操作禁用掩码的关卡"
     );
-    ensure!(
+    model_supports!(
         number(options, "maxPlayTime", -1.0)? <= 0.0,
         "暂不支持限时胜负条件"
     );
-    ensure!(
+    model_supports!(
         !nonempty(&options["configBlackBoard"]),
         "暂不支持关卡选项中的特殊机制 configBlackBoard"
     );
@@ -1265,7 +1370,7 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
                 .with_context(|| format!("解析敌人 {}", spawn.enemy))?;
             enemies.insert(spawn.enemy.clone(), enemy);
         }
-        ensure!(
+        model_supports!(
             enemies[&spawn.enemy].flying == routes[spawn.route].flying,
             "{} 行动方式与路线 {} 不同，暂不支持该组合",
             spawn.enemy,

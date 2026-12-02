@@ -12,6 +12,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   local lastProtected, hitCells, hitCellCount = {}, {}, 0
   local protectedSeen = {}
   local firstLifeLoss
+  local visitCells, visitList, origins = {}, {}, {}
   local side = controller.playerSide
   local sent, declined, waiting = 0, 0, {}
   local replay = controller.replayController
@@ -343,9 +344,30 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
     return table.concat(values, ',')
   end
+  local function observePaths(at)
+    if not firstLifeLoss and controller:GetLifePoint(side) < controller.maxLifePoint then firstLifeLoss = at end
+    local enemies = controller.unitManager.enemies
+    for i=0,size(enemies)-1 do
+      local e=enemies[i]
+      local tile=e and e.isAlive and e.rootTile
+      if tile then
+        local id=tostring(e.id)
+        local uid=e.instanceUid
+        local origin=origins[uid]
+        if not origin then origin={tile.row,tile.col}; origins[uid]=origin end
+        local key=id..'/'..origin[1]..'/'..origin[2]..'/'..tile.row..'/'..tile.col
+        local item=visitCells[key]
+        if item then item[4]=item[4]+1
+        elseif #visitList<4096 then
+          item={id,tile.row,tile.col,1,origin[1],origin[2],at}; visitCells[key]=item; visitList[#visitList+1]=item
+        end
+      end
+    end
+  end
   local function step(tick)
     if tick % 3 ~= 0 then return end
     local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
+    if deployOnReady and not watchProtected and tick%60==0 then observePaths(at) end
     if refillEnabled then settleTicket(at) end
     if watchProtected then observeProtected(at) end
     if at > lastSecond then return end
@@ -436,6 +458,11 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       table.concat(allies, ','), table.concat(cooldowns, ','), controller:GetCost(side), table.concat(tokenEvidence, ','),
       observedCount, observedCount > 0 and serialize(observedMin) or 'null', watchProtected and protectedJson() or '')
     extra = extra .. '"tokenRetreats":[' .. table.concat(tokenRetreats, ',') .. '],'
+    if #visitList>0 then
+      local visits={}
+      for i,v in ipairs(visitList) do visits[i]=string.format('[%s,%d,%d,%d,%d,%d,%s]',serialize(v[1]),v[2],v[3],v[4],v[5],v[6],serialize(v[7])) end
+      extra = extra .. '"enemyVisits":[' .. table.concat(visits, ',') .. '],'
+    end
     if firstLifeLoss then extra = extra .. '"firstLifeLoss":' .. serialize(firstLifeLoss) .. ',' end
     local progress = string.format('{%s"queuedSkills":%d,"readinessErrors":%d,"remainingLife":%d,"killedEnemies":%d,"validKilledEnemies":%d,"missedEnemies":%d,"remainingEnemies":%d,"gameResult":%s}', extra,
       sent, declined, controller:GetLifePoint(side), sch.killedEnemiesCnt, sch.validKilledEnemiesCnt,
