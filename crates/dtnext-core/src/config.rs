@@ -39,6 +39,8 @@ pub struct Config {
     pub auth_mode: String,
     pub user_accounts: Option<UserAccountsConfig>,
     pub seed_save: Option<String>,
+    /// 仅本机：按已验证资源发布 ID 隔离并首次创建满养测试账号。
+    pub version_test_account_dir: Option<std::path::PathBuf>,
     pub server_uid: String,
     pub dev_secret: String,
     pub major_version: String,
@@ -367,6 +369,7 @@ impl Default for Config {
             auth_mode: default_auth_mode(),
             user_accounts: None,
             seed_save: None,
+            version_test_account_dir: None,
             server_uid: default_server_uid(),
             dev_secret: default_dev_secret(),
             major_version: default_major_version(),

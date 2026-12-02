@@ -171,7 +171,7 @@ fn built_in_skin_entries<'a>(
     })
 }
 
-fn patch_default_skin(package: &Package, base: &str, template: &str) -> Option<String> {
+pub(crate) fn patch_default_skin(package: &Package, base: &str, template: &str) -> Option<String> {
     if let Some(skin) = built_in_skin_entries(package, "BuildinPatchMap", base).and_then(|entries| {
         (0..entries.len()).find_map(|index| {
             let entry = entries.table(index)?;

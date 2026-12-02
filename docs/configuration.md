@@ -31,6 +31,7 @@
 | --- | --- |
 | 监听与身份 | `listen` 默认 `127.0.0.1:8443`。 `auth_mode` 默认 `single`；`single` 使用 `server_uid`（默认 `1`），`dev` 以登录 token 作为 UID，两者都是本机开发模式。`dev_secret` 默认 `1`，不是管理 token。发布给真实用户请另看 [managed 模式](data/user-accounts.md)，仅绑定回环并用可信 TLS 反代。 |
 | 协议与诊断 | `major_version` 默认 `446`，仅为登录响应字段。`client_lua_console` 默认 false；仅 IPv4 回环实例可提供客户端诊断。 `[log].filter` 默认 `info`。 |
+| 版本测试账号 | `version_test_account_dir` 默认不启用。指定测试专用绝对目录，仅允许回环 `single`；详见[资源发布](resource-updates.md#版本测试账号)。 |
 | 玩家与仓库 | `log_dir` 未设则不持久化玩家分片；`seed_save` 仅用于新玩家。 `config_path` 默认 `data/config.redb`；`social_path` 默认 `data/social.redb`。 `mail_path` 和 `pay_orders_path` 是一次性旧数据迁移源，默认 `data/mails.json` 和 `data/pay/orders.json`；`mail_seed_file` 可选邮件种子。 |
 | 分片与时钟 | `shards` 默认 0，自动取可用并行度；`max_players_per_shard` 默认 512，运行时最少 1；`max_hot_players_per_shard` 默认 0，不限热缓存；`snapshot_interval_ms` 默认 60000，0 仅关闭周期快照。 `frozen_time` 以 Unix 秒冻结业务时钟，正常服省略。 |
 | 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 `rlv2_map_path` 与 `rlv2_pool_path` 的示例在 `config/`。 `specialization_time_zero` 默认 false，只建议联调使用。 |
