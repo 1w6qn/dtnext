@@ -280,9 +280,11 @@ impl EffectState {
                 }
             }
         }
-        garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
+        let next_round_coin =
+            garrison::preparation_bonds(season, economy, &mut bonds, "SERVER_PREP_FIN", self)?;
         let sale_prices = garrison::end_sale_prices(season, economy)?;
         self.finish_skill_preparation(season, band_id)?;
+        self.credit_next_round(next_round_coin)?;
         self.carry_coin = carry;
         self.overflow_rewards.clear();
         self.overflow_character_rewards.clear();

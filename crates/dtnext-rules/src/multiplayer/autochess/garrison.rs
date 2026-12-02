@@ -16,7 +16,8 @@ pub(super) fn preparation_bonds(
     bonds: &mut BTreeMap<String, BondStatus>,
     event: &str,
     effects: &EffectState,
-) -> Result<(), RuleError> {
+) -> Result<i32, RuleError> {
+    let mut next_round_coin = 0_i32;
     let board: Vec<_> = economy
         .characters
         .values()
@@ -47,6 +48,23 @@ pub(super) fn preparation_bonds(
             match effect.key {
                 "SERVER_ADD_BOND" => {
                     add_named_layers(season, bonds, effect.text("bond")?, effect.number("count")?);
+                }
+                "SERVER_ADD_BOND_CHESS_ALL" => {
+                    let count = effect.number("count")?;
+                    for id in character_bonds(season, unit) {
+                        if let Some(status) = bonds.get_mut(id) {
+                            add_activated_bond_layer(season, id, status, count);
+                        }
+                    }
+                }
+                "SERVER_ONCE_GOLD" if event == "SERVER_PREP_FIN"
+                    && (is_deployed(economy, unit) || is_in_reserve(economy, unit)) =>
+                {
+                    let count = effect.number("count")?;
+                    if count < 0 {
+                        return Err(effect.invalid_parameter("count"));
+                    }
+                    next_round_coin = next_round_coin.saturating_add(count);
                 }
                 "SERVER_ADD_BOND_METHOD" => {
                     let names = effect.text("bond")?;
@@ -171,7 +189,7 @@ pub(super) fn preparation_bonds(
             }
         }
     }
-    Ok(())
+    Ok(next_round_coin)
 }
 
 pub(super) fn start_round(
@@ -436,6 +454,11 @@ pub(super) fn on_gain(
         match key {
             "SERVER_ADD_BOND" => {
                 grant_named_layers(season, mode_id, economy, &effect, effect.number("count")?)?
+            }
+            "SERVER_ADD_BOND_CHESS_ALL" => {
+                // Acquisition stacks the unit's own bonds without activating them.
+                let ids = enabled_bonds(season, mode_id, character_bonds(season, unit));
+                economy.grant_bond_layers(season, &ids, effect.number("count")?)?;
             }
             "SERVER_ADD_BOND_METHOD" if effect.text("add_method")? == "shoplv" => {
                 let layers = economy.shop_level.saturating_mul(effect.number("multi")?);
