@@ -26,7 +26,8 @@ DIRECTIONS = {"down": 0, "right": 1, "up": 2, "left": 3}
 
 def witnessed_tokens(plan, owners, observed=()):
     native = plan.get("native") or {}
-    evidence = plan.get("nativeTokenCards") or (plan.get("feedback") or native.get("feedback") or {}).get("tokenCards") or []
+    evidence = (plan.get("nativeTokenCards") or native.get("nativeTokenCards")
+                or (plan.get("feedback") or native.get("feedback") or {}).get("tokenCards") or [])
     verified = {}
     for card in (*evidence, *observed):
         uid, name = card.get("uniqueId"), card.get("charId")
@@ -78,12 +79,14 @@ def compile_request(plan):
     tokens = witnessed_tokens(plan, actor_ids)
     for action in plan["actions"]:
         char_id, kind = action["charId"], action["type"]
-        if kind == "tokenDeploy":
+        if kind in ("tokenDeploy", "tokenRetreat"):
             card = tokens.get(action.get("uniqueId"))
-            if (stage_id == replay_input.SUPPORTED_STAGE or not card or action.get("direction") not in DIRECTIONS
+            deploy = kind == "tokenDeploy"
+            if (stage_id == replay_input.SUPPORTED_STAGE or not card or (deploy and action.get("direction") not in DIRECTIONS)
                     or any(action.get(key) != card[key] for key in ("charId", "ownerCharId", "ownerUniqueId"))):
-                raise replay_input.ReplayInputError("召唤仅支持实验关卡，且须与自有召唤牌原生见证完全一致")
-            logs.append({"timestamp": action["at"], "op": 0, "direction": DIRECTIONS[action["direction"]],
+                raise replay_input.ReplayInputError("召唤物操作仅支持实验关卡，且须与自有召唤物原生见证完全一致")
+            logs.append({"timestamp": action["at"], "op": 0 if deploy else 1,
+                         "direction": DIRECTIONS[action["direction"]] if deploy else 0,
                          "pos": {k: action[k] for k in ("row", "col")},
                          "signiture": {"uniqueId": card["uniqueId"], "charId": card["charId"]}})
             continue
@@ -327,7 +330,7 @@ def evicted_summon(logs, index, actors):
     return False
 
 
-def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None, queue_drained=True):
+def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None, queue_drained=True, token_retreats=()):
     original = json.loads(compile_request(plan))["journal"]["logs"]
     directions = {value: key for key, value in DIRECTIONS.items()}
     actors = {(1 << 31) | member.get("instId", index): member["charId"] for index, member in enumerate(plan["squad"], 1)}
@@ -339,16 +342,28 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
     for command in original:
         by_actor[command["signiture"]["uniqueId"]].append(command)
     result, last_deploy = [], {}
+    releases = deque(token_retreats)
     consumed = added = replaced = called = side_effects = 0
     for index, record in enumerate(logs):
         kind = {0: "deploy", 1: "retreat", 2: "skill"}[record["op"]]
         actor = record["signiture"]
         char_id = actors.get(actor["uniqueId"])
-        if char_id is None and evicted_summon(logs, index, actors):
+        actor_queue = by_actor[actor["uniqueId"]]
+        if fixed_order:
+            planned = actor_queue[0] if actor_queue else None
+        else:
+            planned = original[consumed] if consumed < len(original) else None
+        release = releases[0] if releases else None
+        requested_release = (release and kind == "retreat" and actor["uniqueId"] == release["uniqueId"]
+                             and all(release[k] == record["pos"][k] for k in ("row", "col"))
+                             and -0.001 <= record["timestamp"] - release["at"] <= 0.04)
+        planned_release = (planned and kind == "retreat" and planned["op"] == 1
+                           and planned["signiture"] == actor and planned["pos"] == record["pos"])
+        if char_id is None and not (requested_release or planned_release) and evicted_summon(logs, index, actors):
             side_effects += 1
             continue
         token = tokens.get(actor["uniqueId"]) if char_id is None else None
-        if token and kind == "deploy" and actor["charId"] == token["charId"]:
+        if token and kind in ("deploy", "retreat") and actor["charId"] == token["charId"]:
             char_id = token["charId"]
         elif char_id is None or actor["charId"] != char_id:
             raise ValueError("实际 Journal 包含未匹配到候选编队的实例")
@@ -356,19 +371,16 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
         if kind == "deploy":
             action["direction"] = directions[record["direction"]]
         if token:
-            action.update(token, type="tokenDeploy")
-        actor_queue = by_actor[actor["uniqueId"]]
-        if fixed_order:
-            planned = actor_queue[0] if actor_queue else None
-        else:
-            planned = original[consumed] if consumed < len(original) else None
+            action.update(token, type="tokenDeploy" if kind == "deploy" else "tokenRetreat")
         if (planned and planned["op"] == record["op"] and planned["signiture"]["uniqueId"] == actor["uniqueId"]
                 and all(planned["pos"][axis] == action[axis] for axis in ("row", "col"))
                 and (not fixed_order or record["timestamp"] + 0.04 >= planned["timestamp"])
                 and (kind != "deploy" or planned["direction"] == record["direction"])):
             consumed += 1
             actor_queue.popleft()
-        elif token and consumed == len(original) and (action["row"], action["col"], action["direction"]) in token_tiles:
+        elif token and requested_release:
+            releases.popleft()
+        elif token and kind == "deploy" and consumed == len(original) and (action["row"], action["col"], action["direction"]) in token_tiles:
             pass
         elif kind == "skill" and char_id in selected:
             added += 1
@@ -383,6 +395,8 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
         if kind == "deploy" and not token:
             last_deploy[char_id] = action["row"], action["col"], action["direction"]
         result.append(action)
+    if releases:
+        raise ValueError("实际 Journal 缺少原生已请求的自有召唤物撤退")
     return result, added, replaced, called, consumed, side_effects
 
 
@@ -486,7 +500,7 @@ def verify(plan, worker, output, *, low_latency=False):
     try:
         cards = list(witnessed_tokens(plan, keys, raw.get("tokenCards", [])).values())
         actions, added, replaced, called, consumed, side_effects = resolved_actions(
-            plan, logs, selected, redeploy, reserves, cards, not observed.get("replayQueue"))
+            plan, logs, selected, redeploy, reserves, cards, not observed.get("replayQueue"), raw.get("tokenRetreats", []))
     except ValueError as error:
         return {**observed, "status": "error", "error": (observed.get("error", "") + " " + str(error)).strip()}
     token_count = sum(a["type"] == "tokenDeploy" for a in actions)

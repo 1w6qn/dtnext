@@ -170,6 +170,8 @@ def main():
     for root in {template, *workers}:
         runner._no_reparse(root)
         manifest, game = runner._stage(root)
+        if manifest["localResources"]["manifestVersion"] != "V079":
+            raise ValueError(f"Mainline scene preparation requires a V079 worker: {root}")
         if any(cache == reserved or reserved in cache.parents or cache in reserved.parents for reserved in (root, game)):
             raise ValueError("Shared output must be separate from the worker and installation")
         if not manifest.get("audioSettingsProfile", {}).get("targetDisableAudio"):
@@ -178,7 +180,7 @@ def main():
     index = parse_hot_update((template / STREAM / "hot_update_list.json").read_bytes())
     exported = read(args.manifest_export.parent / "result.json")
     data = args.manifest_export.read_bytes()
-    if (index["indexSha256"] != runner.RESOURCE_INDEX_SHA256
+    if (index["indexSha256"] != runner.NATIVE_RELEASES["V079"]["index"]
             or exported["sourceIndexSha256"] != index["indexSha256"] or exported["manifestSha256"] != digest(data)):
         raise ValueError("Exported asset manifest must match the worker's V079 index")
     resource_manifest = json.loads(data)

@@ -21,12 +21,17 @@ def _recorded_logs(solution, request, generation):
 
     records = json.loads((generation / "solver-feedback.json").read_bytes())["logs"]
     actors = {(1 << 31) | member["charInstId"]: member["charId"] for member in journal["squad"]}
-    records_in_plan = [
-        record for index, record in enumerate(records)
-        if not evicted_summon(records, index, actors)
-        and (solution.get("maxSeconds") is None or record["timestamp"] <= solution["maxSeconds"])
-    ][:solution.get("maxActions")]
     commands = journal["logs"]
+    records_in_plan = []
+    for index, record in enumerate(records):
+        offset = len(records_in_plan)
+        if solution.get("maxActions") == offset or (solution.get("maxSeconds") is not None
+                                                     and record["timestamp"] > solution["maxSeconds"]):
+            break
+        if evicted_summon(records, index, actors):
+            if offset >= len(commands) or any(record.get(k) != v for k, v in commands[offset].items()):
+                continue
+        records_in_plan.append(record)
     if len(records_in_plan) != len(commands):
         raise ValueError("原生 Journal 的玩家操作数与严格复放不一致")
     for index, (record, command) in enumerate(zip(records_in_plan, commands), 1):

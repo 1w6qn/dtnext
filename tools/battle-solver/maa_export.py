@@ -7,6 +7,22 @@ DIRECTIONS = {"up": "Up", "right": "Right", "down": "Down", "left": "Left"}
 ROLES = {"CASTER", "MEDIC", "PIONEER", "SNIPER", "SPECIAL", "SUPPORT", "TANK", "WARRIOR"}
 
 
+def automatic_retreat_notice(solution):
+    count = (solution.get("native") or {}).get("nativeSideEffects", 0)
+    if type(count) is not int or count < 0:
+        raise ValueError("原生复放的召唤物自动腾格次数无效")
+    if count:
+        return f"原生引擎自动为部署腾格 {count} 次，玩家操作记录缺少对应的召唤物主动撤退步骤。"
+    return ""
+
+
+def require_maa_retreats(solution):
+    notice = automatic_retreat_notice(solution)
+    if notice:
+        raise ValueError(f"{notice}请用 --verify-with 重新求解并验证后导出 MAA，"
+                         "或用 --format text,battleReplay 导出本次原生复放记录。")
+
+
 def character_info(names, char_id, fallback=None):
     entry = names.get(char_id)
     if isinstance(entry, dict):
@@ -28,6 +44,7 @@ def location(action, height):
 
 def render_maa(solution, actions, names, map_height):
     """Use the selected form's character-table row and the resolved timeline in file order."""
+    require_maa_retreats(solution)
     if type(map_height) is not int or not 1 <= map_height <= 256:
         raise ValueError("MAA 导出需要关卡的实际地图高度")
     stage_id = solution.get("stageId")
@@ -105,6 +122,10 @@ def render_maa(solution, actions, names, map_height):
             if direction is None:
                 raise ValueError(f"{char_id} 缺少可转换的部署朝向")
             step.update(type="Deploy", name=target, location=location(action, map_height), direction=direction)
+        elif kind == "tokenRetreat":
+            if action.get("ownerCharId") not in members or char_id in members:
+                raise ValueError(f"撤退的召唤物 {char_id} 缺少可核实的编队持有者")
+            step.update(type="Retreat", location=location(action, map_height))
         elif kind in ("skill", "retreat"):
             step["type"] = "Skill" if kind == "skill" else "Retreat"
             if target is not None:
