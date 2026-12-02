@@ -1,3 +1,4 @@
+use std::cell::LazyCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -623,38 +624,43 @@ pub fn solve(
     let mut units = Vec::new();
     let mut policies = Vec::new();
     for variants in choices {
+        if variants.first().is_some_and(|op| map.excluded.contains(&op.char_id)) {
+            continue;
+        }
         let mut options: Vec<_> = variants.iter().map(|v| (v, skill_rating(pkg, v))).collect();
         options.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (op, _) in options {
-            // Current native replay transport cannot represent an explicitly transformed actor.
-            if op.tmpl_id.is_some() || info.id == "main_01-07" && op.skill_index < 0 {
+            if info.id == "main_01-07" && op.skill_index < 0 {
                 continue;
             }
-            units.push(op.clone());
+            let mut effective = op.clone();
+            if let Some(scale) = map.cost_scales.get(&op.char_id) {
+                effective.cost = (f64::from(op.cost) * scale).floor() as i32;
+            }
+            units.push(effective);
             policies.push(policy(pkg, op));
         }
     }
     ensure!(!units.is_empty(), "输入名单里没有当前原生回放可用的干员");
-    let cap = info
+    let cap = map
         .squad_limit
         .min(usize::from(args.max_squad))
         .min(usize::from(args.max_actions));
     let seed = args.search_seed.unwrap_or(args.seed as u32 as u64);
-    let pool = proposals::ProposalPool::new(pkg, map, &units);
+    let pool = LazyCell::new(|| proposals::ProposalPool::new(pkg, map, &units));
     let long_fight = !map.fire_corridors.is_empty();
-    let hold = long_fight.then(|| crate::hold::HoldPool::new(pkg, map, &units));
+    let hold = LazyCell::new(|| crate::hold::HoldPool::new(pkg, map, &units));
     let lingering_air = map.routes.iter().any(|lane| {
         lane.flying && lane.wait_seconds > (lane.first_arrival - lane.first_spawn) * 0.35
     });
-    let burst =
-        (long_fight || lingering_air).then(|| crate::burst::BurstPool::new(pkg, map, &units));
-    let mut reserves = Vec::new();
-    if let Some(threat) = map
-        .routes
-        .iter()
-        .filter(|_| long_fight)
-        .max_by(|a, b| a.hp.total_cmp(&b.hp))
-    {
+    let initial_burst = usize::from(lingering_air && map.civilian_count > 0 && !long_fight);
+    let burst = (long_fight || lingering_air)
+        .then(|| LazyCell::new(|| crate::burst::BurstPool::new(pkg, map, &units)));
+    let reserves = LazyCell::new(|| {
+        let mut reserves = Vec::new();
+        let Some(threat) = map.routes.iter().max_by(|a, b| a.hp.total_cmp(&b.hp)) else {
+            return reserves;
+        };
         let mut by_placement: [Vec<_>; 2] = Default::default();
         for (i, op) in units.iter().enumerate() {
             let power = reserve_strength(pkg, op, threat.def, threat.res);
@@ -664,7 +670,8 @@ pub fn solve(
             options.sort_by(|a, b| b.1.total_cmp(&a.1));
             reserves.extend(options.into_iter().take(32));
         }
-    }
+        reserves
+    });
     let mut workers = Vec::new();
     let mut identities = BTreeSet::new();
     for w in &args.verify_with {
@@ -698,16 +705,19 @@ pub fn solve(
         let i = args.draft_index.unwrap_or(0);
         let burst_plan = burst
             .as_ref()
-            .filter(|_| i % 3 == 0 || (!long_fight && i >= 10))
+            .filter(|_| (i % 3 == 0 || (!long_fight && i >= 10)) && !matches!(i, 12..=18))
             .map(|p| p.propose(i, cap, seed))
             .filter(|plan| !plan.is_empty());
         let is_burst = burst_plan.is_some();
-        let mut plan = burst_plan.unwrap_or_else(|| match &hold {
-            Some(p) if i % 3 != 2 => p.propose(i, cap, seed),
-            _ => pool.propose(None, i, cap, seed),
+        let mut plan = burst_plan.unwrap_or_else(|| {
+            if (long_fight && i % 3 != 2) || matches!(i, 12..=17) {
+                hold.propose(i, cap, seed)
+            } else {
+                pool.propose(None, if i == 18 { 0 } else { i }, cap, seed)
+            }
         });
         if !is_burst && !long_fight && matches!(i % 6, 4 | 5) {
-            plan = crate::opening::repair(map, &units, &plan, i);
+            plan = crate::opening::repair(pkg, map, &units, &plan, i);
         }
         ensure!(!plan.is_empty(), "地图没有可部署此名单的格子");
         let mut candidate = make_plan(
@@ -725,7 +735,7 @@ pub fn solve(
                 .as_ref()
                 .unwrap()
                 .complete(&mut candidate, &plan, cap, i);
-        } else if long_fight {
+        } else if long_fight || matches!(i, 12..=18) {
             candidate["redeploy"] = true.into();
             add_reserves(
                 &mut candidate,
@@ -807,14 +817,14 @@ pub fn solve(
             let from_burst = burst.is_some() && i % 4 == 0 && !repair;
             let from_hold = !from_burst
                 && !repair
-                && hold.is_some()
+                && (long_fight || (!breaches.is_empty() && i >= 6))
                 && (i % 3 == 0 || (elites.is_empty() && i % 3 == 1));
             let mut plan = if from_burst {
-                burst.as_ref().unwrap().propose(i / 4, cap, seed)
+                burst.as_ref().unwrap().propose(initial_burst + i / 4, cap, seed)
             } else if repair {
                 late.unwrap().1.clone()
             } else if from_hold {
-                hold.as_ref().unwrap().propose(i, cap, seed)
+                hold.propose(i, cap, seed)
             } else {
                 pool.propose(parent, i, cap, seed)
             };
@@ -830,7 +840,7 @@ pub fn solve(
                     .get(1)
                     .is_some_and(|t| first_exit < t * 1.4);
             if fast_opening {
-                plan = crate::opening::repair(map, &units, &plan, i);
+                plan = crate::opening::repair(pkg, map, &units, &plan, i);
             }
             let horizon = if repair {
                 for d in &mut plan {
@@ -890,7 +900,7 @@ pub fn solve(
             ));
         }
         drafts.sort_by(|a, b| b.0.total_cmp(&a.0));
-        if width >= 2 && hold.is_some() && !drafts.is_empty() {
+        if width >= 2 && !drafts.is_empty() {
             if let Some(diverse) = drafts.iter().position(|d| d.1 != drafts[0].1) {
                 let other = drafts.remove(diverse);
                 drafts.insert(1, other);
@@ -932,8 +942,8 @@ pub fn solve(
                 burst
                     .as_ref()
                     .unwrap()
-                    .complete(&mut report, &plan, cap, i / 4);
-            } else if long_fight {
+                    .complete(&mut report, &plan, cap, initial_burst + i / 4);
+            } else if long_fight || family == 1 {
                 report["redeploy"] = true.into();
                 if let Some(lane) = map.routes.iter().max_by(|a, b| a.hp.total_cmp(&b.hp)) {
                     let guards: Vec<_> = plan
@@ -943,7 +953,7 @@ pub fn solve(
                         })
                         .map(|d| &units[d.operator].char_id)
                         .collect();
-                    if horizon.is_none() && !guards.is_empty() {
+                    if long_fight && horizon.is_none() && !guards.is_empty() {
                         report["phaseGuards"] = json!({"enemies":lane.enemies,"skills":guards});
                     }
                 }

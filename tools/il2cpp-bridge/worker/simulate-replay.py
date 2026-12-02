@@ -160,6 +160,14 @@ def validate_result(value, request, max_ticks, db_profile="full", presentation_p
     _need(all(isinstance(x, dict) for x in (stats, outcome, diagnostics)), "Native result objects missing")
     for flag in ("nullGraphics", "manualOnly", "emptySession"):
         _need(diagnostics.get(flag) is True, "Native isolation assertion missing: " + flag)
+    if request.get("squadSource") == "level.predefines":
+        fixed = diagnostics.get("predefinedSquad")
+        _need(isinstance(fixed, dict) and fixed.get("stageId") == request["stageId"]
+              and fixed.get("levelId") == request["levelId"] and _integer(fixed.get("playerSlots"), 0, 0),
+              "Missing native predefined squad proof")
+        for key in ("operatorCards", "preplacedOperators"):
+            _need(isinstance(fixed.get(key), list) and all(isinstance(id, str) and id for id in fixed[key]),
+                  "Missing native predefined identities: " + key)
     validate_db_profile(diagnostics, db_profile, allow_legacy_full=True)
     validate_presentation(diagnostics, presentation_profile, allow_legacy_full=True)
     ticks = diagnostics.get("nativeTicks")
@@ -227,6 +235,7 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
     prefix = "\n".join("local worker" + name[0].upper() + name[1:] + "=" + lua_string(bindings[name])
                        for name in ("stageId", "levelId", "journalJson", "advancedJson"))
     prefix += "\nlocal workerNativeAutoDeploy=" + ("true" if bindings.get("nativeAutoDeploy") else "false")
+    prefix += "\nlocal workerPredefinedSquad=" + ("true" if bindings.get("predefinedSquad") else "false")
     for field, name in (("observeTick", "workerObserveTick"), ("predictTick", "workerPredictTick")):
         prefix += "\nlocal " + name + "=" + (str(bindings[field]) if field in bindings else "nil")
     prefix += "\nlocal workerRewindOperation=" + (str(bindings["rewindOperation"]) if "rewindOperation" in bindings else "nil")

@@ -36,7 +36,7 @@ $worker = "D:/workers/v079/slot-0"
 .\target\debug\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
 ```
 
-`not-found` 表示预算内未达标，`unverified` 表示现有回放未能给出达标证明。达标返回退出码 0，未找到返回 1，待验证、资源不足或输入错误返回 2。原生搜索需要所选地图的场景和所用干员资源。条件出兵、额外路线和战中分支可能改变实际目标数，这时 `exactEnemyCount` 为 false，通关以原生结算为准。原生回放输入对助战和显式切换形态的干员有限制。
+`not-found` 表示预算内未达标，`unverified` 表示现有回放未能给出达标证明。达标返回退出码 0，未找到返回 1，待验证、资源不足或输入错误返回 2。原生搜索需要所选地图的场景和所用干员资源。条件出兵、额外路线和战中分支可能改变实际目标数，这时 `exactEnemyCount` 为 false，通关以原生结算为准。冻结阵容从同版皮肤表与形态表还原升变干员，使用基底实例和对应形态的技能。输入须使用自有干员。
 
 ## 冻结测评
 
@@ -61,4 +61,21 @@ python -B tools/battle-solver/benchmark.py --mode improved --levels $levels --wo
 | 首轮原生候选搜索 | 5 | 3 | 0 |
 | 根据失守路线调整起手、使用自有召唤物 | 7 | 1 | 0 |
 
-2-4 的冻结名单只有深海色，求解器从实际卡组部署 4 次触手，剩余 4/5 生命。10-2 调整为两次低费部署，赶在猎犬抵达前守住两条路线，剩余 2/3 生命。R8-8 在本次预算内未通关。该题的两个补充草案生成了相同操作，后续批测会在启动原生战斗前合并重复策略。
+2-4 的冻结名单只有深海色，求解器从实际卡组部署 4 次触手，剩余 4/5 生命。10-2 用两次低费部署守住开局，剩余 2/3 生命。随后加入护送关的滞空威胁估计与出口后备，R8-8 在同一套正式裁判下以 1/3 生命通关，八题全部通过。用原生搜索入口从空场重跑 R8-8，第一个候选即通过严格复放。
+
+## 全主线测评
+
+全量入口从官方关卡表和区域表枚举可作战的主线、支线、训练与绝境关卡。各难度保留自己的 stageId，同一显示编号下的标准、磨难、剧情体验、突袭等作战档分别判分。纯剧情节点和临时挂在主线区域的活动关不计入。冻结题面沿用原练度、阵容、技能和随机种子，其余自由编队关卡使用指定玩家存档与种子。目标为任意通关，另记剩余生命和星级。[关卡清单](mainline_inventory.py)
+
+```powershell
+. ./scripts/env.ps1
+cargo build --release -p battle-solver
+$tables = "D:/GameData/zh_CN/gamedata/excel"
+python -B tools/battle-solver/full_mainline.py --stage-table "$tables/stage_table.json" --zone-table "$tables/zone_table.json" --characters "$tables/character_table.json" --requests D:/native-batch/requests --roster $player --package $pkg --levels $levels --solver target/release/battle-solver.exe --worker $worker --output tmp/all-mainline --seed 17 --candidates 2
+```
+
+可多次传入独立的 `--worker`。每张地图先尝试一个候选，早期失守后优先调整低费起手，阵容已展开仍然失守时可集中阻挡、治疗与输出守住出口。护送目标面临长期滞空敌人时优先安排对空与后备。相同地图、编队、练度、种子与附加规则可以复用本次搜索已经验证过的操作，各难度仍以自己的关卡 ID 重新战斗。生命上限高于已知目标总数时，可先用普通原生回放直接验证零操作通关。固定编队关卡由原生关卡预设组队，目前评估零操作方案。
+
+`report.json` 按全量分母列出首轮及追加搜索的通关数、失败数、未判分数、原生场次及累计用时。每一条通关都对应原生引擎实际完成的普通回放，报告区分关号与难度档。逐关证据在 `cases` 下，并行墙钟时间在 `timing.json`。使用同一输出目录和 `--resume` 可接续原测评并追加候选预算。[全量入口](full_mainline.py) · [原生场景准备](prepare_mainline_scenes.py)
+
+场景准备的 `--worker-binary` 可为独立工作目录安装同源码 release worker。多批共用一台机器时，`--min-free-mib` 可按可用内存错开进程启动。用多个批次复核时，可用 `--stage` 选择特定难度档，`--draft` 指定候选编号。合并成绩时会逐项检查题面、种子、关卡数据及原生证据。输出包含逐章汇总、每个难度档的成绩表与原生战报路径。[成绩汇总工具](mainline_report.py)

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from corpus_problem import authored_logs, freeze, frozen_squad, load, solver_roster
+from corpus_problem import authored_logs, freeze, frozen_squad, load, load_form_tables, solver_roster
 from verify_native import compile_request, low_integrity_temp, verify
 
 
@@ -427,7 +427,8 @@ def benchmark(args):
     if set(problems) != set(stages):
         raise ValueError("Exported sample differs from the catalog selection")
     chars = load(args.characters)
-    members = {stage: frozen_squad(problem, chars) for stage, problem in problems.items()}
+    form_skins = load_form_tables(args.characters, args.form_tables)
+    members = {stage: frozen_squad(problem, chars, form_skins) for stage, problem in problems.items()}
     comparison = args.output / "comparison.json"
     if args.resume and comparison.is_file():
         report = load(comparison)
@@ -519,6 +520,7 @@ def finish(args, report, problems, members, characters):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--form-tables", type=Path, help="Directory with official skin and character patch tables")
     for name in ("requests", "solver", "package", "levels", "characters", "output"):
         p.add_argument("--"+name, type=Path, required=True)
     p.add_argument("--catalog", type=Path, default=CORPUS.with_name("v079-stage-catalog.json"))

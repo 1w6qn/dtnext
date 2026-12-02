@@ -293,7 +293,7 @@ fn run(args: Args) -> Result<ExitCode> {
         || args.draft_index.is_some()
         || level::has_ursus_civilians(&raw_level)
     {
-        let map = level::native_geometry(&pkg, &raw_level)?;
+        let map = level::native_geometry(&pkg, &raw_level, &info, &roster)?;
         let skills = roster::skill_options(&pkg, &save, &roster)?;
         native_search::solve(&pkg, &info, &map, &skills, &args, start)?
     } else {

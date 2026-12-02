@@ -221,6 +221,48 @@ fn blackboard(row: Option<Record<'_>>) -> BTreeMap<&str, f64> {
         .collect()
 }
 
+pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> f64 {
+    if op.sub_profession != "merchant" {
+        return 0.0;
+    }
+    let trait_cost = |row| {
+        let board = blackboard(row);
+        let interval = *board.get("interval")?;
+        let cost = -*board.get("cost")?;
+        (interval > 0.0).then(|| cost.max(0.0) / interval)
+    };
+    let parts = op
+        .module_id
+        .as_deref()
+        .and_then(|id| pkg.record("battle_equip_table", "Equips", id))
+        .and_then(|data| data.list("Phases"))
+        .and_then(|rows| {
+            (0..rows.len())
+                .filter_map(|i| rows.table(i))
+                .find(|phase| phase.i64("EquipLevel") == Some(i64::from(op.module_level)))
+        })
+        .and_then(|phase| phase.list("Parts"));
+    if let Some(parts) = parts {
+        for part in (0..parts.len()).filter_map(|i| parts.table(i)) {
+            if part.bool("IsToken") == Some(true)
+                || ["ValidInGameTag", "ValidInMapTag"]
+                    .iter()
+                    .any(|tag| part.str(tag).is_some_and(|s| !s.is_empty()))
+            {
+                continue;
+            }
+            if let Some(cost) = trait_cost(unlocked(part.table("OverrideTraitDataBundle"), op)) {
+                return cost;
+            }
+        }
+    }
+    trait_cost(unlocked(
+        character(pkg, op).and_then(|r| r.table("Trait")),
+        op,
+    ))
+    .unwrap_or_default()
+}
+
 fn contains(text: &str, phrases: &[&str]) -> bool {
     phrases.iter().any(|phrase| text.contains(phrase))
 }
@@ -475,7 +517,11 @@ fn rating(pkg: &Package, op: &Operator, horizon: f64, first_wave: f64) -> Rating
         * (1.0 + defense.max(0.0) / 400.0)
         * (1.0 + op.res.max(0.0) / 100.0))
         .sqrt();
-    let drain = (-get("cost", 0.0)).max(0.0) / get("interval", 1.0).max(0.1);
+    let drain = if sub == "merchant" {
+        merchant_upkeep(pkg, op)
+    } else {
+        (-get("cost", 0.0)).max(0.0) / get("interval", 1.0).max(0.1)
+    };
     let block = f64::from(op.block)
         * (1.0
             - if skill.stops_block {

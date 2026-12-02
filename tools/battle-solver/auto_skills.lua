@@ -296,8 +296,8 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     return table.concat(values, ',')
   end
   local function step(tick)
-    local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
     if tick % 3 ~= 0 then return end
+    local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
     if refillEnabled then settleTicket(at) end
     if watchProtected then observeProtected(at) end
     if controller.isFinished or at > lastSecond then return end

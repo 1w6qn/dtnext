@@ -6,6 +6,7 @@ use dtnext_data::Package;
 use serde_json::Value;
 
 use crate::{Cell, Placement};
+mod runes;
 
 #[derive(Clone)]
 pub struct Stage {
@@ -40,6 +41,8 @@ pub struct Geometry {
     pub dp_interval: f64,
     pub life_points: i32,
     pub excluded: BTreeSet<String>,
+    pub squad_limit: usize,
+    pub cost_scales: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +63,7 @@ pub struct Lane {
     pub hp: f64,
     pub def: f64,
     pub res: f64,
+    pub attack_radius: f64,
     pub speed: f64,
     pub wait_seconds: f64,
     pub wait_cells: Vec<(Cell, f64)>,
@@ -319,7 +323,14 @@ impl Grid {
                 == 0
     }
 
-    fn path(&self, start: Cell, goal: Cell, mask: u8, diagonal: bool) -> Result<Vec<Cell>> {
+    fn path(
+        &self,
+        start: Cell,
+        goal: Cell,
+        mask: u8,
+        diagonal: bool,
+        usage: LevelUse,
+    ) -> Result<Vec<Cell>> {
         ensure!(
             self.passable.contains_key(&start) && self.passable.contains_key(&goal),
             "路径端点 {start:?} 或 {goal:?} 超出地图"
@@ -386,6 +397,10 @@ impl Grid {
                 }
             }
         }
+        if usage == LevelUse::NativeGeometry {
+            // 动态地图可能在开战后开放通路。保留官方路径端点，以直线距离估计到达时间。
+            return Ok(vec![goal]);
+        }
         bail!("路径 {start:?} 到 {goal:?} 被地形阻断")
     }
 }
@@ -415,7 +430,7 @@ fn load_route(
         .get(&current)
         .with_context(|| format!("出生点 {current:?} 超出地图"))?;
     ensure!(
-        ignore_start_tile || start_mask & mask != 0,
+        usage == LevelUse::NativeGeometry || ignore_start_tile || start_mask & mask != 0,
         "出生点 {current:?} 不允许此移动类型"
     );
     let mut points = vec![Waypoint::Move(current)];
@@ -444,7 +459,7 @@ fn load_route(
             "MOVE" => {
                 let next = cell(&checkpoint["position"])?;
                 points.extend(
-                    grid.path(current, next, mask, diagonal)?
+                    grid.path(current, next, mask, diagonal, usage)?
                         .into_iter()
                         .map(Waypoint::Move),
                 );
@@ -458,6 +473,9 @@ fn load_route(
                 ensure!(wait >= 0.0, "路线等待时长无效");
                 points.push(Waypoint::Wait(wait));
             }
+            // 外部时钟与波次推进由原生引擎决定，候选生成以零等待计算最早抵达时间。
+            "WAIT_FOR_PLAY_TIME" | "WAIT_CURRENT_FRAGMENT_TIME" | "WAIT_CURRENT_WAVE_TIME"
+                if usage == LevelUse::NativeGeometry => {}
             "DISAPPEAR" if usage == LevelUse::NativeGeometry => {}
             "APPEAR_AT_POS" if usage == LevelUse::NativeGeometry => {
                 let next = cell(&checkpoint["position"])?;
@@ -471,7 +489,7 @@ fn load_route(
         }
     }
     points.extend(
-        grid.path(current, cell(&raw["endPosition"])?, mask, diagonal)?
+        grid.path(current, cell(&raw["endPosition"])?, mask, diagonal, usage)?
             .into_iter()
             .map(Waypoint::Move),
     );
@@ -716,6 +734,7 @@ struct EnemyPanel {
     hp: f32,
     def: f32,
     res: f32,
+    attack_radius: f32,
     speed: f32,
 }
 
@@ -730,6 +749,7 @@ fn enemy_panel(fields: &Value, speed_scale: f32) -> Result<EnemyPanel> {
         hp,
         def: number(fields, "def", 0.0)?,
         res: number(fields, "magicResistance", 0.0)?,
+        attack_radius: number(fields, "rangeRadius", -1.0)?.max(0.0),
         speed,
     })
 }
@@ -849,27 +869,7 @@ fn load_enemy(
     })
 }
 
-fn normal_rune(mask: &Value) -> Result<bool> {
-    if let Some(bits) = mask.as_u64() {
-        return Ok(bits & 1 != 0);
-    }
-    let mut normal = false;
-    for flag in mask
-        .as_str()
-        .context("符文缺少难度掩码")?
-        .split([',', '|'])
-        .map(str::trim)
-    {
-        match flag {
-            "ALL" | "NORMAL" => normal = true,
-            "NONE" | "FOUR_STAR" | "SIX_STAR" | "EASY" => {}
-            other => bail!("未知符文难度 {other}"),
-        }
-    }
-    Ok(normal)
-}
-
-fn stage_exclusions(level: &Value, usage: LevelUse) -> Result<BTreeSet<String>> {
+fn excluded_ids(level: &Value) -> Result<BTreeSet<String>> {
     let mut excluded = BTreeSet::new();
     for id in array(&level["excludeCharIdList"])? {
         excluded.insert(
@@ -878,17 +878,18 @@ fn stage_exclusions(level: &Value, usage: LevelUse) -> Result<BTreeSet<String>> 
                 .to_owned(),
         );
     }
+    Ok(excluded)
+}
+
+fn static_exclusions(level: &Value) -> Result<BTreeSet<String>> {
+    let mut excluded = excluded_ids(level)?;
     for rune in array(&level["runes"])? {
-        if !normal_rune(&rune["difficultyMask"])? {
+        if !runes::applies(rune, 1)? {
             continue;
         }
         let key = rune["key"].as_str().context("缺少符文 key")?;
         if !matches!(key, "cbuff_excluded" | "char_exclude") {
-            ensure!(
-                usage == LevelUse::NativeGeometry,
-                "暂不支持普通难度符文 {key}"
-            );
-            continue;
+            bail!("暂不支持普通难度符文 {key}");
         }
         let id = array(&rune["blackboard"])?
             .iter()
@@ -1011,6 +1012,7 @@ fn summarize_lane(
         hp: 0.0,
         def: 0.0,
         res: 0.0,
+        attack_radius: 0.0,
         speed: 0.0,
         wait_seconds,
         wait_cells,
@@ -1023,6 +1025,7 @@ fn summarize_lane(
         lane.hp += f64::from(panel.hp) * weight;
         lane.def += f64::from(panel.def) * weight;
         lane.res += f64::from(panel.res) * weight;
+        lane.attack_radius = lane.attack_radius.max(f64::from(panel.attack_radius));
         lane.speed += f64::from(panel.speed) * weight;
         let distance = (distance - teleport_distance).max(0.0);
         let travel = if distance == 0.0 {
@@ -1036,15 +1039,21 @@ fn summarize_lane(
     lane
 }
 
-pub fn native_geometry(pkg: &Package, level: &Value) -> Result<Geometry> {
+pub fn native_geometry(
+    pkg: &Package,
+    level: &Value,
+    stage: &crate::input::StageInfo,
+    roster: &[crate::roster::Operator],
+) -> Result<Geometry> {
     let mut exact_count = native_spawn_count_is_exact(level)?;
     let mut uncounted = BTreeSet::new();
     let mut protected_types = BTreeSet::new();
     let mut omit_from_total = 0;
     let options = &level["options"];
-    let deployment = deployment_options(options)?;
+    let mut deployment = deployment_options(options)?;
     let mut warnings = BTreeSet::new();
-    let occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings)?;
+    let mut occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings)?;
+    let rules = runes::restrictions(pkg, level, stage, roster, &mut deployment, &mut occupied)?;
     let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;
     let mut used = BTreeMap::<usize, RouteSpawns>::new();
     let speed_scale = number(options, "moveMultiplier", 0.5)?;
@@ -1171,7 +1180,9 @@ pub fn native_geometry(pkg: &Package, level: &Value) -> Result<Geometry> {
         max_dp: f64::from(deployment.max_dp),
         dp_interval: f64::from(deployment.dp_interval),
         life_points: deployment.life_points,
-        excluded: stage_exclusions(level, LevelUse::NativeGeometry)?,
+        excluded: rules.excluded,
+        squad_limit: rules.squad_limit,
+        cost_scales: rules.cost_scales,
     })
 }
 
@@ -1204,7 +1215,7 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
         !nonempty(&options["configBlackBoard"]),
         "暂不支持关卡选项中的特殊机制 configBlackBoard"
     );
-    let excluded = stage_exclusions(level, LevelUse::StaticBattle)?;
+    let excluded = static_exclusions(level)?;
     let mut warnings = BTreeSet::new();
     let occupied = unavailable_tiles(level, LevelUse::StaticBattle, &mut warnings)?;
     let grid = Grid::load(&level["mapData"], &occupied, &mut warnings)?;

@@ -12,6 +12,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 from uuid import UUID
 
 
@@ -55,8 +56,8 @@ def compile_request(plan):
         char_id = member["charId"]
         if char_id in actor_ids:
             raise replay_input.ReplayInputError(f"编队中重复出现 {char_id}")
-        if member["tmplId"] or member.get("isAssistChar"):
-            raise replay_input.ReplayInputError(f"原生复验不支持助战或显式模板干员 {char_id}")
+        if member.get("isAssistChar"):
+            raise replay_input.ReplayInputError(f"原生复验不支持助战干员 {char_id}")
         slot = {key: member[key] for key in ("charId", "skinId", "tmplId", "level", "phase",
                 "potentialRank", "favorBattlePhase", "skillIndex", "skillId", "uniequipLevel")}
         slot_id = member.get("instId", index + 1)
@@ -112,7 +113,7 @@ def compile_request(plan):
     request = {"schemaVersion": 1, "operation": "simulateReplay", "stageId": metadata["stageId"],
                "levelId": metadata["levelId"], "randomSeed": plan["seed"], "players": players,
                "journal": {"metadata": metadata, "randomSeed": plan["seed"], "squad": squad,
-                           "logs": logs, "runeList": []}}
+                           "logs": logs, "runeList": plan.get("runeList", [])}}
     return json.dumps(request, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -198,7 +199,7 @@ def run_native(worker, output, request, manifest, prepared, driver):
     runner = generation_runner(*driver) if driver is not None else importlib.import_module("simulate-replay")
     audio = manifest.get("audioSettingsProfile") or {}
     experimental = prepared["stageId"] != replay_input.SUPPORTED_STAGE
-    options = {"experimental": experimental,
+    options = {"experimental": experimental, "batch_ticks": 240,
                "presentation_profile": "minimal" if experimental or audio.get("targetDisableAudio") is True else "full"}
     if experimental:
         # H8-4 can run past ten minutes even when all player commands occur early.
@@ -216,7 +217,7 @@ def run_native(worker, output, request, manifest, prepared, driver):
             raise ValueError("证据目录必须与隔离 worker 及客户端安装目录分开")
     output.mkdir(parents=True, exist_ok=False)
     low_temp.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="dtnext-battle-", dir=low_temp) as scratch:
+    with tempfile.TemporaryDirectory(prefix="dtnext-battle-", dir=low_temp, ignore_cleanup_errors=True) as scratch:
         run = Path(scratch) / "native"
         try:
             native = runner.simulate(worker, request, run, **options)
@@ -230,7 +231,15 @@ def run_native(worker, output, request, manifest, prepared, driver):
                     if path.is_file():
                         target = output / path.relative_to(run)
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        with path.open("rb") as src, target.open("xb") as dst:
+                        for delay in (0.1, 0.25, 0.5, 1, 2, 0):
+                            try:
+                                src = path.open("rb")
+                                break
+                            except OSError as exc:
+                                if getattr(exc, "winerror", None) not in (32, 33) or not delay:
+                                    raise
+                                time.sleep(delay)
+                        with src, target.open("xb") as dst:
                             shutil.copyfileobj(src, dst)
     # Raw engine output and the executed Lua script remain byte-for-byte intact.
     # These two runner summaries also carry absolute paths to collected evidence.
@@ -485,7 +494,9 @@ def verify(plan, worker, output):
                     nativeSideEffects=side_effects, plannedActionsConsumed=consumed)
     if observed.get("replayQueue"):
         return observed
-    if consumed != len(bounded):
+    # An on-ready formation may finish the map before its last deployment.
+    # Its witnessed prefix is a new candidate and still needs ordinary replay.
+    if consumed != len(bounded) and not deploy_on_ready:
         return {**observed, "status": "error", "error": f"实际 Journal 仅确认了 {consumed}/{len(bounded)} 条计划动作"}
     if raw["queuedSkills"] != added:
         return {**observed, "status": "error", "error": "原生操作入口接受开技，但实际 Journal 没有对应的新增动作"}
@@ -499,7 +510,7 @@ def verify(plan, worker, output):
     possible_win = raw["gameResult"] == 1 and raw["remainingLife"] > 0
     if possible_win and plan.get("goal", "perfect") == "perfect":
         possible_win = (raw["remainingLife"] == raw["maxLife"] and raw["missedEnemies"] == 0
-                        and raw["killedEnemies"] == plan["expectedEnemies"])
+                        and (not plan.get("exactEnemyCount", True) or raw["killedEnemies"] == plan["expectedEnemies"]))
     if not (truncated or observed["status"] == "verified" or possible_win):
         return observed
     strict = verify_once({**plan, "actions": within_limits, "nativeTokenCards": cards}, worker, output / "strict")

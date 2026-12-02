@@ -193,7 +193,13 @@ def _validate_request(request, *, experimental: bool = False) -> None:
     for label, obj in (("request", request), ("journal", journal), ("journal.metadata", metadata)):
         _reject_unverified(obj, label, experimental=experimental)
     squad = journal.get("squad")
-    _ensure(type(squad) is list and 1 <= len(squad) <= 12, "journal.squad must contain 1..12 explicit snapshots")
+    if "squadSource" in request:
+        _ensure(experimental and request["squadSource"] == "level.predefines",
+                "Unsupported explicit squad source")
+        _ensure(squad == [] and request.get("players") == [] and journal.get("logs") == [] and not runes,
+                "Predefined no-action requests must have empty players, squad, logs and extra runes")
+    else:
+        _ensure(type(squad) is list and 1 <= len(squad) <= 12, "journal.squad must contain 1..12 explicit snapshots")
     seen_ids = set()
     for index, member in enumerate(squad):
         _ensure(type(member) is dict, f"journal.squad[{index}] must be an object")
@@ -327,8 +333,11 @@ def build_bindings(request: dict, *, experimental: bool = False) -> dict:
         if member.get("uniequipId"):
             slot["uniEquipIds"] = [{"key": member["uniequipId"], "level": member["uniequipLevel"]}]
         advanced.append(slot)
-    return {
+    bindings = {
         "levelId": request["levelId"], "stageId": request["stageId"],
         "journalJson": json.dumps(journal, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
         "advancedJson": json.dumps(advanced, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
     }
+    if request.get("squadSource") == "level.predefines":
+        bindings["predefinedSquad"] = True
+    return bindings
