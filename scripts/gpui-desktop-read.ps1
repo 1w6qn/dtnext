@@ -1,8 +1,9 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('client','overview','shards','config','activities','pools','items','capture','stronghold')][string]$Kind,
+    [Parameter(Mandatory)][ValidateSet('client','overview','shards','config','activities','pools','items','capture','players','player','stronghold','stronghold-room','stronghold-player')][string]$Kind,
     [string]$GameDir,
+    [string]$Key,
     [int]$ServiceId,
     [int]$ManagePort,
     [string]$ServiceWork
@@ -53,8 +54,21 @@ $route = @{
     overview='overview'; shards='shards'; config='config'
     activities='catalog/activities?limit=40'; pools='catalog/pools?limit=40'
     items='catalog/items?limit=40'; capture='capture?limit=30'
+    players='players?limit=50'; player='players/'
     stronghold='stronghold/rooms?limit=20'
+    'stronghold-room'='stronghold/rooms/'
+    'stronghold-player'='stronghold/players/'
 }[$Kind]
+if ($Kind -in 'player','stronghold-room','stronghold-player') {
+    $max = if ($Kind -eq 'player') { 64 } else { 80 }
+    if ($Key -cnotmatch "^[A-Za-z0-9_-]{1,$max}$") { throw '请输入有效的房间号或 UID。' }
+    $route += $Key
+} elseif ($Kind -eq 'stronghold' -and $Key) {
+    if ($Key -cnotmatch '^[A-Za-z0-9_-]{1,80}$') { throw '分页游标无效。' }
+    $route += '&after=' + $Key
+} elseif ($Key) {
+    throw '当前查询不使用标识参数。'
+}
 $tokenPath = Join-Path $ServiceWork 'state/admin-token'
 if ((Get-Item -LiteralPath $tokenPath).Length -gt 4KB) { throw '管理凭据格式不正确。' }
 $token = [IO.File]::ReadAllText($tokenPath).Trim()

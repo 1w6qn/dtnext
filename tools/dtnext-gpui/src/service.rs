@@ -24,6 +24,19 @@ impl LocalService {
         game: u16,
         manage: u16,
         maxed: bool,
+        regulation: Option<&Path>,
+    ) -> Result<Self> {
+        let profile = if maxed { "maxed" } else { "normal" };
+        Self::start_profile(repo, release, game, manage, maxed, profile, regulation)
+    }
+    fn start_profile(
+        repo: &Path,
+        release: &Release,
+        game: u16,
+        manage: u16,
+        maxed: bool,
+        profile: &str,
+        regulation: Option<&Path>,
     ) -> Result<Self> {
         ensure!(
             game >= 1024 && manage >= 1024 && game != manage,
@@ -33,7 +46,6 @@ impl LocalService {
             TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
                 .with_context(|| format!("本机端口 {port} 被占用；没有停止任何外部服务"))?;
         }
-        let profile = if maxed { "maxed" } else { "normal" };
         let work = backend::subdirs(
             repo,
             &["run", "native-gpui", "service", &release.id, profile],
@@ -63,6 +75,13 @@ impl LocalService {
         } else {
             String::new()
         };
+        let regulation = regulation
+            .map(|p| -> Result<String> {
+                ensure!(p.is_file(), "请选择卫戍规程 JSON 文件");
+                Ok(format!("autochess_regulation_path = {}\n", path(p)?))
+            })
+            .transpose()?
+            .unwrap_or_default();
         let text = format!(
             r#"listen = "127.0.0.1:{game}"
 auth_mode = "single"
@@ -77,6 +96,7 @@ social_path = "state/social.redb"
 pay_orders_path = "state/pay-orders.json"
 mail_path = "state/mails.json"
 {account}
+{regulation}
 [resource_update]
 root = {root}
 required = true
@@ -149,10 +169,11 @@ mod tests {
     #[ignore = "requires a locally staged DTNext release and server executable"]
     fn starts_and_stops_the_local_server() {
         let repo = crate::find_repo().expect("repo");
-        let root = repo
-            .join("data/resources")
-            .canonicalize()
-            .expect("resource root");
+        let require_stronghold = std::env::var_os("DTNEXT_GPUI_TEST_RELEASE").is_some();
+        let configured_root = std::env::var_os("DTNEXT_GPUI_TEST_RELEASE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| repo.join("data/resources"));
+        let root = configured_root.canonicalize().expect("resource root");
         let index = backend::releases(&root).expect("release index");
         let release = &index.all[index.selected];
         let a = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("reserve port");
@@ -162,8 +183,10 @@ mod tests {
             b.local_addr().unwrap().port(),
         );
         drop((a, b));
+        let smoke_profile = format!("smoke-{game}-{manage}-{}", std::process::id());
         let mut server =
-            LocalService::start(&repo, release, game, manage, false).expect("start local server");
+            LocalService::start_profile(&repo, release, game, manage, false, &smoke_profile, None)
+                .expect("start local server");
         let start = Instant::now();
         while ![game, manage]
             .into_iter()
@@ -181,23 +204,29 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(250));
         }
-        let output = backend::command(Path::new("pwsh.exe"), &repo)
-            .args(["-NoLogo", "-NoProfile", "-File"])
-            .arg(crate::path_text(
-                &repo.join("scripts/gpui-desktop-read.ps1"),
-            ))
-            .args([
-                "-Kind",
-                "overview",
-                "-ServiceId",
-                &server.id().to_string(),
-                "-ManagePort",
-                &manage.to_string(),
-            ])
-            .arg("-ServiceWork")
-            .arg(crate::path_text(&server.work))
-            .output()
-            .expect("run read-only query");
+        let query = |kind: &str, key: Option<&str>| {
+            let mut cmd = backend::command(Path::new("pwsh.exe"), &repo);
+            backend::scratch_environment(&mut cmd, &repo.join("tmp/gpui-build"));
+            cmd.args(["-NoLogo", "-NoProfile", "-File"])
+                .arg(crate::path_text(
+                    &repo.join("scripts/gpui-desktop-read.ps1"),
+                ))
+                .args([
+                    "-Kind",
+                    kind,
+                    "-ServiceId",
+                    &server.id().to_string(),
+                    "-ManagePort",
+                    &manage.to_string(),
+                ])
+                .arg("-ServiceWork")
+                .arg(crate::path_text(&server.work));
+            if let Some(key) = key {
+                cmd.args(["-Key", key]);
+            }
+            cmd.output().expect("run read-only query")
+        };
+        let output = query("overview", None);
         assert!(
             output.status.success(),
             "overview query failed: {}",
@@ -209,6 +238,42 @@ mod tests {
             overview.get("players").is_some(),
             "expected overview counters"
         );
+        for (kind, key) in [
+            ("players", None),
+            ("stronghold", None),
+            ("stronghold", Some("100001")),
+        ] {
+            let output = query(kind, key);
+            if kind == "stronghold" && !require_stronghold && !output.status.success() {
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains("HTTP 503"),
+                    "unexpected Stronghold error"
+                );
+                continue;
+            }
+            assert!(
+                output.status.success(),
+                "{kind}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let value: serde_json::Value =
+                serde_json::from_slice(&output.stdout).expect("query JSON");
+            if kind == "stronghold" {
+                assert!(value["rooms"].is_array());
+            }
+        }
+        for kind in [
+            "player",
+            "stronghold-room",
+            "stronghold-player",
+            "stronghold",
+        ] {
+            let invalid = query(kind, Some("bad/key"));
+            assert!(
+                !invalid.status.success(),
+                "{kind} did not reject an invalid identifier"
+            );
+        }
         server.stop();
         let start = Instant::now();
         loop {
