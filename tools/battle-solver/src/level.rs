@@ -84,8 +84,11 @@ pub struct Lane {
     pub wait_cells: Vec<(Cell, f64)>,
     /// 前波若须等清场，实战出生时间可能晚于排程下界。
     pub first_spawn: f64,
-    /// 按各类敌人的首次出生、格心路程、静态移速和路线停留求最早抵达。
+    /// 草案生成按格心路程、静态移速和相对停留估计最早抵达。
     pub first_arrival: f64,
+    /// 评估完整阵容时计入定时停驻，按路线顺序缓存格子与暴露区间。
+    pub screen_arrival: f64,
+    pub screen_windows: Vec<(Cell, f64, f64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,12 +155,12 @@ pub struct Enemy {
 pub struct Route {
     pub flying: bool,
     pub points: Vec<Waypoint>,
-    teleport_distance: f64,
 }
 
 #[derive(Clone, Copy)]
 pub enum Waypoint {
     Move(Cell),
+    Teleport(Cell),
     Wait(f32),
     WaitUntil { clock: RouteClock, seconds: f32 },
 }
@@ -167,6 +170,16 @@ pub enum RouteClock {
     Battle,
     Wave,
     Fragment,
+}
+
+impl RouteClock {
+    pub fn origin(self, wave_start: f64, fragment_start: f64) -> f64 {
+        match self {
+            Self::Battle => 0.0,
+            Self::Wave => wave_start,
+            Self::Fragment => fragment_start,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -514,7 +527,6 @@ fn load_route(
         "出生点 {current:?} 不允许此移动类型"
     );
     let mut points = vec![Waypoint::Move(current)];
-    let mut teleport_distance = 0.0;
     let diagonal = raw["allowDiagonalMove"].as_bool().unwrap_or(true);
     let mut has_offset =
         offset_is_set(&raw["spawnRandomRange"]) || offset_is_set(&raw["spawnOffset"]);
@@ -569,9 +581,7 @@ fn load_route(
             "APPEAR_AT_POS" if usage == LevelUse::NativeGeometry => {
                 let next = cell(&checkpoint["position"])?;
                 ensure!(grid.index(next).is_some(), "再出现位置超出地图");
-                teleport_distance +=
-                    f64::from(next.row - current.row).hypot(f64::from(next.col - current.col));
-                points.push(Waypoint::Move(next));
+                points.push(Waypoint::Teleport(next));
                 current = next;
             }
             other if usage == LevelUse::NativeGeometry => {
@@ -588,11 +598,7 @@ fn load_route(
     if has_offset {
         warnings.insert("路线含出生或到达偏移，按格心行进".into());
     }
-    Ok(Route {
-        flying,
-        points,
-        teleport_distance,
-    })
+    Ok(Route { flying, points })
 }
 
 const ACTIONS: &[&str] = &[
@@ -1101,8 +1107,75 @@ fn native_spawn_count_is_exact(level: &Value) -> Result<bool> {
 struct RouteSpawns {
     civilians: usize,
     harmless: usize,
-    /// 同一敌种共享速度和面板，只需保存数量及最早出生时刻。
-    enemies: BTreeMap<String, (usize, f64)>,
+    enemies: BTreeMap<String, EnemyRouteSpawns>,
+}
+
+struct EnemyRouteSpawns {
+    count: usize,
+    first: f64,
+    wave_start: f64,
+    fragment_start: f64,
+}
+
+struct TimedStop {
+    cell: Cell,
+    distance: f64,
+    prior_wait: f64,
+    clock: RouteClock,
+    seconds: f32,
+}
+
+#[derive(Default)]
+struct RouteTiming {
+    cells: Vec<Cell>,
+    distance: f64,
+    wait_seconds: f64,
+    wait_cells: BTreeMap<Cell, f64>,
+    timed_stops: Vec<TimedStop>,
+}
+
+impl RouteTiming {
+    fn new(route: &Route) -> Self {
+        let mut timing = Self::default();
+        for &point in &route.points {
+            match point {
+                Waypoint::Move(cell) => {
+                    if let Some(&previous) = timing.cells.last() {
+                        timing.distance += f64::from(cell.row - previous.row)
+                            .hypot(f64::from(cell.col - previous.col));
+                    }
+                    timing.cells.push(cell);
+                }
+                Waypoint::Teleport(cell) => timing.cells.push(cell),
+                Waypoint::Wait(seconds) => {
+                    timing.wait_seconds += f64::from(seconds);
+                    if let Some(&cell) = timing.cells.last() {
+                        *timing.wait_cells.entry(cell).or_default() += f64::from(seconds);
+                    }
+                }
+                Waypoint::WaitUntil { clock, seconds } => {
+                    if let Some(&cell) = timing.cells.last() {
+                        timing.timed_stops.push(TimedStop {
+                            cell,
+                            distance: timing.distance,
+                            prior_wait: timing.wait_seconds,
+                            clock,
+                            seconds,
+                        });
+                    }
+                }
+            }
+        }
+        timing
+    }
+}
+
+fn travel_seconds(distance: f64, speed: f64) -> f64 {
+    if distance == 0.0 {
+        0.0
+    } else {
+        distance / speed
+    }
 }
 
 struct FireBallPath {
@@ -1148,24 +1221,21 @@ fn life_loss_fire_ball(
 }
 
 fn summarize_lane(
-    cells: Vec<Cell>,
+    timing: RouteTiming,
     flying: bool,
-    wait_seconds: f64,
-    wait_cells: Vec<(Cell, f64)>,
-    teleport_distance: f64,
     usage: &RouteSpawns,
     panels: &BTreeMap<String, Option<EnemyPanel>>,
     fire_balls: &BTreeMap<String, FireBallPath>,
 ) -> Lane {
+    let RouteTiming {
+        cells,
+        distance,
+        wait_seconds,
+        wait_cells,
+        timed_stops,
+    } = timing;
     let groups = &usage.enemies;
-    let distance = cells
-        .windows(2)
-        .map(|pair| {
-            let (a, b) = (pair[0], pair[1]);
-            (f64::from(b.row) - f64::from(a.row)).hypot(f64::from(b.col) - f64::from(a.col))
-        })
-        .sum::<f64>();
-    let count: usize = groups.values().map(|(n, _)| n).sum();
+    let count: usize = groups.values().map(|group| group.count).sum();
     let mut lane = Lane {
         cells,
         flying,
@@ -1178,45 +1248,91 @@ fn summarize_lane(
         attack_radius: 0.0,
         speed: 0.0,
         wait_seconds,
-        wait_cells,
+        wait_cells: wait_cells
+            .iter()
+            .map(|(&cell, &wait)| (cell, wait))
+            .collect(),
         first_spawn: f64::INFINITY,
         first_arrival: f64::INFINITY,
+        screen_arrival: f64::INFINITY,
+        screen_windows: Vec::new(),
     };
     let known_count: usize = groups
         .iter()
         .filter(|(id, _)| panels[*id].is_some())
-        .map(|(_, (n, _))| n)
+        .map(|(_, group)| group.count)
         .sum();
-    for (id, &(n, first)) in groups {
+    let mut earliest = f64::INFINITY;
+    let mut earliest_holds = Vec::new();
+    for (id, group) in groups {
+        let first = group.first;
         lane.first_spawn = lane.first_spawn.min(first);
         let Some(panel) = &panels[id] else {
             // With no native movement/HP sample, the earliest bound is the spawn itself.
+            if first < earliest {
+                earliest = first;
+                earliest_holds.clear();
+            }
             lane.first_arrival = lane.first_arrival.min(first);
+            lane.screen_arrival = lane.screen_arrival.min(first);
             continue;
         };
-        let weight = n as f64 / known_count as f64;
+        let weight = group.count as f64 / known_count as f64;
+        let speed = f64::from(panel.speed);
         lane.hp += f64::from(panel.hp) * weight;
         lane.def += f64::from(panel.def) * weight;
         lane.res += f64::from(panel.res) * weight;
         lane.attack_radius = lane.attack_radius.max(f64::from(panel.attack_radius));
-        lane.speed += f64::from(panel.speed) * weight;
-        let distance = (distance - teleport_distance).max(0.0);
-        let travel = if distance == 0.0 {
-            0.0
-        } else {
-            distance / f64::from(panel.speed)
-        };
-        lane.first_arrival = lane.first_arrival.min(first + wait_seconds + travel);
+        lane.speed += speed * weight;
+        let mut holds = Vec::new();
+        let mut timed_wait = 0.0;
+        for stop in &timed_stops {
+            let reached =
+                first + travel_seconds(stop.distance, speed) + stop.prior_wait + timed_wait;
+            let release =
+                stop.clock.origin(group.wave_start, group.fragment_start) + f64::from(stop.seconds);
+            if release > reached {
+                let duration = release - reached;
+                timed_wait += duration;
+                holds.push((stop.cell, duration));
+            }
+        }
+        let arrival_before_timed_stops = first + wait_seconds + travel_seconds(distance, speed);
+        let arrival = arrival_before_timed_stops + timed_wait;
+        if arrival < earliest {
+            earliest = arrival;
+            earliest_holds = holds;
+        }
+        lane.first_arrival = lane.first_arrival.min(arrival_before_timed_stops);
+        lane.screen_arrival = lane.screen_arrival.min(arrival);
         if let Some(fire_ball) = fire_balls.get(id) {
             // 火球沿术师的路线前进，其到达不受术师自身的停留时间限制。
-            lane.first_arrival = lane
-                .first_arrival
-                .min(first + fire_ball.cast_delay + distance / fire_ball.move_speed);
+            let arrival = first + fire_ball.cast_delay + distance / fire_ball.move_speed;
+            lane.first_arrival = lane.first_arrival.min(arrival);
+            lane.screen_arrival = lane.screen_arrival.min(arrival);
             if !lane.enemies.contains(&fire_ball.reported_id) {
                 lane.enemies.push(fire_ball.reported_id.clone());
             }
         }
     }
+    let mut screen_wait = wait_seconds;
+    let mut screen_stops = wait_cells;
+    for (cell, seconds) in earliest_holds {
+        screen_wait += seconds;
+        *screen_stops.entry(cell).or_default() += seconds;
+    }
+    let step = (lane.screen_arrival - lane.first_spawn - screen_wait).max(0.0)
+        / lane.cells.len().max(1) as f64;
+    let mut now = lane.first_spawn;
+    lane.screen_windows = lane
+        .cells
+        .iter()
+        .map(|&cell| {
+            let begin = now;
+            now += step + screen_stops.remove(&cell).unwrap_or_default();
+            (cell, begin, now)
+        })
+        .collect();
     lane
 }
 
@@ -1332,8 +1448,17 @@ pub fn native_geometry(
                 if uncounted.contains(&spawn.enemy) {
                     omit_from_total += spawn.count;
                 }
-                let (count, _) = usage.enemies.entry(spawn.enemy).or_insert((0, first));
-                *count += spawn.count;
+                // 波次与片段均按排程顺序展开，保留本路线本敌种的首个出兵及其时钟。
+                let group = usage
+                    .enemies
+                    .entry(spawn.enemy)
+                    .or_insert(EnemyRouteSpawns {
+                        count: 0,
+                        first,
+                        wave_start,
+                        fragment_start: wave_start + f64::from(spawn.fragment_start),
+                    });
+                group.count += spawn.count;
             }
         }
         wave_start += f64::from(wave.duration) + f64::from(wave.post_delay);
@@ -1361,35 +1486,19 @@ pub fn native_geometry(
             &mut warnings,
         )
         .with_context(|| format!("路线 {index}"))?;
-        let mut cells = Vec::new();
-        let mut wait_seconds = 0.0;
-        let mut wait_cells = BTreeMap::<Cell, f64>::new();
-        for point in route.points {
-            match point {
-                Waypoint::Move(cell) => cells.push(cell),
-                Waypoint::Wait(seconds) => {
-                    wait_seconds += f64::from(seconds);
-                    if let Some(&position) = cells.last() {
-                        *wait_cells.entry(position).or_default() += f64::from(seconds);
-                    }
-                    if usage.civilians > 0 && seconds > 0.0 {
-                        let position = *cells.last().context("平民等待点缺少位置")?;
-                        *civilian_stops.entry(position).or_default() +=
-                            f64::from(seconds) * usage.civilians as f64;
-                    }
+        let timing = RouteTiming::new(&route);
+        if usage.civilians > 0 {
+            for (&cell, &seconds) in &timing.wait_cells {
+                if seconds > 0.0 {
+                    *civilian_stops.entry(cell).or_default() += seconds * usage.civilians as f64;
                 }
-                // 原生候选的路线摘要以最早通过时刻布防。
-                Waypoint::WaitUntil { .. } => {}
             }
         }
         civilian_count += usage.civilians;
         if !usage.enemies.is_empty() {
             routes.push(summarize_lane(
-                cells,
+                timing,
                 route.flying,
-                wait_seconds,
-                wait_cells.into_iter().collect(),
-                route.teleport_distance,
                 &usage,
                 &panels,
                 &fire_balls,
