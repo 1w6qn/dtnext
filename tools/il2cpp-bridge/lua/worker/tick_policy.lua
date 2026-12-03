@@ -58,6 +58,16 @@ return function(controller, level, flags, limits)
   local decisions, wholeSkipped, idle, timedOut, depleted, faults = 0, 0, 0, 0, 0, 0
   local submitted, firstIdle, firstError = {}, nil, nil
   local issuedSkills, inFlight = {}, nil
+  local reserveCards, previousCost, costChangedAt = {}, nil, 0
+  local function isReserve(card)
+    local key = card.uniqueId
+    if reserveCards[key] == nil then
+      local branch = card.data.subProfessionData
+      local id = branch and branch.subProfessionId
+      reserveCards[key] = id == 'merchant' or id == 'executor'
+    end
+    return reserveCards[key]
+  end
   local workStop, timeStop = {}, {}
   local deadline, remaining, totalUs, maxUs = 0, 0, 0, 0
   local buckets, edges = {}, {10,25,50,100,250,500,1000,2000,4000,8000,16000,32000}
@@ -80,6 +90,7 @@ return function(controller, level, flags, limits)
     check()
     if pending.Count ~= 0 or retry.Count ~= 0 then return nil end
     local money = controller:GetCost(side)
+    if money ~= previousCost then previousCost, costChangedAt = money, tick end
     local units, hasReadySkill = controller.unitManager.characters, false
     for i = 0, size(units) - 1 do
       check()
@@ -99,15 +110,16 @@ return function(controller, level, flags, limits)
         end
       end
     end
-    local cards, available = controller:GetDeck(side).cards, {}
+    local cards, available, reserves = controller:GetDeck(side).cards, {}, {}
     for i = 0, size(cards) - 1 do
       check()
       local card = cards[i]
       if card and card.uniqueId >= 2147483648 and card.readyToSpawn and card.cost <= money then
-        available[#available + 1] = card
+        local group = isReserve(card) and reserves or available
+        group[#group + 1] = card
       end
     end
-    if #available == 0 then return nil, not hasReadySkill and money end
+    if #available == 0 and #reserves == 0 then return nil, not hasReadySkill and money end
     -- Follow the enemy closest to an exit. Native readiness and placement are checked again on this tick.
     local enemies, closest, target, threat = controller.unitManager.enemies, math.huge, 1, nil
     for i = 0, math.min(size(enemies), 32) - 1 do
@@ -121,6 +133,22 @@ return function(controller, level, flags, limits)
           if dist < closest then closest, target, threat = dist, j, pos end
         end
       end
+    end
+    -- A merchant consumes future DP, and an executor may need redeploying. Preserve a
+    -- near-affordable standing unit unless an enemy is at the exit or income has stalled.
+    local gap = math.huge
+    if #reserves > 0 and closest > 1 and tick - costChangedAt < 90 then
+      for i = 0, size(cards) - 1 do
+        check()
+        local card = cards[i]
+        if card and card.uniqueId >= 2147483648 and card.cost > money
+          and card.readyToSpawnWithoutCheckCost and not isReserve(card) then
+          gap = math.min(gap, card.cost - money)
+        end
+      end
+    end
+    for _, card in ipairs(reserves) do
+      if gap > card.cost then available[#available + 1] = card end
     end
     for _, card in ipairs(available) do
       for offset = 0, #goals - 1 do
@@ -181,6 +209,12 @@ return function(controller, level, flags, limits)
         and op.op == inFlight.op and op.pos.row == inFlight.pos.row and op.pos.col == inFlight.pos.col,
         'deferred command does not match realtime ticket')
       if pending.Count == 1 then pending:Dequeue() else retry:RemoveAt(0) end
+    end
+    -- Preserve the opening budget on the first deployment. A card returning after
+    -- a confirmed deployment can reinforce again through the ordinary deck order.
+    local uid = inFlight.signiture.uniqueId
+    if queued == 0 and reserveCards[uid] and json.SerializeObject(inFlight.op) == '0' then
+      reserveCards[uid] = false
     end
     submitted[#submitted] = submitted[#submitted]:sub(1,-2)..string.format(',"receiptTick":%d,"accepted":%s}', tick, tostring(queued==0))
     inFlight = nil
