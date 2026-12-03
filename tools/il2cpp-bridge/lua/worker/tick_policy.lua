@@ -16,7 +16,8 @@ return function(controller, level, flags, limits)
   end
 
   -- Static defensive squares use only the native map and route endpoints. No wave times or commands.
-  local goals, seen = {}, {}
+  local goals, seen, groundExits = {}, {}, {}
+  local walk = CS.Torappu.MotionMode.WALK
   for i = 0, math.min(size(level.routes), 128) - 1 do
     local route = level.routes[i]
     if route then
@@ -24,9 +25,17 @@ return function(controller, level, flags, limits)
       local dr, dc = start.row - goal.row, start.col - goal.col
       local key = goal.row * 128 + goal.col
       if (dr ~= 0 or dc ~= 0) and not seen[key] and #goals < 12 then
-        seen[key] = true
+        seen[key] = #goals + 1
         goals[#goals + 1] = {row=goal.row, col=goal.col, dr=dr, dc=dc}
       end
+      if seen[key] and route.motionMode == walk then groundExits[key] = seen[key] end
+    end
+  end
+  local splitLanes = false
+  for _, a in ipairs(goals) do
+    for _, b in ipairs(goals) do
+      if groundExits[a.row * 128 + a.col] and groundExits[b.row * 128 + b.col]
+        and math.abs(a.row-b.row) + math.abs(a.col-b.col) >= 3 then splitLanes = true end
     end
   end
   assert(#goals > 0, 'no native defensive route endpoint')
@@ -85,6 +94,53 @@ return function(controller, level, flags, limits)
     local witness = string.format('{"sequence":%d,"decisionTick":%d,"dp":%d,"cost":%d,"ready":true,"proposal":%s}',
       #submitted + 1, tick, dp, cost, raw)
     return command, witness
+  end
+  -- Allocate the next ground defender using only live units and their current routes.
+  local lowland = CS.Torappu.TileData.HeightType.LOWLAND
+  local roles = CS.Torappu.ProfessionCategory
+  local function guardExit(units, enemies, target)
+    local guarded, distance, approaching = {}, {}, {}
+    for i = 0, size(units) - 1 do
+      check()
+      local u = units[i]
+      if u and u.isAlive and u.playerSide == side and u.blockCnt > 0 then
+        local pos = u.rootTile
+        if pos and pos.heightType == lowland then
+          for j, goal in ipairs(goals) do
+            check()
+            if math.abs(pos.row-goal.row) + math.abs(pos.col-goal.col) <= 2 then guarded[j] = true end
+          end
+        end
+      end
+    end
+    if not next(guarded) then return target end
+    for i = 0, math.min(size(enemies), 32) - 1 do
+      check()
+      local enemy = enemies[i]
+      local pos = enemy and enemy.isAlive and enemy.rootTile
+      if pos then
+        local cursor = enemy.cursor
+        local route = (cursor and cursor.route) or enemy.originRoute
+        if route and route.motionMode == walk then
+          local goal = route.data.endPosition
+          local j = groundExits[goal.row * 128 + goal.col]
+          local d = math.abs(pos.row-goal.row) + math.abs(pos.col-goal.col)
+          if j and d < (distance[j] or math.huge) then distance[j], approaching[j] = d, pos end
+        end
+      end
+    end
+    local best, score = target, math.huge
+    for offset = 0, #goals - 1 do
+      check()
+      local j = 1 + (target-1+offset) % #goals
+      local g = goals[j]
+      if groundExits[g.row * 128 + g.col] then
+        -- A covered exit with an enemy one tile away can still outrank a quiet opening.
+        local priority = math.min(distance[j] or 6, 6) + (guarded[j] and 4 or 0)
+        if priority < score then best, score = j, priority end
+      end
+    end
+    return best, approaching[best]
   end
   local function choose(tick)
     check()
@@ -150,14 +206,24 @@ return function(controller, level, flags, limits)
     for _, card in ipairs(reserves) do
       if gap > card.cost then available[#available + 1] = card end
     end
+    local guardTarget, guardThreat
     for _, card in ipairs(available) do
+      local chosen, incoming = target, threat
+      if splitLanes then
+        local role = card.data.profession
+        if role == roles.PIONEER or role == roles.WARRIOR or role == roles.TANK or role == roles.SPECIAL then
+          if not guardTarget then guardTarget, guardThreat = guardExit(units, enemies, target) end
+          chosen = guardTarget
+          if chosen ~= target or guardThreat then incoming = guardThreat end
+        end
+      end
       for offset = 0, #goals - 1 do
-        for _, site in ipairs(sites[1+(target-1+offset)%#goals]) do
+        for _, site in ipairs(sites[1+(chosen-1+offset)%#goals]) do
           check()
           if card:CheckBuildable(site.tile, true, true, false) then
             local facing = site.facing
-            if threat and (threat.row ~= site.row or threat.col ~= site.col) then
-              facing = direction(threat.row-site.row, threat.col-site.col)
+            if incoming and (incoming.row ~= site.row or incoming.col ~= site.col) then
+              facing = direction(incoming.row-site.row, incoming.col-site.col)
             end
             return make(tick, 0, card.data, site.row, site.col, facing, money, card.cost)
           end
