@@ -2,7 +2,10 @@
 local B=DTNEXT_BATTLE
 local F={hooks={},listeners={}}
 local entries={start={'BattleController','StartGame',0},finish={'BattleController','OnDestroy',0},
-  modifier={'BattleLogger','LogModifier',1}}
+  modifier={'BattleLogger','LogModifier',1},
+  skillStart={'Character','OnSkillStart',0},skillStop={'Character','OnSkillFinish',0},
+  skillToggle={'Character','OnToggleSkillStart',0},skillRetrigger={'Character','OnSkillRetriggered',0},
+  skillLeave={'Character','OnFinish',1},skillKill={'Entity','OnTargetKilled',1}}
 function F.on(owner,kind,callback)
   local def=assert(entries[kind],'unknown combat feed')
   local listeners=F.listeners[kind]
@@ -20,12 +23,14 @@ function F.on(owner,kind,callback)
   end
   listeners[owner]=callback
 end
-function F.off(owner)
+function F.off(owner,only)
   for kind,listeners in pairs(F.listeners) do
-    listeners[owner]=nil
-    if next(listeners)==nil and F.hooks[kind] then
-      dtnext.trace_unhook(F.hooks[kind])
-      F.hooks[kind]=nil
+    if not only or kind==only then
+      listeners[owner]=nil
+      if next(listeners)==nil and F.hooks[kind] then
+        dtnext.trace_unhook(F.hooks[kind])
+        F.hooks[kind]=nil
+      end
     end
   end
 end
