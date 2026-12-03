@@ -37,6 +37,8 @@ $worker = "D:/workers/v079/slot-0"
 
 不提供 worker 时，轻量模拟对已建模的伤害、治疗、阻挡、费用和技能使用 0.25 秒步长，通关结果标为 `predicted`。使用完整存档时，默认技能和已建模的其他已解锁技能共享同一干员名额，求解器会分出部分评估预算尝试换技。遇到护送、动态符文、条件出兵或轻量模型无法解释的敌人能力时，求解器根据真实地图、可见排程和编队练度给出 `candidate`，并说明需要原生验证的部分。新指令可由匹配版本的游戏引擎执行，未知动态出兵以原生结算计数。输入中的无效地图坐标和损坏数值会报错。[战斗机制知识库](../../docs/kb/index.md#combat)
 
+轻量模拟按内容包的特性和已装模组定期扣除行商的费用。费用不足时，行商自动撤退并释放部署名额。老鲤首次获得「有备无患」护盾时的替代扣费也计入模型。护盾被晕眩或冻结消耗后的再次扣费由原生验证覆盖。[老鲤天赋与模组，修订 435020](https://prts.wiki/index.php?oldid=435020)
+
 ```powershell
 .\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
 ```

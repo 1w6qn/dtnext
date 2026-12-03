@@ -359,9 +359,14 @@ fn run(args: Args) -> Result<ExitCode> {
                 *alternates = start..roster.len();
             }
         }
+        let upkeep: Vec<_> = roster
+            .iter()
+            .map(|op| proposals::merchant_upkeep(&pkg, op))
+            .collect();
         let battle = Battle::new(
             &stage,
             &roster,
+            &upkeep,
             usize::from(args.max_actions),
             f64::from(args.max_seconds),
         );

@@ -1,6 +1,6 @@
 use crate::level::{Geometry, Lane};
 use crate::model::{Cell, Deploy, Direction, Placement};
-use crate::roster::Operator;
+use crate::roster::{DpUpkeep, Operator};
 use crate::simulation::attack_cells;
 use dtnext_data::Package;
 use std::collections::{BTreeMap, BTreeSet};
@@ -111,7 +111,7 @@ fn positions(
         .iter()
         .enumerate()
         .filter(|(i, op)| {
-            let upkeep = crate::proposals::merchant_upkeep(pkg, op);
+            let upkeep = crate::proposals::merchant_upkeep(pkg, op).map_or(0.0, DpUpkeep::rate);
             let extra_cost = if variants.contains(i) {
                 0.0
             } else {

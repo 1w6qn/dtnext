@@ -35,6 +35,19 @@ pub struct Skill {
     pub dp: i32,
 }
 
+#[derive(Clone, Copy)]
+pub struct DpUpkeep {
+    pub amount: f32,
+    pub interval: f64,
+    pub shield_cost: Option<f32>,
+}
+
+impl DpUpkeep {
+    pub fn rate(self) -> f64 {
+        f64::from(self.amount) / self.interval
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Operator {

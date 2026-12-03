@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use crate::level::Waypoint;
 use crate::model::{Cell, Deploy, Direction, Goal, Placement};
+use crate::roster::DpUpkeep;
 use crate::simulation::{attack_cells, Battle, Outcome};
 
 pub struct Plan {
@@ -148,7 +149,9 @@ fn proposals(
             let ground = op.block > 0 && placement != Placement::Ranged;
             let power = (op.atk / op.attack_interval.max(0.1)).sqrt();
             let stamina = (op.hp + op.def * 4.0).max(0.0).sqrt();
-            let cost_weight = 1.0 / (8.0 + f64::from(op.cost));
+            let upkeep = battle.upkeep[id].map_or(0.0, DpUpkeep::rate);
+            // An early merchant reserves income that other squad members need to deploy.
+            let cost_weight = 1.0 / (8.0 + f64::from(op.cost) + 8.0 * upkeep);
             let block_weight = 2.5 * power + 0.6 * stamina;
             let block_count = f64::from(op.block).sqrt();
             best.clear();
