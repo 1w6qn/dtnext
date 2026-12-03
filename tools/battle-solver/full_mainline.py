@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from threading import Lock
@@ -20,6 +21,34 @@ from verify_native import verify
 
 sys.path.insert(0, str(CORPUS.parent))
 from corpus import check_proof
+
+
+BUNDLE_ROOT = Path("worker_Data/StreamingAssets/AB/Windows")
+
+
+def required_bundles(values, stages):
+    by_stage = {}
+    for value in values:
+        stage, sep, path = value.partition("=")
+        parts = path.split("/")
+        if (not sep or stage not in stages or not path.endswith(".ab") or len(path) > 240
+                or any(not re.fullmatch(r"[A-Za-z0-9_\[\] .@()+-]+", p)
+                       or p in (".", "..") or p.endswith((".", " ")) for p in parts)):
+            raise ValueError(f"Invalid native bundle constraint: {value!r} (expected STAGE_ID=relative/file.ab)")
+        by_stage.setdefault(stage, set()).add(path)
+    return {stage: sorted(paths) for stage, paths in sorted(by_stage.items())}
+
+
+def has_bundles(worker, paths):
+    root = worker / BUNDLE_ROOT
+    for name in paths:
+        bundle = root / name
+        try:
+            if not bundle.is_file() or not bundle.resolve(strict=True).is_relative_to(worker):
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def save(path, value):
@@ -271,6 +300,8 @@ def main():
     inputs.add_argument("--frozen", type=Path, help="Complete operation-free corpus export for these stages")
     p.add_argument("--catalog", type=Path, default=CORPUS.with_name("v079-stage-catalog.json"))
     p.add_argument("--worker", action="append", type=Path, required=True)
+    p.add_argument("--require-bundle", action="append", default=[], metavar="STAGE_ID=RELATIVE_FILE.AB",
+                   help="Schedule a stage only on slots with a known dependency from a retained native log; repeat for multiple files")
     p.add_argument("--low-latency", action="store_true", help="Request high-performance scheduling for each native worker")
     p.add_argument("--min-free-mib", type=int, default=0,
                    help="Defer new workers below this amount of available memory when sharing the host")
@@ -297,6 +328,10 @@ def main():
         if not selected <= cases.keys():
             p.error("Unknown or non-playable stage in selection")
         cases = {s: r for s, r in cases.items() if s in selected}
+    try:
+        requirements = required_bundles(args.require_bundle, cases)
+    except ValueError as error:
+        p.error(str(error))
     chars = load(args.characters)
     args.form_skins = load_form_tables(args.characters, args.form_tables)
     args.transfer_lock, args.transfers = Lock(), {}
@@ -316,6 +351,8 @@ def main():
                     engine=args.engine, goal="clear")
     if args.all_stages:
         manifest["scope"] = "all-stages"
+    if requirements:
+        manifest["requiredBundles"] = requirements
     path = args.output / "experiment.json"
     if path.exists():
         existing = load(path)
@@ -328,6 +365,7 @@ def main():
         scenes[w] = {stage: r["levelId"].lower() for stage, r in load(w/"scene-catalog.json")["byStage"].items()
                      if r["status"] == "profiled"}
         scenes[w].setdefault("main_01-07", "obt/main/level_main_01-07")
+    eligible = {w: {stage for stage, paths in requirements.items() if has_bundles(w, paths)} for w in workers}
     queue = []
     for stage, row in cases.items():
         row["input"] = "frozen" if stage in problems else "player"
@@ -342,6 +380,10 @@ def main():
             reason = "missing-level"
         elif not any(m.get(stage) == row["levelId"].lower() for m in scenes.values()):
             reason = "missing-native-scene"
+        elif stage in requirements and not any(
+                scenes[w].get(stage) == row["levelId"].lower() and stage in eligible[w] for w in workers):
+            reason = "missing-native-dependency"
+            row["requiredBundles"] = requirements[stage]
         row["status"] = "unscored" if reason else "pending"
         if reason:
             row["reason"] = reason
@@ -357,7 +399,8 @@ def main():
         while True:
             with lock:
                 next_index = next((i for i, stage in enumerate(queue)
-                                   if scenes[worker].get(stage) == cases[stage]["levelId"].lower()), None)
+                                   if scenes[worker].get(stage) == cases[stage]["levelId"].lower()
+                                   and (stage not in requirements or stage in eligible[worker])), None)
                 if next_index is None:
                     return
                 # Stagger new processes so the OS can account for the preceding

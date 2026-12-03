@@ -112,4 +112,4 @@ python -B tools/battle-solver/full_mainline.py --stage-table "$tables/stage_tabl
 
 场景准备的 `--worker-binary` 可为独立工作目录安装同源码 release worker。多批共用一台机器时，`--min-free-mib` 可按可用内存错开进程启动。用多个批次复核时，可用 `--stage` 选择特定难度档，`--draft` 指定候选编号。合并成绩时会逐项检查题面、种子、关卡数据及原生证据。输出包含逐章汇总、每个难度档的成绩表与原生战报路径。[成绩汇总工具](mainline_report.py)
 
-要把同版本关卡表中有战斗地图的活动、日常、剿灭等也算进分母，可在 `full_mainline.py` 后加 `--all-stages`；保留主线冻结输入，其他有场景的关卡用固定存档。缺地图或缺匹配场景时单列未评分，不作为败局。原生 LevelData 导出若将布尔值序列化为 0/1，用 `normalize_native_level.py --input <原始导出> --output <新文件>` 准备求解器输入，原生评分仍使用原始资源。低完整性 Worker 如需避免写入 LocalLow，可将 `DTNEXT_WORKER_SCRATCH` 设到已存在、独立且继承 Low 完整性标签的专用临时目录；不要改 Worker 或游戏目录的权限。
+要把同版本关卡表中有战斗地图的活动、日常、剿灭等也算进分母，可在 `full_mainline.py` 后加 `--all-stages`；保留主线冻结输入，其他有场景的关卡用固定存档。缺地图或缺匹配场景时单列未评分，不作为败局。多个原生槽的资源内容不一定相同。如果留存的 Unity 日志明确指出某关缺少依赖，可加 `--require-bundle <关卡ID>=<相对资源路径.ab>`，可重复传入；即使场景存在，也只将该关分配给包含这些依赖的槽。所有槽缺依赖时标为 `missing-native-dependency`，不会发起战斗。用新的输出目录复测，不混入原报告。原生 LevelData 导出若将布尔值序列化为 0/1，用 `normalize_native_level.py --input <原始导出> --output <新文件>` 准备求解器输入，原生评分仍使用原始资源。低完整性 Worker 如需避免写入 LocalLow，可将 `DTNEXT_WORKER_SCRATCH` 设到已存在、独立且继承 Low 完整性标签的专用临时目录；不要改 Worker 或游戏目录的权限。
