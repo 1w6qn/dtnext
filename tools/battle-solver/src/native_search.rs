@@ -10,7 +10,7 @@ use dtnext_data::Package;
 use serde_json::{json, Value};
 
 use crate::input::StageInfo;
-use crate::level::Geometry;
+use crate::level::{Geometry, Stage};
 use crate::model::{Deploy, Direction, Placement};
 use crate::roster::Operator;
 use crate::simulation::attack_cells;
@@ -740,11 +740,12 @@ fn feedback(result: &Value, directory: &Path) -> Feedback {
 fn leaked_types(result: &Value) -> BTreeSet<String> {
     let stats = result["statsReport"]
         .as_str()
+        .or_else(|| result["report"].as_str())
         .and_then(|path| fs::read(path).ok())
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
     stats
         .iter()
-        .flat_map(|s| s["enemyStats"].as_array())
+        .flat_map(|s| s.get("stats").unwrap_or(s)["enemyStats"].as_array())
         .flatten()
         .filter(|entry| entry["Key"]["counterType"] == "REACH_EXIT")
         .filter_map(|entry| entry["Key"]["enemyId"].as_str().map(str::to_owned))
@@ -904,6 +905,7 @@ pub fn solve(
     choices: &[Vec<Operator>],
     args: &Args,
     start: Instant,
+    static_stage: Option<&Stage>,
 ) -> Result<Value> {
     let mut units = Vec::new();
     let mut policies = Vec::new();
@@ -1091,12 +1093,34 @@ pub fn solve(
     }
     fs::create_dir(&root).with_context(|| format!("搜索输出须为新目录 {}", root.display()))?;
     let budget = usize::from(args.native_candidates);
+    let mut fixed_candidate = None;
+    let mut lightweight_evaluations = 0;
+    if let Some(stage) = static_stage {
+        let mut report = crate::lightweight_report(pkg, stage, choices, info, args)?;
+        lightweight_evaluations = report["evaluations"].as_u64().unwrap_or(0);
+        if report["status"] == "predicted" && report["expectedEnemies"] == map.expected {
+            let plan = crate::adapt::previous_formation(&report, &units).filter(|plan| {
+                !plan.is_empty()
+                    && plan.len() <= cap.min(map.deploy_limit)
+                    && plan.iter().all(|d| {
+                        map.tiles.iter().any(|&(cell, tile)| {
+                            cell == d.cell && tile.accepts(units[d.operator].placement)
+                        })
+                    })
+            });
+            if let Some(plan) = plan {
+                report["maxActions"] = args.max_actions.into();
+                report["maxSeconds"] = args.max_seconds.into();
+                fixed_candidate = Some((plan, report));
+            }
+        }
+    }
     let mut seen = BTreeSet::new();
     let mut elites: Vec<(Feedback, Vec<Deploy>)> = Vec::new();
     let mut trace = Vec::new();
     let mut best = None;
     let mut best_score = None;
-    let mut best_settled = false;
+    let mut best_generated = None;
     let mut adaptive = None;
     let mut proposal = 0;
     let mut breaches = BTreeSet::new();
@@ -1119,10 +1143,17 @@ pub fn solve(
     let shortlist_limit = workers.len().saturating_mul(2).max(24);
     let mut failed_openers = BTreeSet::<&str>::new();
     while trace.len() < budget && (proposal < draft_budget || !shortlist.is_empty()) {
-        let width = workers.len().min(budget - trace.len());
+        let width = if fixed_candidate.is_some() {
+            1
+        } else {
+            workers.len().min(budget - trace.len())
+        };
         let mut batch = Vec::new();
+        if let Some((plan, report)) = fixed_candidate.take() {
+            batch.push((1, root.join("0001"), plan, report));
+        }
         let drafts_per_worker = draft_budget.div_ceil(budget).clamp(1, 8);
-        let until = (proposal + width * drafts_per_worker).min(draft_budget);
+        let until = (proposal + (width - batch.len()) * drafts_per_worker).min(draft_budget);
         let fresh_opener =
             |plan: &[Deploy]| !failed_openers.contains(units[plan[0].operator].char_id.as_str());
         // Variations of the same opener can hide a timing or DP bottleneck.
@@ -1397,15 +1428,17 @@ pub fn solve(
                 .collect::<Vec<_>>());
             save(&path.join("candidate.json"), &report)?;
             let score = feedback(&native, &path);
-            if failed_opening(map, plan.len(), &native) {
+            let generated = report.get("prediction").is_none();
+            if generated && failed_opening(map, plan.len(), &native) {
                 failed_openers.insert(units[plan[0].operator].char_id.as_str());
             }
-            if number < budget
+            if generated
+                && number < budget
                 && proposal < draft_budget
                 && !long_fight
                 && map.civilians.is_empty()
                 && native["status"] != "verified"
-                && (best_score.is_none_or(|best| score >= best) || adaptive.is_none())
+                && (best_generated.is_none_or(|(_, best)| score >= best) || adaptive.is_none())
             {
                 adaptive = crate::adapt::Losses::from_native(&native)
                     .and_then(|loss| crate::adapt::repair(map, &units, &plan, &loss));
@@ -1449,17 +1482,21 @@ pub fn solve(
                 score.3 as f64 / 1000.0
             );
             trace.push(summary);
-            if score.0 > 0 {
+            // A failed fixed replay ranks as a result without steering the native opening.
+            if generated && score.0 > 0 {
                 elites.push((score, plan));
                 elites.sort_by_key(|e| Reverse(e.0));
                 elites.truncate(5);
             }
             let settled = info.matrix.is_some()
                 && matches!(native["status"].as_str(), Some("verified" | "not-cleared"));
-            if best_score.is_none_or(|s| (settled, score) > (best_settled, s)) {
-                best_score = Some(score);
-                best_settled = settled;
+            let rank = (settled, score);
+            if generated && best_generated.is_none_or(|best| rank > best) {
+                best_generated = Some(rank);
                 breaches = leaked_types(&native);
+            }
+            if best_score.is_none_or(|best| rank > best) {
+                best_score = Some(rank);
                 if let Some(resolved) = native["resolvedActions"].as_array() {
                     let mut actions = resolved.clone();
                     for action in &mut actions {
@@ -1527,6 +1564,9 @@ pub fn solve(
         if let Some(r) = best.as_mut() {
             r["evaluations"] = json!(trace.len());
             r["drafts"] = json!(proposal);
+            if lightweight_evaluations > 0 {
+                r["lightweightEvaluations"] = json!(lightweight_evaluations);
+            }
             r["nativeRuns"] = json!(runs);
             r["searchSeed"] = json!(seed);
             r["prunedAfterDefeat"] = json!(pruned);
