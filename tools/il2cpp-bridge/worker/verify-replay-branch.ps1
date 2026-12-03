@@ -56,9 +56,11 @@ try {
         $workerArgs = @('--report',('"' + $report + '"'),'--timeout-seconds','38','--script',('"' + $script + '"'),'--owned-process-exit')
         $p = Start-Process -FilePath (Join-Path $stageDir 'worker.exe') -WorkingDirectory $stageDir -ArgumentList $workerArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
         if (-not $p.WaitForExit(45000)) { $p.Kill(); $p.WaitForExit(); throw "$mode Worker timed out." }
-        if ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) { throw "$mode Worker stopped before it produced evidence; see $dir" }
+        if (-not (Test-Path -LiteralPath $report)) { throw "$mode Worker stopped before it produced evidence (exit $($p.ExitCode)); see $dir" }
         $hostResult = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-        if ($hostResult.status -ne 'passed') { throw "$mode Worker did not pass; see $report" }
+        if ($p.ExitCode -ne 0 -or $hostResult.status -ne 'passed') {
+            throw "$mode Worker failed (exit $($p.ExitCode)): $($hostResult.details.error); see $report"
+        }
     }
 } finally {
     $env:TEMP = $oldTemp; $env:TMP = $oldTmp; $env:TMPDIR = $oldTmpDir
