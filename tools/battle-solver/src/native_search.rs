@@ -477,11 +477,20 @@ fn make_plan(
     let mut emergency = Vec::new();
     let mut stances = Vec::new();
     let mut wait = BTreeMap::new();
+    let actions = &actions[..actions.len().min(usize::from(args.max_actions))];
+    let deadline = f64::from(args.max_seconds);
+    let mut times = deploy_times(map, units, actions);
+    if times.last().is_some_and(|&at| at > deadline) {
+        // These timestamps only order the native on-ready queue. Passive DP
+        // cannot rule out deployments funded by skills, kills or stage effects.
+        for (i, at) in times.iter_mut().enumerate() {
+            *at = (3 + 2 * i) as f64 / 10.0;
+        }
+    }
     for (d, at) in actions
         .iter()
-        .zip(deploy_times(map, units, actions))
-        .take(usize::from(args.max_actions))
-        .take_while(|(_, t)| *t <= f64::from(args.max_seconds))
+        .zip(times)
+        .take_while(|(_, at)| *at <= deadline)
     {
         let op = &units[d.operator];
         squad.push(member(op));
