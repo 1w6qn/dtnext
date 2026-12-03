@@ -15,7 +15,9 @@ pub struct LocalService {
     pub work: PathBuf,
     pub log: PathBuf,
     pub manage_port: u16,
+    pub game_port: u16,
     pub stopping: bool,
+    pub writable: bool,
 }
 impl LocalService {
     pub fn start(
@@ -25,9 +27,12 @@ impl LocalService {
         manage: u16,
         maxed: bool,
         regulation: Option<&Path>,
+        writable: bool,
     ) -> Result<Self> {
         let profile = if maxed { "maxed" } else { "normal" };
-        Self::start_profile(repo, release, game, manage, maxed, profile, regulation)
+        Self::start_profile(
+            repo, release, game, manage, maxed, profile, regulation, writable,
+        )
     }
     fn start_profile(
         repo: &Path,
@@ -37,6 +42,7 @@ impl LocalService {
         maxed: bool,
         profile: &str,
         regulation: Option<&Path>,
+        writable: bool,
     ) -> Result<Self> {
         ensure!(
             game >= 1024 && manage >= 1024 && game != manage,
@@ -107,11 +113,12 @@ region = "cn"
 mode = "current"
 [manage]
 listen = "127.0.0.1:{manage}"
-readonly = true
+readonly = {readonly}
 token_file = "state/admin-token"
 health_public = true
 "#,
-            root = path(root)?
+            root = path(root)?,
+            readonly = !writable
         );
         fs::write(&config, text)?;
         let mut command = backend::app_command(repo, "target/debug/dtnext.exe")?;
@@ -136,7 +143,9 @@ health_public = true
             work,
             log,
             manage_port: manage,
+            game_port: game,
             stopping: false,
+            writable,
         })
     }
     pub fn id(&self) -> u32 {
@@ -165,6 +174,25 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    fn copy_fixture(src: &Path, dst: &Path) {
+        fs::create_dir(dst).expect("fresh fixture directory");
+        for item in fs::read_dir(src).expect("read fixture directory") {
+            use std::os::windows::fs::MetadataExt;
+            let item = item.expect("fixture entry");
+            if item.file_name() == "admin-token" {
+                continue;
+            }
+            let md = fs::symlink_metadata(item.path()).expect("fixture metadata");
+            assert_eq!(md.file_attributes() & 0x400, 0, "fixture reparse point");
+            let output = dst.join(item.file_name());
+            if md.is_dir() {
+                copy_fixture(&item.path(), &output);
+            } else if md.is_file() {
+                fs::copy(item.path(), output).expect("copy isolated fixture");
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires a locally staged DTNext release and server executable"]
     fn starts_and_stops_the_local_server() {
@@ -184,9 +212,28 @@ mod tests {
         );
         drop((a, b));
         let smoke_profile = format!("smoke-{game}-{manage}-{}", std::process::id());
-        let mut server =
-            LocalService::start_profile(&repo, release, game, manage, false, &smoke_profile, None)
-                .expect("start local server");
+        let fixture = std::env::var_os("DTNEXT_GPUI_TEST_LEGACY_SAVE").map(PathBuf::from);
+        if let Some(fixture) = &fixture {
+            let src = fixture.canonicalize().expect("legacy fixture path");
+            assert!(src.starts_with(repo.join("tmp")) && src.ends_with("state"));
+            let work = backend::subdirs(
+                &repo,
+                &["run", "native-gpui", "service", &release.id, &smoke_profile],
+            )
+            .expect("isolated test profile");
+            copy_fixture(&src, &work.join("state"));
+        }
+        let mut server = LocalService::start_profile(
+            &repo,
+            release,
+            game,
+            manage,
+            false,
+            &smoke_profile,
+            None,
+            fixture.is_some(),
+        )
+        .expect("start local server");
         let start = Instant::now();
         while ![game, manage]
             .into_iter()
@@ -204,7 +251,7 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(250));
         }
-        let query = |kind: &str, key: Option<&str>| {
+        let request = |server: &LocalService, kind: &str, key: Option<&str>, extra: &[&str]| {
             let mut cmd = backend::command(Path::new("pwsh.exe"), &repo);
             backend::scratch_environment(&mut cmd, &repo.join("tmp/gpui-build"));
             cmd.args(["-NoLogo", "-NoProfile", "-File"])
@@ -224,9 +271,11 @@ mod tests {
             if let Some(key) = key {
                 cmd.args(["-Key", key]);
             }
-            cmd.output().expect("run read-only query")
+            cmd.args(extra).output().expect("run desktop query")
         };
-        let output = query("overview", None);
+        let query =
+            |kind: &str, key: Option<&str>, extra: &[&str]| request(&server, kind, key, extra);
+        let output = query("overview", None, &[]);
         assert!(
             output.status.success(),
             "overview query failed: {}",
@@ -243,7 +292,7 @@ mod tests {
             ("stronghold", None),
             ("stronghold", Some("100001")),
         ] {
-            let output = query(kind, key);
+            let output = query(kind, key, &[]);
             if kind == "stronghold" && !require_stronghold && !output.status.success() {
                 assert!(
                     String::from_utf8_lossy(&output.stderr).contains("HTTP 503"),
@@ -268,12 +317,122 @@ mod tests {
             "stronghold-player",
             "stronghold",
         ] {
-            let invalid = query(kind, Some("bad/key"));
+            let invalid = query(kind, Some("bad/key"), &[]);
             assert!(
                 !invalid.status.success(),
                 "{kind} did not reject an invalid identifier"
             );
         }
+        let continuity = if fixture.is_some() {
+            let reply = |kind: &str, uid: Option<&str>, args: &[&str]| -> serde_json::Value {
+                let out = query(kind, uid, args);
+                assert!(
+                    out.status.success(),
+                    "{kind}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                serde_json::from_slice(&out.stdout).expect("backup JSON")
+            };
+            // The list endpoint reports residents only; restored profiles start cold.
+            let fixture_uid =
+                std::env::var("DTNEXT_GPUI_TEST_LEGACY_UID").expect("fixture player UID");
+            let uid = fixture_uid.as_str();
+            let before = reply("player-status", Some(uid), &[]);
+            if let Some(source) = std::env::var_os("DTNEXT_GPUI_TEST_IMPORT_FILE") {
+                let source = PathBuf::from(source)
+                    .canonicalize()
+                    .expect("import fixture");
+                assert!(source.starts_with(repo.join("tmp")) && source.is_file());
+                let path = crate::path_text(&source);
+                let existing = reply("import-preview", Some(uid), &["-SaveFile", &path]);
+                assert_eq!(existing["existed"], true);
+                let new = reply(
+                    "import-preview",
+                    Some("gpui-fresh-save-test"),
+                    &["-SaveFile", &path],
+                );
+                assert_eq!(new["existed"], false);
+                assert_eq!(new["sourceHash"], existing["sourceHash"]);
+                let invalid = query(
+                    "import-create",
+                    Some("gpui-fresh-save-test"),
+                    &["-SaveFile", &path, "-SourceHash", &"0".repeat(64)],
+                );
+                assert!(!invalid.status.success());
+                assert!(String::from_utf8_lossy(&invalid.stderr).contains("源存档已改变"));
+                if std::env::var_os("DTNEXT_GPUI_TEST_MUTATIONS").is_some() {
+                    let target = "gpui-fresh-save-test";
+                    let source_hash = new["sourceHash"].as_str().expect("source hash");
+                    let created = reply(
+                        "import-create",
+                        Some(target),
+                        &["-SaveFile", &path, "-SourceHash", source_hash],
+                    );
+                    assert_eq!(created["applied"], true);
+                    let initial = reply("player-status", Some(target), &[])["json"].clone();
+                    let mut changed: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&source).unwrap()).unwrap();
+                    changed["status"]["nickName"] = "GPUI replaced fixture".into();
+                    let changed_path = server.work.join("test-replacement.json");
+                    fs::write(&changed_path, serde_json::to_vec(&changed).unwrap()).unwrap();
+                    let changed_path = crate::path_text(&changed_path);
+                    let replacement = reply(
+                        "import-preview",
+                        Some(target),
+                        &["-SaveFile", &changed_path],
+                    );
+                    let hash = replacement["sourceHash"]
+                        .as_str()
+                        .expect("replacement hash");
+                    assert_eq!(replacement["existed"], true);
+                    let applied = reply(
+                        "import-replace",
+                        Some(target),
+                        &["-SaveFile", &changed_path, "-SourceHash", hash],
+                    );
+                    assert_eq!(applied["applied"], true);
+                    let after = reply("player-status", Some(target), &[]);
+                    assert_eq!(after["json"]["nickName"], "GPUI replaced fixture");
+                    let backups = reply("backups", Some(target), &[]);
+                    let backup = backups["entries"][0]["id"]
+                        .as_str()
+                        .expect("automatic backup");
+                    let diff = reply("backup-preview", Some(target), &["-BackupId", backup]);
+                    assert_eq!(diff["canRestore"], true);
+                    let guard = diff["guard"].as_str().expect("restore guard");
+                    let restored = reply(
+                        "backup-restore",
+                        Some(target),
+                        &["-BackupId", backup, "-Guard", guard],
+                    );
+                    assert_eq!(restored["applied"], true);
+                    let original = reply("player-status", Some(target), &[]);
+                    assert_eq!(original["json"]["nickName"], initial["nickName"]);
+                }
+            }
+            let list = reply("backups", Some(uid), &[]);
+            let id = list["nextId"].as_str().expect("backup ID");
+            let created = reply("backup-create", Some(uid), &["-BackupId", id]);
+            assert_eq!(created["backup"]["id"], id);
+            let preview = reply("backup-preview", Some(uid), &["-BackupId", id]);
+            assert_eq!(preview["uid"], uid);
+            assert_eq!(preview["equal"], true);
+            let invalid = query(
+                "backup-restore",
+                Some(uid),
+                &["-BackupId", id, "-Guard", &"a".repeat(64)],
+            );
+            assert!(!invalid.status.success(), "stale guard must be rejected");
+            let deleted = reply("backup-delete", Some(uid), &["-BackupId", id]);
+            assert_eq!(deleted["id"], id);
+            assert_eq!(
+                before["json"],
+                reply("player-status", Some(uid), &[])["json"]
+            );
+            Some((fixture_uid, before))
+        } else {
+            None
+        };
         server.stop();
         let start = Instant::now();
         loop {
@@ -291,6 +450,54 @@ mod tests {
                 server.log
             );
             thread::sleep(Duration::from_millis(200));
+        }
+        if let Some((uid, before)) = continuity {
+            drop(server);
+            let mut restarted = LocalService::start_profile(
+                &repo,
+                release,
+                game,
+                manage,
+                false,
+                &smoke_profile,
+                None,
+                false,
+            )
+            .expect("restart same copied profile in readonly mode");
+            let deadline = Instant::now() + Duration::from_secs(50);
+            while TcpStream::connect((Ipv4Addr::LOCALHOST, manage)).is_err() {
+                assert!(Instant::now() < deadline, "restart startup timed out");
+                thread::sleep(Duration::from_millis(250));
+            }
+            let output = request(&restarted, "player-status", Some(&uid), &[]);
+            assert!(
+                output.status.success(),
+                "restart: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let after: serde_json::Value =
+                serde_json::from_slice(&output.stdout).expect("restart JSON");
+            assert_eq!(after["json"], before["json"]);
+            let readonly = request(
+                &restarted,
+                "backup-create",
+                Some(&uid),
+                &["-BackupId", &"b".repeat(32)],
+            );
+            assert!(
+                !readonly.status.success(),
+                "readonly GPUI instance accepted writes"
+            );
+            restarted.stop();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(status) = restarted.status().expect("restart status") {
+                    assert!(status.success());
+                    break;
+                }
+                assert!(Instant::now() < deadline, "restart shutdown timed out");
+                thread::sleep(Duration::from_millis(200));
+            }
         }
     }
 }

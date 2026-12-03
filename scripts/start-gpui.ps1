@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([switch]$BuildOnly, [switch]$Offline, [switch]$Check, [switch]$Test)
+param([switch]$BuildOnly, [switch]$Offline, [switch]$Check, [switch]$Test, [switch]$History)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -36,7 +36,7 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     if (-not $BuildOnly -and -not $Check -and -not $Test) {
-        & $bin
+        if ($History) { & $bin --history } else { & $bin }
         exit $LASTEXITCODE
     }
 } finally { Pop-Location }
