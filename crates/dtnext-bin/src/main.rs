@@ -111,6 +111,9 @@ struct Args {
     /// 检查漫游期次、存档时钟和清单，不启动服务。
     #[arg(long, requires_all = ["history_activity", "history_assets"], conflicts_with_all = ["listen", "seed_save", "history_roster", "history_parent_stdin"])]
     history_check: bool,
+    /// 只检查本地已缓存的历史清单，不下载或写入。
+    #[arg(long, requires = "history_check")]
+    history_cache_only: bool,
     /// 给新漫游槽提供只包含拥有干员 ID 的 JSON 数组。
     #[arg(long, requires = "history_activity", conflicts_with = "seed_save")]
     history_roster: Option<std::path::PathBuf>,
@@ -214,7 +217,7 @@ async fn main() -> anyhow::Result<()> {
         let package = history_package.as_deref().context("history package required")?;
         let (time, saved) = history.inspect(package, history_root, history_slot)?;
         let selection = history_selection(&args, history, time).context("history asset platform required")?;
-        let assets = dtnext_net::assets::history::check(selection).await?;
+        let assets = dtnext_net::assets::history::check(selection, args.history_cache_only).await?;
         println!("{}", serde_json::json!({
             "activity": args.history_activity, "slot": history_slot, "time": time,
             "savedTime": saved, "contentHash": package.content_hash, "assets": assets,

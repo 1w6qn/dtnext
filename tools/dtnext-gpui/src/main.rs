@@ -32,20 +32,22 @@ const BLUE: u32 = 0x3272cc;
 enum Page {
     Launch,
     Releases,
+    History,
     Solve,
     Replay,
     Planner,
     Inspection,
     Legacy,
 }
-const NAV: [(Page, &str); 7] = [
+const NAV: [(Page, &str); 8] = [
     (Page::Launch, "00　本机服务"),
     (Page::Releases, "01　资源发布"),
     (Page::Solve, "02　战斗求解"),
     (Page::Replay, "03　回放检查"),
     (Page::Planner, "04　基建规划"),
     (Page::Inspection, "05　只读诊断"),
-    (Page::Legacy, "06　原控制台"),
+    (Page::History, "06　历史活动"),
+    (Page::Legacy, "07　原控制台"),
 ];
 #[derive(Clone, Copy)]
 enum Field {
@@ -53,6 +55,10 @@ enum Field {
     ManagePort,
     GameDir,
     ReleaseRoot,
+    HistorySearch,
+    HistoryActivity,
+    HistorySlot,
+    HistoryDay,
     Stage,
     Roster,
     Levels,
@@ -69,6 +75,7 @@ enum ReportKind {
     Solve,
     Plan,
     History,
+    HistoryCheck,
     Inspection,
 }
 struct Running {
@@ -89,6 +96,14 @@ struct Desktop {
     manage_port: Entity<InputState>,
     game_dir: Entity<InputState>,
     release_root: Entity<InputState>,
+    history_search: Entity<InputState>,
+    history_activity: Entity<InputState>,
+    history_slot: Entity<InputState>,
+    history_day: Entity<InputState>,
+    history_rewards: bool,
+    history_standalone: bool,
+    history_results: Vec<(String, String)>,
+    history_filter: String,
     stage: Entity<InputState>,
     roster: Entity<InputState>,
     levels: Entity<InputState>,
@@ -139,6 +154,14 @@ impl Desktop {
             manage_port: input(window, cx, "管理端口", "18444".into()),
             game_dir: input(window, cx, "可留空自动检测", empty.clone()),
             release_root: input(window, cx, "资源发布根目录", path_text(&releases)),
+            history_search: input(window, cx, "搜索活动名称或 ID", empty.clone()),
+            history_activity: input(window, cx, "活动 ID", empty.clone()),
+            history_slot: input(window, cx, "存档槽名", "default".into()),
+            history_day: input(window, cx, "留空继续已有进度；否则 1–366", empty.clone()),
+            history_rewards: false,
+            history_standalone: false,
+            history_results: Vec::new(),
+            history_filter: String::new(),
             stage: input(window, cx, "例如 1-7 或 main_01-07", empty.clone()),
             roster: input(window, cx, "存档或干员名单 JSON", empty.clone()),
             levels: input(window, cx, "同版本 LevelData 目录或 JSON", empty.clone()),
@@ -170,6 +193,10 @@ impl Desktop {
             Field::ManagePort => &self.manage_port,
             Field::GameDir => &self.game_dir,
             Field::ReleaseRoot => &self.release_root,
+            Field::HistorySearch => &self.history_search,
+            Field::HistoryActivity => &self.history_activity,
+            Field::HistorySlot => &self.history_slot,
+            Field::HistoryDay => &self.history_day,
             Field::Stage => &self.stage,
             Field::Roster => &self.roster,
             Field::Levels => &self.levels,
@@ -189,6 +216,7 @@ impl Desktop {
         if self.running.is_some() || self.service.is_some() {
             return;
         }
+        self.history_results.clear();
         let old = self.releases.get(self.selected).map(|r| r.id.clone());
         match backend::local(&self.value(Field::ReleaseRoot, cx))
             .and_then(|p| backend::releases(&p))
@@ -264,7 +292,7 @@ impl Desktop {
                 backend::app_command(&self.repo, "target/debug/dtnext-base-plan.exe")?,
                 "base-plan",
             ),
-            ReportKind::History => (
+            ReportKind::History | ReportKind::HistoryCheck => (
                 backend::app_command(&self.repo, "target/debug/dtnext.exe")?,
                 "history",
             ),
@@ -322,6 +350,49 @@ impl Desktop {
                 cmd.arg("--package")
                     .arg(&release.package)
                     .args(["--history-list", "--history-list-json"]);
+            }
+            ReportKind::HistoryCheck => {
+                let activity = self.value(Field::HistoryActivity, cx);
+                let slot = self.value(Field::HistorySlot, cx);
+                let day = self.value(Field::HistoryDay, cx);
+                ensure!(
+                    history_key(&activity) && history_key(&slot),
+                    "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
+                );
+                ensure!(
+                    day.is_empty() || !self.history_rewards,
+                    "指定日期与领奖期不能同时使用"
+                );
+                let root = if self.history_standalone {
+                    "run/activity-history"
+                } else {
+                    "run/native-gui/history"
+                };
+                let saves = self.repo.join(root);
+                let archive = self.repo.join("data/resource-cache/resource-history");
+                cmd.arg("--package")
+                    .arg(path_text(&release.package))
+                    .args([
+                        "--history-activity",
+                        &activity,
+                        "--history-slot",
+                        &slot,
+                        "--history-assets",
+                        "windows",
+                        "--history-check",
+                        "--history-cache-only",
+                    ])
+                    .arg("--history-root")
+                    .arg(path_text(&saves))
+                    .arg("--history-asset-root")
+                    .arg(path_text(&archive));
+                if self.history_rewards {
+                    cmd.arg("--history-rewards");
+                } else if !day.is_empty() {
+                    let day: u32 = day.parse().context("活动日须为 1–366 的整数")?;
+                    ensure!((1..=366).contains(&day), "活动日须为 1–366 的整数");
+                    cmd.arg("--history-day").arg(day.to_string());
+                }
             }
         }
         Ok((cmd, backend::report_dir(&self.repo, stem)?))
@@ -444,6 +515,22 @@ impl Desktop {
                     let result = backend::read_json(&task.path, 24 * 1024 * 1024);
                     match result.and_then(|r| match task.kind {
                         ReportKind::Solve => backend::solver_result(&r),
+                        ReportKind::History if status.success() => {
+                            let rows = r["activities"].as_array().context("活动目录格式错误")?;
+                            self.history_results = rows
+                                .iter()
+                                .filter_map(|row| {
+                                    Some((
+                                        row["id"].as_str()?.to_owned(),
+                                        row["name"].as_str()?.to_owned(),
+                                    ))
+                                })
+                                .collect();
+                            Ok(vec![format!(
+                                "找到 {} 个已结束活动，可按名称或 ID 筛选。",
+                                self.history_results.len()
+                            )])
+                        }
                         _ => Ok(preview(&r, 120)),
                     }) {
                         Ok(lines) => {
@@ -573,6 +660,13 @@ impl Desktop {
         };
         cx.notify();
     }
+}
+
+fn history_key(value: &str) -> bool {
+    (1..=96).contains(&value.len())
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
 fn preview(v: &serde_json::Value, count: usize) -> Vec<String> {
@@ -740,6 +834,9 @@ impl Render for Desktop {
                             ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.running.is_none() && this.service.is_none() {
+                                    if this.selected != i {
+                                        this.history_results.clear();
+                                    }
                                     this.selected = i;
                                     cx.notify();
                                 }
@@ -824,6 +921,59 @@ impl Render for Desktop {
                         ),
                     ),
             ),
+            Page::History => {
+                let mut view = card("历史活动", "从所选发布读取目录。离线检查只读取现有槽和已缓存的清单，不下载资源、不启动游戏。")
+                    .child(self.row("名称或 ID", Field::HistorySearch, None, cx))
+                    .child(div().flex().gap_2()
+                        .child(button("history-load", "加载目录", true, !busy && picked.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::History, cx))))
+                        .child(button("history-filter", "筛选", false, !self.history_results.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.history_filter = this.value(Field::HistorySearch, cx).to_lowercase();
+                                cx.notify();
+                            }))))
+                    .child(self.row("活动 ID", Field::HistoryActivity, None, cx))
+                    .child(self.row("存档槽", Field::HistorySlot, None, cx))
+                    .child(self.row("活动日", Field::HistoryDay, None, cx))
+                    .child(div().flex().flex_wrap().gap_2()
+                        .child(button("history-root", if self.history_standalone { "存档：独立历史入口" } else { "存档：旧桌面入口" }, false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| { this.history_standalone = !this.history_standalone; cx.notify(); })))
+                        .child(button("history-phase", if self.history_rewards { "时段：领奖期" } else { "时段：活动进行期" }, false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| { this.history_rewards = !this.history_rewards; cx.notify(); })))
+                        .child(button("history-check", "检查所选活动", true, !busy && picked.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::HistoryCheck, cx)))));
+                let matching = self.history_results.iter().filter(|(id, name)| {
+                    id.to_lowercase().contains(&self.history_filter)
+                        || name.to_lowercase().contains(&self.history_filter)
+                });
+                if !self.history_results.is_empty() {
+                    view = view.child(format!(
+                        "匹配 {} 项，最多显示前 20 项。",
+                        matching.clone().count()
+                    ));
+                }
+                for (i, (id, name)) in matching.take(20).enumerate() {
+                    let chosen = id.clone();
+                    view = view.child(
+                        div()
+                            .id(("history-result", i))
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(SURFACE))
+                            .cursor_pointer()
+                            .child(format!("{name} · {id}"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.running.is_none() {
+                                    this.history_activity.update(cx, |input, cx| {
+                                        input.set_value(chosen.clone(), window, cx)
+                                    });
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+                view
+            }
             Page::Replay => card(
                 "战斗回放检查",
                 "读取已经生成的 Journal 或原生结果，不重放、不提交结算。",
@@ -979,6 +1129,7 @@ fn find_repo() -> Result<PathBuf> {
 }
 
 struct Smoke {
+    history: bool,
     resource_root: String,
     stage: String,
     roster: String,
@@ -992,24 +1143,37 @@ impl Smoke {
         let Some(flag) = args.next() else {
             return Ok(None);
         };
-        ensure!(flag == "--smoke-solve", "未知启动选项：{flag}");
+        let history = flag == "--smoke-history";
+        ensure!(history || flag == "--smoke-solve", "未知启动选项：{flag}");
         let mut next = || {
             args.next()
                 .context("需要资源根目录、关卡、存档、地图、Worker 和临时目录")
         };
         let result = Self {
+            history,
             resource_root: next()?,
             stage: next()?,
-            roster: next()?,
-            levels: next()?,
-            worker: next()?,
-            scratch: next()?,
+            roster: if history { String::new() } else { next()? },
+            levels: if history { String::new() } else { next()? },
+            worker: if history { String::new() } else { next()? },
+            scratch: if history { String::new() } else { next()? },
         };
         ensure!(args.next().is_none(), "冒烟验证参数过多");
         Ok(Some(result))
     }
     fn start(self, window: &mut Window, desktop: &Entity<Desktop>, cx: &mut App) {
         desktop.update(cx, |ui, cx| {
+            if self.history {
+                ui.release_root.update(cx, |input, cx| {
+                    input.set_value(self.resource_root, window, cx)
+                });
+                ui.history_activity
+                    .update(cx, |input, cx| input.set_value(self.stage, window, cx));
+                ui.page = Page::History;
+                ui.refresh_releases(cx);
+                ui.run(ReportKind::HistoryCheck, cx);
+                return;
+            }
             for (field, value) in [
                 (Field::ReleaseRoot, self.resource_root),
                 (Field::Stage, self.stage),
@@ -1081,6 +1245,7 @@ fn main() -> Result<()> {
                     });
                 }
                 if let Some(smoke) = smoke {
+                    let history = smoke.history;
                     smoke.start(window, &desktop, cx);
                     let last = desktop.downgrade();
                     let timer = cx.background_executor().clone();
@@ -1095,10 +1260,14 @@ fn main() -> Result<()> {
                                     }
                                     return None;
                                 }
-                                let ok = ui
-                                    .report
-                                    .first()
-                                    .is_some_and(|s| s.contains("原生独立回放已达标"));
+                                let ok = if history {
+                                    ui.status == "报告已生成。"
+                                        && ui.report.iter().any(|s| s.contains("\"resVersion\""))
+                                } else {
+                                    ui.report
+                                        .first()
+                                        .is_some_and(|s| s.contains("原生独立回放已达标"))
+                                };
                                 Some((ok, ui.output_dir.clone(), ui.status.clone()))
                             }) else {
                                 break;
@@ -1107,7 +1276,12 @@ fn main() -> Result<()> {
                                 success_flag.store(!ok, Ordering::Relaxed);
                                 if ok {
                                     println!(
-                                        "PASS: GPUI native solver / {}",
+                                        "PASS: GPUI {} / {}",
+                                        if history {
+                                            "offline history"
+                                        } else {
+                                            "native solver"
+                                        },
                                         dir.expect("report directory").display()
                                     );
                                 } else {

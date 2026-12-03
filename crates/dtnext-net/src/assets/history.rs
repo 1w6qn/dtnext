@@ -210,15 +210,15 @@ fn activity_present(name: &str, activity: &str) -> bool {
 // Git dates can lag a publish; the dated CDN key supplies the build-time bound.
 // Even within that bound, only a manifest naming the requested event is usable.
 pub async fn load(selection: Selection<'_>) -> Result<Distribution> {
-    select(selection, true).await
+    select(selection, true, false).await
 }
 
 /// 验证并缓存缺失清单，但不打开对象缓存或创建服务实例。
-pub async fn check(selection: Selection<'_>) -> Result<serde_json::Value> {
-    select(selection, false).await?.preparation_report()
+pub async fn check(selection: Selection<'_>, cache_only: bool) -> Result<serde_json::Value> {
+    select(selection, false, cache_only).await?.preparation_report()
 }
 
-async fn select(selection: Selection<'_>, serve: bool) -> Result<Distribution> {
+async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Result<Distribution> {
     let platform_root = selection.root.join(selection.platform.as_str());
     let versions = entries(&selection, &platform_root)?;
     let cdn = index::cdn_host(AssetRegion::Cn);
@@ -228,6 +228,10 @@ async fn select(selection: Selection<'_>, serve: bool) -> Result<Distribution> {
         let dir = platform_root.join("CN").join(&entry.version);
         let path = dir.join("hot_update_list.json");
         let local = matches!(index::read_small(&path), Ok(ref raw) if entry.verify(raw).is_ok());
+        if cache_only && !local {
+            mismatches.push(format!("{}: 本地清单缺失或校验失败（离线检查）", entry.version));
+            continue;
+        }
         let raw = if local {
             let raw = index::read_small(&path)?;
             entry.verify(&raw)?;

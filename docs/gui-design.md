@@ -65,10 +65,16 @@ pwsh -NoProfile -STA -File scripts/start-gui.ps1
 
 ### GPUI 预览入口
 
-`start-gpui.cmd` 启动独立的 Rust GPUI 窗口，现覆盖本机服务启停、资源发布选择、历史活动导出、原生战斗求解、回放 JSON 检查、离线基建规划和客户端/服务只读诊断。资源、名单、Worker 和临时目录仍走相同的版本与非 C 盘约束。GUI 不改存档；原生复验仍复用已有求解器适配器。
+`start-gpui.cmd` 启动独立的 Rust GPUI 窗口，现覆盖本机服务启停、资源发布选择、历史活动目录与离线预检查、原生战斗求解、回放 JSON 检查、离线基建规划和客户端/服务只读诊断。资源、名单、Worker 和临时目录仍走相同的版本与非 C 盘约束。GUI 不改存档；原生复验仍复用已有求解器适配器。
 
 WinForms 的 `start-gui.cmd` 仍是默认入口。客户端切服和启动、插件修改、历史活动漫游和存档管理尚未迁移，可在 GPUI 内选择「原控制台」。GPUI 本机服务默认绑定回环，使用与 WinForms 隔离的存档，管理面只读。GPUI 使用独立 Cargo 工程，Windows 首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK，不影响原有服务端的 MinGW 构建。`start-gpui.cmd -BuildOnly` 仅编译，依赖缓存后可加 `-Offline`。GPUI 的编译产物与运行报告分别位于 D 盘仓库的 `target/gpui` 与 `run/native-gpui`。
 
+
+#### WinForms 移除的验收条件
+
+- 历史活动页支持按名称或 ID 筛选，选择活动日或领奖期，并从两条旧入口各自的根目录读取指定槽：桌面为 `run/native-gui/history`，独立入口为 `run/activity-history`。离线检查不拷贝或新建槽，不下载清单，也不回退到错误期次；需新版 `dtnext.exe`。仍需验证恢复已有槽、仅为该次漫游启动服务、游戏退出后正常停服与还原连接，以及独立入口迁移。
+- 对照旧控制台逐项验收：常规和满配档、客户端检测/版本/启动与连接切换、桥版本清单、内置插件启停、资源发布和分发 TOML 诊断、玩家与内容查询、抓包、卫戍规程与房间查询、带预览/冲突保护的玩家写入和备份操作、构建工具及服务/工具日志。没有对应 GPUI 流程之前，不移除旧入口。
+- 在隔离副本中检查旧版普通档、满配档和漫游槽的读取、重启后保留状态以及异常退出时的清理；不能用新建空档代替迁移验证。所有必要路径通过 Windows 回归后，`start-gui.cmd` 和 `start-history.cmd` 改为 GPUI 入口，移除仅 WinForms 使用的实现，保留共用后端和现有运行数据。
 
 ## 游戏内 Lua 控制台
 
