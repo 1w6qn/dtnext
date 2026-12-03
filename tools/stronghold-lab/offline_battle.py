@@ -1,6 +1,7 @@
 
-"""Pass the empty-board Regulation round 1 fixture into isolated native Unity."""
+"""Run isolated native Unity checks for Regulation and its teaching battle."""
 
+import base64
 import hashlib
 import importlib.util
 import json
@@ -13,8 +14,16 @@ from wave_eval import connect, enter_battle, source_receipts
 
 BRIDGE = Path(__file__).resolve().parents[1] / "il2cpp-bridge"
 TASK = BRIDGE / "lua" / "worker" / "stronghold_offline_input.lua"
+M01_TASK = TASK.with_name("stronghold_m01_scene_probe.lua")
+PRESENTATION = TASK.with_name("presentation.lua")
 SCHEMA = "dtnext-offline-stronghold-input-v1"
+M01_SCHEMA = "stronghold-m01-bootstrap-v1"
 ASSEMBLY = "cf7956bf88a61986859ef55c026d231713e2d12cf69ffd9a19779ab491cf76ff"
+MAX_STAGE_MANIFEST_BYTES = 8 * 1024 * 1024
+M01_RESOURCE_INDEX_SHA256 = "f5d0009a16adadf90d27e6a211af5716ae34c7eea982ce6dfc23dbaf9cc6103d"
+RESOURCE_FAILURES = ("can not load assetbundle:", "failed to read data for the assetbundle",
+                     "; failed to load asset:", "[objectpool] failed to create new object:")
+MAX_SCENE_INPUT_BYTES = 256 * 1024
 
 
 def need(condition, message):
@@ -32,8 +41,8 @@ def native_runner():
 def verify_stage(stage, output):
     manifest_path = stage / "stage-manifest.json"
     with manifest_path.open("rb") as stream:
-        content = stream.read(2 * 1024 * 1024 + 1)
-    need(len(content) <= 2 * 1024 * 1024, "stage manifest exceeds 2 MiB")
+        content = stream.read(MAX_STAGE_MANIFEST_BYTES + 1)
+    need(len(content) <= MAX_STAGE_MANIFEST_BYTES, "stage manifest exceeds 8 MiB")
     manifest = json.loads(content.decode("utf-8-sig"))
     source = Path(manifest["gameDir"]).resolve(strict=True)
     need(manifest.get("schemaVersion") == 1 and manifest.get("engineReady") is False
@@ -66,6 +75,7 @@ def audit_resources(stage, reference):
     required = [
         expected["manifestName"],
         "activity/[uc]act3autochess.ab",
+        "battle/prefabs/[uc]skills.ab",
         f"scenes/{base}/level_act3autochess_m01.ab",
         *(f"battle/prefabs/levelprefabs/{base}/level_act3autochess_m01_sub_{n:02}/"
           f"level_act3autochess_m01_sub_{n:02}.ab" for n in range(1, 4)),
@@ -73,12 +83,91 @@ def audit_resources(stage, reference):
     reference_names = {row["name"] for row in expected["abInfos"]}
     need(set(required).issubset(reference_names), "reference does not describe the V3_1 M01 resource set")
     missing = [name for name in required if not (root / name).is_file()]
-    matched = all(expected.get(key) == staged.get(key)
-                  for key in ("versionId", "manifestName", "manifestVersion"))
+    matched = expected_hash == staged_hash
     return {"revisionMatched": matched, "missing": missing,
             "referenceVersionId": expected.get("versionId"), "stagedVersionId": staged.get("versionId"),
             "referenceManifestName": expected["manifestName"], "stagedManifestName": staged["manifestName"],
             "referenceListSha256": expected_hash, "stagedListSha256": staged_hash}
+
+
+def regulation_snapshot(path, *, run_battle):
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_SCENE_INPUT_BYTES + 1)
+    need(0 < len(raw) <= MAX_SCENE_INPUT_BYTES, "invalid Regulation scene input size")
+    value = json.loads(raw.decode("utf-8-sig"))
+    bodies = ("allStateSync", "sceneStatus", "prepareStatus") if run_battle else ("allStateSync", "sceneStatus")
+    need(isinstance(value, dict) and {"sceneId", *bodies} <= set(value) <= {"sceneId", *bodies, "prepareStatus"},
+         "Regulation scene input requires sceneId and the same scene's 300 and 302 message bodies")
+    need(isinstance(value["sceneId"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value["sceneId"]),
+         "invalid Regulation scene ID")
+    for name in bodies:
+        encoded = value[name]
+        need(isinstance(encoded, str) and encoded.isascii() and bool(base64.b64decode(encoded, validate=True)),
+             f"{name} must contain an explicit Base64 message body")
+    return value, hashlib.sha256(raw).hexdigest()
+
+
+def probe_m01_scene(stage, output, *, training=True, run_battle=False, resource_index=None, snapshot=None):
+    need(snapshot is None or not training, "Regulation scene input requires regulation mode")
+    need(not run_battle or training or snapshot is not None, "Regulation self battle requires a scene snapshot")
+    stage, output = stage.resolve(strict=True), output.resolve()
+    need(not output.exists(), "output already exists")
+    manifest_hash = verify_stage(stage, output)
+    index = stage / "worker_Data" / "StreamingAssets" / "AB" / "Windows" / "hot_update_list.json"
+    resources = audit_resources(stage, resource_index or index)
+    mode = "training" if training else "regulation"
+    result = {"schema": M01_SCHEMA, "status": "blocked", "mode": mode, "sceneReady": False,
+              "battleStatsProduced": False, "stageManifestSha256": manifest_hash, "resourceAudit": resources}
+    scene_input = None
+    if snapshot is not None:
+        scene_input, result["sceneInputSha256"] = regulation_snapshot(snapshot, run_battle=run_battle)
+    if not resources["revisionMatched"] or resources["stagedListSha256"] != M01_RESOURCE_INDEX_SHA256:
+        result["blockedAt"] = "resource-revision-mismatch"
+    elif resources["missing"]:
+        result["blockedAt"] = "missing-core-assets"
+    elif not training and not scene_input:
+        result["blockedAt"] = "regulation-scene-data-required"
+    else:
+        run_dir = Path(tempfile.mkdtemp(prefix="stronghold-m01-", dir=output.parent))
+        task = run_dir / "task.lua"
+        script = f"local workerStrongholdProbeMode='{mode}'\n".encode()
+        if run_battle:
+            script += (b"local workerStrongholdRunBattle=true\nlocal workerPresentation=(function()\n"
+                       + PRESENTATION.read_bytes() + b"\nend)()\n")
+        if scene_input:
+            bindings = [("SceneId", "sceneId"), ("AllStateSync", "allStateSync"), ("SceneStatus", "sceneStatus")]
+            if run_battle:
+                bindings.append(("PrepareStatus", "prepareStatus"))
+            for name, key in bindings:
+                script += f"local workerStronghold{name}={json.dumps(scene_input[key])}\n".encode("ascii")
+        task.write_bytes(script + M01_TASK.read_bytes())
+        diagnostic = run_dir / "unity"
+        native = native_runner()(stage, diagnostic, task, 65 if run_battle else 40, False, True,
+                                 resource_failure_tokens=RESOURCE_FAILURES)
+        report = native.get("nativeReport") or {}
+        details = report.get("details") or {}
+        rows = details.get("results") or []
+        ready = (native["status"] == "probe-passed" and report.get("blockedNetworkCalls") == 0
+                 and isinstance(rows, list) and rows and rows[0] == M01_SCHEMA
+                 and (training or "regulationSnapshotConsumed=true" in rows)
+                 and "sceneReady=true" in rows and "battleStatsProduced=false" in rows)
+        result.update(diagnostic=str(diagnostic / "result.json"), observations=rows)
+        if ready:
+            result.update(status="scene-ready", sceneReady=True)
+            if run_battle:
+                receipt = next((row.removeprefix("selfBattle=") for row in rows if row.startswith("selfBattle=")), None)
+                if receipt is None:
+                    result.update(status="blocked", blockedAt="native-self-battle-not-finished")
+                else:
+                    result.update(status="self-battle-completed", selfBattle=json.loads(receipt))
+        elif native.get("resourceFailure") is not None:
+            result.update(blockedAt="missing-native-resource", detail=native["resourceFailure"]["details"])
+        else:
+            result["blockedAt"] = "native-self-battle-not-finished" if run_battle else "native-scene-not-ready"
+    write_once(output, result)
+    return {key: result[key] for key in ("status", "mode", "sceneReady", "battleStatsProduced",
+                                        "selfBattle", "blockedAt")
+            if key in result}
 
 
 def native_spawns(plan, route_count):

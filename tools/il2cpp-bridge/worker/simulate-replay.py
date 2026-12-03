@@ -24,6 +24,7 @@ from replay_input import MAX_OPERATIONS, MAX_REQUEST_BYTES, ReplayInputError, bu
 MAX_RESULT_BYTES = 2 * 1024 * 1024
 MAX_SCRIPT_BYTES = 1024 * 1024
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+MAX_CONTEXT_BYTES = 256 * 1024
 FIXED_STEP = 0.03333330154418945
 DEFAULT_MAX_TICKS = 18_000
 EXPERIMENTAL_MAX_TICKS = 108_000
@@ -276,6 +277,9 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
                         ("Seed", obj["meta"]["seed"]), ("OuterCount", len(obj["outerBuffs"])),
                         ("RelicCount", len(obj["relicBuffs"])), ("ExtraCount", len(obj["extraBuffs"]))):
             prefix += "\nlocal workerRoguelike" + name + "=" + str(n)
+    for binding, name in (("tower", "workerTowerJson"), ("crisis", "workerCrisisJson")):
+        payload = bindings.get(binding)
+        prefix += "\nlocal " + name + "=" + (lua_string(payload) if payload else "nil")
     prefix += "\nlocal workerResultPath=" + lua_string(destination.as_posix())
     prefix += f"\nlocal workerMaxTicks={max_ticks}\nlocal workerBatchTicks={batch_ticks}\n"
     prefix += "local workerDbProfile=" + lua_string(db_profile) + "\n"
@@ -494,6 +498,37 @@ def replay_budget_diagnostic(probe, timeout, max_ticks):
 
 
 
+def _context_input(request, artifact, request_sha, mode):
+    _need(isinstance(artifact, dict)
+          and set(artifact) == {"schemaVersion", "requestSha256", "resolvedLevelId", "gameMode", "nativeInput"}
+          and _integer(artifact["schemaVersion"], 1, 1) and artifact["requestSha256"] == request_sha
+          and artifact["resolvedLevelId"] == request["levelId"] and artifact["gameMode"] == mode,
+          f"{mode} context does not match this request, level or game mode")
+    data = artifact["nativeInput"]
+    _need(isinstance(data, dict), f"{mode} context requires an explicit nativeInput object")
+    return data
+
+
+def _context_json(data):
+    def plain(x, depth=0):
+        _need(depth <= 32, "Native battle context exceeds nesting limit")
+        if isinstance(x, dict):
+            for k, v in x.items():
+                _need(isinstance(k, str) and not k.startswith("$"), "Unsupported native serializer metadata")
+                plain(v, depth + 1)
+        elif isinstance(x, list):
+            for v in x:
+                plain(v, depth + 1)
+        elif type(x) is int:
+            _need(-(1 << 53) < x < (1 << 53), "Invalid native battle context integer")
+        elif type(x) is float:
+            _need(math.isfinite(x), "Invalid native battle context number")
+    plain(data)
+    payload = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    _need(len(payload.encode()) <= 192_000, "Native battle context exceeds byte budget")
+    return payload
+
+
 def roguelike_snapshot(request, artifact, request_sha):
     """Accept only effective, same-battle native inputs; Journal alone has no run modifiers."""
     match = re.fullmatch(r"ro([1-6])_[A-Za-z0-9_#-]+", request["stageId"])
@@ -503,12 +538,8 @@ def roguelike_snapshot(request, artifact, request_sha):
         return None
     _need(match is not None and isinstance(artifact, dict),
           "Roguelike Journal lacks effective native start input (HP, shield, relics and topic effects)")
-    _need(set(artifact) == {"schemaVersion", "requestSha256", "resolvedLevelId", "gameMode", "nativeInput"}
-          and type(artifact.get("schemaVersion")) is int and artifact["schemaVersion"] == 1
-          and artifact["requestSha256"] == request_sha and artifact["resolvedLevelId"] == request["levelId"]
-          and artifact["gameMode"] == "ROGUELIKE", "Roguelike input does not match this resolved battle or mode")
-    data = artifact["nativeInput"]
-    _need(isinstance(data, dict) and set(data) == {"hp", "maxHp", "shield", "outerBuffs", "relicBuffs", "extraBuffs", "meta"},
+    data = _context_input(request, artifact, request_sha, "ROGUELIKE")
+    _need(set(data) == {"hp", "maxHp", "shield", "outerBuffs", "relicBuffs", "extraBuffs", "meta"},
           "Incomplete native RoguelikeInput")
     _need(_integer(data["maxHp"], 1, 10_000) and _integer(data["hp"], 1, data["maxHp"])
           and _integer(data["shield"], 0, 10_000), "Invalid native Roguelike HP/shield")
@@ -523,33 +554,57 @@ def roguelike_snapshot(request, artifact, request_sha):
           "Resumed or special-initial-state Roguelike battles are not supported")
     _need({"tmpCharList", "charBuffs", "diceRoll", "boxInfo", "san", "mode"} <= set(meta),
           "Roguelike input is missing explicit temporary operators, character buffs, dice, boxes, or mode")
-    def plain(x, depth=0):
-        _need(depth <= 32, "Roguelike context exceeds nesting limit")
-        if isinstance(x, dict):
-            for k, v in x.items():
-                _need(isinstance(k, str) and not k.startswith("$"), "Unsupported native serializer metadata")
-                plain(v, depth + 1)
-        elif isinstance(x, list):
-            for v in x:
-                plain(v, depth + 1)
-        elif type(x) is int:
-            _need(-(1 << 53) < x < (1 << 53), "Invalid native Roguelike integer")
-        elif type(x) is float:
-            _need(math.isfinite(x), "Invalid native Roguelike number")
-    plain(data)
-    payload = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    _need(len(payload.encode()) <= 192_000, "Roguelike context exceeds byte budget")
-    return payload
+    return _context_json(data)
+
+
+def mode_snapshot(request, artifact, request_sha):
+    level = request["levelId"].lower()
+    stage = request["stageId"].lower()
+    classic_crisis = level.startswith("obt/rune/") or stage.startswith("level_rune_")
+    _need(not re.match(r"(?:activities/)?act\d+autochess[/_]", level)
+          and not re.match(r"act\d+autochess[/_]", stage),
+          "AutoChess battles require the stronghold-lab worker and native multi-scene round input")
+    if level.startswith("obt/legion/") or stage.startswith("lt_"):
+        mode, key = "LEGION", "tower"
+    elif classic_crisis or level.startswith("obt/crisis/") or stage.startswith(("crisis_", "level_crisis_")):
+        mode, key = "CRISIS", "crisis"
+    else:
+        _need(artifact is None, "Crisis or Legion context cannot be used for this battle")
+        return None, None, None
+    _need(artifact is not None, f"{mode} Journal requires effective native start input via --mode-context")
+    data = _context_input(request, artifact, request_sha, mode)
+    fields = {"packedRunes", "legionInput" if key == "tower" else "stage"}
+    _need(set(data) == fields, f"Incomplete native {mode} input")
+    runes = data["packedRunes"]
+    recorded = request["journal"]["runeList"] or []
+    _need(isinstance(runes, list) and len(runes) == len(recorded)
+          and all(isinstance(rune, dict) and rune.get("id") == rune_id
+                  and isinstance(rune.get("runes"), list) and rune["runes"]
+                  for rune, rune_id in zip(runes, recorded)),
+          f"{mode} packed runes must match the Journal selections in order")
+    if key == "tower":
+        legion = data["legionInput"]
+        _need(isinstance(legion, dict) and set(legion) == {"professionSkillPart", "trapInfos"}
+              and all(isinstance(legion[k], list) for k in legion), "Incomplete native LegionInput")
+    else:
+        crisis = data["stage"]
+        ids = {"stageId"} if classic_crisis else {"stageId", "mapId"}
+        _need(isinstance(crisis, dict) and set(crisis) == ids | {"levelId"}
+              and isinstance(crisis["levelId"], str) and crisis["levelId"].lower() == level
+              and all(isinstance(crisis[k], str) and re.fullmatch(r"[A-Za-z0-9_#-]{1,128}", crisis[k]) for k in ids)
+              and request["stageId"] in (crisis[k] for k in ids), "Invalid native Crisis stage mapping")
+    return mode, key, _context_json(data)
 
 
 def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
              presentation_profile="full", *, experimental=False, native_auto_deploy=False,
              predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None,
-             roguelike_context=None, low_latency=False):
+             roguelike_context=None, mode_context=None, low_latency=False):
     job = _replay_job(stage, request_bytes, output, timeout, max_ticks, batch_ticks, db_profile,
                       presentation_profile, experimental=experimental, native_auto_deploy=native_auto_deploy,
                       predict_tick=predict_tick, observe_tick=observe_tick, checkpoint_proof=checkpoint_proof,
-                      rewind_operation=rewind_operation, roguelike_context=roguelike_context)
+                      rewind_operation=rewind_operation, roguelike_context=roguelike_context,
+                      mode_context=mode_context)
     task = next(job)
     probe_dir = task["output"] / "probe"
     probe = RUNNER.run(task["stage"], probe_dir, task["output"] / "replay-task.lua", task["timeout"], False, True,
@@ -580,7 +635,7 @@ def _verify_presentation_stage(stage, manifest, profile):
 def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
                 presentation_profile="full", *, experimental=False, native_auto_deploy=False,
                 predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None,
-                roguelike_context=None, stage_cache=None):
+                roguelike_context=None, mode_context=None, stage_cache=None):
     _db_profile_names(db_profile)
     _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
           "Unknown presentation profile")
@@ -604,14 +659,21 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
               and (predict_tick is None or observe_tick is None), "Invalid or conflicting replay checkpoint")
     src_hash = hashlib.sha256(request_bytes).hexdigest()
     rogue = roguelike_snapshot(request, roguelike_context, src_hash)
-    if rogue:
-        _need(experimental and (observing or predict_tick is not None), "Native Roguelike is experimental and only supports tick observation/prediction")
+    game_mode, mode_key, mode_payload = mode_snapshot(request, mode_context, src_hash)
+    mode_provenance = {}
+    if rogue or mode_payload:
+        _need(experimental and not native_auto_deploy,
+              "Native mode context requires experimental replay without native auto-deploy")
+        if rogue:
+            game_mode = "ROGUELIKE"
+            mode_provenance["roguelikeInputSha256"] = hashlib.sha256(rogue.encode()).hexdigest()
+        else:
+            mode_provenance.update(gameMode=game_mode, modeInputSha256=hashlib.sha256(mode_payload.encode()).hexdigest())
         if predict_tick is not None:
-            _need(isinstance(checkpoint_proof, dict), "Native Roguelike prediction requires an observed checkpoint")
-            expected_effects = hashlib.sha256(rogue.encode()).hexdigest()
+            _need(isinstance(checkpoint_proof, dict), "Mode-specific prediction requires an observed checkpoint")
             engine = checkpoint_proof.get("engine")
-            _need(isinstance(engine, dict) and engine.get("roguelikeInputSha256") == expected_effects,
-                  "Roguelike checkpoint was observed with different native start inputs")
+            _need(isinstance(engine, dict) and all(engine.get(k) == v for k, v in mode_provenance.items()),
+                  "Checkpoint was observed with different native start inputs")
     _need(checkpoint_proof is None or predict_tick is not None, "Checkpoint proof requires prediction mode")
     working = request
     if predict_tick is not None:
@@ -632,6 +694,8 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
     bindings = build_bindings(working, experimental=experimental)
     if rogue:
         bindings["roguelike"] = rogue
+    if mode_payload:
+        bindings[mode_key] = mode_payload
     if observe_tick is not None:
         bindings["observeTick"] = observe_tick
     if rewind_operation is not None:
@@ -699,6 +763,9 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
         reports = details.get("results") or []
         _need(len(reports) > probe_index and reports[probe_index].startswith(marker + "\n"),
               "Native task did not finish the expected battle/stats pipeline")
+        if game_mode:
+            _need("nativeGameMode=" + game_mode in reports[probe_index].splitlines(),
+                  "Native battle did not confirm the requested game mode")
         if release.get("stageId") == "act56side_01":
             _need("disabledShellGrass=1" in reports[probe_index].splitlines(),
                   "DS-1 native worker did not confirm its Null graphics scene setting")
@@ -708,9 +775,8 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
         native_bytes = _read(destination, MAX_RESULT_BYTES)
         raw_result = _json(native_bytes)
         witness_engine = {"gameAssemblySha256": release["assembly"], "resourceIndexSha256": release["index"],
-                          "scene": scene_provenance, "dbProfile": db_profile, "presentationProfile": presentation_profile}
-        if rogue:
-            witness_engine["roguelikeInputSha256"] = hashlib.sha256(rogue.encode()).hexdigest()
+                          "scene": scene_provenance, "dbProfile": db_profile, "presentationProfile": presentation_profile,
+                          **mode_provenance}
         if observing:
             observed = raw_result.get("checkpoint")
             _need(raw_result.get("schemaVersion") == 1 and raw_result.get("source") == "native-il2cpp"
@@ -759,9 +825,12 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
                       provenance={"gameAssemblySha256": release["assembly"],
                                   "resourceIndexSha256": release["index"],
                                   "resourceVersion": manifest["localResources"]["manifestVersion"],
-                                  "requestSha256": hashlib.sha256(request_bytes).hexdigest(),
+                                  "requestSha256": src_hash,
                                   "nativeOutputSha256": hashlib.sha256(native_bytes).hexdigest(),
                                   "statsSource": "BattleLogger.AchieveStats + official SERIALIZE_SETTINGS"})
+        accepted.update(mode_provenance)
+        if game_mode:
+            accepted["gameMode"] = game_mode
         recorded = request["journal"]["metadata"]
         comparisons = (("standardPlayTime", native["completeTime"]),
                        ("killedEnemiesCnt", native["outcome"]["killedEnemiesCnt"]),
@@ -777,8 +846,7 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
             accepted.pop("recordedDifferences")
             accepted.pop("stats")
             accepted.pop("finishOutcome")
-            if rogue:
-                accepted["roguelikeInputSha256"] = witness_engine["roguelikeInputSha256"]
+            if mode_provenance:
                 accepted["predictionScope"] = "single-battle-not-run-settlement"
             accepted["prediction"] = {"method": "native-replay-prefix", "fromTick": predict_tick,
                                       "futureInput": "none", "witnessMatched": checkpoint_proof is not None,
@@ -834,7 +902,9 @@ def main():
     modes.add_argument("--rewind-to-operation", type=int, help="Observe the end of the native tick consuming this 1-based operation")
     modes.add_argument("--predict-from-tick", type=int, help="Rebuild the native prefix and continue without future input")
     parser.add_argument("--checkpoint-proof", type=Path, help="Observation result to verify the rebuilt prefix against")
-    parser.add_argument("--roguelike-context", type=Path, help="Same-battle native effective RoguelikeInput sidecar")
+    context = parser.add_mutually_exclusive_group()
+    context.add_argument("--roguelike-context", type=Path, help="Same-battle native effective RoguelikeInput sidecar")
+    context.add_argument("--mode-context", type=Path, help="Same-battle native Crisis or Legion start input sidecar")
     args = parser.parse_args()
     try:
         proof = None
@@ -847,9 +917,10 @@ def main():
                        db_profile=args.db_profile, presentation_profile=args.presentation_profile,
                        experimental=args.experimental, low_latency=args.low_latency)
         _need(args.prewarm or args.prewarm_wait is None, "--prewarm-wait requires --prewarm")
+        special = (args.predict_from_tick, args.observe_at_tick, args.rewind_to_operation,
+                   args.roguelike_context, args.mode_context, proof)
         if args.prewarm:
-            _need(len(args.request) == 1 and not args.native_auto_deploy and all(value is None for value in
-                  (args.predict_from_tick, args.observe_at_tick, args.rewind_to_operation, args.roguelike_context, proof)),
+            _need(len(args.request) == 1 and not args.native_auto_deploy and all(value is None for value in special),
                   "Prewarm requires one ordinary strict replay")
             result = simulate_prewarmed(args.stage, args.request[0], args.output, **options,
                                         wait_seconds=30 if args.prewarm_wait is None else args.prewarm_wait)
@@ -858,10 +929,10 @@ def main():
                               native_auto_deploy=args.native_auto_deploy,
                               predict_tick=args.predict_from_tick, observe_tick=args.observe_at_tick,
                               checkpoint_proof=proof, rewind_operation=args.rewind_to_operation,
-                              roguelike_context=_json(_read(args.roguelike_context, 256 * 1024)) if args.roguelike_context else None)
+                              roguelike_context=_json(_read(args.roguelike_context, MAX_CONTEXT_BYTES)) if args.roguelike_context else None,
+                              mode_context=_json(_read(args.mode_context, MAX_CONTEXT_BYTES)) if args.mode_context else None)
         else:
-            _need(not args.native_auto_deploy and all(value is None for value in
-                  (args.predict_from_tick, args.observe_at_tick, args.rewind_to_operation, args.roguelike_context, proof)),
+            _need(not args.native_auto_deploy and all(value is None for value in special),
                   "Multiple requests require ordinary strict replay mode")
             result = simulate_batch(args.stage, [_read(path, MAX_REQUEST_BYTES) for path in args.request], args.output, **options)
     except (NativeReplayError, ReplayInputError, ValueError, OSError, KeyError, RecursionError) as error:

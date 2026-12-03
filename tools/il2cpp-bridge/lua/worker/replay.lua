@@ -127,6 +127,43 @@ local activityRuneSource
 local function getMapped(map,key)
  if map and map:ContainsKey(key) then return map:get_Item(key) end
 end
+local tower,crisis
+local modeContextJson=workerTowerJson or workerCrisisJson
+if modeContextJson then
+ assert(not (workerTowerJson and workerCrisisJson) and not workerRoguelikeJson,'multiple native mode contexts')
+ local json=CS.Newtonsoft.Json
+ local context=assert(json.Linq.JObject.Parse(modeContextJson),'native mode input missing')
+ local settings=json.JsonSerializerSettings()
+ settings.MissingMemberHandling=json.MissingMemberHandling.Error
+ settings.TypeNameHandling=json.TypeNameHandling.None
+ local function field(name,kind)
+  local value=assert(context:GetValue(name),'native mode input missing '..name)
+  return assert(json.JsonConvert.DeserializeObject(value:ToString(json.Formatting.None),kind,settings),
+   'native mode input did not deserialize: '..name)
+ end
+ if workerTowerJson then
+  tower=field('legionInput',typeof(CS.Torappu.Battle.Legion.LegionInput))
+  assert(tower.professionSkillPart and tower.trapInfos,'native Legion deck configuration is incomplete')
+ else
+  local stage=assert(context:GetValue('stage'),'native Crisis stage input missing')
+  local stageId=assert(stage:GetValue('stageId')):ToString()
+  local levelId=assert(stage:GetValue('levelId')):ToString()
+  local mapId=stage:GetValue('mapId')
+  assert(levelId:lower()==workerLevelId:lower() and (stageId==workerStageId or (mapId and mapId:ToString()==workerStageId)),
+   'native Crisis stage identity differs')
+  crisis=true
+ end
+ local packed=field('packedRunes',typeof(CS.Torappu.RuneTable.PackedRuneData):MakeArrayType())
+ assert(packed.Length==(journal.runeList and journal.runeList.Count or 0),'native mode rune count differs from Journal')
+ for i=0,packed.Length-1 do
+  local rune=packed[i]
+  assert(rune and rune.id==journal.runeList[i] and rune.runes and rune.runes.Count>0,
+   'native mode rune differs from Journal at index '..i)
+  selectedRuneInput.runes:Add(rune)
+ end
+ selectedOptionalRuneCount=packed.Length
+ appliedOptionalRuneCount=packed.Length
+end
 local function isActivity(activity)
  return workerStageId:sub(1,#activity+1)==activity..'_'
   and workerLevelId:lower():sub(1,#activity+12)=='activities/'..activity..'/'
@@ -157,7 +194,7 @@ local function findActivityRune(key)
   return getMapped(tables.trapRuneDataDict,key),'act55side.trapRuneDataDict'
  end
 end
-if journal.runeList and journal.runeList.Count>0 then
+if not modeContextJson and journal.runeList and journal.runeList.Count>0 then
  local selected=CS.System.Collections.Generic.List(typeof(CS.Torappu.LegacyInLevelRuneData))()
  if level.runes then for i=0,level.runes.Length-1 do selected:Add(level.runes[i]) end end
  for i=0,journal.runeList.Count-1 do
@@ -229,8 +266,7 @@ end
 local side=CS.System.Enum.ToObject(typeof(CS.Torappu.PlayerSide),0)
 local difficultyType=typeof(CS.Torappu.LevelData):GetNestedType('Difficulty',flags)
 local difficulty=CS.System.Enum.ToObject(difficultyType,1)
-local nativeStages=CS.Torappu.StageDB.instance.instData.stages
-local nativeStage,rogue,rogueMode
+local nativeStage,rogue,rogueMode,towerTraining
 if workerRoguelikeJson then
  local rogueType=typeof(CS.Torappu.Battle.Roguelike.RoguelikeInput)
  local settings=CS.Newtonsoft.Json.JsonSerializerSettings()
@@ -249,18 +285,27 @@ if workerRoguelikeJson then
  assert(nativeStage.levelId:lower()==workerLevelId:lower(),'resolved roguelike level differs from native stage mapping')
  local rogueModeType=typeof(CS.Torappu.Battle.GameModeMeta):GetNestedType('GameModeType',flags)
  rogueMode=CS.System.Enum.Parse(rogueModeType,'ROGUELIKE')
-else
- assert(nativeStages:ContainsKey(workerStageId),'recorded stage is absent from native StageDB')
- nativeStage=nativeStages:get_Item(workerStageId)
+elseif tower then
+ local catalog=CS.Torappu.ClimbTowerDB.instance.instData
+ local layer=assert(getMapped(catalog.levels,workerStageId),'recorded stage is absent from native ClimbTowerDB')
+ assert(layer.id==workerStageId and layer.levelId:lower()==workerLevelId:lower(),
+  'native ClimbTowerDB level differs from recorded level')
+ local course=assert(getMapped(catalog.towers,layer.towerId),'native ClimbTowerDB tower is missing')
+ towerTraining=course.towerType:ToString()=='TRAINING'
+elseif not crisis then
+ nativeStage=assert(getMapped(CS.Torappu.StageDB.instance.instData.stages,workerStageId),
+  'recorded stage is absent from native StageDB')
  assert(nativeStage and nativeStage.levelId:lower()==workerLevelId:lower(),'native StageDB level differs from recorded level')
 end
-difficulty=nativeStage.difficulty
+if nativeStage then difficulty=nativeStage.difficulty end
 local team=CS.Torappu.Battle.BattleDataConverter.ConvertToBattlePlayerData(slots,level,difficulty,nil,false,side,true,false)
 assert(team~=nil and team.characters~=nil,'native team conversion returned null')
 local byJournalId, hiddenLevelCards = {}, {}
 if workerPredefinedSquad then
- assert(not rogue and nativeStage.stageId==workerStageId and nativeStage.isPredefined,'native stage has no fixed squad')
- assert(not nativeStage.isHardPredefined and not nativeStage.isSkillSelectablePredefined,'unsupported fixed squad variant')
+ assert(towerTraining or (not rogue and nativeStage and nativeStage.stageId==workerStageId and nativeStage.isPredefined),
+  'native stage has no fixed squad')
+ assert(towerTraining or (not nativeStage.isHardPredefined and not nativeStage.isSkillSelectablePredefined),
+  'unsupported fixed squad variant')
  assert(slots.Length==0 and journal.logs.Count==0,'unexpected player squad or command on fixed stage')
  local cards=level.predefines and level.predefines.characterCards
  assert(team.characters.Length==(cards and cards.Length or 0),'native fixed squad card count differs')
@@ -327,6 +372,7 @@ assert(playerList.Count==1)
 local battleInOut=CS.Torappu.Battle.BattleInOut.instance
 local input=battleInOut.input
 local mode=CS.Torappu.Battle.GameModeMeta.DEFAULT
+local modeName,modeClass,gameTag
 mode.isDeterministic=true
 mode.allowManualTick=true
 input.battleId='owned-offline-worker'
@@ -336,12 +382,21 @@ input.isAutoBattle=true
 input.autoBattleJournal=journal
 input.difficulty=difficulty
 if rogue then
+ modeName,modeClass='ROGUELIKE','RoguelikeGameMode'
  input.roguelikeMeta=rogue.meta
  mode.modeType=rogueMode
  mode.extraData=rogue
+elseif tower then
+ modeName,modeClass,gameTag='LEGION','LegionGameMode','climbtower'
+ local modeType=typeof(CS.Torappu.Battle.GameModeMeta):GetNestedType('GameModeType',flags)
+ mode.modeType=CS.System.Enum.Parse(modeType,modeName)
+ mode.extraData=tower
+elseif crisis then
+ modeName,modeClass,gameTag='CRISIS','DefaultGameMode','crisis'
 else
  input.diffGroup=nativeStage.diffGroup
 end
+if gameTag then input.gameTagMeta=battleInOut:PrepareGameTag(gameTag) end
 if selectedRuneInput.runes.Count>0 then
  input.runeInput=selectedRuneInput
 end
@@ -419,7 +474,9 @@ for _,row in ipairs({{'_map','Torappu.Battle.Map'},{'_factory','Torappu.Battle.B
  assert(value.gameObject.scene.name==controller.gameObject.scene.name,'cross-scene '..row[1])
  rows[#rows+1]=row[1]..'='..value.gameObject.name
 end
-for _,type in ipairs({typeof(CS.Torappu.Battle.BattleLauncher),typeof(CS.Torappu.Battle.UI.UILoader)}) do
+local uiLoader
+local uiLoaderType=typeof(CS.Torappu.Battle.UI.UILoader)
+for _,type in ipairs({typeof(CS.Torappu.Battle.BattleLauncher),uiLoaderType}) do
  local objects=U.Resources.FindObjectsOfTypeAll(type)
  local found=0
  for i=0,objects.Length-1 do
@@ -428,6 +485,7 @@ for _,type in ipairs({typeof(CS.Torappu.Battle.BattleLauncher),typeof(CS.Torappu
    found=found+1
    rows[#rows+1]=object:GetType().FullName..'.active='..tostring(object.gameObject.activeInHierarchy)
    assert(not object.gameObject.activeInHierarchy,'automatic launcher/UI unexpectedly active')
+   if type==uiLoaderType then uiLoader=object end
   end
  end
  assert(found==1,'expected one disabled startup object')
@@ -439,6 +497,13 @@ assert(CS.Torappu.Battle.BattleController.isDeterministic,'global deterministic 
 if rogue then
  assert(cached.modeType:ToString()=='ROGUELIKE' and cached.extraData:GetType()==rogue:GetType(),
   'native roguelike game mode was not retained')
+end
+if gameTag then
+ assert(battleInOut.input.gameTagMeta.gameTag==gameTag,'native battle tag was not retained')
+ assert(cached.modeType:ToString()==(tower and 'LEGION' or 'DEFAULT'),'native game mode was not retained')
+ if tower then
+  assert(cached.extraData and cached.extraData:GetType()==tower:GetType(),'native Legion input was not retained')
+ end
 end
 local ds1ShellGrass=0
 if workerStageId=='act56side_01' then
@@ -456,23 +521,20 @@ if workerStageId=='act56side_01' then
  assert(ds1ShellGrass==1,'expected one DS-1 shell grass effect')
  rows[#rows+1]='disabledShellGrass='..ds1ShellGrass
 end
+if tower then
+ -- DynamicGlobalBuff.OnInit needs the Legion UI plugin during game load.
+ uiLoader.gameObject:SetActive(true)
+ local ui=assert(CS.Torappu.Battle.UI.UIController.instance,'native Legion UI did not initialize')
+ assert(ui.plugin and ui.plugin:GetType().Name=='LegionUIPlugin','native Legion UI plugin is missing')
+end
 controller:LoadAutoReplayGame(playerList,level,level.mapData,journal,difficulty)
-if rogue then
- assert(controller.gameMode:GetType().Name=='RoguelikeGameMode','native roguelike battle mode did not initialize')
+if modeClass then
+ assert(controller.gameMode:GetType().Name==modeClass,'native battle mode did not initialize: '..modeName)
+ rows[#rows+1]='nativeGameMode='..modeName
 end
 if workerSceneKey then
- -- The UI needs a live replay deck, so its startup is deferred until after load.
  -- FlyToPredefinedLocation calls the UI singleton even with Null graphics.
- local loaders=U.Resources.FindObjectsOfTypeAll(typeof(CS.Torappu.Battle.UI.UILoader))
- local loader
- for i=0,loaders.Length-1 do
-  if loaders[i].gameObject.scene.name==expectedSceneName then
-   assert(not loader,'multiple battle UI loaders')
-   loader=loaders[i]
-  end
- end
- assert(loader and not loader.gameObject.activeInHierarchy,'deferred native UI loader missing')
- loader.gameObject:SetActive(true)
+ if not tower then uiLoader.gameObject:SetActive(true) end
  local ui,voice,toast,enemy,autoPanel
  local uiStart=U.Time.realtimeSinceStartup
  local frames=0
@@ -492,12 +554,14 @@ if workerSceneKey then
   end
   assert(U.Time.realtimeSinceStartup-uiStart<10,'native battle UI did not become ready')
  until frames>=15 and ui~=nil and voice~=nil and toast~=nil and enemy~=nil and autoPanel~=nil
- -- These listeners joined after LoadAutoReplayGame sent the init events.
- ui:OnGameReset(controller)
- ui:OnGameInit(level.options)
- voice:OnGameReset(controller)
- voice:OnGameInit(level.options)
- voice:OnGameReady()
+ if not tower then
+  -- These listeners joined after LoadAutoReplayGame sent the init events.
+  ui:OnGameReset(controller)
+  ui:OnGameInit(level.options)
+  voice:OnGameReset(controller)
+  voice:OnGameInit(level.options)
+  voice:OnGameReady()
+ end
  local controllerField=assert(enemy:GetType().BaseType:GetField('<controller>k__BackingField',flags))
  if controllerField:GetValue(enemy)==nil then toast:OnInit() end
  assert(controllerField:GetValue(enemy)==toast,'native enemy toast panel initialization failed')
@@ -636,7 +700,10 @@ while not (isObservation and checkpointJson~='') do
  if ticks%workerBatchTicks==0 then
   workerPresentation.apply()
   local c=countBefore+ticks
+  -- Legion still schedules FixedUpdate while its native mode permits ManualFrameTick.
+  if tower then controller.enabled=false end
   coroutine.yield('native-battle-frame-'..ticks)
+  if tower then controller.enabled=true end
   assert(battleClock.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
  end
 end
@@ -655,7 +722,7 @@ if isObservation then
  assert(os.rename(workerResultPath..'.partial',workerResultPath))
  assert(U.SystemInfo.graphicsDeviceType==U.Rendering.GraphicsDeviceType.Null,'graphics became active')
  assert((CS.Torappu.PlayerData.instance.accessToken or '')=='','owned worker unexpectedly has an access token')
- return 'native-replay-checkpoint-v1\ntick='..ticks
+ return 'native-replay-checkpoint-v1\ntick='..ticks..(modeName and '\nnativeGameMode='..modeName or '')
 end
 assert(ticks>3,'native battle finished without real simulation')
 assert(not checkpointTick or checkpointJson~='','native battle finished before checkpoint')
@@ -728,7 +795,7 @@ if workerPredefinedSquad then
   return dbNamesJson(ids)
  end
  local preset=level.predefines
- squadSourceJson=',"predefinedSquad":{"stageId":'..quote(nativeStage.stageId)..',"levelId":'..quote(level.levelId)
+ squadSourceJson=',"predefinedSquad":{"stageId":'..quote(workerStageId)..',"levelId":'..quote(level.levelId)
   ..',"playerSlots":'..slots.Length..',"operatorCards":'..nativeIds(preset and preset.characterCards)
   ..',"preplacedOperators":'..nativeIds(preset and preset.characterInsts)..'}'
 elseif #hiddenLevelCards>0 then

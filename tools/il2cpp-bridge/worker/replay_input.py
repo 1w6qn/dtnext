@@ -4,8 +4,9 @@ No game, account, filesystem, network, or statistics APIs are used. The original
 Journal is encoded intact; native identity lookup and playerInstId restoration
 belong to the caller after official typed deserialization.
 
-Scope: the verified ordinary main_01-07 native path, 1..12 nonassist snapshots,
-10000 native commands, at most 3600 recorded seconds, and only opcodes 0/1/2.
+The ordinary path takes at most 12 nonassist snapshots. Experimental native
+decks and roguelike reserves use the preparer's 128-snapshot transport bound.
+Every request is limited to 10000 native commands, 3600 recorded seconds and opcodes 0/1/2.
 Positions are bounded transport integers; the official loaded map remains the
 authority for whether a cell/action is legal. Empty optional rune/master data
 does not claim support for those features. ready and levelData are preparer
@@ -199,7 +200,10 @@ def _validate_request(request, *, experimental: bool = False) -> None:
         _ensure(squad == [] and request.get("players") == [] and journal.get("logs") == [] and not runes,
                 "Predefined no-action requests must have empty players, squad, logs and extra runes")
     else:
-        _ensure(type(squad) is list and 1 <= len(squad) <= 12, "journal.squad must contain 1..12 explicit snapshots")
+        extended_deck = experimental and request["levelId"].lower().startswith(("obt/legion/", "obt/roguelike/"))
+        max_squad = 128 if extended_deck else 12
+        _ensure(type(squad) is list and 1 <= len(squad) <= max_squad,
+                f"journal.squad must contain 1..{max_squad} explicit snapshots")
     seen_ids = set()
     for index, member in enumerate(squad):
         _ensure(type(member) is dict, f"journal.squad[{index}] must be an object")

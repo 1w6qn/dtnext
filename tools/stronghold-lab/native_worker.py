@@ -10,7 +10,7 @@ from native_training import (
     DEFAULT_PIPE, NativeBridge, NativeTransportError, learn_pairs, observe_shop, validate_endpoint,
 )
 from native_wave_import import import_rounds
-from offline_battle import probe as probe_offline_battle
+from offline_battle import probe as probe_offline_battle, probe_m01_scene
 
 SCHEMA = "dtnext-stronghold-native-worker-v1"
 REQUEST_LIMIT = 4096
@@ -22,6 +22,9 @@ OPERATIONS = {
     "observeShop": {"output"},
     "importRounds": {"capture", "output"},
     "probeOfflineRound": {"output", "seed"},
+    "probeOfflineScene": {"output", "mode", "snapshot"},
+    "runOfflineTrainingBattle": {"output"},
+    "runOfflineRegulationBattle": {"output", "snapshot"},
     "learnShop": {"pairs", "output", "seed"},
     "close": set(),
 }
@@ -84,7 +87,8 @@ class Worker:
                     "mode": "mode_single_funny", "operations": sorted(OPERATIONS),
                     "bridgeConfigured": self.executable is not None,
                     "waveFixturesConfigured": self.wave_dir is not None,
-                    "offlineRoundProbeConfigured": self.offline is not None,
+                    "offlineRoundProbeConfigured": self.offline is not None and all(self.offline[:3]),
+                    "offlineSceneProbeConfigured": self.offline is not None,
                     "gameplayActions": False, "battlePolicyTraining": False}
         if op == "close":
             self.close()
@@ -101,8 +105,20 @@ class Worker:
                 self.close()
                 raise
             return dict(result, artifact=output.name) if result["recorded"] else result
-        if op == "probeOfflineRound":
+        if op in ("probeOfflineScene", "runOfflineTrainingBattle", "runOfflineRegulationBattle"):
             if self.offline is None:
+                raise ValueError(f"{op} requires --offline-stage")
+            mode = "regulation" if op == "runOfflineRegulationBattle" else row.get("mode", "training")
+            if mode not in ("training", "regulation"):
+                raise ValueError("mode must be training or regulation")
+            snapshot = artifact(self.directory, row["snapshot"], ".json") if "snapshot" in row else None
+            stage, _, _, resource_index = self.offline
+            return {"artifact": output.name,
+                    **probe_m01_scene(stage, output, training=mode == "training",
+                                      run_battle=op != "probeOfflineScene", resource_index=resource_index,
+                                      snapshot=snapshot)}
+        if op == "probeOfflineRound":
+            if self.offline is None or not all(self.offline[:3]):
                 raise ValueError("probeOfflineRound requires --offline-stage, --env, --package and --wave-dir")
             stage, env, package, resource_index = self.offline
             return {"artifact": output.name,
@@ -176,12 +192,12 @@ def main():
         if not bridge.is_file():
             parser.error("--bridge-exe does not exist")
     offline = (args.offline_stage, args.env, args.package)
-    if any(offline) and (not all(offline) or waves is None):
+    if (args.env is not None or args.package is not None) and (not all(offline) or waves is None):
         parser.error("--offline-stage, --env, --package and --wave-dir are required together")
-    if args.resource_index is not None and not all(offline):
-        parser.error("--resource-index requires offline round arguments")
+    if args.resource_index is not None and args.offline_stage is None:
+        parser.error("--resource-index requires --offline-stage")
     worker = Worker(directory, waves, args.endpoint, bridge, args.timeout_ms,
-                    (*offline, args.resource_index) if all(offline) else None)
+                    (*offline, args.resource_index) if args.offline_stage is not None else None)
     try:
         return serve(worker, sys.stdin.buffer, lambda row: print(json.dumps(row, allow_nan=False), flush=True))
     finally:

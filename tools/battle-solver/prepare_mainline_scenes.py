@@ -8,11 +8,12 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
-from mainline_inventory import load_inventory
+from mainline_inventory import load_inventory, normalized_fields, read_records
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "il2cpp-bridge" / "worker"))
 from battle_scene_profile import build_battle_scene_profile, SCRIPT_BUNDLE_NAME
@@ -40,6 +41,57 @@ def write(path, data):
 
 def write_json(path, value):
     write(path, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+def candidate_stages(args):
+    stages = {}
+
+    def add(stage_id, level_id, battle_assets):
+        if not isinstance(stage_id, str) or not re.fullmatch(r"[A-Za-z0-9_#-]{1,128}", stage_id):
+            raise ValueError(f"Invalid stage ID: {stage_id!r}")
+        if not isinstance(level_id, str) or not re.fullmatch(r"(?:[A-Za-z0-9_-]+/){1,8}level_[A-Za-z0-9_-]+", level_id):
+            raise ValueError(f"Invalid LevelData ID for {stage_id}: {level_id!r}")
+        row = stages.setdefault(stage_id, {"stageId": stage_id, "levelId": level_id})
+        if row["levelId"].lower() != level_id.lower():
+            raise ValueError(f"Conflicting LevelData IDs for {stage_id}: {row['levelId']} and {level_id}")
+        if battle_assets:
+            row["battleAssets"] = battle_assets
+
+    def add_rows(rows, id_key, *, accept_map_id=False, battle_assets=()):
+        for key, data in rows.items():
+            row = normalized_fields(data)
+            stage_id, level_id = row[id_key], row["levelId"]
+            if key != stage_id and (not accept_map_id or key != row.get("mapId")):
+                raise ValueError(f"Stage record {stage_id} does not match key {key}")
+            add(stage_id, level_id, battle_assets)
+            if key != stage_id:
+                # Crisis V2 season map IDs (including rotations) share the
+                # LevelData referenced by the native stage ID.
+                add(key, level_id, battle_assets)
+
+    if args.stage_table:
+        for row in load_inventory(args.stage_table, args.zone_table, all_stages=args.all_stages):
+            stages[row["stageId"]] = row
+    if args.roguelike_topic_table:
+        for topic_id, topic in read_records(args.roguelike_topic_table, "details").items():
+            topic_root = "ui/rogueliketopic/topics/"
+            add_rows(normalized_fields(topic)["stages"], "id", battle_assets=(
+                topic_root + "rogue_battle_topic_holder", topic_root + topic_id + "/rogue_plugin",
+            ))
+    if args.climb_tower_table:
+        add_rows(read_records(args.climb_tower_table, "levels"), "id", battle_assets=(
+            "ui/legion/battle/legion_battle_ui_plugin",
+        ))
+    for source in args.crisis_season:
+        season = read(source)
+        if "info" in season:
+            add_rows(season["info"]["mapStageDataMap"], "stageId", accept_map_id=True)
+        else:
+            data = season["data"]
+            for group in data["seasonInfo"]:
+                add_rows(group["stages"], "stageId")
+            add_rows(data["trainingInfo"]["stages"], "stageId")
+    return list(stages.values())
 
 
 def prepare_bundle(job):
@@ -92,7 +144,11 @@ def link_file(source, target):
         if not target.samefile(source) and digest(target.read_bytes()) != digest(source.read_bytes()):
             raise ValueError(f"Existing resource differs from prepared file: {target}")
     else:
-        os.link(source, target)
+        try:
+            os.link(source, target)
+        except PermissionError:
+            # Managed Windows workspaces may allow a regular copy but deny hard links.
+            write(target, source.read_bytes())
 
 
 def install_worker_binary(worker, source, runner):
@@ -148,10 +204,16 @@ def install_worker_binary(worker, source, runner):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage-table", type=Path, required=True)
-    parser.add_argument("--zone-table", type=Path, required=True)
+    parser.add_argument("--stage-table", type=Path)
+    parser.add_argument("--zone-table", type=Path)
     parser.add_argument("--all-stages", action="store_true",
                         help="Include activity, event and other non-mainline battle stages")
+    parser.add_argument("--roguelike-topic-table", type=Path,
+                        help="Decoded native roguelike_topic_table with topic stage mappings")
+    parser.add_argument("--crisis-season", type=Path, action="append", default=[],
+                        help="Crisis v1/v2 season response JSON with stage or map records (repeatable)")
+    parser.add_argument("--climb-tower-table", type=Path,
+                        help="Decoded native climb_tower_table with tower stage mappings")
     parser.add_argument("--stage", action="append", help="Prepare only these exact stage IDs")
     parser.add_argument("--manifest-export", type=Path, required=True,
                         help="resource-manifest.json with its export result.json alongside")
@@ -168,6 +230,17 @@ def main():
     parser.add_argument("--resume", action="store_true", help="Verify and reuse prepared bundles and retry missing files")
     parser.add_argument("--jobs", type=int, default=2)
     args = parser.parse_args()
+    if bool(args.stage_table) != bool(args.zone_table) or (args.all_stages and not args.stage_table):
+        parser.error("--stage-table and --zone-table must be supplied together for the ordinary stage inventory")
+    stages = candidate_stages(args)
+    if not stages:
+        parser.error("Supply a stage table pair, a mode table, or a Crisis season")
+    if args.stage:
+        requested = set(args.stage)
+        unknown = requested - {row["stageId"] for row in stages}
+        if unknown:
+            parser.error("Stage IDs outside the selected inventory: " + ", ".join(sorted(unknown)))
+        stages = [row for row in stages if row["stageId"] in requested]
     runner = importlib.import_module("simulate-replay")
     template = args.template.resolve(strict=True)
     workers = [p.resolve(strict=True) for p in args.worker]
@@ -193,9 +266,9 @@ def main():
     asset_indices = {row["assetName"]: row["bundleIndex"] for row in resource_manifest["assetToBundleList"]}
     existing = read(template / "scene-catalog.json")["byStage"]
     scene_proofs = {row["sceneKey"]: row for row in existing.values() if row.get("status") == "profiled"}
-    existing_levels = {row["levelId"]: row["sceneKey"] for row in existing.values() if row.get("status") == "profiled"}
+    existing_levels = {row["levelId"].lower(): row["sceneKey"] for row in existing.values() if row.get("status") == "profiled"}
     overrides = read(args.scene_overrides)
-    overrides = overrides.get("levelScenePairs", overrides)
+    overrides = {level.lower(): row for level, row in overrides.get("levelScenePairs", overrides).items()}
     routes = {}
     if args.level_routes:
         for line in args.level_routes.read_text(encoding="utf-8").splitlines():
@@ -206,17 +279,11 @@ def main():
             path = path.lower()
             if not path.startswith("gamedata/levels/") or routes.setdefault(key, path) != path:
                 raise ValueError(f"Invalid or conflicting native LevelData route for {level_id}")
-    stages = load_inventory(args.stage_table, args.zone_table, all_stages=args.all_stages)
-    if args.stage:
-        requested = set(args.stage)
-        unknown = requested - {row["stageId"] for row in stages}
-        if unknown:
-            parser.error("Stage IDs outside the selected inventory: " + ", ".join(sorted(unknown)))
-        stages = [row for row in stages if row["stageId"] in requested]
     planned, skipped, deps, bundle_deps = {}, {}, {}, {}
     for row in stages:
         sid, level = row["stageId"], row["levelId"]
-        override = overrides.get(level)
+        level_lower = level.lower()
+        override = overrides.get(level_lower)
         # LevelUtils uses LevelScenePair.levelId for the TextAsset, then restores
         # the requested level ID on LevelData. Rendering uses sceneId independently.
         if isinstance(override, dict):
@@ -225,10 +292,15 @@ def main():
         else:
             scene = (override or level).lower()
             data_level = level
-        level_key = routes.get(level.lower(), "gamedata/levels/" + data_level.lower())
-        key = existing_levels.get(level) or f"scenes/{scene}/{scene.rsplit('/', 1)[-1]}"
+        level_key = routes.get(level_lower, "gamedata/levels/" + data_level.lower())
+        key = existing_levels.get(level_lower) or f"scenes/{scene}/{scene.rsplit('/', 1)[-1]}"
         if key not in asset_indices or level_key not in asset_indices:
             skipped[sid] = "Level or scene is absent from the V079 manifest"
+            continue
+        mode_assets = row.get("battleAssets", ())
+        missing_assets = [asset for asset in mode_assets if asset not in asset_indices]
+        if missing_assets:
+            skipped[sid] = "Mode assets absent from the V079 manifest: " + ", ".join(missing_assets)
             continue
         i = asset_indices[key]
         name = resource_name(bundles[i]["name"])
@@ -236,13 +308,13 @@ def main():
             raise ValueError(f"Scene key and bundle identity differ: {key}")
         planned[sid] = {"stageId": sid, "levelId": level, "sceneKey": key, "sceneName": key.rsplit("/", 1)[-1],
                         "bundleName": name, "bundleIndex": i}
-        # Shared scenes do not imply shared LevelData. Block only the stage
-        # that needs a missing data bundle, without redownloading the scene.
-        level_index = asset_indices[level_key]
-        for bundle_index in (i, level_index):
+        # Shared scenes do not imply shared LevelData or mode assets.
+        roots = [i, *(asset_indices[asset] for asset in (level_key, *mode_assets))]
+        deps[sid] = set()
+        for bundle_index in roots:
             if bundle_index not in bundle_deps:
                 bundle_deps[bundle_index] = closure(bundle_index, bundles)
-        deps[sid] = bundle_deps[i] | bundle_deps[level_index]
+            deps[sid].update(bundle_deps[bundle_index])
 
     all_files = set().union(*deps.values()) if deps else set()
     new_scene_names = {r["bundleName"] for r in planned.values() if r["sceneKey"] not in scene_proofs}
@@ -250,7 +322,7 @@ def main():
     results = {}
     if args.resume and (cache / "resources.json").is_file():
         for name, record in read(cache / "resources.json").items():
-            if name not in all_files or "error" in record:
+            if name not in all_files or "error" in record or (name in new_scene_names and not record.get("proof")):
                 continue
             raw = Path(record["source"]).read_bytes()
             verify_resource(raw, index["entries"][name], unpacked=True)

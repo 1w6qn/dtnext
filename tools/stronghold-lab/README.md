@@ -129,7 +129,26 @@ Windows 资源检查：启动 worker 时可再传 `--resource-index <发布包�
 python -B tools/il2cpp-bridge/worker/run-probe.py --stage <正确资源舞台> --output <新的诊断目录> --script tools/il2cpp-bridge/lua/worker/stronghold_m01_scene_probe.lua --owned-process-exit --timeout 40
 ```
 
-探针用原生容量常量初始化格式化器，并在正式主场景之前加载原生子地图；只观察加载状态，不推进帧或伪造结算。带 `[BattleLauncher]` 前缀的托管异常也会使 runner 判为 blocked，不能用进程退出码 0 代替启动成功。补齐 286 项所选资源后，已实测通过多场景导入所需的地格资源阶段；下一处阻塞是 stock Unity 没有客户端特制的 `GraphicsSettings.get_useBuiltinForwardSRPBatcher`，M01 控制器还没有完成加载，不记为开战或战报。
+探针用原生容量常量初始化格式化器，并在主场景之前加载三个原生子地图。在 Null 图形设备上跳过纯渲染的 SRP 批处理设置，解决 stock Unity 缺少客户端专用 `GraphicsSettings` 方法导致的地图初始化失败。复测使用 Windows 2.7.91、资源修订 `26-11-13-06-34-18-84612175`，并补齐同版技能、装备等依赖。
+
+训练 worker 只需 `--work-dir` 和 `--offline-stage` 即可执行 M01 场景诊断。
+
+```json
+{"id":"m01","op":"probeOfflineScene","mode":"training","output":"m01-training.json"}
+```
+
+`training` 固定读取同版原生 `mode_training_2`。`mode:"regulation"` 使用 `snapshot` 指定工作目录内的 JSON，
+其中 `sceneId` 来自同场场景票，`allStateSync` 和 `sceneStatus` 分别是该场 300、302 消息体的 Base64。
+原生读取器必须完整消费两条消息，且模式和关卡匹配 `mode_single_funny / act3autochess_m01`。
+两种诊断均在原生控制器完成加载并确认数据中心和管理器存在后写 `scene-ready`。
+
+同一舞台可执行 `{"id":"m01-first-battle","op":"runOfflineTrainingBattle","output":"m01-first-battle.json"}`。
+它使用原生教学读条和准备指令开始首轮，在本队战斗自然切换到联防时写 `self-battle-completed`，
+并记录原生帧数、参战敌人数、漏怪和生命损失显示值。实测教学首轮的两个敌人均漏过。
+
+`runOfflineRegulationBattle` 接收同一类型的 `snapshot` 文件，并要求 `prepareStatus` 包含首轮准备阶段的原生
+302 消息体，`sceneStatus` 则对应同轮开战。worker 在准备完成时投递开战快照，并等原生本队战斗自然结束。
+规程 M01 用本服同步和同版首轮敌波实测推进 1892 帧，记录 6 个敌人和 6 次漏怪。两种运行入口均只产出首轮本队战斗观测结果，整轮与训练标签经各自的结算入口处理。
 
 ## 训练目标：多模式整局通关率
 

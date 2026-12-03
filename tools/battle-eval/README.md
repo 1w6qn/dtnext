@@ -110,8 +110,7 @@ python tools/il2cpp-bridge/worker/simulate-replay.py --stage D:/isolated-v079 --
 
 回溯检查点：--rewind-to-tick 是 --observe-at-tick 的别名。--rewind-to-operation N 按原始录像的 1 起始操作序号定位，返回原生操作队列实际消费该操作的 tick 和该 tick 同批操作序号范围。状态取整帧完成时，不能停在同帧两条操作之间。把生成的 result.json 交给 --checkpoint-proof，即可用解析出的 tick 做后续预测。回溯只在隔离进程重建，不倒退正在进行的游戏。
 
-### 集成战略（普通原生战斗，实验支持）
+### 玩法开局上下文
 
-使用同一局的 --request 和 --roguelike-context 文件执行 --observe-at-tick（或按操作回溯），再把检查点交给 --predict-from-tick / --checkpoint-proof。需要按原生主题表的 stageId / levelId 准备同版本场景与主题 AssetBundle；普通关卡的场景清单不能自动包括集成战略。
-
-开局文件为 UTF-8 JSON：schemaVersion=1、requestSha256（准备后请求文件的 SHA256）、resolvedLevelId、gameMode="ROGUELIKE"、nativeInput。nativeInput 是客户端生效的 Torappu.Battle.Roguelike.RoguelikeInput，包含 hp / maxHp / shield、按原序的 outerBuffs / relicBuffs / extraBuffs 与 meta；不是服务端结算里的 rlv2Data 或录像 Journal。使用同局开局时的原生输入，不为缺失的藏品、天气、临时招募、骰子或宝箱填默认值。检查点绑定该输入的 SHA256，改变效果内容、顺序或血量都拒绝预测。暂不支持特殊对决、续战快照或替换关卡；输出仅为这场战斗的原生预测，不结算整轮探索的生命、护盾或奖励。
+集成战略、危机合约和保全派驻的原生单场回放、检查点和预测使用同一场的开局快照。
+快照格式、场景和模式要求见 [玩法开局快照](../il2cpp-bridge/worker/README.md#玩法开局快照)。
