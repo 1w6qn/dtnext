@@ -919,17 +919,19 @@ pub fn solve(
     let mut suffix_sources: Vec<(Feedback, Vec<Deploy>, Value, Value)> = Vec::new();
     let mut suffix_seen = BTreeSet::new();
     let draft_budget = usize::from(args.max_evaluations);
-    while trace.len() < budget && proposal < draft_budget {
+    // Keep screened formations that did not get a worker in the current batch.
+    let mut shortlist = Vec::new();
+    let shortlist_limit = workers.len().saturating_mul(2).max(24);
+    while trace.len() < budget && (proposal < draft_budget || !shortlist.is_empty()) {
         let width = workers.len().min(budget - trace.len());
         let mut batch = Vec::new();
-        let mut drafts = Vec::new();
         let drafts_per_worker = draft_budget.div_ceil(budget).clamp(1, 8);
         let until = (proposal + width * drafts_per_worker).min(draft_budget);
         while proposal < until {
             let i = proposal;
             proposal += 1;
             if let Some(plan) = adaptive.take() {
-                drafts.push((5e5, 3, plan, None, i));
+                shortlist.push((5e5, 3, plan, None, i));
                 continue;
             }
             let parent = if elites.is_empty() || i % 5 == 0 {
@@ -1037,20 +1039,7 @@ pub fn solve(
                 0.0
             };
             let family = if from_burst { 2 } else { u8::from(from_hold) };
-            drafts.push((
-                priority + screen(map, &units, &plan, &breaches),
-                family,
-                plan,
-                horizon,
-                i,
-            ));
-        }
-        drafts.sort_by(|a, b| b.0.total_cmp(&a.0));
-        if width >= 2 && !drafts.is_empty() {
-            if let Some(diverse) = drafts.iter().position(|d| d.1 != drafts[0].1) {
-                let other = drafts.remove(diverse);
-                drafts.insert(1, other);
-            }
+            shortlist.push((priority, family, plan, horizon, i));
         }
         if let (Some(generator), Some((_, base, draft, native))) = (&burst, suffix_sources.first())
         {
@@ -1073,7 +1062,35 @@ pub fn solve(
             }
         }
         let left = width - batch.len();
-        for (_, family, plan, horizon, i) in drafts.into_iter().take(left) {
+        // A known losing prefix can also invalidate drafts queued before its result.
+        shortlist.retain(|(_, _, plan, horizon, _)| {
+            let dead = (!long_fight || cap <= map.deploy_limit)
+                && horizon.is_none()
+                && dead_prefixes.iter().any(|(squad, prefix)| {
+                    plan.starts_with(prefix)
+                        && squad.iter().copied().eq(plan.iter().map(|d| d.operator))
+                });
+            pruned += usize::from(dead);
+            !dead
+        });
+        // Rescore after each batch: the newest native leaks can change which
+        // route matters. Compute the score once per draft, not per comparison.
+        let mut ranked: Vec<_> = shortlist
+            .drain(..)
+            .map(|entry| {
+                let score = entry.0 + screen(map, &units, &entry.2, &breaches);
+                (score, entry)
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        if left >= 2 && !ranked.is_empty() {
+            if let Some(diverse) = ranked.iter().position(|d| d.1.1 != ranked[0].1.1) {
+                let other = ranked.remove(diverse);
+                ranked.insert(1, other);
+            }
+        }
+        let take = left.min(ranked.len());
+        for (_, (_, family, plan, horizon, i)) in ranked.drain(..take) {
             let mut report = make_plan(
                 info,
                 map,
@@ -1114,6 +1131,7 @@ pub fn solve(
             let path = root.join(format!("{number:04}"));
             batch.push((number, path, plan, report));
         }
+        shortlist.extend(ranked.into_iter().take(shortlist_limit).map(|(_, draft)| draft));
         if batch.is_empty() {
             continue;
         }
