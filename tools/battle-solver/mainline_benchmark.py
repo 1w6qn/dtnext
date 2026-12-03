@@ -216,9 +216,9 @@ def has_waiting_air_route(levels, level_id):
     path = levels / (level_id.lower().replace("/", "__") + ".json")
     if not path.is_file():
         return False
-    return any(r.get("motionMode") == "FLY" and any(
-        c.get("type") == "WAIT_FOR_SECONDS" and (c.get("time") or 0) > 0 for c in r.get("checkpoints") or [])
-        for r in load(path).get("routes", []))
+    return any(isinstance(r, dict) and r.get("motionMode") == "FLY" and any(
+        isinstance(c, dict) and c.get("type") == "WAIT_FOR_SECONDS" and (c.get("time") or 0) > 0
+        for c in r.get("checkpoints") or []) for r in load(path).get("routes") or [])
 
 
 def feedback_strategy(args, phase, prior, members, characters, plan, result):
