@@ -683,6 +683,7 @@ local function rngJson(state,checkpointBase)
  end
  return '{"kind":'..quote(state.kind)..',"base":'..part(state.base)..(state.legacy and ',"legacy":'..part(state.legacy) or '')..'}'
 end
+local tickAgent=workerTickFactory and workerTickFactory(controller,level,flags,workerTickLimits)
 local ticks=0
 local checkpointJson=''
 local replayBefore=controller.replayController
@@ -732,8 +733,10 @@ while not (isObservation and checkpointJson~='') do
   local elapsed=battleClock.fixedPlayTime:AsFloat()-playBefore
   error(string.format('native battle exceeded explicit tick budget\nreplay-tick-budget-v1 ticks=%d elapsed=%.6f',ticks,elapsed))
  end
+ if tickAgent then tickAgent.step(ticks) end
  controller:ManualFrameTick(nil,false)
  ticks=ticks+1
+ if tickAgent then tickAgent.receipt(ticks) end
  if workerNativeAutoDeploy then
   if not firstUnsyncedTick and controller:IsAutoBattleUnsync() then firstUnsyncedTick=ticks end
   if not firstBelowSavedHpTick and controller:GetLifePoint(controller.playerSide)<replaySavedHp then firstBelowSavedHpTick=ticks end
@@ -827,7 +830,8 @@ local settings=typeof(CS.Torappu.PlayerDataRequestHandler):GetField('SERIALIZE_S
 assert(settings,'native protocol serializer settings missing')
 local json=CS.Newtonsoft.Json.JsonConvert.SerializeObject(stats,CS.Newtonsoft.Json.Formatting.None,settings)
 assert(type(json)=='string' and #json>100 and #json<2*1024*1024,'native stats output size invalid')
-local outcome=controller.logger:AchieveJournal(controller).metadata
+local finalJournal=controller.logger:AchieveJournal(controller)
+local outcome=finalJournal.metadata
 local outcomeJson=CS.Newtonsoft.Json.JsonConvert.SerializeObject(outcome,CS.Newtonsoft.Json.Formatting.None,settings)
 local function number(value)return CS.Newtonsoft.Json.JsonConvert.SerializeObject(value)end
 local quote=CS.Newtonsoft.Json.JsonConvert.SerializeObject
@@ -866,6 +870,10 @@ if workerNativeAutoDeploy then
   ..',"pendingDueLogs":'..pendingDue..'}'
 end
 local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..squadSourceJson..'}'..autoDeployJson..checkpointJson..'}'
+if workerCaptureJournal then
+ local logs=CS.Newtonsoft.Json.JsonConvert.SerializeObject(finalJournal.logs,CS.Newtonsoft.Json.Formatting.None,settings)
+ resultJson=resultJson:sub(1,-2)..',"recordedLogs":'..logs..(tickAgent and ',"tickPolicy":'..tickAgent.report() or '')..'}'
+end
 local out=assert(io.open(workerResultPath..'.partial','wb'))
 assert(out:write(resultJson));assert(out:close())
 assert(os.rename(workerResultPath..'.partial',workerResultPath))
