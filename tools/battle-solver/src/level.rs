@@ -159,6 +159,14 @@ pub struct Route {
 pub enum Waypoint {
     Move(Cell),
     Wait(f32),
+    WaitUntil { clock: RouteClock, seconds: f32 },
+}
+
+#[derive(Clone, Copy)]
+pub enum RouteClock {
+    Battle,
+    Wave,
+    Fragment,
 }
 
 #[derive(Clone)]
@@ -174,6 +182,7 @@ pub struct Wave {
 #[derive(Clone)]
 pub struct Spawn {
     pub time: f32,
+    pub fragment_start: f32,
     pub enemy: String,
     pub route: usize,
     pub blocks_wave: bool,
@@ -544,9 +553,18 @@ fn load_route(
                 ensure!(wait >= 0.0, "路线等待时长无效");
                 points.push(Waypoint::Wait(wait));
             }
-            // 外部时钟与波次推进由原生引擎决定，候选生成以零等待计算最早抵达时间。
-            "WAIT_FOR_PLAY_TIME" | "WAIT_CURRENT_FRAGMENT_TIME" | "WAIT_CURRENT_WAVE_TIME"
-                if usage == LevelUse::NativeGeometry => {}
+            tag @ ("WAIT_FOR_PLAY_TIME"
+            | "WAIT_CURRENT_FRAGMENT_TIME"
+            | "WAIT_CURRENT_WAVE_TIME") => {
+                let seconds = number(checkpoint, "time", 0.0)?;
+                ensure!(seconds >= 0.0, "路线等待时刻无效");
+                let clock = match tag {
+                    "WAIT_FOR_PLAY_TIME" => RouteClock::Battle,
+                    "WAIT_CURRENT_FRAGMENT_TIME" => RouteClock::Fragment,
+                    _ => RouteClock::Wave,
+                };
+                points.push(Waypoint::WaitUntil { clock, seconds });
+            }
             "DISAPPEAR" if usage == LevelUse::NativeGeometry => {}
             "APPEAR_AT_POS" if usage == LevelUse::NativeGeometry => {
                 let next = cell(&checkpoint["position"])?;
@@ -717,6 +735,7 @@ fn load_wave(
                         1
                     },
                     time: first + interval * i as f32,
+                    fragment_start: start,
                     enemy: enemy.to_owned(),
                     route,
                     blocks_wave: a["dontBlockWave"] != true,
@@ -1359,6 +1378,8 @@ pub fn native_geometry(
                             f64::from(seconds) * usage.civilians as f64;
                     }
                 }
+                // 原生候选的路线摘要以最早通过时刻布防。
+                Waypoint::WaitUntil { .. } => {}
             }
         }
         civilian_count += usage.civilians;
