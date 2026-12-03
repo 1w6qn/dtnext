@@ -3,8 +3,8 @@
 //! 目录布局（每个分片一个子目录）：
 //!
 //!   <log_dir>/shard-<id>/
-//!     wal-<first_seq>.log   命令日志（DTL2 帧，追加写；每次快照后换新文件）
-//!     snapshot.bin          快照（blob 区 + 索引 + 48B footer；启动只读索引，懒加载）
+//!     wal-<first_seq>.log   命令日志（DTL2 帧，追加写）
+//!     snapshot.bin          旧版快照，现只读并恢复到 redb（blob、索引、48B footer）
 //!     cold.log              LRU 淘汰玩家的状态（DTC1 帧；快照后可清空）
 //!
 //! 一致性语义：
@@ -14,12 +14,11 @@
 //! - 启动按帧校验 WAL，按 uid 保存 seq>=S 的记录位置；玩家首次访问时读取并重放自己的尾部记录；
 //! - 快照 hash = 按 uid 排序对 (uid, blob) 做 FNV-1a 64；用于人工校验/后续 replay 工具。
 
-use std::collections::{BTreeSet, HashMap, hash_map::Entry};
+use std::collections::{HashMap, hash_map::Entry};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use dtnext_state::PlayerState;
@@ -270,20 +269,6 @@ const SNAP_FOOTER_LEN: u64 = 4 + 8 + 4 + 4 + 8 + 8 + 8 + 4; // 48
 const WAL_HEADER_LEN: usize = 4 + 8 + 8 + 2;
 const WAL_TAIL_LEN: usize = 2 + 4 + 4;
 const COLD_HEADER_LEN: u64 = 4 + 8 + 2;
-
-#[allow(dead_code)]
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-#[allow(dead_code)]
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-#[allow(dead_code)]
-fn fnv1a_add(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
-}
 
 /// 一条 WAL 记录。
 #[derive(Debug, Clone)]
@@ -689,106 +674,6 @@ impl Snapshot {
     }
 }
 
-/// 流式快照写入器：先写 blob 区，再写索引与 footer，最后 tmp + rename。
-///
-/// M3 起玩家状态改由 `dtnext_store`（redb）保存；本写入器只保留给旧快照格式的
-/// 兼容/迁移代码，不再参与运行时写路径。
-#[allow(dead_code)]
-pub struct SnapshotWriter {
-    shard_id: u32,
-    seq: u64,
-    tmp_path: PathBuf,
-    final_path: PathBuf,
-    writer: BufWriter<File>,
-    pos: u64,
-    entries: Vec<(String, u64, u32, u32)>,
-    hash: u64,
-}
-
-#[allow(dead_code)]
-impl SnapshotWriter {
-    pub fn create(dir: &Path, shard_id: u32, seq: u64) -> Result<Self> {
-        fs::create_dir_all(dir)?;
-        let tmp_path = dir.join(format!("{SNAPSHOT_FILE}.tmp"));
-        let final_path = dir.join(SNAPSHOT_FILE);
-        let file = File::create(&tmp_path)
-            .with_context(|| format!("create snapshot tmp {}", tmp_path.display()))?;
-        Ok(Self {
-            shard_id,
-            seq,
-            tmp_path,
-            final_path,
-            writer: BufWriter::new(file),
-            pos: 0,
-            entries: Vec::new(),
-            hash: FNV_OFFSET,
-        })
-    }
-
-    /// 追加一个玩家的完整状态 blob（调用方需按 uid 升序调用，保证 hash 稳定）。
-    pub fn add(&mut self, uid: &str, blob: &[u8]) -> Result<()> {
-        let offset = self.pos;
-        let crc = crc32fast::hash(blob);
-        self.writer.write_all(blob)?;
-        self.pos += blob.len() as u64;
-        let uid_bytes = uid.as_bytes();
-        let len_le = (blob.len() as u32).to_le_bytes();
-        self.hash = fnv1a_add(self.hash, &(uid_bytes.len() as u16).to_le_bytes());
-        self.hash = fnv1a_add(self.hash, uid_bytes);
-        self.hash = fnv1a_add(self.hash, &len_le);
-        self.hash = fnv1a_add(self.hash, blob);
-        self.entries
-            .push((uid.to_string(), offset, blob.len() as u32, crc));
-        Ok(())
-    }
-
-    /// 写索引与 footer，fsync 后原子替换 snapshot.bin，返回打开的新快照句柄。
-    pub fn finish(mut self) -> Result<Snapshot> {
-        let index_offset = self.pos;
-        let mut index =
-            Vec::with_capacity(self.entries.iter().map(|(uid, ..)| uid.len() + 18).sum());
-        for (uid, offset, len, crc) in &self.entries {
-            let uid_bytes = uid.as_bytes();
-            index.extend_from_slice(&(uid_bytes.len() as u16).to_le_bytes());
-            index.extend_from_slice(uid_bytes);
-            index.extend_from_slice(&offset.to_le_bytes());
-            index.extend_from_slice(&len.to_le_bytes());
-            index.extend_from_slice(&crc.to_le_bytes());
-        }
-        let index_crc = crc32fast::hash(&index);
-        self.writer.write_all(&index)?;
-        let created_ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let mut footer = Vec::with_capacity(SNAP_FOOTER_LEN as usize);
-        footer.extend_from_slice(SNAP_MAGIC);
-        footer.extend_from_slice(&index_offset.to_le_bytes());
-        footer.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
-        footer.extend_from_slice(&self.shard_id.to_le_bytes());
-        footer.extend_from_slice(&self.seq.to_le_bytes());
-        footer.extend_from_slice(&created_ts.to_le_bytes());
-        footer.extend_from_slice(&self.hash.to_le_bytes());
-        footer.extend_from_slice(&index_crc.to_le_bytes());
-        self.writer.write_all(&footer)?;
-        self.writer.flush()?;
-        {
-            let file = self.writer.get_ref();
-            file.sync_all()
-                .with_context(|| format!("fsync snapshot {}", self.tmp_path.display()))?;
-        }
-        drop(self.writer);
-        fs::rename(&self.tmp_path, &self.final_path).with_context(|| {
-            format!(
-                "rename snapshot {} -> {}",
-                self.tmp_path.display(),
-                self.final_path.display()
-            )
-        })?;
-        Snapshot::open(&self.final_path)
-    }
-}
-
 /// 冷存储里的一个玩家 blob 位置。
 #[derive(Debug, Clone, Copy)]
 pub struct ColdEntry {
@@ -1091,22 +976,6 @@ pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
         "recovered shard state"
     );
     Ok(recovery)
-}
-
-/// 排序后的玩家 uid 集合（快照写入顺序 = hash 计算顺序）。
-#[allow(dead_code)]
-pub fn snapshot_uids(
-    players: impl Iterator<Item = String>,
-    pending: impl Iterator<Item = String>,
-    cold: impl Iterator<Item = String>,
-    snapshot: impl Iterator<Item = String>,
-) -> Vec<String> {
-    let mut set = BTreeSet::new();
-    set.extend(players);
-    set.extend(pending);
-    set.extend(cold);
-    set.extend(snapshot);
-    set.into_iter().collect()
 }
 
 /// 模块 #2：/building/gainIntimacy（payload = {charInstId}，ts=请求 now）。
@@ -1737,3 +1606,33 @@ pub const OP_SYSTEM_PUSH_REFRESH: u16 = 378;
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 /// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。
 pub const OP_RLV2_USE_TOTEM: u16 = 361;
+
+#[cfg(test)]
+mod legacy_snapshot_tests {
+    use super::*;
+    use rand::RngCore;
+
+    #[test]
+    fn opens_legacy_snapshot_without_a_writer() {
+        // Known DTSF snapshot: one player, shard 3, seq 7, old footer hash 42.
+        let fixture = [
+            0x7b, 0x22, 0x6c, 0x6d, 0x64, 0x22, 0x3a, 0x31, 0x32, 0x7d, 0x04, 0x00,
+            0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x0a, 0x00, 0x00, 0x00, 0x57, 0xdb, 0x9e, 0x7d, 0x44, 0x54, 0x53, 0x46,
+            0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+            0x03, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x7b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x86, 0x7e, 0x43, 0x93,
+        ];
+        let path = std::env::temp_dir().join(format!("dtnext-dtsf-{:016x}.bin", rand::rngs::OsRng.next_u64()));
+        let mut file = File::create_new(&path).unwrap();
+        file.write_all(&fixture).unwrap();
+        drop(file);
+        let mut snapshot = Snapshot::open(&path).unwrap();
+        assert_eq!((snapshot.shard_id, snapshot.seq, snapshot.hash), (3, 7, 42));
+        assert_eq!(snapshot.read_blob("test").unwrap().as_deref(), Some(br#"{"lmd":12}"#.as_slice()));
+        assert_eq!(snapshot.read_blob("absent").unwrap(), None);
+        drop(snapshot);
+        fs::remove_file(path).unwrap();
+    }
+}
