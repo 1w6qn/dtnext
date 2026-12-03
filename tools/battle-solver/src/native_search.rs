@@ -518,6 +518,9 @@ fn make_plan(
         "actions":commands,"autoSkills":skills,"deployOnReady":true,"emergencySkills":emergency,
         "stanceSkills":stances,"skillNotBefore":wait,"protectedTypes":map.protected_types,
         "maxActions":args.max_actions,"maxSeconds":args.max_seconds,"evaluations":0});
+    if map.night {
+        report["relocateDeployments"] = true.into();
+    }
     if map.civilians.is_empty() && actions.len() > 1 {
         report["redeploy"] = true.into();
     }
@@ -1279,6 +1282,7 @@ pub fn solve(
                     let fields = report.as_object_mut().unwrap();
                     fields.remove("autoSkills");
                     fields.remove("deployOnReady");
+                    fields.remove("relocateDeployments");
                     fields.remove("redeploy");
                     fields.remove("stanceSkills");
                     fields.remove("emergencySkills");

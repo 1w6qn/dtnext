@@ -1,6 +1,7 @@
 -- Candidate generation only. The ordinary worker replays the resulting Journal independently.
 return function(controller, selected, destination, flags, extraBudget, lastSecond, deployOnReady, redeploy,
-    emergencySkills, notBefore, stanceSkills, reserves, guardEnemies, guardSkills, tokenTiles, owners, protectedTypes)
+    emergencySkills, notBefore, stanceSkills, reserves, guardEnemies, guardSkills, tokenTiles, owners, protectedTypes,
+    relocateDeployments)
   emergencySkills, notBefore, stanceSkills, reserves = emergencySkills or {}, notBefore or {}, stanceSkills or {}, reserves or {}
   guardEnemies, guardSkills = guardEnemies or {}, guardSkills or {}
   tokenTiles, owners = tokenTiles or {}, owners or {}
@@ -25,6 +26,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   local replacements, reserveCount, rejected, inFlight = 0, 0, 0, nil
   local tokenCount, tokenCards, tokenEvidence = 0, {}, {}
   local tokenRetreats = {}
+  local relocatedDeploys = {}
   local recentHealth, stanceOwner = {}, {}
   local phaseState, phaseEvents, guardOrder, guardUntil = {}, {}, {}, -1
   for id in pairs(guardEnemies) do guardOrder[#guardOrder + 1] = id end
@@ -91,6 +93,31 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     tokenRetreats[#tokenRetreats + 1] = string.format('{"at":%s,"row":%d,"col":%d,"uniqueId":%u}',
       json.SerializeObject(at), row, col, key)
   end
+  local function relocateDeploy(at, card, op)
+    local map, pos = controller.map, op.pos
+    local bestRow, bestCol, distance = nil, nil, math.huge
+    for row = 0, math.min(map.height, 128) - 1 do
+      for col = 0, math.min(map.width, 128) - 1 do
+        local steps = math.abs(row - pos.row) + math.abs(col - pos.col)
+        if steps < distance then
+          local tile = map:GetTile(row, col)
+          if tile and card:CheckBuildable(tile, true, true, false) then
+            bestRow, bestCol, distance = row, col, steps
+          end
+        end
+      end
+    end
+    if not bestRow then return end
+    local id = op.signiture.charId
+    local raw = string.format('{"timestamp":%s,"op":0,"direction":%s,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
+      json.SerializeObject(at), json.SerializeObject(op.direction), bestRow, bestCol,
+      op.signiture.uniqueId, json.SerializeObject(id))
+    local template = templates[id]
+    if template then template.row, template.col = bestRow, bestCol end
+    relocatedDeploys[#relocatedDeploys + 1] = string.format('{"index":%d,"row":%d,"col":%d}',
+      nextPlanned - 1, bestRow, bestCol)
+    return json.DeserializeObject(raw, logType)
+  end
   local function scheduleHead(at)
     local head = ordered[nextPlanned]
     if not head or pending.Count ~= 0 or retry.Count ~= 0 then return end
@@ -111,6 +138,12 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
               ready = buildable and card.readyToSpawn and card.cost <= money
               if tile and not buildable and not card.buildCondition:CanBuildOrOverlap(tile, card.data, true) then
                 releaseBlockingToken(head, at, pos)
+              end
+              if relocateDeployments and not ready and pending.Count == 0 and card.readyToSpawn
+                and card.cost <= money and at >= (head.nextPlacementScan or 0) then
+                head.nextPlacementScan = at + 0.5
+                local alternative = relocateDeploy(at, card, op)
+                if alternative then op, ready = alternative, true end
               end
             end
           end
@@ -458,6 +491,9 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       table.concat(allies, ','), table.concat(cooldowns, ','), controller:GetCost(side), table.concat(tokenEvidence, ','),
       observedCount, observedCount > 0 and serialize(observedMin) or 'null', watchProtected and protectedJson() or '')
     extra = extra .. '"tokenRetreats":[' .. table.concat(tokenRetreats, ',') .. '],'
+    if #relocatedDeploys > 0 then
+      extra = extra .. '"relocatedDeploys":[' .. table.concat(relocatedDeploys, ',') .. '],'
+    end
     if #visitList>0 then
       local visits={}
       for i,v in ipairs(visitList) do visits[i]=string.format('[%s,%d,%d,%d,%d,%d,%s]',serialize(v[1]),v[2],v[3],v[4],v[5],v[6],serialize(v[7])) end
