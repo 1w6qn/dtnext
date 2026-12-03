@@ -160,7 +160,8 @@ def evaluate(args, row, worker, problems, chars):
     stage = row["stageId"]
     directory = args.output / "cases" / stage
     directory.mkdir(parents=True, exist_ok=True)
-    if row["isPredefined"] or row["isHardPredefined"]:
+    # isHardPredefined describes the linked hard variant, not this row's squad.
+    if row["isPredefined"]:
         output = directory / f"preset-{time.time_ns()}"
         try:
             fixed = run_predefined(row, args.seed, worker, output, args.engine, low_latency=args.low_latency)

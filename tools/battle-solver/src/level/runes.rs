@@ -69,7 +69,9 @@ fn forbid_locations(board: &[Value], occupied: &mut BTreeSet<Cell>) -> Result<()
     let cells = field(board, "location")
         .and_then(|v| v["valueStr"].as_str())
         .context("禁部署符文缺少坐标")?;
-    for item in cells.split('|') {
+    // Some official levels terminate the coordinate list with one separator.
+    let cells = cells.trim();
+    for item in cells.strip_suffix('|').unwrap_or(cells).split('|') {
         let (row, col) = item
             .trim()
             .strip_prefix('(')
