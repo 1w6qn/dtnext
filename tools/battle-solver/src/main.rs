@@ -32,7 +32,7 @@ const DEFAULT_EVALUATION_BUDGET: u16 = 192;
 #[derive(Parser)]
 #[command(
     about = "按自有干员的练度搜索关卡的编队与操作",
-    after_help = "使用 battle-solver matrix-list 查看全息作战矩阵关卡，使用 battle-solver export --help 查看导出方式。"
+    after_help = "使用 battle-solver realtime --help 查看逐 tick 原生求解，matrix-list 查看全息作战矩阵关卡，export --help 查看导出方式。"
 )]
 struct Args {
     /// 关卡编号或 stageId，如 1-7、main_01-07
@@ -539,6 +539,14 @@ fn main() -> ExitCode {
                     ExitCode::from(2)
                 }
             })
+    } else if sub.as_deref().is_some_and(|sub| sub == "realtime") {
+        Command::new("python")
+            .args(["-B", "-X", "utf8"])
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("realtime.py"))
+            .args(args)
+            .status()
+            .context("启动逐 tick 原生求解器")
+            .map(|status| ExitCode::from(status.code().unwrap_or(2) as u8))
     } else if sub.as_deref().is_some_and(|sub| sub == "matrix-list") {
         matrix_list(MatrixListArgs::parse_from(
             std::iter::once("matrix-list".into()).chain(args),
