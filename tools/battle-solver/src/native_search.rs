@@ -927,6 +927,8 @@ pub fn solve(
     let mut pruned = 0;
     let mut suffix_sources: Vec<(Feedback, Vec<Deploy>, Value, Value)> = Vec::new();
     let mut suffix_seen = BTreeSet::new();
+    let mut submitted = BTreeSet::new();
+    let mut duplicates = 0;
     let draft_budget = usize::from(args.max_evaluations);
     // Keep screened formations that did not get a worker in the current batch.
     let mut shortlist = Vec::new();
@@ -1098,8 +1100,11 @@ pub fn solve(
                 ranked.insert(1, other);
             }
         }
-        let take = left.min(ranked.len());
-        for (_, (_, family, plan, horizon, i)) in ranked.drain(..take) {
+        let mut ranked = ranked.into_iter();
+        while batch.len() < width {
+            let Some((_, (_, family, plan, horizon, i))) = ranked.next() else {
+                break;
+            };
             let mut report = make_plan(
                 info,
                 map,
@@ -1136,11 +1141,17 @@ pub fn solve(
             } else {
                 add_line_replacements(&mut report, map, &units, &policies, &plan, cap);
             }
+            // An adaptive repair can produce the same native input as a previous
+            // draft. Compare after adding skills and reserves before spending a slot.
+            if !submitted.insert(serde_json::to_vec(&report)?) {
+                duplicates += 1;
+                continue;
+            }
             let number = trace.len() + batch.len() + 1;
             let path = root.join(format!("{number:04}"));
             batch.push((number, path, plan, report));
         }
-        shortlist.extend(ranked.into_iter().take(shortlist_limit).map(|(_, draft)| draft));
+        shortlist.extend(ranked.take(shortlist_limit).map(|(_, draft)| draft));
         if batch.is_empty() {
             continue;
         }
@@ -1294,6 +1305,7 @@ pub fn solve(
             r["nativeRuns"] = json!(runs);
             r["searchSeed"] = json!(seed);
             r["prunedAfterDefeat"] = json!(pruned);
+            r["duplicateNativeCandidates"] = json!(duplicates);
             r["nativeAttempts"] = json!(trace);
             r["nativeOutput"] = json!(root);
             r["continuedFrom"] = json!(args.continue_from);
