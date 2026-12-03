@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dtnext_state::PlayerState;
-use dtnext_store::Store as PlayerDb;
+use dtnext_core::config::ShardDatabase;
+use dtnext_store::PlayerStore as PlayerDb;
 
 use crate::persist::{self, PendingRecord, WalWriter};
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
-/// 分片持久化状态：状态库（redb）+ WAL 尾部 + WAL 写入器。
+/// 分片持久化状态：状态库 + WAL 尾部 + WAL 写入器。
 pub(super) struct ShardStore {
     dir: PathBuf,
     shard_id: u32,
@@ -41,11 +42,49 @@ pub(super) struct StorageStatus {
 }
 
 impl ShardStore {
-    pub(super) fn open(log_dir: &Path, shard_id: usize, cache_bytes: usize) -> Result<Self> {
+    pub(super) fn validate_database(dir: &Path, backend: ShardDatabase) -> Result<()> {
+        fn present(path: &Path) -> Result<bool> {
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => Ok(true),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(err) => Err(err).with_context(|| format!("inspect {}", path.display())),
+            }
+        }
+
+        let sqlite = present(&dir.join(dtnext_store::SQLITE_SHARD_FILE))?;
+        let sidecar = present(&dir.join("state.sqlite3-wal"))? || present(&dir.join("state.sqlite3-shm"))?;
+        match backend {
+            ShardDatabase::Redb => anyhow::ensure!(!sqlite && !sidecar,
+                "SQLite shard exists at {}; refusing to open it as redb", dir.display()),
+            ShardDatabase::Sqlite => {
+                anyhow::ensure!(!present(&dir.join(dtnext_store::PLAYER_DB_FILE))?,
+                    "redb shard exists at {}; SQLite requires a new or explicitly migrated log_dir", dir.display());
+                if !sqlite {
+                    anyhow::ensure!(!sidecar, "SQLite baseline missing at {}", dir.display());
+                    match std::fs::read_dir(dir) {
+                        Ok(entries) => {
+                            for row in entries {
+                                let name = row?.file_name();
+                                let name = name.to_string_lossy();
+                                anyhow::ensure!(!(name.starts_with("wal-") && name.ends_with(".log")),
+                                    "existing application WAL without SQLite baseline: {}", dir.display());
+                            }
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(err) => return Err(err).with_context(|| format!("inspect {}", dir.display())),
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn open(log_dir: &Path, shard_id: usize, cache_bytes: usize, backend: ShardDatabase) -> Result<Self> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
-        let db_path = dir.join(dtnext_store::PLAYER_DB_FILE);
-        let db = PlayerDb::open(&db_path, cache_bytes)
-            .with_context(|| format!("open state store {}", db_path.display()))?;
+        let db = match backend {
+            ShardDatabase::Redb => PlayerDb::redb(&dir.join(dtnext_store::PLAYER_DB_FILE), cache_bytes),
+            ShardDatabase::Sqlite => PlayerDb::sqlite(&dir.join(dtnext_store::SQLITE_SHARD_FILE), cache_bytes),
+        }.with_context(|| format!("open {backend:?} shard database {}", dir.display()))?;
         // 常规快照边界来自状态库，先读取它可直接过滤已落库的 WAL 帧。
         let snapshot_seq = db
             .meta_get("snapshot_seq")?
@@ -88,7 +127,7 @@ impl ShardStore {
 
     /// 判定是否已有恢复来源，不物化玩家。
     pub(super) fn has_player(&self, uid: &str) -> Result<bool> {
-        Ok(self.pending.contains_key(uid) || self.db.load_player(uid)?.is_some())
+        Ok(self.pending.contains_key(uid) || self.db.has_player(uid)?)
     }
 
     /// 非玩家数据读取（邮件行等）。

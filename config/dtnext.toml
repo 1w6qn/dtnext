@@ -42,6 +42,7 @@ required = false              # 更新失败可继续用更新前已验证的发
 
 # 可选模块。省略各段时沿用代码默认值。
 # [storage]
+# shard_database = "redb"       # redb 或 sqlite；已有分片不能直接切换后端
 # config_cache_mib = 8
 # shard_cache_mib = 8            # 每分片；省略则按热缓存策略自动取 8 或 32 MiB
 # require_shard_storage_on_start = false

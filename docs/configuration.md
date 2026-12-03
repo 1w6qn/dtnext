@@ -56,7 +56,7 @@
 
 | 小节 | 用途 |
 | --- | --- |
-| `[storage]` | `config_cache_mib` 默认 8；`shard_cache_mib` 每分片独立，省略时热缓存不限为 32 MiB，否则 8 MiB；显式值均为 1–1024 MiB。 `require_shard_storage_on_start` 默认 false；开启必须有 `log_dir`，启动时任一玩家分片 redb 或恢复日志打开失败即拒绝提供游戏服务。这不改变写入期间的 WAL 策略。 |
+| `[storage]` | `shard_database` 选择玩家分片后端：`"redb"`（默认）或 `"sqlite"`。 `config_cache_mib` 默认 8；`shard_cache_mib` 每分片独立，省略时热缓存不限为 32 MiB，否则 8 MiB；显式值均为 1–1024 MiB。SQLite 必须设置 `log_dir`，并始终要求分片数据库和恢复日志启动成功；redb 可通过 `require_shard_storage_on_start` 开启同样要求。 |
 | `[capture]` | `capacity` 默认 200、最大 4096。设 0 同时停用服务端采集及导入入环。 `max_body_bytes` 默认 16384、最大 262144；0 只保留元数据，元数据仍可能包含路径、查询串与 UID。条数乘正文上限不可超过 64 MiB（按每个方向计算，不是进程总内存上限）。不影响敏感路径排除。 |
 | `[system_content]` | `notice_path` → `data/system/server-notice.json`；`marquee_path` → `data/system/marquee.json`；`switch_releases_path` → `data/activity/switch-releases.json`。公告结构见 [JSON 样例](../config/server-notice.example.json)，开关签到结构见[玩法说明](design.md)。 |
 | `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |
@@ -65,6 +65,8 @@
 | `[plugin_delivery]` | 指向预先签名的公告或插件仓库：`public_key`、`catalog`、`repository`，详见[桥文档](../tools/il2cpp-bridge/README.md)。 |
 | `[user_accounts]` | `managed` 时必需，同时设置 `log_dir`；配置项、环境变量和短信/实名网关约束见 [账号模式](data/user-accounts.md)。 |
 | `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](external-pay.md)。 |
+
+启用 SQLite 时，把 `log_dir = "run/sqlite-shards"` 放在 TOML 的顶层，在已有或新建的 `[storage]` 下设置 `shard_database = "sqlite"`。新目录会创建 `shard-<id>/state.sqlite3`；已有 redb、SQLite 或恢复日志不完整的目录不会被静默当空档打开。不要直接复用另一后端的分片目录。变更只影响玩家分片及同库邮件等辅助行，账号、社交、配置等独立库仍用 redb。备份时先停服，再完整复制分片目录（含应用 WAL 和任何 SQLite sidecar）；不要只复制运行中的 `state.sqlite3`。
 
 旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。 `[manage].audit_path`、`[manage].control_db` 当前未接线，旧文件仍可读，但校验及启动会提示移除。操作自身的审计或持久化由对应业务实现负责，不受这两个旧字段控制。
 

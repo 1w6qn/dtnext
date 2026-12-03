@@ -118,10 +118,20 @@ pub struct Config {
     pub client_lua_console: bool,
 }
 
-/// redb 缓存与分片启动要求；运行中的 WAL 与快照策略独立。
+/// 玩家分片数据库；独立业务库仍使用 redb。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShardDatabase {
+    #[default]
+    Redb,
+    Sqlite,
+}
+
+/// 分片数据库、页缓存与启动要求；应用 WAL 与快照策略独立。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StorageConfig {
+    pub shard_database: ShardDatabase,
     pub config_cache_mib: usize,
     pub shard_cache_mib: Option<usize>,
     pub require_shard_storage_on_start: bool,
@@ -129,7 +139,7 @@ pub struct StorageConfig {
 
 impl Default for StorageConfig {
     fn default() -> Self {
-        Self { config_cache_mib: 8, shard_cache_mib: None, require_shard_storage_on_start: false }
+        Self { shard_database: ShardDatabase::Redb, config_cache_mib: 8, shard_cache_mib: None, require_shard_storage_on_start: false }
     }
 }
 
@@ -433,6 +443,9 @@ impl Config {
             || config.storage.shard_cache_mib.is_some_and(|v| !(1..=1024).contains(&v))
         {
             return Err(crate::Error::config("[storage] cache sizes must be 1..=1024 MiB"));
+        }
+        if config.storage.shard_database == ShardDatabase::Sqlite && config.log_dir.as_deref().is_none_or(str::is_empty) {
+            return Err(crate::Error::config("[storage].shard_database = sqlite requires log_dir"));
         }
         if config.storage.require_shard_storage_on_start && config.log_dir.as_deref().is_none_or(str::is_empty) {
             return Err(crate::Error::config("[storage].require_shard_storage_on_start requires log_dir"));

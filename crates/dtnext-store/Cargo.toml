@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
 redb = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
