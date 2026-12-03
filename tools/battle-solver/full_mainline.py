@@ -142,10 +142,13 @@ def native_grade(result, engine, stage):
     return "unscored", outcome
 
 
-def direct_plan(plan, actions, cards=None):
+def direct_plan(plan, actions, cards=None, stage_cards=None):
     fields = ("stageId", "levelId", "goal", "seed", "squad", "expectedEnemies", "exactEnemyCount",
               "maxSeconds", "maxActions", "runeList")
-    return {**{k: plan[k] for k in fields if k in plan}, "actions": actions, "nativeTokenCards": cards or []}
+    result = {**{k: plan[k] for k in fields if k in plan}, "actions": actions, "nativeTokenCards": cards or []}
+    if stage_cards:
+        result["nativeStageCards"] = stage_cards
+    return result
 
 
 def formation_key(plan):
@@ -241,7 +244,8 @@ def evaluate(args, row, worker, problems, chars):
                 result = load(path / "result.json")
                 with args.transfer_lock:
                     args.transfers[formation_key(plan)] = (result.get("resolvedActions", plan["actions"]),
-                                                           result.get("nativeTokenCards", []))
+                                                           result.get("nativeTokenCards", []),
+                                                           result.get("nativeStageCards", []))
                 break
             if trial["status"] == "unscored" and not trial.get("runs"):
                 break

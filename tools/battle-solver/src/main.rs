@@ -254,11 +254,17 @@ fn show(r: &Value) {
     }
     for a in r["actions"].as_array().into_iter().flatten() {
         let at = a["at"].as_f64().unwrap_or_default();
+        let kind = a["type"].as_str().unwrap_or_default();
         let name = a["name"]
             .as_str()
-            .or_else(|| a["charId"].as_str())
+            .or_else(|| {
+                a["charId"].as_str().map(|id| match (kind, id) {
+                    ("stageDeploy", "trap_049_candle") => "骑士之徽",
+                    _ => id,
+                })
+            })
             .unwrap_or("");
-        if a["type"] == "deploy" || a["type"] == "tokenDeploy" {
+        if matches!(kind, "deploy" | "tokenDeploy" | "stageDeploy") {
             let facing = a["facing"]
                 .as_str()
                 .or_else(|| {
@@ -276,12 +282,12 @@ fn show(r: &Value) {
                 "  {at:>6.2} 秒　部署 {name}（{}, {}）朝{}{}",
                 a["row"], a["col"], facing, cost
             );
-        } else if a["type"] == "tokenRetreat" {
+        } else if kind == "tokenRetreat" {
             println!(
                 "  {at:>6.2} 秒　撤退召唤物 {name}（{}, {}）",
                 a["row"], a["col"]
             );
-        } else if a["type"] == "retreat" {
+        } else if kind == "retreat" {
             println!("  {at:>6.2} 秒　撤退 {name}");
         } else {
             println!(

@@ -1141,11 +1141,10 @@ impl<'a> BurstPool<'a> {
             return None;
         }
         let mut plan = draft.clone();
-        if let Some(cards) = native["nativeTokenCards"]
-            .as_array()
-            .filter(|cards| !cards.is_empty())
-        {
-            plan["nativeTokenCards"] = json!(cards);
+        for key in ["nativeTokenCards", "nativeStageCards"] {
+            if let Some(cards) = native[key].as_array().filter(|cards| !cards.is_empty()) {
+                plan[key] = json!(cards);
+            }
         }
         let cap = plan["maxActions"].as_u64().unwrap_or(u64::MAX) as usize;
         let end = plan["maxSeconds"].as_f64().unwrap_or(f64::INFINITY);
@@ -1176,6 +1175,7 @@ impl<'a> BurstPool<'a> {
                 "phaseGuards",
                 "stanceSkills",
                 "relocateDeployments",
+                "nightLighting",
             ] {
                 obj.remove(key);
             }

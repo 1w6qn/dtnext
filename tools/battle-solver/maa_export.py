@@ -4,6 +4,8 @@ from collections import Counter, defaultdict
 
 
 DIRECTIONS = {"up": "Up", "right": "Right", "down": "Down", "left": "Left"}
+DEPLOY_ACTIONS = {"deploy", "tokenDeploy", "stageDeploy"}
+STAGE_CARD_NAMES = {"trap_049_candle": "骑士之徽"}
 ROLES = {"CASTER", "MEDIC", "PIONEER", "SNIPER", "SPECIAL", "SUPPORT", "TANK", "WARRIOR"}
 
 
@@ -31,7 +33,7 @@ def character_info(names, char_id, fallback=None):
     else:
         name, role = entry or fallback, None
     if not isinstance(name, str) or not name.strip() or name == char_id:
-        raise ValueError(f"缺少 {char_id} 在 MAA 中使用的干员或召唤物名称")
+        raise ValueError(f"缺少 {char_id} 在 MAA 中使用的卡牌名称")
     return name, role.lower() if role in ROLES else None
 
 
@@ -97,7 +99,7 @@ def render_maa(solution, actions, names, map_height):
             targets[char_id] = alias
 
     steps = [{"type": "ResetStopwatch"}]
-    token_sources = {}
+    card_sources = {}
     previous = 0
     for action in actions:
         at = action.get("at")
@@ -107,14 +109,18 @@ def render_maa(solution, actions, names, map_height):
         char_id, kind = action["charId"], action["type"]
         target = targets.get(char_id)
         step = {"elapsed_time": round(at * 1000)}
-        if kind in ("deploy", "tokenDeploy"):
-            if kind == "tokenDeploy":
-                owner = action.get("ownerCharId")
-                if owner not in members or char_id in members:
-                    raise ValueError(f"召唤物 {char_id} 缺少可核实的编队持有者")
-                target, _ = character_info(names, char_id, action.get("name"))
-                source = char_id, owner
-                if target in counts or token_sources.setdefault(target, source) != source:
+        if kind in DEPLOY_ACTIONS:
+            if kind != "deploy":
+                if kind == "tokenDeploy":
+                    owner = action.get("ownerCharId")
+                    if owner not in members or char_id in members:
+                        raise ValueError(f"召唤物 {char_id} 缺少可核实的编队持有者")
+                    source = kind, char_id, owner
+                else:
+                    source = kind, char_id, action["uniqueId"]
+                name = action.get("name") or STAGE_CARD_NAMES.get(char_id)
+                target, _ = character_info(names, char_id, name)
+                if target in counts or target in targets.values() or card_sources.setdefault(target, source) != source:
                     raise ValueError(f"MAA 无法按卡牌名称区分多个{target}")
             elif target is None:
                 raise ValueError(f"部署引用了编队以外的干员 {char_id}")
@@ -130,7 +136,7 @@ def render_maa(solution, actions, names, map_height):
             step["type"] = "Skill" if kind == "skill" else "Retreat"
             if target is not None:
                 step["name"] = target
-            elif any(source[0] == char_id for source in token_sources.values()):
+            elif any(source[:2] == ("tokenDeploy", char_id) for source in card_sources.values()):
                 # Multiple instances share the summon card's OCR name.
                 step["location"] = location(action, map_height)
             else:

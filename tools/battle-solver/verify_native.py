@@ -23,6 +23,7 @@ import replay_input
 
 # The native Journal uses DOWN, RIGHT, UP, LEFT. Map cells use native row/col.
 DIRECTIONS = {"down": 0, "right": 1, "up": 2, "left": 3}
+NIGHT_LIGHT_CARD = "trap_049_candle"
 
 def witnessed_tokens(plan, owners, observed=()):
     native = plan.get("native") or {}
@@ -40,6 +41,25 @@ def witnessed_tokens(plan, owners, observed=()):
             raise replay_input.ReplayInputError("原生召唤牌 UID 的身份不唯一")
         verified[uid] = identity
     return verified
+
+
+def witnessed_stage_cards(plan, observed=()):
+    native = plan.get("native") or {}
+    evidence = plan.get("nativeStageCards") or native.get("nativeStageCards") or observed
+    if type(evidence) not in (list, tuple) or len(evidence) > 12:
+        raise replay_input.ReplayInputError("关卡照明卡证据列表无效")
+    cards = {}
+    for item in evidence:
+        if type(item) is not dict:
+            raise replay_input.ReplayInputError("关卡照明卡证据无效")
+        uid = item.get("uniqueId")
+        if (type(uid) is not int or not 0 <= uid < (1 << 31) or uid in cards
+                or item.get("charId") != NIGHT_LIGHT_CARD):
+            raise replay_input.ReplayInputError("关卡照明卡身份无效")
+        cards[uid] = {"charId": NIGHT_LIGHT_CARD, "uniqueId": uid}
+    return cards
+
+
 def compile_request(plan):
     stage_id = plan["stageId"]
     level_id = plan["levelId"]
@@ -77,8 +97,18 @@ def compile_request(plan):
 
     logs, positions = [], {}
     tokens = witnessed_tokens(plan, actor_ids)
+    stage_cards = witnessed_stage_cards(plan)
     for action in plan["actions"]:
         char_id, kind = action["charId"], action["type"]
+        if kind == "stageDeploy":
+            uid = action.get("uniqueId")
+            card = stage_cards.get(uid) if type(uid) is int else None
+            if (stage_id == replay_input.SUPPORTED_STAGE or not card or char_id != card["charId"]
+                    or action.get("direction") not in DIRECTIONS):
+                raise replay_input.ReplayInputError("关卡道具部署需要实际原生牌组身份和有效朝向")
+            logs.append({"timestamp": action["at"], "op": 0, "direction": DIRECTIONS[action["direction"]],
+                         "pos": {k: action[k] for k in ("row", "col")}, "signiture": card})
+            continue
         if kind in ("tokenDeploy", "tokenRetreat"):
             card = tokens.get(action.get("uniqueId"))
             deploy = kind == "tokenDeploy"
@@ -181,7 +211,7 @@ def low_integrity_temp(executable):
 
 def generation_runner(selected, extra_budget, last_second, deploy_on_ready, redeploy,
                       emergency, not_before, stances, reserves, guard_enemies, guard_skills, token_tiles=(), owners=None,
-                      protected_types=(), relocate_deployments=False):
+                      protected_types=(), relocate_deployments=False, night_lighting=False):
     # Isolate the candidate driver from the unmodified module used for strict scoring.
     spec = importlib.util.spec_from_file_location("solver_generation_replay", WORKER_API / "simulate-replay.py")
     runner = importlib.util.module_from_spec(spec)
@@ -210,7 +240,8 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
                  f"{extra_budget},{json.dumps(last_second, allow_nan=False)},{str(deploy_on_ready).lower()},"
                  f"{str(redeploy).lower()},{lua_set(emergency)},{lua_map(not_before.items())},"
                  f"{lua_set(stances)},{spare_list},{lua_set(guard_enemies)},{lua_set(guard_skills)},"
-                 f"{squares},{owned},{lua_set(protected_types)},{str(relocate_deployments).lower()})\n")
+                 f"{squares},{owned},{lua_set(protected_types)},{str(relocate_deployments).lower()},"
+                 f"{str(night_lighting).lower()})\n")
         for anchor, addition in (("local ticks=0\n", setup), (" controller:ManualFrameTick(nil,false)\n", " solverDriver.step(ticks)\n"),
                                  ("local playAfter=", "solverDriver.finish()\n")):
             if script.count("\n" + anchor) != 1:
@@ -357,7 +388,7 @@ def evicted_summon(logs, index, actors):
 
 
 def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None, queue_drained=True, token_retreats=(),
-                     relocated_deploys=()):
+                     relocated_deploys=(), stage_cards=None):
     original = json.loads(compile_request(plan))["journal"]["logs"]
     last_index = -1
     for change in relocated_deploys:
@@ -384,6 +415,7 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
         kind = {0: "deploy", 1: "retreat", 2: "skill"}[record["op"]]
         actor = record["signiture"]
         char_id = actors.get(actor["uniqueId"])
+        stage_card = stage_cards.get(actor["uniqueId"]) if stage_cards and char_id is None else None
         actor_queue = by_actor[actor["uniqueId"]]
         if fixed_order:
             planned = actor_queue[0] if actor_queue else None
@@ -395,11 +427,13 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
                              and -0.001 <= record["timestamp"] - release["at"] <= 0.04)
         planned_release = (planned and kind == "retreat" and planned["op"] == 1
                            and planned["signiture"] == actor and planned["pos"] == record["pos"])
-        if char_id is None and not (requested_release or planned_release) and evicted_summon(logs, index, actors):
+        if char_id is None and not stage_card and not (requested_release or planned_release) and evicted_summon(logs, index, actors):
             side_effects += 1
             continue
-        token = tokens.get(actor["uniqueId"]) if char_id is None else None
-        if token and kind in ("deploy", "retreat") and actor["charId"] == token["charId"]:
+        token = tokens.get(actor["uniqueId"]) if char_id is None and not stage_card else None
+        if stage_card and kind == "deploy" and actor["charId"] == stage_card["charId"]:
+            char_id = stage_card["charId"]
+        elif token and kind in ("deploy", "retreat") and actor["charId"] == token["charId"]:
             char_id = token["charId"]
         elif char_id is None or actor["charId"] != char_id:
             raise ValueError("实际 Journal 包含未匹配到候选编队的实例")
@@ -408,6 +442,8 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
             action["direction"] = directions[record["direction"]]
         if token:
             action.update(token, type="tokenDeploy" if kind == "deploy" else "tokenRetreat")
+        if stage_card:
+            action.update(stage_card, type="stageDeploy")
         if (planned and planned["op"] == record["op"] and planned["signiture"]["uniqueId"] == actor["uniqueId"]
                 and all(planned["pos"][axis] == action[axis] for axis in ("row", "col"))
                 and (not fixed_order or record["timestamp"] + 0.04 >= planned["timestamp"])
@@ -416,6 +452,8 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
             actor_queue.popleft()
         elif token and requested_release:
             releases.popleft()
+        elif stage_card and plan.get("nightLighting"):
+            pass
         elif token and kind == "deploy" and consumed == len(original) and (action["row"], action["col"], action["direction"]) in token_tiles:
             pass
         elif kind == "skill" and char_id in selected:
@@ -428,7 +466,7 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
             replaced += 1
         else:
             raise ValueError("实际 Journal 动作与当前候选不一致")
-        if kind == "deploy" and not token:
+        if kind == "deploy" and not token and not stage_card:
             last_deploy[char_id] = action["row"], action["col"], action["direction"]
         result.append(action)
     if releases:
@@ -463,10 +501,13 @@ def verify(plan, worker, output, *, low_latency=False):
     deploy_on_ready = plan.get("deployOnReady", False)
     redeploy = plan.get("redeploy", False)
     relocate_deployments = plan.get("relocateDeployments", False)
-    if any(type(value) is not bool for value in (deploy_on_ready, redeploy, relocate_deployments)):
+    night_lighting = plan.get("nightLighting", False)
+    if any(type(value) is not bool for value in (deploy_on_ready, redeploy, relocate_deployments, night_lighting)):
         raise replay_input.ReplayInputError("部署策略开关必须为布尔值")
     if relocate_deployments and not deploy_on_ready:
         raise replay_input.ReplayInputError("原生部署改位需要按就绪顺序部署")
+    if night_lighting and (not relocate_deployments or plan["stageId"] == replay_input.SUPPORTED_STAGE):
+        raise replay_input.ReplayInputError("关卡照明需要启用原生部署改位")
     if not any(k in plan for k in ("autoSkills", "emergencySkills", "skillNotBefore", "stanceSkills", "reserves", "phaseGuards", "tokenTiles", "protectedTypes")) and not deploy_on_ready and not redeploy:
         return verify_once(plan, worker, output, low_latency=low_latency)
     roster = {unit["charId"] for unit in plan["squad"]}
@@ -524,7 +565,7 @@ def verify(plan, worker, output, *, low_latency=False):
     observed = verify_once(plan, worker, generation, (selected, cap - len(bounded), last_second, deploy_on_ready,
                                                      redeploy, emergency, not_before, stances, reserves,
                                                      guard_enemies, guard_skills, token_tiles, keys, protected_types,
-                                                     relocate_deployments),
+                                                     relocate_deployments, night_lighting),
                            low_latency=low_latency)
     observed["strictReplayRequired"] = True
     progress = generation / "solver-feedback.json.progress.json"
@@ -541,15 +582,18 @@ def verify(plan, worker, output, *, low_latency=False):
     observed["feedback"] = raw
     try:
         cards = list(witnessed_tokens(plan, keys, raw.get("tokenCards", [])).values())
+        stage_cards = witnessed_stage_cards(plan, raw.get("stageCards", []))
         actions, added, replaced, called, consumed, side_effects = resolved_actions(
             plan, logs, selected, redeploy, reserves, cards, not observed.get("replayQueue"),
-            raw.get("tokenRetreats", []), raw.get("relocatedDeploys", []))
+            raw.get("tokenRetreats", []), raw.get("relocatedDeploys", []), stage_cards)
     except ValueError as error:
         return {**observed, "status": "error", "error": (observed.get("error", "") + " " + str(error)).strip()}
     token_count = sum(a["type"] == "tokenDeploy" for a in actions)
     observed.update(resolvedActions=actions, autoSkillCount=added, redeployCount=replaced, reserveCount=called,
                     tokenCount=token_count, nativeTokenCards=cards,
                     nativeSideEffects=side_effects, plannedActionsConsumed=consumed)
+    stage_evidence = {"nativeStageCards": list(stage_cards.values())} if stage_cards else {}
+    observed.update(stage_evidence)
     # A native defeat can precede a planned deployment. Match the actions the
     # Journal actually recorded against BattleStats before using that feedback.
     recorded = observed.pop("recordedDeployments", None)
@@ -570,6 +614,10 @@ def verify(plan, worker, output, *, low_latency=False):
     planned_tokens = sum(a["type"] == "tokenDeploy" for a in bounded)
     if raw.get("queuedTokens", 0) != token_count - planned_tokens:
         return {**observed, "status": "error", "error": "实际 Journal 的召唤部署与真实召唤牌操作数量不符"}
+    stage_count = sum(a["type"] == "stageDeploy" for a in actions)
+    planned_stage_count = sum(a["type"] == "stageDeploy" for a in bounded)
+    if raw.get("queuedStageDeploys", 0) != stage_count - planned_stage_count:
+        return {**observed, "status": "error", "error": "实际 Journal 的道具部署与原生照明卡操作数量不符"}
     within_limits = [op for op in actions if op["at"] <= last_second][:cap]
     truncated = truncated or len(within_limits) != len(actions)
     possible_win = raw["gameResult"] == 1 and raw["remainingLife"] > 0
@@ -578,7 +626,7 @@ def verify(plan, worker, output, *, low_latency=False):
                         and (not plan.get("exactEnemyCount", True) or raw["killedEnemies"] == plan["expectedEnemies"]))
     if not (truncated or observed["status"] == "verified" or possible_win):
         return observed
-    strict = verify_once({**plan, "actions": within_limits, "nativeTokenCards": cards}, worker, output / "strict",
+    strict = verify_once({**plan, "actions": within_limits, "nativeTokenCards": cards, **stage_evidence}, worker, output / "strict",
                          low_latency=low_latency)
     if side_effects and not truncated and strict["status"] in ("verified", "not-cleared") and any(
             strict.get(k) != raw.get(k) for k in ("remainingLife", "killedEnemies", "validKilledEnemies", "missedEnemies", "gameResult")):
@@ -589,7 +637,7 @@ def verify(plan, worker, output, *, low_latency=False):
             "feedback": raw, "resolvedActions": within_limits, "autoSkillCount": added,
             "nativeTokenCards": cards, "tokenCount": token_count,
             "redeployCount": replaced, "reserveCount": called, "nativeSideEffects": side_effects,
-            "plannedActionsConsumed": consumed}
+            "plannedActionsConsumed": consumed, **stage_evidence}
 
 
 def main():
