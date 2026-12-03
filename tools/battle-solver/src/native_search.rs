@@ -1096,6 +1096,7 @@ pub fn solve(
     let mut trace = Vec::new();
     let mut best = None;
     let mut best_score = None;
+    let mut best_settled = false;
     let mut adaptive = None;
     let mut proposal = 0;
     let mut breaches = BTreeSet::new();
@@ -1453,8 +1454,11 @@ pub fn solve(
                 elites.sort_by_key(|e| Reverse(e.0));
                 elites.truncate(5);
             }
-            if best_score.is_none_or(|s| score > s) {
+            let settled = info.matrix.is_some()
+                && matches!(native["status"].as_str(), Some("verified" | "not-cleared"));
+            if best_score.is_none_or(|s| (settled, score) > (best_settled, s)) {
                 best_score = Some(score);
+                best_settled = settled;
                 breaches = leaked_types(&native);
                 if let Some(resolved) = native["resolvedActions"].as_array() {
                     let mut actions = resolved.clone();
