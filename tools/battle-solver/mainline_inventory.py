@@ -25,7 +25,7 @@ def normalized_fields(record):
     return {key[0].lower() + key[1:]: value for key, value in record.items()}
 
 
-def load_inventory(stage_table: Path, zone_table: Path) -> list[dict]:
+def load_inventory(stage_table: Path, zone_table: Path, *, all_stages=False) -> list[dict]:
     """Return one row per stageId, including distinct difficulties sharing a map."""
     zones = {}
     for zone_id, data in read_records(zone_table, "zones").items():
@@ -34,21 +34,23 @@ def load_inventory(stage_table: Path, zone_table: Path) -> list[dict]:
         if zone_type in MAIN_ZONES.values():
             # ZoneIndex starts again at zero for each story arc.
             zones[zone_id] = (int(zone["zoneNameTitleCurrent"]), zone_type)
+        elif all_stages:
+            zones[zone_id] = (-1, zone_type)
 
     rows = []
     for stage_id, data in read_records(stage_table, "stages").items():
         stage = normalized_fields(data)
         zone_id = stage["zoneId"]
-        if zone_id not in zones or stage.get("isStoryOnly") or not stage.get("levelId"):
+        if (not all_stages and zone_id not in zones) or stage.get("isStoryOnly") or not stage.get("levelId"):
             continue
         stage_type = MAIN_TYPES.get(stage["stageType"], stage["stageType"])
         # Historic vignette event stages AF, SA and SW share early story zones.
-        if stage_type not in MAIN_TYPES.values():
+        if not all_stages and stage_type not in MAIN_TYPES.values():
             continue
         if stage["stageId"] != stage_id:
             raise ValueError(f"Stage ID differs from the table key: {stage_id}")
-        chapter, zone_type = zones[zone_id]
-        code = stage["code"]
+        chapter, zone_type = zones.get(zone_id, (-1, "UNLISTED"))
+        code = stage.get("code") or stage_id
         prefix = re.match(r"[A-Za-z]+", code)
         rows.append({
             "stageId": stage_id, "code": code, "name": stage.get("name"),

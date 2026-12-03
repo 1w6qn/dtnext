@@ -111,3 +111,5 @@ python -B tools/battle-solver/full_mainline.py --stage-table "$tables/stage_tabl
 `report.json` 按全量分母列出首轮及追加搜索的通关数、失败数、未判分数、原生场次及累计用时。每一条通关都对应原生引擎实际完成的普通回放，报告区分关号与难度档。逐关证据在 `cases` 下，并行墙钟时间在 `timing.json`。使用同一输出目录和 `--resume` 可接续原测评并追加候选预算。[全量入口](full_mainline.py) · [原生场景准备](prepare_mainline_scenes.py)
 
 场景准备的 `--worker-binary` 可为独立工作目录安装同源码 release worker。多批共用一台机器时，`--min-free-mib` 可按可用内存错开进程启动。用多个批次复核时，可用 `--stage` 选择特定难度档，`--draft` 指定候选编号。合并成绩时会逐项检查题面、种子、关卡数据及原生证据。输出包含逐章汇总、每个难度档的成绩表与原生战报路径。[成绩汇总工具](mainline_report.py)
+
+要把同版本关卡表中有战斗地图的活动、日常、剿灭等也算进分母，可在 `full_mainline.py` 后加 `--all-stages`；保留主线冻结输入，其他有场景的关卡用固定存档。缺地图或缺匹配场景时单列未评分，不作为败局。原生 LevelData 导出若将布尔值序列化为 0/1，用 `normalize_native_level.py --input <原始导出> --output <新文件>` 准备求解器输入，原生评分仍使用原始资源。低完整性 Worker 如需避免写入 LocalLow，可将 `DTNEXT_WORKER_SCRATCH` 设到已存在、独立且继承 Low 完整性标签的专用临时目录；不要改 Worker 或游戏目录的权限。

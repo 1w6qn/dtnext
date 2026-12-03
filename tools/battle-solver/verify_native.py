@@ -120,16 +120,14 @@ def compile_request(plan):
     return json.dumps(request, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
-def low_integrity_temp(executable):
-    if os.name != "nt":
-        return None
+def windows_mandatory_label(target):
     import ctypes
 
-    # Read the executable's mandatory label, independent of the Windows language.
+    # SDDL is independent of the Windows display language.
     api = ctypes.windll.advapi32
     descriptor, label = ctypes.c_void_p(), ctypes.c_wchar_p()
     file_object, label_security_information = 1, 0x10
-    error = api.GetNamedSecurityInfoW(ctypes.c_wchar_p(str(executable)), file_object, label_security_information,
+    error = api.GetNamedSecurityInfoW(ctypes.c_wchar_p(str(target)), file_object, label_security_information,
                                       None, None, None, None, ctypes.byref(descriptor))
     if error:
         raise ctypes.WinError(error)
@@ -137,12 +135,38 @@ def low_integrity_temp(executable):
         if not api.ConvertSecurityDescriptorToStringSecurityDescriptorW(
                 descriptor, 1, label_security_information, ctypes.byref(label), None):
             raise ctypes.WinError()
-        if ";;;LW)" not in (label.value or ""):
-            return None
+        return label.value or ""
     finally:
         if label:
             ctypes.windll.kernel32.LocalFree(ctypes.cast(label, ctypes.c_void_p))
         ctypes.windll.kernel32.LocalFree(descriptor)
+
+
+def low_integrity_temp(executable):
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    if ";;;LW)" not in windows_mandatory_label(executable):
+        return None
+    if override := os.environ.get("DTNEXT_WORKER_SCRATCH"):
+        scratch = Path(override)
+        if not scratch.is_absolute() or scratch.parent == scratch or not scratch.is_dir():
+            raise ValueError("DTNEXT_WORKER_SCRATCH must name an existing absolute scratch directory")
+        # Never let an input path redirect a writable native task to an unintended directory.
+        if any(p.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+               for p in (scratch, *scratch.parents)):
+            raise ValueError("DTNEXT_WORKER_SCRATCH must not traverse a Windows reparse point")
+        scratch = scratch.resolve(strict=True)
+        worker = executable.resolve().parent
+        if scratch == worker or scratch in worker.parents or worker in scratch.parents:
+            raise ValueError("DTNEXT_WORKER_SCRATCH must be separate from the Worker")
+        for ace in windows_mandatory_label(scratch).split("(")[1:]:
+            fields = ace.rstrip(")").split(";")
+            if (len(fields) == 6 and fields[0] == "ML" and fields[5] == "LW"
+                    and "OI" in fields[1] and "CI" in fields[1] and "IO" not in fields[1]):
+                return scratch
+        raise ValueError("DTNEXT_WORKER_SCRATCH requires an inheritable Low mandatory label")
     # FOLDERID_LocalAppDataLow also follows a redirected user profile.
     folder_id = ctypes.create_string_buffer(UUID("a520a1a4-1780-4ff6-bd18-167343c5af16").bytes_le)
     path = ctypes.c_wchar_p()
@@ -210,7 +234,7 @@ def run_native(worker, output, request, manifest, prepared, driver, *, low_laten
         options["max_ticks"] = max(36_000, ticks)
         # The V079 corpus worker's command-line interface caps wall time at 120 s.
         options["timeout"] = 120
-    # The caller collects evidence. The low-integrity player only writes to LocalLow.
+    # The caller collects evidence. The low-integrity player writes into an isolated scratch directory.
     low_temp = low_integrity_temp(worker / "worker.exe")
     dest = output.resolve()
     if low_temp is None or low_temp in dest.parents:

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from threading import Lock
 import time
+import traceback
 
 from corpus_problem import freeze, frozen_squad, load, load_form_tables, solver_roster
 from mainline_benchmark import CORPUS, has_waiting_air_route, native_policy_key
@@ -57,9 +58,13 @@ def public_problems(args, stages):
         subprocess.run(command + [word for stage in ids for word in ("--stage", stage)], check=True)
     export = load(path)
     problems = export["cases"]
-    if (export.get("catalog") != catalog["id"] or set(ids) != set(problems)
+    required = set(ids)
+    if args.all_stages and args.frozen:
+        mainline = {r["stageId"] for r in load_inventory(args.stage_table, args.zone_table)}
+        required &= mainline
+    if (export.get("catalog") != catalog["id"] or not required <= problems.keys() <= set(ids)
             or any(s != p["stageId"] or "logs" in p["journal"] for s, p in problems.items())):
-        raise ValueError("Frozen input must contain exactly the public main-story problems and no reference actions")
+        raise ValueError("Frozen input must cover the public main-story problems, match the inventory, and contain no reference actions")
     return problems, digest(path)
 
 
@@ -269,7 +274,8 @@ def main():
     p.add_argument("--low-latency", action="store_true", help="Request high-performance scheduling for each native worker")
     p.add_argument("--min-free-mib", type=int, default=0,
                    help="Defer new workers below this amount of available memory when sharing the host")
-    p.add_argument("--stage", action="append", help="Re-evaluate particular full stage IDs; default is the entire inventory")
+    p.add_argument("--stage", action="append", help="Re-evaluate particular full stage IDs; default is the entire selected inventory")
+    p.add_argument("--all-stages", action="store_true", help="Include all battle stage IDs in the matching table, not just main story")
     p.add_argument("--draft", type=int, action="append", help="Evaluate the specified draft indices in order")
     p.add_argument("--form-tables", type=Path, help="Directory with official skin and character patch tables")
     p.add_argument("--seed", type=int, default=17)
@@ -284,7 +290,7 @@ def main():
     if args.min_free_mib < 0:
         p.error("The memory threshold cannot be negative")
     args.output.mkdir(parents=True, exist_ok=True)
-    cases = {r["stageId"]: r for r in load_inventory(args.stage_table, args.zone_table)}
+    cases = {r["stageId"]: r for r in load_inventory(args.stage_table, args.zone_table, all_stages=args.all_stages)}
     problems, frozen_hash = public_problems(args, cases)
     if args.stage:
         selected = set(args.stage)
@@ -300,12 +306,16 @@ def main():
         directory = args.form_tables or args.characters.parent
         manifest["formTables"] = {name: digest(directory / name) for name in ("skin_table.json", "char_patch_table.json")}
     sources = [Path(__file__), Path(__file__).with_name("auto_skills.lua"),
-               Path(__file__).with_name("verify_native.py"), Path(__file__).with_name("corpus_problem.py")]
+               Path(__file__).with_name("verify_native.py"), Path(__file__).with_name("corpus_problem.py"),
+               Path(__file__).with_name("mainline_benchmark.py"), Path(__file__).with_name("mainline_inventory.py"),
+               CORPUS.parents[1] / "il2cpp-bridge" / "lua" / "worker" / "replay.lua"]
     maps = sorted({r["levelId"] for r in cases.values()})
     level_hashes = {m: digest(f) if (f := level_file(args.levels, m)) else None for m in maps}
     manifest.update(frozen=frozen_hash, seed=args.seed, draftIndices=args.draft, package=digest(args.package/"manifest.json"),
                     levels=level_hashes, verifier={p.name: digest(p) for p in sources},
                     engine=args.engine, goal="clear")
+    if args.all_stages:
+        manifest["scope"] = "all-stages"
     path = args.output / "experiment.json"
     if path.exists():
         existing = load(path)
@@ -359,7 +369,12 @@ def main():
             if defer:
                 time.sleep(2)
                 continue
-            case = evaluate(args, cases[stage].copy(), worker, problems, chars)
+            try:
+                case = evaluate(args, cases[stage].copy(), worker, problems, chars)
+            except Exception as error:
+                traceback.print_exc()
+                case = {**cases[stage], "status": "unscored", "attempts": [],
+                        "reason": f"harness-error: {type(error).__name__}: {error}"}
             save(args.output/"cases"/stage/"case.json", case)
             with lock:
                 cases[stage] = case
