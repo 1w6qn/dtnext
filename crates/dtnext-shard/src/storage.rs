@@ -463,6 +463,15 @@ fn import_legacy_state(
     dir: &Path,
     recovery: &mut persist::Recovery,
 ) -> Result<usize> {
+    import_legacy_state_with_flush(db, dir, recovery, PlayerDb::flush_durable)
+}
+
+fn import_legacy_state_with_flush(
+    db: &PlayerDb,
+    dir: &Path,
+    recovery: &mut persist::Recovery,
+    flush: impl FnOnce(&PlayerDb, u64) -> Result<()>,
+) -> Result<usize> {
     let mut imported = 0usize;
     let mut max_seq = 0u64;
     if let Some(mut snapshot) = recovery.snapshot.take() {
@@ -479,11 +488,6 @@ fn import_legacy_state(
             imported += 1;
         }
         drop(snapshot);
-        let path = dir.join(persist::SNAPSHOT_FILE);
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .with_context(|| format!("remove imported snapshot {}", path.display()))?;
-        }
     }
     if recovery.cold.len() > 0 {
         let uids: Vec<String> = recovery.cold.uids().cloned().collect();
@@ -501,17 +505,14 @@ fn import_legacy_state(
             db.save_player(&uid, base_seq, &parts, &[])?;
             imported += 1;
         }
-        recovery.cold.clear()?;
-        let path = dir.join(persist::COLD_FILE);
-        if path.exists() {
-            std::fs::remove_file(&path)
-                .with_context(|| format!("remove imported cold store {}", path.display()))?;
-        }
     }
     if imported > 0 {
         // 导入结果必须在删除旧 snapshot/cold 文件之前落盘：否则 kill -9 会同时失去
         // DB 里的未持久化提交和已删除的旧文件。
-        db.flush_durable(max_seq)?;
+        flush(db, max_seq)?;
+    }
+    if recovery.cold.len() > 0 {
+        recovery.cold.clear()?;
     }
     // 旧文件即使为空（冷库没内容）也清掉，避免下次启动误判还有待导入数据。
     for name in [persist::SNAPSHOT_FILE, persist::COLD_FILE] {
@@ -585,5 +586,55 @@ impl ShardWorker {
         if let Some(store) = self.store.take() {
             store.close();
         }
+    }
+}
+
+
+#[cfg(test)]
+mod legacy_conversion_tests {
+    use super::*;
+    use rand::RngCore;
+    #[test]
+    fn preserves_legacy_sources_until_durable_commit() {
+        let dir = std::env::temp_dir().join(format!("dtnext-import-{:016x}", rand::rngs::OsRng.next_u64()));
+        std::fs::create_dir(&dir).unwrap();
+        let snapshot = [
+            0x7b, 0x22, 0x73, 0x74, 0x61, 0x74, 0x75, 0x73, 0x22, 0x3a, 0x7b, 0x22, 0x6c, 0x65,
+            0x76, 0x65, 0x6c, 0x22, 0x3a, 0x37, 0x7d, 0x7d, 0x07, 0x00, 0x61, 0x72, 0x63, 0x68,
+            0x69, 0x76, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00,
+            0x00, 0xce, 0xbb, 0xf4, 0xd6, 0x44, 0x54, 0x53, 0x46, 0x16, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x65, 0x84, 0xe0, 0xdb,
+        ];
+        let cold = [
+            0x44, 0x54, 0x43, 0x31, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b, 0x00,
+            0x63, 0x6f, 0x6c, 0x64, 0x2d, 0x70, 0x6c, 0x61, 0x79, 0x65, 0x72, 0x16, 0x00, 0x00,
+            0x00, 0xc4, 0x96, 0x6a, 0xdc, 0x7b, 0x22, 0x73, 0x74, 0x61, 0x74, 0x75, 0x73, 0x22,
+            0x3a, 0x7b, 0x22, 0x6c, 0x65, 0x76, 0x65, 0x6c, 0x22, 0x3a, 0x39, 0x7d, 0x7d,
+        ];
+        let snapshot_path = dir.join(persist::SNAPSHOT_FILE);
+        let cold_path = dir.join(persist::COLD_FILE);
+        std::fs::write(&snapshot_path, snapshot).unwrap();
+        std::fs::write(&cold_path, cold).unwrap();
+        let db_path = dir.join("test.redb");
+        let db = PlayerDb::open(&db_path, 0).unwrap();
+        let mut recovered = persist::recover(&dir, 0, 0).unwrap();
+        let failed = import_legacy_state_with_flush(&db, &dir, &mut recovered, |_, _| {
+            anyhow::bail!("injected pre-commit failure")
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(&snapshot_path).unwrap(), snapshot);
+        assert_eq!(std::fs::read(&cold_path).unwrap(), cold);
+        drop(recovered);
+        let mut recovered = persist::recover(&dir, 0, 0).unwrap();
+        assert_eq!(import_legacy_state(&db, &dir, &mut recovered).unwrap(), 2);
+        drop(recovered);
+        drop(db);
+        assert!(!snapshot_path.exists() && !cold_path.exists());
+        let db = PlayerDb::open(&db_path, 0).unwrap();
+        assert_eq!(db.load_player("archive").unwrap().unwrap().0, 7);
+        assert_eq!(db.load_player("cold-player").unwrap().unwrap().0, 9);
+        drop(db);
     }
 }
