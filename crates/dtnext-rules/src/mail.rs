@@ -612,9 +612,3 @@ pub fn load_seed_bytes(bytes: &[u8]) -> std::io::Result<Vec<MailTemplate>> {
         )
     })
 }
-
-/// 读种子文件（`{"mails": [...]}` 或裸数组）；分片启动时一次性载入。
-pub fn load_seed_file(path: &std::path::Path) -> std::io::Result<Vec<MailTemplate>> {
-    let bytes = std::fs::read(path)?;
-    load_seed_bytes(&bytes)
-}

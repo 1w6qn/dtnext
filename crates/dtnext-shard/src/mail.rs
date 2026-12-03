@@ -4,7 +4,7 @@ mod operator;
 
 use super::*;
 use std::collections::{BTreeMap, HashSet};
-use dtnext_mail::{MailItem, MailState};
+use dtnext_rules::mail::{MailItem, MailState};
 
 /// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
 const MAIL_ROW_PREFIX: &str = "mail:";
@@ -110,12 +110,12 @@ impl ShardWorker {
         let mut next = self.mail_sequence()?.max(list.iter().map(|mail| mail.mail_id).max().unwrap_or(0));
         for refund in refunds {
             next = next.checked_add(1).ok_or_else(|| ShardError::internal("邮件编号已用尽"))?;
-            let template = dtnext_mail::MailTemplate {
-                mail_type: dtnext_mail::TYPE_FROM_SYSTEM.to_owned(),
-                from: dtnext_mail::RHODES_ISLAND_SENDER_ID.to_owned(),
+            let template = dtnext_rules::mail::MailTemplate {
+                mail_type: dtnext_rules::mail::TYPE_FROM_SYSTEM.to_owned(),
+                from: dtnext_rules::mail::RHODES_ISLAND_SENDER_ID.to_owned(),
                 subject: format!("{}积分折返", refund.name),
                 content: "活动超出上限的积分已按 1:20 兑换为龙门币。".to_owned(),
-                items: vec![dtnext_mail::MailReward::new("4001", refund.count, "GOLD")],
+                items: vec![dtnext_rules::mail::MailReward::new("4001", refund.count, "GOLD")],
                 ..Default::default()
             };
             list.push(MailItem::from_template(uid, next, &template, refund.created_at));
@@ -238,8 +238,8 @@ impl ShardWorker {
         let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
         let normal: Vec<_> = out.into_iter().filter(|mail| !mail.is_survey()).map(|mut mail| {
             // 兼容已入库的后台投递和积分折返；不猜测其他发件人。
-            if mail.ty == dtnext_mail::TYPE_FROM_SYSTEM && mail.from == "罗德岛" {
-                mail.from = dtnext_mail::RHODES_ISLAND_SENDER_ID.to_owned();
+            if mail.ty == dtnext_rules::mail::TYPE_FROM_SYSTEM && mail.from == "罗德岛" {
+                mail.from = dtnext_rules::mail::RHODES_ISLAND_SENDER_ID.to_owned();
             }
             mail.archive_extra = None;
             mail
@@ -319,7 +319,7 @@ impl ShardWorker {
                 now,
                 &remaining,
                 &list,
-                &dtnext_mail::MailClaim::default(),
+                &dtnext_rules::mail::MailClaim::default(),
                 MailReplyKind::Remove,
             );
         }
@@ -355,12 +355,12 @@ impl ShardWorker {
         player: &mut PlayerState,
         list: &[MailItem],
         owned: &BTreeSet<String>,
-    ) -> BTreeMap<String, dtnext_mail::MailArchiveItem> {
+    ) -> BTreeMap<String, dtnext_rules::mail::MailArchiveItem> {
         let previous = player.get(&["dnExt", "mailCollection", "extra"]);
         let mut entries = BTreeMap::new();
         if let Some(rows) = previous.as_ref().and_then(serde_json::Value::as_object) {
             for (id, row) in rows {
-                if let Ok(entry) = serde_json::from_value::<dtnext_mail::MailArchiveItem>(row.clone()) {
+                if let Ok(entry) = serde_json::from_value::<dtnext_rules::mail::MailArchiveItem>(row.clone()) {
                     if owned.contains(id) && entry.matches(id) {
                         entries.insert(id.clone(), entry);
                     }
@@ -387,7 +387,7 @@ impl ShardWorker {
         now: i64,
         inbox: &[MailItem],
         archive_source: &[MailItem],
-        claim: &dtnext_mail::MailClaim,
+        claim: &dtnext_rules::mail::MailClaim,
         kind: MailReplyKind,
     ) -> ShardResult {
         let package = self.resources.package.clone();
@@ -530,7 +530,7 @@ impl ShardWorker {
     }
 
     /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。
-    fn mail_grant_items_from_rewards(items: &[dtnext_mail::MailReward]) -> Vec<MailGrantItem> {
+    fn mail_grant_items_from_rewards(items: &[dtnext_rules::mail::MailReward]) -> Vec<MailGrantItem> {
         items
             .iter()
             .filter(|item| item.count > 0 && !item.id.is_empty())
