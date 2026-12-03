@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::level::Waypoint;
 use crate::model::{Cell, Deploy, Direction, Goal, Placement};
@@ -20,13 +20,7 @@ struct Traffic {
     air: f64,
 }
 
-fn traffic(battle: &Battle<'_>, outcome: &Outcome) -> BTreeMap<Cell, Traffic> {
-    let mut counts = vec![0; battle.stage.routes.len()];
-    for wave in &battle.stage.waves {
-        for spawn in &wave.spawns {
-            counts[spawn.route] += 1;
-        }
-    }
+fn traffic(battle: &Battle<'_>, outcome: &Outcome, counts: &[usize]) -> BTreeMap<Cell, Traffic> {
     let mut traffic = BTreeMap::<Cell, Traffic>::new();
     for (id, route) in battle
         .stage
@@ -58,10 +52,28 @@ struct Proposal {
     score: f64,
 }
 
-fn proposals(battle: &Battle<'_>, parent: &Plan, limit: usize) -> Vec<Deploy> {
-    let flow = traffic(battle, &parent.outcome);
-    let used: BTreeSet<_> = parent.choices.iter().map(|d| d.operator).collect();
-    let occupied: BTreeSet<_> = parent.choices.iter().map(|d| d.cell).collect();
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+enum Targets {
+    Allies,
+    Ground,
+    GroundAndAir,
+    None,
+}
+
+type CoverageGroups<'a> = BTreeMap<(Placement, Targets, &'a [Cell]), Vec<usize>>;
+
+fn proposals(
+    battle: &Battle<'_>,
+    parent: &Plan,
+    counts: &[usize],
+    profiles: &CoverageGroups<'_>,
+    limit: usize,
+) -> Vec<Deploy> {
+    let flow = traffic(battle, &parent.outcome, counts);
+    let mut used = vec![false; battle.roster.len()];
+    for choice in &parent.choices {
+        used[choice.operator] = true;
+    }
     let healing_weight: BTreeMap<_, _> = parent
         .choices
         .iter()
@@ -79,78 +91,107 @@ fn proposals(battle: &Battle<'_>, parent: &Plan, limit: usize) -> Vec<Deploy> {
         .collect();
     // 分别保留阻挡、输出和医疗的候选，使高练度远程干员不会占满每层预算。
     let mut groups: [Vec<Proposal>; 3] = Default::default();
-    for (id, op) in battle.roster.iter().enumerate() {
-        if used.contains(&id)
-            || op.cost as f32 > battle.stage.max_dp
-            || battle.stage.excluded.contains(&op.char_id)
-        {
+    let by_score =
+        |a: &Proposal, b: &Proposal| b.score.total_cmp(&a.score).then(a.deploy.cmp(&b.deploy));
+    let mut sites = Vec::new();
+    let mut best = Vec::new();
+    for (&(placement, target, _), members) in profiles {
+        let available = members.iter().copied().filter(|&id| !used[id]);
+        let Some(example) = available.clone().next() else {
             continue;
-        }
-        let ground = op.block > 0 && op.placement != Placement::Ranged;
-        let mut best = Vec::new();
-        let power = (op.atk / op.attack_interval.max(0.1)).sqrt();
-        let stamina = (op.hp + op.def * 4.0).max(0.0).sqrt();
-        let cost_weight = 1.0 / (8.0 + f64::from(op.cost));
+        };
+        sites.clear();
         for &(cell, tile) in &battle.stage.tiles {
-            if !tile.accepts(op.placement) || occupied.contains(&cell) {
+            if !tile.accepts(placement) || healing_weight.contains_key(&cell) {
                 continue;
             }
-            let block = if ground {
-                flow.get(&cell).map_or(0.0, |t| t.ground)
-            } else {
-                0.0
-            };
-            let mut best_facing = None;
-            for direction in Direction::ALL {
+            let scores = Direction::ALL.map(|direction| {
+                if target == Targets::None {
+                    return 0.0;
+                }
                 let deploy = Deploy {
-                    operator: id,
+                    operator: example,
                     cell,
                     direction,
                 };
                 let mut coverage = 0.0;
-                for covered in attack_cells(op, deploy) {
-                    if op.heals {
-                        coverage += healing_weight.get(&covered).copied().unwrap_or(0.0);
-                    } else if op.can_attack {
-                        if let Some(t) = flow.get(&covered) {
-                            coverage += t.ground + if op.hits_air { t.air } else { 0.0 };
+                for covered in attack_cells(&battle.roster[example], deploy) {
+                    match target {
+                        Targets::Allies => {
+                            coverage += healing_weight.get(&covered).copied().unwrap_or(0.0);
                         }
-                        if occupied.contains(&covered) {
-                            coverage += 0.25;
+                        Targets::Ground | Targets::GroundAndAir => {
+                            if let Some(t) = flow.get(&covered) {
+                                coverage += t.ground
+                                    + if target == Targets::GroundAndAir {
+                                        t.air
+                                    } else {
+                                        0.0
+                                    };
+                            }
+                            if healing_weight.contains_key(&covered) {
+                                coverage += 0.25;
+                            }
                         }
+                        Targets::None => unreachable!(),
                     }
                 }
-                let score = (coverage * power
-                    + block * (2.5 * power + 0.6 * stamina) * f64::from(op.block).sqrt())
-                    * cost_weight;
-                if score > 0.0
-                    && best_facing
-                        .as_ref()
-                        .map_or(true, |p: &Proposal| score > p.score)
-                {
-                    best_facing = Some(Proposal { deploy, score });
+                coverage
+            });
+            sites.push((cell, flow.get(&cell).map_or(0.0, |t| t.ground), scores));
+        }
+        for id in available {
+            let op = &battle.roster[id];
+            let ground = op.block > 0 && placement != Placement::Ranged;
+            let power = (op.atk / op.attack_interval.max(0.1)).sqrt();
+            let stamina = (op.hp + op.def * 4.0).max(0.0).sqrt();
+            let cost_weight = 1.0 / (8.0 + f64::from(op.cost));
+            let block_weight = 2.5 * power + 0.6 * stamina;
+            let block_count = f64::from(op.block).sqrt();
+            best.clear();
+            for &(cell, traffic, scores) in &sites {
+                let block = if ground { traffic } else { 0.0 };
+                let block_bonus = block * block_weight * block_count;
+                let mut best_facing = None;
+                let mut best_score = 0.0;
+                for (direction, coverage) in Direction::ALL.into_iter().zip(scores) {
+                    let score = (coverage * power + block_bonus) * cost_weight;
+                    if score > best_score {
+                        best_score = score;
+                        best_facing = Some(direction);
+                    }
+                }
+                if let Some(direction) = best_facing {
+                    best.push(Proposal {
+                        deploy: Deploy {
+                            operator: id,
+                            cell,
+                            direction,
+                        },
+                        score: best_score,
+                    });
                 }
             }
-            if let Some(proposal) = best_facing {
-                best.push(proposal);
+            if best.len() > 4 {
+                best.select_nth_unstable_by(4, by_score);
+                best.truncate(4);
             }
-        }
-        best.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.deploy.cmp(&b.deploy)));
-        let group = if op.heals {
-            2
-        } else if ground {
-            0
-        } else {
-            1
-        };
-        for (i, mut p) in best.into_iter().take(4).enumerate() {
-            // 在同一干员的相近布阵之间也留出更换干员的预算。
-            p.score *= [1.0, 0.88, 0.78, 0.70][i];
-            groups[group].push(p);
+            best.sort_by(by_score);
+            let group = if target == Targets::Allies {
+                2
+            } else if ground {
+                0
+            } else {
+                1
+            };
+            for (mut proposal, weight) in best.iter().copied().zip([1.0, 0.88, 0.78, 0.70]) {
+                proposal.score *= weight;
+                groups[group].push(proposal);
+            }
         }
     }
     for group in &mut groups {
-        group.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.deploy.cmp(&b.deploy)));
+        group.sort_by(by_score);
     }
     let mut next = [0; 3];
     let mut result = Vec::new();
@@ -179,6 +220,27 @@ pub fn search(
     goal: Goal,
     keep: usize,
 ) -> Search {
+    let mut counts = vec![0; battle.stage.routes.len()];
+    for spawn in battle.stage.waves.iter().flat_map(|wave| &wave.spawns) {
+        counts[spawn.route] += 1;
+    }
+    // 射程、地形和索敌类型相同的干员共享覆盖计算，评分时再计入各自练度。
+    let mut profiles = CoverageGroups::new();
+    for (id, op) in battle.roster.iter().enumerate() {
+        if op.cost as f32 > battle.stage.max_dp || battle.stage.excluded.contains(&op.char_id) {
+            continue;
+        }
+        let targets = match (op.heals, op.can_attack, op.hits_air) {
+            (true, _, _) => Targets::Allies,
+            (_, true, true) => Targets::GroundAndAir,
+            (_, true, false) => Targets::Ground,
+            _ => Targets::None,
+        };
+        profiles
+            .entry((op.placement, targets, &op.range))
+            .or_default()
+            .push(id);
+    }
     // 节点只记录部署顺序。模拟推进到费用和人口均满足时才真正落地。
     let baseline = Plan {
         choices: Vec::new(),
@@ -210,7 +272,7 @@ pub fn search(
                 break;
             }
             let count = (layer_quota - tried).div_ceil(beam.len() - i);
-            let proposals = proposals(battle, &nodes[parent_id], count);
+            let proposals = proposals(battle, &nodes[parent_id], &counts, &profiles, count);
             for deploy in proposals {
                 let mut choices = nodes[parent_id].choices.clone();
                 choices.push(deploy);
