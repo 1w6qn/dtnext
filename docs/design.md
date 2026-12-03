@@ -62,7 +62,7 @@
 ## 8. 持久化：日志即事实
 
 - 配置 `log_dir` 后，各分片在自身目录保存 WAL 和 `state.redb`。默认不配置日志目录，存储打开失败也可能降级为无持久化。以启动日志确认实际模式。
-- redb 按 uid 和顶层分区保存基线，首次写全量，之后写持久化脏分区。分区和检查点持久化后才回收覆盖的 WAL。恢复时按分片检查点和玩家基线序号惰性重放日志尾部。`snapshot.bin` 和 `cold.log` 仅用于旧存档导入。见 [storage.rs](../crates/dtnext-shard/src/storage.rs) 和 [replay.rs](../crates/dtnext-shard/src/replay.rs)。
+- redb 按 uid 和顶层分区保存基线，首次写全量，之后写持久化脏分区。分区和检查点持久化后才回收覆盖的 WAL。恢复时按分片检查点和玩家基线序号惰性重放日志尾部。不再导入 `snapshot.bin` 或 `cold.log`。启用的任一分片存在这些文件时，服务端在打开分片库前拒绝启动，不会删除源文件或降级为空档。升级前应保留原目录（含 WAL）的副本，并先在副本上完成转换和核对。见 [storage.rs](../crates/dtnext-shard/src/storage.rs) 和 [replay.rs](../crates/dtnext-shard/src/replay.rs)。
 - 升级前先备份数据，用旧版重放并确认各分片检查点。新版拒绝仍待执行的退役操作或旧载荷，不删除这些记录，也不以新规则重算。已被分片检查点或玩家基线覆盖的帧不会阻塞。退役判定集中在 [replay.rs](../crates/dtnext-shard/src/replay.rs)：包括旧基建时钟、旧符文开战与结算、旧支付发货、旧资料及物品／团队兑奖日志，以及无新版标记的商店、凭证、任务编队、剧情回顾、别传、剿灭领奖和资源锁记录。旧助战、名片勋章和信用领取操作号同样已退役。寻访只重放当前写入的版本：选 UP 为 v2，普通寻访和公开招募为 v3，限定赠送为 v4。制造与贸易的计时请求、换装和设施升级只重放 v3，私人宿舍归属和家具分解只重放 v2。危机合约使用 v1 收据，任务与勋章使用 v2 记录。
 - 常规 WAL 追加使用 `flush`，整档导入在回包前使用 `sync_all`。`append` 记录失败告警，`append_checked` 将错误交给调用者。写入失败后关闭写入器，等待恢复。见 [persist.rs](../crates/dtnext-shard/src/persist.rs) 和 [storage.rs](../crates/dtnext-shard/src/storage.rs)。
 - 邮件领取把玩家分区、恢复序号与邮箱行写入同一 redb 事务，成功后发布候选态。独立发放附件走 `OP_GRANT_MAIL_ITEMS`。支付确认通过 `OP_PAY_CONFIRM` 记录发货结果，恢复时同时更新玩家状态与订单行。见 [mail.rs](../crates/dtnext-shard/src/mail.rs) 和 [pay.rs](../crates/dtnext-shard/src/pay.rs)。

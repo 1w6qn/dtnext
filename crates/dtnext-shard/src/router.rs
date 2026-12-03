@@ -215,6 +215,23 @@ impl ShardRouter {
         let require_storage = options.require_storage_on_start;
         let settings = ShardSettings::from(options);
         anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
+        // 先检查所有分片，避免旧档被当成空档或因降级而进入无持久化模式。
+        if let Some(root) = settings.log_dir.as_deref() {
+            for id in 0..shards {
+                let shard_dir = root.join(format!("shard-{id}"));
+                for name in ["snapshot.bin", "cold.log"] {
+                    let path = shard_dir.join(name);
+                    match std::fs::symlink_metadata(&path) {
+                        Ok(_) => anyhow::bail!(
+                            "unsupported legacy shard storage {}; refusing to start without a verified conversion",
+                            path.display()
+                        ),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(err) => return Err(err).with_context(|| format!("inspect {}", path.display())),
+                    }
+                }
+            }
+        }
         // 在建立分片线程前打开所有必需的库；失败时不让部分分片进入易失模式。
         let mut stores = if require_storage {
             let root = settings.log_dir.as_deref().context("durable shards need log_dir")?;
