@@ -29,6 +29,7 @@ pub struct Geometry {
     pub map_height: usize,
     pub warnings: Vec<String>,
     pub tiles: Vec<(Cell, Placement)>,
+    pub night: bool,
     pub routes: Vec<Lane>,
     /// 同一格上所有平民的计划停留人秒。
     pub civilians: Vec<(Cell, f64)>,
@@ -96,6 +97,12 @@ pub fn has_escorts(level: &Value) -> bool {
             .flat_map(|wave| wave["fragments"].as_array().into_iter().flatten())
             .flat_map(|fragment| fragment["actions"].as_array().into_iter().flatten())
             .any(|action| action["isUnharmfulAndAlwaysCountAsKilled"] == true)
+}
+
+fn is_night_map(level: &Value) -> bool {
+    level["mapData"]["tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "night"))
 }
 
 #[derive(Debug)]
@@ -1278,6 +1285,7 @@ pub fn native_geometry(
         warnings: warnings.into_iter().collect(),
         map_height: grid.height,
         tiles: grid.tiles,
+        night: is_night_map(level),
         routes,
         civilians,
         fire_corridors,
@@ -1297,6 +1305,7 @@ pub fn native_geometry(
 }
 
 pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
+    model_supports!(!is_night_map(level), "黑夜视野会改变可部署地格");
     model_supports!(
         !nonempty(&level["branches"]),
         "暂不支持动态出兵分支 branches"

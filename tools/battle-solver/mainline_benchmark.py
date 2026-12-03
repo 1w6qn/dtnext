@@ -139,8 +139,7 @@ def improve(args, stage, problem, members, worker, baseline, baseline_logs):
         # both passes use a build which already supports them.
         candidate.pop("tokenTiles", None)
         plan = freeze(problem, members, candidate)
-        key = json.dumps([plan["actions"], plan.get("autoSkills"), plan.get("reserves"),
-                          plan.get("skillNotBefore"), plan.get("emergencySkills")], sort_keys=True)
+        key = native_policy_key(plan)
         if key in seen:
             info["duplicate"] = True
             continue
@@ -149,7 +148,7 @@ def improve(args, stage, problem, members, worker, baseline, baseline_logs):
         stored = directory / f"improved-{i}.json"
         if args.resume and stored.is_file() and cache.is_file():
             previous = freeze(problem, members, load(stored))
-            if any(previous.get(k) != plan.get(k) for k in ("actions", "autoSkills", "reserves", "skillNotBefore", "emergencySkills")):
+            if native_policy_key(previous) != key:
                 cache = directory / f"new-improved-result-{i}.json"
                 stored = directory / f"new-improved-{i}.json"
         save(stored, candidate)
@@ -244,6 +243,8 @@ def native_policy_key(plan):
                 "skillNotBefore", "stanceSkills", "phaseGuards", "protectedTypes", "redeploy", "reserves", "deployOnReady",
                 "tokenTiles", "nativeTokenCards")
     policy = {k: plan.get(k) for k in controls}
+    if plan.get("relocateDeployments"):
+        policy["relocateDeployments"] = True
     policy["request"] = json.loads(compile_request(plan))
     return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 

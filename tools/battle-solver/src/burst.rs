@@ -1171,7 +1171,12 @@ impl<'a> BurstPool<'a> {
         plan["redeploy"] = false.into();
         plan["reserves"] = json!([]);
         if let Some(obj) = plan.as_object_mut() {
-            for key in ["emergencySkills", "phaseGuards", "stanceSkills"] {
+            for key in [
+                "emergencySkills",
+                "phaseGuards",
+                "stanceSkills",
+                "relocateDeployments",
+            ] {
                 obj.remove(key);
             }
         }

@@ -181,7 +181,7 @@ def low_integrity_temp(executable):
 
 def generation_runner(selected, extra_budget, last_second, deploy_on_ready, redeploy,
                       emergency, not_before, stances, reserves, guard_enemies, guard_skills, token_tiles=(), owners=None,
-                      protected_types=()):
+                      protected_types=(), relocate_deployments=False):
     # Isolate the candidate driver from the unmodified module used for strict scoring.
     spec = importlib.util.spec_from_file_location("solver_generation_replay", WORKER_API / "simulate-replay.py")
     runner = importlib.util.module_from_spec(spec)
@@ -210,7 +210,7 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
                  f"{extra_budget},{json.dumps(last_second, allow_nan=False)},{str(deploy_on_ready).lower()},"
                  f"{str(redeploy).lower()},{lua_set(emergency)},{lua_map(not_before.items())},"
                  f"{lua_set(stances)},{spare_list},{lua_set(guard_enemies)},{lua_set(guard_skills)},"
-                 f"{squares},{owned},{lua_set(protected_types)})\n")
+                 f"{squares},{owned},{lua_set(protected_types)},{str(relocate_deployments).lower()})\n")
         for anchor, addition in (("local ticks=0\n", setup), (" controller:ManualFrameTick(nil,false)\n", " solverDriver.step(ticks)\n"),
                                  ("local playAfter=", "solverDriver.finish()\n")):
             if script.count("\n" + anchor) != 1:
@@ -356,8 +356,18 @@ def evicted_summon(logs, index, actors):
     return False
 
 
-def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None, queue_drained=True, token_retreats=()):
+def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None, queue_drained=True, token_retreats=(),
+                     relocated_deploys=()):
     original = json.loads(compile_request(plan))["journal"]["logs"]
+    last_index = -1
+    for change in relocated_deploys:
+        index, row, col = (change.get(k) for k in ("index", "row", "col"))
+        if (not plan.get("relocateDeployments") or type(index) is not int or not last_index < index < len(original)
+                or original[index]["op"] != 0
+                or any(type(axis) is not int or not 0 <= axis < 128 for axis in (row, col))):
+            raise ValueError("原生部署改位记录与候选不一致")
+        original[index]["pos"] = {"row": row, "col": col}
+        last_index = index
     directions = {value: key for key, value in DIRECTIONS.items()}
     actors = {(1 << 31) | member.get("instId", index): member["charId"] for index, member in enumerate(plan["squad"], 1)}
     spares = {op["charId"]: (op["row"], op["col"], op["direction"]) for op in reserves}
@@ -423,6 +433,8 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
         result.append(action)
     if releases:
         raise ValueError("实际 Journal 缺少原生已请求的自有召唤物撤退")
+    if queue_drained and last_index >= consumed:
+        raise ValueError("实际 Journal 缺少原生已请求的改位部署")
     return result, added, replaced, called, consumed, side_effects
 
 
@@ -450,8 +462,11 @@ def verify(plan, worker, output, *, low_latency=False):
         return verify_once(plan, worker, output, low_latency=low_latency)
     deploy_on_ready = plan.get("deployOnReady", False)
     redeploy = plan.get("redeploy", False)
-    if type(deploy_on_ready) is not bool or type(redeploy) is not bool:
-        raise replay_input.ReplayInputError("deployOnReady 和 redeploy 必须为布尔值")
+    relocate_deployments = plan.get("relocateDeployments", False)
+    if any(type(value) is not bool for value in (deploy_on_ready, redeploy, relocate_deployments)):
+        raise replay_input.ReplayInputError("部署策略开关必须为布尔值")
+    if relocate_deployments and not deploy_on_ready:
+        raise replay_input.ReplayInputError("原生部署改位需要按就绪顺序部署")
     if not any(k in plan for k in ("autoSkills", "emergencySkills", "skillNotBefore", "stanceSkills", "reserves", "phaseGuards", "tokenTiles", "protectedTypes")) and not deploy_on_ready and not redeploy:
         return verify_once(plan, worker, output, low_latency=low_latency)
     roster = {unit["charId"] for unit in plan["squad"]}
@@ -508,7 +523,8 @@ def verify(plan, worker, output, *, low_latency=False):
     generation = output / "generation"
     observed = verify_once(plan, worker, generation, (selected, cap - len(bounded), last_second, deploy_on_ready,
                                                      redeploy, emergency, not_before, stances, reserves,
-                                                     guard_enemies, guard_skills, token_tiles, keys, protected_types),
+                                                     guard_enemies, guard_skills, token_tiles, keys, protected_types,
+                                                     relocate_deployments),
                            low_latency=low_latency)
     observed["strictReplayRequired"] = True
     progress = generation / "solver-feedback.json.progress.json"
@@ -526,7 +542,8 @@ def verify(plan, worker, output, *, low_latency=False):
     try:
         cards = list(witnessed_tokens(plan, keys, raw.get("tokenCards", [])).values())
         actions, added, replaced, called, consumed, side_effects = resolved_actions(
-            plan, logs, selected, redeploy, reserves, cards, not observed.get("replayQueue"), raw.get("tokenRetreats", []))
+            plan, logs, selected, redeploy, reserves, cards, not observed.get("replayQueue"),
+            raw.get("tokenRetreats", []), raw.get("relocatedDeploys", []))
     except ValueError as error:
         return {**observed, "status": "error", "error": (observed.get("error", "") + " " + str(error)).strip()}
     token_count = sum(a["type"] == "tokenDeploy" for a in actions)
