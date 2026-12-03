@@ -4,7 +4,8 @@ param(
     [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
     [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
-    [switch]$List, [string]$CheckActivity,
+    [switch]$List, [string]$CheckActivity, [string]$EnterActivity, [string]$VerifyActivityService,
+    [switch]$UseStartingRoster, [string]$ExpectedResourceVersion, [long]$ExpectedHistoryTime,
     [ValidatePattern('^[A-Za-z0-9_-]{1,96}$')][string]$Slot = 'default',
     [ValidateRange(0,366)][int]$Day, [switch]$Rewards
 )
@@ -49,7 +50,7 @@ function Start-HistoryProcess([string[]]$Command, [switch]$Service) {
     $info.UseShellExecute = $false
     $info.CreateNoWindow = -not $Service
     $info.RedirectStandardInput = [bool]$Service
-    $info.RedirectStandardOutput = -not $Service
+    $info.RedirectStandardOutput = -not $Service -or [bool]($EnterActivity -or $VerifyActivityService)
     $info.RedirectStandardError = -not $Service
     if (-not $Service) {
         $info.StandardOutputEncoding = [Text.Encoding]::UTF8
@@ -84,6 +85,7 @@ function Get-HistoryCheck([string]$Id, [string]$Name, [int]$AtDay, [bool]$InRewa
     if ($InRewards -and $AtDay) { throw '只可选择漫游日或领奖期之一。' }
     $cmd = @('--package', $Package, '--history-activity', $Id, '--history-assets', 'windows',
              '--history-asset-root', $AssetRoot, '--history-root', $HistoryRoot, '--history-slot', $Name, '--history-check')
+    if ($EnterActivity -or $VerifyActivityService) { $cmd += '--history-cache-only' }
     if ($InRewards) { $cmd += '--history-rewards' }
     if ($AtDay) { $cmd += @('--history-day', [string]$AtDay) }
     Invoke-HistoryQuery $cmd
@@ -101,14 +103,18 @@ if ($CheckActivity) {
 }
 
 if (-not $IsWindows) { throw '历史活动图形启动器仅支持 Windows。' }
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+if (-not ($EnterActivity -or $VerifyActivityService)) {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+}
+if (-not $VerifyActivityService) {
 if (-not $InstallStatePath) { $InstallStatePath = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json' }
 $InstallStatePath = (Resolve-Path -LiteralPath $InstallStatePath).Path
 $install = [IO.File]::ReadAllText($InstallStatePath) | ConvertFrom-Json
 if (-not $GameDir) { $GameDir = $install.gameDir }
 $GameDir = (Resolve-Path -LiteralPath $GameDir).Path
 if ($GameDir -ne (Resolve-Path -LiteralPath $install.gameDir).Path) { throw '游戏目录和桥安装状态不匹配。' }
+}
 
 function Assert-Client($Plan) {
     # PE ProductVersion 是 Unity 版本。仅识别已知 PC PlayerSettings 布局，未知布局拒绝猜测。
@@ -174,9 +180,11 @@ function Restore-Client($Launch) {
     } else { [IO.File]::Delete($path) }
 }
 
-function Start-Roam($Plan, [string[]]$Roster) {
-    Assert-Client $Plan
-    if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '请先正常退出游戏。' }
+function Start-Roam($Plan, [string[]]$Roster, [switch]$VerifyOnly) {
+    if (-not $VerifyOnly) {
+        Assert-Client $Plan
+        if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '请先正常退出游戏。' }
+    }
     $reserve = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $reserve.Start()
     try { $port = $reserve.LocalEndpoint.Port } finally { $reserve.Stop() }
@@ -194,6 +202,9 @@ function Start-Roam($Plan, [string[]]$Roster) {
             $cmd += @('--history-roster', $rosterFile)
         }
         $child = Start-HistoryProcess $cmd -Service
+        if ($EnterActivity -or $VerifyActivityService) {
+            $null = $child.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardError())
+        }
         $base = "http://127.0.0.1:$port"
         $until = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
         do {
@@ -204,10 +215,19 @@ function Start-Roam($Plan, [string[]]$Roster) {
                 $ready = $time.status -eq 0 -and $time.data.serverTime -eq $Plan.time -and
                     $version.clientVersion -ceq $Plan.assets.clientVersion -and $version.resVersion -ceq $Plan.assets.resVersion
             } catch { $ready = $false }
-            [Windows.Forms.Application]::DoEvents()
+            if ($script:form) { [Windows.Forms.Application]::DoEvents() }
             if (-not $ready) { Start-Sleep -Milliseconds 180 }
         } until ($ready -or [DateTime]::UtcNow -ge $until)
         if (-not $ready -or $child.HasExited) { throw '漫游未通过时钟和资源版本检查。' }
+        if (-not (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -OwningProcess $child.Id -ErrorAction SilentlyContinue)) {
+            throw '漫游服务未拥有对应监听端口。'
+        }
+        if ($VerifyOnly) {
+            $service = $child
+            $child = $null
+            Stop-RoamServer $service
+            return [ordered]@{activity=$Plan.activity;slot=$Plan.slot;time=$Plan.time;savedTime=$Plan.savedTime;verifiedService=$true;assets=$Plan.assets}
+        }
         Assert-Client $Plan
         $launchArgs = @{
             Mode = 'Private'; HistoryResources = $true; PassThru = $true; GameDir = $GameDir
@@ -224,6 +244,47 @@ function Start-Roam($Plan, [string[]]$Roster) {
 }
 
 $mutex = [Threading.Mutex]::new($false, 'Local\DoctorateNext.HistoryLauncher')
+if ($EnterActivity -or $VerifyActivityService) {
+    $taken = $false
+    try {
+        try { $taken = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $taken = $true }
+        if (-not $taken) { throw '历史活动已经在另一个窗口运行。' }
+        $id = if ($VerifyActivityService) { $VerifyActivityService } else { $EnterActivity }
+        $plan = Get-HistoryCheck $id $Slot $Day ([bool]$Rewards)
+        if ($VerifyActivityService) {
+            $testBase = (Join-Path $repo 'tmp') + [IO.Path]::DirectorySeparatorChar
+            if (-not $HistoryRoot.StartsWith($testBase,[StringComparison]::OrdinalIgnoreCase)) {
+                throw '仅允许在仓库 tmp 下的隔离漫游槽验证服务。'
+            }
+            Start-Roam $plan @() -VerifyOnly | ConvertTo-Json -Depth 8
+            return
+        }
+        if ($ExpectedResourceVersion -cne $plan.assets.resVersion -or $ExpectedHistoryTime -ne $plan.time) {
+            throw '本地资源版本或槽位时间已变化，请重新检查。'
+        }
+        $roster = @()
+        if ($null -eq $plan.savedTime -and -not $UseStartingRoster) {
+            $roster = @(Get-MainRoster)
+            if (-not $roster.Count) { throw '未读到本机主档阵容；请明确选择初始阵容。' }
+        }
+        $session = Start-Roam $plan $roster
+        try {
+            [Console]::Error.WriteLine('历史活动正在运行，正常退出游戏后将自动停服并还原连接。')
+            $session.Launch.Game.WaitForExit()
+            while (Get-Process Arknights -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
+        } finally {
+            try { Stop-RoamServer $session.Server }
+            finally {
+                try { Restore-Client $session.Launch } finally { $session.Launch.Game.Dispose() }
+            }
+        }
+        [ordered]@{activity=$plan.activity;slot=$plan.slot;time=$plan.time;restored=$true} | ConvertTo-Json
+        return
+    } finally {
+        if ($taken) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
 $mutexTaken = $false
 try {
     try { $mutexTaken = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mutexTaken = $true }
