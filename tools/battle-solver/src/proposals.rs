@@ -819,7 +819,8 @@ impl<'a> Formation<'a> {
         let opening = 1.0 / (1.0 + slot as f64 * 0.65);
         let demand = self.demand(team, opening);
         let immediate_ground = slot == 0 && demand.iter().any(|d| d.imminent > 0.0);
-        let mut views: Vec<Option<Vec<View>>> = (0..self.board.sites.len()).map(|_| None).collect();
+        let mut views: Vec<Vec<Option<View>>> =
+            (0..self.board.sites.len()).map(|_| Vec::new()).collect();
         let mut best = None;
         let mut highest = f64::NEG_INFINITY;
         for (id, op) in self.roster.iter().enumerate() {
@@ -860,14 +861,10 @@ impl<'a> Formation<'a> {
             }
             let group = self.board.range_group[id];
             let sites = &self.board.sites[group];
-            let range_views = views[group].get_or_insert_with(|| {
-                sites
-                    .iter()
-                    .map(|s| View::from(s, &demand, &self.board.traffic))
-                    .collect()
-            });
+            let range_views = &mut views[group];
+            range_views.resize_with(sites.len(), || None);
             let output = (1.0 - opening) * rating.damage + opening * rating.opening_damage;
-            for (site, view) in sites.iter().zip(range_views.iter()) {
+            for (site, cached_view) in sites.iter().zip(range_views.iter_mut()) {
                 let (cell, kind) = self.map.tiles[site.tile];
                 if !kind.accepts(op.placement)
                     || occupied[site.center]
@@ -876,6 +873,8 @@ impl<'a> Formation<'a> {
                 {
                     continue;
                 }
+                let view = cached_view
+                    .get_or_insert_with(|| View::from(site, &demand, &self.board.traffic));
                 let center = &demand[site.center];
                 let fire = view.fire(rating, op.hits_air);
                 let attack = output * (0.12 + fire) * (1.0 + rating.area * (fire / (fire + 0.8)));

@@ -9,7 +9,7 @@ pub struct Cell {
     pub col: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 pub enum Placement {
     Melee,
     Ranged,
