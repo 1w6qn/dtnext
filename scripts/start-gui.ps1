@@ -1,17 +1,19 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param([string]$ReleaseRoot, [switch]$Smoke, [switch]$Maxed, [string]$RegulationPath, [ValidateRange(1024,65535)][int]$GamePort=18443,
-    [ValidateRange(1024,65535)][int]$ManagePort=18444)
+    [ValidateRange(1024,65535)][int]$ManagePort=18444, [hashtable]$SolverSmoke)
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
     throw '请在 Windows 运行 pwsh -NoProfile -STA -File scripts/start-gui.ps1'
 }
+if ($Smoke -and $SolverSmoke) { throw '两种冒烟测试不能同时执行。' }
 $repo = Split-Path -Parent $PSScriptRoot
 if ([IO.Path]::GetPathRoot($repo) -ieq 'C:\') { throw '请将仓库放到非 C 盘。' }
 . (Join-Path $PSScriptRoot 'env.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopGui.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopFeatures.ps1')
+. (Join-Path $PSScriptRoot 'lib/DesktopBattleSolver.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopClient.ps1')
 . (Join-Path $PSScriptRoot 'lib/DesktopPlayer.ps1')
 Add-Type -AssemblyName System.Windows.Forms
@@ -19,7 +21,7 @@ Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::SetHighDpiMode('PerMonitorV2') | Out-Null
 [Windows.Forms.Application]::EnableVisualStyles()
 $desktopHome = Join-Path $repo 'run/native-gui'
-if ($Smoke) { $desktopHome = Join-Path $repo ('tmp/native-gui-smoke-' + $PID) }
+if ($Smoke -or $SolverSmoke) { $desktopHome = Join-Path $repo ('tmp/native-gui-smoke-' + $PID) }
 $lease = [Threading.Mutex]::new($false, 'Local\DoctorateNext.Desktop.' +
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($desktopHome.ToUpperInvariant()))))
 try { $acquired = $lease.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true }
@@ -29,6 +31,8 @@ $pwsh = (Get-Process -Id $PID).Path
 $serverExe = Join-Path $repo 'target/debug/dtnext.exe'
 $installPath = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
 $script:worker = $null
+$script:solverReportDir = $null
+$script:solverResult = $null
 $script:service = $null
 $script:probe = $null
 $script:api = $null
@@ -358,7 +362,7 @@ function Show-Failure([string]$Message) {
     Add-Line $taskOutput ("[错误] " + $Message)
     $statusText.Text = $Message
     # Report validation failures without entering a nested modal message loop.
-    if ($Smoke) { $script:fault = $Message }
+    if ($Smoke -or $SolverSmoke) { $script:fault = $Message }
 }
 
 function Get-LocalPath([string]$Value) {
@@ -412,12 +416,12 @@ function Refresh-Releases {
     $statusText.Text = "发现 $($releases.Items.Count) 个可选发布；启动时还会完整校验资源。"
 }
 
-function Start-Task([string]$Name,[string]$File,[string[]]$ArgsList,[string]$OutputPath) {
+function Start-Task([string]$Name,[string]$File,[string[]]$ArgsList,[string]$OutputPath,[hashtable]$Environment) {
     if ($script:worker) { throw '有操作正在运行，请等它结束。' }
     if (-not [IO.File]::Exists($File)) { throw "未找到工具：$File。先在工具页构建。" }
     $taskOutput.Clear()
     Add-Line $taskOutput "执行：$Name"
-    $script:worker = Start-DesktopChild $File $ArgsList $repo -OutputPath $OutputPath
+    $script:worker = Start-DesktopChild $File $ArgsList $repo -OutputPath $OutputPath -Environment $Environment
     $statusText.Text = "执行：$Name"
 }
 
@@ -856,11 +860,16 @@ $null = Add-Text $saveRow '快照 JSON'
 $saveInput = Add-Input $saveRow 380
 $null = Add-Button $saveRow '选择…' { Select-File $saveInput 'JSON 存档 (*.json)|*.json' }
 $maintenancePage = Add-Page '项目维护' '工具' '项目维护' '构建本地工具，或定位游戏与插件文件。'
-$buildCard = Add-Card $maintenancePage '开发环境' '构建服务和基建规划器，不会启动游戏。' 126
+$buildCard = Add-Card $maintenancePage '开发环境' '构建服务、基建规划器或战斗求解器，不会启动游戏。' 170
 $buildRow = Add-Bar $buildCard
 $buildButton = Add-Button $buildRow '构建桌面所需工具' {
     Start-Task '构建服务与基建规划器（离线）' (Get-Command cargo -ErrorAction Stop).Source @(
         'build','--offline','-p','dtnext-bin','--bin','dtnext','--bin','dtnext-base-plan')
+    Show-DeskTask
+}
+$buildSolver = Add-Button (Add-Bar $buildCard) '构建战斗求解器' {
+    Start-Task '构建战斗求解器（离线）' (Get-Command cargo -ErrorAction Stop).Source @(
+        'build','--offline','--release','-p','battle-solver')
     Show-DeskTask
 }
 $null = Add-Button $buildRow '插件源码' { Open-LocalFolder (Join-Path $repo 'tools/il2cpp-bridge/lua') }
@@ -885,6 +894,64 @@ $null = Add-Text $replayFileRow 'JSON 文件'
 $battleFile = Add-Input $replayFileRow 375
 $null = Add-Button $replayFileRow '选择…' { Select-File $battleFile '回放 JSON (*.json)|*.json' }
 
+$solverPage = Add-Page '战斗求解' '工具' '原生战斗求解' '按实际干员练度搜索指定关卡；只用原版战斗引擎验证，不启动游戏或改存档。'
+$solverOutput = Add-Log $solverPage
+$solverOutput.BackColor = $consoleBg
+$solverOutput.ForeColor = $consoleFg
+$solverOutput.Text = '在「资源」选定发布，再选择存档、同版 LevelData 和独立 Worker。'
+$solverCard = Add-Card $solverPage '单关求解' '请使用不与其他任务共享的 Worker；低完整性 Worker 需可写的非 C 盘临时目录。' 340
+$solverActions = Add-Bar $solverPage 43
+$solverStart = Add-Button $solverActions '开始求解' { Start-DeskBattleSolve } -Primary
+$solverInputs = Add-Button $solverActions '收起参数' {
+    $solverCard.Parent.Visible = -not $solverCard.Parent.Visible
+    $solverInputs.Text = if ($solverCard.Parent.Visible) { '收起参数' } else { '显示参数' }
+}
+$solverStop = Add-Button $solverActions '取消' { Stop-DeskBattleSolve }
+$solverStop.Enabled = $false
+$null = Add-Button $solverActions '工具日志' { Show-DeskTask }
+$solverOpen = Add-Button $solverActions '打开本次报告' { Open-LocalFolder $script:solverReportDir }
+$solverOpen.Enabled = $false
+$solverOptions = Add-Bar $solverCard 43
+$null = Add-Text $solverOptions '目标'
+$solverGoal = [Windows.Forms.ComboBox]::new()
+$solverGoal.DropDownStyle = 'DropDownList'
+$solverGoal.Width = 125
+$solverGoal.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+$solverGoal.Items.AddRange([object[]]@('任意通关','满血三星零漏怪'))
+$solverGoal.SelectedIndex = 0
+$solverOptions.Controls.Add($solverGoal)
+$null = Add-Text $solverOptions '候选上限'
+$solverBudget = [Windows.Forms.NumericUpDown]::new()
+$solverBudget.Width = 56
+$solverBudget.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+$solverBudget.Minimum = 1; $solverBudget.Maximum = 24; $solverBudget.Value = 4
+$solverOptions.Controls.Add($solverBudget)
+$null = Add-Text $solverOptions '种子'
+$solverSeed = [Windows.Forms.NumericUpDown]::new()
+$solverSeed.Width = 105
+$solverSeed.Margin = [Windows.Forms.Padding]::new(3,7,8,0)
+$solverSeed.Minimum = [int]::MinValue; $solverSeed.Maximum = [int]::MaxValue; $solverSeed.Value = 17
+$solverOptions.Controls.Add($solverSeed)
+$solverStageRow = Add-Bar $solverCard 43
+$null = Add-Text $solverStageRow '关卡编号 / ID'
+$solverStage = Add-Input $solverStageRow 250
+$solverRosterRow = Add-Bar $solverCard 43
+$null = Add-Text $solverRosterRow '存档 / 名单'
+$solverRoster = Add-Input $solverRosterRow 330
+$null = Add-Button $solverRosterRow '选择…' { Select-File $solverRoster '存档或名单 (*.json)|*.json' }
+$solverLevelsRow = Add-Bar $solverCard 43
+$null = Add-Text $solverLevelsRow 'LevelData'
+$solverLevels = Add-Input $solverLevelsRow 300
+$null = Add-Button $solverLevelsRow '目录…' { Select-Folder $solverLevels }
+$null = Add-Button $solverLevelsRow '文件…' { Select-File $solverLevels 'LevelData (*.json)|*.json' }
+$solverWorkerRow = Add-Bar $solverCard 43
+$null = Add-Text $solverWorkerRow '原生 Worker'
+$solverWorker = Add-Input $solverWorkerRow 330
+$null = Add-Button $solverWorkerRow '选择…' { Select-Folder $solverWorker }
+$solverScratchRow = Add-Bar $solverCard 43
+$null = Add-Text $solverScratchRow '临时目录'
+$solverScratch = Add-Input $solverScratchRow 330 $env:DTNEXT_WORKER_SCRATCH
+$null = Add-Button $solverScratchRow '选择…' { Select-Folder $solverScratch }
 $strongholdPage = Add-Page '卫戍协议' '管理' '卫戍协议诊断' '查看本窗口服务的协作房间、房间详情和玩家所在房间；不关闭房间。'
 $strongholdOutput = Add-Log $strongholdPage
 $strongholdOutput.Text = '请先启动本地服务。房间列表每页 20 条。若发布未带卫戍数据，可在此选择规程配置。'
@@ -981,10 +1048,14 @@ $timer.Add_Tick({
             }
         }
         if ($script:worker) {
-            Read-DesktopChild $script:worker | ForEach-Object { Add-Line $taskOutput $_ }
+            Read-DesktopChild $script:worker | ForEach-Object {
+                if (-not $script:worker.Battle -or -not $_.StartsWith('[Out] ')) { Add-Line $taskOutput $_ }
+                if ($script:worker.Battle -and $_.StartsWith('[Err] ')) { Add-Line $solverOutput $_.Substring(6) }
+            }
             if ($null -ne $script:worker.ExitCode) {
                 $code = $script:worker.ExitCode
-                $statusText.Text = if ($code -eq 0) { '工具执行成功。' } else { "工具退出（$code）。请查看工具日志。" }
+                $statusText.Text = if ($script:worker.Battle) { Complete-DeskBattleSolve $script:worker.Battle $code }
+                elseif ($code -eq 0) { '工具执行成功。' } else { "工具退出（$code）。请查看工具日志。" }
                 $script:worker.Process.Dispose()
                 $script:worker = $null
             }
@@ -1049,7 +1120,23 @@ $timer.Add_Tick({
         $strongholdMode.Enabled = -not $script:api
         $historyCatalogButton.Enabled = $assetProfileButton.Enabled = -not $op -and $releases.SelectedIndex -ge 0
         $historyButton.Enabled = $noClientJob -and $hasPath -and $releases.SelectedIndex -ge 0
-        $buildButton.Enabled = -not $op
+        $buildButton.Enabled = $buildSolver.Enabled = -not $op
+        $solverStart.Enabled = -not $op -and $releases.SelectedIndex -ge 0
+        $solverStop.Enabled = $op -and [bool]$script:worker.Battle -and -not $script:worker.Battle.Cancelled
+        $solverOpen.Enabled = [bool]$script:solverReportDir
+        if ($SolverSmoke) {
+            if (-not $script:worker) {
+                if ($script:solverResult.status -ne 'verified' -and -not $script:fault) {
+                    $script:fault = "原生求解验证失败：$($script:solverResult.status)（$script:solverReportDir）。"
+                }
+                $form.Close()
+                return
+            }
+            if ([datetime]::UtcNow -gt $solverSmokeUntil) {
+                $script:fault = '原生求解冒烟验证超时。'
+                Stop-DeskBattleSolve
+            }
+        }
         $resourceCheck.Enabled = -not $op -and -not $busy -and $releases.SelectedIndex -ge 0
         if ($script:closeAfterStop -and -not $script:service -and -not $script:worker) { $form.Close(); return }
         if ($Smoke) {
@@ -1112,7 +1199,34 @@ try {
             try { Start-Service } catch { $script:fault = $_.Exception.Message }
         })
     }
+    if ($SolverSmoke) {
+        $solverSmokeUntil = [datetime]::UtcNow.AddMinutes(5)
+        $form.ShowInTaskbar = $false
+        $form.Opacity = 0
+        $form.Add_Shown({
+            $solverStage.Text = $SolverSmoke.Stage
+            $solverRoster.Text = $SolverSmoke.Roster
+            $solverLevels.Text = $SolverSmoke.Levels
+            $solverWorker.Text = $SolverSmoke.Worker
+            $solverScratch.Text = $SolverSmoke.Scratch
+            $solverBudget.Value = 1
+            Select-DesktopPage $solverPage
+            $form.PerformLayout()
+            if ($solverScratchRow.Bottom -gt $solverCard.ClientSize.Height) {
+                $script:fault = '求解器参数面板发生裁切。'
+                return
+            }
+            $solverStart.PerformClick()
+        })
+    }
     $null = $form.ShowDialog()
+    if ($SolverSmoke) {
+        if ($script:fault) { throw $script:fault }
+        if ($script:solverResult.status -ne 'verified' -or $solverOutput.Text -notmatch '操作时间线') {
+            throw '原生求解或界面结果不符合预期。'
+        }
+        Write-Output "PASS: GUI native solver / $($script:solverResult.stageId) / $($script:solverResult.nativeRuns) native runs / $script:solverReportDir"
+    }
     if ($Smoke) {
         if (-not $script:smokeDone) { throw $script:fault }
         Write-Output "PASS: native form / release / loopback readiness / read-only management / Stronghold ($script:smokeRoomResult) / graceful stop; $desktopHome"

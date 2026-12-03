@@ -71,7 +71,7 @@ health_public = true
     [pscustomobject]@{ Config = $config; Work = $work; Game = $GamePort; Manage = $ManagePort; Release = $Release; AdminWrite = $AdminWrite }
 }
 
-function Start-DesktopChild([string]$File, [string[]]$Arguments, [string]$Work, [switch]$Service, [string]$OutputPath) {
+function Start-DesktopChild([string]$File, [string[]]$Arguments, [string]$Work, [switch]$Service, [string]$OutputPath, [hashtable]$Environment) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
     $info.WorkingDirectory = $Work
     $info.UseShellExecute = $false
@@ -82,6 +82,7 @@ function Start-DesktopChild([string]$File, [string[]]$Arguments, [string]$Work, 
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     foreach ($arg in $Arguments) { $info.ArgumentList.Add($arg) }
+    foreach ($entry in ($Environment ?? @{}).GetEnumerator()) { $info.Environment[$entry.Key] = $entry.Value }
     $report = if ($OutputPath) {
         $reportStream = [IO.File]::Open($OutputPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read)
         [IO.StreamWriter]::new([IO.Stream]$reportStream, [Text.UTF8Encoding]::new($false), 4096, $false)
@@ -90,7 +91,7 @@ function Start-DesktopChild([string]$File, [string[]]$Arguments, [string]$Work, 
     catch { if ($report) { $report.Dispose() }; throw }
     [pscustomobject]@{
         Process = $proc; Out = $proc.StandardOutput.ReadLineAsync(); Err = $proc.StandardError.ReadLineAsync()
-        ExitCode = $null; StopRequested = $false; Report = $report
+        ExitCode = $null; StopRequested = $false; Report = $report; Battle = $null
     }
 }
 
