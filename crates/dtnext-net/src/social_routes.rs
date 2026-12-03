@@ -438,7 +438,7 @@ pub(super) async fn dispatch(
             }
             let now = clock.server_time_seconds();
             if friend_id == uid {
-                return Ok(social_reject(&dtnext_social::SocialReject::SelfRequest));
+                return Ok(social_reject(&dtnext_rules::social::SocialReject::SelfRequest));
             }
             let mut profiles = match social_profiles(&state, std::slice::from_ref(&friend_id)).await {
                 Ok(profiles) => profiles,
@@ -611,7 +611,7 @@ pub(super) async fn dispatch(
             let id_list = req.id_list.unwrap_or_default();
             let applied = match state
                 .social()
-                .update(|social| social.set_star(&uid, &id_list, dtnext_social::MAX_STAR_FRIENDS))
+                .update(|social| social.set_star(&uid, &id_list, dtnext_rules::social::MAX_STAR_FRIENDS))
             {
                 Ok(value) => value,
                 Err(err) => {
@@ -1197,7 +1197,7 @@ fn json_serialize<T: serde::Serialize>(value: &T) -> Vec<u8> {
 }
 
 /// 好友简要信息 {uid, friendAlias}（getFriendAndRequestSendList 的 friendsList 元素）。
-fn friend_simple_json(friend: &dtnext_social::Friend) -> Vec<u8> {
+fn friend_simple_json(friend: &dtnext_rules::social::Friend) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"{\"uid\":");
     out.extend_from_slice(&json_serialize(&friend.uid));
@@ -1216,7 +1216,7 @@ fn social_bad_request(msg: &str) -> Response<Full<Bytes>> {
 }
 
 /// 社交规则拒绝 → 400。
-fn social_reject(reject: &dtnext_social::SocialReject) -> Response<Full<Bytes>> {
+fn social_reject(reject: &dtnext_rules::social::SocialReject) -> Response<Full<Bytes>> {
     social_bad_request(&reject.message())
 }
 

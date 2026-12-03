@@ -20,7 +20,6 @@ dtnext-core = { path = "../dtnext-core" }
 dtnext-contract = { path = "../dtnext-contract" }
 dtnext-shard = { path = "../dtnext-shard" }
 dtnext-rules = { path = "../dtnext-rules" }
-dtnext-social = { path = "../dtnext-social" }
 dtnext-store = { path = "../dtnext-store" }
 flate2 = { workspace = true }
 serde = { workspace = true }

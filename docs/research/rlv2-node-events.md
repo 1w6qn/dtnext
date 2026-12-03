@@ -232,7 +232,7 @@ confirm 的 SCENE content（原样，注意 `choices` 是 map、`choiceAdditiona
      "favorPoint","potentialRank","level","crisisRecord","currentEquip","equip"}]}}]}}
 ```
 
-- `player.state` 不变（INIT），pending 仍 `[RECRUIT e_3, GAME_INIT_RECRUIT e_2]`。助战名单来自**社交数据（好友/随机玩家）**，非内容包；本仓 `dtnext-social` 需提供该数据结构（见 endpoint-map P0-1）。
+- `player.state` 不变（INIT），pending 仍 `[RECRUIT e_3, GAME_INIT_RECRUIT e_2]`。助战名单来自**社交数据（好友/随机玩家）**，非内容包；本仓 `dtnext_rules::social` 需提供该数据结构（见 endpoint-map P0-1）。
 
 ### 9.2 recruitAssistChar（6 组样本）
 

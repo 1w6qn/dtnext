@@ -593,7 +593,6 @@ dependencies = [
  "dtnext-core",
  "dtnext-rules",
  "dtnext-shard",
- "dtnext-social",
  "dtnext-store",
  "flate2",
  "futures-util",
@@ -658,14 +657,6 @@ dependencies = [
  "sha2",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "dtnext-social"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
