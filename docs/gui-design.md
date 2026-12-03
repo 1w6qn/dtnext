@@ -65,9 +65,9 @@ pwsh -NoProfile -STA -File scripts/start-gui.ps1
 
 ### GPUI 预览入口
 
-`start-gpui.cmd` 启动独立的 Rust GPUI 窗口，现覆盖本机服务启停、资源发布选择、历史活动目录与离线预检查、原生战斗求解、回放 JSON 检查、离线基建规划和客户端/服务只读诊断。资源、名单、Worker 和临时目录仍走相同的版本与非 C 盘约束。GUI 不改存档；原生复验仍复用已有求解器适配器。
+`start-gpui.cmd` 启动独立的 Rust GPUI 窗口，现覆盖本机服务启停、资源发布选择与离线分发审计、项目离线构建、历史活动目录与离线预检查、原生战斗求解、回放 JSON 检查、离线基建规划和客户端/服务只读诊断。资源、名单、Worker 和临时目录仍走相同的版本与非 C 盘约束。GUI 不改存档；原生复验仍复用已有求解器适配器。
 
-WinForms 的 `start-gui.cmd` 仍是默认入口。客户端切服和启动、插件修改、历史活动漫游和存档管理尚未迁移，可在 GPUI 内选择「原控制台」。GPUI 本机服务默认绑定回环，使用与 WinForms 隔离的存档，管理面只读。可在启动前选择与发布匹配的规程 JSON。诊断支持玩家列表、按 UID 查玩家，以及卫戍房间分页、按房间号或 UID 查询。GPUI 使用独立 Cargo 工程，Windows 首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK，不影响原有服务端的 MinGW 构建。`start-gpui.cmd -BuildOnly` 仅编译，依赖缓存后可加 `-Offline`。GPUI 的编译产物与运行报告分别位于 D 盘仓库的 `target/gpui` 与 `run/native-gpui`。
+WinForms 的 `start-gui.cmd` 仍是默认入口。客户端切服和启动、插件修改、历史活动漫游和存档管理尚未迁移，可在 GPUI 内选择「原控制台」。GPUI 本机服务默认绑定回环，使用与 WinForms 隔离的存档，管理面只读。可在启动前选择与发布匹配的规程 JSON。诊断支持玩家列表、按 UID 查玩家，以及卫戍房间分页、按房间号或 UID 查询。GPUI 使用独立 Cargo 工程，Windows 首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK，不影响原有服务端的 MinGW 构建。`start-gpui.cmd -BuildOnly` 仅编译，依赖缓存后可加 `-Offline`。分发审计可按所选发布检查，或额外指定已有分发 TOML；不会应用配置或切换全局发布。项目维护的构建只使用本机依赖缓存；工具日志可在对应报告目录查看。GPUI 的编译产物与运行报告分别位于 D 盘仓库的 `target/gpui` 与 `run/native-gpui`。
 
 
 #### WinForms 移除的验收条件
