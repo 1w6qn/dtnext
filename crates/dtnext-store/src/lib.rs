@@ -6,7 +6,7 @@
 //! - 玩家状态按**顶层分区**分行存储：key = `uid\x1f<分区名>`，value = 分区紧凑 JSON 字节；
 //!   快照/淘汰只写被改过的分区（dungeon 263KB 而非整玩家 1.3MB）；
 //! - 每玩家一行 meta（base_seq）：记录该玩家状态已覆盖到的 WAL 序号，物化时只重放
-//!   seq >= base_seq 的尾记录（与旧 cold.log 的 base_seq 语义一致）；
+//!   seq >= base_seq 的尾记录；
 //! - `aux` 表承载非玩家状态（订单/社交/邮件等由文件迁移来的数据）；
 //! - `meta` 表承载分片级元数据（last snapshot seq 等）。
 //!

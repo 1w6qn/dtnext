@@ -1,18 +1,15 @@
-//! 分片持久化（M1）：命令日志（WAL）、快照、冷存储与启动恢复。
+//! 分片持久化：命令日志（WAL）与启动恢复。
 //!
 //! 目录布局（每个分片一个子目录）：
 //!
 //!   <log_dir>/shard-<id>/
 //!     wal-<first_seq>.log   命令日志（DTL2 帧，追加写）
-//!     snapshot.bin          旧版快照，现只读并恢复到 redb（blob、索引、48B footer）
-//!     cold.log              旧冷存储（DTC1；读取并导入 redb 后清空）
 //!
 //! 一致性语义：
 //! - 位于内存中的玩家，每个改变状态的操作先写 WAL（write-ahead），再改状态；
 //! - 快照 seq=S 表示"包含所有 seq<S 的 WAL 记录对应的状态"；写完快照后删除被覆盖的
 //!   WAL 文件，并从 seq=S 开新文件；
 //! - 启动按帧校验 WAL，按 uid 保存 seq>=S 的记录位置；玩家首次访问时读取并重放自己的尾部记录；
-//! - 快照 hash = 按 uid 排序对 (uid, blob) 做 FNV-1a 64；用于人工校验/后续 replay 工具。
 
 use std::collections::{HashMap, hash_map::Entry};
 use std::fs::{self, File, OpenOptions};
@@ -69,11 +66,6 @@ where
 pub const LOG_MAGIC: &[u8; 4] = b"DTL2";
 /// 加载期玩家字段修复：version=1 + 冻结分区 patch（含隐藏的原值备份）。
 pub const OP_SAVE_REPAIR: u16 = 271;
-/// 快照 footer magic。
-pub const SNAP_MAGIC: &[u8; 4] = b"DTSF";
-/// 冷存储帧 magic。
-pub const COLD_MAGIC: &[u8; 4] = b"DTC1";
-
 /// WAL 操作码：syncData（重放 = 判新会话写 lastOnlineTs/pushFlags.status、跨天刷新任务与勋章，见 apply_record）。
 pub const OP_SYNC_DATA: u16 = 1;
 /// WAL 操作码：useItem（payload = {itemId,instId,count}，ts=请求 now）。
@@ -260,15 +252,8 @@ pub const OP_ACCELERATE_ORDER: u16 = 26;
 /// 模块 #2：会客室/线索（payload = {op, 参数...}，ts=请求 now；11 个端点共用）。
 pub const OP_CLUE: u16 = 27;
 
-/// 快照文件名。
-pub const SNAPSHOT_FILE: &str = "snapshot.bin";
-/// 冷存储文件名。
-pub const COLD_FILE: &str = "cold.log";
-
-const SNAP_FOOTER_LEN: u64 = 4 + 8 + 4 + 4 + 8 + 8 + 8 + 4; // 48
 const WAL_HEADER_LEN: usize = 4 + 8 + 8 + 2;
 const WAL_TAIL_LEN: usize = 2 + 4 + 4;
-const COLD_HEADER_LEN: u64 = 4 + 8 + 2;
 
 /// 一条 WAL 记录。
 #[derive(Debug, Clone)]
@@ -565,269 +550,12 @@ impl Drop for WalWriter {
     }
 }
 
-/// 快照里一个玩家的 blob 位置。
-#[derive(Debug, Clone, Copy)]
-pub struct SnapshotEntry {
-    pub offset: u64,
-    pub len: u32,
-    pub crc: u32,
-}
-
-/// 只读快照句柄：启动只读 footer + 索引，玩家 blob 按需读（校验 crc）。
-pub struct Snapshot {
-    file: File,
-    pub seq: u64,
-    pub shard_id: u32,
-    /// 旧快照写入器使用的玩家集合 hash（保留字段以兼容旧文件解析）。
-    #[allow(dead_code)]
-    pub hash: u64,
-    pub created_ts: i64,
-    pub players: HashMap<String, SnapshotEntry>,
-}
-
-impl Snapshot {
-    /// 打开并校验快照 footer 与索引（不校验 blob 区，按需校验）。
-    pub fn open(path: &Path) -> Result<Self> {
-        let mut file =
-            File::open(path).with_context(|| format!("open snapshot {}", path.display()))?;
-        let len = file.metadata()?.len();
-        if len < SNAP_FOOTER_LEN {
-            bail!("snapshot {} is too short ({} bytes)", path.display(), len);
-        }
-        let mut footer = [0u8; SNAP_FOOTER_LEN as usize];
-        file.seek(SeekFrom::End(-(SNAP_FOOTER_LEN as i64)))?;
-        file.read_exact(&mut footer)?;
-        if &footer[0..4] != SNAP_MAGIC {
-            bail!("snapshot {} has bad footer magic", path.display());
-        }
-        let index_offset = u64::from_le_bytes(footer[4..12].try_into().unwrap());
-        let player_count = u32::from_le_bytes(footer[12..16].try_into().unwrap()) as usize;
-        let shard_id = u32::from_le_bytes(footer[16..20].try_into().unwrap());
-        let seq = u64::from_le_bytes(footer[20..28].try_into().unwrap());
-        let created_ts = i64::from_le_bytes(footer[28..36].try_into().unwrap());
-        let hash = u64::from_le_bytes(footer[36..44].try_into().unwrap());
-        let index_crc = u32::from_le_bytes(footer[44..48].try_into().unwrap());
-        if index_offset > len - SNAP_FOOTER_LEN {
-            bail!("snapshot {} index offset out of range", path.display());
-        }
-        let index_len = len - SNAP_FOOTER_LEN - index_offset;
-        file.seek(SeekFrom::Start(index_offset))?;
-        let mut index = vec![0u8; index_len as usize];
-        file.read_exact(&mut index)?;
-        if crc32fast::hash(&index) != index_crc {
-            bail!("snapshot {} index crc mismatch", path.display());
-        }
-        let mut players = HashMap::with_capacity(player_count);
-        let mut pos = 0usize;
-        for _ in 0..player_count {
-            if pos + 2 > index.len() {
-                bail!("snapshot {} index truncated", path.display());
-            }
-            let uid_len = u16::from_le_bytes(index[pos..pos + 2].try_into().unwrap()) as usize;
-            pos += 2;
-            if pos + uid_len + 8 + 4 + 4 > index.len() {
-                bail!("snapshot {} index entry truncated", path.display());
-            }
-            let uid = std::str::from_utf8(&index[pos..pos + uid_len])
-                .context("snapshot uid is not utf-8")?
-                .to_string();
-            pos += uid_len;
-            let offset = u64::from_le_bytes(index[pos..pos + 8].try_into().unwrap());
-            pos += 8;
-            let blob_len = u32::from_le_bytes(index[pos..pos + 4].try_into().unwrap());
-            pos += 4;
-            let crc = u32::from_le_bytes(index[pos..pos + 4].try_into().unwrap());
-            pos += 4;
-            players.insert(
-                uid,
-                SnapshotEntry {
-                    offset,
-                    len: blob_len,
-                    crc,
-                },
-            );
-        }
-        Ok(Self {
-            file,
-            seq,
-            shard_id,
-            hash,
-            created_ts,
-            players,
-        })
-    }
-
-    /// 读取某个玩家的 blob（校验 crc）。
-    pub fn read_blob(&mut self, uid: &str) -> Result<Option<Vec<u8>>> {
-        let Some(entry) = self.players.get(uid).copied() else {
-            return Ok(None);
-        };
-        self.file.seek(SeekFrom::Start(entry.offset))?;
-        let mut blob = vec![0u8; entry.len as usize];
-        self.file
-            .read_exact(&mut blob)
-            .with_context(|| format!("read snapshot blob for uid {uid}"))?;
-        if crc32fast::hash(&blob) != entry.crc {
-            bail!("snapshot blob crc mismatch for uid {uid}");
-        }
-        Ok(Some(blob))
-    }
-}
-
-/// 冷存储里的一个玩家 blob 位置。
-#[derive(Debug, Clone, Copy)]
-pub struct ColdEntry {
-    pub offset: u64,
-    pub len: u32,
-    pub base_seq: u64,
-    pub crc: u32,
-}
-
-/// 旧 cold.log 的读取与迁移；现行淘汰写入 redb。。
-pub struct ColdStore {
-    file: File,
-    index: HashMap<String, ColdEntry>,
-}
-
-impl ColdStore {
-    /// 打开（或创建）并扫描 cold 文件；撕裂的尾部会被截断。
-    pub fn open(dir: &Path) -> Result<Self> {
-        fs::create_dir_all(dir)?;
-        let path = dir.join(COLD_FILE);
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("open cold store {}", path.display()))?;
-        let len = file.metadata()?.len();
-        let mut index = HashMap::new();
-        if len > 0 {
-            let mut reader = File::open(&path)?;
-            let mut valid = 0u64;
-            loop {
-                if valid + COLD_HEADER_LEN > len {
-                    break;
-                }
-                reader.seek(SeekFrom::Start(valid))?;
-                let mut header = [0u8; COLD_HEADER_LEN as usize];
-                if reader.read_exact(&mut header).is_err() {
-                    break;
-                }
-                if &header[0..4] != COLD_MAGIC {
-                    break;
-                }
-                let base_seq = u64::from_le_bytes(header[4..12].try_into().unwrap());
-                let uid_len = u16::from_le_bytes(header[12..14].try_into().unwrap()) as usize;
-                let rest_len = uid_len as u64 + 8;
-                if valid + COLD_HEADER_LEN + rest_len > len {
-                    break;
-                }
-                let mut rest = vec![0u8; uid_len + 8];
-                if reader.read_exact(&mut rest).is_err() {
-                    break;
-                }
-                let uid = match std::str::from_utf8(&rest[..uid_len]) {
-                    Ok(uid) => uid.to_string(),
-                    Err(_) => break,
-                };
-                let blob_len = u32::from_le_bytes(rest[uid_len..uid_len + 4].try_into().unwrap());
-                let crc = u32::from_le_bytes(rest[uid_len + 4..uid_len + 8].try_into().unwrap());
-                let blob_offset = valid + COLD_HEADER_LEN + uid_len as u64 + 8;
-                if blob_offset + u64::from(blob_len) > len {
-                    break;
-                }
-                index.insert(
-                    uid,
-                    ColdEntry {
-                        offset: blob_offset,
-                        len: blob_len,
-                        base_seq,
-                        crc,
-                    },
-                );
-                valid = blob_offset + u64::from(blob_len);
-            }
-            if valid < len {
-                tracing::warn!(path = %path.display(), len, valid, "cold store tail is torn; truncating");
-                file.set_len(valid)?;
-            }
-        }
-        Ok(Self {
-            file,
-            index,
-        })
-    }
-
-    pub fn len(&self) -> usize {
-        self.index.len()
-    }
-
-    pub fn uids(&self) -> impl Iterator<Item = &String> {
-        self.index.keys()
-    }
-
-    /// 读取一个玩家的冷状态（校验 crc）。
-    pub fn read(&mut self, uid: &str) -> Result<Option<(u64, Vec<u8>)>> {
-        let Some(entry) = self.index.get(uid).copied() else {
-            return Ok(None);
-        };
-        self.file.seek(SeekFrom::Start(entry.offset))?;
-        let mut blob = vec![0u8; entry.len as usize];
-        self.file
-            .read_exact(&mut blob)
-            .with_context(|| format!("read cold blob for uid {uid}"))?;
-        if crc32fast::hash(&blob) != entry.crc {
-            bail!("cold blob crc mismatch for uid {uid}");
-        }
-        Ok(Some((entry.base_seq, blob)))
-    }
-
-    /// 完成旧状态导入后清空冷文件。
-    pub fn clear(&mut self) -> Result<()> {
-        self.file.set_len(0)?;
-        self.file.seek(SeekFrom::Start(0))?;
-        self.index.clear();
-        Ok(())
-    }
-}
-
-/// 启动恢复结果：快照 + 尾部记录 + 冷存储 + 新 WAL 写入器。
-pub struct Recovery {
-    pub snapshot: Option<Snapshot>,
-    pub cold: ColdStore,
+/// 启动时从状态库检查点恢复的 WAL 尾部。
+pub(super) struct Recovery {
     pub(super) pending: HashMap<String, Vec<PendingRecord>>,
-    pub wal: WalWriter,
-    pub next_seq: u64,
-    pub snapshot_seq: u64,
-    pub pending_records: usize,
-    pub snapshot_players: usize,
-    pub cold_players: usize,
-    torn_tails: HashMap<PathBuf, u64>,
+    pub(super) wal: WalWriter,
+    pub(super) next_seq: u64,
 }
-
-impl Recovery {
-    pub(super) fn advance_checkpoint(
-        &mut self,
-        dir: &Path,
-        shard_id: u32,
-        checkpoint: u64,
-    ) -> Result<()> {
-        let base = self.snapshot_seq.max(checkpoint);
-        self.pending.retain(|_, records| {
-            records.retain(|record| record.seq >= base);
-            !records.is_empty()
-        });
-        if self.next_seq < base {
-            self.wal.close();
-            self.wal = open_recovered_wal(dir, shard_id, base, &self.torn_tails)?;
-            self.next_seq = base;
-        }
-        self.snapshot_seq = base;
-        Ok(())
-    }
-}
-
 fn open_recovered_wal(
     dir: &Path,
     shard_id: u32,
@@ -846,23 +574,9 @@ fn open_recovered_wal(
 }
 
 /// 打开一个分片目录并恢复状态。
-pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
+pub(super) fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
     fs::create_dir_all(dir).with_context(|| format!("create shard dir {}", dir.display()))?;
-    let snapshot_path = dir.join(SNAPSHOT_FILE);
-    let snapshot = match Snapshot::open(&snapshot_path) {
-        Ok(snapshot) => Some(snapshot),
-        Err(err) => {
-            if snapshot_path.exists() {
-                // 快照写成功后旧 WAL 已删除：此时忽略损坏快照 = 静默丢状态，必须 fail closed。
-                return Err(anyhow::anyhow!(
-                    "snapshot {} is corrupt, refusing to start: {err:#}",
-                    snapshot_path.display()
-                ));
-            }
-            None
-        }
-    };
-    let base = snapshot.as_ref().map_or(checkpoint, |s| s.seq.max(checkpoint));
+    let base = checkpoint;
     let mut records = Vec::new();
     let mut covered = Vec::new();
     let mut torn_tails = HashMap::new();
@@ -904,37 +618,16 @@ pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
     for (uid, record) in records {
         pending.entry(uid).or_default().push(record);
     }
-    let cold = ColdStore::open(dir)?;
-    let pending_records = pending.values().map(Vec::len).sum();
-    let snapshot_players = snapshot.as_ref().map(|s| s.players.len()).unwrap_or(0);
-    let snapshot_shard = snapshot.as_ref().map(|s| s.shard_id);
-    let snapshot_created_ts = snapshot.as_ref().map(|s| s.created_ts).unwrap_or(0);
-    let cold_players = cold.len();
+    let pending_records: usize = pending.values().map(Vec::len).sum();
     let wal = open_recovered_wal(dir, shard_id, next_seq, &torn_tails)?;
-    let recovery = Recovery {
-        snapshot,
-        cold,
-        pending,
-        wal,
-        next_seq,
-        snapshot_seq: base,
-        pending_records,
-        snapshot_players,
-        cold_players,
-        torn_tails,
-    };
     tracing::info!(
         shard = shard_id,
-        snapshot_seq = recovery.snapshot_seq,
-        snapshot_players = recovery.snapshot_players,
-        snapshot_shard = ?snapshot_shard,
-        snapshot_created_ts,
-        pending_records = recovery.pending_records,
-        cold_players = recovery.cold_players,
-        next_seq = recovery.next_seq,
+        snapshot_seq = checkpoint,
+        pending_records,
+        next_seq,
         "recovered shard state"
     );
-    Ok(recovery)
+    Ok(Recovery { pending, wal, next_seq })
 }
 
 /// 模块 #2：/building/gainIntimacy（payload = {charInstId}，ts=请求 now）。
@@ -1565,51 +1258,3 @@ pub const OP_SYSTEM_PUSH_REFRESH: u16 = 378;
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 /// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。
 pub const OP_RLV2_USE_TOTEM: u16 = 361;
-
-#[cfg(test)]
-mod legacy_snapshot_tests {
-    use super::*;
-    use rand::RngCore;
-
-    #[test]
-    fn opens_legacy_cold_record_without_an_append_path() {
-        let dir = std::env::temp_dir().join(format!("dtnext-cold-{:016x}", rand::rngs::OsRng.next_u64()));
-        fs::create_dir(&dir).unwrap();
-        // DTC1, base seq 7, uid "test", four-byte JSON blob "null", CRC32.
-        let fixture: &[u8] = b"DTC1\x07\0\0\0\0\0\0\0\x04\0test\x04\0\0\0\x4f\xfc\xcb\x25null";
-        let path = dir.join(COLD_FILE);
-        fs::write(&path, fixture).unwrap();
-        let mut cold = ColdStore::open(&dir).unwrap();
-        assert_eq!(cold.len(), 1);
-        assert_eq!(cold.read("test").unwrap(), Some((7, b"null".to_vec())));
-        cold.clear().unwrap();
-        drop(cold);
-        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
-        fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
-    }
-
-    #[test]
-    fn opens_legacy_snapshot_without_a_writer() {
-        // Known DTSF snapshot: one player, shard 3, seq 7, old footer hash 42.
-        let fixture = [
-            0x7b, 0x22, 0x6c, 0x6d, 0x64, 0x22, 0x3a, 0x31, 0x32, 0x7d, 0x04, 0x00,
-            0x74, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x0a, 0x00, 0x00, 0x00, 0x57, 0xdb, 0x9e, 0x7d, 0x44, 0x54, 0x53, 0x46,
-            0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-            0x03, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x7b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x86, 0x7e, 0x43, 0x93,
-        ];
-        let path = std::env::temp_dir().join(format!("dtnext-dtsf-{:016x}.bin", rand::rngs::OsRng.next_u64()));
-        let mut file = File::create_new(&path).unwrap();
-        file.write_all(&fixture).unwrap();
-        drop(file);
-        let mut snapshot = Snapshot::open(&path).unwrap();
-        assert_eq!((snapshot.shard_id, snapshot.seq, snapshot.hash), (3, 7, 42));
-        assert_eq!(snapshot.read_blob("test").unwrap().as_deref(), Some(br#"{"lmd":12}"#.as_slice()));
-        assert_eq!(snapshot.read_blob("absent").unwrap(), None);
-        drop(snapshot);
-        fs::remove_file(path).unwrap();
-    }
-}
