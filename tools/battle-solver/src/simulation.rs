@@ -89,6 +89,7 @@ struct Mob<'a> {
     next: usize,
     row: f64,
     col: f64,
+    cell: Cell,
     wait: f64,
     remaining: f64,
     hp: f64,
@@ -97,13 +98,6 @@ struct Mob<'a> {
 }
 
 impl Mob<'_> {
-    fn cell(&self) -> Cell {
-        Cell {
-            row: self.row.round() as i32,
-            col: self.col.round() as i32,
-        }
-    }
-
     fn travel(&mut self, battle: &Battle<'_>, mut seconds: f64) -> bool {
         let route = &battle.stage.routes[self.route].points;
         loop {
@@ -123,7 +117,13 @@ impl Mob<'_> {
                 Waypoint::Move(cell) => {
                     let dy = f64::from(cell.row) - self.row;
                     let dx = f64::from(cell.col) - self.col;
-                    let distance = dx.hypot(dy);
+                    let distance = if dy == 0.0 {
+                        dx.abs()
+                    } else if dx == 0.0 {
+                        dy.abs()
+                    } else {
+                        dx.hypot(dy)
+                    };
                     let speed = f64::from(self.kind.speed);
                     self.remaining = distance + battle.distance_left[self.route][self.next];
                     if distance > 0.0 && speed == 0.0 {
@@ -133,11 +133,16 @@ impl Mob<'_> {
                         let fraction = seconds * speed / distance;
                         self.row += dy * fraction;
                         self.col += dx * fraction;
+                        self.cell = Cell {
+                            row: self.row.round() as i32,
+                            col: self.col.round() as i32,
+                        };
                         self.remaining -= seconds * speed;
                         return false;
                     }
                     self.row = f64::from(cell.row);
                     self.col = f64::from(cell.col);
+                    self.cell = cell;
                     if distance > 0.0 {
                         seconds -= distance / speed;
                     }
@@ -241,6 +246,7 @@ impl<'a> Battle<'a> {
                         next: 1,
                         row: f64::from(start.row),
                         col: f64::from(start.col),
+                        cell: *start,
                         wait: 0.0,
                         hp: f64::from(kind.hp),
                         remaining: self.distance_left[spawn.route][0],
@@ -402,7 +408,7 @@ impl<'a> Battle<'a> {
                         m.hp > 0.0
                             && (m.blocker == Some(index)
                                 || (op.hits_air || !self.stage.routes[m.route].flying)
-                                    && unit.range.contains(&m.cell()))
+                                    && unit.range.contains(&m.cell))
                     })
                     .min_by(|(_, a), (_, b)| {
                         (b.blocker == Some(index))
@@ -485,7 +491,7 @@ impl<'a> Battle<'a> {
                     let op = &self.roster[unit.choice.operator];
                     if unit.hp > 0.0
                         && op.block - blocked[i] >= m.kind.block_cost
-                        && unit.choice.cell == m.cell()
+                        && unit.choice.cell == m.cell
                     {
                         m.blocker = Some(i);
                         blocked[i] += m.kind.block_cost;
