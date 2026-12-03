@@ -5,7 +5,7 @@
 //!   <log_dir>/shard-<id>/
 //!     wal-<first_seq>.log   命令日志（DTL2 帧，追加写）
 //!     snapshot.bin          旧版快照，现只读并恢复到 redb（blob、索引、48B footer）
-//!     cold.log              LRU 淘汰玩家的状态（DTC1 帧；快照后可清空）
+//!     cold.log              旧冷存储（DTC1；读取并导入 redb 后清空）
 //!
 //! 一致性语义：
 //! - 位于内存中的玩家，每个改变状态的操作先写 WAL（write-ahead），再改状态；
@@ -683,12 +683,10 @@ pub struct ColdEntry {
     pub crc: u32,
 }
 
-/// LRU 淘汰玩家的状态存储（追加写；快照后整体清空）。
+/// 旧 cold.log 的读取与迁移；现行淘汰写入 redb。。
 pub struct ColdStore {
-    path: PathBuf,
     file: File,
     index: HashMap<String, ColdEntry>,
-    len: u64,
 }
 
 impl ColdStore {
@@ -756,10 +754,8 @@ impl ColdStore {
             }
         }
         Ok(Self {
-            path,
             file,
             index,
-            len,
         })
     }
 
@@ -769,42 +765,6 @@ impl ColdStore {
 
     pub fn uids(&self) -> impl Iterator<Item = &String> {
         self.index.keys()
-    }
-
-    /// 追加一个被淘汰玩家的状态；base_seq = 淘汰时 WAL 的下一个序号。
-    ///
-    /// M3 起淘汰走状态库分区行；本方法只保留给旧 cold.log 的兼容代码。
-    #[allow(dead_code)]
-    pub fn append(&mut self, uid: &str, base_seq: u64, blob: &[u8]) -> Result<()> {
-        let uid_bytes = uid.as_bytes();
-        let mut frame =
-            Vec::with_capacity((COLD_HEADER_LEN as usize) + uid_bytes.len() + 8 + blob.len());
-        frame.extend_from_slice(COLD_MAGIC);
-        frame.extend_from_slice(&base_seq.to_le_bytes());
-        frame.extend_from_slice(&(uid_bytes.len() as u16).to_le_bytes());
-        frame.extend_from_slice(uid_bytes);
-        frame.extend_from_slice(&(blob.len() as u32).to_le_bytes());
-        frame.extend_from_slice(&crc32fast::hash(blob).to_le_bytes());
-        let blob_offset = self.len + COLD_HEADER_LEN + uid_bytes.len() as u64 + 8;
-        frame.extend_from_slice(blob);
-        self.file
-            .seek(SeekFrom::Start(self.len))
-            .with_context(|| format!("seek cold store {}", self.path.display()))?;
-        self.file
-            .write_all(&frame)
-            .with_context(|| format!("append cold store {}", self.path.display()))?;
-        self.file.flush()?;
-        self.len += frame.len() as u64;
-        self.index.insert(
-            uid.to_string(),
-            ColdEntry {
-                offset: blob_offset,
-                len: blob.len() as u32,
-                base_seq,
-                crc: crc32fast::hash(blob),
-            },
-        );
-        Ok(())
     }
 
     /// 读取一个玩家的冷状态（校验 crc）。
@@ -823,11 +783,10 @@ impl ColdStore {
         Ok(Some((entry.base_seq, blob)))
     }
 
-    /// 清空（快照已覆盖全部冷状态）。
+    /// 完成旧状态导入后清空冷文件。
     pub fn clear(&mut self) -> Result<()> {
         self.file.set_len(0)?;
         self.file.seek(SeekFrom::Start(0))?;
-        self.len = 0;
         self.index.clear();
         Ok(())
     }
@@ -1611,6 +1570,24 @@ pub const OP_RLV2_USE_TOTEM: u16 = 361;
 mod legacy_snapshot_tests {
     use super::*;
     use rand::RngCore;
+
+    #[test]
+    fn opens_legacy_cold_record_without_an_append_path() {
+        let dir = std::env::temp_dir().join(format!("dtnext-cold-{:016x}", rand::rngs::OsRng.next_u64()));
+        fs::create_dir(&dir).unwrap();
+        // DTC1, base seq 7, uid "test", four-byte JSON blob "null", CRC32.
+        let fixture: &[u8] = b"DTC1\x07\0\0\0\0\0\0\0\x04\0test\x04\0\0\0\x4f\xfc\xcb\x25null";
+        let path = dir.join(COLD_FILE);
+        fs::write(&path, fixture).unwrap();
+        let mut cold = ColdStore::open(&dir).unwrap();
+        assert_eq!(cold.len(), 1);
+        assert_eq!(cold.read("test").unwrap(), Some((7, b"null".to_vec())));
+        cold.clear().unwrap();
+        drop(cold);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn opens_legacy_snapshot_without_a_writer() {
