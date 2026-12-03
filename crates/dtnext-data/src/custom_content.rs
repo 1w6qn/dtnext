@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{record::validate_json_record, resources::sha256, Package, Record};
 
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+pub const CUSTOM_CONTENT_MAX_BYTES: usize = 8 * 1024 * 1024;
 const CHARACTER: (&str, &str) = ("character_table", "Characters");
 const SKILL: (&str, &str) = ("skill_table", "Skills");
 const SKIN: (&str, &str) = ("skin_table", "CharSkins");
@@ -46,13 +46,12 @@ pub(super) struct CustomContent {
 }
 
 impl CustomContent {
-    pub(super) fn load(package: &Package, path: &Path) -> Result<Self> {
-        let mut bytes = Vec::new();
-        File::open(path)?
-            .take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= MAX_FILE_BYTES, "自定义内容超过 8 MiB");
-        let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    pub(super) fn load(package: &Package, bytes: &[u8]) -> Result<Self> {
+        ensure!(
+            bytes.len() <= CUSTOM_CONTENT_MAX_BYTES,
+            "自定义内容超过 8 MiB"
+        );
+        let json = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
         let manifest: Manifest = serde_json::from_slice(json).context("解析自定义内容 JSON")?;
         ensure!(
             manifest.version == 1,
@@ -67,7 +66,7 @@ impl CustomContent {
         );
         ensure!(!manifest.records.is_empty(), "自定义内容没有记录");
         let mut content = Self {
-            hash: sha256(&bytes),
+            hash: sha256(bytes),
             count: manifest.records.len(),
             tables: BTreeMap::new(),
         };
@@ -245,6 +244,14 @@ impl CustomContent {
         }
         Ok(())
     }
+}
+
+pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take((CUSTOM_CONTENT_MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn list_rows<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
