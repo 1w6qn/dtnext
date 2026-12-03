@@ -138,7 +138,8 @@ fn best_position(
     let original = plan[i];
     let op = &units[original.operator];
     let mut best = original;
-    let mut value = merit(&original, &attack_cells(op, original)) * 1.04;
+    let original_range: Vec<_> = attack_cells(op, original).collect();
+    let mut value = merit(&original, &original_range) * 1.04;
     for &(cell, tile) in &map.tiles {
         let occupant = plan
             .iter()
@@ -160,7 +161,8 @@ fn best_position(
                 cell,
                 direction,
             };
-            let score = merit(&at, &attack_cells(op, at));
+            let range: Vec<_> = attack_cells(op, at).collect();
+            let score = merit(&at, &range);
             if score > value {
                 value = score;
                 best = at;
