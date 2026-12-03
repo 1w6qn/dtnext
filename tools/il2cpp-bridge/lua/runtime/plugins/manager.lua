@@ -139,6 +139,7 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('showRoute','预览移动路线','enemy-inspector','showRoute'),
   combat('highlight','青色标记选中敌人','enemy-inspector','highlight'),
   combat('refreshMs','敌人信息刷新','enemy-inspector','refreshMs',{unit=' ms'}),
+  combat('inspectorPosition','敌方详情位置','enemy-inspector','position',{labels={['right-top']='右上',['left-top']='左上',['right-middle']='右侧居中',['left-middle']='左侧居中'}}),
   combat('statsEnabled','统计战斗伤害及治疗','battle-stats','enabled'),
   combat('buffsEnabled','显示入场增益和词条','battle-buffs','enabled'),
   combat('recordingEnabled','采集战斗 JSONL','battle-truth','enabled'),

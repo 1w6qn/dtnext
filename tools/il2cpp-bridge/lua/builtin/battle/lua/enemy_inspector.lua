@@ -24,12 +24,14 @@ function M:clear()
 end
 function M:summary(enemy)
   local value=self.summaryModel or {}; self.summaryModel=value
+  value.position=self.panel.placement
   value.name=B.get(B.get(enemy,'data'),'name','敌方单位')
   for target,key in pairs({hp='hp',maxHp='maxHp',atk='atk',def='def',res='magicResistance',move='moveSpeed',weight='massLevel',block='blockVolume'}) do value[target]=B.number(B.get(enemy,key)) end
   return value
 end
 function M:configure(options)
   self.options=options
+  self.panel.placement=options.inspectorPosition or 'right-top'
   if not options.highlight then self:unhighlight() end
   if not options.showRoute then self:stopRoute() end
 end
