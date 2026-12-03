@@ -121,7 +121,7 @@ TOP10 修复优先级（路径 + 一句修法）：
 ### 代码语义要点
 
 - `crates/dtnext-social/src/lib.rs`：好友关系/申请/冷却/星标/别名/徽章状态均在 `SocialState.players`；第一百一十五切片补 `BASE_MAX_FRIENDS=115`（接受时双方校验）、`FRIEND_ADD_UID_LIMIT=100`（按 `request_log` 当日 04:00 日界计不同目标）、星标上限参数化；`friend_status` 仍未区分"对方已申请我"（只有 2=好友/1=我已申请/0=其它）。
-- `crates/dtnext-mail/src/lib.rs`：首次访问按配置生成种子邮件，无种子时为空；元信息包含已领／过期邮件，普通领取跳过已领与过期。2026-11-16 已修三类 ID 分流、问卷独立投影、未读空信保护与原子提交；客户端兼容和当前实现边界已验证，未将未实测的官方规则宣称为一致，见[报告](mail-2026-11-16.md)。
+- `crates/dtnext-rules/src/mail.rs`：首次访问按配置生成种子邮件，无种子时为空；元信息包含已领／过期邮件，普通领取跳过已领与过期。2026-11-16 已修三类 ID 分流、问卷独立投影、未读空信保护与原子提交；客户端兼容和当前实现边界已验证，未将未实测的官方规则宣称为一致，见[报告](mail-2026-11-16.md)。
 - `crates/dtnext-shard/src/lib.rs`：`sync_data_response:16300` 全量 user+空 delta+缓存；`check_in_response:17714`/`team_collection_reward_response:17738`/`finish_story_response:17841` 均 items+delta；`invite_switch_accept:6374`/`invite_process:6409` 回 result0+delta；`receive_social_point_response:18952` reward 固定 `[]`。
 - `crates/dtnext-rules/src/economy/item.rs`：use_item/useItems 先算产出再扣（配置缺失 fail-closed）、礼包/AP_SUPPLY/consumable/inventory 分派、`grant_ap` 补自然恢复后可超上限；batch 先全量 check 再执行。AP_SUPPLY 只把理智折算写进 delta（`AP_GAMEPLAY`），不再把它塞进响应 `items` —— 参考 `inventory.resolveUseItemRewards` 的 items 只含礼包产出。
 

@@ -874,7 +874,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 ## 四之八十八、第一百六十九切片：邮件库迁入分片状态库 aux 行
 
 - 问题：邮件库在 reactor 侧 `data/mails.json`（`MailStore` + Mutex + 原子 tmp+rename），与玩家存档不同源；领取要先改文件再投 WAL，崩溃窗口靠 `revert_claim` 兜，且文件不在分片快照/WAL 体系内。
-- 改法：`crates/dtnext-mail` 只保留纯状态机 + 种子模板；分片新增 aux 行 `mail:<uid>`（该账号邮件数组 JSON）、`mail:seq`（mailId 计数器）、`mail:imported`（旧文件导入标记）；5 个 handler 改为 `ShardRequest::{MailMeta,MailList,MailReceive,MailReceiveAll,MailRemoveAll}`；响应由分片拼（`getMetaInfoList` 手拼 `{"result":[...]}`，其余复用 `mail_grant_items_response` / `remove_all_received_mail_body`）。新增 `Store::aux_set_durable`（redb `Durability::Immediate`）专供 aux 持久写。
+- 改法：`crates/dtnext-rules/src/mail.rs` 只保留纯状态机 + 种子模板；分片新增 aux 行 `mail:<uid>`（该账号邮件数组 JSON）、`mail:seq`（mailId 计数器）、`mail:imported`（旧文件导入标记）；5 个 handler 改为 `ShardRequest::{MailMeta,MailList,MailReceive,MailReceiveAll,MailRemoveAll}`；响应由分片拼（`getMetaInfoList` 手拼 `{"result":[...]}`，其余复用 `mail_grant_items_response` / `remove_all_received_mail_body`）。新增 `Store::aux_set_durable`（redb `Durability::Immediate`）专供 aux 持久写。
 - 关键教训：`Durability::None` 提交在下一次 Immediate 提交前不落盘；分区行有 WAL 重放兜底、aux 行没有 ⇒ 首版用 None 时 kill -9 后邮件行整段丢失并重新播种重复发奖（探针 A/C 抓到），改 durable 后全绿。
 - 迁移：启动时若旧文件存在且未置 `mail:imported`，按 uid 一次性导入（重算 max mailId）；之后 `mail_path` 不再读写（config 注释已改）。
 - 验证：`tmp/s169/probe.mjs` **37 断言**（种子/领取入账/一键领取/删除后不重播种/旧档导入/kill -9 后 claim 与库存一致不双计/无 seed 不伪造）；build all-targets 与 release 0 warning、契约 310/348/309/348 不变。

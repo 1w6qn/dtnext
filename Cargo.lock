@@ -555,14 +555,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dtnext-mail"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "dtnext-manage"
 version = "0.1.0"
 dependencies = [
@@ -645,7 +637,6 @@ dependencies = [
  "dtnext-contract",
  "dtnext-core",
  "dtnext-data",
- "dtnext-mail",
  "dtnext-rules",
  "dtnext-state",
  "dtnext-store",

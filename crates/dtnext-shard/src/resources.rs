@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use dtnext_data::Package;
-use dtnext_mail::MailTemplate;
+use dtnext_rules::mail::MailTemplate;
 use dtnext_rules::{
     BlobSource, BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula,
     TradingConstants, WorkshopFormula,
@@ -320,7 +320,7 @@ impl ShardResources {
                     None
                 }
             }) {
-                Some(bytes) => match dtnext_mail::load_seed_bytes(&bytes) {
+                Some(bytes) => match dtnext_rules::mail::load_seed_bytes(&bytes) {
                     Ok(seed) => {
                         tracing::info!(
                             templates = seed.len(),
