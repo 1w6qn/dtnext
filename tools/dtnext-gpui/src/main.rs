@@ -37,9 +37,10 @@ enum Page {
     Replay,
     Planner,
     Inspection,
+    Maintenance,
     Legacy,
 }
-const NAV: [(Page, &str); 8] = [
+const NAV: [(Page, &str); 9] = [
     (Page::Launch, "00　本机服务"),
     (Page::Releases, "01　资源发布"),
     (Page::Solve, "02　战斗求解"),
@@ -47,7 +48,8 @@ const NAV: [(Page, &str); 8] = [
     (Page::Planner, "04　基建规划"),
     (Page::Inspection, "05　只读诊断"),
     (Page::History, "06　历史活动"),
-    (Page::Legacy, "07　原控制台"),
+    (Page::Maintenance, "07　项目维护"),
+    (Page::Legacy, "08　原控制台"),
 ];
 #[derive(Clone, Copy)]
 enum Field {
@@ -56,6 +58,7 @@ enum Field {
     Regulation,
     GameDir,
     ReleaseRoot,
+    AssetProfile,
     HistorySearch,
     HistoryActivity,
     HistorySlot,
@@ -81,6 +84,9 @@ enum ReportKind {
     HistoryCheck,
     Inspection,
     RoomList,
+    AssetAudit,
+    BuildTools,
+    BuildSolver,
 }
 struct Running {
     job: Job,
@@ -101,6 +107,7 @@ struct Desktop {
     regulation: Entity<InputState>,
     game_dir: Entity<InputState>,
     release_root: Entity<InputState>,
+    asset_profile: Entity<InputState>,
     history_search: Entity<InputState>,
     history_activity: Entity<InputState>,
     history_slot: Entity<InputState>,
@@ -168,6 +175,7 @@ impl Desktop {
             ),
             game_dir: input(window, cx, "可留空自动检测", empty.clone()),
             release_root: input(window, cx, "资源发布根目录", path_text(&releases)),
+            asset_profile: input(window, cx, "可选：现有分发 TOML，不应用", empty.clone()),
             history_search: input(window, cx, "搜索活动名称或 ID", empty.clone()),
             history_activity: input(window, cx, "活动 ID", empty.clone()),
             history_slot: input(window, cx, "存档槽名", "default".into()),
@@ -211,6 +219,7 @@ impl Desktop {
             Field::Regulation => &self.regulation,
             Field::GameDir => &self.game_dir,
             Field::ReleaseRoot => &self.release_root,
+            Field::AssetProfile => &self.asset_profile,
             Field::HistorySearch => &self.history_search,
             Field::HistoryActivity => &self.history_activity,
             Field::HistorySlot => &self.history_slot,
@@ -301,6 +310,23 @@ impl Desktop {
     }
 
     fn prepare(&self, kind: ReportKind, cx: &App) -> Result<(std::process::Command, PathBuf)> {
+        if matches!(kind, ReportKind::BuildTools | ReportKind::BuildSolver) {
+            ensure!(self.service.is_none(), "请先正常停服再构建");
+            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
+            cmd.args(["-NoLogo", "-NoProfile", "-File"])
+                .arg(path_text(&self.repo.join("scripts/gpui-maintenance.ps1")))
+                .args([
+                    "-Kind",
+                    if matches!(kind, ReportKind::BuildTools) {
+                        "tools"
+                    } else {
+                        "solver"
+                    },
+                ]);
+            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
+            backend::scratch_environment(&mut cmd, &scratch);
+            return Ok((cmd, backend::report_dir(&self.repo, "build")?));
+        }
         let release = self.release()?;
         let (mut cmd, stem) = match kind {
             ReportKind::Inspection | ReportKind::RoomList => anyhow::bail!("诊断必须指定内部操作"),
@@ -311,6 +337,11 @@ impl Desktop {
             ReportKind::Plan => (
                 backend::app_command(&self.repo, "target/debug/dtnext-base-plan.exe")?,
                 "base-plan",
+            ),
+            ReportKind::BuildTools | ReportKind::BuildSolver => unreachable!(),
+            ReportKind::AssetAudit => (
+                backend::app_command(&self.repo, "target/debug/dtnext.exe")?,
+                "asset-audit",
             ),
             ReportKind::History | ReportKind::HistoryCheck => (
                 backend::app_command(&self.repo, "target/debug/dtnext.exe")?,
@@ -370,6 +401,36 @@ impl Desktop {
                 cmd.arg("--package")
                     .arg(&release.package)
                     .args(["--history-list", "--history-list-json"]);
+            }
+            ReportKind::BuildTools | ReportKind::BuildSolver => unreachable!(),
+            ReportKind::AssetAudit => {
+                let dir = backend::report_dir(&self.repo, stem)?;
+                let release_root = release
+                    .package
+                    .ancestors()
+                    .nth(4)
+                    .context("资源发布目录层级不完整")?;
+                let config = dir.join("audit.toml");
+                std::fs::write(
+                    &config,
+                    format!(
+                        "[resource_update]\nroot = {}\nrequired = true\non_start = false\n\n[asset_distribution]\nmode = \"current\"\nplatform = \"windows\"\nregion = \"cn\"\n",
+                        serde_json::to_string(&path_text(release_root))?
+                    ),
+                )?;
+                cmd.arg("--config").arg(path_text(&config)).args([
+                    "--resource-release",
+                    &release.id,
+                    "--check-asset-distribution",
+                    "--asset-conflicts",
+                ]);
+                let profile = self.value(Field::AssetProfile, cx);
+                if !profile.is_empty() {
+                    let profile = backend::local(&profile)?;
+                    ensure!(profile.is_file(), "请选择已有的分发 TOML");
+                    cmd.arg("--asset-profile").arg(path_text(&profile));
+                }
+                return Ok((cmd, dir));
             }
             ReportKind::HistoryCheck => {
                 let activity = self.value(Field::HistoryActivity, cx);
@@ -439,7 +500,13 @@ impl Desktop {
         kind: ReportKind,
         cx: &mut Context<Self>,
     ) {
-        let path = dir.join("report.json");
+        let path = dir.join(
+            if matches!(kind, ReportKind::BuildTools | ReportKind::BuildSolver) {
+                "build.stdout.log"
+            } else {
+                "report.json"
+            },
+        );
         let job = backend::start(cmd, path.clone());
         self.output_dir = Some(dir);
         self.running = Some(Running { job, path, kind });
@@ -545,6 +612,15 @@ impl Desktop {
             self.status = match event {
                 Event::Cancelled => "已取消，已生成的文件保留。".into(),
                 Event::Finished(Err(e)) => format!("任务错误：{e:#}"),
+                Event::Finished(Ok(status))
+                    if matches!(task.kind, ReportKind::BuildTools | ReportKind::BuildSolver) =>
+                {
+                    if status.success() {
+                        "离线构建完成。".into()
+                    } else {
+                        format!("离线构建失败：{status}，详情见工具日志。")
+                    }
+                }
                 Event::Finished(Ok(status)) => {
                     let result = backend::read_json(&task.path, 24 * 1024 * 1024);
                     match result.and_then(|r| match task.kind {
@@ -877,6 +953,24 @@ impl Render for Desktop {
                             cx.listener(|this, _, _, cx| this.run(ReportKind::History, cx)),
                         )),
                 );
+                view = view
+                    .child(self.row(
+                        "分发配置",
+                        Field::AssetProfile,
+                        Some(("pick-distribution", false)),
+                        cx,
+                    ))
+                    .child(
+                        button(
+                            "asset-audit",
+                            "离线检查分发",
+                            false,
+                            !busy && picked.is_some(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.run(ReportKind::AssetAudit, cx)),
+                        ),
+                    );
                 for (i, r) in self.releases.iter().enumerate() {
                     view = view.child(
                         div()
@@ -1132,6 +1226,60 @@ impl Render for Desktop {
                         ),
                 )
             }
+            Page::Maintenance => card(
+                "项目维护",
+                "只从本地缓存构建，不启动或部署服务。日志保存在本次报告目录。",
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        button(
+                            "build-tools",
+                            "构建服务与基建规划器",
+                            true,
+                            !busy && self.service.is_none(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.run(ReportKind::BuildTools, cx)),
+                        ),
+                    )
+                    .child(
+                        button(
+                            "build-solver",
+                            "构建战斗求解器",
+                            false,
+                            !busy && self.service.is_none(),
+                        )
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.run(ReportKind::BuildSolver, cx)),
+                        ),
+                    )
+                    .child(button("reveal-lua", "插件源码目录", false, true).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            cx.reveal_path(&this.repo.join("tools/il2cpp-bridge/lua"))
+                        }),
+                    )),
+            )
+            .child(self.row(
+                "游戏目录",
+                Field::GameDir,
+                Some(("pick-maint-game", true)),
+                cx,
+            ))
+            .child(
+                button("reveal-game", "打开所选游戏目录", false, true).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        match backend::local(&this.value(Field::GameDir, cx)) {
+                            Ok(path) if path.is_dir() => cx.reveal_path(&path),
+                            _ => this.status = "请选择已存在的非 C 盘游戏目录。".into(),
+                        }
+                        cx.notify();
+                    },
+                )),
+            ),
             Page::Legacy => card(
                 "原控制台",
                 "客户端切服与启动、插件修改、存档写入等尚未切换到 GPUI。",
@@ -1240,6 +1388,7 @@ fn find_repo() -> Result<PathBuf> {
 
 struct Smoke {
     history: bool,
+    assets: bool,
     resource_root: String,
     stage: String,
     roster: String,
@@ -1254,25 +1403,61 @@ impl Smoke {
             return Ok(None);
         };
         let history = flag == "--smoke-history";
-        ensure!(history || flag == "--smoke-solve", "未知启动选项：{flag}");
+        let assets = flag == "--smoke-assets";
+        ensure!(
+            history || assets || flag == "--smoke-solve",
+            "未知启动选项：{flag}"
+        );
         let mut next = || {
             args.next()
                 .context("需要资源根目录、关卡、存档、地图、Worker 和临时目录")
         };
         let result = Self {
             history,
+            assets,
             resource_root: next()?,
-            stage: next()?,
-            roster: if history { String::new() } else { next()? },
-            levels: if history { String::new() } else { next()? },
-            worker: if history { String::new() } else { next()? },
-            scratch: if history { String::new() } else { next()? },
+            stage: if assets {
+                next().unwrap_or_default()
+            } else {
+                next()?
+            },
+            roster: if history || assets {
+                String::new()
+            } else {
+                next()?
+            },
+            levels: if history || assets {
+                String::new()
+            } else {
+                next()?
+            },
+            worker: if history || assets {
+                String::new()
+            } else {
+                next()?
+            },
+            scratch: if history || assets {
+                String::new()
+            } else {
+                next()?
+            },
         };
         ensure!(args.next().is_none(), "冒烟验证参数过多");
         Ok(Some(result))
     }
     fn start(self, window: &mut Window, desktop: &Entity<Desktop>, cx: &mut App) {
         desktop.update(cx, |ui, cx| {
+            if self.assets {
+                ui.release_root.update(cx, |input, cx| {
+                    input.set_value(self.resource_root, window, cx)
+                });
+                ui.asset_profile
+                    .update(cx, |input, cx| input.set_value(self.stage, window, cx));
+                ui.page = Page::Releases;
+                ui.refresh_releases(cx);
+                ui.run(ReportKind::AssetAudit, cx);
+                return;
+            }
             if self.history {
                 ui.release_root.update(cx, |input, cx| {
                     input.set_value(self.resource_root, window, cx)
@@ -1356,6 +1541,7 @@ fn main() -> Result<()> {
                 }
                 if let Some(smoke) = smoke {
                     let history = smoke.history;
+                    let assets = smoke.assets;
                     smoke.start(window, &desktop, cx);
                     let last = desktop.downgrade();
                     let timer = cx.background_executor().clone();
@@ -1370,7 +1556,10 @@ fn main() -> Result<()> {
                                     }
                                     return None;
                                 }
-                                let ok = if history {
+                                let ok = if assets {
+                                    ui.status == "报告已生成。"
+                                        && ui.report.iter().any(|s| s.contains("\"resVersion\""))
+                                } else if history {
                                     ui.status == "报告已生成。"
                                         && ui.report.iter().any(|s| s.contains("\"resVersion\""))
                                 } else {
@@ -1387,7 +1576,9 @@ fn main() -> Result<()> {
                                 if ok {
                                     println!(
                                         "PASS: GPUI {} / {}",
-                                        if history {
+                                        if assets {
+                                            "offline distribution audit"
+                                        } else if history {
                                             "offline history"
                                         } else {
                                             "native solver"

@@ -295,7 +295,11 @@ pub fn start(mut cmd: Command, stdout_file: PathBuf) -> Job {
             let stdout = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(stdout_file)?;
+                .open(&stdout_file)?;
+            let mut stderr_file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(stdout_file.with_file_name("tool.log"))?;
             let mut process = cmd
                 .stdin(Stdio::null())
                 .stdout(stdout)
@@ -308,6 +312,10 @@ pub fn start(mut cmd: Command, stdout_file: PathBuf) -> Job {
                     .split(b'\n')
                     .map_while(std::result::Result::ok)
                 {
+                    use std::io::Write as _;
+                    let _ = stderr_file
+                        .write_all(&raw)
+                        .and_then(|_| stderr_file.write_all(b"\n"));
                     let msg = String::from_utf8_lossy(&raw);
                     if logger
                         .send(Event::Line(msg.trim_end().chars().take(1800).collect()))
