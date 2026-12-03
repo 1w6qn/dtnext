@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::level::{Enemy, Stage, Waypoint};
+use crate::level::{Enemy, RouteClock, Stage, Waypoint};
 use crate::model::{Action, Cell, Deploy, Goal};
 use crate::roster::{DpUpkeep, Operator, SpType, Trigger};
 
@@ -85,6 +85,8 @@ struct Mob<'a> {
     kind: &'a Enemy,
     route: usize,
     wave: usize,
+    wave_start: f64,
+    fragment_start: f64,
     blocks_wave: bool,
     next: usize,
     row: f64,
@@ -98,8 +100,10 @@ struct Mob<'a> {
 }
 
 impl Mob<'_> {
-    fn travel(&mut self, battle: &Battle<'_>, mut seconds: f64) -> bool {
+    fn travel(&mut self, battle: &Battle<'_>, now: f64) -> bool {
         let route = &battle.stage.routes[self.route].points;
+        let step_end = now + STEP;
+        let mut seconds = STEP;
         loop {
             if self.wait > 0.0 {
                 let used = seconds.min(self.wait);
@@ -114,6 +118,18 @@ impl Mob<'_> {
             };
             match point {
                 Waypoint::Wait(wait) => self.wait = f64::from(wait),
+                Waypoint::WaitUntil { clock, seconds: at } => {
+                    let origin = match clock {
+                        RouteClock::Battle => 0.0,
+                        RouteClock::Wave => self.wave_start,
+                        RouteClock::Fragment => self.fragment_start,
+                    };
+                    // Absolute waits keep running while the enemy is blocked or attacking.
+                    seconds = seconds.min(step_end - (origin + f64::from(at)));
+                    if seconds <= 0.0 {
+                        return false;
+                    }
+                }
                 Waypoint::Move(cell) => {
                     let dy = f64::from(cell.row) - self.row;
                     let dx = f64::from(cell.col) - self.col;
@@ -242,6 +258,8 @@ impl<'a> Battle<'a> {
                         kind,
                         route: spawn.route,
                         wave: wave_index,
+                        wave_start,
+                        fragment_start: wave_start + f64::from(spawn.fragment_start),
                         blocks_wave: spawn.blocks_wave,
                         next: 1,
                         row: f64::from(start.row),
@@ -530,7 +548,7 @@ impl<'a> Battle<'a> {
                     attacked = true;
                 }
             }
-            if m.blocker.is_none() && !attacked && m.travel(self, STEP) {
+            if m.blocker.is_none() && !attacked && m.travel(self, now) {
                 out.leaked += 1;
                 out.route_leaks[m.route] += 1;
                 out.first_leak.get_or_insert(now);

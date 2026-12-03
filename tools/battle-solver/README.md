@@ -41,6 +41,8 @@ $worker = "D:/workers/v079/slot-0"
 
 战术演习的击杀回费从关卡全局效果读取。击杀后增加的费用可用于后续部署，仍受关卡费用上限约束。V079 的 LS-4 每次击杀回 3 费。[LS-4 关卡说明](https://prts.wiki/w/LS-4)
 
+轻量模拟支持按战斗、出兵波次或出兵片段时钟停驻的路线检查点。若敌人到达检查点时已超过指定时刻，就继续移动。V079 的 LS-5 首个敌人在检查点等到出兵片段开始后 55 秒。[敌人移动规则，修订 455918](https://prts.wiki/index.php?title=敌人移动&oldid=455918)
+
 ```powershell
 .\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
 ```
