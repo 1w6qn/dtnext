@@ -4,6 +4,7 @@ local old=not preparing and DTNEXT_OVERLAY or nil
 if old then
   pcall(function() if old.CancelHotkey then old:CancelHotkey() end end)
   pcall(function() if old.CloseMaaImport then old:CloseMaaImport() end end)
+  pcall(function() if old.CloseBattleEdit then old:CloseBattleEdit() end end)
 end
 if old and old.root then
   pcall(function() old.root:SetActive(false); CS.UnityEngine.Object.Destroy(old.root) end)
@@ -65,13 +66,14 @@ local function discard(root,checked)
   end
   if M.CancelHotkey then cleanup(M.CancelHotkey,M) end
   if M.CloseMaaImport then cleanup(M.CloseMaaImport,M) end
+  if M.CloseBattleEdit then cleanup(M.CloseBattleEdit,M) end
   root = root or M.root
   if alive(root) then
     -- Destroy 延迟到帧末，先隐藏并停止根画布接收点击。
     cleanup(function() root:SetActive(false) end)
     cleanup(function() CS.UnityEngine.Object.Destroy(root) end)
   end
-  M.editor=nil
+  M.editor=nil; M.battleEditor=nil
   for _, key in ipairs(UI_FIELDS) do M[key] = nil end
   pages:clear()
   M.categoryButtons={}
@@ -319,7 +321,7 @@ function M:Build()
 end
 function M:Select(id)
   local changed=M.selected~=id
-  M:CancelHotkey(); M:CloseMaaImport()
+  M:CancelHotkey(); M:CloseMaaImport(); M:CloseBattleEdit()
   M.category=categoryOf(id)
   M.categorySelection[M.category]=id
   M.navPage=0
@@ -388,6 +390,81 @@ local function bindingLabel(key)
   if mgr and mgr.HotkeyLabel then return mgr:HotkeyLabel(key) end
   return key=='overlayToggle' and 'F8' or key
 end
+function M:CloseBattleEdit()
+  if not M.battleEdit then return end
+  M.battleEdit=nil; M.drag=nil
+  local e=M.battleEditor
+  if e and alive(e.field) then pcall(function() e.field:DeactivateInputField() end) end
+  if e and alive(e.root) then active(e.root,false) end
+  hotkeyAPI('editing',{active=false})
+end
+function M:BuildBattleEditor()
+  if M.battleEditor and alive(M.battleEditor.root) then return end
+  local u=CS.UnityEngine
+  local root,rect=make_go('BattleTrainingEditor',M.panel.transform)
+  place(rect,0,1,0,0,M.panelWidth,M.panelHeight)
+  local function img(name,x,y,w,h,token)
+    return make_image(name,root.transform,0,1,x,-y,w,h,tint(token))
+  end
+  local function caption(name,x,y,w,h,size)
+    local value=make_text(name,root.transform,0,1,x,-y,w,h,size,tint('text'),u.TextAnchor.UpperLeft)
+    value.supportRichText=false; return value
+  end
+  local bg=img('TrainingModalBackground',0,73,M.panelWidth,M.panelHeight-109,'bg')
+  bg.raycastTarget=true
+  local e={root=root}; M.battleEditor=e
+  e.title=caption('TrainingModalTitle',264,104,680,42,25)
+  e.help=caption('TrainingModalHelp',264,157,680,70,15)
+  e.feedback=caption('TrainingModalFeedback',264,305,680,145,15)
+  local input,inputRect=img('TrainingInput',264,242,680,47,'terminal')
+  input.raycastTarget=true
+  local field=input.gameObject:AddComponent(typeof(u.UI.InputField))
+  local value=make_text('TrainingInputText',input.gameObject.transform,0,1,10,0,660,47,16,tint('text'),u.TextAnchor.MiddleLeft)
+  value.supportRichText=false
+  field.textComponent=value; field.targetGraphic=input
+  field.lineType=u.UI.InputField.LineType.SingleLine; field.characterLimit=256; e.field=field
+  local function control(go,rect,callback)
+    M.controls[#M.controls+1]={go=go,rect=rect,battleModal=true,callback=callback}
+  end
+  control(input.gameObject,inputRect,function() field:ActivateInputField() end)
+  local function act(name,x,title,callback)
+    local image,r=img(name,x,477,158,42,'control')
+    local l=make_text(name..'Label',image.gameObject.transform,0,1,0,0,158,42,16,tint('text'),u.TextAnchor.MiddleCenter)
+    text(l,title); control(image.gameObject,r,callback)
+  end
+  act('TrainingRun',264,'执行一次',function()
+    local edit,mgr=M.battleEdit,manager()
+    if not edit or not mgr then return end
+    local c=DTNEXT_BATTLE and DTNEXT_BATTLE.context()
+    if c~=edit.controller then text(e.feedback,'战斗已切换，请关闭后重开。'); return end
+    local ok,success,message=pcall(mgr.Action,mgr,'battle',edit.key,field.text)
+    text(e.feedback,tostring(ok and (message or mgr.message) or success))
+    M.dirty=true; M.nextRefresh=0
+  end)
+  act('TrainingClose',438,'关闭',function() M:CloseBattleEdit() end)
+  active(root,false)
+end
+function M:OpenBattleEdit(setting)
+  if M.importOpen then return end
+  M:CancelHotkey()
+  local editing,reason=hotkeyAPI('editing',{active=true})
+  local mgr=manager()
+  if not editing then
+    if mgr then mgr.message=reason or '当前无法输入参数' end
+    M.dirty=true; return
+  end
+  local ok,err=pcall(M.BuildBattleEditor,M)
+  if not ok then
+    hotkeyAPI('editing',{active=false}); discard()
+    if mgr then mgr.message=tostring(err) end
+    M.dirty=true; return
+  end
+  M.battleEdit={key=setting.key,controller=DTNEXT_BATTLE and DTNEXT_BATTLE.context()}
+  local e=M.battleEditor
+  text(e.title,setting.label); text(e.help,setting.prompt)
+  text(e.feedback,'仅本机私服的普通单人战斗。操作只影响当前战斗，关闭窗口不会撤销。')
+  e.field.text=''; active(e.root,true); M.drag=nil
+end
 function M:Adjust(index,direction,control)
   local row=M.rows[index]; local setting=row and row.setting; local mgr=manager()
   if not setting then return end
@@ -412,7 +489,10 @@ function M:Adjust(index,direction,control)
     end
     M.dirty=true; M.nextRefresh=0; return
   end
-  if setting.type=='action' then mgr:Action(M.selected,setting.key); M.dirty=true; return end
+  if setting.type=='action' then
+    if setting.prompt then M:OpenBattleEdit(setting) else mgr:Action(M.selected,setting.key) end
+    M.dirty=true; return
+  end
   local current=mgr:Get(M.selected)[setting.key]; local value=current
   if setting.type=='bool' then value=not current
   elseif setting.type=='int' then value=math.max(setting.min,math.min(setting.max,current+direction*setting.step))
@@ -588,7 +668,7 @@ end
 function M:CancelPointer(down) M.drag=nil; M.pointerDown=down~=false end
 function M:SetVisible(value)
   if not value then
-    M:CancelHotkey(); M:CloseMaaImport(); M.pendingRecruit=nil
+    M:CancelHotkey(); M:CloseMaaImport(); M:CloseBattleEdit(); M.pendingRecruit=nil
     if M.ClearServerConsoleProbe then M:ClearServerConsoleProbe() end
   end
   local opening=value and not M.visible
@@ -629,7 +709,7 @@ end
 function M:SyncScene()
   local c,ui
   if DTNEXT_BATTLE then c,ui=DTNEXT_BATTLE.context() end
-  if c~=M.lastBattle then if c then M:SetVisible(false) end; M.lastBattle=c end
+  if c~=M.lastBattle then M:CloseBattleEdit(); if c then M:SetVisible(false) end; M.lastBattle=c end
   if TOUCH then
     -- Mobile has no PC software cursor: keep the owned ScreenSpaceOverlay canvas.
     local overlay=CS.UnityEngine.RenderMode.ScreenSpaceOverlay
@@ -687,9 +767,10 @@ function M:Pointer(sx,sy,down,cw,ch)
     if down and not wasDown and not drag then
       local control
       for _,b in ipairs(M.controls) do
-        if (M.importOpen==true)==(b.modal==true) and b.go.activeSelf and hit(b.rect) then control=b; break end
+        if (M.importOpen==true)==(b.modal==true) and (M.battleEdit~=nil)==(b.battleModal==true)
+          and b.go.activeSelf and hit(b.rect) then control=b; break end
       end
-      local title=not M.importOpen and not control and hit(M.titleRect)
+      local title=not M.importOpen and not M.battleEdit and not control and hit(M.titleRect)
       if control or title then M.drag={startX=sx,startY=sy,baseX=M.panelX,baseY=M.panelY,control=control,title=title,moved=false} end
     elseif drag then
       local dx,dy=sx-drag.startX,sy-drag.startY

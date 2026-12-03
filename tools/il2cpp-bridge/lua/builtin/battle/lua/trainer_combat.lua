@@ -54,6 +54,7 @@ local function restoreAir(T)
   A.airOptions=remaining
   if next(remaining) then error('原生对空选项尚未还原，将重试清理',0) end
 end
+local restoreAttributes
 function A:clear(T)
   for _,group in ipairs(groups) do
     if group~='globalRange' and group~='airTargeting' then T:restore(group) end
@@ -216,7 +217,7 @@ local function restoreAttribute(T,unit,key)
   row[key]=nil
   if not next(row) then A.attributes[unit]=nil end
 end
-local function restoreAttributes(T,onlyKey)
+restoreAttributes=function(T,onlyKey)
   local failures={}
   for unit,row in pairs(A.attributes) do
     for key in pairs(row) do
