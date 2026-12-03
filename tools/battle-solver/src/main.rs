@@ -349,6 +349,16 @@ fn run(args: Args) -> Result<ExitCode> {
         }
     };
     let report = if let Some(stage) = static_stage {
+        let mut roster = roster;
+        let mut skill_variants = vec![0..0; roster.len()];
+        if save.explicit.is_none() {
+            let choices = roster::skill_options(&pkg, &save, &roster)?;
+            for (alternates, options) in skill_variants.iter_mut().zip(choices) {
+                let start = roster.len();
+                roster.extend(options.into_iter().skip(1).filter(|op| op.skill.is_some()));
+                *alternates = start..roster.len();
+            }
+        }
         let battle = Battle::new(
             &stage,
             &roster,
@@ -358,6 +368,7 @@ fn run(args: Args) -> Result<ExitCode> {
         ensure!(battle.expected > 0, "关卡没有可推演的敌人");
         let result = search::search(
             &battle,
+            &skill_variants,
             info.squad_limit.min(args.max_squad.into()),
             args.max_evaluations.into(),
             args.goal,

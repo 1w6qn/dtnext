@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use crate::level::Waypoint;
 use crate::model::{Cell, Deploy, Direction, Goal, Placement};
@@ -67,12 +68,14 @@ fn proposals(
     parent: &Plan,
     counts: &[usize],
     profiles: &CoverageGroups<'_>,
+    operators: &[usize],
+    skill_variants: &[Range<usize>],
     limit: usize,
 ) -> Vec<Deploy> {
     let flow = traffic(battle, &parent.outcome, counts);
-    let mut used = vec![false; battle.roster.len()];
+    let mut used = vec![false; skill_variants.len()];
     for choice in &parent.choices {
-        used[choice.operator] = true;
+        used[operators[choice.operator]] = true;
     }
     let healing_weight: BTreeMap<_, _> = parent
         .choices
@@ -210,23 +213,56 @@ fn proposals(
             break;
         }
     }
+    if limit <= 1 {
+        return result;
+    }
+    // Keep the placement proposals as the majority of each layer. Try different skill slots on
+    // those same tiles so they cannot fill the placement ranking with copies of one operator.
+    let variant_quota = (limit / 3)
+        .max(1)
+        .max(limit.saturating_sub(result.len()))
+        .min(limit.saturating_sub(1));
+    let rounds = result
+        .iter()
+        .map(|d| skill_variants[d.operator].len())
+        .max()
+        .unwrap_or(0);
+    let alternate: Vec<_> = (0..rounds)
+        .flat_map(|round| {
+            result.iter().filter_map(move |d| {
+                skill_variants[d.operator]
+                    .clone()
+                    .nth(round)
+                    .map(|operator| Deploy { operator, ..*d })
+            })
+        })
+        .take(variant_quota)
+        .collect();
+    result.truncate(limit - alternate.len());
+    result.extend(alternate);
     result
 }
 
 pub fn search(
     battle: &Battle<'_>,
+    skill_variants: &[Range<usize>],
     max_squad: usize,
     budget: usize,
     goal: Goal,
     keep: usize,
 ) -> Search {
+    let mut operators: Vec<_> = (0..skill_variants.len()).collect();
+    operators.resize(battle.roster.len(), 0);
+    for (id, alternates) in skill_variants.iter().enumerate() {
+        operators[alternates.clone()].fill(id);
+    }
     let mut counts = vec![0; battle.stage.routes.len()];
     for spawn in battle.stage.waves.iter().flat_map(|wave| &wave.spawns) {
         counts[spawn.route] += 1;
     }
     // 射程、地形和索敌类型相同的干员共享覆盖计算，评分时再计入各自练度。
     let mut profiles = CoverageGroups::new();
-    for (id, op) in battle.roster.iter().enumerate() {
+    for (id, op) in battle.roster[..skill_variants.len()].iter().enumerate() {
         if op.cost as f32 > battle.stage.max_dp || battle.stage.excluded.contains(&op.char_id) {
             continue;
         }
@@ -250,7 +286,7 @@ pub fn search(
     let mut beam = vec![0];
     let mut evaluations = 1;
     let depth_limit = max_squad
-        .min(battle.roster.len())
+        .min(skill_variants.len())
         .min(battle.stage.tiles.len());
     let rank = |a: &Plan, b: &Plan| {
         b.outcome
@@ -272,7 +308,15 @@ pub fn search(
                 break;
             }
             let count = (layer_quota - tried).div_ceil(beam.len() - i);
-            let proposals = proposals(battle, &nodes[parent_id], &counts, &profiles, count);
+            let proposals = proposals(
+                battle,
+                &nodes[parent_id],
+                &counts,
+                &profiles,
+                &operators,
+                skill_variants,
+                count,
+            );
             for deploy in proposals {
                 let mut choices = nodes[parent_id].choices.clone();
                 choices.push(deploy);
