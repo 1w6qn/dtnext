@@ -212,13 +212,15 @@ impl ShardRouter {
         // 启动前验证种子可加载，避免运行期才暴露坏存档。
         seed.load().context("validate player seed")?;
         let resources = Arc::new(ShardResources::load(&options, shards)?);
-        let require_storage = options.require_storage_on_start;
+        let require_storage = options.require_storage_on_start
+            || options.shard_database == dtnext_core::config::ShardDatabase::Sqlite;
         let settings = ShardSettings::from(options);
         anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
         // 先检查所有分片，避免旧档被当成空档或因降级而进入无持久化模式。
         if let Some(root) = settings.log_dir.as_deref() {
             for id in 0..shards {
                 let shard_dir = root.join(format!("shard-{id}"));
+                ShardStore::validate_database(&shard_dir, settings.database)?;
                 for name in ["snapshot.bin", "cold.log"] {
                     let path = shard_dir.join(name);
                     match std::fs::symlink_metadata(&path) {
@@ -236,7 +238,7 @@ impl ShardRouter {
         let mut stores = if require_storage {
             let root = settings.log_dir.as_deref().context("durable shards need log_dir")?;
             (0..shards)
-                .map(|id| ShardStore::open(root, id, settings.cache_mib * 1024 * 1024)
+                .map(|id| ShardStore::open(root, id, settings.cache_mib * 1024 * 1024, settings.database)
                     .with_context(|| format!("open required shard storage {id}")))
                 .collect::<Result<Vec<_>>>()?
                 .into_iter()

@@ -501,6 +501,7 @@ async fn main() -> anyhow::Result<()> {
         max_hot_players_per_shard: cfg.max_hot_players_per_shard,
         snapshot_interval_ms: cfg.snapshot_interval_ms,
         cache_mib: cfg.storage.shard_cache_mib,
+        shard_database: cfg.storage.shard_database,
         require_storage_on_start: cfg.storage.require_shard_storage_on_start,
         specialization_time_zero: cfg.specialization_time_zero,
         shop_free_cash,

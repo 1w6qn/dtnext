@@ -535,6 +535,7 @@ impl ShardResources {
 pub(super) struct ShardSettings {
     pub(super) log_dir: Option<PathBuf>,
     pub(super) cache_mib: usize,
+    pub(super) database: dtnext_core::config::ShardDatabase,
     pub(super) pay_orders_path: Option<PathBuf>,
     pub(super) mail_legacy_path: Option<PathBuf>,
     pub(super) max_players: usize,
@@ -549,6 +550,7 @@ impl From<ShardOptions> for ShardSettings {
     fn from(options: ShardOptions) -> Self {
         Self {
             log_dir: options.log_dir,
+            database: options.shard_database,
             cache_mib: options.cache_mib.unwrap_or(if options.max_hot_players_per_shard == 0 { 32 } else { 8 }),
             pay_orders_path: options.pay_orders_path,
             mail_legacy_path: options.mail_legacy_path,

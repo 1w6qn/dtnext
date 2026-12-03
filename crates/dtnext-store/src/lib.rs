@@ -18,6 +18,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
+mod player;
+pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
+
 /// 每个分片目录下的数据库文件名。
 pub const PLAYER_DB_FILE: &str = "state.redb";
 
@@ -93,8 +96,15 @@ impl Store {
             let (key, _) = item?;
             ids.push(key.value().to_string());
         }
-        ids.sort_unstable();
         Ok(ids)
+    }
+
+    /// 只查玩家序号行，不读取所有存档分区。
+    pub fn has_player(&self, uid: &str) -> Result<bool> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(PLAYER_META)?;
+        let present = table.get(uid)?.is_some_and(|row| decode_seq(row.value()).is_some());
+        Ok(present)
     }
 
     /// 读一个玩家的全部分区行；返回 (base_seq, [(分区名, 分区字节)])。

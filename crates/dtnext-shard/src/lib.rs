@@ -239,6 +239,7 @@ pub struct ShardOptions {
     pub log_dir: Option<PathBuf>,
     pub cache_mib: Option<usize>,
     pub require_storage_on_start: bool,
+    pub shard_database: dtnext_core::config::ShardDatabase,
     pub autochess_hidden_boss: Option<serde_json::Value>,
     pub autochess_season_path: Option<PathBuf>,
     pub autochess_regulation_path: Option<PathBuf>,
@@ -284,6 +285,7 @@ impl Default for ShardOptions {
             log_dir: None,
             cache_mib: None,
             require_storage_on_start: false,
+            shard_database: dtnext_core::config::ShardDatabase::Redb,
             autochess_hidden_boss: None,
             autochess_season_path: None,
             autochess_regulation_path: None,
@@ -432,7 +434,7 @@ impl ShardWorker {
     ) -> Self {
         let store = opened.or_else(|| {
             let log_dir = settings.log_dir.as_deref()?;
-            match ShardStore::open(log_dir, shard_id, settings.cache_mib * 1024 * 1024) {
+            match ShardStore::open(log_dir, shard_id, settings.cache_mib * 1024 * 1024, settings.database) {
                 Ok(store) => Some(store),
                 Err(err) => {
                     tracing::warn!(shard = shard_id, error = %err,
