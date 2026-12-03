@@ -53,12 +53,15 @@ const NAV: [(Page, &str); 8] = [
 enum Field {
     GamePort,
     ManagePort,
+    Regulation,
     GameDir,
     ReleaseRoot,
     HistorySearch,
     HistoryActivity,
     HistorySlot,
     HistoryDay,
+    PlayerUid,
+    RoomKey,
     Stage,
     Roster,
     Levels,
@@ -77,6 +80,7 @@ enum ReportKind {
     History,
     HistoryCheck,
     Inspection,
+    RoomList,
 }
 struct Running {
     job: Job,
@@ -94,6 +98,7 @@ struct Desktop {
     maxed: bool,
     game_port: Entity<InputState>,
     manage_port: Entity<InputState>,
+    regulation: Entity<InputState>,
     game_dir: Entity<InputState>,
     release_root: Entity<InputState>,
     history_search: Entity<InputState>,
@@ -104,6 +109,9 @@ struct Desktop {
     history_standalone: bool,
     history_results: Vec<(String, String)>,
     history_filter: String,
+    player_uid: Entity<InputState>,
+    room_key: Entity<InputState>,
+    room_cursor: Option<String>,
     stage: Entity<InputState>,
     roster: Entity<InputState>,
     levels: Entity<InputState>,
@@ -152,6 +160,12 @@ impl Desktop {
             maxed: false,
             game_port: input(window, cx, "游戏端口", "18443".into()),
             manage_port: input(window, cx, "管理端口", "18444".into()),
+            regulation: input(
+                window,
+                cx,
+                "可选：与所选发布匹配的卫戍规程 JSON",
+                empty.clone(),
+            ),
             game_dir: input(window, cx, "可留空自动检测", empty.clone()),
             release_root: input(window, cx, "资源发布根目录", path_text(&releases)),
             history_search: input(window, cx, "搜索活动名称或 ID", empty.clone()),
@@ -162,6 +176,9 @@ impl Desktop {
             history_standalone: false,
             history_results: Vec::new(),
             history_filter: String::new(),
+            player_uid: input(window, cx, "玩家 UID", empty.clone()),
+            room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
+            room_cursor: None,
             stage: input(window, cx, "例如 1-7 或 main_01-07", empty.clone()),
             roster: input(window, cx, "存档或干员名单 JSON", empty.clone()),
             levels: input(window, cx, "同版本 LevelData 目录或 JSON", empty.clone()),
@@ -191,12 +208,15 @@ impl Desktop {
         match field {
             Field::GamePort => &self.game_port,
             Field::ManagePort => &self.manage_port,
+            Field::Regulation => &self.regulation,
             Field::GameDir => &self.game_dir,
             Field::ReleaseRoot => &self.release_root,
             Field::HistorySearch => &self.history_search,
             Field::HistoryActivity => &self.history_activity,
             Field::HistorySlot => &self.history_slot,
             Field::HistoryDay => &self.history_day,
+            Field::PlayerUid => &self.player_uid,
+            Field::RoomKey => &self.room_key,
             Field::Stage => &self.stage,
             Field::Roster => &self.roster,
             Field::Levels => &self.levels,
@@ -283,7 +303,7 @@ impl Desktop {
     fn prepare(&self, kind: ReportKind, cx: &App) -> Result<(std::process::Command, PathBuf)> {
         let release = self.release()?;
         let (mut cmd, stem) = match kind {
-            ReportKind::Inspection => anyhow::bail!("诊断必须指定内部操作"),
+            ReportKind::Inspection | ReportKind::RoomList => anyhow::bail!("诊断必须指定内部操作"),
             ReportKind::Solve => (
                 backend::app_command(&self.repo, "target/release/battle-solver.exe")?,
                 "battle-solver",
@@ -303,7 +323,7 @@ impl Desktop {
         ensure!(safe_tmp.starts_with(&self.repo), "临时目录不在本仓库中。");
         backend::scratch_environment(&mut cmd, &safe_tmp);
         match kind {
-            ReportKind::Inspection => unreachable!(),
+            ReportKind::Inspection | ReportKind::RoomList => unreachable!(),
             ReportKind::Solve => {
                 let stage = self.value(Field::Stage, cx);
                 let roster = backend::local(&self.value(Field::Roster, cx))?;
@@ -440,7 +460,7 @@ impl Desktop {
         })
         .detach();
     }
-    fn inspect(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+    fn inspect(&mut self, kind: &'static str, key: Option<String>, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
@@ -449,6 +469,12 @@ impl Desktop {
             cmd.args(["-NoLogo", "-NoProfile", "-File"])
                 .arg(path_text(&self.repo.join("scripts/gpui-desktop-read.ps1")))
                 .args(["-Kind", kind]);
+            if let Some(key) = key {
+                if !history_key(&key) {
+                    anyhow::bail!("请输入有效的房间号或 UID");
+                }
+                cmd.args(["-Key", &key]);
+            }
             if kind == "client" {
                 let path = self.value(Field::GameDir, cx);
                 if !path.is_empty() {
@@ -472,7 +498,15 @@ impl Desktop {
             Ok((cmd, backend::report_dir(&self.repo, "inspect")?))
         })();
         match result {
-            Ok((cmd, dir)) => self.start_command(cmd, dir, ReportKind::Inspection, cx),
+            Ok((cmd, dir)) => {
+                let report = if kind == "stronghold" {
+                    self.room_cursor = None;
+                    ReportKind::RoomList
+                } else {
+                    ReportKind::Inspection
+                };
+                self.start_command(cmd, dir, report, cx);
+            }
             Err(e) => {
                 self.status = format!("{e:#}");
                 cx.notify();
@@ -515,6 +549,13 @@ impl Desktop {
                     let result = backend::read_json(&task.path, 24 * 1024 * 1024);
                     match result.and_then(|r| match task.kind {
                         ReportKind::Solve => backend::solver_result(&r),
+                        ReportKind::RoomList if status.success() => {
+                            self.room_cursor = r["nextCursor"]
+                                .as_str()
+                                .filter(|x| x.len() <= 80 && history_key(x))
+                                .map(str::to_owned);
+                            Ok(preview(&r, 120))
+                        }
                         ReportKind::History if status.success() => {
                             let rows = r["activities"].as_array().context("活动目录格式错误")?;
                             self.history_results = rows
@@ -597,7 +638,18 @@ impl Desktop {
                 .value(Field::ManagePort, cx)
                 .parse()
                 .context("管理端口无效")?;
-            service::LocalService::start(&self.repo, self.release()?, game, manage, self.maxed)
+            let value = self.value(Field::Regulation, cx);
+            let regulation = (!value.is_empty())
+                .then(|| backend::local(&value))
+                .transpose()?;
+            service::LocalService::start(
+                &self.repo,
+                self.release()?,
+                game,
+                manage,
+                self.maxed,
+                regulation.as_deref(),
+            )
         })();
         match result {
             Ok(service) => {
@@ -625,6 +677,7 @@ impl Desktop {
                                     };
                                     ui.output_dir = service.log.parent().map(Path::to_owned);
                                     ui.service = None;
+                                    ui.room_cursor = None;
                                     cx.notify();
                                     false
                                 }
@@ -747,6 +800,12 @@ impl Render for Desktop {
             )
             .child(self.row("游戏端口", Field::GamePort, None, cx))
             .child(self.row("管理端口", Field::ManagePort, None, cx))
+            .child(self.row(
+                "卫戍规程",
+                Field::Regulation,
+                Some(("pick-regulation", false)),
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -1000,7 +1059,7 @@ impl Render for Desktop {
                     ("pools", "寻访"),
                     ("items", "物品"),
                     ("capture", "抓包摘要"),
-                    ("stronghold", "卫戍房间"),
+                    ("players", "玩家列表"),
                 ];
                 card(
                     "只读诊断",
@@ -1009,7 +1068,7 @@ impl Render for Desktop {
                 .child(self.row("游戏目录", Field::GameDir, Some(("pick-game", true)), cx))
                 .child(
                     button("client-read", "检测客户端／桥／配置", true, !busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.inspect("client", cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.inspect("client", None, cx))),
                 )
                 .child(
                     div()
@@ -1017,9 +1076,60 @@ impl Render for Desktop {
                         .flex_wrap()
                         .gap_2()
                         .children(reads.into_iter().map(|(key, title)| {
-                            button(key, title, false, can_query)
-                                .on_click(cx.listener(move |this, _, _, cx| this.inspect(key, cx)))
+                            button(key, title, false, can_query).on_click(
+                                cx.listener(move |this, _, _, cx| this.inspect(key, None, cx)),
+                            )
                         })),
+                )
+                .child(self.row("玩家 UID", Field::PlayerUid, None, cx))
+                .child(
+                    button("player-detail", "按 UID 查玩家", false, can_query).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            let uid = this.value(Field::PlayerUid, cx);
+                            this.inspect("player", Some(uid), cx);
+                        }),
+                    ),
+                )
+                .child(self.row("卫戍查询", Field::RoomKey, None, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button("stronghold-first", "卫戍房间列表", false, can_query).on_click(
+                                cx.listener(|this, _, _, cx| this.inspect("stronghold", None, cx)),
+                            ),
+                        )
+                        .child(
+                            button(
+                                "stronghold-next",
+                                "下一页",
+                                false,
+                                can_query && self.room_cursor.is_some(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let cursor = this.room_cursor.clone();
+                                if cursor.is_some() {
+                                    this.inspect("stronghold", cursor, cx);
+                                }
+                            })),
+                        )
+                        .child(
+                            button("stronghold-room", "按房间号查详情", false, can_query).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    let key = this.value(Field::RoomKey, cx);
+                                    this.inspect("stronghold-room", Some(key), cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            button("stronghold-player", "按 UID 查所在房间", false, can_query)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let key = this.value(Field::RoomKey, cx);
+                                    this.inspect("stronghold-player", Some(key), cx);
+                                })),
+                        ),
                 )
             }
             Page::Legacy => card(
