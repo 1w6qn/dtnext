@@ -76,6 +76,10 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("ui-battle", "lua/builtin/battle/lua/ui_rng.lua"),
     chunk!("ui-combat-stats", "lua/builtin/battle/lua/ui_combat_stats.lua"),
     chunk!("ui-battle-buffs", "lua/builtin/battle/lua/ui_battle_buffs.lua"),
+    chunk!(
+        "ui-battle-timeline",
+        "lua/builtin/battle/lua/ui_battle_timeline.lua"
+    ),
     chunk!("ui-maa", "lua/builtin/maa/lua/ui_maa.lua"),
     chunk!(
         "ui-stronghold",
@@ -116,6 +120,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/battle/lua/battle_training.lua"
     ),
     chunk!("battle-rng", "lua/builtin/battle/lua/battle_rng.lua"),
+    chunk!("battle-timeline", "lua/builtin/battle/lua/battle_timeline.lua"),
     chunk!("battle-camera", "lua/builtin/battle/lua/battle_camera.lua"),
     plugin!("battle"),
     plugin!("network-monitor"),

@@ -167,6 +167,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
     ),
     ("battle-stats", &[b!("enabled", false)]),
     ("battle-buffs", &[b!("enabled", false)]),
+    ("battle-timeline", &[b!("enabled", false)]),
     (
         "battle-truth",
         &[

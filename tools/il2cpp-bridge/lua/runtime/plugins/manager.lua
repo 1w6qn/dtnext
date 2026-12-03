@@ -119,7 +119,7 @@ local rules
 M.config, M.message, rules = dtnext.config_get()
 assert(type(rules)=='table' and rules.version==M.config.version,'配置规范与桥版本不一致')
 M.message = M.message or '配置自动保存到 dtnext-plugins.json'
-M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-camera','battle-stats','battle-buffs'}
+M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-camera','battle-stats','battle-buffs','battle-timeline'}
 M.battleMap={}
 local function combat(key,label,source,sourceKey,extra)
   local setting=option(key,label,extra); setting.source=source; setting.sourceKey=sourceKey
@@ -142,6 +142,7 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('inspectorPosition','敌方详情位置','enemy-inspector','position',{labels={['right-top']='右上',['left-top']='左上',['right-middle']='右侧居中',['left-middle']='左侧居中'}}),
   combat('statsEnabled','统计战斗伤害及治疗','battle-stats','enabled'),
   combat('buffsEnabled','显示入场增益和词条','battle-buffs','enabled'),
+  combat('timelineEnabled','启用战斗时间线','battle-timeline','enabled'),
   combat('recordingEnabled','采集战斗 JSONL','battle-truth','enabled'),
   combat('snapshots','采集单位快照','battle-truth','snapshots'),
   combat('tickInterval','快照间隔','battle-truth','tickInterval',{unit=' tick'}),
