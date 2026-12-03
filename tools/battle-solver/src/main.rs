@@ -27,6 +27,8 @@ use roster::Operator;
 use search::Plan;
 use simulation::Battle;
 
+const DEFAULT_EVALUATION_BUDGET: u16 = 192;
+
 #[derive(Parser)]
 #[command(
     about = "按自有干员的练度搜索关卡的编队与操作",
@@ -67,7 +69,7 @@ struct Args {
     #[arg(long, default_value_t = 3600, value_parser = clap::value_parser!(u16).range(1..=3600))]
     max_seconds: u16,
     /// 离线模拟次数上限，原生搜索时为快速筛选的候选上限
-    #[arg(long, default_value_t = 192, value_parser = clap::value_parser!(u16).range(1..=2000))]
+    #[arg(long, default_value_t = DEFAULT_EVALUATION_BUDGET, value_parser = clap::value_parser!(u16).range(1..=2000))]
     max_evaluations: u16,
     /// 原生 worker 目录。可多次指定已准备好所选场景的独立副本并行搜索
     #[arg(long, value_name = "WORKER_DIR")]
@@ -202,6 +204,7 @@ fn lightweight_report(
     choices: &[Vec<Operator>],
     info: &StageInfo,
     args: &Args,
+    budget: usize,
 ) -> Result<Value> {
     let mut roster: Vec<_> = choices.iter().map(|options| options[0].clone()).collect();
     let mut skill_variants = Vec::with_capacity(choices.len());
@@ -232,7 +235,7 @@ fn lightweight_report(
         &battle,
         &skill_variants,
         info.squad_limit.min(args.max_squad.into()),
-        args.max_evaluations.into(),
+        budget,
         args.goal,
         1,
     );
@@ -468,7 +471,14 @@ fn run(args: Args) -> Result<ExitCode> {
     };
     let skills = roster::skill_options(&pkg, &save, &roster)?;
     let report = if let Some(stage) = static_stage.as_ref().filter(|_| !exact_native) {
-        lightweight_report(&pkg, stage, &skills, &info, &args)?
+        lightweight_report(
+            &pkg,
+            stage,
+            &skills,
+            &info,
+            &args,
+            args.max_evaluations.into(),
+        )?
     } else {
         let packed_runes = info
             .matrix

@@ -1093,28 +1093,33 @@ pub fn solve(
     }
     fs::create_dir(&root).with_context(|| format!("搜索输出须为新目录 {}", root.display()))?;
     let budget = usize::from(args.native_candidates);
-    let mut fixed_candidate = None;
-    let mut lightweight_evaluations = 0;
-    if let Some(stage) = static_stage {
-        let mut report = crate::lightweight_report(pkg, stage, choices, info, args)?;
-        lightweight_evaluations = report["evaluations"].as_u64().unwrap_or(0);
-        if report["status"] == "predicted" && report["expectedEnemies"] == map.expected {
-            let plan = crate::adapt::previous_formation(&report, &units).filter(|plan| {
-                !plan.is_empty()
-                    && plan.len() <= cap.min(map.deploy_limit)
-                    && plan.iter().all(|d| {
-                        map.tiles.iter().any(|&(cell, tile)| {
-                            cell == d.cell && tile.accepts(units[d.operator].placement)
-                        })
-                    })
-            });
-            if let Some(plan) = plan {
-                report["maxActions"] = args.max_actions.into();
-                report["maxSeconds"] = args.max_seconds.into();
-                fixed_candidate = Some((plan, report));
-            }
+    let draft_budget = usize::from(args.max_evaluations);
+    let fixed_timeline = |limit, evaluations: &mut usize| -> Result<Option<(Vec<Deploy>, Value)>> {
+        let Some(stage) = static_stage else {
+            return Ok(None);
+        };
+        let mut report = crate::lightweight_report(pkg, stage, choices, info, args, limit)?;
+        *evaluations += report["evaluations"].as_u64().unwrap_or(0) as usize;
+        if report["status"] != "predicted" || report["expectedEnemies"] != map.expected {
+            return Ok(None);
         }
-    }
+        let plan = crate::adapt::previous_formation(&report, &units).filter(|plan| {
+            !plan.is_empty()
+                && plan.len() <= cap.min(map.deploy_limit)
+                && plan.iter().all(|d| {
+                    map.tiles.iter().any(|&(cell, tile)| {
+                        cell == d.cell && tile.accepts(units[d.operator].placement)
+                    })
+                })
+        });
+        Ok(plan.map(|plan| {
+            report["maxActions"] = args.max_actions.into();
+            report["maxSeconds"] = args.max_seconds.into();
+            (plan, report)
+        }))
+    };
+    let mut lightweight_evaluations = 0;
+    let mut fixed_candidate = fixed_timeline(draft_budget, &mut lightweight_evaluations)?;
     let mut seen = BTreeSet::new();
     let mut elites: Vec<(Feedback, Vec<Deploy>)> = Vec::new();
     let mut trace = Vec::new();
@@ -1137,7 +1142,6 @@ pub fn solve(
     let mut suffix_seen = BTreeSet::new();
     let mut submitted = BTreeSet::new();
     let mut duplicates = 0;
-    let draft_budget = usize::from(args.max_evaluations);
     // Keep screened formations that did not get a worker in the current batch.
     let mut shortlist = Vec::<(f64, u8, Vec<Deploy>, Option<u64>, usize)>::new();
     let shortlist_limit = workers.len().saturating_mul(2).max(24);
@@ -1150,7 +1154,8 @@ pub fn solve(
         };
         let mut batch = Vec::new();
         if let Some((plan, report)) = fixed_candidate.take() {
-            batch.push((1, root.join("0001"), plan, report));
+            let number = trace.len() + 1;
+            batch.push((number, root.join(format!("{number:04}")), plan, report));
         }
         let drafts_per_worker = draft_budget.div_ceil(budget).clamp(1, 8);
         let until = (proposal + (width - batch.len()) * drafts_per_worker).min(draft_budget);
@@ -1429,6 +1434,23 @@ pub fn solve(
             save(&path.join("candidate.json"), &report)?;
             let score = feedback(&native, &path);
             let generated = report.get("prediction").is_none();
+            let default_budget = usize::from(crate::DEFAULT_EVALUATION_BUDGET);
+            let retry_budget = (draft_budget - lightweight_evaluations).min(default_budget);
+            // A second fixed timeline must leave a slot for an ordinary native candidate.
+            if !generated
+                && number == 1
+                && budget >= 3
+                && draft_budget > default_budget
+                && retry_budget > 0
+                && native["status"] == "not-cleared"
+                && native["won"] == true
+            {
+                fixed_candidate = fixed_timeline(retry_budget, &mut lightweight_evaluations)?
+                    .filter(|(_, alternate)| {
+                        alternate["squad"] != report["squad"]
+                            || alternate["actions"] != report["actions"]
+                    });
+            }
             if generated && failed_opening(map, plan.len(), &native) {
                 failed_openers.insert(units[plan[0].operator].char_id.as_str());
             }
