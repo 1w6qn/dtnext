@@ -40,9 +40,8 @@ enum Page {
     Maintenance,
     Backups,
     Client,
-    Legacy,
 }
-const NAV: [(Page, &str); 11] = [
+const NAV: [(Page, &str); 10] = [
     (Page::Launch, "00　本机服务"),
     (Page::Releases, "01　资源发布"),
     (Page::Solve, "02　战斗求解"),
@@ -53,7 +52,6 @@ const NAV: [(Page, &str); 11] = [
     (Page::Maintenance, "07　项目维护"),
     (Page::Backups, "08　存档备份"),
     (Page::Client, "09　客户端"),
-    (Page::Legacy, "10　原控制台"),
 ];
 #[derive(Clone, Copy)]
 enum Field {
@@ -203,6 +201,15 @@ struct Desktop {
     status: String,
 }
 
+fn launch_value(key: &str) -> String {
+    std::env::var(format!("DTNEXT_GUI_{key}")).unwrap_or_default()
+}
+fn launch_path(key: &str) -> Result<Option<PathBuf>> {
+    let value = launch_value(key);
+    (!value.is_empty())
+        .then(|| backend::local(&value))
+        .transpose()
+}
 fn path_text(path: &Path) -> String {
     let text = path.to_string_lossy();
     text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
@@ -231,23 +238,38 @@ impl Desktop {
             selected: 0,
             service: None,
             service_status: "未启动".into(),
-            maxed: false,
+            maxed: launch_value("MAXED") == "1",
             allow_save_writes: false,
             backup_id: input(window, cx, "32 位备份 ID", empty.clone()),
             backup_plan: None,
             import_file: input(window, cx, "选择非 C 盘的存档 JSON", empty.clone()),
             import_plan: None,
-            game_port: input(window, cx, "游戏端口", "18443".into()),
-            manage_port: input(window, cx, "管理端口", "18444".into()),
+            game_port: input(
+                window,
+                cx,
+                "游戏端口",
+                std::env::var("DTNEXT_GUI_GAMEPORT").unwrap_or_else(|_| "18443".into()),
+            ),
+            manage_port: input(
+                window,
+                cx,
+                "管理端口",
+                std::env::var("DTNEXT_GUI_MANAGEPORT").unwrap_or_else(|_| "18444".into()),
+            ),
             regulation: input(
                 window,
                 cx,
                 "可选：与所选发布匹配的卫戍规程 JSON",
-                empty.clone(),
+                launch_value("REGULATIONPATH"),
             ),
-            game_dir: input(window, cx, "可留空自动检测", empty.clone()),
+            game_dir: input(window, cx, "可留空自动检测", launch_value("GAMEDIR")),
             plugin_id: input(window, cx, "例如 frame-rate 或 maa", empty.clone()),
-            release_root: input(window, cx, "资源发布根目录", path_text(&releases)),
+            release_root: input(
+                window,
+                cx,
+                "资源发布根目录",
+                std::env::var("DTNEXT_GUI_RELEASEROOT").unwrap_or_else(|_| path_text(&releases)),
+            ),
             asset_profile: input(window, cx, "可选：现有分发 TOML，不应用", empty.clone()),
             history_search: input(window, cx, "搜索活动名称或 ID", empty.clone()),
             history_activity: input(window, cx, "活动 ID", empty.clone()),
@@ -387,6 +409,31 @@ impl Desktop {
         }
     }
 
+    fn history_package(&self) -> Result<PathBuf> {
+        if let Some(p) = launch_path("PACKAGE")? {
+            ensure!(
+                p.join("manifest.json").is_file(),
+                "没有找到历史内容包 manifest.json"
+            );
+            return Ok(p);
+        }
+        Ok(self.release()?.package.clone())
+    }
+    fn history_server(&self) -> Result<PathBuf> {
+        let exe =
+            launch_path("SERVEREXE")?.unwrap_or_else(|| self.repo.join("target/debug/dtnext.exe"));
+        ensure!(exe.is_file(), "缺少 dtnext.exe，请先构建服务");
+        Ok(exe)
+    }
+    fn history_root(&self, standalone: bool) -> Result<PathBuf> {
+        Ok(launch_path("HISTORYROOT")?.unwrap_or_else(|| {
+            self.repo.join(if standalone {
+                "run/activity-history"
+            } else {
+                "run/native-gui/history"
+            })
+        }))
+    }
     fn prepare(&self, kind: ReportKind, cx: &App) -> Result<(std::process::Command, PathBuf)> {
         if matches!(kind, ReportKind::BuildTools | ReportKind::BuildSolver) {
             ensure!(self.service.is_none(), "请先正常停服再构建");
@@ -405,7 +452,6 @@ impl Desktop {
             backend::scratch_environment(&mut cmd, &scratch);
             return Ok((cmd, backend::report_dir(&self.repo, "build")?));
         }
-        let release = self.release()?;
         let (mut cmd, stem) = match kind {
             ReportKind::Inspection
             | ReportKind::RoomList
@@ -426,7 +472,7 @@ impl Desktop {
                 "asset-audit",
             ),
             ReportKind::History | ReportKind::HistoryCheck => (
-                backend::app_command(&self.repo, "target/debug/dtnext.exe")?,
+                backend::command(&self.history_server()?, &self.repo),
                 "history",
             ),
         };
@@ -442,6 +488,7 @@ impl Desktop {
             | ReportKind::ImportPreview
             | ReportKind::Mutation => unreachable!(),
             ReportKind::Solve => {
+                let release = self.release()?;
                 let stage = self.value(Field::Stage, cx);
                 let roster = backend::local(&self.value(Field::Roster, cx))?;
                 let levels = backend::local(&self.value(Field::Levels, cx))?;
@@ -477,7 +524,7 @@ impl Desktop {
                 cmd.arg("--save")
                     .arg(save)
                     .arg("--package")
-                    .arg(&release.package);
+                    .arg(&self.release()?.package);
                 let plan = self.value(Field::Plan, cx);
                 if !plan.is_empty() {
                     cmd.arg("--config").arg(backend::local(&plan)?);
@@ -485,11 +532,12 @@ impl Desktop {
             }
             ReportKind::History => {
                 cmd.arg("--package")
-                    .arg(&release.package)
+                    .arg(self.history_package()?)
                     .args(["--history-list", "--history-list-json"]);
             }
             ReportKind::BuildTools | ReportKind::BuildSolver => unreachable!(),
             ReportKind::AssetAudit => {
+                let release = self.release()?;
                 let dir = backend::report_dir(&self.repo, stem)?;
                 let release_root = release
                     .package
@@ -530,15 +578,11 @@ impl Desktop {
                     day.is_empty() || !self.history_rewards,
                     "指定日期与领奖期不能同时使用"
                 );
-                let root = if self.history_standalone {
-                    "run/activity-history"
-                } else {
-                    "run/native-gui/history"
-                };
-                let saves = self.repo.join(root);
-                let archive = self.repo.join("data/resource-cache/resource-history");
+                let saves = self.history_root(self.history_standalone)?;
+                let archive = launch_path("ASSETROOT")?
+                    .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history"));
                 cmd.arg("--package")
-                    .arg(path_text(&release.package))
+                    .arg(path_text(&self.history_package()?))
                     .args([
                         "--history-activity",
                         &activity,
@@ -578,8 +622,8 @@ impl Desktop {
             }
         };
         if matches!(kind, ReportKind::HistoryCheck) {
-            self.history_launch = self.release().ok().map(|r| HistoryLaunch {
-                release: r.id.clone(),
+            self.history_launch = self.history_package().ok().map(|p| HistoryLaunch {
+                release: path_text(&p),
                 activity: self.value(Field::HistoryActivity, cx),
                 slot: self.value(Field::HistorySlot, cx),
                 day: self.value(Field::HistoryDay, cx),
@@ -841,9 +885,9 @@ impl Desktop {
         }
         let result = (|| -> Result<_> {
             let p = self.history_launch.take().context("请先检查该历史活动")?;
-            let release = self.release()?;
+            let package = self.history_package()?;
             ensure!(
-                release.id == p.release
+                path_text(&package) == p.release
                     && self.history_standalone == p.standalone
                     && self.history_rewards == p.rewards
                     && self.value(Field::HistoryActivity, cx) == p.activity
@@ -867,15 +911,24 @@ impl Desktop {
                     &time.to_string(),
                 ])
                 .arg("-Package")
-                .arg(path_text(&release.package))
+                .arg(path_text(&package))
                 .arg("-ServerExe")
-                .arg(path_text(&self.repo.join("target/debug/dtnext.exe")))
+                .arg(path_text(&self.history_server()?))
                 .arg("-HistoryRoot")
-                .arg(path_text(&self.repo.join(if p.standalone {
-                    "run/activity-history"
-                } else {
-                    "run/native-gui/history"
-                })));
+                .arg(path_text(&self.history_root(p.standalone)?));
+            for (key, flag) in [
+                ("INSTALLSTATEPATH", "-InstallStatePath"),
+                ("ASSETROOT", "-AssetRoot"),
+                ("MAINWORKDIR", "-MainWorkDir"),
+            ] {
+                if let Some(path) = launch_path(key)? {
+                    cmd.arg(flag).arg(path_text(&path));
+                }
+            }
+            let seconds = launch_value("STARTUPTIMEOUTSECONDS");
+            if !seconds.is_empty() {
+                cmd.args(["-StartupTimeoutSeconds", &seconds]);
+            }
             if !game.is_empty() {
                 cmd.arg("-GameDir").arg(path_text(&backend::local(&game)?));
             }
@@ -1313,18 +1366,6 @@ impl Desktop {
         }
         cx.notify();
     }
-
-    fn legacy(&mut self, cx: &mut Context<Self>) {
-        let result = backend::command(Path::new("pwsh.exe"), &self.repo)
-            .args(["-NoProfile", "-STA", "-File"])
-            .arg(path_text(&self.repo.join("scripts/start-gui.ps1")))
-            .spawn();
-        self.status = match result {
-            Ok(_) => "已打开原控制台。".into(),
-            Err(e) => format!("无法打开原控制台：{e}"),
-        };
-        cx.notify();
-    }
 }
 
 fn hex_token(value: &str, n: usize) -> bool {
@@ -1647,7 +1688,7 @@ impl Render for Desktop {
                 let mut view = card("历史活动", "从所选发布读取目录。离线检查只读取现有槽和已缓存的清单，不下载资源、不启动游戏。")
                     .child(self.row("名称或 ID", Field::HistorySearch, None, cx))
                     .child(div().flex().gap_2()
-                        .child(button("history-load", "加载目录", true, !busy && picked.is_some())
+                        .child(button("history-load", "加载目录", true, !busy && self.history_package().is_ok())
                             .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::History, cx))))
                         .child(button("history-filter", "筛选", false, !self.history_results.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1662,7 +1703,7 @@ impl Render for Desktop {
                             .on_click(cx.listener(|this, _, _, cx| { this.history_standalone = !this.history_standalone; cx.notify(); })))
                         .child(button("history-phase", if self.history_rewards { "时段：领奖期" } else { "时段：活动进行期" }, false, !busy)
                             .on_click(cx.listener(|this, _, _, cx| { this.history_rewards = !this.history_rewards; cx.notify(); })))
-                        .child(button("history-check", "检查所选活动", true, !busy && picked.is_some())
+                        .child(button("history-check", "检查所选活动", true, !busy && self.history_package().is_ok())
                             .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::HistoryCheck, cx)))))
                     .child(self.row("游戏安装目录", Field::GameDir, Some(("pick-history-game", true)), cx))
                     .child(div().flex().flex_wrap().gap_2()
@@ -1987,14 +2028,6 @@ impl Render for Desktop {
                         ),
                     ),
             ),
-            Page::Legacy => card(
-                "原控制台",
-                "客户端切服与启动、插件修改和完整历史活动漫游尚需迁移或验收。",
-            )
-            .child(
-                button("legacy", "打开 WinForms 控制台", true, true)
-                    .on_click(cx.listener(|this, _, _, cx| this.legacy(cx))),
-            ),
         };
         div()
             .size_full()
@@ -2016,7 +2049,7 @@ impl Render for Desktop {
                             .text_sm()
                             .text_color(rgb(MUTED))
                             .mb_4()
-                            .child("GPUI 桌面控制台 · 预览"),
+                            .child("GPUI 桌面控制台"),
                     )
                     .children(NAV.into_iter().enumerate().map(|(i, (page, title))| {
                         div()

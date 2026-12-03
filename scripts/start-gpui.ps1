@@ -1,6 +1,14 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([switch]$BuildOnly, [switch]$Offline, [switch]$Check, [switch]$Test, [switch]$History)
+param(
+    [switch]$BuildOnly, [switch]$Offline, [switch]$Check, [switch]$Test, [switch]$History,
+    [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
+    [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
+    [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
+    [string]$ReleaseRoot, [switch]$Maxed, [string]$RegulationPath,
+    [ValidateRange(1024,65535)][int]$GamePort = 18443,
+    [ValidateRange(1024,65535)][int]$ManagePort = 18444
+)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -25,6 +33,20 @@ if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 $null = New-Item -ItemType Directory -Force -Path $env:TEMP
 $manifest = Join-Path $repo 'tools/dtnext-gpui/Cargo.toml'
 $bin = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/debug/dtnext-gpui.exe'
+foreach ($key in @('GameDir','InstallStatePath','Package','ServerExe','AssetRoot','HistoryRoot','MainWorkDir','ReleaseRoot','RegulationPath')) {
+    $value = Get-Variable -Name $key -ValueOnly
+    if ($value) {
+        $resolved = (Resolve-Path -LiteralPath $value).Path
+        if ($resolved -notmatch '^[D-Zd-z]:[\\/]') { throw "$key 需要非 C 盘的本机路径。" }
+        [Environment]::SetEnvironmentVariable("DTNEXT_GUI_$($key.ToUpperInvariant())", $resolved)
+    } else {
+        [Environment]::SetEnvironmentVariable("DTNEXT_GUI_$($key.ToUpperInvariant())", $null)
+    }
+}
+$env:DTNEXT_GUI_STARTUPTIMEOUTSECONDS = [string]$StartupTimeoutSeconds
+$env:DTNEXT_GUI_MAXED = [string][int][bool]$Maxed
+$env:DTNEXT_GUI_GAMEPORT = [string]$GamePort
+$env:DTNEXT_GUI_MANAGEPORT = [string]$ManagePort
 Push-Location -LiteralPath $repo
 try {
     if ($BuildOnly -or $Check -or $Test -or -not [IO.File]::Exists($bin)) {
