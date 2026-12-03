@@ -645,6 +645,23 @@ fn leaked_types(result: &Value) -> BTreeSet<String> {
         .collect()
 }
 
+fn failed_opening(map: &Geometry, planned_deploys: usize, result: &Value) -> bool {
+    if map.civilian_count != 0
+        || result["status"] != "not-cleared"
+        || result["feedback"]["gameResult"] != 2
+    {
+        return false;
+    }
+    let stalled_deployments = result["plannedActionsConsumed"]
+        .as_u64()
+        .is_some_and(|count| count.saturating_mul(2) < planned_deploys as u64);
+    let low_progress = map.exact_count
+        && result["feedback"]["validKilledEnemies"]
+            .as_u64()
+            .is_some_and(|kills| kills.saturating_mul(2) < map.expected as u64);
+    stalled_deployments || low_progress
+}
+
 fn save(path: &Path, result: &Value) -> Result<()> {
     fs::write(path, serde_json::to_vec_pretty(result)?)
         .with_context(|| format!("写入 {}", path.display()))
@@ -937,21 +954,33 @@ pub fn solve(
     let mut duplicates = 0;
     let draft_budget = usize::from(args.max_evaluations);
     // Keep screened formations that did not get a worker in the current batch.
-    let mut shortlist = Vec::new();
+    let mut shortlist = Vec::<(f64, u8, Vec<Deploy>, Option<u64>, usize)>::new();
     let shortlist_limit = workers.len().saturating_mul(2).max(24);
+    let mut failed_openers = BTreeSet::<&str>::new();
     while trace.len() < budget && (proposal < draft_budget || !shortlist.is_empty()) {
         let width = workers.len().min(budget - trace.len());
         let mut batch = Vec::new();
         let drafts_per_worker = draft_budget.div_ceil(budget).clamp(1, 8);
         let until = (proposal + width * drafts_per_worker).min(draft_budget);
+        let fresh_opener =
+            |plan: &[Deploy]| !failed_openers.contains(units[plan[0].operator].char_id.as_str());
+        // Variations of the same opener can hide a timing or DP bottleneck.
+        let mut need_fresh = !failed_openers.is_empty()
+            && !adaptive.as_deref().is_some_and(|plan| fresh_opener(plan))
+            && !shortlist
+                .iter()
+                .any(|(_, _, plan, _, _)| fresh_opener(plan));
         while proposal < until {
             let i = proposal;
             proposal += 1;
-            if let Some(plan) = adaptive.take() {
-                shortlist.push((5e5, 3, plan, None, i));
-                continue;
+            let fresh = std::mem::take(&mut need_fresh);
+            if !fresh {
+                if let Some(plan) = adaptive.take() {
+                    shortlist.push((5e5, 3, plan, None, i));
+                    continue;
+                }
             }
-            let parent = if elites.is_empty() || i % 5 == 0 {
+            let parent = if fresh || elites.is_empty() || i % 5 == 0 {
                 None
             } else {
                 let j = if i % 4 == 0 {
@@ -1100,6 +1129,14 @@ pub fn solve(
             })
             .collect();
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        if left > 0 && !failed_openers.is_empty() {
+            if let Some(next) = ranked
+                .iter()
+                .position(|(_, (_, _, plan, _, _))| fresh_opener(plan))
+            {
+                ranked[..=next].rotate_right(1);
+            }
+        }
         if left >= 2 && !ranked.is_empty() {
             if let Some(diverse) = ranked.iter().position(|d| d.1.1 != ranked[0].1.1) {
                 let other = ranked.remove(diverse);
@@ -1161,6 +1198,7 @@ pub fn solve(
         if batch.is_empty() {
             continue;
         }
+        failed_openers.clear();
         let results = std::thread::scope(|scope| {
             let handles: Vec<_> = workers
                 .iter()
@@ -1189,6 +1227,9 @@ pub fn solve(
                 .collect::<Vec<_>>());
             save(&path.join("candidate.json"), &report)?;
             let score = feedback(&native, &path);
+            if failed_opening(map, plan.len(), &native) {
+                failed_openers.insert(units[plan[0].operator].char_id.as_str());
+            }
             if number < budget
                 && proposal < draft_budget
                 && !long_fight
