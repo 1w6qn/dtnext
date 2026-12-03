@@ -216,6 +216,11 @@ handlers.battle_stats=function(p)
   local item=plugin('battle-stats','view')
   return item:view(p.order,integer(p.offset,0,256,'offset',0),integer(p.limit,1,64,'limit',32))
 end
+handlers.battle_skill_stats=function(p)
+  fields(p,{offset=true,limit=true})
+  local item=plugin('battle-stats','skillView')
+  return item:skillView(integer(p.offset,0,512,'offset',0),integer(p.limit,1,64,'limit',32))
+end
 handlers.rng_state=function(p) fields(p,{}); local item=plugin('battle-rng','view'); return safeCall('RNG state',item.view,item) end
 handlers.rng_action=function(p)
   fields(p,{action=true}); local actions={checkpoint='rngCheckpoint',restore='rngRestore',advance='rngAdvance',copy='rngCopy',paste='rngPaste',reseed='rngReseed'}

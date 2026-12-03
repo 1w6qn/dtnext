@@ -1909,6 +1909,9 @@ unsafe extern "C" fn api_trace_hook(state: LuaState) -> c_int {
             (class_name.as_str(), method.as_str(), argc),
             ("BattleLogger", "LogModifier", 1)
                 | ("BattleController", "StartGame" | "OnDestroy", 0)
+                | ("Character", "OnSkillStart" | "OnSkillFinish" | "OnToggleSkillStart" | "OnSkillRetriggered", 0)
+                | ("Character", "OnFinish", 1)
+                | ("Entity", "OnTargetKilled", 1)
         );
     let battle_clock = (cfg!(windows) && combat_event).then(combat_clock_field).flatten();
     match register_hook(state, class, &method, argc, call_original, battle_clock) {

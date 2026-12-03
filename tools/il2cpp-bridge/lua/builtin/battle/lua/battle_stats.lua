@@ -34,6 +34,7 @@ local function record(m,n,at)
   return true
 end
 
+local closeCast
 function M:refreshQuality(s)
   s.callbackDrops=math.max(s.callbackDrops or 0,drops()-s.startDrops)
   s.decodeErrors=math.max(s.decodeErrors or 0,self.lost-s.startLost)
@@ -41,6 +42,8 @@ end
 function M:finish(reason)
   if not self.battle or self.battle.done then return end
   self:refreshQuality(self.battle)
+  local s=self.battle
+  for key in pairs(s.activeSkills) do closeCast(s,key,s.time,'battle_end') end
   self.battle.done=true
   self.battle.reason=reason
 end
@@ -59,7 +62,7 @@ function M:begin(c,partial,at)
   local now=clock(at) or clock(B.time(c)) or 0
   self.battle={controller=c,stageId=get(c,'levelId'),start=partial and now or (clock(at) or 0),time=now,
     rows={},count=0,damage=0,heal=0,partial=partial==true,startDrops=drops(),startLost=self.lost,
-    missingTiming=0,omitted=0}
+    missingTiming=0,omitted=0,activeSkills={},skillRows={},skillKilled={},skillKills=0,skillMissing=0,skillOmitted=0}
 end
 local function actor(source)
   local data=get(source,'data')
@@ -73,6 +76,130 @@ local function actor(source)
   -- Group redeployments by character and player; tokens remain separately labelled.
   local key=tostring(player or '')..':'..(isToken and 'token:' or 'operator:')..id
   return key,id,name,isToken,player
+end
+-- Windows native trace callbacks are queued in entry order. Use their battle clock, not Lua dispatch time.
+local MAX_CASTS,MAX_KILLS=512,4096
+local function uid(actor)
+  local id=number(get(actor,'instanceUid'))
+  return finite(id) and id>0 and id or nil
+end
+closeCast=function(s,key,at,reason)
+  local row=s.activeSkills[key]
+  if not row then return end
+  s.activeSkills[key]=nil
+  row.finish=math.max(row.start,at or row.last)
+  row.finishReason=reason
+  row.damage.queue=nil;row.heal.queue=nil
+  if not at or at<row.last or reason=='battle_end' or reason=='restart' then row.partial=true end
+end
+function M:skillBoundary(kind,source,at)
+  local ally=B.enum(get(CS.Torappu.Battle.SideType,'ALLY'))
+  if ally==nil or B.enum(get(source,'side'))~=ally then return end
+  local key,id,name,token,player=actor(source)
+  if not key then return end
+  local c=B.context()
+  if not c then return end
+  local s=self.battle
+  if not s or s.controller~=c then
+    if kind=='end' or kind=='withdraw' then return end
+    self:begin(c,true,at);s=self.battle
+  end
+  if not s or s.done then return end
+  local unitId=uid(source)
+  at=clock(at)
+  if not unitId or not at then s.skillMissing=s.skillMissing+1;return end
+  s.time=math.max(s.time,at)
+  if kind=='end' or kind=='withdraw' then
+    closeCast(s,unitId,at,kind)
+    return
+  end
+  local prior=s.activeSkills[unitId]
+  -- Toggle and ordinary entry may wrap each other in the same tick.
+  if prior and prior.start==at then return end
+  if prior then
+    if kind=='toggle' then return end -- a toggle notification inside the active skill
+    closeCast(s,unitId,at,kind=='retrigger' and 'retrigger' or 'restart')
+  end
+  if #s.skillRows>=MAX_CASTS then s.skillOmitted=s.skillOmitted+1;return end
+  local data=get(get(source,'skill'),'data')
+  local skillId,skillName=get(data,'skillId'),get(data,'name')
+  if type(skillId)~='string' then skillId=nil end
+  if type(skillName)~='string' or skillName=='' then skillName=skillId or '技能' end
+  local row={seq=#s.skillRows+1,key=key,id=id,name=name,token=token,playerSide=player,
+    skillId=skillId,skillName=skillName,start=at,last=at,damage=meter(),heal=meter(),kills=0}
+  s.skillRows[#s.skillRows+1]=row
+  s.activeSkills[unitId]=row
+end
+function M:skillKill(source,target,at)
+  local s=self.battle
+  if not s or s.done then return end
+  local row=s.activeSkills[uid(source)]
+  if not row then return end
+  local enemy=B.enum(get(CS.Torappu.Battle.SideType,'ENEMY'))
+  local side=B.enum(get(target,'side'))
+  if enemy==nil or side==nil then s.skillMissing=s.skillMissing+1;return end
+  if side~=enemy then return end
+  at=clock(at)
+  local targetId=uid(target)
+  if not at or not targetId then s.skillMissing=s.skillMissing+1;return end
+  if at<row.start or s.skillKilled[targetId] then return end
+  if s.skillKills>=MAX_KILLS then s.skillMissing=s.skillMissing+1;return end
+  s.skillKilled[targetId]=true
+  s.skillKills=s.skillKills+1;row.kills=row.kills+1;row.last=math.max(row.last,at)
+end
+function M:skillModifier(s,source,field,n,at)
+  if not self.skillEnabled then return end
+  local id=uid(source)
+  if not id then s.skillMissing=s.skillMissing+1;return end
+  local row=s.activeSkills[id]
+  if not row then return end
+  if not at or at<row.start then row.partial=true;return end
+  row.last=math.max(row.last,at)
+  if not record(row[field],n,at) then row.partial=true end
+end
+function M:attachSkills()
+  self.skillEnabled=false;self.killEnabled=false;self.skillError=nil;self.skillLimited=false
+  local hooks={skillStart='start',skillStop='end',skillToggle='toggle',skillRetrigger='retrigger',skillLeave='withdraw'}
+  local function attach(event)
+    local kind=hooks[event]
+    return pcall(F.on,self,event,function(a,_,_,_,_,at) self:skillBoundary(kind,a,at) end)
+  end
+  if not attach('skillStart') or not attach('skillStop') then
+    for event in pairs(hooks) do F.off(self,event) end
+    self.skillError='当前客户端无法读取技能起止事件；整场统计仍可用'
+    return
+  end
+  self.skillEnabled=true
+  for _,event in ipairs({'skillToggle','skillRetrigger','skillLeave'}) do
+    if not attach(event) then self.skillLimited=true end
+  end
+  self.killEnabled=pcall(F.on,self,'skillKill',function(a,t,_,_,_,at) self:skillKill(a,t,at) end)
+end
+function M:skillView(offset,limit)
+  local s=self.battle
+  local rows=B.array()
+  local result={enabled=self.enabled,skillEnabled=self.skillEnabled,killsAvailable=self.killEnabled,rows=rows,
+    message=self.error or self.skillError,casts=s and #s.skillRows or 0,status=s and (s.done and 'finished' or 'running') or 'idle'}
+  if not s then return result end
+  result.stageId=s.stageId
+  local partial=s.partial or self.skillLimited or (s.callbackDrops or 0)>0 or (s.decodeErrors or 0)>0 or
+    s.skillMissing>0 or s.skillOmitted>0
+  result.partial=partial
+  result.omitted=s.skillOmitted
+  result.missingEvents=s.skillMissing
+  offset,limit=offset or 0,limit or 32
+  for i=offset+1,math.min(#s.skillRows,offset+limit) do
+    local r=s.skillRows[#s.skillRows-i+1]
+    local seconds=math.max(0,(r.finish or s.time)-r.start)
+    rows[#rows+1]={cast=r.seq,id=r.id,name=r.name,playerSide=r.playerSide,token=r.token,
+      skillId=r.skillId,skillName=r.skillName,start=r.start,seconds=seconds,active=not r.finish,finishReason=r.finishReason,
+      partial=partial or r.partial or false,damage=r.damage.total,healing=r.heal.total,
+      kills=self.killEnabled and r.kills or nil,
+      avgDps=seconds>0 and r.damage.total/seconds or nil,avgHps=seconds>0 and r.heal.total/seconds or nil,
+      peakDps=not r.partial and r.damage.peak or nil,peakHps=not r.partial and r.heal.peak or nil}
+  end
+  result.nextOffset=#s.skillRows>offset+limit and offset+limit or nil
+  return result
 end
 function M:modifier(logger,m,at)
   if not self.enabled or not logger or not m then return end
@@ -96,14 +223,15 @@ function M:modifier(logger,m,at)
   if not s or s.done then return end
   at=clock(at)
   if at then s.time=math.max(s.time,at) end
+  local n=math.abs(delta)
+  local field=heal and 'heal' or 'damage'
+  self:skillModifier(s,source,field,n,at)
   local row=s.rows[key]
   if not row then
     if s.count>=MAX_ROWS then s.omitted=s.omitted+1;return end
     row={id=id,name=name,token=token,playerSide=player,damage=meter(),heal=meter(),key=key}
     s.count=s.count+1;s.rows[key]=row
   end
-  local n=math.abs(delta)
-  local field=heal and 'heal' or 'damage'
   s[field]=s[field]+n
   if not record(row[field],n,at) then s.missingTiming=s.missingTiming+1 end
 end
@@ -128,6 +256,7 @@ function M:enable()
       end
     end)
     F.on(self,'modifier',function(l,m,_,_,_,at) self:modifier(l,m,at) end)
+    self:attachSkills()
   end)
   if not ok then self:disable(); self.error=tostring(err); error(err,0) end
   self:update()
