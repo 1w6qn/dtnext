@@ -155,6 +155,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
             b!("showRoute", true),
             b!("highlight", true),
             i!("refreshMs", 100, 50, 500, 50),
+            choices!("position", "right-top", "right-top", "left-top", "right-middle", "left-middle"),
         ],
     ),
     (

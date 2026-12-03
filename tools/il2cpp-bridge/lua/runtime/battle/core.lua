@@ -135,6 +135,26 @@ function B.presentInspector(panel,model,fallback)
   panel.root,panel.text,panel.owner=panel.view.root,panel.view.nameText,ui
 end
 function B.panel(id,x,y,w,h) return {id=id,x=x,y=y,w=w,h=h,nextBuild=0} end
+function B.enemyCardLayout(placement,width,height)
+  local right=placement~='left-top' and placement~='left-middle'
+  local middle=placement=='right-middle' or placement=='left-middle'
+  local scale=math.min(1,math.max(1,width-48)/430,math.max(1,height-(middle and 48 or 182))/310)
+  return right and 1 or 0,middle and .5 or 1,right and -24 or 24,middle and 0 or -158,scale
+end
+function B.placeEnemyCard(root,placement)
+  local r=root.transform
+  local parent=B.get(r.parent,'rect')
+  local x,y,dx,dy,scale=B.enemyCardLayout(placement,B.get(parent,'width',1024),B.get(parent,'height',576))
+  local U=CS.UnityEngine
+  local a=r.anchorMin
+  if a.x~=x or a.y~=y then
+    local position=U.Vector2(x,y)
+    r.anchorMin=position;r.anchorMax=position;r.pivot=position
+  end
+  local d=r.anchoredPosition
+  if d.x~=dx or d.y~=dy then r.anchoredPosition=U.Vector2(dx,dy) end
+  if math.abs(r.localScale.x-scale)>.0001 then r.localScale=U.Vector3(scale,scale,1) end
+end
 function B.show(panel,value)
   local _,ui=B.context()
   if panel.owner and panel.owner~=ui then B.destroy(panel) end
@@ -171,6 +191,7 @@ function B.show(panel,value)
     t.horizontalOverflow=U.HorizontalWrapMode.Wrap; t.verticalOverflow=U.VerticalWrapMode.Truncate
     local shadow=root:AddComponent(typeof(U.UI.Shadow)); shadow.effectColor=U.Color(0,0,0,.9); shadow.effectDistance=U.Vector2(1,-1)
   end
+  if panel.placement then B.placeEnemyCard(panel.root,panel.placement) end
   if not panel.root.activeSelf then panel.root:SetActive(true) end
   value=tostring(value); if panel.text.text~=value then panel.text.text=value end
 end

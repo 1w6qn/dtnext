@@ -289,6 +289,7 @@ function E:updateCard(ui,model)
     if not ok then self:destroy(); error(err,0) end
     if not self.root then return end
   end
+  B.placeEnemyCard(self.root,model.position)
   active(self.root,true); setText(self.nameText,model.name); setText(self.hpText,stat(model.hp)..' / '..stat(model.maxHp))
   local key=hotkey('enemyInspect','Z'); setText(self.inspectHint,key..' 查看中  ·  松开 '..key..' 收起')
   local ratio=model.maxHp and model.maxHp>0 and math.max(0,math.min(1,(model.hp or 0)/model.maxHp)) or 0
