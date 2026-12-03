@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use crate::level::{Enemy, Stage, Waypoint};
 use crate::model::{Action, Cell, Deploy, Goal};
-use crate::roster::{Operator, SpType, Trigger};
+use crate::roster::{DpUpkeep, Operator, SpType, Trigger};
 
 const STEP: f64 = 0.25;
 const MAX_SECONDS: usize = 3600;
@@ -10,6 +10,7 @@ const MAX_SECONDS: usize = 3600;
 pub struct Battle<'a> {
     pub stage: &'a Stage,
     pub roster: &'a [Operator],
+    pub upkeep: &'a [Option<DpUpkeep>],
     pub expected: usize,
     max_actions: usize,
     max_seconds: f64,
@@ -72,6 +73,12 @@ struct Unit {
     placed_at: f64,
     skill_until: f64,
     powered_strike: bool,
+    upkeep: Option<ActiveUpkeep>,
+}
+
+struct ActiveUpkeep {
+    cost: DpUpkeep,
+    next: f64,
 }
 
 struct Mob<'a> {
@@ -155,6 +162,7 @@ impl<'a> Battle<'a> {
     pub fn new(
         stage: &'a Stage,
         roster: &'a [Operator],
+        upkeep: &'a [Option<DpUpkeep>],
         max_actions: usize,
         max_seconds: f64,
     ) -> Self {
@@ -181,6 +189,7 @@ impl<'a> Battle<'a> {
         Self {
             stage,
             roster,
+            upkeep,
             expected: stage.waves.iter().map(|w| w.spawns.len()).sum(),
             max_actions,
             max_seconds,
@@ -206,6 +215,7 @@ impl<'a> Battle<'a> {
         let mut mobs = Vec::new();
         let mut dp = stage.initial_dp;
         let mut next_dp = f64::from(stage.dp_interval);
+        let mut next_upkeep = f64::INFINITY;
         let mut wave_index = 0;
         let mut wave_start = 0.0;
         let mut next_spawn = 0;
@@ -246,6 +256,35 @@ impl<'a> Battle<'a> {
                 dp = (dp + points as f32).min(stage.max_dp);
                 next_dp += points * interval;
             }
+            if now + 1e-8 >= next_upkeep {
+                next_upkeep = f64::INFINITY;
+                for unit in &mut units {
+                    let Some(upkeep) = &mut unit.upkeep else {
+                        continue;
+                    };
+                    if unit.hp <= 0.0 {
+                        continue;
+                    }
+                    if now + 1e-8 >= upkeep.next {
+                        // No simulated status consumes Lee's shield, so charge only its first purchase.
+                        let amount = if let Some(cost) =
+                            upkeep.cost.shield_cost.filter(|&cost| dp >= cost)
+                        {
+                            upkeep.cost.shield_cost = None;
+                            cost
+                        } else {
+                            upkeep.cost.amount
+                        };
+                        if dp < amount {
+                            unit.hp = 0.0;
+                            continue;
+                        }
+                        dp -= amount;
+                        upkeep.next += upkeep.cost.interval;
+                    }
+                    next_upkeep = next_upkeep.min(upkeep.next);
+                }
+            }
             // 同一刻只下一个干员，输出的顺序可按游戏内操作逐步执行。
             if let Some(&choice) = plan.get(units.len()) {
                 let op = &self.roster[choice.operator];
@@ -256,6 +295,11 @@ impl<'a> Battle<'a> {
                     && units.iter().filter(|u| u.hp > 0.0).count() < stage.deploy_limit
                 {
                     dp -= op.cost as f32;
+                    let upkeep = self.upkeep[choice.operator].map(|cost| {
+                        let next = now + cost.interval;
+                        next_upkeep = next_upkeep.min(next);
+                        ActiveUpkeep { cost, next }
+                    });
                     units.push(Unit {
                         choice,
                         range: attack_cells(op, choice).collect(),
@@ -265,6 +309,7 @@ impl<'a> Battle<'a> {
                         placed_at: now,
                         skill_until: -1.0,
                         powered_strike: false,
+                        upkeep,
                     });
                     result.actions.push(Action::Deploy { at: now, choice });
                 }
@@ -367,9 +412,9 @@ impl<'a> Battle<'a> {
                     .map(|(i, _)| i);
             }
             let unit = &mut units[index];
-            if let Some(skill) = ready_skill.filter(|skill| {
-                skill.dp > 0 || heal_target.is_some() || enemy_target.is_some()
-            }) {
+            if let Some(skill) = ready_skill
+                .filter(|skill| skill.dp > 0 || heal_target.is_some() || enemy_target.is_some())
+            {
                 unit.sp = 0.0;
                 unit.skill_until = now + skill.duration;
                 unit.powered_strike = skill.duration <= 0.0

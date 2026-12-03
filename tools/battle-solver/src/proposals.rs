@@ -1,6 +1,6 @@
 use crate::level::Geometry;
 use crate::model::{Cell, Deploy, Direction, Placement};
-use crate::roster::Operator;
+use crate::roster::{DpUpkeep, Operator};
 use crate::simulation::attack_cells;
 use dtnext_data::{Package, Record};
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,15 +220,28 @@ fn blackboard(row: Option<Record<'_>>) -> BTreeMap<&str, f64> {
         .collect()
 }
 
-pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> f64 {
+pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> Option<DpUpkeep> {
     if op.sub_profession != "merchant" {
-        return 0.0;
+        return None;
     }
     let trait_cost = |row| {
         let board = blackboard(row);
         let interval = *board.get("interval")?;
         let cost = -*board.get("cost")?;
-        (interval > 0.0).then(|| cost.max(0.0) / interval)
+        (interval.is_finite() && interval > 0.0 && cost.is_finite())
+            .then(|| (cost.max(0.0) as f32, interval))
+    };
+    let shield_amount = |row| {
+        let cost = -*blackboard(row).get("extra_cost")?;
+        (cost.is_finite() && cost > 0.0).then_some(cost as f32)
+    };
+    let char_data = character(pkg, op);
+    let lee = op.char_id == "char_322_lmlee";
+    let mut shield_cost = if lee {
+        let talent = char_data.and_then(|row| row.list("Talents")?.table(1));
+        shield_amount(unlocked(talent, op))
+    } else {
+        None
     };
     let parts = op
         .module_id
@@ -241,6 +254,7 @@ pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> f64 {
                 .find(|phase| phase.i64("EquipLevel") == Some(i64::from(op.module_level)))
         })
         .and_then(|phase| phase.list("Parts"));
+    let mut upkeep = None;
     if let Some(parts) = parts {
         for part in (0..parts.len()).filter_map(|i| parts.table(i)) {
             if part.bool("IsToken") == Some(true)
@@ -250,16 +264,27 @@ pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> f64 {
             {
                 continue;
             }
-            if let Some(cost) = trait_cost(unlocked(part.table("OverrideTraitDataBundle"), op)) {
-                return cost;
+            if upkeep.is_none() {
+                upkeep = trait_cost(unlocked(part.table("OverrideTraitDataBundle"), op));
+            }
+            // TALENT_DATA_ONLY for Lee's second talent can change the shield's price.
+            if lee && part.i64("Target") == Some(4) {
+                let upgrade = unlocked(part.table("AddOrOverrideTalentDataBundle"), op)
+                    .filter(|row| row.i64("TalentIndex") == Some(1));
+                if let Some(cost) = shield_amount(upgrade) {
+                    shield_cost = Some(cost);
+                }
             }
         }
     }
-    trait_cost(unlocked(
-        character(pkg, op).and_then(|r| r.table("Trait")),
-        op,
-    ))
-    .unwrap_or_default()
+    let (amount, interval) = upkeep.or_else(|| {
+        trait_cost(unlocked(char_data.and_then(|row| row.table("Trait")), op))
+    })?;
+    Some(DpUpkeep {
+        amount,
+        interval,
+        shield_cost,
+    })
 }
 
 fn contains(text: &str, phrases: &[&str]) -> bool {
@@ -517,7 +542,7 @@ fn rating(pkg: &Package, op: &Operator, horizon: f64, first_wave: f64) -> Rating
         * (1.0 + op.res.max(0.0) / 100.0))
         .sqrt();
     let drain = if sub == "merchant" {
-        merchant_upkeep(pkg, op)
+        merchant_upkeep(pkg, op).map_or(0.0, DpUpkeep::rate)
     } else {
         (-get("cost", 0.0)).max(0.0) / get("interval", 1.0).max(0.1)
     };
