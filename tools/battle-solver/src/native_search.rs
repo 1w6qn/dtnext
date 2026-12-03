@@ -16,6 +16,18 @@ use crate::roster::Operator;
 use crate::simulation::attack_cells;
 use crate::{member, proposals, verify, Args};
 
+pub(crate) fn set_phase_guards(report: &mut Value, enemies: &[String], skills: Vec<&String>) {
+    let squad: BTreeSet<_> = report["squad"].as_array().into_iter().flatten()
+        .filter_map(|row| row["charId"].as_str()).collect();
+    let mut seen = BTreeSet::new();
+    let candidates: Vec<_> = skills.into_iter().map(String::as_str)
+        .filter(|id| squad.contains(id) && seen.insert(*id)).take(12).collect();
+    if !candidates.is_empty() {
+        let phase = json!({"enemies": enemies, "skills": candidates});
+        report["phaseGuards"] = phase;
+    }
+}
+
 fn deploy_times(map: &Geometry, units: &[Operator], actions: &[Deploy]) -> Vec<f64> {
     let mut spent = 0.0;
     let mut at: f64 = 0.0;
@@ -1091,7 +1103,7 @@ pub fn solve(
                         .map(|d| &units[d.operator].char_id)
                         .collect();
                     if long_fight && horizon.is_none() && !guards.is_empty() {
-                        report["phaseGuards"] = json!({"enemies":lane.enemies,"skills":guards});
+                        set_phase_guards(&mut report, &lane.enemies, guards);
                     }
                 }
                 add_reserves(&mut report, &reserves, map, &units, &policies, &plan, cap);
@@ -1266,4 +1278,22 @@ pub fn solve(
         }
     }
     best.context("预算内没有可部署的不同候选")
+}
+
+
+#[cfg(test)]
+mod phase_guard_tests {
+    use super::*;
+
+    #[test]
+    fn guards_only_reference_distinct_final_squad_members() {
+        let a = "deployed".to_owned();
+        let dropped = "pruned-from-deck".to_owned();
+        let mut candidate = json!({"squad":[{"charId": a}]});
+        set_phase_guards(&mut candidate, &["boss".into()], vec![&dropped, &a, &a]);
+        assert_eq!(candidate["phaseGuards"], json!({"enemies":["boss"],"skills":["deployed"]}));
+        let mut empty = json!({"squad":[{"charId": a}]});
+        set_phase_guards(&mut empty, &["boss".into()], vec![&dropped]);
+        assert!(empty.get("phaseGuards").is_none());
+    }
 }

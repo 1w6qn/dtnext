@@ -749,7 +749,7 @@ impl<'a> BurstPool<'a> {
             .collect();
         if let Some(lane) = self.map.routes.iter().max_by(|a, b| a.hp.total_cmp(&b.hp)) {
             if !guard.is_empty() {
-                report["phaseGuards"] = json!({"enemies":lane.enemies,"skills":guard});
+                crate::native_search::set_phase_guards(report, &lane.enemies, guard);
             }
         }
     }
