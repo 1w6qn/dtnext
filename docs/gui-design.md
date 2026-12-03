@@ -63,6 +63,13 @@ pwsh -NoProfile -STA -File scripts/start-gui.ps1
 
 桌面实例默认使用 `18443 / 18444`，只绑定 IPv4 回环。工作目录是 `run/native-gui/<发布 ID>/normal` 或 `maxed`，不复用 `run/client-service` 存档。首次启动满配测试档会按该发布建档；再次启动不会补发或重置。本机只有一个桌面控制台可管理这些存档；停服会等待 Rust 服务写最终快照，不终止外部服务或游戏。点击官服/私服按钮才会调用原客户端切换脚本并更新游戏目录中的插件配置；不会自动安装或更新桥。首次缺少二进制时在「工具 → 项目维护」构建。
 
+### GPUI 预览入口
+
+`start-gpui.cmd` 启动独立的 Rust GPUI 窗口，现覆盖本机服务启停、资源发布选择、历史活动导出、原生战斗求解、回放 JSON 检查、离线基建规划和客户端/服务只读诊断。资源、名单、Worker 和临时目录仍走相同的版本与非 C 盘约束。GUI 不改存档；原生复验仍复用已有求解器适配器。
+
+WinForms 的 `start-gui.cmd` 仍是默认入口。客户端切服和启动、插件修改、历史活动漫游和存档管理尚未迁移，可在 GPUI 内选择「原控制台」。GPUI 本机服务默认绑定回环，使用与 WinForms 隔离的存档，管理面只读。GPUI 使用独立 Cargo 工程，Windows 首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK，不影响原有服务端的 MinGW 构建。`start-gpui.cmd -BuildOnly` 仅编译，依赖缓存后可加 `-Offline`。GPUI 的编译产物与运行报告分别位于 D 盘仓库的 `target/gpui` 与 `run/native-gpui`。
+
+
 ## 游戏内 Lua 控制台
 
 顶层配置 `client_lua_console = true` 且游戏服务绑定 IPv4 回环时，`HEAD /dtnext/client-lua-console/v1` 返回协议能力。开发启动脚本会启用；其他配置默认关闭。仅当前本机私服会话完成同步且匹配原生路由、探测成功，F8「日常 → Lua 控制台」才出现；切服或隐藏时清理会话输入、输出与探测。内置命令查询场景、服务、插件状态和已加载的本地插件面板，不执行任意脚本，也不授予 WebUI 管理权限。
