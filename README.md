@@ -70,7 +70,7 @@ Windows 下也可双击仓库根目录的 `start-private.cmd` 执行私服构建
 | `crates/dtnext-rules`、`dtnext-data` | 游戏规则与内容包查询 |
 | `crates/dtnext-contract`、`contracts/` | 协议契约、清单与生成代码 |
 | `crates/dtnext-social`、`dtnext-mail`、`dtnext-manage` | 社交、邮件与管理面 |
-| `crates/dtnext-bench`、`scripts/` | 压测、构建与本机操作 |
+| `tools/dtnext-bench`、`scripts/` | 压测、构建与本机操作 |
 | `tools/` | 数据打包、契约生成、APK 与客户端工具 |
 
 ## 开发与文档

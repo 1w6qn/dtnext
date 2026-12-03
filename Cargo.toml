@@ -4,7 +4,7 @@ members = [
     "crates/dtnext-core",
     "crates/dtnext-net",
     "crates/dtnext-bin",
-    "crates/dtnext-bench",
+    "tools/dtnext-bench",
     "crates/dtnext-data",
     "crates/dtnext-contract",
     "crates/dtnext-state",
