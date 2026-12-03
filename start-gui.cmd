@@ -1,6 +1,8 @@
 @echo off
 setlocal
-pushd "%~dp0"
-pwsh.exe -NoLogo -NoProfile -STA -File "%~dp0scripts\start-gui.ps1" %*
-if errorlevel 1 pause
+pushd "%~dp0" || exit /b 1
+pwsh.exe -NoLogo -NoProfile -File "%~dp0scripts\start-gpui.ps1" %*
+set "result=%errorlevel%"
 popd
+if not "%result%"=="0" pause
+exit /b %result%

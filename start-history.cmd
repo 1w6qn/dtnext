@@ -7,7 +7,7 @@ if errorlevel 1 (
     exit /b 1
 )
 pushd "%~dp0"
-pwsh -NoProfile -STA -File "%~dp0scripts\start-client.ps1" -Mode History %*
+pwsh -NoLogo -NoProfile -File "%~dp0scripts\start-gpui.ps1" -History %*
 set "exitCode=%errorlevel%"
 popd
 if not "%exitCode%"=="0" pause

@@ -11,6 +11,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService)) {
+    $gpui = @{ History = $true }
+    foreach ($key in @('GameDir','InstallStatePath','Package','ServerExe','AssetRoot','HistoryRoot','MainWorkDir','StartupTimeoutSeconds')) {
+        if ($PSBoundParameters.ContainsKey($key)) { $gpui[$key] = $PSBoundParameters[$key] }
+    }
+    & (Join-Path $PSScriptRoot 'start-gpui.ps1') @gpui
+    exit $LASTEXITCODE
+}
 if (-not $AssetRoot) { $AssetRoot = Join-Path $repo 'data/resource-cache/resource-history' }
 if (-not $HistoryRoot) { $HistoryRoot = Join-Path $repo 'run/activity-history' }
 if (-not $MainWorkDir) { $MainWorkDir = Join-Path $repo 'run/client-service' }
@@ -67,7 +75,6 @@ function Invoke-HistoryQuery([string[]]$Command) {
         $err = $child.StandardError.ReadToEndAsync()
         $until = [DateTime]::UtcNow.AddMinutes(3)
         while (-not $child.WaitForExit(80)) {
-            if ($script:form) { [Windows.Forms.Application]::DoEvents() }
             if ([DateTime]::UtcNow -ge $until) {
                 $child.Kill()
                 throw '历史活动检查超时；未启动服务。'
@@ -91,7 +98,6 @@ function Get-HistoryCheck([string]$Id, [string]$Name, [int]$AtDay, [bool]$InRewa
     Invoke-HistoryQuery $cmd
 }
 
-$script:form = $null
 $catalogArgs = @('--package', $Package, '--history-list', '--history-list-json')
 if ($List) {
     Invoke-HistoryQuery $catalogArgs | ConvertTo-Json -Depth 8
@@ -103,10 +109,6 @@ if ($CheckActivity) {
 }
 
 if (-not $IsWindows) { throw '历史活动图形启动器仅支持 Windows。' }
-if (-not ($EnterActivity -or $VerifyActivityService)) {
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -AssemblyName System.Drawing
-}
 if (-not $VerifyActivityService) {
 if (-not $InstallStatePath) { $InstallStatePath = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json' }
 $InstallStatePath = (Resolve-Path -LiteralPath $InstallStatePath).Path
@@ -215,7 +217,6 @@ function Start-Roam($Plan, [string[]]$Roster, [switch]$VerifyOnly) {
                 $ready = $time.status -eq 0 -and $time.data.serverTime -eq $Plan.time -and
                     $version.clientVersion -ceq $Plan.assets.clientVersion -and $version.resVersion -ceq $Plan.assets.resVersion
             } catch { $ready = $false }
-            if ($script:form) { [Windows.Forms.Application]::DoEvents() }
             if (-not $ready) { Start-Sleep -Milliseconds 180 }
         } until ($ready -or [DateTime]::UtcNow -ge $until)
         if (-not $ready -or $child.HasExited) { throw '漫游未通过时钟和资源版本检查。' }
@@ -284,132 +285,4 @@ if ($EnterActivity -or $VerifyActivityService) {
         if ($taken) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
     }
-}
-$mutexTaken = $false
-try {
-    try { $mutexTaken = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mutexTaken = $true }
-    if (-not $mutexTaken) { throw '历史活动启动器已打开。' }
-    $catalog = Invoke-HistoryQuery $catalogArgs
-    $script:form = [Windows.Forms.Form]::new()
-    $form.Text = 'DoctorateNext | 历史活动漫游'
-    $form.ClientSize = [Drawing.Size]::new(900,560)
-    $form.MinimumSize = [Drawing.Size]::new(760,430)
-    $form.StartPosition = 'CenterScreen'
-    $form.Font = [Drawing.Font]::new('Microsoft YaHei UI',10)
-    $layout = [Windows.Forms.TableLayoutPanel]::new()
-    $layout.Dock = 'Fill'; $layout.Padding = [Windows.Forms.Padding]::new(12)
-    $layout.ColumnCount = 1; $layout.RowCount = 4
-    $null = $layout.RowStyles.Add([Windows.Forms.RowStyle]::new('Absolute',42))
-    $null = $layout.RowStyles.Add([Windows.Forms.RowStyle]::new('Percent',100))
-    $null = $layout.RowStyles.Add([Windows.Forms.RowStyle]::new('Absolute',42))
-    $null = $layout.RowStyles.Add([Windows.Forms.RowStyle]::new('Absolute',62))
-    $form.Controls.Add($layout)
-    $search = [Windows.Forms.TextBox]::new()
-    $search.Dock = 'Top'; $search.PlaceholderText = '搜索活动名称、类型或期次 ID'
-    $layout.Controls.Add($search,0,0)
-    $grid = [Windows.Forms.DataGridView]::new()
-    $grid.Dock = 'Fill'; $grid.ReadOnly = $true; $grid.MultiSelect = $false
-    $grid.SelectionMode = 'FullRowSelect'; $grid.AllowUserToAddRows = $false
-    $grid.AllowUserToDeleteRows = $false; $grid.RowHeadersVisible = $false; $grid.AutoSizeColumnsMode = 'Fill'
-    foreach ($col in @(@('Name','活动'), @('Date','原期开场（北京时间）'), @('Id','期次 ID'), @('Type','类型'))) {
-        $index = $grid.Columns.Add($col[0],$col[1])
-        $grid.Columns[$index].FillWeight = if ($col[0] -eq 'Name') { 165 } else { 100 }
-        $grid.Columns[$index].SortMode = 'NotSortable'
-    }
-    $layout.Controls.Add($grid,0,1)
-    $toolbar = [Windows.Forms.FlowLayoutPanel]::new()
-    $toolbar.Dock = 'Fill'; $toolbar.WrapContents = $false
-    $slotInput = [Windows.Forms.TextBox]::new()
-    $slotInput.Text = $Slot; $slotInput.Width = 100
-    $slotCaption = [Windows.Forms.Label]::new()
-    $slotCaption.Text = '存档槽'; $slotCaption.AutoSize = $true
-    $phase = [Windows.Forms.ComboBox]::new()
-    $phase.DropDownStyle = 'DropDownList'; $phase.Width = 145
-    $phase.Items.AddRange(@('自动 / 续玩','指定作战日','领奖期'))
-    $phase.SelectedIndex = 0
-    $dayInput = [Windows.Forms.NumericUpDown]::new()
-    $dayInput.Width = 50; $dayInput.Minimum = 1; $dayInput.Maximum = 366; $dayInput.Enabled = $false
-    $check = [Windows.Forms.Button]::new(); $check.AutoSize = $true; $check.Text = '检查就绪'
-    $enter = [Windows.Forms.Button]::new(); $enter.AutoSize = $true; $enter.Text = '进入 / 续玩'
-    $toolbar.Controls.AddRange(@($slotCaption,$slotInput,$phase,$dayInput,$check,$enter))
-    $layout.Controls.Add($toolbar,0,2)
-    $status = [Windows.Forms.TextBox]::new()
-    $status.ReadOnly = $true; $status.Multiline = $true; $status.TabStop = $false
-    $status.Dock = 'Fill'; $status.ScrollBars = 'Vertical'
-    $status.Text = '选择活动后可直接进入。首次会先校验版本，正常退出游戏后还原原连接。'
-    $layout.Controls.Add($status,0,3)
-    $script:busy = $false
-    $script:session = $null
-
-    function Refresh-HistoryGrid {
-        $term = $search.Text.Trim()
-        $grid.Rows.Clear()
-        foreach ($activity in $catalog.activities) {
-            $haystack = @($activity.name,$activity.kind,$activity.id) -join ' '
-            if ($term -and -not $haystack.Contains($term,[StringComparison]::OrdinalIgnoreCase)) { continue }
-            $date = [DateTimeOffset]::FromUnixTimeSeconds($activity.start).ToOffset([TimeSpan]::FromHours(8)).ToString('yyyy-MM-dd HH:mm')
-            $label = if ($activity.name) { $activity.name } else { $activity.id }
-            $index = $grid.Rows.Add([object[]]@($label,$date,$activity.id,$activity.kind))
-            $grid.Rows[$index].Tag = $activity.id
-        }
-    }
-
-    function Set-HistoryBusy([bool]$Value) {
-        $script:busy = $Value
-        $grid.Enabled = -not $Value; $search.Enabled = -not $Value; $toolbar.Enabled = -not $Value
-    }
-
-    function Invoke-SelectedHistory([bool]$Launch) {
-        if ($script:busy -or $null -eq $grid.CurrentRow) { return }
-        Set-HistoryBusy $true
-        try {
-            $status.Text = '正在核对所选活动、存档和资源清单…'
-            $d = if ($phase.SelectedIndex -eq 1) { [int]$dayInput.Value } else { 0 }
-            $plan = Get-HistoryCheck $grid.CurrentRow.Tag $slotInput.Text $d ($phase.SelectedIndex -eq 2)
-            Assert-Client $plan
-            $stateText = if ($null -eq $plan.savedTime) { '新存档' } else { '继续已有存档' }
-            $status.Text = "$stateText；客户端 $($plan.assets.clientVersion)，资源 $($plan.assets.resVersion)。资源包在游戏内按需加载。"
-            if ($Launch) {
-                if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '请先正常退出游戏。' }
-                $roster = @()
-                if ($null -eq $plan.savedTime) {
-                    try { $roster = @(Get-MainRoster) } catch {
-                        $answer = [Windows.Forms.MessageBox]::Show($form,'未能从正在运行的常规本机私服读取阵容。改用初始阵容进入？','历史活动阵容','YesNo','Question')
-                        if ($answer -ne 'Yes') { return }
-                    }
-                }
-                $status.Text = '漫游版本验证通过，正在启动游戏…'
-                $script:session = Start-Roam $plan $roster
-                $status.Text = "$($plan.activity) 正在漫游。正常退出游戏后将保存进度并恢复原连接。"
-            }
-        } catch { $status.Text = $_.Exception.Message }
-        finally { if (-not $script:session) { Set-HistoryBusy $false } }
-    }
-
-    $search.Add_TextChanged({ Refresh-HistoryGrid })
-    $phase.Add_SelectedIndexChanged({ $dayInput.Enabled = $phase.SelectedIndex -eq 1 })
-    $check.Add_Click({ Invoke-SelectedHistory $false })
-    $enter.Add_Click({ Invoke-SelectedHistory $true })
-    $grid.Add_CellDoubleClick({ param($sender,$e) if ($e.RowIndex -ge 0) { Invoke-SelectedHistory $true } })
-    $form.Add_FormClosing({ param($sender,$e) if ($script:busy) { $e.Cancel = $true } })
-    $timer = [Windows.Forms.Timer]::new()
-    $timer.Interval = 750
-    $timer.Add_Tick({
-        if (-not $script:session -or -not $script:session.Launch.Game.HasExited -or
-            (Get-Process Arknights -ErrorAction SilentlyContinue)) { return }
-        $session = $script:session
-        $script:session = $null
-        $issues = @()
-        try { Stop-RoamServer $session.Server } catch { $issues += $_.Exception.Message }
-        try { Restore-Client $session.Launch } catch { $issues += $_.Exception.Message }
-        $session.Launch.Game.Dispose()
-        $status.Text = if ($issues) { $issues -join '；' } else { '已保存漫游进度并恢复原连接。同一期、同槽可续玩。' }
-        Set-HistoryBusy $false
-    })
-    Refresh-HistoryGrid
-    $timer.Start()
-    try { $null = $form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }
-} finally {
-    if ($mutexTaken) { $mutex.ReleaseMutex() }
-    $mutex.Dispose()
 }
