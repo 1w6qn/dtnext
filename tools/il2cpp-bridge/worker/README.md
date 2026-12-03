@@ -333,6 +333,16 @@ worker 也会拒绝没有精确版本预检证据的旧版显式 override stage�
 当前没有启用 checkin 的原生生产 provider，也没有提交任何网络战斗结算。
 checkin 的新增消费入口为显式离线调用，保留默认combat行为与现有工作树改动。
 
+### 离线回退后继续操作的验收探针
+
+`verify-replay-branch.ps1` 使用 1-7 已准备的原生任务（第一步部署克洛丝，第二步部署玫兰莎）。它重建同一前缀两次作为对照，再重建第三次，取消原生代理并尝试走原生队列撤退克洛丝。只有撤退写入原生日志、原录像第二步未执行、两次对照结果一致才算通过。这是离线探针，不是回退当前客户端，也未覆盖两个操作同帧的回退。
+
+```powershell
+pwsh -File tools/il2cpp-bridge/worker/verify-replay-branch.ps1 -Stage $stage -PreparedTask $replayTask -Output D:/develop/DoctorateNext/tmp/new-branch-probe -PrepareOnly
+```
+
+`-PrepareOnly` 不启动 Worker；要验收原生分支，在允许隔离 Worker 写入 D: 日志的本地环境中移除该开关，另选一个新输出目录。生成和 Lua 编译均已通过；本次通过受限执行环境启动时，Unity 未能打开日志文件，未进入战斗。
+
 ### 独立 Worker：推演依赖与可精简项
 
 这里把「不参与战斗规则」「可从无渲染 Worker 移除」「移除后能提速」分开判断。默认路线是独立离线回放，不含账号登录、插件 UI 或线上结算。
