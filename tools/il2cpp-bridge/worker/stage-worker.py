@@ -461,7 +461,11 @@ def prepare(game_dir: Path, worker_exe: Path, output: Path,
         for item in walk_regular(data_dir / folder):
             add(item, Path("worker_Data") / item.relative_to(data_dir))
     regular(data_dir / "il2cpp_data" / "Metadata" / "global-metadata.dat")
-    for name in ("xlua.dll", "lib_burst_generated.dll"):
+    plugins = ["xlua.dll", "lib_burst_generated.dll"]
+    if local_avg_controller:
+        # Scheduled battle stories initialize the original VideoManager even with audio disabled.
+        plugins.extend(("cri_ware_unity.dll", "cri_mana_vpx.dll"))
+    for name in plugins:
         add(data_dir / "Plugins" / "x86_64" / name,
             Path("worker_Data") / "Plugins" / "x86_64" / name)
 
@@ -827,7 +831,7 @@ def main(argv=None) -> int:
     parser.add_argument("--local-audio-options", action="store_true",
                         help="Also expose the typed local AudioOptions and its original references for native scene audio-listener setup; requires --local-resources")
     parser.add_argument("--local-avg-controller", action="store_true",
-                        help="Expose the original AVGController prefab for explicit owned-worker instantiation; requires --local-resources")
+                        help="Stage the original AVGController prefab and its CRI video plugins; requires --local-resources")
     parser.add_argument("--local-grading-options", action="store_true",
                         help="Expose the original typed GradingOptions used by native effects; requires --local-resources")
     parser.add_argument("--battle-scene-profile", choices=("main-01-07",),

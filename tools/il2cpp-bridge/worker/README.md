@@ -67,6 +67,30 @@ packageName为空。没有将这些离线会话字段伪装为可提交的在线
 Python工具完整回归 **170项通过、无跳过**，原始录像准备器 **9项通过**。
 下文保留各阶段的初始化与故障排除证据。
 
+## 玩法开局快照
+
+主线和常规活动从原生 `StageDB` 读取关卡。带 `STORY` 行为的战斗会用原生 VideoManager，
+`stage-worker.py --local-avg-controller` 随 AVG prefab 复制对应客户端的两份 CRI 视频插件。
+
+多玩法回放使用 `--experimental --presentation-profile minimal`。V079 的场景准备入口接收
+`--roguelike-topic-table`、`--crisis-season`（可重复）或 `--climb-tower-table`，并核对相应玩法的
+关卡、场景及专用资源依赖。可重复传 `--stage <完整关卡ID>` 定向准备。[场景准备脚本](../../battle-solver/prepare_mainline_scenes.py)
+
+| 玩法 | 参数 | `gameMode` | `nativeInput` |
+| --- | --- | --- | --- |
+| 集成战略普通战斗 | `--roguelike-context` | `ROGUELIKE` | 生效的 `RoguelikeInput`，包含 `hp`、`maxHp`、`shield`、`outerBuffs`、`relicBuffs`、`extraBuffs`、`meta` |
+| 危机合约 V1 / V2 | `--mode-context` | `CRISIS` | `stage` 含同季关卡记录的 `stageId`、`levelId`，V2 另含 `mapId`。`packedRunes` 含本场选择的原生规则 |
+| 保全派驻 | `--mode-context` | `LEGION` | `legionInput` 含开局生效的 `professionSkillPart`、`trapInfos`，`packedRunes` 含本场附加的原生规则 |
+
+快照是 UTF-8 JSON，顶层字段为 `schemaVersion`（值 1）、`requestSha256`（准备好的请求文件 SHA-256）、
+`resolvedLevelId`（同请求）、`gameMode`、`nativeInput`。危机合约和保全派驻的 `packedRunes` 使用
+`PackedRuneData`，条目 ID 依次对应 Journal 的 `runeList`。集成战略的 `meta` 使用同场生效的原生数据，
+包含临时干员、角色效果、骰子、宝箱、认知和模式。特殊对决、续战快照及替换关卡仍需单独的运行时支持。
+
+省略检查点参数会执行整场严格回放。观察和预测使用同一份快照，预测核对检查点中的原生开局输入哈希。
+结果仅描述该场离线战斗，玩法的后续流程仍经各自的客户端与服务端协议推进。
+卫戍协议的原生地图和回合走独立的多场景入口。[卫戍协议离线 worker](../../stronghold-lab/README.md#离线原生首轮接入)
+
 ## 2026-11-15 已通过的真实引擎验证
 
 用户提供的官方支持包完整 MD5 为 `b1b27638be78bae6afcab791e4f88fe0`，
