@@ -39,6 +39,8 @@ $worker = "D:/workers/v079/slot-0"
 
 轻量模拟按内容包的特性和已装模组定期扣除行商的费用。费用不足时，行商自动撤退并释放部署名额。老鲤首次获得「有备无患」护盾时的替代扣费也计入模型。护盾被晕眩或冻结消耗后的再次扣费由原生验证覆盖。[老鲤天赋与模组，修订 435020](https://prts.wiki/index.php?oldid=435020)
 
+战术演习的击杀回费从关卡全局效果读取。击杀后增加的费用可用于后续部署，仍受关卡费用上限约束。V079 的 LS-4 每次击杀回 3 费。[LS-4 关卡说明](https://prts.wiki/w/LS-4)
+
 ```powershell
 .\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
 ```
