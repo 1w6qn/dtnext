@@ -360,14 +360,14 @@ assert(audioOptions:GetType().FullName=='Torappu.Audio.AudioOptions')
 local avgPrefab=assert(U.Resources.Load('dtnext-worker/avg-controller'),'original AVG prefab alias missing')
 assert(avgPrefab:GetType().FullName=='UnityEngine.GameObject' and avgPrefab.name=='AVGController','wrong original AVG prefab')
 local scheduledStory=false
-if workerPredefinedSquad then
- for wi=0,level.waves.Length-1 do
-  local fragments=level.waves[wi].fragments
-  for fi=0,(fragments and fragments.Length or 0)-1 do
-   local actions=fragments[fi].actions
-   for ai=0,(actions and actions.Length or 0)-1 do
-    if actions[ai].actionType:ToString()=='STORY' then scheduledStory=true end
-   end
+-- Story actions are scheduled by LevelData independently of how the squad was built.
+-- Initialize the original host for ordinary player teams too, without skipping events.
+for wi=0,level.waves.Length-1 do
+ local fragments=level.waves[wi].fragments
+ for fi=0,(fragments and fragments.Length or 0)-1 do
+  local actions=fragments[fi].actions
+  for ai=0,(actions and actions.Length or 0)-1 do
+   if actions[ai].actionType:ToString()=='STORY' then scheduledStory=true end
   end
  end
 end
@@ -523,6 +523,7 @@ assert(selectedOptionalRuneCount==0 or nativeRuneCount>0,'selected optional rune
 assert(controller.gameMode.allowManualTick,'loaded mode does not permit manual tick')
 rows[1]='native-replay-load-v1'
 rows[#rows+1]='nativeAVGControllerInstantiated=true'
+rows[#rows+1]='nativeStoryHost='..tostring(scheduledStory)
 rows[#rows+1]='nativeAVGRootHidden=true'
 rows[#rows+1]='levelId='..level.levelId
 rows[#rows+1]='mapWidth='..level.mapData.width
