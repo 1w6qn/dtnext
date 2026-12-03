@@ -97,6 +97,20 @@ python -B tools/battle-solver/benchmark.py --mode improved --levels $levels --wo
 
 2-4 的冻结名单只有深海色，求解器从实际卡组部署 4 次触手，剩余 4/5 生命。10-2 用两次低费部署守住开局，剩余 2/3 生命。随后加入护送关的滞空威胁估计与出口后备，R8-8 在同一套正式裁判下以 1/3 生命通关，八题全部通过。用原生搜索入口从空场重跑 R8-8，第一个候选即通过严格复放。
 
+## 全息作战矩阵
+
+用同一版本的内容包和原生 worker 求解全息关卡。内容包的 `crisis_v2_table.RecalRuneData` 决定有哪些关卡、每组必须选择的基础指标、互斥的附加指标及分值。国服 V079 包含两批共八关，每关最高 25 分。[全息作战矩阵规则，修订 407538](https://prts.wiki/index.php?title=全息作战矩阵&oldid=407538)
+
+```powershell
+.\target\release\battle-solver.exe matrix-list --package $pkg --score 25
+.\target\release\battle-solver.exe --stage level_recalrune_01-02 --matrix-score 25 --package $pkg --levels $levels --roster $player --verify-with $worker --goal clear --seed 17
+python -B tools/battle-solver/full_matrix.py --solver target/release/battle-solver.exe --package $pkg --levels $levels --roster $player --worker $worker --output tmp/matrix-25-results
+```
+
+将 `matrix-list` 的 JSON 传给场景准备工具的 `--matrix-inventory`，与同版原生 `--scene-overrides` 一起解析矩阵关卡复用的场景。求解使用矩阵自身的 LevelData。可用 `--matrix-selection` 指定另一组同分指标。批跑可重复指定独立的 `--worker`，增大 `--attempts` 并沿用输出目录可以接续使用同一存档和种子重试。
+
+候选使用指标改变后的部署成本、可部署格和敌人路线。原生候选与严格复放分别应用同一组官方指标，核验基础组、互斥和总分。以三星结算确认矩阵计分，原生判定可放行的敌人遵循关卡规则。批跑报告 `report.json` 记录各关通关状态，成功项提供操作表和 BattleReplay。独立运行原生回放时保留同一目录中的 `request.json` 与 `mode-context.json`。
+
 ## 全主线测评
 
 V079 的 753 个作战难度档均已尝试，逐章、逐难度成绩和未判分原因见[全主线实测结果](results-v079.md)。

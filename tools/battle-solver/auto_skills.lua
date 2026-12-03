@@ -1,10 +1,13 @@
 -- Candidate generation only. The ordinary worker replays the resulting Journal independently.
 return function(controller, selected, destination, flags, extraBudget, lastSecond, deployOnReady, redeploy,
     emergencySkills, notBefore, stanceSkills, reserves, guardEnemies, guardSkills, tokenTiles, owners, protectedTypes,
-    relocateDeployments, nightLighting)
+    relocateDeployments, nightLighting, deployAnyReady, stageTool, stageToolTiles, skillTargets)
   emergencySkills, notBefore, stanceSkills, reserves = emergencySkills or {}, notBefore or {}, stanceSkills or {}, reserves or {}
   guardEnemies, guardSkills = guardEnemies or {}, guardSkills or {}
   tokenTiles, owners = tokenTiles or {}, owners or {}
+  stageToolTiles = stageToolTiles or {}
+  skillTargets = skillTargets or {}
+  local watchSkillTargets = next(skillTargets) ~= nil
   protectedTypes = protectedTypes or {}
   local watchProtected = next(protectedTypes) ~= nil
   local watchHealth = next(emergencySkills) ~= nil
@@ -16,6 +19,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   local visitCells, visitList, origins = {}, {}, {}
   local side = controller.playerSide
   local sent, declined, waiting = 0, 0, {}
+  local skillTickets, skillRetryAt = {}, {}
   local replay = controller.replayController
   local pending = assert(replay:GetType():GetField('m_pendingLogs', flags)):GetValue(replay)
   local retry = assert(replay:GetType():GetField('m_readyLogs', flags)):GetValue(replay)
@@ -144,17 +148,13 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
     return false
   end
-  local function scheduleHead(at)
-    local head = ordered[nextPlanned]
-    if not head or pending.Count ~= 0 or retry.Count ~= 0 then return end
+  local function readyOperation(head, at, cards, money)
     local op = head.op
     if head.deployKey then
-      local cards = controller:GetDeck(side).cards
       local ready = false
       for i = 0, size(cards) - 1 do
         local card = cards[i]
         if card and card.uniqueId == head.deployKey then
-          local money = controller:GetCost(side)
           -- Release an occupied square one DP ahead so the two player commands can run in order.
           if card.readyToSpawn or (card.readyToSpawnWithoutCheckCost and card.cost == money + 1) then
             local pos, map = op.pos, controller.map
@@ -178,17 +178,50 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
           break
         end
       end
-      if not ready then return end
+      if not ready then return nil end
     elseif at < op.timestamp then
-      return
+      return nil
     end
-    op.timestamp = at
-    pending:Enqueue(op)
-    nextPlanned = nextPlanned + 1
+    return op
+  end
+  local function schedulePlanned(at)
+    if not ordered[nextPlanned] or pending.Count ~= 0 or retry.Count ~= 0 then return end
+    local cards, money = controller:GetDeck(side).cards, controller:GetCost(side)
+    for i = nextPlanned, deployAnyReady and #ordered or nextPlanned do
+      local head = ordered[i]
+      local op = readyOperation(head, at, cards, money)
+      if op then
+        if i ~= nextPlanned then
+          table.remove(ordered, i)
+          table.insert(ordered, nextPlanned, head)
+        end
+        op.timestamp = at
+        pending:Enqueue(op)
+        nextPlanned = nextPlanned + 1
+        return
+      end
+      if pending.Count ~= 0 then return end
+    end
   end
   local function sameTicket(op)
     return op.signiture.uniqueId == inFlight.key and op.timestamp == inFlight.at
       and json.SerializeObject(op.op) == '0' and op.pos.row == inFlight.row and op.pos.col == inFlight.col
+  end
+  local function settleSkills(at)
+    for i = retry.Count - 1, 0, -1 do
+      local op = retry[i]
+      local ticket = skillTickets[op.signiture.uniqueId]
+      if ticket and op.timestamp == ticket.at and json.SerializeObject(op.op) == '2' then
+        -- Retrying a transiently rejected candidate skill must not hold the deployment queue.
+        if at > ticket.at + 0.12 then
+          retry:RemoveAt(i)
+          skillTickets[op.signiture.uniqueId] = nil
+          waiting[ticket.id] = nil
+          skillRetryAt[ticket.id] = at + 0.5
+          sent, declined = sent - 1, declined + 1
+        end
+      end
+    end
   end
   local function settleTicket(at)
     if not inFlight or at <= inFlight.at then return end
@@ -224,6 +257,54 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     elseif kind == 'stage' then stageDeployCount = stageDeployCount + 1
     else replacements = replacements + 1 end
   end
+  local function deployStageTool(at)
+    if not stageTool or #stageToolTiles == 0 or nextPlanned == 1 or inFlight
+      or pending.Count > 0 or retry.Count > 0 or extraCount() >= extraBudget
+      or at < (nextAttempt[stageTool] or 0) then return end
+    local active, wounded = 0, {}
+    local units = controller.unitManager.characters
+    for i = 0, size(units) - 1 do
+      local unit = units[i]
+      if unit and unit.isAlive and unit.playerSide == side and unit.data then
+        if unit.data.id == stageTool then active = active + 1 end
+        local pos = unit.gridPosition or unit.rootTile
+        if stageTool == 'trap_087_allady' and pos and owners[unit.data.uniqueId] then
+          local hp = unit.hpRatio
+          if type(hp) ~= 'number' then hp = hp:AsFloat() end
+          if hp < 0.85 then wounded[#wounded + 1] = pos end
+        end
+      end
+    end
+    if active >= (stageTool == 'trap_012_mine' and 2 or 1)
+      or (stageTool == 'trap_087_allady' and #wounded == 0) then return end
+    local cards, money = controller:GetDeck(side).cards, controller:GetCost(side)
+    for i = 0, size(cards) - 1 do
+      local card = cards[i]
+      local data = card and card.data
+      if data and data.id == stageTool and data.isToken and data.tokenOrHostUniqueId == 0
+        and (not data.tokenOrHostKey or data.tokenOrHostKey == '') and card.uniqueId < 2147483648
+        and card.readyToSpawn and card.cost <= money then
+        for _, site in ipairs(stageToolTiles) do
+          local near = stageTool ~= 'trap_087_allady'
+          for _, pos in ipairs(wounded) do
+            if math.abs(pos.row - site.row) + math.abs(pos.col - site.col) <= 1 then near = true; break end
+          end
+          local tile = near and controller.map:GetTile(site.row, site.col)
+          if tile and card:CheckBuildable(tile, true, true, false) then
+            local key = card.uniqueId
+            if not stageCards[key] then
+              stageCards[key] = true
+              stageCardEvidence[#stageCardEvidence + 1] = string.format('{"charId":%s,"uniqueId":%u}',
+                json.SerializeObject(stageTool), key)
+            end
+            spawn(at, card, stageTool, site.row, site.col, 0, 'stage')
+            return
+          end
+        end
+      end
+    end
+    nextAttempt[stageTool] = at + 0.5
+  end
   local function tokenOwner(card, cards)
     local data = card.data
     local key = data.tokenOrHostUniqueId
@@ -254,14 +335,14 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       end
     end
     -- The original sequence owns its cards, tiles and DP until its final command is consumed.
-    if inFlight or nextPlanned <= #ordered or pending.Count > 0 or retry.Count > 0
+    if inFlight or (nextPlanned <= #ordered and not deployAnyReady) or pending.Count > 0 or retry.Count > 0
       or extraCount() >= extraBudget or controller:GetRemainingAvailableCharacterCnt(side) <= 0 then return end
     local cards, money = controller:GetDeck(side).cards, controller:GetCost(side)
     for _, id in ipairs(sequence) do
       local original = templates[id]
       local row, col = original.row, original.col
       local reserve = original.reserve and not deployed[id]
-      if (reserve or redeploy and deployed[id]) and not live[id] and row >= 0 and row < controller.map.height
+      if nextPlanned > #ordered and (reserve or redeploy and deployed[id]) and not live[id] and row >= 0 and row < controller.map.height
         and col >= 0 and col < controller.map.width and not occupied[row .. ',' .. col] and at >= (nextAttempt[id] or 0) then
         local tile = controller.map:GetTile(row, col)
         for i = 0, size(cards) - 1 do
@@ -430,11 +511,13 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   local function step(tick)
     if tick % 3 ~= 0 then return end
     local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
-    if deployOnReady and not watchProtected and tick%60==0 then observePaths(at) end
-    if refillEnabled or nightLighting then settleTicket(at) end
+    if deployOnReady and (deployAnyReady or not watchProtected) and tick%60==0 then observePaths(at) end
+    if refillEnabled or nightLighting or stageTool then settleTicket(at) end
+    if deployAnyReady then settleSkills(at) end
     if watchProtected then observeProtected(at) end
     if at > lastSecond then return end
-    if deployOnReady then scheduleHead(at) end
+    if deployOnReady then schedulePlanned(at) end
+    if tick % 15 == 0 then deployStageTool(at) end
     if not inFlight and extraCount() >= extraBudget then return end
     local units = (refillEnabled or watchHealth or at >= firstSkillAt) and controller.unitManager.characters
     if refillEnabled then refill(at, units) end
@@ -442,6 +525,15 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     local threatened = watchHealth and emergency(at, units)
     local guarding = phaseWindow(at)
     if at < firstSkillAt then return end
+    local occupiedByEnemy = {}
+    if watchSkillTargets then
+      local enemies = controller.unitManager.enemies
+      for i = 0, size(enemies) - 1 do
+        local unit = enemies[i]
+        local tile = unit and unit.isAlive and unit.rootTile
+        if tile then occupiedByEnemy[tile.row * 128 + tile.col] = true end
+      end
+    end
     local currentStances = {}
     for i = 0, size(units) - 1 do
       local unit = units[i]
@@ -449,6 +541,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
         local id = unit.data.id
         if stanceOwner[id] == unit then currentStances[id] = unit end
         if selected[id] and extraCount() < extraBudget and at >= (notBefore[id] or 0)
+          and at >= (skillRetryAt[id] or 0)
           and (not guardSkills[id] or guarding)
           and (guardSkills[id] or not emergencySkills[id] or threatened)
           and (not stanceSkills[id] or stanceOwner[id] ~= unit) then
@@ -456,7 +549,13 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
           if skill and waiting[id] and (not skill.spEnough or skill.isAffecting or skill.triggerCnt ~= waiting[id]) then
             waiting[id] = nil
           end
-          if skill and not waiting[id] and skill.spEnough and not skill.isAffecting and skill.owner then
+          local inRange = not skillTargets[id]
+          if not inRange then
+            for tile in pairs(occupiedByEnemy) do
+              if skillTargets[id][tile] then inRange = true; break end
+            end
+          end
+          if inRange and skill and not waiting[id] and skill.spEnough and not skill.isAffecting and skill.owner then
             local ok, ready = pcall(function() return skill:IsOpTriggerable(side) end)
             if ok and ready == true then
               local pos = unit.gridPosition or unit.rootTile
@@ -471,6 +570,9 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
                 pending:Enqueue(scheduled)
               end
               if not inserted then pending:Enqueue(command) end
+              if deployAnyReady then
+                skillTickets[unit.data.uniqueId] = {id=id, at=command.timestamp}
+              end
               waiting[id] = skill.triggerCnt
               if stanceSkills[id] then currentStances[id] = unit end
               sent = sent + 1
@@ -488,7 +590,8 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     local serialize = CS.Newtonsoft.Json.JsonConvert.SerializeObject
     local sch = controller.scheduler
     local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
-    if refillEnabled or nightLighting then settleTicket(at) end
+    if refillEnabled or nightLighting or stageTool then settleTicket(at) end
+    if deployAnyReady then settleSkills(math.huge) end
     if watchProtected then observeProtected(at) end
     local minimums = {}
     for _, id in ipairs(guardOrder) do

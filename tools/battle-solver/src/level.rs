@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use dtnext_data::Package;
 use serde_json::Value;
 
-use crate::{Cell, Placement};
+use crate::{roster::Operator, Cell, Placement};
 mod runes;
 
 #[derive(Clone)]
@@ -48,7 +48,15 @@ pub struct Geometry {
     pub life_points: i32,
     pub excluded: BTreeSet<String>,
     pub squad_limit: usize,
-    pub cost_scales: BTreeMap<String, f64>,
+    operator_adjustments: BTreeMap<String, runes::OperatorAdjustments>,
+}
+
+impl Geometry {
+    pub fn adjust_operator(&self, op: &mut Operator) {
+        if let Some(adjustments) = self.operator_adjustments.get(&op.char_id) {
+            adjustments.apply(op);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +71,7 @@ pub struct FireCorridor {
 pub struct Lane {
     pub cells: Vec<Cell>,
     pub flying: bool,
+    pub harmless: bool,
     pub count: usize,
     pub enemies: Vec<String>,
     /// 面板按本路线各类敌人的实际出兵数加权。速度单位为格/秒。
@@ -168,7 +177,7 @@ pub struct Spawn {
     pub enemy: String,
     pub route: usize,
     pub blocks_wave: bool,
-    escort: bool,
+    always_killed: bool,
     count: usize,
 }
 
@@ -604,7 +613,12 @@ fn non_spawning_action(kind: &str) -> bool {
     )
 }
 
-fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave> {
+fn load_wave(
+    raw: &Value,
+    remaining: &mut usize,
+    usage: LevelUse,
+    hidden_groups: Option<&BTreeMap<String, bool>>,
+) -> Result<Wave> {
     let mut exact_count = true;
     let mut end = number(raw, "preDelay", 0.0)?;
     ensure!(end >= 0.0, "波次 preDelay 为负");
@@ -617,6 +631,13 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
         // 同一 fragment 的动作并行，最后一个动作执行完再等待下一段 preDelay。
         for a in array(&fragment["actions"])? {
             let kind = schedule_tag(&a["actionType"], ACTIONS)?;
+            if hidden_groups.is_some_and(|groups| {
+                a["hiddenGroup"]
+                    .as_str()
+                    .is_some_and(|group| !group.is_empty() && groups.get(group) != Some(&true))
+            }) {
+                continue;
+            }
             if usage == LevelUse::StaticBattle {
                 for key in [
                     "hiddenGroup",
@@ -643,13 +664,10 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
                     "暂不支持动态执行或阻塞 fragment 的动作 {kind}"
                 );
             } else if kind == "SPAWN" {
-                exact_count &= [
-                    "hiddenGroup",
-                    "randomSpawnGroupKey",
-                    "randomSpawnGroupPackKey",
-                ]
-                .iter()
-                .all(|k| !nonempty(&a[k]))
+                exact_count &= (hidden_groups.is_some() || !nonempty(&a["hiddenGroup"]))
+                    && ["randomSpawnGroupKey", "randomSpawnGroupPackKey"]
+                        .iter()
+                        .all(|k| !nonempty(&a[k]))
                     && ["randomType", "refreshType"]
                         .iter()
                         .all(|k| a[k].is_null() || a[k] == "ALWAYS" || a[k] == 0);
@@ -702,7 +720,7 @@ fn load_wave(raw: &Value, remaining: &mut usize, usage: LevelUse) -> Result<Wave
                     enemy: enemy.to_owned(),
                     route,
                     blocks_wave: a["dontBlockWave"] != true,
-                    escort: a["isUnharmfulAndAlwaysCountAsKilled"] == true,
+                    always_killed: a["isUnharmfulAndAlwaysCountAsKilled"] == true,
                 });
             }
         }
@@ -1063,8 +1081,51 @@ fn native_spawn_count_is_exact(level: &Value) -> Result<bool> {
 #[derive(Default)]
 struct RouteSpawns {
     civilians: usize,
+    harmless: usize,
     /// 同一敌种共享速度和面板，只需保存数量及最早出生时刻。
     enemies: BTreeMap<String, (usize, f64)>,
+}
+
+struct FireBallPath {
+    reported_id: String,
+    cast_delay: f64,
+    move_speed: f64,
+}
+
+fn life_loss_fire_ball(
+    fields: &Value,
+    pkg: &Package,
+    level: &Value,
+    rules: &runes::Restrictions<'_>,
+    speed_scale: f32,
+) -> Result<Option<FireBallPath>> {
+    if rules.exit_life_penalties.is_empty() {
+        return Ok(None);
+    }
+    // 未被阻挡的深池塑能术师会沿自己的路线施放净浊之焰。阻挡触发的技能由原生处理。
+    // PRTS 深池塑能术师队长「塑能」；初始冷却和被召唤敌种来自同版内容包。
+    let Some(skill) = array(&fields["skills"])?
+        .iter()
+        .find(|skill| skill["prefabKey"] == "SummonFireBall2")
+    else {
+        return Ok(None);
+    };
+    let Some(enemy) = array(&skill["blackboard"])?
+        .iter()
+        .find(|arg| arg["key"] == "enemy_key")
+        .and_then(|arg| arg["valueStr"].as_str())
+        .filter(|enemy| rules.exit_life_penalties.contains(*enemy))
+    else {
+        return Ok(None);
+    };
+    let fire_ball = enemy_fields(pkg, enemy, level, LevelUse::NativeGeometry)?;
+    let mut panel = enemy_panel(&fire_ball, speed_scale)?;
+    rules.adjust_enemy(enemy, &fire_ball, &mut panel, speed_scale)?;
+    Ok((panel.speed > 0.0).then_some(FireBallPath {
+        reported_id: fire_ball["prefabKey"].as_str().unwrap_or(enemy).to_owned(),
+        cast_delay: f64::from(number(skill, "initCooldown", 0.0)?),
+        move_speed: f64::from(panel.speed),
+    }))
 }
 
 fn summarize_lane(
@@ -1073,9 +1134,11 @@ fn summarize_lane(
     wait_seconds: f64,
     wait_cells: Vec<(Cell, f64)>,
     teleport_distance: f64,
-    groups: &BTreeMap<String, (usize, f64)>,
+    usage: &RouteSpawns,
     panels: &BTreeMap<String, Option<EnemyPanel>>,
+    fire_balls: &BTreeMap<String, FireBallPath>,
 ) -> Lane {
+    let groups = &usage.enemies;
     let distance = cells
         .windows(2)
         .map(|pair| {
@@ -1087,6 +1150,7 @@ fn summarize_lane(
     let mut lane = Lane {
         cells,
         flying,
+        harmless: usage.harmless == count,
         count,
         enemies: groups.keys().cloned().collect(),
         hp: 0.0,
@@ -1124,6 +1188,15 @@ fn summarize_lane(
             distance / f64::from(panel.speed)
         };
         lane.first_arrival = lane.first_arrival.min(first + wait_seconds + travel);
+        if let Some(fire_ball) = fire_balls.get(id) {
+            // 火球沿术师的路线前进，其到达不受术师自身的停留时间限制。
+            lane.first_arrival = lane
+                .first_arrival
+                .min(first + fire_ball.cast_delay + distance / fire_ball.move_speed);
+            if !lane.enemies.contains(&fire_ball.reported_id) {
+                lane.enemies.push(fire_ball.reported_id.clone());
+            }
+        }
     }
     lane
 }
@@ -1132,7 +1205,8 @@ pub fn native_geometry(
     pkg: &Package,
     level: &Value,
     stage: &crate::input::StageInfo,
-    roster: &[crate::roster::Operator],
+    roster: &[Operator],
+    packed_runes: &[Value],
 ) -> Result<Geometry> {
     let mut exact_count = native_spawn_count_is_exact(level)?;
     let mut uncounted = BTreeSet::new();
@@ -1140,16 +1214,29 @@ pub fn native_geometry(
     let mut omit_from_total = 0;
     let options = &level["options"];
     let mut deployment = deployment_options(options)?;
+    if !packed_runes.is_empty() && deployment.dp_interval >= 9999.0 {
+        // 全息 LS-4 将自然回费间隔设到常规战斗无法抵达的时间，击杀回费由原生引擎发放。
+        deployment.dp_interval = 0.0;
+    }
     let mut warnings = BTreeSet::new();
     let mut occupied = unavailable_tiles(level, LevelUse::NativeGeometry, &mut warnings)?;
-    let rules = runes::restrictions(pkg, level, stage, roster, &mut deployment, &mut occupied)?;
+    let rules = runes::restrictions(
+        pkg,
+        level,
+        stage,
+        roster,
+        &mut deployment,
+        &mut occupied,
+        packed_runes,
+    )?;
     if !rules.native_rules.is_empty() {
         exact_count = false;
         warnings.insert(format!(
             "由原生引擎执行关卡符文 {}，出兵总数以结算为准",
             rules
                 .native_rules
-                .into_iter()
+                .iter()
+                .map(String::as_str)
                 .collect::<Vec<_>>()
                 .join("、")
         ));
@@ -1159,22 +1246,37 @@ pub fn native_geometry(
     let speed_scale = number(options, "moveMultiplier", 0.5)?;
     ensure!(speed_scale > 0.0, "无效的关卡移速倍率");
     let mut panels = BTreeMap::new();
+    let mut fire_balls = BTreeMap::new();
     let mut has_screen_attack = false;
     let mut remaining = MAX_SPAWNS;
     let mut wave_start = 0.0;
+    let groups = (!packed_runes.is_empty()).then_some(&rules.hidden_groups);
+    let mut has_harmless_enemies = false;
     for (i, raw) in array(&level["waves"])?.iter().enumerate() {
-        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry)
+        let wave = load_wave(raw, &mut remaining, LevelUse::NativeGeometry, groups)
             .with_context(|| format!("第 {} 波", i + 1))?;
         exact_count &= wave.exact_count;
-        for spawn in wave.spawns {
+        for mut spawn in wave.spawns {
+            if let Some(replacement) = rules.replacements.get(&spawn.enemy) {
+                spawn.enemy.clone_from(replacement);
+            }
             let usage = used.entry(spawn.route).or_default();
-            if spawn.escort || spawn.enemy == URSUS_CIVILIAN {
+            if spawn.enemy == URSUS_CIVILIAN || (groups.is_none() && spawn.always_killed) {
                 protected_types.insert(spawn.enemy);
                 usage.civilians += spawn.count;
             } else {
+                if spawn.always_killed {
+                    has_harmless_enemies = true;
+                    usage.harmless += spawn.count;
+                }
                 if !panels.contains_key(&spawn.enemy) {
                     let fields = enemy_fields(pkg, &spawn.enemy, level, LevelUse::NativeGeometry)
                         .with_context(|| format!("解析敌人 {}", spawn.enemy))?;
+                    if let Some(fire_ball) =
+                        life_loss_fire_ball(&fields, pkg, level, &rules, speed_scale)?
+                    {
+                        fire_balls.insert(spawn.enemy.clone(), fire_ball);
+                    }
                     // 同一首领的 SummonFlame 分支只部署能量聚合体，其预设坐标与全场火球无关。
                     has_screen_attack |= fields["prefabKey"] == "enemy_1515_bsnake"
                         && array(&fields["skills"])?
@@ -1184,7 +1286,17 @@ pub fn native_geometry(
                         uncounted.insert(spawn.enemy.clone());
                     }
                     let panel = match enemy_panel(&fields, speed_scale) {
-                        Ok(panel) => Some(panel),
+                        Ok(mut panel) => {
+                            if !packed_runes.is_empty() {
+                                rules.adjust_enemy(
+                                    &spawn.enemy,
+                                    &fields,
+                                    &mut panel,
+                                    speed_scale,
+                                )?;
+                            }
+                            Some(panel)
+                        }
                         Err(error) if error.is::<NativeOnly>() => {
                             exact_count = false;
                             warnings.insert(format!(
@@ -1208,6 +1320,9 @@ pub fn native_geometry(
         wave_start += f64::from(wave.duration) + f64::from(wave.post_delay);
     }
     ensure!(!used.is_empty(), "关卡没有可计数的出兵");
+    if has_harmless_enemies {
+        warnings.insert("无害敌人抵达目标点时计为击杀，不扣除生命".into());
+    }
     if !exact_count {
         warnings.insert("静态出兵排程用于布防，实际目标总数取原生结算".into());
     }
@@ -1254,8 +1369,9 @@ pub fn native_geometry(
                 wait_seconds,
                 wait_cells.into_iter().collect(),
                 route.teleport_distance,
-                &usage.enemies,
+                &usage,
                 &panels,
+                &fire_balls,
             ));
         }
     }
@@ -1312,7 +1428,7 @@ pub fn native_geometry(
         life_points: deployment.life_points,
         excluded: rules.excluded,
         squad_limit: rules.squad_limit,
-        cost_scales: rules.cost_scales,
+        operator_adjustments: rules.operators,
     })
 }
 
@@ -1388,7 +1504,7 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
         .iter()
         .enumerate()
         .map(|(i, wave)| {
-            load_wave(wave, &mut remaining, LevelUse::StaticBattle)
+            load_wave(wave, &mut remaining, LevelUse::StaticBattle, None)
                 .with_context(|| format!("第 {} 波", i + 1))
         })
         .collect::<Result<Vec<_>>>()?;

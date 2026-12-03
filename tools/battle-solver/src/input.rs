@@ -19,17 +19,31 @@ const BATTLE_TABLES: &[&str] = &[
     "battle_equip_table",
 ];
 
-pub fn package(path: Option<&Path>, custom_content: Option<&Path>) -> Result<Package> {
-    let root = match path {
+pub fn package_path(path: Option<&Path>) -> Result<PathBuf> {
+    Ok(match path {
         Some(path) => path.to_path_buf(),
         None => resources::load_current(Path::new("data/resources"))
             .context("读取当前资源发布失败，可用 --package 指定本机内容包")?
             .package_path()
             .context("当前资源发布没有内容包，请指定 --package")?,
-    };
+    })
+}
+
+pub fn package(
+    path: Option<&Path>,
+    custom_content: Option<&Path>,
+    matrix: bool,
+) -> Result<Package> {
+    let root = package_path(path)?;
     match custom_content {
         Some(path) => Package::open(root)?.with_custom_content(path),
-        None => Package::open_tables(root, BATTLE_TABLES),
+        None => {
+            let mut tables = BATTLE_TABLES.to_vec();
+            if matrix {
+                tables.push(crate::matrix::TABLE);
+            }
+            Package::open_tables(root, &tables)
+        }
     }
 }
 
@@ -108,6 +122,7 @@ pub struct StageInfo {
     pub level_id: String,
     pub difficulty: u64,
     pub squad_limit: usize,
+    pub matrix: Option<crate::matrix::Selection>,
 }
 
 fn ordinary(record: Record<'_>) -> bool {
@@ -173,6 +188,7 @@ pub fn resolve_stage(pkg: &Package, label: &str, exact_native: bool) -> Result<S
         } else {
             slots.min(12) as usize
         },
+        matrix: None,
     })
 }
 

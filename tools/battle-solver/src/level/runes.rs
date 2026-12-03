@@ -4,7 +4,7 @@ use anyhow::{ensure, Context, Result};
 use dtnext_data::Package;
 use serde_json::Value;
 
-use super::{array, excluded_ids, Cell, DeploymentOptions};
+use super::{array, excluded_ids, schedule_tag, Cell, DeploymentOptions, EnemyPanel};
 use crate::input::StageInfo;
 use crate::roster::Operator;
 
@@ -43,15 +43,202 @@ pub(super) fn applies(rune: &Value, difficulty: u64) -> Result<bool> {
     Ok(mask(&rune["difficultyMask"], DIFFICULTIES)? & difficulty != 0)
 }
 
-pub(super) struct Restrictions {
+pub(super) struct Restrictions<'a> {
     pub excluded: BTreeSet<String>,
     pub squad_limit: usize,
-    pub cost_scales: BTreeMap<String, f64>,
+    pub operators: BTreeMap<String, OperatorAdjustments>,
+    pub hidden_groups: BTreeMap<String, bool>,
+    pub replacements: BTreeMap<String, String>,
+    pub exit_life_penalties: BTreeSet<String>,
     pub native_rules: BTreeSet<String>,
+    enemy_adjustments: Vec<EnemyAdjustment<'a>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Attribute {
+    add: f64,
+    mul: f64,
+    additive_mul: f64,
+}
+
+impl Default for Attribute {
+    fn default() -> Self {
+        Self {
+            add: 0.0,
+            mul: 1.0,
+            additive_mul: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Add,
+    Mul,
+    AdditiveMul,
+}
+
+impl Attribute {
+    fn change(&mut self, change: Change, amount: f64) {
+        match change {
+            Change::Add => self.add += amount,
+            Change::Mul => self.mul *= amount,
+            Change::AdditiveMul => self.additive_mul += amount,
+        }
+    }
+
+    fn apply(self, base: f64) -> f64 {
+        (base + self.add) * self.mul * (1.0 + self.additive_mul)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct OperatorAdjustments {
+    cost: Attribute,
+    atk: Attribute,
+    hp: Attribute,
+    def: Attribute,
+    speed: Attribute,
+    redeploy: Attribute,
+}
+
+impl OperatorAdjustments {
+    pub fn apply(&self, op: &mut Operator) {
+        op.cost = self.cost.apply(f64::from(op.cost)).floor().max(0.0) as i32;
+        op.atk = self.atk.apply(op.atk).max(0.0);
+        op.hp = self.hp.apply(op.hp).max(1.0);
+        op.def = self.def.apply(op.def).max(0.0);
+        let speed = self.speed.apply(op.attack_speed);
+        op.attack_interval *= op.attack_speed.clamp(10.0, 600.0) / speed.clamp(10.0, 600.0);
+        op.attack_speed = speed;
+        op.redeploy = self.redeploy.apply(op.redeploy).max(0.0);
+    }
+}
+
+struct EnemyAdjustment<'a> {
+    change: Change,
+    selector: &'a Value,
+    board: &'a [Value],
+    attack_radius_only: bool,
+}
+
+impl Restrictions<'_> {
+    pub fn adjust_enemy(
+        &self,
+        id: &str,
+        fields: &Value,
+        panel: &mut EnemyPanel,
+        speed_scale: f32,
+    ) -> Result<()> {
+        let mut hp = Attribute::default();
+        let mut def = Attribute::default();
+        let mut res = Attribute::default();
+        let mut speed = Attribute::default();
+        let mut radius = Attribute::default();
+        for rule in &self.enemy_adjustments {
+            let level_type = if fields["levelType"].is_null() {
+                "NORMAL"
+            } else {
+                schedule_tag(&fields["levelType"], &["NORMAL", "ELITE", "BOSS", "E_NUM"])?
+            };
+            if !matches_board(rule.board, "enemy", Some(id), fields["prefabKey"].as_str())?
+                || !matches_board(rule.board, "enemy_level_type", Some(level_type), None)?
+                || !matches_selector(
+                    rule.selector,
+                    "enemyIdFilter",
+                    "enemyIdExcludeFilter",
+                    id,
+                    fields["prefabKey"].as_str(),
+                )?
+                || !matches_selector(
+                    rule.selector,
+                    "enemyLevelTypeFilter",
+                    "enemyLevelTypeExcludeFilter",
+                    level_type,
+                    None,
+                )?
+            {
+                continue;
+            }
+            if rule.attack_radius_only {
+                radius.change(rule.change, scale(rule.board)?);
+                continue;
+            }
+            for entry in rule.board {
+                let attribute = match entry["key"].as_str() {
+                    Some("max_hp") => &mut hp,
+                    Some("def") => &mut def,
+                    Some("magic_resistance") => &mut res,
+                    Some("move_speed") => &mut speed,
+                    _ => continue,
+                };
+                attribute.change(rule.change, attribute_amount(entry)?);
+            }
+        }
+        panel.hp = hp.apply(f64::from(panel.hp)).max(1.0) as f32;
+        panel.def = def.apply(f64::from(panel.def)) as f32;
+        panel.res = res.apply(f64::from(panel.res)) as f32;
+        panel.attack_radius = radius.apply(f64::from(panel.attack_radius)).max(0.0) as f32;
+        panel.speed = (speed.apply(f64::from(panel.speed / speed_scale)) * f64::from(speed_scale))
+            .max(0.0) as f32;
+        Ok(())
+    }
 }
 
 fn field<'a>(board: &'a [Value], key: &str) -> Option<&'a Value> {
     board.iter().find(|entry| entry["key"] == key)
+}
+
+fn text<'a>(board: &'a [Value], key: &str) -> Result<&'a str> {
+    field(board, key)
+        .and_then(|e| e["valueStr"].as_str())
+        .filter(|s| !s.is_empty())
+        .with_context(|| format!("符文缺少 {key} 字符串"))
+}
+
+fn scale(board: &[Value]) -> Result<f64> {
+    let n = field(board, "scale")
+        .and_then(|e| e["value"].as_f64())
+        .context("符文缺少 scale")?;
+    ensure!(n.is_finite() && n >= 0.0, "符文倍率无效");
+    Ok(n)
+}
+
+fn attribute_amount(entry: &Value) -> Result<f64> {
+    entry["value"]
+        .as_f64()
+        .with_context(|| format!("属性符文缺少 {} 数值", entry["key"]))
+}
+
+fn matches_board(
+    board: &[Value],
+    key: &str,
+    id: Option<&str>,
+    alias: Option<&str>,
+) -> Result<bool> {
+    if field(board, key).is_none() {
+        return Ok(true);
+    }
+    Ok(text(board, key)?
+        .split('|')
+        .map(str::trim)
+        .any(|item| Some(item) == id || Some(item) == alias))
+}
+
+fn matches_selector(
+    selector: &Value,
+    include: &str,
+    exclude: &str,
+    id: &str,
+    alias: Option<&str>,
+) -> Result<bool> {
+    let only = array(&selector[include])?;
+    let omit = array(&selector[exclude])?;
+    let matches_id = |value: &Value| {
+        let key = value.as_str();
+        key.is_some_and(|key| key == id || Some(key) == alias)
+    };
+    Ok((only.is_empty() || only.iter().any(matches_id)) && !omit.iter().any(matches_id))
 }
 
 fn amount(board: &[Value]) -> Result<i32> {
@@ -66,9 +253,7 @@ fn amount(board: &[Value]) -> Result<i32> {
 }
 
 fn forbid_locations(board: &[Value], occupied: &mut BTreeSet<Cell>) -> Result<()> {
-    let cells = field(board, "location")
-        .and_then(|v| v["valueStr"].as_str())
-        .context("禁部署符文缺少坐标")?;
+    let cells = text(board, "location")?;
     // Some official levels terminate the coordinate list with one separator.
     let cells = cells.trim();
     for item in cells.strip_suffix('|').unwrap_or(cells).split('|') {
@@ -86,26 +271,129 @@ fn forbid_locations(board: &[Value], occupied: &mut BTreeSet<Cell>) -> Result<()
     Ok(())
 }
 
-pub(super) fn restrictions(
+enum OperatorRule {
+    Exclude,
+    Cost(Change, f64),
+    Redeploy(Change, f64),
+    Attributes(Change),
+}
+
+fn apply_operator_rule(
     pkg: &Package,
-    level: &Value,
+    roster: &[Operator],
+    rules: &mut Restrictions<'_>,
+    selector: &Value,
+    board: &[Value],
+    rule: OperatorRule,
+    packed: bool,
+) -> Result<()> {
+    let professions = mask(&selector["professionMask"], PROFESSIONS)?;
+    let positions = mask(&selector["buildableMask"], &["MELEE", "RANGED"])?;
+    for op in roster {
+        let form = op.tmpl_id.as_deref().unwrap_or(&op.char_id);
+        if !matches_board(board, "char", Some(&op.char_id), Some(form))?
+            || !matches_selector(
+                selector,
+                "charIdFilter",
+                "charIdExcludeFilter",
+                &op.char_id,
+                Some(form),
+            )?
+        {
+            continue;
+        }
+        // 部署位按当前形态在内容表里的值筛选。钩索师和推击手的额外高台部署权不改这个值。
+        let data = if form != op.char_id {
+            pkg.record("char_patch_table", "PatchChars", form)
+        } else {
+            pkg.record("character_table", "Characters", &op.char_id)
+        }
+        .context("内容包缺少当前干员形态")?;
+        let profession = data.i64("Profession").context("缺少职业位掩码")? as u64;
+        let position = data.i64("Position").context("缺少干员部署位掩码")? as u64;
+        if (profession & professions == 0 && !(packed && professions == 0))
+            || (position & positions == 0 && !(packed && positions == 0))
+        {
+            continue;
+        }
+        match rule {
+            OperatorRule::Exclude => {
+                rules.excluded.insert(op.char_id.clone());
+            }
+            OperatorRule::Cost(change, amount) => {
+                rules
+                    .operators
+                    .entry(op.char_id.clone())
+                    .or_default()
+                    .cost
+                    .change(change, amount);
+            }
+            OperatorRule::Redeploy(change, amount) => {
+                rules
+                    .operators
+                    .entry(op.char_id.clone())
+                    .or_default()
+                    .redeploy
+                    .change(change, amount);
+            }
+            OperatorRule::Attributes(change) => {
+                let stats = rules.operators.entry(op.char_id.clone()).or_default();
+                for entry in board {
+                    let attribute = match entry["key"].as_str() {
+                        Some("atk") => &mut stats.atk,
+                        Some("max_hp") => &mut stats.hp,
+                        Some("def") => &mut stats.def,
+                        Some("attack_speed") => &mut stats.speed,
+                        _ => continue,
+                    };
+                    attribute.change(change, attribute_amount(entry)?);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn restrictions<'a>(
+    pkg: &Package,
+    level: &'a Value,
     stage: &StageInfo,
     roster: &[Operator],
     deployment: &mut DeploymentOptions,
     occupied: &mut BTreeSet<Cell>,
-) -> Result<Restrictions> {
+    packed_runes: &'a [Value],
+) -> Result<Restrictions<'a>> {
     let mut rules = Restrictions {
         excluded: excluded_ids(level)?,
         squad_limit: stage.squad_limit,
-        cost_scales: BTreeMap::new(),
+        operators: BTreeMap::new(),
+        hidden_groups: BTreeMap::new(),
+        replacements: BTreeMap::new(),
+        exit_life_penalties: BTreeSet::new(),
         native_rules: BTreeSet::new(),
+        enemy_adjustments: Vec::new(),
     };
+    let mut active = Vec::new();
     for rune in array(&level["runes"])? {
-        if !applies(rune, stage.difficulty)? {
-            continue;
+        if applies(rune, stage.difficulty)? {
+            active.push((rune, rune, false));
         }
+    }
+    for group in packed_runes {
+        for rune in array(&group["runes"])? {
+            active.push((rune, &rune["selector"], true));
+        }
+    }
+    for (rune, selector, packed) in active {
         let board = array(&rune["blackboard"])?;
-        match rune["key"].as_str().context("缺少符文 key")? {
+        let key = rune["key"].as_str().context("缺少符文 key")?;
+        let adjustment = |change, attack_radius_only| EnemyAdjustment {
+            change,
+            selector,
+            board,
+            attack_radius_only,
+        };
+        match key {
             "global_lifepoint" | "gbuff_lifepoint" => {
                 deployment.life_points = amount(board)?;
                 ensure!(deployment.life_points > 0, "关卡生命上限无效");
@@ -121,42 +409,104 @@ pub(super) fn restrictions(
                     .min(amount(board)?.try_into().context("编队上限不能为负数")?);
             }
             "global_forbid_location" => forbid_locations(board, occupied)?,
-            "cbuff_excluded" | "char_exclude" | "cbuff_char_cost" | "char_cost_mul" => {
-                let professions = mask(&rune["professionMask"], PROFESSIONS)?;
-                let positions = mask(&rune["buildableMask"], &["MELEE", "RANGED"])?;
-                let chars = field(board, "char")
-                    .map(|e| e["valueStr"].as_str().context("符文干员名单应为字符串"))
-                    .transpose()?;
-                let scale = match rune["key"].as_str() {
-                    Some("char_cost_mul" | "cbuff_char_cost") => {
-                        let n = field(board, "scale")
-                            .and_then(|e| e["value"].as_f64())
-                            .context("部署费用符文缺少 scale")?;
-                        ensure!(n.is_finite() && n >= 0.0, "部署费用倍率无效");
-                        Some(n)
-                    }
-                    _ => None,
+            "global_cost_recovery_mul" if packed => {
+                let interval = scale(board)?;
+                deployment.dp_interval *= interval as f32;
+                ensure!(deployment.dp_interval.is_finite(), "费用回复间隔超出范围");
+            }
+            "cbuff_excluded" | "char_exclude" => {
+                apply_operator_rule(
+                    pkg,
+                    roster,
+                    &mut rules,
+                    selector,
+                    board,
+                    OperatorRule::Exclude,
+                    packed,
+                )?;
+            }
+            "cbuff_char_cost" | "char_cost_mul" => {
+                let rule = OperatorRule::Cost(Change::Mul, scale(board)?);
+                apply_operator_rule(pkg, roster, &mut rules, selector, board, rule, packed)?;
+            }
+            "char_cost_add" if packed => {
+                let rule = OperatorRule::Cost(Change::Add, f64::from(amount(board)?));
+                apply_operator_rule(pkg, roster, &mut rules, selector, board, rule, packed)?;
+            }
+            "char_respawntime_add" | "char_respawntime_mul" if packed => {
+                let (change, amount) = if key == "char_respawntime_add" {
+                    (Change::Add, f64::from(amount(board)?))
+                } else {
+                    (Change::Mul, scale(board)?)
                 };
-                for op in roster {
-                    if chars.is_some_and(|ids| !ids.split('|').any(|id| id.trim() == op.char_id)) {
-                        continue;
-                    }
-                    // 符文筛选干员形态的原始部署位；钩索师、推击手可额外部署在高台。
-                    let data = match op.tmpl_id.as_deref().filter(|&form| form != op.char_id) {
-                        Some(form) => pkg.record("char_patch_table", "PatchChars", form),
-                        None => pkg.record("character_table", "Characters", &op.char_id),
-                    }
-                    .context("内容包缺少当前干员形态")?;
-                    let profession = data.i64("Profession").context("缺少职业位掩码")? as u64;
-                    let position = data.i64("Position").context("缺少干员部署位掩码")? as u64;
-                    if profession & professions == 0 || position & positions == 0 {
-                        continue;
-                    }
-                    if let Some(n) = scale {
-                        *rules.cost_scales.entry(op.char_id.clone()).or_insert(1.0) *= n;
-                    } else {
-                        rules.excluded.insert(op.char_id.clone());
-                    }
+                apply_operator_rule(
+                    pkg,
+                    roster,
+                    &mut rules,
+                    selector,
+                    board,
+                    OperatorRule::Redeploy(change, amount),
+                    packed,
+                )?;
+            }
+            "char_attribute_add" | "char_attribute_mul" | "char_attribute_additive_mul"
+                if packed =>
+            {
+                let change = match key {
+                    "char_attribute_add" => Change::Add,
+                    "char_attribute_mul" => Change::Mul,
+                    _ => Change::AdditiveMul,
+                };
+                apply_operator_rule(
+                    pkg,
+                    roster,
+                    &mut rules,
+                    selector,
+                    board,
+                    OperatorRule::Attributes(change),
+                    packed,
+                )?;
+            }
+            "enemy_attribute_add" if packed => {
+                rules.enemy_adjustments.push(adjustment(Change::Add, false));
+            }
+            "enemy_attribute_mul" if packed => {
+                rules.enemy_adjustments.push(adjustment(Change::Mul, false));
+            }
+            "enemy_attribute_additive_mul" if packed => {
+                rules
+                    .enemy_adjustments
+                    .push(adjustment(Change::AdditiveMul, false));
+            }
+            "enemy_attackradius_mul" if packed => {
+                rules.enemy_adjustments.push(adjustment(Change::Mul, true));
+            }
+            "level_hidden_group_enable" if !packed_runes.is_empty() => {
+                rules
+                    .hidden_groups
+                    .insert(text(board, "key")?.to_owned(), true);
+            }
+            "level_hidden_group_disable" if !packed_runes.is_empty() => {
+                rules
+                    .hidden_groups
+                    .insert(text(board, "key")?.to_owned(), false);
+            }
+            "level_enemy_replace" if packed => {
+                rules.replacements.insert(
+                    text(board, "key")?.to_owned(),
+                    text(board, "value")?.to_owned(),
+                );
+            }
+            "env_gbuff_new_with_verify"
+                if packed
+                    && field(board, "key")
+                        .is_some_and(|b| b["valueStr"] == "extra_life_point_on_exit") =>
+            {
+                if amount(board)? > 0 {
+                    rules
+                        .exit_life_penalties
+                        .extend(text(board, "enemy")?.split('|').map(str::to_owned));
+                    rules.native_rules.insert(key.to_owned());
                 }
             }
             key => {
