@@ -810,6 +810,31 @@ impl Desktop {
         }
     }
 
+    fn copy_old_profile(&mut self, cx: &mut Context<Self>) {
+        if self.running.is_some() || self.service.is_some() {
+            return;
+        }
+        let result = (|| -> Result<_> {
+            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
+            cmd.args(["-NoLogo", "-NoProfile", "-File"])
+                .arg(path_text(&self.repo.join("scripts/gpui-profile-copy.ps1")))
+                .args(["-ReleaseId", &self.release()?.id]);
+            if self.maxed {
+                cmd.arg("-Maxed");
+            }
+            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
+            backend::scratch_environment(&mut cmd, &scratch);
+            Ok((cmd, backend::report_dir(&self.repo, "profile-copy")?))
+        })();
+        match result {
+            Ok((cmd, dir)) => self.start_command(cmd, dir, ReportKind::Mutation, cx),
+            Err(e) => {
+                self.status = format!("{e:#}");
+                cx.notify();
+            }
+        }
+    }
+
     fn enter_history(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -1408,6 +1433,15 @@ impl Render for Desktop {
                         cx.notify();
                     }
                 })),
+            )
+            .child(
+                button(
+                    "old-profile",
+                    "复制所选版本的旧桌面存档到空档",
+                    false,
+                    !busy && self.service.is_none() && picked.is_some(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.copy_old_profile(cx))),
             )
             .child(self.row("游戏端口", Field::GamePort, None, cx))
             .child(self.row("管理端口", Field::ManagePort, None, cx))
