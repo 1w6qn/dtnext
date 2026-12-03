@@ -67,19 +67,6 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
     let mut value = 0.0;
     let mut worst: f64 = 1.0;
     for lane in &map.routes {
-        let step = (lane.first_arrival - lane.first_spawn - lane.wait_seconds).max(0.0)
-            / lane.cells.len().max(1) as f64;
-        let mut waits: BTreeMap<_, _> = lane.wait_cells.iter().copied().collect();
-        let mut now = lane.first_spawn;
-        let windows: Vec<_> = lane
-            .cells
-            .iter()
-            .map(|cell| {
-                let begin = now;
-                now += step + waits.remove(cell).unwrap_or(0.0);
-                (cell, begin, now)
-            })
-            .collect();
         let mut dealt = 0.0;
         for ((d, range), &at) in plan.iter().zip(&ranges).zip(&times) {
             let unit = &units[d.operator];
@@ -93,8 +80,8 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
             };
             let dps = per_hit.max(unit.atk * 0.05) / unit.attack_interval.max(0.1);
             let mut exposure = 0.0;
-            for &(cell, entry, exit) in &windows {
-                if exit > at && range.contains(cell) {
+            for &(cell, entry, exit) in &lane.screen_windows {
+                if exit > at && range.contains(&cell) {
                     exposure += exit - at.max(entry);
                 }
             }
@@ -102,7 +89,7 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
                 && unit.block > 0
                 && unit.placement != crate::model::Placement::Ranged
                 && lane.cells.contains(&d.cell)
-                && at < lane.first_arrival
+                && at < lane.screen_arrival
             {
                 let sustain =
                     (unit.hp / 1500.0 + unit.def / 450.0 + healing(d.cell) / 160.0).min(7.0);
@@ -114,7 +101,7 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
                     .filter(|((other, r), t)| {
                         units[other.operator].can_attack
                             && r.contains(&d.cell)
-                            && **t <= lane.first_arrival
+                            && **t <= lane.screen_arrival
                     })
                     .map(|((other, _), _)| {
                         let o = &units[other.operator];
@@ -133,7 +120,7 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
         let coverage = (dealt / lane.hp.max(1.0)).clamp(0.0, 3.0);
         let failed = lane.enemies.iter().any(|id| breaches.contains(id));
         let weight = (if failed { 2.5 } else { 1.0 }) * lane.count as f64
-            / (1.0 + lane.first_arrival / 150.0);
+            / (1.0 + lane.screen_arrival / 150.0);
         value += weight * (coverage.min(1.3) + 0.12 * coverage);
         worst = worst.min(coverage);
     }

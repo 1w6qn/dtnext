@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::level::{Enemy, RouteClock, Stage, Waypoint};
+use crate::level::{Enemy, Stage, Waypoint};
 use crate::model::{Action, Cell, Deploy, Goal};
 use crate::roster::{DpUpkeep, Operator, SpType, Trigger};
 
@@ -119,17 +119,14 @@ impl Mob<'_> {
             match point {
                 Waypoint::Wait(wait) => self.wait = f64::from(wait),
                 Waypoint::WaitUntil { clock, seconds: at } => {
-                    let origin = match clock {
-                        RouteClock::Battle => 0.0,
-                        RouteClock::Wave => self.wave_start,
-                        RouteClock::Fragment => self.fragment_start,
-                    };
+                    let origin = clock.origin(self.wave_start, self.fragment_start);
                     // Absolute waits keep running while the enemy is blocked or attacking.
                     seconds = seconds.min(step_end - (origin + f64::from(at)));
                     if seconds <= 0.0 {
                         return false;
                     }
                 }
+                Waypoint::Teleport(_) => unreachable!("传送路线需要原生推演"),
                 Waypoint::Move(cell) => {
                     let dy = f64::from(cell.row) - self.row;
                     let dx = f64::from(cell.col) - self.col;
