@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict, deque
+import hashlib
 import importlib
 import importlib.util
 import json
@@ -24,6 +25,11 @@ import replay_input
 # The native Journal uses DOWN, RIGHT, UP, LEFT. Map cells use native row/col.
 DIRECTIONS = {"down": 0, "right": 1, "up": 2, "left": 3}
 NIGHT_LIGHT_CARD = "trap_049_candle"
+MATRIX_TOOLS = {
+    "level_recalrune_01-01": "trap_012_mine",
+    "level_recalrune_01-03": "trap_006_antidr",
+    "level_recalrune_02-02": "trap_087_allady",
+}
 
 def witnessed_tokens(plan, owners, observed=()):
     native = plan.get("native") or {}
@@ -47,16 +53,19 @@ def witnessed_stage_cards(plan, observed=()):
     native = plan.get("native") or {}
     evidence = plan.get("nativeStageCards") or native.get("nativeStageCards") or observed
     if type(evidence) not in (list, tuple) or len(evidence) > 12:
-        raise replay_input.ReplayInputError("关卡照明卡证据列表无效")
+        raise replay_input.ReplayInputError("关卡道具牌证据列表无效")
+    allowed = {NIGHT_LIGHT_CARD}
+    if plan.get("modeInput") and plan["stageId"] in MATRIX_TOOLS:
+        allowed.add(MATRIX_TOOLS[plan["stageId"]])
     cards = {}
     for item in evidence:
         if type(item) is not dict:
-            raise replay_input.ReplayInputError("关卡照明卡证据无效")
-        uid = item.get("uniqueId")
+            raise replay_input.ReplayInputError("关卡道具牌证据无效")
+        uid, char_id = item.get("uniqueId"), item.get("charId")
         if (type(uid) is not int or not 0 <= uid < (1 << 31) or uid in cards
-                or item.get("charId") != NIGHT_LIGHT_CARD):
-            raise replay_input.ReplayInputError("关卡照明卡身份无效")
-        cards[uid] = {"charId": NIGHT_LIGHT_CARD, "uniqueId": uid}
+                or type(char_id) is not str or char_id not in allowed):
+            raise replay_input.ReplayInputError("关卡道具牌身份无效")
+        cards[uid] = {"charId": char_id, "uniqueId": uid}
     return cards
 
 
@@ -211,7 +220,8 @@ def low_integrity_temp(executable):
 
 def generation_runner(selected, extra_budget, last_second, deploy_on_ready, redeploy,
                       emergency, not_before, stances, reserves, guard_enemies, guard_skills, token_tiles=(), owners=None,
-                      protected_types=(), relocate_deployments=False, night_lighting=False):
+                      protected_types=(), relocate_deployments=False, night_lighting=False, deploy_any_ready=False,
+                      stage_tool=None, stage_tool_tiles=(), skill_targets=None):
     # Isolate the candidate driver from the unmodified module used for strict scoring.
     spec = importlib.util.spec_from_file_location("solver_generation_replay", WORKER_API / "simulate-replay.py")
     runner = importlib.util.module_from_spec(spec)
@@ -232,6 +242,12 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
     squares = "{" + ",".join("{row=%d,col=%d,direction=%d}" % (g["row"], g["col"], DIRECTIONS[g["direction"]])
                             for g in token_tiles) + "}"
     owned = "{" + ",".join("[%d]=%s" % (key, runner.lua_string(name)) for name, key in (owners or {}).items()) + "}"
+    tool = runner.lua_string(stage_tool) if stage_tool else "nil"
+    tool_tiles = "{" + ",".join("{row=%d,col=%d}" % (g["row"], g["col"]) for g in stage_tool_tiles) + "}"
+    target_tiles = "{" + ",".join(
+        "[%s]={%s}" % (runner.lua_string(char), ",".join(
+            "[%d]=true" % (cell["row"] * 128 + cell["col"]) for cell in tiles))
+        for char, tiles in (skill_targets or {}).items()) + "}"
 
     def build(bindings, destination, *args):
         script = base_script(bindings, destination, *args)
@@ -241,7 +257,7 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
                  f"{str(redeploy).lower()},{lua_set(emergency)},{lua_map(not_before.items())},"
                  f"{lua_set(stances)},{spare_list},{lua_set(guard_enemies)},{lua_set(guard_skills)},"
                  f"{squares},{owned},{lua_set(protected_types)},{str(relocate_deployments).lower()},"
-                 f"{str(night_lighting).lower()})\n")
+                 f"{str(night_lighting).lower()},{str(deploy_any_ready).lower()},{tool},{tool_tiles},{target_tiles})\n")
         for anchor, addition in (("local ticks=0\n", setup), (" controller:ManualFrameTick(nil,false)\n", " solverDriver.step(ticks)\n"),
                                  ("local playAfter=", "solverDriver.finish()\n")):
             if script.count("\n" + anchor) != 1:
@@ -253,12 +269,14 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
     return runner
 
 
-def run_native(worker, output, request, manifest, prepared, driver, *, low_latency=False):
+def run_native(worker, output, request, manifest, prepared, driver, *, low_latency=False, mode_context=None):
     runner = generation_runner(*driver) if driver is not None else importlib.import_module("simulate-replay")
     audio = manifest.get("audioSettingsProfile") or {}
     experimental = prepared["stageId"] != replay_input.SUPPORTED_STAGE
     options = {"experimental": experimental, "batch_ticks": 240, "low_latency": low_latency,
                "presentation_profile": "minimal" if experimental or audio.get("targetDisableAudio") is True else "full"}
+    if mode_context is not None:
+        options["mode_context"] = mode_context
     if experimental:
         # H8-4 can run past ten minutes even when all player commands occur early.
         _, ticks = runner.replay_limits(prepared, experimental=True)
@@ -316,9 +334,21 @@ def verify_once(plan, worker, output, driver=None, *, low_latency=False):
     request = compile_request(plan)
     prepared = replay_input.parse_request(request, experimental=plan["stageId"] != replay_input.SUPPORTED_STAGE)
     manifest = json.loads((worker / "stage-manifest.json").read_text(encoding="utf-8-sig"))
-    native = run_native(worker, output, request, manifest, prepared, driver, low_latency=low_latency)
+    mode_context = None
+    if "modeInput" in plan:
+        if type(plan.get("matrixScore")) is not int or plan["matrixScore"] < 0:
+            raise replay_input.ReplayInputError("全息作战矩阵候选缺少有效的目标分")
+        mode_context = {"schemaVersion": 1, "requestSha256": hashlib.sha256(request).hexdigest(),
+                        "resolvedLevelId": prepared["levelId"], "gameMode": "RECAL_RUNE",
+                        "nativeInput": plan["modeInput"]}
+    native = run_native(worker, output, request, manifest, prepared, driver, low_latency=low_latency,
+                        mode_context=mode_context)
     with (output / "request.json").open("xb") as saved:
         saved.write(request)
+    if mode_context is not None:
+        with (output / "mode-context.json").open("x", encoding="utf-8") as saved:
+            json.dump(mode_context, saved, ensure_ascii=False, indent=2, allow_nan=False)
+            saved.write("\n")
 
     report = str((output / "result.json").resolve())
     if native["status"] != "completed" or not native["completed"] or not native["battleStatsProduced"]:
@@ -347,6 +377,9 @@ def verify_once(plan, worker, output, driver=None, *, low_latency=False):
                 reason += ". " + evidence[:500]
         return {"status": "error", "error": reason, "report": report, "probeReport": native.get("probeReport"),
                 "replayQueue": native.get("replayQueue")}
+    if mode_context is not None and native["recalRuneScore"] != plan["matrixScore"]:
+        return {"status": "error", "recalRuneScore": native["recalRuneScore"], "report": report,
+                "error": f"原生矩阵分数 {native['recalRuneScore']} 与目标分 {plan['matrixScore']} 不符"}
     recorded = native["stats"].get("idList") or []
     if driver is None:
         missing = {op["charId"] for op in plan["actions"] if op["type"] == "deploy"}.difference(recorded)
@@ -361,8 +394,12 @@ def verify_once(plan, worker, output, driver=None, *, low_latency=False):
                and outcome["missedEnemiesCnt"] == 0 and outcome["remainingLifePoint"] == native["maxLifePoint"])
     goal = plan.get("goal", "perfect")
     passed = perfect if goal == "perfect" else won
+    if mode_context is not None:
+        passed = passed and finish["completeState"] == 3
     return {"status": "verified" if passed else "not-cleared", "goal": goal, "won": won, "perfectClear": perfect,
             **({"recordedDeployments": recorded} if driver is not None else {}),
+            **({"recalRuneScore": native["recalRuneScore"], "modeInputSha256": native["modeInputSha256"]}
+               if mode_context is not None else {}),
             "gameResult": outcome["gameResult"], "completeState": finish["completeState"],
             "killedEnemies": outcome["killedEnemiesCnt"], "missedEnemies": outcome["missedEnemiesCnt"],
             "validKilledEnemies": outcome["validKilledEnemiesCnt"],
@@ -405,6 +442,7 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
     tokens = witnessed_tokens({"nativeTokenCards": token_cards or []}, {name: uid for uid, name in actors.items()})
     token_tiles = {(t["row"], t["col"], t["direction"]) for t in plan.get("tokenTiles", [])}
     fixed_order = not plan.get("deployOnReady") and queue_drained
+    by_ready_actor = plan.get("deployAnyReady", False)
     by_actor = defaultdict(deque)
     for command in original:
         by_actor[command["signiture"]["uniqueId"]].append(command)
@@ -417,7 +455,7 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
         char_id = actors.get(actor["uniqueId"])
         stage_card = stage_cards.get(actor["uniqueId"]) if stage_cards and char_id is None else None
         actor_queue = by_actor[actor["uniqueId"]]
-        if fixed_order:
+        if fixed_order or by_ready_actor:
             planned = actor_queue[0] if actor_queue else None
         else:
             planned = original[consumed] if consumed < len(original) else None
@@ -452,9 +490,10 @@ def resolved_actions(plan, logs, selected, redeploy, reserves, token_cards=None,
             actor_queue.popleft()
         elif token and requested_release:
             releases.popleft()
-        elif stage_card and plan.get("nightLighting"):
+        elif stage_card and (plan.get("nightLighting") or plan.get("stageToolTiles")):
             pass
-        elif token and kind == "deploy" and consumed == len(original) and (action["row"], action["col"], action["direction"]) in token_tiles:
+        elif (token and kind == "deploy" and (by_ready_actor or consumed == len(original))
+              and (action["row"], action["col"], action["direction"]) in token_tiles):
             pass
         elif kind == "skill" and char_id in selected:
             added += 1
@@ -499,15 +538,27 @@ def verify(plan, worker, output, *, low_latency=False):
     if prior.get("strictReplayed") and not truncated and prior.get("resolvedActions") == bounded:
         return verify_once(plan, worker, output, low_latency=low_latency)
     deploy_on_ready = plan.get("deployOnReady", False)
+    deploy_any_ready = plan.get("deployAnyReady", False)
     redeploy = plan.get("redeploy", False)
     relocate_deployments = plan.get("relocateDeployments", False)
     night_lighting = plan.get("nightLighting", False)
-    if any(type(value) is not bool for value in (deploy_on_ready, redeploy, relocate_deployments, night_lighting)):
+    if any(type(value) is not bool for value in (deploy_on_ready, deploy_any_ready, redeploy, relocate_deployments, night_lighting)):
         raise replay_input.ReplayInputError("部署策略开关必须为布尔值")
     if relocate_deployments and not deploy_on_ready:
         raise replay_input.ReplayInputError("原生部署改位需要按就绪顺序部署")
     if night_lighting and (not relocate_deployments or plan["stageId"] == replay_input.SUPPORTED_STAGE):
         raise replay_input.ReplayInputError("关卡照明需要启用原生部署改位")
+    if deploy_any_ready and (not deploy_on_ready or relocate_deployments
+                             or any(op["type"] != "deploy" for op in bounded)):
+        raise replay_input.ReplayInputError("独立就绪部署需要固定格子的干员初次部署")
+    stage_tool_tiles = plan.get("stageToolTiles", [])
+    stage_tool = MATRIX_TOOLS.get(plan["stageId"]) if plan.get("modeInput") else None
+    if (type(stage_tool_tiles) is not list or len(stage_tool_tiles) > 24
+            or (stage_tool_tiles and (not stage_tool or not deploy_on_ready))
+            or any(type(tile) is not dict or set(tile) != {"row", "col"}
+                   or any(type(n) is not int or not 0 <= n < 128 for n in tile.values())
+                   for tile in stage_tool_tiles)):
+        raise replay_input.ReplayInputError("矩阵道具部署格无效")
     if not any(k in plan for k in ("autoSkills", "emergencySkills", "skillNotBefore", "stanceSkills", "reserves", "phaseGuards", "tokenTiles", "protectedTypes")) and not deploy_on_ready and not redeploy:
         return verify_once(plan, worker, output, low_latency=low_latency)
     roster = {unit["charId"] for unit in plan["squad"]}
@@ -534,6 +585,14 @@ def verify(plan, worker, output, *, low_latency=False):
         raise replay_input.ReplayInputError("skillNotBefore 需要编队干员 ID 和有效游戏秒数")
     selected = list(dict.fromkeys([*names("autoSkills", plan.get("autoSkills", [])), *emergency,
                                    *stances, *not_before, *guard_skills]))
+    skill_targets = plan.get("skillTargetTiles", {})
+    if (type(skill_targets) is not dict or not set(skill_targets) <= set(selected)
+            or any(type(tiles) is not list or not 1 <= len(tiles) <= 256
+                   or any(type(tile) is not dict or set(tile) != {"row", "col"}
+                          or any(type(n) is not int or not 0 <= n < 128 for n in tile.values())
+                          for tile in tiles)
+                   for tiles in skill_targets.values())):
+        raise replay_input.ReplayInputError("待敌开技需要编队内的开技干员和有效目标格")
     spares = plan.get("reserves", [])
     if type(spares) is not list or len(spares) > len(roster):
         raise replay_input.ReplayInputError("reserves 需要编队内的后备部署列表")
@@ -565,7 +624,8 @@ def verify(plan, worker, output, *, low_latency=False):
     observed = verify_once(plan, worker, generation, (selected, cap - len(bounded), last_second, deploy_on_ready,
                                                      redeploy, emergency, not_before, stances, reserves,
                                                      guard_enemies, guard_skills, token_tiles, keys, protected_types,
-                                                     relocate_deployments, night_lighting),
+                                                     relocate_deployments, night_lighting, deploy_any_ready,
+                                                     stage_tool, stage_tool_tiles, skill_targets),
                            low_latency=low_latency)
     observed["strictReplayRequired"] = True
     progress = generation / "solver-feedback.json.progress.json"
@@ -617,10 +677,12 @@ def verify(plan, worker, output, *, low_latency=False):
     stage_count = sum(a["type"] == "stageDeploy" for a in actions)
     planned_stage_count = sum(a["type"] == "stageDeploy" for a in bounded)
     if raw.get("queuedStageDeploys", 0) != stage_count - planned_stage_count:
-        return {**observed, "status": "error", "error": "实际 Journal 的道具部署与原生照明卡操作数量不符"}
+        return {**observed, "status": "error", "error": "实际 Journal 的道具部署与原生道具牌操作数量不符"}
     within_limits = [op for op in actions if op["at"] <= last_second][:cap]
     truncated = truncated or len(within_limits) != len(actions)
     possible_win = raw["gameResult"] == 1 and raw["remainingLife"] > 0
+    if "modeInput" in plan and observed.get("completeState") is not None:
+        possible_win = possible_win and observed["completeState"] == 3
     if possible_win and plan.get("goal", "perfect") == "perfect":
         possible_win = (raw["remainingLife"] == raw["maxLife"] and raw["missedEnemies"] == 0
                         and (not plan.get("exactEnemyCount", True) or raw["killedEnemies"] == plan["expectedEnemies"]))

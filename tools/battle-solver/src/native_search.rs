@@ -17,11 +17,19 @@ use crate::simulation::attack_cells;
 use crate::{member, proposals, verify, Args};
 
 pub(crate) fn set_phase_guards(report: &mut Value, enemies: &[String], skills: Vec<&String>) {
-    let squad: BTreeSet<_> = report["squad"].as_array().into_iter().flatten()
-        .filter_map(|row| row["charId"].as_str()).collect();
+    let squad: BTreeSet<_> = report["squad"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["charId"].as_str())
+        .collect();
     let mut seen = BTreeSet::new();
-    let candidates: Vec<_> = skills.into_iter().map(String::as_str)
-        .filter(|id| squad.contains(id) && seen.insert(*id)).take(12).collect();
+    let candidates: Vec<_> = skills
+        .into_iter()
+        .map(String::as_str)
+        .filter(|id| squad.contains(id) && seen.insert(*id))
+        .take(12)
+        .collect();
     if !candidates.is_empty() {
         let phase = json!({"enemies": enemies, "skills": candidates});
         report["phaseGuards"] = phase;
@@ -462,6 +470,7 @@ fn add_line_replacements(
 }
 
 fn make_plan(
+    pkg: &Package,
     info: &StageInfo,
     map: &Geometry,
     units: &[Operator],
@@ -477,6 +486,7 @@ fn make_plan(
     let mut emergency = Vec::new();
     let mut stances = Vec::new();
     let mut wait = BTreeMap::new();
+    let mut target_tiles = BTreeMap::new();
     let actions = &actions[..actions.len().min(usize::from(args.max_actions))];
     let deadline = f64::from(args.max_seconds);
     let mut times = deploy_times(map, units, actions);
@@ -504,6 +514,46 @@ fn make_plan(
         if policy.stance {
             stances.push(&op.char_id);
         }
+        if info.matrix.is_some()
+            && policy.manual
+            && !policy.stance
+            && !policy.emergency
+            && op.profession != "PIONEER"
+            && (op.can_attack || matches!(op.sub_profession.as_str(), "librator" | "phalanx"))
+        {
+            let skill_range = skill_row(pkg, op)
+                .and_then(|skill| skill.str("RangeId"))
+                .and_then(|id| pkg.record("range_table", "Ranges", id))
+                .and_then(|range| range.list("Grids"))
+                .map(|grids| {
+                    (0..grids.len())
+                        .filter_map(|i| {
+                            let grid = grids.table(i)?;
+                            Some(crate::Cell {
+                                row: grid.i64("Row")?.try_into().ok()?,
+                                col: grid.i64("Col")?.try_into().ok()?,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .filter(|range| !range.is_empty());
+            let tiles: Vec<_> = skill_range
+                .as_deref()
+                .unwrap_or(&op.range)
+                .iter()
+                .map(|&offset| d.direction.offset(offset))
+                .map(|off| crate::Cell {
+                    row: d.cell.row + off.row,
+                    col: d.cell.col + off.col,
+                })
+                .filter(|c| {
+                    c.row >= 0 && c.col >= 0 && (c.row as usize) < map.map_height && c.col < 128
+                })
+                .collect();
+            if !tiles.is_empty() {
+                target_tiles.insert(op.char_id.as_str(), tiles);
+            }
+        }
         if policy.emergency && !map.fire_corridors.is_empty() {
             emergency.push(&op.char_id);
             if let Some(at) = horizon.filter(|_| policy.defense >= 2.0) {
@@ -518,6 +568,62 @@ fn make_plan(
         "actions":commands,"autoSkills":skills,"deployOnReady":true,"emergencySkills":emergency,
         "stanceSkills":stances,"skillNotBefore":wait,"protectedTypes":map.protected_types,
         "maxActions":args.max_actions,"maxSeconds":args.max_seconds,"evaluations":0});
+    if let Some(matrix) = &info.matrix {
+        report["matrixScore"] = json!(matrix.score);
+        report["matrixSeason"] = json!(matrix.season);
+        report["matrixSelection"] = json!(matrix.index);
+        report["runeList"] = json!(matrix.ids);
+        report["modeInput"] = json!({
+            "stage": {"stageId": info.id, "levelId": info.level_id},
+            "packedRunes": matrix.packed,
+        });
+        if !target_tiles.is_empty() {
+            report["skillTargetTiles"] = json!(target_tiles);
+        }
+        if !map.night {
+            report["deployAnyReady"] = true.into();
+        }
+        if let Some(radius) = match info.id.as_str() {
+            "level_recalrune_01-01" => Some(0),
+            "level_recalrune_01-03" => Some(2),
+            "level_recalrune_02-02" => Some(1),
+            _ => None,
+        } {
+            let planned: BTreeSet<_> = actions.iter().map(|d| d.cell).collect();
+            let mut sites = Vec::new();
+            for &(cell, _) in &map.tiles {
+                if planned.contains(&cell) {
+                    continue;
+                }
+                let score: f64 = map
+                    .routes
+                    .iter()
+                    .filter(|lane| radius != 0 || !lane.flying)
+                    .map(|lane| {
+                        let coverage: f64 = lane
+                            .cells
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| {
+                                c.row.abs_diff(cell.row) + c.col.abs_diff(cell.col) <= radius
+                            })
+                            .map(|(i, _)| (i + 1) as f64 / lane.cells.len() as f64)
+                            .sum();
+                        coverage * (lane.count as f64).sqrt()
+                    })
+                    .sum();
+                if score > 0.0 {
+                    sites.push((score, cell));
+                }
+            }
+            sites.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            report["stageToolTiles"] = json!(sites
+                .into_iter()
+                .take(24)
+                .map(|(_, cell)| cell)
+                .collect::<Vec<_>>());
+        }
+    }
     if map.night {
         report["relocateDeployments"] = true.into();
     }
@@ -667,6 +773,50 @@ fn save(path: &Path, result: &Value) -> Result<()> {
         .with_context(|| format!("写入 {}", path.display()))
 }
 
+fn same_indicators(info: &StageInfo, report: &Value) -> bool {
+    info.matrix.as_ref().is_none_or(|matrix| {
+        report["matrixScore"] == matrix.score && report["runeList"] == json!(matrix.ids)
+    })
+}
+
+fn add_opening_support(report: &mut Value, units: &[Operator], cap: usize) {
+    let Some(bagpipe) = units
+        .iter()
+        .find(|op| op.char_id == "char_222_bpipe" && op.phase >= 2)
+    else {
+        return;
+    };
+    let squad = report["squad"].as_array().unwrap();
+    if squad.iter().any(|op| op["charId"] == bagpipe.char_id)
+        || !squad.iter().any(|op| op["profession"] == "PIONEER")
+    {
+        return;
+    }
+    if squad.len() >= cap {
+        let Some(reserve) = report
+            .get_mut("reserves")
+            .and_then(Value::as_array_mut)
+            .and_then(Vec::pop)
+        else {
+            return;
+        };
+        let id = &reserve["charId"];
+        report["squad"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|op| op["charId"] != *id);
+        report["autoSkills"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|op| op != id);
+    }
+    // Bagpipe's initial SP talent applies to other vanguards from the squad.
+    report["squad"]
+        .as_array_mut()
+        .unwrap()
+        .push(member(bagpipe));
+}
+
 fn previous(
     root: &Path,
     args: &Args,
@@ -687,8 +837,9 @@ fn previous(
             value["stageId"] == info.id
                 && value["contentHash"] == hash
                 && value["seed"] == args.seed
-                && value["goal"] == json!(args.goal),
-            "已有搜索的关卡、内容包、种子或目标不同"
+                && value["goal"] == json!(args.goal)
+                && same_indicators(info, value),
+            "已有搜索的关卡、内容包、种子、目标或指标不同"
         );
     }
     let mut plan = Vec::new();
@@ -770,9 +921,7 @@ pub fn solve(
                 continue;
             }
             let mut effective = op.clone();
-            if let Some(scale) = map.cost_scales.get(&op.char_id) {
-                effective.cost = (f64::from(op.cost) * scale).floor() as i32;
-            }
+            map.adjust_operator(&mut effective);
             units.push(effective);
             policies.push(policy(pkg, op));
         }
@@ -845,8 +994,9 @@ pub fn solve(
                 draft["stageId"] == info.id
                     && draft["seed"] == args.seed
                     && draft["goal"] == json!(args.goal)
-                    && draft["contentHash"] == pkg.content_hash,
-                "原生反馈与本次关卡、种子、目标或内容包不一致"
+                    && draft["contentHash"] == pkg.content_hash
+                    && same_indicators(info, &draft),
+                "原生反馈与本次关卡、种子、目标、内容包或指标不一致"
             );
             let result = crate::input::read_json(&previous.join("result.json"))?;
             let base = crate::adapt::previous_formation(&draft, &units);
@@ -855,6 +1005,7 @@ pub fn solve(
                     .and_then(|loss| crate::adapt::repair(map, &units, &plan, &loss))
             }) {
                 let mut candidate = make_plan(
+                    pkg,
                     info,
                     map,
                     &units,
@@ -867,6 +1018,9 @@ pub fn solve(
                 candidate["redeploy"] = true.into();
                 candidate["nativeFeedbackUsed"] = true.into();
                 add_line_replacements(&mut candidate, map, &units, &policies, &next, cap);
+                if info.matrix.is_some() {
+                    add_opening_support(&mut candidate, &units, cap);
+                }
                 return Ok(candidate);
             }
         }
@@ -883,11 +1037,14 @@ pub fn solve(
                 pool.propose(None, if i == 18 { 0 } else { i }, cap, seed)
             }
         });
-        if !is_burst && !long_fight && matches!(i % 6, 4 | 5) {
+        if !is_burst && info.matrix.is_some() && i % 3 != 2 {
+            plan = crate::opening::repair_pressure(pkg, map, &units, &plan, i);
+        } else if !is_burst && !long_fight && matches!(i % 6, 4 | 5) {
             plan = crate::opening::repair(pkg, map, &units, &plan, i);
         }
         ensure!(!plan.is_empty(), "地图没有可部署此名单的格子");
         let mut candidate = make_plan(
+            pkg,
             info,
             map,
             &units,
@@ -916,6 +1073,9 @@ pub fn solve(
         }
         if !is_burst && !long_fight && !matches!(i, 12..=18) {
             add_line_replacements(&mut candidate, map, &units, &policies, &plan, cap);
+        }
+        if info.matrix.is_some() {
+            add_opening_support(&mut candidate, &units, cap);
         }
         return Ok(candidate);
     }
@@ -1033,7 +1193,10 @@ pub fn solve(
                 && deploy_times(map, &units, &plan)
                     .get(1)
                     .is_some_and(|t| first_exit < t * 1.4);
-            if fast_opening {
+            let pressure = info.matrix.is_some() && !from_burst && (fresh || i % 3 != 2);
+            if pressure {
+                plan = crate::opening::repair_pressure(pkg, map, &units, &plan, i);
+            } else if fast_opening {
                 plan = crate::opening::repair(pkg, map, &units, &plan, i);
             }
             let horizon = if repair {
@@ -1079,6 +1242,8 @@ pub fn solve(
                 1e5
             } else if from_burst && (elites.is_empty() || trace.len() % 4 == 1) {
                 2e5
+            } else if pressure && (trace.is_empty() || fresh) {
+                3e4
             } else if rush && (elites.is_empty() || !breaches.is_empty()) {
                 1e4
             } else {
@@ -1138,7 +1303,7 @@ pub fn solve(
             }
         }
         if left >= 2 && !ranked.is_empty() {
-            if let Some(diverse) = ranked.iter().position(|d| d.1.1 != ranked[0].1.1) {
+            if let Some(diverse) = ranked.iter().position(|d| d.1 .1 != ranked[0].1 .1) {
                 let other = ranked.remove(diverse);
                 ranked.insert(1, other);
             }
@@ -1149,6 +1314,7 @@ pub fn solve(
                 break;
             };
             let mut report = make_plan(
+                pkg,
                 info,
                 map,
                 &units,
@@ -1183,6 +1349,9 @@ pub fn solve(
                 add_reserves(&mut report, &reserves, map, &units, &policies, &plan, cap);
             } else {
                 add_line_replacements(&mut report, map, &units, &policies, &plan, cap);
+            }
+            if info.matrix.is_some() {
+                add_opening_support(&mut report, &units, cap);
             }
             // An adaptive repair can produce the same native input as a previous
             // draft. Compare after adding skills and reserves before spending a slot.
@@ -1249,7 +1418,7 @@ pub fn solve(
                 suffix_sources.sort_by_key(|s| Reverse(s.0));
                 suffix_sources.truncate(4);
             }
-            if native["feedback"]["gameResult"] == 2 {
+            if native["feedback"]["gameResult"] == 2 && report["deployAnyReady"] != true {
                 if let Some(consumed) = native["plannedActionsConsumed"].as_u64() {
                     // Keep the next attempted command and the entire ordered roster,
                     // because undeployed squad talents and a delayed deployment can matter.
@@ -1326,6 +1495,9 @@ pub fn solve(
                     let fields = report.as_object_mut().unwrap();
                     fields.remove("autoSkills");
                     fields.remove("deployOnReady");
+                    fields.remove("deployAnyReady");
+                    fields.remove("stageToolTiles");
+                    fields.remove("skillTargetTiles");
                     fields.remove("relocateDeployments");
                     fields.remove("nightLighting");
                     fields.remove("redeploy");
@@ -1368,7 +1540,6 @@ pub fn solve(
     best.context("预算内没有可部署的不同候选")
 }
 
-
 #[cfg(test)]
 mod phase_guard_tests {
     use super::*;
@@ -1379,7 +1550,10 @@ mod phase_guard_tests {
         let dropped = "pruned-from-deck".to_owned();
         let mut candidate = json!({"squad":[{"charId": a}]});
         set_phase_guards(&mut candidate, &["boss".into()], vec![&dropped, &a, &a]);
-        assert_eq!(candidate["phaseGuards"], json!({"enemies":["boss"],"skills":["deployed"]}));
+        assert_eq!(
+            candidate["phaseGuards"],
+            json!({"enemies":["boss"],"skills":["deployed"]})
+        );
         let mut empty = json!({"squad":[{"charId": a}]});
         set_phase_guards(&mut empty, &["boss".into()], vec![&dropped]);
         assert!(empty.get("phaseGuards").is_none());

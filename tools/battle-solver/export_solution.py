@@ -134,6 +134,9 @@ def readable(solution, actions, names):
     elif solution.get("prediction"):
         p = solution["prediction"]
         lines.append(f"模拟结算　生命 {p['remainingLife']}/{p['maxLife']}　击败敌人 {p['killed']}　漏敌 {p['leaked']}")
+    if solution.get("matrixScore") is not None:
+        lines += ["", f"全息作战矩阵 {solution['matrixScore']} 分　{solution['matrixSeason']}",
+                  *solution["runeList"]]
 
     squad = {m["charId"]: m for m in solution["squad"]}
     lines += ["", f"编队（{len(squad)} 人）"]

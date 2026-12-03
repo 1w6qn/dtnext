@@ -5,7 +5,8 @@ from collections import Counter, defaultdict
 
 DIRECTIONS = {"up": "Up", "right": "Right", "down": "Down", "left": "Left"}
 DEPLOY_ACTIONS = {"deploy", "tokenDeploy", "stageDeploy"}
-STAGE_CARD_NAMES = {"trap_049_candle": "骑士之徽"}
+STAGE_CARD_NAMES = {"trap_049_candle": "骑士之徽", "trap_012_mine": "干扰地雷",
+                    "trap_006_antidr": "干扰装置", "trap_087_allady": "阿勒黛的卫护"}
 ROLES = {"CASTER", "MEDIC", "PIONEER", "SNIPER", "SPECIAL", "SUPPORT", "TANK", "WARRIOR"}
 
 

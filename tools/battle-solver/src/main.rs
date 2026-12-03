@@ -3,6 +3,7 @@ mod burst;
 mod hold;
 mod input;
 mod level;
+mod matrix;
 mod model;
 mod native_search;
 mod opening;
@@ -29,12 +30,18 @@ use simulation::Battle;
 #[derive(Parser)]
 #[command(
     about = "按自有干员的练度搜索关卡的编队与操作",
-    after_help = "已有求解结果可用 battle-solver export --help 查看导出方式。"
+    after_help = "使用 battle-solver matrix-list 查看全息作战矩阵关卡，使用 battle-solver export --help 查看导出方式。"
 )]
 struct Args {
     /// 关卡编号或 stageId，如 1-7、main_01-07
     #[arg(long)]
     stage: String,
+    /// 全息作战矩阵指标总分，使用 --verify-with 或 --draft-index
+    #[arg(long, conflicts_with = "custom_content")]
+    matrix_score: Option<u16>,
+    /// 换用同分的另一组合法指标，从 0 开始
+    #[arg(long, requires = "matrix_score")]
+    matrix_selection: Option<usize>,
     /// 玩家存档、同步响应、troop 分区或简化练度名单 JSON
     #[arg(long, visible_alias = "save")]
     roster: PathBuf,
@@ -98,6 +105,34 @@ struct Args {
     /// 输出可供脚本读取的完整 JSON
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Parser)]
+#[command(
+    name = "battle-solver matrix-list",
+    about = "列出全息作战矩阵关卡与合法指标组合数"
+)]
+struct MatrixListArgs {
+    #[arg(long)]
+    package: Option<PathBuf>,
+    #[arg(long, default_value_t = 25)]
+    score: u16,
+}
+
+fn matrix_list(args: MatrixListArgs) -> Result<ExitCode> {
+    let path = input::package_path(args.package.as_deref())?;
+    let pkg = dtnext_data::Package::open_tables(path, &[matrix::TABLE])?;
+    let stages: Vec<_> = matrix::stages(&pkg)?
+        .iter()
+        .map(|stage| stage.inventory(args.score))
+        .collect();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({
+            "score": args.score, "contentHash": pkg.content_hash, "stages": stages
+        }))?
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 fn member(op: &Operator) -> Value {
@@ -204,6 +239,14 @@ fn show(r: &Value) {
         message,
         r["evaluations"]
     );
+    if let Some(score) = r["matrixScore"].as_u64() {
+        let ids = r["runeList"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        println!("指标评分 {score}　{}", ids.collect::<Vec<_>>().join("、"));
+    }
     let p = &r["prediction"];
     if !p.is_null() {
         println!(
@@ -315,12 +358,35 @@ fn exporter() -> Command {
 
 fn run(args: Args) -> Result<ExitCode> {
     let start = Instant::now();
-    let pkg = input::package(args.package.as_deref(), args.custom_content.as_deref())?;
-    let info = input::resolve_stage(
-        &pkg,
-        args.stage.trim(),
-        !args.verify_with.is_empty() || args.draft_index.is_some(),
+    let exact_native = !args.verify_with.is_empty() || args.draft_index.is_some();
+    let pkg = input::package(
+        args.package.as_deref(),
+        args.custom_content.as_deref(),
+        args.matrix_score.is_some(),
     )?;
+    let label = args.stage.trim();
+    let info = if let Some(score) = args.matrix_score {
+        ensure!(
+            exact_native,
+            "全息作战矩阵需要 --verify-with 或 --draft-index"
+        );
+        let stages = matrix::stages(&pkg)?;
+        let matches: Vec<_> = stages.iter().filter(|stage| stage.matches(label)).collect();
+        let [stage] = matches.as_slice() else {
+            anyhow::bail!("请为全息作战矩阵指定唯一的关卡编号或 stageId：{label}");
+        };
+        StageInfo {
+            id: stage.id.clone(),
+            code: stage.code.clone(),
+            name: stage.name.clone(),
+            level_id: stage.level_id.clone(),
+            difficulty: 1,
+            squad_limit: 12,
+            matrix: Some(stage.select(score, args.matrix_selection.unwrap_or_default())?),
+        }
+    } else {
+        input::resolve_stage(&pkg, label, exact_native)?
+    };
     let path = input::level_path(&args.levels, &info.level_id)?;
     let raw_level = input::read_json(&path)?;
     if let Some(recorded) = raw_level["levelId"].as_str().filter(|s| !s.is_empty()) {
@@ -388,7 +454,11 @@ fn run(args: Args) -> Result<ExitCode> {
             result.evaluations,
         )
     } else {
-        let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster)?;
+        let packed_runes = info
+            .matrix
+            .as_ref()
+            .map_or(&[][..], |selection| selection.packed.as_slice());
+        let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster, packed_runes)?;
         map.warnings.extend(deferred);
         let skills = roster::skill_options(&pkg, &save, &roster)?;
         native_search::solve(&pkg, &info, &map, &skills, &args, start)?
@@ -423,7 +493,8 @@ fn run(args: Args) -> Result<ExitCode> {
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let result = if args.next().is_some_and(|sub| sub == "export") {
+    let sub = args.next();
+    let result = if sub.as_deref().is_some_and(|sub| sub == "export") {
         exporter()
             .args(args)
             .status()
@@ -435,6 +506,10 @@ fn main() -> ExitCode {
                     ExitCode::from(2)
                 }
             })
+    } else if sub.as_deref().is_some_and(|sub| sub == "matrix-list") {
+        matrix_list(MatrixListArgs::parse_from(
+            std::iter::once("matrix-list".into()).chain(args),
+        ))
     } else {
         run(Args::parse())
     };

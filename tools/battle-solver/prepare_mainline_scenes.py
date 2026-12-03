@@ -82,6 +82,11 @@ def candidate_stages(args):
         add_rows(read_records(args.climb_tower_table, "levels"), "id", battle_assets=(
             "ui/legion/battle/legion_battle_ui_plugin",
         ))
+    if args.matrix_inventory:
+        for row in read(args.matrix_inventory)["stages"]:
+            if not row["levelId"].lower().startswith("obt/recalrune/"):
+                raise ValueError(f"Invalid holographic matrix level: {row['levelId']}")
+            add(row["stageId"], row["levelId"], ())
     for source in args.crisis_season:
         season = read(source)
         if "info" in season:
@@ -214,6 +219,8 @@ def main():
                         help="Crisis v1/v2 season response JSON with stage or map records (repeatable)")
     parser.add_argument("--climb-tower-table", type=Path,
                         help="Decoded native climb_tower_table with tower stage mappings")
+    parser.add_argument("--matrix-inventory", type=Path,
+                        help="battle-solver matrix-list JSON with holographic matrix stage mappings")
     parser.add_argument("--stage", action="append", help="Prepare only these exact stage IDs")
     parser.add_argument("--manifest-export", type=Path, required=True,
                         help="resource-manifest.json with its export result.json alongside")

@@ -277,7 +277,8 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
                         ("Seed", obj["meta"]["seed"]), ("OuterCount", len(obj["outerBuffs"])),
                         ("RelicCount", len(obj["relicBuffs"])), ("ExtraCount", len(obj["extraBuffs"]))):
             prefix += "\nlocal workerRoguelike" + name + "=" + str(n)
-    for binding, name in (("tower", "workerTowerJson"), ("crisis", "workerCrisisJson")):
+    for binding, name in (("tower", "workerTowerJson"), ("crisis", "workerCrisisJson"),
+                          ("recalRune", "workerRecalRuneJson")):
         payload = bindings.get(binding)
         prefix += "\nlocal " + name + "=" + (lua_string(payload) if payload else "nil")
     prefix += "\nlocal workerResultPath=" + lua_string(destination.as_posix())
@@ -561,15 +562,18 @@ def mode_snapshot(request, artifact, request_sha):
     level = request["levelId"].lower()
     stage = request["stageId"].lower()
     classic_crisis = level.startswith("obt/rune/") or stage.startswith("level_rune_")
+    recal_rune = level.startswith("obt/recalrune/") or stage.startswith("level_recalrune_")
     _need(not re.match(r"(?:activities/)?act\d+autochess[/_]", level)
           and not re.match(r"act\d+autochess[/_]", stage),
           "AutoChess battles require the stronghold-lab worker and native multi-scene round input")
     if level.startswith("obt/legion/") or stage.startswith("lt_"):
         mode, key = "LEGION", "tower"
+    elif recal_rune:
+        mode, key = "RECAL_RUNE", "recalRune"
     elif classic_crisis or level.startswith("obt/crisis/") or stage.startswith(("crisis_", "level_crisis_")):
         mode, key = "CRISIS", "crisis"
     else:
-        _need(artifact is None, "Crisis or Legion context cannot be used for this battle")
+        _need(artifact is None, "This battle does not accept a native mode context")
         return None, None, None
     _need(artifact is not None, f"{mode} Journal requires effective native start input via --mode-context")
     data = _context_input(request, artifact, request_sha, mode)
@@ -588,11 +592,14 @@ def mode_snapshot(request, artifact, request_sha):
               and all(isinstance(legion[k], list) for k in legion), "Incomplete native LegionInput")
     else:
         crisis = data["stage"]
-        ids = {"stageId"} if classic_crisis else {"stageId", "mapId"}
+        ids = {"stageId"} if classic_crisis or recal_rune else {"stageId", "mapId"}
         _need(isinstance(crisis, dict) and set(crisis) == ids | {"levelId"}
               and isinstance(crisis["levelId"], str) and crisis["levelId"].lower() == level
               and all(isinstance(crisis[k], str) and re.fullmatch(r"[A-Za-z0-9_#-]{1,128}", crisis[k]) for k in ids)
               and request["stageId"] in (crisis[k] for k in ids), "Invalid native Crisis stage mapping")
+        if recal_rune:
+            _need(level == "obt/recalrune/" + stage and stage.startswith("level_recalrune_") and recorded
+                  and len(set(recorded)) == len(recorded), "Invalid RecalRune stage or rune selections")
     return mode, key, _context_json(data)
 
 
@@ -831,6 +838,12 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
         accepted.update(mode_provenance)
         if game_mode:
             accepted["gameMode"] = game_mode
+        if game_mode == "RECAL_RUNE":
+            score = native["diagnostics"]["presentationProfile"].get("recalRuneScore")
+            _need(_integer(score), "Native RecalRune score was not calculated")
+            accepted["recalRuneScore"] = score
+            _need(native["stats"].get("packedRuneDataList") == selected_runes,
+                  "Applied RecalRune selections differ from this battle's Journal")
         recorded = request["journal"]["metadata"]
         comparisons = (("standardPlayTime", native["completeTime"]),
                        ("killedEnemiesCnt", native["outcome"]["killedEnemiesCnt"]),
@@ -904,7 +917,7 @@ def main():
     parser.add_argument("--checkpoint-proof", type=Path, help="Observation result to verify the rebuilt prefix against")
     context = parser.add_mutually_exclusive_group()
     context.add_argument("--roguelike-context", type=Path, help="Same-battle native effective RoguelikeInput sidecar")
-    context.add_argument("--mode-context", type=Path, help="Same-battle native Crisis or Legion start input sidecar")
+    context.add_argument("--mode-context", type=Path, help="Same-battle Crisis, RecalRune or Legion native start input")
     args = parser.parse_args()
     try:
         proof = None

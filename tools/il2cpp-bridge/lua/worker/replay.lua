@@ -129,7 +129,54 @@ local function getMapped(map,key)
 end
 local tower,crisis
 local modeContextJson=workerTowerJson or workerCrisisJson
-if modeContextJson then
+local recalScore
+if workerRecalRuneJson then
+ assert(not modeContextJson and not workerRoguelikeJson,'multiple native mode contexts')
+ local data=assert(CS.Torappu.CrisisV2DB.instance.instData.recalRuneData,'native RecalRune data missing')
+ local stage
+ local seasons=data.seasons:GetEnumerator()
+ while seasons:MoveNext() do
+  local entry=getMapped(seasons.Current.Value.stages,workerStageId)
+  if entry then
+   assert(not stage,'ambiguous native RecalRune stage')
+   stage=entry
+  end
+ end
+ assert(stage and stage.stageId==workerStageId and stage.levelId:lower()==workerLevelId:lower(),
+  'native RecalRune stage identity differs')
+ recalScore=0
+ local ids,groups={},{}
+ for i=0,journal.runeList.Count-1 do
+  local id=journal.runeList[i]
+  local rune=assert(getMapped(stage.runes,id),'unknown native RecalRune selection: '..id)
+  local group=rune.exclusiveGroupId
+  assert(not ids[id],'duplicate native RecalRune selection: '..id)
+  ids[id]=true
+  if group and group~='' then
+   assert(not groups[group],'multiple native RecalRune selections in group: '..group)
+   groups[group]=true
+  end
+  local packed=rune.packedRune
+  assert(packed and packed.id==id and packed.runes and packed.runes.Count>0,
+   'native RecalRune selection has no matching battle rules: '..id)
+  selectedRuneInput.runes:Add(packed)
+  recalScore=recalScore+rune.score
+ end
+ local runes=stage.runes:GetEnumerator()
+ while runes:MoveNext() do
+  local rune=runes.Current.Value
+  local group=rune.exclusiveGroupId
+  if rune.essential then
+   if group and group~='' then
+    assert(groups[group],'mandatory native RecalRune group missing: '..group)
+   else
+    assert(ids[rune.runeId],'mandatory native RecalRune selection missing: '..rune.runeId)
+   end
+  end
+ end
+ selectedOptionalRuneCount=journal.runeList.Count
+ appliedOptionalRuneCount=selectedOptionalRuneCount
+elseif modeContextJson then
  assert(not (workerTowerJson and workerCrisisJson) and not workerRoguelikeJson,'multiple native mode contexts')
  local json=CS.Newtonsoft.Json
  local context=assert(json.Linq.JObject.Parse(modeContextJson),'native mode input missing')
@@ -194,7 +241,7 @@ local function findActivityRune(key)
   return getMapped(tables.trapRuneDataDict,key),'act55side.trapRuneDataDict'
  end
 end
-if not modeContextJson and journal.runeList and journal.runeList.Count>0 then
+if not modeContextJson and not workerRecalRuneJson and journal.runeList and journal.runeList.Count>0 then
  local selected=CS.System.Collections.Generic.List(typeof(CS.Torappu.LegacyInLevelRuneData))()
  if level.runes then for i=0,level.runes.Length-1 do selected:Add(level.runes[i]) end end
  for i=0,journal.runeList.Count-1 do
@@ -292,7 +339,7 @@ elseif tower then
   'native ClimbTowerDB level differs from recorded level')
  local course=assert(getMapped(catalog.towers,layer.towerId),'native ClimbTowerDB tower is missing')
  towerTraining=course.towerType:ToString()=='TRAINING'
-elseif not crisis then
+elseif not crisis and not workerRecalRuneJson then
  nativeStage=assert(getMapped(CS.Torappu.StageDB.instance.instData.stages,workerStageId),
   'recorded stage is absent from native StageDB')
  assert(nativeStage and nativeStage.levelId:lower()==workerLevelId:lower(),'native StageDB level differs from recorded level')
@@ -391,6 +438,12 @@ elseif tower then
  local modeType=typeof(CS.Torappu.Battle.GameModeMeta):GetNestedType('GameModeType',flags)
  mode.modeType=CS.System.Enum.Parse(modeType,modeName)
  mode.extraData=tower
+elseif workerRecalRuneJson then
+ modeName,modeClass,gameTag='RECAL_RUNE','DefaultGameMode','crisis'
+ local stageType=typeof(CS.Torappu.Battle.BattleStageMeta):GetNestedType('BusinessType',flags)
+ local stageMeta=CS.Torappu.Battle.BattleStageMeta.DEFAULT
+ stageMeta.type=CS.System.Enum.Parse(stageType,modeName)
+ input.stageMeta=stageMeta
 elseif crisis then
  modeName,modeClass,gameTag='CRISIS','DefaultGameMode','crisis'
 else
@@ -501,6 +554,9 @@ end
 if gameTag then
  assert(battleInOut.input.gameTagMeta.gameTag==gameTag,'native battle tag was not retained')
  assert(cached.modeType:ToString()==(tower and 'LEGION' or 'DEFAULT'),'native game mode was not retained')
+ if workerRecalRuneJson then
+  assert(battleInOut.input.stageMeta.type:ToString()==modeName,'native RecalRune stage mode was not retained')
+ end
  if tower then
   assert(cached.extraData and cached.extraData:GetType()==tower:GetType(),'native Legion input was not retained')
  end
@@ -784,7 +840,9 @@ local dbProfileJson='{"name":'..quote(workerDbProfile)..',"configuredCount":'..c
 local rngStates='{"important":'..rngJson(importantState)..',"trivial":'..rngJson(trivialState)..'}'
 local rngAtStart='{"important":'..rngJson(importantAtStart)..',"trivial":'..rngJson(trivialAtStart)..'}'
 local presentationJson=workerPresentation.report()
-presentationJson=presentationJson:sub(1,-2)..',"selectedOptionalRuneCount":'..selectedOptionalRuneCount..',"appliedOptionalRuneCount":'..appliedOptionalRuneCount..',"nativeRuneCount":'..nativeRuneCount..'}'
+presentationJson=presentationJson:sub(1,-2)..',"selectedOptionalRuneCount":'..selectedOptionalRuneCount..',"appliedOptionalRuneCount":'..appliedOptionalRuneCount..',"nativeRuneCount":'..nativeRuneCount
+if recalScore then presentationJson=presentationJson..',"recalRuneScore":'..recalScore end
+presentationJson=presentationJson..'}'
 local squadSourceJson=''
 if workerPredefinedSquad then
  local function nativeIds(entries)
