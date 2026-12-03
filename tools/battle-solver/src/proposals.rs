@@ -149,8 +149,7 @@ impl Board {
                             direction,
                         };
                         let mut range: Vec<_> = attack_cells(op, deploy)
-                            .iter()
-                            .filter_map(|c| index.get(c).copied())
+                            .filter_map(|c| index.get(&c).copied())
                             .collect();
                         range.sort_unstable();
                         range.dedup();

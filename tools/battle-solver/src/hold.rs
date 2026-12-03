@@ -471,14 +471,15 @@ impl<'a> HoldPool<'a> {
                         }
                         let mut orientations = BTreeSet::new();
                         for direction in Direction::ALL {
-                            let mut range = attack_cells(
+                            let mut range: Vec<_> = attack_cells(
                                 op,
                                 Deploy {
                                     operator: i,
                                     cell,
                                     direction,
                                 },
-                            );
+                            )
+                            .collect();
                             range.sort_unstable();
                             if !orientations.insert(range.clone()) {
                                 continue;

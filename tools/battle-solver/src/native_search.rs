@@ -47,7 +47,7 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
     let times = deploy_times(map, units, plan);
     let ranges: Vec<_> = plan
         .iter()
-        .map(|&d| attack_cells(&units[d.operator], d))
+        .map(|&d| attack_cells(&units[d.operator], d).collect::<Vec<_>>())
         .collect();
     let healing = |cell| {
         plan.iter()
@@ -333,7 +333,7 @@ fn add_reserves(
                         cell,
                         direction,
                     };
-                    let range = attack_cells(op, d);
+                    let range: Vec<_> = attack_cells(op, d).collect();
                     let mut access: f64 = 0.0;
                     for (j, t) in threat.cells.iter().enumerate() {
                         let progress = (j + 1) as f64 / threat.cells.len().max(1) as f64;

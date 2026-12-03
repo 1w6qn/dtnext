@@ -141,17 +141,14 @@ impl Mob<'_> {
     }
 }
 
-pub fn attack_cells(op: &Operator, deploy: Deploy) -> Vec<Cell> {
-    op.range
-        .iter()
-        .map(|offset| {
-            let delta = deploy.direction.offset(*offset);
-            Cell {
-                row: deploy.cell.row + delta.row,
-                col: deploy.cell.col + delta.col,
-            }
-        })
-        .collect()
+pub fn attack_cells(op: &Operator, deploy: Deploy) -> impl Iterator<Item = Cell> + '_ {
+    op.range.iter().map(move |&offset| {
+        let delta = deploy.direction.offset(offset);
+        Cell {
+            row: deploy.cell.row + delta.row,
+            col: deploy.cell.col + delta.col,
+        }
+    })
 }
 
 impl<'a> Battle<'a> {
@@ -261,7 +258,7 @@ impl<'a> Battle<'a> {
                     dp -= op.cost as f32;
                     units.push(Unit {
                         choice,
-                        range: attack_cells(op, choice),
+                        range: attack_cells(op, choice).collect(),
                         hp: op.hp,
                         next_attack: now + op.attack_interval * 0.5,
                         sp: op.skill.as_ref().map_or(0.0, |s| s.initial_sp),
@@ -311,14 +308,34 @@ impl<'a> Battle<'a> {
         out: &mut Outcome,
     ) {
         for index in 0..units.len() {
-            let unit = &units[index];
+            let unit = &mut units[index];
             if unit.hp <= 0.0 {
                 continue;
             }
             let op = &self.roster[unit.choice.operator];
+            let mut ready_skill = None;
+            if let Some(skill) = &op.skill {
+                if now >= unit.skill_until && !unit.powered_strike {
+                    if matches!(skill.sp_type, SpType::Time)
+                        && now > unit.placed_at
+                        && now > unit.skill_until
+                    {
+                        unit.sp += STEP;
+                    }
+                    let allowed = skill.trigger == Trigger::Auto
+                        || (now <= self.max_seconds && out.actions.len() < self.max_actions);
+                    if unit.sp >= skill.sp_cost && allowed {
+                        ready_skill = Some(skill);
+                    }
+                }
+            }
+            let attack_due = now >= unit.next_attack;
+            // 已就绪的非回费技能可以在两次攻击之间开技，仍需检查目标。
+            let needs_target = attack_due || ready_skill.is_some_and(|skill| skill.dp <= 0);
+            let unit = &units[index];
             let mut enemy_target = None;
             let mut heal_target = None;
-            if op.heals {
+            if needs_target && op.heals {
                 heal_target = units
                     .iter()
                     .enumerate()
@@ -332,7 +349,7 @@ impl<'a> Battle<'a> {
                             .total_cmp(&(b.hp / self.roster[b.choice.operator].hp))
                     })
                     .map(|(i, _)| i);
-            } else if op.can_attack {
+            } else if needs_target && op.can_attack {
                 enemy_target = mobs
                     .iter()
                     .enumerate()
@@ -350,35 +367,22 @@ impl<'a> Battle<'a> {
                     .map(|(i, _)| i);
             }
             let unit = &mut units[index];
-            if let Some(skill) = &op.skill {
-                if now >= unit.skill_until && !unit.powered_strike {
-                    if matches!(skill.sp_type, SpType::Time)
-                        && now > unit.placed_at
-                        && now > unit.skill_until
-                    {
-                        unit.sp += STEP;
-                    }
-                    let useful = skill.dp > 0 || heal_target.is_some() || enemy_target.is_some();
-                    let allowed = skill.trigger == Trigger::Auto
-                        || (now <= self.max_seconds && out.actions.len() < self.max_actions);
-                    if unit.sp >= skill.sp_cost && useful && allowed {
-                        unit.sp = 0.0;
-                        unit.skill_until = now + skill.duration;
-                        unit.powered_strike = skill.duration <= 0.0
-                            && (skill.attack_scale != 1.0
-                                || skill.atk_bonus != 0.0
-                                || skill.hits > 1);
-                        *dp = (*dp + skill.dp as f32).min(self.stage.max_dp);
-                        if matches!(skill.trigger, Trigger::Manual) {
-                            out.actions.push(Action::Skill {
-                                at: now,
-                                operator: unit.choice.operator,
-                            });
-                        }
-                    }
+            if let Some(skill) = ready_skill.filter(|skill| {
+                skill.dp > 0 || heal_target.is_some() || enemy_target.is_some()
+            }) {
+                unit.sp = 0.0;
+                unit.skill_until = now + skill.duration;
+                unit.powered_strike = skill.duration <= 0.0
+                    && (skill.attack_scale != 1.0 || skill.atk_bonus != 0.0 || skill.hits > 1);
+                *dp = (*dp + skill.dp as f32).min(self.stage.max_dp);
+                if matches!(skill.trigger, Trigger::Manual) {
+                    out.actions.push(Action::Skill {
+                        at: now,
+                        operator: unit.choice.operator,
+                    });
                 }
             }
-            if now < unit.next_attack || (heal_target.is_none() && enemy_target.is_none()) {
+            if !attack_due || (heal_target.is_none() && enemy_target.is_none()) {
                 continue;
             }
             let active = op

@@ -160,7 +160,7 @@ fn positions(
                     cell,
                     direction,
                 };
-                let mut range = attack_cells(op, deploy);
+                let mut range: Vec<_> = attack_cells(op, deploy).collect();
                 range.sort_unstable();
                 if !seen.insert(range.clone()) {
                     continue;
