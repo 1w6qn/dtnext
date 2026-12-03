@@ -455,6 +455,7 @@ impl<'a> Battle<'a> {
                 m.hp -= damage;
                 if m.hp <= 0.0 {
                     out.killed += 1;
+                    *dp = (*dp + self.stage.dp_per_kill).min(self.stage.max_dp);
                 }
             } else if let Some(i) = heal_target {
                 let max_hp = self.roster[units[i].choice.operator].hp;

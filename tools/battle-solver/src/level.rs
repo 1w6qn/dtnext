@@ -18,6 +18,7 @@ pub struct Stage {
     pub initial_dp: f32,
     pub max_dp: f32,
     pub dp_interval: f32,
+    pub dp_per_kill: f32,
     pub deploy_limit: usize,
     pub life_points: i32,
     pub excluded: BTreeSet<String>,
@@ -1315,6 +1316,39 @@ pub fn native_geometry(
     })
 }
 
+fn dp_per_kill(level: &Value) -> Result<f32> {
+    let buffs = array(&level["globalBuffs"])?;
+    if buffs.is_empty() {
+        return Ok(0.0);
+    }
+    let [buff] = buffs else {
+        return Err(NativeOnly("多项关卡全局效果需要原生推演".into()).into());
+    };
+    model_supports!(
+        buff["prefabKey"] == "kill_to_add_cost",
+        "该关卡全局效果需要原生推演"
+    );
+    let pass = &buff["passProfessionMaskFlag"];
+    let profession = &buff["professionMask"];
+    let side = &buff["playerSideMask"];
+    model_supports!(
+        (pass.is_null() || pass == false || pass == 0)
+            && (profession.is_null() || profession == "NONE" || profession == 0)
+            && (side.is_null() || side == "ALL" || side == 0),
+        "带职业或阵营限制的击杀回费需要原生推演"
+    );
+    let [cost] = array(&buff["blackboard"])? else {
+        return Err(NativeOnly("击杀回费含其他参数，需要原生推演".into()).into());
+    };
+    model_supports!(cost["key"] == "cost", "未知击杀回费参数需要原生推演");
+    let amount = number(cost, "value", -1.0)?;
+    ensure!(
+        amount >= 0.0 && amount.fract() == 0.0,
+        "击杀回费必须是非负整数"
+    );
+    Ok(amount)
+}
+
 pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
     model_supports!(!is_night_map(level), "黑夜视野会改变可部署地格");
     model_supports!(
@@ -1325,10 +1359,7 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
         !nonempty(&level["extraRoutes"]),
         "暂不支持额外生成单位使用的 extraRoutes"
     );
-    model_supports!(
-        !nonempty(&level["globalBuffs"]),
-        "暂不支持关卡全局效果 globalBuffs"
-    );
+    let dp_per_kill = dp_per_kill(level)?;
     let options = &level["options"];
     let deployment = deployment_options(options)?;
     model_supports!(
@@ -1406,6 +1437,7 @@ pub fn load_stage(pkg: &Package, level: &Value) -> Result<Stage> {
         initial_dp: deployment.initial_dp,
         max_dp: deployment.max_dp,
         dp_interval: deployment.dp_interval,
+        dp_per_kill,
         deploy_limit: deployment.deploy_limit,
         life_points: deployment.life_points,
         excluded,
