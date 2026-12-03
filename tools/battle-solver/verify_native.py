@@ -269,7 +269,8 @@ def generation_runner(selected, extra_budget, last_second, deploy_on_ready, rede
     return runner
 
 
-def run_native(worker, output, request, manifest, prepared, driver, *, low_latency=False, mode_context=None):
+def run_native(worker, output, request, manifest, prepared, driver, *, low_latency=False, mode_context=None,
+               replay_options=None):
     runner = generation_runner(*driver) if driver is not None else importlib.import_module("simulate-replay")
     audio = manifest.get("audioSettingsProfile") or {}
     experimental = prepared["stageId"] != replay_input.SUPPORTED_STAGE
@@ -283,6 +284,8 @@ def run_native(worker, output, request, manifest, prepared, driver, *, low_laten
         options["max_ticks"] = max(36_000, ticks)
         # The V079 corpus worker's command-line interface caps wall time at 120 s.
         options["timeout"] = 120
+    if replay_options:
+        options.update(replay_options)
     # The caller collects evidence. The low-integrity player writes into an isolated scratch directory.
     low_temp = low_integrity_temp(worker / "worker.exe")
     dest = output.resolve()

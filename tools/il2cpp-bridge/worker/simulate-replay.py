@@ -292,6 +292,12 @@ def make_script(bindings, destination, max_ticks, batch_ticks, db_profile="full"
     presentation_source = (Path(__file__).parent.parent / "lua/worker/presentation.lua").read_text(encoding="utf8")
     prefix += "local workerPresentationProfile=" + lua_string(presentation_profile) + "\n"
     prefix += "local workerPresentation=(function()\n" + presentation_source + "\nend)()\n"
+    if "tickPolicy" in bindings:
+        config = bindings["tickPolicy"]
+        policy = (Path(__file__).parent.parent / "lua/worker/tick_policy.lua").read_text(encoding="utf8")
+        prefix += "local workerTickFactory=(function()\n" + policy + "\nend)()\n"
+        prefix += "local workerTickLimits={" + ",".join(f"{key}={value}" for key, value in config.items()) + "}\n"
+    prefix += "local workerCaptureJournal=" + ("true" if bindings.get("captureJournal") else "false") + "\n"
     if "sceneKey" in bindings:
         prefix += "local workerSceneKey=" + lua_string(bindings["sceneKey"]) + chr(10)
     template = Path(__file__).parent.parent / "lua/worker/replay.lua"
@@ -606,12 +612,12 @@ def mode_snapshot(request, artifact, request_sha):
 def simulate(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
              presentation_profile="full", *, experimental=False, native_auto_deploy=False,
              predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None,
-             roguelike_context=None, mode_context=None, low_latency=False):
+             roguelike_context=None, mode_context=None, low_latency=False, tick_policy=None, capture_journal=False):
     job = _replay_job(stage, request_bytes, output, timeout, max_ticks, batch_ticks, db_profile,
                       presentation_profile, experimental=experimental, native_auto_deploy=native_auto_deploy,
                       predict_tick=predict_tick, observe_tick=observe_tick, checkpoint_proof=checkpoint_proof,
                       rewind_operation=rewind_operation, roguelike_context=roguelike_context,
-                      mode_context=mode_context)
+                      mode_context=mode_context, tick_policy=tick_policy, capture_journal=capture_journal)
     task = next(job)
     probe_dir = task["output"] / "probe"
     probe = RUNNER.run(task["stage"], probe_dir, task["output"] / "replay-task.lua", task["timeout"], False, True,
@@ -642,7 +648,7 @@ def _verify_presentation_stage(stage, manifest, profile):
 def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batch_ticks=120, db_profile="full",
                 presentation_profile="full", *, experimental=False, native_auto_deploy=False,
                 predict_tick=None, observe_tick=None, checkpoint_proof=None, rewind_operation=None,
-                roguelike_context=None, mode_context=None, stage_cache=None):
+                roguelike_context=None, mode_context=None, stage_cache=None, tick_policy=None, capture_journal=False):
     _db_profile_names(db_profile)
     _need(isinstance(presentation_profile, str) and presentation_profile in PRESENTATION_PROFILES,
           "Unknown presentation profile")
@@ -699,6 +705,16 @@ def _replay_job(stage, request_bytes, output, timeout=None, max_ticks=None, batc
             working["journal"]["logs"] = [op for op in operations if predict_tick > 0 and
                                           struct.unpack("<f", struct.pack("<f", op["timestamp"]))[0] <= cutoff]
     bindings = build_bindings(working, experimental=experimental)
+    if tick_policy is not None:
+        limits = {"tickUs": (1, 30000), "work": (1, 4096), "decisions": (0, 108000), "actions": (0, 1024)}
+        _need(isinstance(tick_policy, dict) and tick_policy.keys() == limits.keys()
+              and all(_integer(tick_policy[key], *bounds) for key, bounds in limits.items()),
+              "Invalid realtime solver budget")
+        _need(not request["journal"]["logs"] and not any((native_auto_deploy, observing, predict_tick is not None,
+              mode_context, roguelike_context, request.get("squadSource") == "level.predefines")),
+              "Realtime policy requires an empty player Journal in an ordinary manual battle")
+        bindings["tickPolicy"] = tick_policy
+    bindings["captureJournal"] = capture_journal or tick_policy is not None
     if rogue:
         bindings["roguelike"] = rogue
     if mode_payload:
