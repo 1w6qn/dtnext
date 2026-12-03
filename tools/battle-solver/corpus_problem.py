@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from verify_native import compile_request
+from verify_native import compile_request, witnessed_stage_cards
 
 
 def load(path):
@@ -79,7 +79,13 @@ def freeze(problem, members, plan):
     if plan.get("stageId") != problem["stageId"] or plan["levelId"].lower() != problem["levelId"].lower():
         raise ValueError("Proposal uses a different stage")
     ids = {member["charId"] for member in members}
+    stage_cards = witnessed_stage_cards(plan)
     for action in plan["actions"]:
+        if action.get("type") == "stageDeploy":
+            card = stage_cards.get(action.get("uniqueId"))
+            if not card or card["charId"] != action["charId"] or action["charId"] in ids:
+                raise ValueError("Action does not match a witnessed stage card")
+            continue
         token = action.get("type") in ("tokenDeploy", "tokenRetreat")
         owner = action.get("ownerCharId") if token else action["charId"]
         if owner not in ids or token and action["charId"] in ids:
@@ -92,10 +98,11 @@ def authored_logs(plan, native_result=None):
     actions = native_result.get("resolvedActions", plan["actions"]) if native_result else plan["actions"]
     native = native_result or {}
     cards = native.get("nativeTokenCards") or (native.get("feedback") or {}).get("tokenCards", [])
-    if any(a.get("type") in ("tokenDeploy", "tokenRetreat") for a in actions):
+    stage_cards = native.get("nativeStageCards", [])
+    if any(a.get("type") in ("tokenDeploy", "tokenRetreat", "stageDeploy") for a in actions):
         if (not native_result or not native_result.get("strictReplayed") or native_result.get("strictReplayRequired") is not False
                 or native_result.get("status") not in ("verified", "not-cleared")):
-            raise ValueError("A token submission requires an independent replay of the authored actions")
+            raise ValueError("Device and token operations require an independent replay of the authored actions")
         witness = {(r["charId"], r["uniqueId"], r["ownerCharId"], r["ownerUniqueId"])
                    for r in cards}
         owners = {m["charId"]: (1 << 31) | m["instId"] for m in plan["squad"]}
@@ -104,7 +111,8 @@ def authored_logs(plan, native_result=None):
             card = (action["charId"], action["uniqueId"], action["ownerCharId"], action["ownerUniqueId"])
             if card not in witness or owners.get(card[2]) != card[3] or card[1] in owners.values():
                 raise ValueError("Token identity or owner disagrees with the native deck and frozen squad")
-    return json.loads(compile_request({**plan, "actions": actions, "nativeTokenCards": cards}))["journal"]["logs"]
+    return json.loads(compile_request({**plan, "actions": actions, "nativeTokenCards": cards,
+                                       "nativeStageCards": stage_cards}))["journal"]["logs"]
 
 
 def main():

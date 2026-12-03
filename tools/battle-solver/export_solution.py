@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from battle_replay_export import build_battle_replay
-from maa_export import automatic_retreat_notice, render_maa, require_maa_retreats
+from maa_export import DEPLOY_ACTIONS, STAGE_CARD_NAMES, automatic_retreat_notice, render_maa, require_maa_retreats
 
 
 FORMATS = {"text": "operations.txt", "maa": "maa.json", "battlereplay": "battleReplay.b64"}
@@ -38,13 +38,17 @@ def timeline(solution):
         if type(at) not in (int, float) or not math.isfinite(at) or at < previous:
             raise ValueError(f"第 {step} 步的游戏内时间无效")
         kind = action["type"]
-        if not action.get("charId") or kind not in ("deploy", "tokenDeploy", "skill", "retreat", "tokenRetreat"):
+        if not action.get("charId") or kind not in DEPLOY_ACTIONS | {"skill", "retreat", "tokenRetreat"}:
             raise ValueError(f"第 {step} 步的操作或目标无效")
-        if kind in ("deploy", "tokenDeploy", "tokenRetreat") and any(
+        if kind == "stageDeploy" and (
+            type(action.get("uniqueId")) is not int or not 0 <= action["uniqueId"] < (1 << 31)
+        ):
+            raise ValueError(f"第 {step} 步的关卡部署卡身份无效")
+        if kind in DEPLOY_ACTIONS | {"tokenRetreat"} and any(
             type(action.get(k)) is not int or action[k] < 0 for k in ("row", "col")
         ):
             raise ValueError(f"第 {step} 步缺少有效的格子坐标")
-        if kind in ("deploy", "tokenDeploy") and action.get("direction") not in DIRECTIONS:
+        if kind in DEPLOY_ACTIONS and action.get("direction") not in DIRECTIONS:
             raise ValueError(f"第 {step} 步缺少有效的部署朝向")
         previous = at
     return actions
@@ -157,12 +161,13 @@ def readable(solution, actions, names):
     for index, action in enumerate(actions, 1):
         kind, char_id = action["type"], action["charId"]
         actor = squad.get(char_id, {})
-        name = action.get("name") or actor.get("name") or names.get(char_id, {}).get("name") or char_id
+        name = (action.get("name") or actor.get("name") or names.get(char_id, {}).get("name")
+                or STAGE_CARD_NAMES.get(char_id) or char_id)
         pos = f"（{action['row']}, {action['col']}）" if "row" in action and "col" in action else ""
         if kind in ("tokenDeploy", "tokenRetreat"):
             owner = action["ownerCharId"]
             name = f"{squad.get(owner, {}).get('name', owner)}的召唤物「{name}」"
-        if kind in ("deploy", "tokenDeploy"):
+        if kind in DEPLOY_ACTIONS:
             description = f"部署{name}到{pos}，朝{DIRECTIONS[action['direction']]}"
         elif kind == "skill":
             label = action.get("skillName") or actor.get("skillName")

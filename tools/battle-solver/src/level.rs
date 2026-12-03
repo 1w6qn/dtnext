@@ -30,6 +30,7 @@ pub struct Geometry {
     pub warnings: Vec<String>,
     pub tiles: Vec<(Cell, Placement)>,
     pub night: bool,
+    pub night_lighting: bool,
     pub routes: Vec<Lane>,
     /// 同一格上所有平民的计划停留人秒。
     pub civilians: Vec<(Cell, f64)>,
@@ -1281,11 +1282,21 @@ pub fn native_geometry(
     } else {
         Vec::new()
     };
+    let night = is_night_map(level);
+    let night_lighting = night && level["predefines"]["tokenCards"].as_array().is_some_and(|cards| {
+        cards.iter().any(|card| {
+            card["inst"]["characterKey"] == "trap_049_candle"
+                && card["initialCnt"].as_u64().is_some_and(|count| count > 0)
+                && card["hidden"] != true
+                && card["hidden"] != 1
+        })
+    });
     Ok(Geometry {
         warnings: warnings.into_iter().collect(),
         map_height: grid.height,
         tiles: grid.tiles,
-        night: is_night_map(level),
+        night,
+        night_lighting,
         routes,
         civilians,
         fire_corridors,

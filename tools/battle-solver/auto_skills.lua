@@ -1,7 +1,7 @@
 -- Candidate generation only. The ordinary worker replays the resulting Journal independently.
 return function(controller, selected, destination, flags, extraBudget, lastSecond, deployOnReady, redeploy,
     emergencySkills, notBefore, stanceSkills, reserves, guardEnemies, guardSkills, tokenTiles, owners, protectedTypes,
-    relocateDeployments)
+    relocateDeployments, nightLighting)
   emergencySkills, notBefore, stanceSkills, reserves = emergencySkills or {}, notBefore or {}, stanceSkills or {}, reserves or {}
   guardEnemies, guardSkills = guardEnemies or {}, guardSkills or {}
   tokenTiles, owners = tokenTiles or {}, owners or {}
@@ -25,6 +25,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
   local templates, sequence, deployed, nextAttempt = {}, {}, {}, {}
   local replacements, reserveCount, rejected, inFlight = 0, 0, 0, nil
   local tokenCount, tokenCards, tokenEvidence = 0, {}, {}
+  local stageDeployCount, stageCards, stageCardEvidence = 0, {}, {}
   local tokenRetreats = {}
   local relocatedDeploys = {}
   local recentHealth, stanceOwner = {}, {}
@@ -61,7 +62,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     local f = assert(io.open(path .. '.partial', 'wb'))
     assert(f:write(data)); assert(f:close()); assert(os.rename(path .. '.partial', path))
   end
-  local function extraCount() return sent + replacements + reserveCount + tokenCount + #tokenRetreats end
+  local function extraCount() return sent + replacements + reserveCount + tokenCount + #tokenRetreats + stageDeployCount end
   local function witnessToken(key, id, host)
     if not tokenCards[key] then
       tokenCards[key] = true
@@ -93,8 +94,8 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     tokenRetreats[#tokenRetreats + 1] = string.format('{"at":%s,"row":%d,"col":%d,"uniqueId":%u}',
       json.SerializeObject(at), row, col, key)
   end
-  local function relocateDeploy(at, card, op)
-    local map, pos = controller.map, op.pos
+  local function nearestPlacement(card, pos)
+    local map = controller.map
     local bestRow, bestCol, distance = nil, nil, math.huge
     for row = 0, math.min(map.height, 128) - 1 do
       for col = 0, math.min(map.width, 128) - 1 do
@@ -107,16 +108,41 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
         end
       end
     end
-    if not bestRow then return end
+    return bestRow, bestCol, distance
+  end
+  local function relocateDeploy(at, op, row, col)
     local id = op.signiture.charId
     local raw = string.format('{"timestamp":%s,"op":0,"direction":%s,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
-      json.SerializeObject(at), json.SerializeObject(op.direction), bestRow, bestCol,
+      json.SerializeObject(at), json.SerializeObject(op.direction), row, col,
       op.signiture.uniqueId, json.SerializeObject(id))
     local template = templates[id]
-    if template then template.row, template.col = bestRow, bestCol end
+    if template then template.row, template.col = row, col end
     relocatedDeploys[#relocatedDeploys + 1] = string.format('{"index":%d,"row":%d,"col":%d}',
-      nextPlanned - 1, bestRow, bestCol)
+      nextPlanned - 1, row, col)
     return json.DeserializeObject(raw, logType)
+  end
+  local spawn
+  local function lightTile(at, cards, tile, pos, money)
+    if not nightLighting or not tile or inFlight or extraCount() >= extraBudget then return false end
+    local id = 'trap_049_candle'
+    if at < (nextAttempt[id] or 0) then return false end
+    for i = 0, size(cards) - 1 do
+      local card = cards[i]
+      local data = card and card.data
+      if data and data.id == id and data.isToken and data.tokenOrHostUniqueId == 0
+        and (not data.tokenOrHostKey or data.tokenOrHostKey == '') and card.uniqueId < 2147483648
+        and card.readyToSpawn and card.cost <= money and card:CheckBuildable(tile, true, true, false) then
+        local key = card.uniqueId
+        if not stageCards[key] then
+          stageCards[key] = true
+          stageCardEvidence[#stageCardEvidence + 1] = string.format('{"charId":%s,"uniqueId":%u}',
+            json.SerializeObject(id), key)
+        end
+        spawn(at, card, id, pos.row, pos.col, 0, 'stage')
+        return true
+      end
+    end
+    return false
   end
   local function scheduleHead(at)
     local head = ordered[nextPlanned]
@@ -142,8 +168,10 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
               if relocateDeployments and not ready and pending.Count == 0 and card.readyToSpawn
                 and card.cost <= money and at >= (head.nextPlacementScan or 0) then
                 head.nextPlacementScan = at + 0.5
-                local alternative = relocateDeploy(at, card, op)
-                if alternative then op, ready = alternative, true end
+                local row, col, distance = nearestPlacement(card, pos)
+                -- Save the limited lighting cards when a nearby square already works.
+                if distance > 2 and lightTile(at, cards, tile, pos, money) then return end
+                if row then op, ready = relocateDeploy(at, op, row, col), true end
               end
             end
           end
@@ -176,6 +204,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     if removed then
       if inFlight.kind == 'token' then tokenCount = tokenCount - 1
       elseif inFlight.kind == 'reserve' then reserveCount = reserveCount - 1
+      elseif inFlight.kind == 'stage' then stageDeployCount = stageDeployCount - 1
       else replacements = replacements - 1 end
       rejected = rejected + 1
       nextAttempt[inFlight.id] = at + 2
@@ -184,7 +213,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     end
     inFlight = nil
   end
-  local function spawn(at, card, id, row, col, direction, kind)
+  spawn = function(at, card, id, row, col, direction, kind)
     local raw = string.format('{"timestamp":%s,"op":0,"direction":%s,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
       json.SerializeObject(at), direction, row, col, card.uniqueId, json.SerializeObject(id))
     local command = json.DeserializeObject(raw, logType)
@@ -192,6 +221,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     inFlight = {at=command.timestamp, id=id, key=card.uniqueId, row=row, col=col, kind=kind}
     if kind == 'token' then tokenCount = tokenCount + 1
     elseif kind == 'reserve' then reserveCount = reserveCount + 1
+    elseif kind == 'stage' then stageDeployCount = stageDeployCount + 1
     else replacements = replacements + 1 end
   end
   local function tokenOwner(card, cards)
@@ -401,7 +431,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     if tick % 3 ~= 0 then return end
     local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
     if deployOnReady and not watchProtected and tick%60==0 then observePaths(at) end
-    if refillEnabled then settleTicket(at) end
+    if refillEnabled or nightLighting then settleTicket(at) end
     if watchProtected then observeProtected(at) end
     if at > lastSecond then return end
     if deployOnReady then scheduleHead(at) end
@@ -458,7 +488,7 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
     local serialize = CS.Newtonsoft.Json.JsonConvert.SerializeObject
     local sch = controller.scheduler
     local at = CS.Torappu.Battle.BattleController.fixedPlayTime:AsFloat()
-    if refillEnabled then settleTicket(at) end
+    if refillEnabled or nightLighting then settleTicket(at) end
     if watchProtected then observeProtected(at) end
     local minimums = {}
     for _, id in ipairs(guardOrder) do
@@ -491,6 +521,10 @@ return function(controller, selected, destination, flags, extraBudget, lastSecon
       table.concat(allies, ','), table.concat(cooldowns, ','), controller:GetCost(side), table.concat(tokenEvidence, ','),
       observedCount, observedCount > 0 and serialize(observedMin) or 'null', watchProtected and protectedJson() or '')
     extra = extra .. '"tokenRetreats":[' .. table.concat(tokenRetreats, ',') .. '],'
+    if #stageCardEvidence > 0 then
+      extra = extra .. string.format('"queuedStageDeploys":%d,"stageCards":[%s],',
+        stageDeployCount, table.concat(stageCardEvidence, ','))
+    end
     if #relocatedDeploys > 0 then
       extra = extra .. '"relocatedDeploys":[' .. table.concat(relocatedDeploys, ',') .. '],'
     end

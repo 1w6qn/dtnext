@@ -46,7 +46,8 @@ def verified_trial(summary, result, proof, engine, row, prior):
     request = proof.with_name("request.json")
     candidate = load(summary.with_name("candidate.json"))
     if "resolvedActions" in result and proof.parent.name != "generation":
-        candidate.update(actions=result["resolvedActions"], nativeTokenCards=result.get("nativeTokenCards", []))
+        candidate.update(actions=result["resolvedActions"], nativeTokenCards=result.get("nativeTokenCards", []),
+                         nativeStageCards=result.get("nativeStageCards", []))
     data = request.read_bytes()
     if compile_request(candidate) != data:
         raise ValueError(f"Native request differs from the solver's own actions: {request}")

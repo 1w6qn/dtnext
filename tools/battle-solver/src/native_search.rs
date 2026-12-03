@@ -521,6 +521,9 @@ fn make_plan(
     if map.night {
         report["relocateDeployments"] = true.into();
     }
+    if map.night_lighting {
+        report["nightLighting"] = true.into();
+    }
     if map.civilians.is_empty() && actions.len() > 1 {
         report["redeploy"] = true.into();
     }
@@ -1283,6 +1286,7 @@ pub fn solve(
                     fields.remove("autoSkills");
                     fields.remove("deployOnReady");
                     fields.remove("relocateDeployments");
+                    fields.remove("nightLighting");
                     fields.remove("redeploy");
                     fields.remove("stanceSkills");
                     fields.remove("emergencySkills");

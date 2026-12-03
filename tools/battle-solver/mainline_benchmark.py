@@ -243,8 +243,9 @@ def native_policy_key(plan):
                 "skillNotBefore", "stanceSkills", "phaseGuards", "protectedTypes", "redeploy", "reserves", "deployOnReady",
                 "tokenTiles", "nativeTokenCards")
     policy = {k: plan.get(k) for k in controls}
-    if plan.get("relocateDeployments"):
-        policy["relocateDeployments"] = True
+    for field in ("relocateDeployments", "nightLighting", "nativeStageCards"):
+        if plan.get(field):
+            policy[field] = plan[field]
     policy["request"] = json.loads(compile_request(plan))
     return hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
