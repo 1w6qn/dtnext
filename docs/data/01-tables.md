@@ -6,6 +6,7 @@
 
 - `tools/data-package/src/main.rs`：CLI、官方资源提取与包生成。
 - `tools/data-package/src/indexer.rs`：schema 驱动的索引构建。
+- `data-package custom-content`：原创干员、关卡和剧情工程的初始化、校验及导出。
 - `crates/dtnext-data/src/`：运行期包、记录、schema 与索引读取。
 - 实际包的 `manifest.json`、`schema.json` 与 `index/`：本版本可用的表和字段。
 
@@ -56,24 +57,57 @@ pwsh -NoProfile -File scripts/autochess-schema.ps1 -Reference "<客户端类型�
 | 地图 | `stage_table.Stages` 登记关卡，`LevelId` 关联地图资源，`ZoneId` 关联现有区域或新增的 `zone_table.Zones`。可用 `UnlockCondition` 接在一关结算之后。`StageValidInfo` 和 `StageStartConds` 可为同一清单里的新关添加开放时间和开局条件。纯剧情节点使用 `IsStoryOnly: true`。 |
 | 剧情 | `story_table.Stories` 登记 AVG 触发及完成条件，`NeedCommit: true` 允许客户端提交完成状态。`story_review_table.StoryReviews` 可登记回顾组、剧情脚本 ID 和解锁条件，首次阅读请求满足条件后会写入回顾条目。 |
 
-离线检查会报告基础包哈希、自定义文件 SHA-256 和记录条数，并校验字段类型及干员、技能、区域、关卡等引用。通过后可在 TOML 顶层设置 `custom_content_path`，或用 `--custom-content` 启动。首次试用可使用独立存档目录。玩家已获得的干员和关卡进度含自定义 ID，恢复该存档时请使用配套内容文件。
+服务端可以用 `--package <基础包> --custom-content <清单> --check-custom-content` 单独校验记录和表间引用。通过后在 TOML 顶层设置 `custom_content_path`，或用 `--custom-content` 启动。首次试用可使用独立存档目录。恢复已含自定义 ID 的存档时，使用配套内容文件。
+
+### 创作、检查和导出
+
+`init` 生成可编辑的原创示例《潮线以外》，并从选定基础包读取哈希。工程、输出目录须使用新名称。
 
 ```powershell
 . ./scripts/env.ps1
 $pkg = 'data/pkg/<基础包哈希>'
-$content = 'config/custom-content.example.json'
-cargo run -p dtnext-bin --bin dtnext -- --package $pkg --custom-content $content --check-custom-content
+$project = 'run/lantern-project'
+$out = 'run/lantern-build'
+New-Item -ItemType Directory -Force run | Out-Null
+cargo run -p data-package -- custom-content init --package $pkg --project $project
+cargo run -p data-package -- custom-content schema --package $pkg --table character_table --container Characters
+cargo run -p data-package -- custom-content check --package $pkg --project $project
+cargo run -p data-package -- custom-content build --package $pkg --project $project --output $out
 ```
 
-示例《潮线以外》的序章首通授予原创干员「渡灯」，并解锁普通关 `custom_lantern_path`。用战斗求解器可以读取自备的地图 JSON、验证网格和敌人路径，以及模拟部署。示例只使用单路、单波和一个原创敌人。
+在工程的 `custom-content.json` 编辑表项。普通关地图按 `levels/<LevelId>.json` 放置，AVG 脚本按 `stories/<剧情 ID>.txt` 放置。若回顾引用独立原创脚本，也可按其 `StoryTxt` 放置。可选 `assets.json` 用数组登记原创美术、模型、场景或预构建 bundle，每项写 `address` 和工程内相对路径 `file`。`check` 会检查地图网格、剧情文本、路径与地址冲突；`schema` 可查询当前包的字段名和嵌套类型。
+
+| 导出文件 | 用途 |
+| --- | --- |
+| `server/custom-content.json` | 服务端可直接加载的原始清单，SHA-256 与被校验的文件一致。 |
+| `client/tables/` | 按表、容器和 ID 分组的新增记录，供客户端注册工具导入。 |
+| `client/asset-catalog.json`、`client/assets/` | 资源地址、SHA-256、大小和原创文件。LevelData 与 AVG 以 `GameData/Levels/<LevelId>` 和 `GameData/Story/<剧情 ID>` 寻址。 |
+| `client/unity/DoctorateNextCustomBundles.cs` | Unity 编辑器脚本，用于将地图 JSON 和 AVG 文本制作成 Windows64 TextAsset bundle。 |
+| `client/check-native.lua` | 通过 PC Lua 桥只读核对新增表项是否已注册。记录多于 128 条时会增加后续脚本。 |
+
+示例序章首通授予干员「渡灯」并解锁普通关 `custom_lantern_path`。战斗求解器可用工程中的地图与编队输入，验证敌人路径和部署。原生场景与战斗资源另需配套。
 
 ```powershell
-$roster = Join-Path $env:TEMP 'dtnext-custom-content-roster.json'
-'[{"charId":"char_9901_lantern","phase":0,"level":1}]' | Set-Content -Encoding utf8 $roster
-cargo run -p battle-solver -- --package $pkg --custom-content $content --stage custom_lantern_path --levels tools/battle-solver/examples/level_dtnext_lantern.json --roster $roster --max-evaluations 4 --json
+cargo run -p battle-solver -- --package $pkg --custom-content "$out/server/custom-content.json" --stage custom_lantern_path --levels "$project/levels" --roster "$project/roster.json" --max-evaluations 4 --json
 ```
 
-使用原生客户端时，客户端须安装相同 ID 的表项，以及相应的干员模型、头像、关卡数据、场景、AVG 文本等资源。剧情资源按 `GameData/Story/<剧情 ID>` 寻址，回顾的 `StoryTxt` 指向同一脚本。地图 JSON 示例用于离线模拟。客户端新增条目的注册及资产制作需要配套工具，现有[资源补丁](../resource-updates.md#客户端资源分发与历史配置)面向已进入热更清单的同名 bundle。
+### Unity 打包与原生核对
+
+将导出的 `.cs` 放进自有 Unity 工程的 `Assets/Editor/`。使用与目标相符、已安装 Windows 构建模块的编辑器。脚本读取并校验目录中的 JSON 和 TXT 源，按明确地址打进 `dtnext-custom-content.bundle`。`supplied` 类型的素材仍可在各自的制作工程处理。bundle 输出需位于 `Assets` 和 `Packages` 之外，并使用一个尚未创建的目录。[Unity BuildAssetBundles API](https://docs.unity3d.com/cn/2021.3/ScriptReference/BuildPipeline.BuildAssetBundles.html)
+
+```powershell
+& $unity -batchmode -quit -buildTarget Win64 -projectPath $unityProject `
+  -executeMethod DoctorateNext.CustomContentBundles.Build `
+  -dtnCatalog (Resolve-Path "$out/client/asset-catalog.json").Path `
+  -dtnBundleOutput $bundleOutput
+```
+
+客户端接入需要将表项注册到对应原生数据库，并登记资源索引、干员模型、头像和关卡场景。原生关卡还须符合目标客户端使用的序列化格式。已有[资源补丁](../resource-updates.md#客户端资源分发与历史配置)面向已进入热更清单的同名 bundle。安装配套内容后可用已启用本地 Lua 调试的 PC 客户端执行只读核对。事件里的 `P` 表示表中有此 ID，`M` 表示缺失，`U` 表示当前客户端表结构不支持检查，`N` 表示表尚未初始化。每页按清单原始顺序检查最多 128 条。
+
+```powershell
+cargo run -q -p il2cpp-bridge -- lua-eval --file "$out/client/check-native.lua" --chunk custom-content-native
+cargo run -q -p il2cpp-bridge -- events --plugin lua --kind lua --limit 20
+```
 
 ## 按需操作
 

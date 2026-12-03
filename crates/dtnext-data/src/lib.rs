@@ -17,6 +17,7 @@ pub mod resources;
 pub use index::Index;
 pub use record::{List, Record};
 pub use schema::{Kind, Schema};
+pub use custom_content::CUSTOM_CONTENT_MAX_BYTES;
 
 /// 一个内容包（pkg/<content_hash>/）。
 pub struct Package {
@@ -183,16 +184,23 @@ impl Package {
     }
 
     /// 给当前基础包添加启动时读取的自定义记录。
-    pub fn with_custom_content(mut self, path: impl AsRef<Path>) -> Result<Self> {
-        ensure!(self.custom_content.is_none(), "内容包已加载自定义内容");
+    pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let content = custom_content::CustomContent::load(&self, path)
-            .with_context(|| format!("加载自定义内容 {}", path.display()))?;
+        let bytes = custom_content::read(path)
+            .with_context(|| format!("读取自定义内容 {}", path.display()))?;
+        self.with_custom_content_bytes(&bytes)
+            .with_context(|| format!("加载自定义内容 {}", path.display()))
+    }
+
+    /// 使用调用方已读取的清单，使校验和导出使用相同的字节。
+    pub fn with_custom_content_bytes(mut self, bytes: &[u8]) -> Result<Self> {
+        ensure!(self.custom_content.is_none(), "内容包已加载自定义内容");
+        let content = custom_content::CustomContent::load(&self, bytes)?;
         self.custom_content = Some(content);
         if let Some(content) = &self.custom_content {
             content
                 .validate_references(&self)
-                .with_context(|| format!("校验自定义内容引用 {}", path.display()))?;
+                .context("校验自定义内容引用")?;
         }
         Ok(self)
     }

@@ -3,6 +3,7 @@
 //! M0 只做「提取 + 清点 + 落盘」：验证 Rust 侧能解出官方 bundle 里的 TextAsset（表载荷）。
 //! 索引 sidecar / manifest / mmap 访问器在后续步骤接入。
 
+mod custom_content;
 mod indexer;
 mod unityfs;
 mod update;
@@ -29,6 +30,11 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Cmd {
+    /// 初始化、检查和导出自定义内容工程。
+    CustomContent {
+        #[command(subcommand)]
+        command: custom_content::Command,
+    },
     /// 下载/校验并原子发布官方 Excel、商店及卡池资源（不热切运行中的服务）
     Update {
         #[arg(long, default_value = "config/resources.toml")]
@@ -103,6 +109,7 @@ enum Cmd {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
+        Cmd::CustomContent { command } => custom_content::run(command),
         Cmd::Update { config, watch } => update::run(&config, watch),
         Cmd::CheckConfig { config } => update::check_config(&config),
         Cmd::Prepare {
