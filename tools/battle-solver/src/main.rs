@@ -196,6 +196,56 @@ fn report(
     })
 }
 
+fn lightweight_report(
+    pkg: &dtnext_data::Package,
+    stage: &level::Stage,
+    choices: &[Vec<Operator>],
+    info: &StageInfo,
+    args: &Args,
+) -> Result<Value> {
+    let mut roster: Vec<_> = choices.iter().map(|options| options[0].clone()).collect();
+    let mut skill_variants = Vec::with_capacity(choices.len());
+    for options in choices {
+        let start = roster.len();
+        roster.extend(
+            options
+                .iter()
+                .skip(1)
+                .filter(|op| op.skill.is_some())
+                .cloned(),
+        );
+        skill_variants.push(start..roster.len());
+    }
+    let upkeep: Vec<_> = roster
+        .iter()
+        .map(|op| proposals::merchant_upkeep(pkg, op))
+        .collect();
+    let battle = Battle::new(
+        stage,
+        &roster,
+        &upkeep,
+        usize::from(args.max_actions),
+        f64::from(args.max_seconds),
+    );
+    ensure!(battle.expected > 0, "关卡没有可推演的敌人");
+    let result = search::search(
+        &battle,
+        &skill_variants,
+        info.squad_limit.min(args.max_squad.into()),
+        args.max_evaluations.into(),
+        args.goal,
+        1,
+    );
+    Ok(report(
+        result.plans.first().context("搜索未产生候选")?,
+        &battle,
+        info,
+        args,
+        &pkg.content_hash,
+        result.evaluations,
+    ))
+}
+
 fn verify(worker: &Path, directory: &Path, candidate: &Value, low_latency: bool) -> Result<Value> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("verify_native.py");
     let mut command = Command::new("python");
@@ -399,14 +449,16 @@ fn run(args: Args) -> Result<ExitCode> {
     let save = input::read_roster(&args.roster)?;
     let roster = roster::load_roster(&pkg, &save)?;
     let mut deferred = None;
-    let static_stage = if !args.verify_with.is_empty()
-        || args.draft_index.is_some()
-        || level::has_escorts(&raw_level)
-    {
+    let try_fixed_plan = !args.verify_with.is_empty()
+        && args.native_candidates > 1
+        && args.continue_from.is_none()
+        && info.matrix.is_none();
+    let static_stage = if (exact_native && !try_fixed_plan) || level::has_escorts(&raw_level) {
         None
     } else {
         match level::load_stage(&pkg, &raw_level) {
             Ok(stage) => Some(stage),
+            Err(_) if exact_native => None,
             Err(error) if error.is::<level::NativeOnly>() => {
                 deferred = Some(format!("{error:#}，需用匹配版本的原生 worker 验证候选"));
                 None
@@ -414,45 +466,9 @@ fn run(args: Args) -> Result<ExitCode> {
             Err(error) => return Err(error),
         }
     };
-    let report = if let Some(stage) = static_stage {
-        let mut roster = roster;
-        let mut skill_variants = vec![0..0; roster.len()];
-        if save.explicit.is_none() {
-            let choices = roster::skill_options(&pkg, &save, &roster)?;
-            for (alternates, options) in skill_variants.iter_mut().zip(choices) {
-                let start = roster.len();
-                roster.extend(options.into_iter().skip(1).filter(|op| op.skill.is_some()));
-                *alternates = start..roster.len();
-            }
-        }
-        let upkeep: Vec<_> = roster
-            .iter()
-            .map(|op| proposals::merchant_upkeep(&pkg, op))
-            .collect();
-        let battle = Battle::new(
-            &stage,
-            &roster,
-            &upkeep,
-            usize::from(args.max_actions),
-            f64::from(args.max_seconds),
-        );
-        ensure!(battle.expected > 0, "关卡没有可推演的敌人");
-        let result = search::search(
-            &battle,
-            &skill_variants,
-            info.squad_limit.min(args.max_squad.into()),
-            args.max_evaluations.into(),
-            args.goal,
-            1,
-        );
-        report(
-            result.plans.first().context("搜索未产生候选")?,
-            &battle,
-            &info,
-            &args,
-            &pkg.content_hash,
-            result.evaluations,
-        )
+    let skills = roster::skill_options(&pkg, &save, &roster)?;
+    let report = if let Some(stage) = static_stage.as_ref().filter(|_| !exact_native) {
+        lightweight_report(&pkg, stage, &skills, &info, &args)?
     } else {
         let packed_runes = info
             .matrix
@@ -460,8 +476,15 @@ fn run(args: Args) -> Result<ExitCode> {
             .map_or(&[][..], |selection| selection.packed.as_slice());
         let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster, packed_runes)?;
         map.warnings.extend(deferred);
-        let skills = roster::skill_options(&pkg, &save, &roster)?;
-        native_search::solve(&pkg, &info, &map, &skills, &args, start)?
+        native_search::solve(
+            &pkg,
+            &info,
+            &map,
+            &skills,
+            &args,
+            start,
+            static_stage.as_ref(),
+        )?
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
