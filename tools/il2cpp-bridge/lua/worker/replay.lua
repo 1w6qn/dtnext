@@ -257,6 +257,7 @@ end
 difficulty=nativeStage.difficulty
 local team=CS.Torappu.Battle.BattleDataConverter.ConvertToBattlePlayerData(slots,level,difficulty,nil,false,side,true,false)
 assert(team~=nil and team.characters~=nil,'native team conversion returned null')
+local byJournalId, hiddenLevelCards = {}, {}
 if workerPredefinedSquad then
  assert(not rogue and nativeStage.stageId==workerStageId and nativeStage.isPredefined,'native stage has no fixed squad')
  assert(not nativeStage.isHardPredefined and not nativeStage.isSkillSelectablePredefined,'unsupported fixed squad variant')
@@ -268,10 +269,45 @@ if workerPredefinedSquad then
    'fixed squad differs from native LevelData')
  end
 else
- assert(team.characters.Length==slots.Length,'native team character count differs')
+ -- The native converter may add hidden LevelData cards to a normal player team.
+ -- A journal controls only its own recorded instance IDs, never these added cards.
+ local expected={}
+ for i=0,slots.Length-1 do
+  local id=2147483648+journal.squad[i].charInstId
+  assert(not expected[id],'duplicate journal character instance')
+  expected[id]=true
+ end
+ local cards=level.predefines and level.predefines.characterCards
+ if tostring(difficulty)=='FOUR_STAR' or tostring(difficulty)=='SIX_STAR' then
+  -- Until hard-predefine selection is proven, preserve the strict team boundary.
+  cards=nil
+ end
+ local used={}
+ for i=0,team.characters.Length-1 do
+  local unit=team.characters[i]
+  if expected[unit.uniqueId] then
+   assert(not byJournalId[unit.uniqueId],'duplicate native journal character')
+   byJournalId[unit.uniqueId]=unit
+  else
+   local entry
+   for k=0,(cards and cards.Length or 0)-1 do
+    local card=cards[k]
+    if not used[k] and card.hidden and card.inst.characterKey==unit.id
+      and card.inst.level==unit.level and card.inst.phase==unit.evolvePhase
+      and card.inst.potentialRank==unit.potentialRank then
+     used[k]=true
+     entry=card
+     break
+    end
+   end
+   assert(entry,'native team has an unmapped non-journal character: '..unit.id)
+   hiddenLevelCards[#hiddenLevelCards+1]=unit.id
+  end
+ end
 end
 for i=0,slots.Length-1 do
- local unit=team.characters[i]
+ local id=2147483648+journal.squad[i].charInstId
+ local unit=assert(byJournalId[id],'native team lost a journal character: '..slots[i].inst.characterKey)
  assert(unit.level==slots[i].inst.level,'native level differs from snapshot')
  assert(unit.evolvePhase==slots[i].inst.phase,'native phase differs from snapshot')
  assert(unit.potentialRank==slots[i].inst.potentialRank,'native potential differs from snapshot')
@@ -694,6 +730,8 @@ if workerPredefinedSquad then
  squadSourceJson=',"predefinedSquad":{"stageId":'..quote(nativeStage.stageId)..',"levelId":'..quote(level.levelId)
   ..',"playerSlots":'..slots.Length..',"operatorCards":'..nativeIds(preset and preset.characterCards)
   ..',"preplacedOperators":'..nativeIds(preset and preset.characterInsts)..'}'
+elseif #hiddenLevelCards>0 then
+ squadSourceJson=',"hiddenLevelCards":'..dbNamesJson(hiddenLevelCards)
 end
 local autoDeployJson=''
 if workerNativeAutoDeploy then
