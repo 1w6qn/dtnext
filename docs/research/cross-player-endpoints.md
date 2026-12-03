@@ -80,7 +80,7 @@
 - **processInvite 建议降为 WEAK**：它的本侧删除逻辑正确、有 WAL、可重放；不可达的原因是上游没有投递。把它判 MISSING 会把"正确的半侧"也否掉。
 - **多账号（若以后做）最小实现**：
   1. 同 shard（默认单 shard）：在 shard 内 `player_mut(target_uid)` 写目标 inviteList；WAL payload 带上 targetUid，新增重放分支按 target 应用；仍需解决"目标不在本 shard"的情况。
-  2. 推荐：在 net 侧 `SocialStore`/`dtnext-social::SocialState` 扩展 pending invite 收件箱（按 toUid 分键，含 type/inviteId/fromUid/fromIdx/ts/msg），`SocialStore::update` 已做 tmp+rename 原子落盘（crates/dtnext-net/src/social.rs:43-67）。目标下次 refreshInviteList/syncData 时由 net 取出、发给目标 shard 应用并清理；应用请求内部按既有 WAL 模式先 log 后 apply，从而"目标的应用"是可重放的。
+  2. 推荐：在 net 侧 `SocialStore`/`dtnext_rules::social::SocialState` 扩展 pending invite 收件箱（按 toUid 分键，含 type/inviteId/fromUid/fromIdx/ts/msg），`SocialStore::update` 已做 tmp+rename 原子落盘（crates/dtnext-net/src/social.rs:43-67）。目标下次 refreshInviteList/syncData 时由 net 取出、发给目标 shard 应用并清理；应用请求内部按既有 WAL 模式先 log 后 apply，从而"目标的应用"是可重放的。
   3. 全局 social actor：`docs/audit/session.md:197-198` 建议的"跨玩家命令由协调者串行执行"，最干净但改动大。
 - **WAL 回答**：内存 registry 重启即丢，不能作为唯一投递队列；跨重启必须持久化（SocialStore JSON）或在目标在线时立即应用。WAL 不是跨玩家日志，但一旦目标自己的请求应用了投递，那次请求的 WAL 会覆盖它。
 

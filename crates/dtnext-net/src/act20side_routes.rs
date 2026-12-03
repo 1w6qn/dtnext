@@ -126,7 +126,7 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
     let mut excluded: BTreeSet<_> = friends.iter().map(|friend| friend.uid.clone()).collect();
     excluded.insert(uid.to_owned());
     let mut order = DefaultHasher::new();
-    (uid, dtnext_social::daily_start(now)).hash(&mut order);
+    (uid, dtnext_rules::social::daily_start(now)).hash(&mut order);
     let first = order.finish() as usize;
     if !friends.is_empty() {
         let offset = first % friends.len();
@@ -165,9 +165,9 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
                     && !social.has_request(other, uid)
                     && (last_request == 0
                         || now.saturating_sub(last_request)
-                            >= dtnext_social::REQUEST_SAME_FRIEND_CD)
-                    && (last_request >= dtnext_social::daily_start(now)
-                        || social.today_added_uids(uid, now) < dtnext_social::FRIEND_ADD_UID_LIMIT);
+                            >= dtnext_rules::social::REQUEST_SAME_FRIEND_CD)
+                    && (last_request >= dtnext_rules::social::daily_start(now)
+                        || social.today_added_uids(uid, now) < dtnext_rules::social::FRIEND_ADD_UID_LIMIT);
                 (is_friend, can_request)
             });
             candidate["businessCard"]["aliasName"] = json!("");

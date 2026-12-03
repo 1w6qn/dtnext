@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use dtnext_social::SocialState;
+use dtnext_rules::social::SocialState;
 use dtnext_store::Store;
 
 /// 控制面库里存放整份社交状态的 aux 行。
