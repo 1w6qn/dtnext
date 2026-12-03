@@ -150,10 +150,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage-table", type=Path, required=True)
     parser.add_argument("--zone-table", type=Path, required=True)
+    parser.add_argument("--all-stages", action="store_true",
+                        help="Include activity, event and other non-mainline battle stages")
+    parser.add_argument("--stage", action="append", help="Prepare only these exact stage IDs")
     parser.add_argument("--manifest-export", type=Path, required=True,
                         help="resource-manifest.json with its export result.json alongside")
     parser.add_argument("--scene-overrides", type=Path, required=True,
                         help="V079 BattleMiscData levelScenePairs JSON with levelId and sceneId per entry")
+    parser.add_argument("--level-routes", type=Path,
+                        help="Optional V079 native ResourceRouter TSV: level ID, success, data asset path")
     parser.add_argument("--source", type=Path, action="append", default=[],
                         help="Local raw AssetBundle root; each added file must have its full official V079 MD5")
     parser.add_argument("--template", type=Path, required=True, help="Existing V079 native worker")
@@ -191,8 +196,24 @@ def main():
     existing_levels = {row["levelId"]: row["sceneKey"] for row in existing.values() if row.get("status") == "profiled"}
     overrides = read(args.scene_overrides)
     overrides = overrides.get("levelScenePairs", overrides)
-    stages = load_inventory(args.stage_table, args.zone_table)
-    planned, skipped, deps = {}, {}, {}
+    routes = {}
+    if args.level_routes:
+        for line in args.level_routes.read_text(encoding="utf-8").splitlines():
+            level_id, success, path = line.split("\t", 2)
+            if success != "true":
+                continue
+            key = level_id.lower()
+            path = path.lower()
+            if not path.startswith("gamedata/levels/") or routes.setdefault(key, path) != path:
+                raise ValueError(f"Invalid or conflicting native LevelData route for {level_id}")
+    stages = load_inventory(args.stage_table, args.zone_table, all_stages=args.all_stages)
+    if args.stage:
+        requested = set(args.stage)
+        unknown = requested - {row["stageId"] for row in stages}
+        if unknown:
+            parser.error("Stage IDs outside the selected inventory: " + ", ".join(sorted(unknown)))
+        stages = [row for row in stages if row["stageId"] in requested]
+    planned, skipped, deps, bundle_deps = {}, {}, {}, {}
     for row in stages:
         sid, level = row["stageId"], row["levelId"]
         override = overrides.get(level)
@@ -204,7 +225,7 @@ def main():
         else:
             scene = (override or level).lower()
             data_level = level
-        level_key = "gamedata/levels/" + data_level.lower()
+        level_key = routes.get(level.lower(), "gamedata/levels/" + data_level.lower())
         key = existing_levels.get(level) or f"scenes/{scene}/{scene.rsplit('/', 1)[-1]}"
         if key not in asset_indices or level_key not in asset_indices:
             skipped[sid] = "Level or scene is absent from the V079 manifest"
@@ -215,11 +236,13 @@ def main():
             raise ValueError(f"Scene key and bundle identity differ: {key}")
         planned[sid] = {"stageId": sid, "levelId": level, "sceneKey": key, "sceneName": key.rsplit("/", 1)[-1],
                         "bundleName": name, "bundleIndex": i}
-        if name not in deps:
-            deps[name] = closure(i, bundles)
-        # Level data can live in a different bundle from its displayed scene.
+        # Shared scenes do not imply shared LevelData. Block only the stage
+        # that needs a missing data bundle, without redownloading the scene.
         level_index = asset_indices[level_key]
-        deps[name].update(closure(level_index, bundles))
+        for bundle_index in (i, level_index):
+            if bundle_index not in bundle_deps:
+                bundle_deps[bundle_index] = closure(bundle_index, bundles)
+        deps[sid] = bundle_deps[i] | bundle_deps[level_index]
 
     all_files = set().union(*deps.values()) if deps else set()
     new_scene_names = {r["bundleName"] for r in planned.values() if r["sceneKey"] not in scene_proofs}
@@ -247,7 +270,7 @@ def main():
     ready = {}
     for sid, row in planned.items():
         name, key = row["bundleName"], row["sceneKey"]
-        missing = deps[name].intersection(failures)
+        missing = deps[sid].intersection(failures)
         if missing:
             skipped[sid] = "; ".join(failures[n] for n in sorted(missing))
             continue
@@ -256,7 +279,7 @@ def main():
             "evidence": results[name]["proof"], "outputSha256": results[name]["stagedSha256"],
         }
         ready[sid] = dict(row, status="profiled", **proof)
-    selected = set().union(*(deps[row["bundleName"]] for row in ready.values())) if ready else set()
+    selected = set().union(*(deps[sid] for sid in ready)) if ready else set()
     binary_hash = None
     for worker in workers:
         catalog = read(worker / "scene-catalog.json")
