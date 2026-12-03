@@ -121,7 +121,7 @@ end
 
 local function manager() return DTNEXT_MANAGER end
 local CATEGORY_IDS={home={'home','player'},
-  daily={'maa','local-service','server-console'},combat={'battle','combat-stats','stronghold-helper','blackstream','runjournal'},
+  daily={'maa','local-service','server-console'},combat={'battle','combat-stats','combat-buffs','stronghold-helper','blackstream','runjournal'},
   tools={'network-monitor','friend-login-time','unity-log','postprocess','frame-rate','local-panels'},system={'ui','window','hotkeys','logs'}}
 local CATEGORIES={
   {'home','总览','OVERVIEW'},{'daily','日常','OPERATIONS'},{'combat','战斗','COMBAT'},
@@ -428,6 +428,7 @@ DTNEXT_UI_OVERVIEW(M,U,context,pages)
 DTNEXT_UI_NETWORK(M,U,context,pages)
 DTNEXT_UI_BATTLE(M,U,context,pages)
 DTNEXT_UI_COMBAT_STATS(M,U,context,pages)
+DTNEXT_UI_BATTLE_BUFFS(M,U,context,pages)
 DTNEXT_UI_MAA(M,U,context,pages)
 DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)
