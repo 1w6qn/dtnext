@@ -433,27 +433,6 @@ fn reuse_excel(
     Ok(false)
 }
 
-fn check_indexes(package: &Path, schemas: &Path) -> Result<()> {
-    let schemas = super::indexer::load_schemas(schemas)?;
-    let manifest = dtnext_data::manifest::PackageManifest::load(package)?;
-    for table in &manifest.tables {
-        if table.encoding() != "fbo" {
-            continue;
-        }
-        let name = table.name.as_str();
-        let schema = schemas
-            .get(name)
-            .with_context(|| format!("missing schema for {name}"))?;
-        let bytes = fs::read(package.join(&table.file))?;
-        super::indexer::build_containers(&bytes, schema)
-            .with_context(|| format!("invalid indexes for {name}"))?;
-    }
-    if manifest.index_container_count.unwrap_or(0) == 0 {
-        bail!("no package indexes generated");
-    }
-    Ok(())
-}
-
 fn copy_tree(source: &Path, dest: &Path) -> Result<()> {
     fs::create_dir_all(dest)?;
     for entry in fs::read_dir(source)? {

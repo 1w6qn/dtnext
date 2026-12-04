@@ -5,7 +5,7 @@
 ## 维护入口
 
 - `tools/data-package/src/main.rs`：CLI、官方资源提取与包生成。
-- 打包、追加索引、离线校验和运行时加载共用[内容包清单](../../crates/dtnext-data/src/manifest.rs)。追加索引时保留其他阶段写入的元数据，运行时可按需选择业务表，发布时另行检查表是否齐全。
+- 打包、追加索引、离线校验和运行时加载共用[内容包清单](../../crates/dtnext-data/src/manifest.rs)。追加索引时保留其他阶段写入的元数据，清单的容器与条目总数同时计入已有索引和本次写入的索引。候选发布要求每张 FBO 表通过 schema 查找和索引构建，且全包至少产出一个索引容器。运行时可按需选择业务表。
 - [索引构建](../../tools/data-package/src/indexer.rs)和运行时按同一套 [FBO 字节读取](../../crates/dtnext-data/src/fbo.rs)定位字段和字符串。键中的无效 UTF-8 沿用离线索引的替换字符，运行时的字符串字段只返回合法 UTF-8。索引文件的编解码和校验见 [DPI1 格式](../../crates/dtnext-data/src/index/format.rs)。
 - `data-package custom-content`：原创干员、关卡和剧情工程的初始化、校验及导出。
 - `crates/dtnext-data/src/`：运行期包、记录、schema 与索引读取。
