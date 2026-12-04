@@ -22,10 +22,13 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
       elseif service.phase then serviceText=phases[service.phase] or service.phase
       elseif service.enabled then serviceText='已启用' end
     end
-    local enabled,errors=0,0
+    local enabled,errors,failed=0,0,{}
     for _,p in ipairs(snapshot and snapshot.plugins or {}) do
       if p.enabled then enabled=enabled+1 end
-      if p.error then errors=errors+1 end
+      if p.error then
+        errors=errors+1
+        failed[#failed+1]=p.name or p.id or '未知插件'
+      end
     end
     local battleText='未进入'
     if battle.inBattle then
@@ -57,8 +60,10 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
       if (rec.busy or 0)>0 then parts[#parts+1]='公招进行中 '..tostring(rec.busy) end
       alertText='提醒  '..(#parts>0 and table.concat(parts,' · ') or '无')
     elseif alert then alertText='提醒  '..tostring(alert.reason or '不可用') end
+    local pluginText=string.format('插件  %d 启用 · %d 异常',enabled,errors)
+    if errors>0 then pluginText=pluginText..' · '..compact(table.concat(failed,'、'),24) end
     local right={
-      '插件  '..string.format('%d 启用 · %d 异常',enabled,errors),
+      pluginText,
       '剧情  '..(M.storyQuick and '快速播放已开启' or '正常播放'),
       '公招  待确认  '..(M.pendingRecruit and '是' or '否'),
       alertText,

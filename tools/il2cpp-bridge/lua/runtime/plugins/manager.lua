@@ -1,7 +1,7 @@
 -- Plugin catalog, validated persistent settings and interval scheduler.
 local previous=DTNEXT_MANAGER
 if previous and previous.StopLocalPlugins then previous:StopLocalPlugins() end
-local M = { revision = 1, nextRun = {}, applied = {}, errors = {}, costs = {}, framePlugins={},frameFault={} }
+local M = { revision = 1, nextRun = {}, applied = {}, errors = {}, updateErrors = {}, costs = {}, framePlugins={},frameFault={} }
 local function clock()
   if CS and CS.UnityEngine and CS.UnityEngine.Time then return CS.UnityEngine.Time.realtimeSinceStartup end
   return os.clock()
@@ -261,7 +261,8 @@ function M:Apply(id)
       if not plugin.enabled then plugin:enable() end
     elseif plugin.enabled or plugin.installed then plugin:disable() end
   end)
-  self.applied[id] = true; self.errors[id] = not ok and tostring(err) or plugin.error
+  self.applied[id] = true; self.errors[id] = not ok and tostring(err) or nil
+  self.updateErrors[id]=nil
   self.frameFault[id]=nil; self:RefreshFrames()
   self.nextRun[id] = 0; self.revision = self.revision + 1
   return ok
@@ -343,7 +344,11 @@ function M:Update()
         local started = clock()
         local ok, err = pcall(plugin.update, plugin)
         self.costs[id] = (clock()-started)*1000
-        if not ok then self.errors[id] = tostring(err) end
+        local nextError = not ok and tostring(err) or nil
+        if self.updateErrors[id] ~= nextError then
+          self.updateErrors[id] = nextError
+          self.revision = self.revision + 1
+        end
       end
     end
   end
@@ -353,7 +358,7 @@ function M:Snapshot()
   for _, def in ipairs(self.catalog) do
     local plugin = (DTNEXT_PLUGINS or {})[def.id]
     local cfg = self:Get(def.id)
-    local err=self.errors[def.id] or (plugin and plugin.error)
+    local err=self.errors[def.id] or (plugin and plugin.error) or self.updateErrors[def.id]
     rows[#rows+1] = {id=def.id,name=def.name,description=def.description,enabled=cfg and cfg.enabled or false,settings=def.settings,
       status=err and '运行异常' or (plugin and (plugin.enabled and '已启用' or '已停用') or '等待加载'),
       error=err,config=cfg or {},costMs=self.costs[def.id] or 0}
