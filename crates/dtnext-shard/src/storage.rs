@@ -164,14 +164,25 @@ impl ShardStore {
         op: u16,
         payload: &[u8],
     ) -> Result<()> {
-        if self.wal_failed {
-            anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
-        }
         let durability = if op == persist::OP_SAVE_IMPORT {
             AppendDurability::Sync
         } else {
             AppendDurability::Flush
         };
+        self.append_with_durability(ts, uid, op, payload, durability)
+    }
+
+    pub(super) fn append_with_durability(
+        &mut self,
+        ts: i64,
+        uid: &str,
+        op: u16,
+        payload: &[u8],
+        durability: AppendDurability,
+    ) -> Result<()> {
+        if self.wal_failed {
+            anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
+        }
         if let Err(err) = self.wal.append(ts, uid, op, payload, durability) {
             self.wal_failed = true;
             return Err(err);
@@ -224,9 +235,10 @@ impl ShardStore {
         } else {
             Vec::new()
         };
-        let parts = state.take_full_partitions();
+        let parts = state.snapshot_partitions(true);
         self.db
             .save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, &[row])?;
+        state.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
         Ok(())
@@ -243,33 +255,35 @@ impl ShardStore {
         aux: &[(String, Vec<u8>)],
     ) -> Result<()> {
         let removed = self.removed_partitions(uid, candidate)?;
-        let parts = candidate.take_full_partitions();
+        let parts = candidate.snapshot_partitions(true);
         // 基线、被移除分区和救援快照一起提交。旧 WAL 不再覆盖本次恢复。
         self.db.save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, aux)?;
+        candidate.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
         Ok(())
     }
 
     fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
-        // 提交失败时保留驻留状态以及它的脏位。
-        let mut pending = state.fork();
-        let (parts, removed) = if self.full_save.contains(uid) {
-            (
-                pending.take_full_partitions(),
-                self.removed_partitions(uid, state)?,
-            )
-        } else {
-            (pending.take_persist_partitions(), Vec::new())
-        };
-        self.db
-            .save_player_durable(uid, self.next_seq, &parts, &removed)?;
+        let snapshot = self.prepare_snapshot(uid, state)?;
+        self.db.save_player_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
         self.full_save.remove(uid);
+        self.dirty.remove(uid);
         Ok(())
     }
 
+    fn prepare_snapshot(&self, uid: &str, state: &PlayerState) -> Result<PlayerSnapshot> {
+        let full = self.full_save.contains(uid);
+        let removed = if full { self.removed_partitions(uid, state)? } else { Vec::new() };
+        Ok(PlayerSnapshot { parts: state.snapshot_partitions(full), removed })
+    }
+
+    fn has_snapshot_work(&self) -> bool {
+        self.next_seq != self.snapshot_seq || !self.dirty.is_empty() || !self.pending.is_empty()
+    }
+
     fn snapshot_due(&self, interval: Duration) -> bool {
-        self.next_seq != self.snapshot_seq && self.last_snapshot_at.elapsed() >= interval
+        self.has_snapshot_work() && self.last_snapshot_at.elapsed() >= interval
     }
 
     /// 先保存驻留玩家与未物化的 WAL 尾部，再推进检查点并轮换 WAL。
@@ -279,37 +293,41 @@ impl ShardStore {
         context: &replay::Context<'_>,
         players: &mut HashMap<String, PlayerWorker>,
     ) -> Result<()> {
-        let seq = self.next_seq;
-        if seq == self.snapshot_seq {
+        if !self.has_snapshot_work() {
             return Ok(());
         }
         let started = Instant::now();
         let mut written = SnapshotStats::default();
-        let dirty: Vec<_> = self.dirty.iter().cloned().collect();
-        for uid in dirty {
-            if let Some(player) = players.get_mut(&uid) {
-                self.write_snapshot_player(&uid, seq, &mut player.player, &mut written)
+        for uid in &self.dirty {
+            if let Some(player) = players.get(uid) {
+                self.write_snapshot_player(uid, &player.player, &mut written)
                     .with_context(|| format!("save player {uid} partitions"))?;
             }
         }
         let pending_uids: Vec<_> = self.pending.keys().cloned().collect();
         for uid in pending_uids {
-            if players.contains_key(&uid) {
-                continue;
+            if !players.contains_key(&uid) {
+                let state = self.rebuild_player(seed, context, &uid)?;
+                self.write_snapshot_player(&uid, &state, &mut written)
+                    .with_context(|| format!("save pending player {uid} partitions"))?;
             }
-            let mut state = self.materialize(seed, context, &uid)?;
-            self.write_snapshot_player(&uid, seq, &mut state, &mut written)
-                .with_context(|| format!("save pending player {uid} partitions"))?;
         }
-        // 分区行先持久化，之后才可回收它们覆盖的 WAL。
+
+        // 冷档物化可能追加修复帧。以所有基线写完后的序号推进检查点。
+        let seq = self.next_seq;
         self.db.flush_durable(seq)?;
-        self.pending.clear();
-        self.wal.close();
+        let next_wal = WalWriter::create(&self.dir, self.shard_id, seq)?;
+        self.wal = next_wal;
         wal::delete_wal_files_before(&self.dir, seq);
-        self.wal = WalWriter::create(&self.dir, self.shard_id, seq)?;
+        for uid in self.dirty.drain() {
+            if let Some(player) = players.get_mut(&uid) {
+                player.player.acknowledge_snapshot();
+            }
+            self.full_save.remove(&uid);
+        }
+        self.pending.clear();
         self.snapshot_seq = seq;
         self.last_snapshot_at = Instant::now();
-        self.dirty.clear();
         tracing::info!(
             shard = self.shard_id,
             seq,
@@ -323,26 +341,19 @@ impl ShardStore {
     }
 
     fn write_snapshot_player(
-        &mut self,
+        &self,
         uid: &str,
-        seq: u64,
-        state: &mut PlayerState,
+        state: &PlayerState,
         written: &mut SnapshotStats,
     ) -> Result<()> {
-        let (parts, removed) = if self.full_save.contains(uid) {
-            let removed = self.removed_partitions(uid, state)?;
-            (state.take_full_partitions(), removed)
-        } else {
-            (state.take_persist_partitions(), Vec::new())
-        };
-        if parts.is_empty() {
+        let snapshot = self.prepare_snapshot(uid, state)?;
+        if snapshot.parts.is_empty() && snapshot.removed.is_empty() {
             return Ok(());
         }
-        self.db.save_player(uid, seq, &parts, &removed)?;
-        self.full_save.remove(uid);
+        self.db.save_player(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
         written.players += 1;
-        written.partitions += parts.len();
-        written.bytes += parts.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
+        written.partitions += snapshot.parts.len();
+        written.bytes += snapshot.parts.iter().map(|(_, bytes)| bytes.len()).sum::<usize>();
         Ok(())
     }
 
@@ -361,6 +372,17 @@ impl ShardStore {
 
     /// 物化一个玩家：状态库分区行 > 种子，然后按序重放 seq >= base_seq 的尾部记录。
     pub(super) fn materialize(
+        &mut self,
+        seed: &PlayerSeed,
+        context: &replay::Context<'_>,
+        uid: &str,
+    ) -> Result<PlayerState> {
+        let state = self.rebuild_player(seed, context, uid)?;
+        self.pending.remove(uid);
+        Ok(state)
+    }
+
+    fn rebuild_player(
         &mut self,
         seed: &PlayerSeed,
         context: &replay::Context<'_>,
@@ -391,12 +413,12 @@ impl ShardStore {
                 {
                     dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
                     // 独立来源日志先于其它玩家操作；即使首次寻访前崩溃，也不会丢失新建证明。
-                    self.append_checked(
-                        0,
-                        uid,
-                        persist::OP_GACHA_FRESH_ORIGIN,
-                        b"{\"version\":3,\"source\":\"minimal\"}",
-                    )?;
+                    let payload = br#"{"version":3,"source":"minimal"}"#;
+                    let seq = self.next_seq;
+                    self.append_checked(0, uid, persist::OP_GACHA_FRESH_ORIGIN, payload)?;
+                    self.pending.entry(uid.to_owned()).or_default().push(
+                        PendingRecord::owned(seq, 0, persist::OP_GACHA_FRESH_ORIGIN, payload.to_vec()),
+                    );
                 }
                 (0u64, state)
             }
@@ -439,15 +461,16 @@ impl ShardStore {
         let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
         if !repair.is_empty() {
             // WAL 必须成功才发布候选态；失败保留 pending，下一次物化仍能完整恢复。
-            self.wal
-                .append(0, uid, persist::OP_SAVE_REPAIR, &repair.payload()?, AppendDurability::Flush)?;
-            self.next_seq = self.wal.seq();
-            self.dirty.insert(uid.to_string());
+            let payload = repair.payload()?;
+            let seq = self.next_seq;
+            self.append_checked(0, uid, persist::OP_SAVE_REPAIR, &payload)?;
+            self.pending.entry(uid.to_owned()).or_default().push(
+                PendingRecord::owned(seq, 0, persist::OP_SAVE_REPAIR, payload),
+            );
             repair.apply(&mut state)?;
             tracing::warn!(shard = self.shard_id, uid, paths = ?repair.paths,
                 "repaired player save fields; originals retained in dnExt.saveRepair");
         }
-        self.pending.remove(uid);
         // 重放/加载产生的 delta 脏位不应跨进程（syncData 总是给全量）；
         // 持久化脏位保留：重放出来的分区仍需要落库。
         state.clear_dirty();
@@ -458,6 +481,11 @@ impl ShardStore {
         }
         Ok(state)
     }
+}
+
+struct PlayerSnapshot {
+    parts: Vec<(String, Vec<u8>)>,
+    removed: Vec<String>,
 }
 
 #[derive(Default)]

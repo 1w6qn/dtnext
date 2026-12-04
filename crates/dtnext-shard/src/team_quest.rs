@@ -1,12 +1,13 @@
 use dtnext_rules::{
-    RuleError,
     team_quest::{self as rules, Content},
+    RuleError,
 };
 use dtnext_state::PlayerState;
+use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
 use crate::{
-    ShardError, ShardResult, ShardWorker, TeamQuestCommand, anyhow_to_shard, persist, response,
+    anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker, TeamQuestCommand,
 };
 
 mod journal;
@@ -62,7 +63,7 @@ fn project(
     uid: &str,
     now: i64,
     command: &TeamQuestCommand,
-) -> Result<i64, ShardError> {
+) -> Result<journal::Outcome, ShardError> {
     let journal = resources
         .team_quest_journal
         .as_ref()
@@ -79,27 +80,42 @@ fn project(
     let imported_closed = state
         .get(&invite_path)
         .is_some_and(|entry| entry["closeAccept"] == true);
-    journal.update(
-        content,
-        uid,
-        now,
-        journal::Progress { stats, share },
+    let receipt_path = [
+        "dnExt",
+        "teamQuest",
+        content.id.as_str(),
+        "lastProcessedInvite",
+    ];
+    let personal = journal::Personal {
+        progress: journal::Progress { stats, share },
         imported_closed,
-        command,
-        |view| {
-            rules::project(
-                state,
-                content,
-                view.team,
-                view.progress.stats,
-                view.progress.share,
-            )?;
+        applied_invite: state.get_i64(&receipt_path),
+    };
+    let mut apply = |view: journal::View| {
+        rules::project(
+            state,
+            content,
+            view.team,
+            view.progress.stats,
+            view.progress.share,
+        )?;
+        state
+            .set_value(&invite_path, view.inbox)
+            .map_err(anyhow_to_shard)?;
+        if let Some(index) = view.outcome.invite {
             state
-                .set_value(&invite_path, view.inbox)
+                .set_i64(&receipt_path, index)
                 .map_err(anyhow_to_shard)?;
-            Ok(view.result)
-        },
-    )
+        }
+        Ok(view.outcome)
+    };
+    if matches!(command, TeamQuestCommand::ProcessInvite { .. }) {
+        // 收件箱和裁决先一同落库，个人投影或 WAL 失败时可以按原裁决继续。
+        let view = journal.update(content, uid, now, personal, command, Ok)?;
+        apply(view)
+    } else {
+        journal.update(content, uid, now, personal, command, apply)
+    }
 }
 
 impl ShardWorker {
@@ -141,66 +157,102 @@ impl ShardWorker {
             return Err(RuleError::bad_request("共竞目标活动未开放").into());
         }
 
-        self.commit_user_request_checked(uid, now, persist::OP_TEAM_QUEST, |player, package| {
-            if !rules::eligible(&mut player.player, content) {
-                return Err(RuleError::bad_request("共竞目标活动尚未解锁").into());
+        let durability = if matches!(command, TeamQuestCommand::ProcessInvite { .. }) {
+            if resources
+                .team_quest_journal
+                .as_ref()
+                .is_some_and(|journal| journal.is_durable())
+                && self.store.is_none()
+            {
+                return Err(ShardError::unavailable("共竞目标邀请的玩家存档暂不可写"));
             }
-            let result = project(&mut player.player, &resources, content, uid, now, &command)?;
-            let bytes = match command {
-                TeamQuestCommand::Refresh => {
-                    response::team_quest_refresh_info_body(player.take_delta_part().as_bytes())
+            AppendDurability::Sync
+        } else {
+            AppendDurability::Flush
+        };
+        let mut processed_invite = None;
+        let reply = self.commit_user_partitions(
+            uid,
+            now,
+            persist::OP_TEAM_QUEST,
+            Some(durability),
+            |player, package| {
+                if !rules::eligible(&mut player.player, content) {
+                    return Err(RuleError::bad_request("共竞目标活动尚未解锁").into());
                 }
-                TeamQuestCommand::Confirm { mission_ids } => {
-                    let items = rules::confirm(&mut player.player, content, &mission_ids)?;
-                    response::team_quest_confirm_mission_list_body(
-                        &serde_json::to_vec(&items).map_err(json_error)?,
-                        player.take_delta_part().as_bytes(),
-                    )
-                }
-                TeamQuestCommand::Claim { milestone_id } => {
-                    let package =
-                        package.ok_or_else(|| ShardError::unavailable("共竞目标活动内容不可用"))?;
-                    let claim = rules::claim(
-                        &mut player.player,
-                        package,
-                        content,
-                        milestone_id.as_deref(),
-                        now,
-                    )?;
-                    let items = serde_json::to_vec(&claim.items).map_err(json_error)?;
-                    let delta = player.take_delta_part();
-                    if milestone_id.is_some() {
-                        response::activity_reward_milestone_body(&items, None, delta.as_bytes())
-                    } else {
-                        response::activity_reward_all_milestone_body(
-                            &serde_json::to_vec(&claim.milestones).map_err(json_error)?,
-                            &items,
-                            None,
-                            delta.as_bytes(),
+                let outcome = project(&mut player.player, &resources, content, uid, now, &command)?;
+                processed_invite = outcome.invite;
+                let result = outcome.result;
+                let bytes = match command {
+                    TeamQuestCommand::Refresh => {
+                        response::team_quest_refresh_info_body(player.take_delta_part().as_bytes())
+                    }
+                    TeamQuestCommand::Confirm { mission_ids } => {
+                        let items = rules::confirm(&mut player.player, content, &mission_ids)?;
+                        response::team_quest_confirm_mission_list_body(
+                            &serde_json::to_vec(&items).map_err(json_error)?,
+                            player.take_delta_part().as_bytes(),
                         )
                     }
-                }
-                TeamQuestCommand::Join { .. } => {
-                    response::team_quest_join_team_body(result, player.take_delta_part().as_bytes())
-                }
-                TeamQuestCommand::Leave { .. } => response::team_quest_leave_team_body(
-                    result,
-                    player.take_delta_part().as_bytes(),
-                ),
-                TeamQuestCommand::RefreshInvites => {
-                    response::invite_refresh_list_body(player.take_delta_part().as_bytes())
-                }
-                TeamQuestCommand::SendInvite { .. } => {
-                    response::invite_send_body(result, player.take_delta_part().as_bytes())
-                }
-                TeamQuestCommand::ProcessInvite { .. } => {
-                    response::invite_process_body(result, player.take_delta_part().as_bytes())
-                }
-                TeamQuestCommand::SwitchInvite { .. } => {
-                    response::invite_switch_accept_body(result, player.take_delta_part().as_bytes())
-                }
-            };
-            Self::tower_bytes(bytes)
-        })
+                    TeamQuestCommand::Claim { milestone_id } => {
+                        let package = package
+                            .ok_or_else(|| ShardError::unavailable("共竞目标活动内容不可用"))?;
+                        let claim = rules::claim(
+                            &mut player.player,
+                            package,
+                            content,
+                            milestone_id.as_deref(),
+                            now,
+                        )?;
+                        let items = serde_json::to_vec(&claim.items).map_err(json_error)?;
+                        let delta = player.take_delta_part();
+                        if milestone_id.is_some() {
+                            response::activity_reward_milestone_body(&items, None, delta.as_bytes())
+                        } else {
+                            response::activity_reward_all_milestone_body(
+                                &serde_json::to_vec(&claim.milestones).map_err(json_error)?,
+                                &items,
+                                None,
+                                delta.as_bytes(),
+                            )
+                        }
+                    }
+                    TeamQuestCommand::Join { .. } => response::team_quest_join_team_body(
+                        result,
+                        player.take_delta_part().as_bytes(),
+                    ),
+                    TeamQuestCommand::Leave { .. } => response::team_quest_leave_team_body(
+                        result,
+                        player.take_delta_part().as_bytes(),
+                    ),
+                    TeamQuestCommand::RefreshInvites => {
+                        response::invite_refresh_list_body(player.take_delta_part().as_bytes())
+                    }
+                    TeamQuestCommand::SendInvite { .. } => {
+                        response::invite_send_body(result, player.take_delta_part().as_bytes())
+                    }
+                    TeamQuestCommand::ProcessInvite { .. } => {
+                        response::invite_process_body(result, player.take_delta_part().as_bytes())
+                    }
+                    TeamQuestCommand::SwitchInvite { .. } => response::invite_switch_accept_body(
+                        result,
+                        player.take_delta_part().as_bytes(),
+                    ),
+                };
+                Self::tower_bytes(bytes)
+            },
+        )?;
+        if let (Some(index), Some(journal)) = (processed_invite, &resources.team_quest_journal) {
+            if let Err(error) = journal.acknowledge_invite(id, uid, index) {
+                tracing::warn!(
+                    uid,
+                    activity = id,
+                    index,
+                    ?error,
+                    "deferred team quest invite acknowledgement"
+                );
+            }
+        }
+        Ok(reply)
     }
 }

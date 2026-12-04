@@ -1,6 +1,7 @@
 //! 候选玩家状态的提交策略；各入口保留其既有 WAL 与失败语义。
 
 use super::*;
+use dtnext_store::wal::AppendDurability;
 use crate::resources::ShardResources;
 
 fn initialize_current_building_skill_scope(
@@ -69,7 +70,7 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_user_partitions(uid, now, operation, false, action)
+        self.commit_user_partitions(uid, now, operation, None, action)
     }
 
     pub(super) fn commit_user_request_checked(
@@ -79,7 +80,7 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_user_partitions(uid, now, operation, true, action)
+        self.commit_user_partitions(uid, now, operation, Some(AppendDurability::Flush), action)
     }
 
     pub(super) fn commit_operator_growth_request(
@@ -127,12 +128,12 @@ impl ShardWorker {
         )
     }
 
-    fn commit_user_partitions(
+    pub(super) fn commit_user_partitions(
         &mut self,
         uid: &str,
         now: i64,
         operation: u16,
-        checked: bool,
+        durability: Option<AppendDurability>,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
@@ -140,16 +141,14 @@ impl ShardWorker {
             let partitions = persist::changed_partitions(&mut player.player, staged);
             if !partitions.is_empty() {
                 let payload = serde_json::json!({"operation": operation, "partitions": partitions});
-                if checked {
-                    worker.append_optional_checked_json(
-                        uid,
-                        now,
-                        persist::OP_USER_COMMIT_V2,
-                        &payload,
-                    )?;
+                let bytes = serde_json::to_vec(&payload)
+                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                if let Some(durability) = durability {
+                    if let Some(store) = worker.store.as_mut() {
+                        store.append_with_durability(now, uid, persist::OP_USER_COMMIT_V2, &bytes, durability)
+                            .map_err(anyhow_to_shard)?;
+                    }
                 } else {
-                    let bytes = serde_json::to_vec(&payload)
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
                     worker.log_record(now, uid, persist::OP_USER_COMMIT_V2, &bytes);
                 }
             }
