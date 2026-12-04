@@ -1,0 +1,2078 @@
+[
+  {
+    "service": "account/login",
+    "path": "/account/login",
+    "method": "POST",
+    "request": "LoginRequest",
+    "response": "LoginResponse",
+    "envelope": "plain",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "lenient",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string",
+          "required": false
+        }
+      ]
+    },
+    "handler": "login",
+    "auth": false
+  },
+  {
+    "service": "account/syncData",
+    "path": "/account/syncData",
+    "method": "POST",
+    "request": "SyncDataRequest",
+    "response": "SyncDataResponse",
+    "envelope": "init",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "sync-data",
+    "auth": true
+  },
+  {
+    "service": "account/syncPushMessage",
+    "path": "/account/syncPushMessage",
+    "method": "POST",
+    "request": "SyncPushMessageRequest",
+    "response": "PlayerDeltaResponse",
+    "envelope": "delta",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "sync-push-message",
+    "auth": true,
+    "type_source": "internal",
+    "response_layout": {
+      "fields": [
+        {
+          "name": "now",
+          "kind": "i64"
+        },
+        {
+          "name": "next",
+          "kind": "i64"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "account/syncStatus",
+    "path": "/account/syncStatus",
+    "method": "POST",
+    "request": "PlayerSyncStatusRequest",
+    "response": "PlayerSyncStatusResponse",
+    "envelope": "delta",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "sync-status",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "ts",
+          "kind": "i64"
+        },
+        {
+          "name": "result",
+          "kind": "json",
+          "source": "compat"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "admin/cheat",
+    "path": "/admin/cheat",
+    "method": "POST",
+    "request": "CheatRequest",
+    "response": "CheatResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "cmd",
+          "wire": [
+            "cmd"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "admin-cheat",
+    "auth": true
+  },
+  {
+    "service": "admin/getVersion",
+    "path": "/admin/getVersion",
+    "method": "POST",
+    "request": null,
+    "response": "AdminVersionResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "admin-get-version",
+    "auth": true
+  },
+  {
+    "service": "/general/v1/server_time",
+    "path": "/auth/general/v1/server_time",
+    "method": "GET",
+    "request": null,
+    "response": "ServerTimeResponse",
+    "envelope": "plain",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "server-time-auth",
+    "auth": false,
+    "surface": "generic",
+    "type_source": "internal"
+  },
+  {
+    "service": "backflow/claim",
+    "path": "/backflow/claim",
+    "method": "POST",
+    "request": "BackflowClaimRequest",
+    "response": "BackflowClaimResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "local-policy",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "kind",
+          "wire": [
+            "kind"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": false
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": false
+        }
+      ]
+    },
+    "handler": "backflow-claim",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "reward",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "backflowv2/autoGetReward",
+    "path": "/backflowv2/autoGetReward",
+    "method": "POST",
+    "request": "BackflowV2AutoGetRewardRequest",
+    "response": "BackflowV2AutoGetRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "backflow-v2-auto-get-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "backflowv2/getDisposableReward",
+    "path": "/backflowv2/getDisposableReward",
+    "method": "POST",
+    "request": "BackflowV2GetDisposableRewardRequest",
+    "response": "BackflowV2GetDisposableRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "backflow-v2-get-disposable-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "backflowv2/getMissionReward",
+    "path": "/backflowv2/getMissionReward",
+    "method": "POST",
+    "request": "BackflowV2GetMissionRewardRequest",
+    "response": "BackflowV2GetMissionRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "group_id",
+          "wire": [
+            "groupId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "backflow-v2-get-mission-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "backflowv2/getPointReward",
+    "path": "/backflowv2/getPointReward",
+    "method": "POST",
+    "request": "BackflowV2GetPointRewardRequest",
+    "response": "BackflowV2GetPointRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "backflow-v2-get-point-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "backflowv2/getShowDetail",
+    "path": "/backflowv2/getShowDetail",
+    "method": "POST",
+    "request": "BackflowV2GetShowDetailRequest",
+    "response": "BackflowV2GetShowDetailResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "shop_id_list",
+          "wire": [
+            "shopIdList"
+          ],
+          "ty": "string-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "backflow-v2-get-show-detail",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "shop_info",
+          "wire": "shopInfo",
+          "kind": "json"
+        }
+      ]
+    }
+  },
+  {
+    "service": "backflowv2/getSignInReward",
+    "path": "/backflowv2/getSignInReward",
+    "method": "POST",
+    "request": "BackflowV2GetSignInRewardRequest",
+    "response": "BackflowV2GetSignInRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "backflow-v2-get-sign-in-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "captcha/v1/register",
+    "path": "/captcha/v1/register",
+    "method": "POST",
+    "request": null,
+    "response": "CaptchaRegisterResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "captcha-register",
+    "auth": false
+  },
+  {
+    "service": "/general/v1/server_time",
+    "path": "/general/v1/server_time",
+    "method": "GET",
+    "request": null,
+    "response": "ServerTimeResponse",
+    "envelope": "plain",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "server-time",
+    "auth": false,
+    "surface": "generic",
+    "type_source": "internal"
+  },
+  {
+    "service": "invite/processInvite",
+    "path": "/invite/processInvite",
+    "method": "POST",
+    "request": "ProcessInviteRequest",
+    "response": "ProcessInviteResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "invite_id",
+          "wire": [
+            "inviteId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "invite_type",
+          "wire": [
+            "inviteType"
+          ],
+          "ty": "string-or-number",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "from_uid",
+          "wire": [
+            "fromUid"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "from_idx",
+          "wire": [
+            "fromIdx"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "operate",
+          "wire": [
+            "operate"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "invite-process",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "invite/refreshInviteList",
+    "path": "/invite/refreshInviteList",
+    "method": "POST",
+    "request": "InvitedRefreshRequest",
+    "response": "InvitedRefreshResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "invite_id",
+          "wire": [
+            "inviteId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "invite_type",
+          "wire": [
+            "inviteType"
+          ],
+          "ty": "string-or-number",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "invite-refresh-list",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "invite/sendInvite",
+    "path": "/invite/sendInvite",
+    "method": "POST",
+    "request": "InviteRequest",
+    "response": "InviteResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "invite_id",
+          "wire": [
+            "inviteId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "invite_type",
+          "wire": [
+            "inviteType"
+          ],
+          "ty": "string-or-number",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "to_uid",
+          "wire": [
+            "toUid"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "invite-send",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64",
+          "wire": "result"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "invite/switchInviteAccept",
+    "path": "/invite/switchInviteAccept",
+    "method": "POST",
+    "request": "InvitedSettingRequest",
+    "response": "InvitedSettingResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "invite_id",
+          "wire": [
+            "inviteId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "invite_type",
+          "wire": [
+            "inviteType"
+          ],
+          "ty": "string-or-number",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "operate",
+          "wire": [
+            "operate"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "invite-switch-accept",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64",
+          "wire": "result"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "online/v1/loginout",
+    "path": "/online/v1/loginout",
+    "method": "POST",
+    "request": "OnlineLoginoutRequest",
+    "response": "OnlineLoginoutResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "online-loginout",
+    "auth": true
+  },
+  {
+    "service": "online/v1/ping",
+    "path": "/online/v1/ping",
+    "method": "POST",
+    "request": "OnlinePingRequest",
+    "response": "OnlinePingResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "online-ping",
+    "auth": true
+  },
+  {
+    "service": "openServerV3/getCheckInReward",
+    "path": "/openServerV3/getCheckInReward",
+    "method": "POST",
+    "request": "OpenServerV3GetCheckInRewardRequest",
+    "response": "OpenServerV3GetCheckInRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "activity-checkin",
+    "auth": true
+  },
+  {
+    "service": "openServerV3/getMilestoneReward",
+    "path": "/openServerV3/getMilestoneReward",
+    "method": "POST",
+    "request": "OpenServerV3GetMilestoneRewardRequest",
+    "response": "OpenServerV3GetMilestoneRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "surface": "generic",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "levels",
+          "wire": [
+            "levels"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "activity-checkin",
+    "auth": true
+  },
+  {
+    "service": "setting/friendPrivate",
+    "path": "/setting/friendPrivate",
+    "method": "POST",
+    "request": "SetFriendPrivateRequest",
+    "response": "SetFriendPrivateResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "client",
+    "handler": "set-friend-private",
+    "auth": true,
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "new_value",
+          "wire": [
+            "newValue"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 0,
+            "max": 1
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "setting/perf/setLowPower",
+    "path": "/setting/perf/setLowPower",
+    "method": "POST",
+    "request": "SetLowPowerRequest",
+    "response": "SetLowPowerResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "set-low-power",
+    "auth": true,
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "new_value",
+          "wire": [
+            "newValue"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 0,
+            "max": 1
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "share/confirmShareMission",
+    "path": "/share/confirmShareMission",
+    "method": "POST",
+    "request": "ConfirmShareMissionRequest",
+    "response": "ConfirmShareMissionResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "client",
+    "handler": "confirm-share-mission",
+    "auth": true,
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "share_mission_id",
+          "wire": [
+            "shareMissionId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "survey/startSurvey",
+    "path": "/survey/startSurvey",
+    "method": "POST",
+    "request": "StartSurveyRequest",
+    "response": "StartSurveyResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "survey_id",
+          "wire": [
+            "surveyId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "url",
+          "kind": "json"
+        }
+      ]
+    },
+    "handler": "survey-start-survey",
+    "auth": true
+  },
+  {
+    "service": "user/auth",
+    "path": "/user/auth",
+    "method": "POST",
+    "request": "UserAuthRequest",
+    "response": "UserAuthResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "user-auth",
+    "auth": false
+  },
+  {
+    "service": "user/authenticateUserIdentity",
+    "path": "/user/authenticateUserIdentity",
+    "method": "POST",
+    "request": "UserAuthenticateIdentityRequest",
+    "response": "UserAuthenticateIdentityResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "user-authenticate-identity",
+    "auth": false,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "name",
+          "wire": [
+            "name"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "id_card_num",
+          "wire": [
+            "idCardNum"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "wire": [
+            "captcha"
+          ],
+          "ty": "string"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/bindBirthday",
+    "path": "/user/bindBirthday",
+    "method": "POST",
+    "request": "BirthdaySettingRequest",
+    "response": "BirthdaySettingResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "client",
+    "handler": "bind-birthday",
+    "auth": true,
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "month",
+          "wire": [
+            "month"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 1,
+            "max": 12
+          }
+        },
+        {
+          "name": "day",
+          "wire": [
+            "day"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 1,
+            "max": 31
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/bindNickName",
+    "path": "/user/bindNickName",
+    "method": "POST",
+    "request": "BindNickNameRequest",
+    "response": "BindNickNameResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "nick_name",
+          "wire": [
+            "nickName"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "bind-nick-name",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/buyAp",
+    "path": "/user/buyAp",
+    "method": "POST",
+    "request": "BuyApRequest",
+    "response": "BuyApResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "buy-ap",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/changeAvatar",
+    "path": "/user/changeAvatar",
+    "method": "POST",
+    "request": "ChangeAvatarRequest",
+    "response": "ChangeAvatarResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "avatar_type",
+          "wire": [
+            "type"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "avatar_id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "change-avatar",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/changePassword",
+    "path": "/user/changePassword",
+    "method": "POST",
+    "request": "UserChangePasswordRequest",
+    "response": "UserChangePasswordResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "new_password",
+          "wire": [
+            "newPassword"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "phone_code",
+          "wire": [
+            "phoneCode"
+          ],
+          "ty": "string"
+        }
+      ]
+    },
+    "handler": "user-change-password",
+    "auth": false
+  },
+  {
+    "service": "user/changePhone",
+    "path": "/user/changePhone",
+    "method": "POST",
+    "request": "UserChangePhoneRequest",
+    "response": "UserChangePhoneResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "phone_code",
+          "wire": [
+            "phoneCode"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "new_phone",
+          "wire": [
+            "newPhone"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "new_phone_code",
+          "wire": [
+            "newPhoneCode"
+          ],
+          "ty": "string"
+        }
+      ]
+    },
+    "handler": "user-change-phone",
+    "auth": false
+  },
+  {
+    "service": "user/changePhoneCheck",
+    "path": "/user/changePhoneCheck",
+    "method": "POST",
+    "request": "UserChangePhoneCheckRequest",
+    "response": "UserChangePhoneCheckResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "user-change-phone-check",
+    "auth": false,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/changeResume",
+    "path": "/user/changeResume",
+    "method": "POST",
+    "request": "ChangeResumeRequest",
+    "response": "ChangeResumeResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "resume",
+          "wire": [
+            "resume"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "change-resume",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/changeSecretary",
+    "path": "/user/changeSecretary",
+    "method": "POST",
+    "request": "ChangeSecretaryRequest",
+    "response": "ChangeSecretaryResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "skin_id",
+          "wire": [
+            "skinId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "change-secretary",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/checkIdCard",
+    "path": "/user/checkIdCard",
+    "method": "POST",
+    "request": "UserCheckIdCardRequest",
+    "response": "UserCheckIdCardResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "user-check-id-card",
+    "auth": false,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "id_card_num",
+          "wire": [
+            "idCardNum"
+          ],
+          "ty": "string"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "user/checkIn",
+    "path": "/user/checkIn",
+    "request": "CheckInRequest",
+    "response": "CheckInResponse",
+    "handler": "user-check-in",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "sign_in_rewards",
+          "kind": "json",
+          "wire": "signInRewards",
+          "source": "compat"
+        },
+        {
+          "name": "subscription_rewards",
+          "kind": "json",
+          "wire": "subscriptionRewards",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/exchangeDiamondShard",
+    "path": "/user/exchangeDiamondShard",
+    "method": "POST",
+    "request": "ExchangeDiamondShardRequest",
+    "response": "ExchangeDiamondShardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "exchange-diamond-shard",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/login",
+    "path": "/user/login",
+    "method": "POST",
+    "request": "UserLoginRequest",
+    "response": "UserLoginResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "account",
+          "wire": [
+            "account"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "password",
+          "wire": [
+            "password"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "device_id",
+          "wire": [
+            "deviceId"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "platform",
+          "wire": [
+            "platform"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "wire": [
+            "captcha"
+          ],
+          "ty": "string"
+        }
+      ]
+    },
+    "handler": "user-login",
+    "auth": false
+  },
+  {
+    "service": "user/loginBySmsCode",
+    "path": "/user/loginBySmsCode",
+    "method": "POST",
+    "request": "UserLoginBySmsRequest",
+    "response": "UserLoginBySmsResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "account",
+          "wire": [
+            "account"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "sms_code",
+          "wire": [
+            "smsCode"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "device_id",
+          "wire": [
+            "deviceId"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "platform",
+          "wire": [
+            "platform"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "wire": [
+            "captcha"
+          ],
+          "ty": "string"
+        }
+      ]
+    },
+    "handler": "user-login-by-sms-code",
+    "auth": false
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "user/receiveTeamCollectionReward",
+    "path": "/user/receiveTeamCollectionReward",
+    "request": "ReceiveTeamCollectionRewardRequest",
+    "response": "ReceiveTeamCollectionRewardResponse",
+    "handler": "user-receive-team-collection-reward",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "reward_id",
+          "wire": [
+            "rewardId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/recvLongTermCheckInReward",
+    "path": "/user/recvLongTermCheckInReward",
+    "method": "POST",
+    "request": "ReceiveLongTermCheckInRewardRequest",
+    "response": "ReceiveLongTermCheckInRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "group_id",
+          "wire": [
+            "groupId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "user-recv-long-term-check-in-reward",
+    "response_layout": {
+      "fields": [
+        {
+          "name": "rewards",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/register",
+    "path": "/user/register",
+    "method": "POST",
+    "request": "UserRegisterRequest",
+    "response": "UserRegisterResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "account",
+          "wire": [
+            "account"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "password",
+          "wire": [
+            "password"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "sms_code",
+          "wire": [
+            "smsCode"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "platform",
+          "wire": [
+            "platform"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "device_id",
+          "wire": [
+            "deviceId"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "wire": [
+            "captcha"
+          ],
+          "ty": "string"
+        }
+      ]
+    },
+    "handler": "user-register",
+    "auth": false
+  },
+  {
+    "service": "user/sendSmsCode",
+    "path": "/user/sendSmsCode",
+    "method": "POST",
+    "request": "UserSendSmsCodeRequest",
+    "response": "UserSendSmsCodeResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "user-send-sms-code",
+    "auth": false,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "account",
+          "wire": [
+            "account"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "sms_type",
+          "wire": [
+            "type"
+          ],
+          "ty": "i64"
+        },
+        {
+          "name": "captcha",
+          "wire": [
+            "captcha"
+          ],
+          "ty": "string"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/updateAgreement",
+    "path": "/user/updateAgreement",
+    "method": "POST",
+    "request": "UserUpdateAgreementRequest",
+    "response": "UserUpdateAgreementResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "user-update-agreement",
+    "auth": false,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": [
+            "token"
+          ],
+          "ty": "string"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/useItem",
+    "path": "/user/useItem",
+    "method": "POST",
+    "request": "UseItemRequest",
+    "response": "UseItemResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string-or-number",
+          "required": false
+        },
+        {
+          "name": "count",
+          "wire": [
+            "cnt",
+            "count"
+          ],
+          "ty": "i64",
+          "required": false,
+          "check": {
+            "min": 1
+          }
+        }
+      ]
+    },
+    "handler": "use-item",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/useItems",
+    "path": "/user/useItems",
+    "method": "POST",
+    "request": "UseItemsRequest",
+    "response": "UseItemResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "items",
+          "wire": [
+            "items"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "use-items",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/useRenameCard",
+    "path": "/user/useRenameCard",
+    "method": "POST",
+    "request": "UseRenameCardRequest",
+    "response": "UseRenameCardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "nick_name",
+          "wire": [
+            "nickName"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "use-rename-card",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "user/v1/guestLogin",
+    "path": "/user/v1/guestLogin",
+    "method": "POST",
+    "request": "UserGuestLoginRequest",
+    "response": "UserGuestLoginResponse",
+    "envelope": "plain",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "handler": "user-guest-login",
+    "auth": false,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "device_id",
+          "wire": [
+            "deviceId"
+          ],
+          "ty": "string"
+        },
+        {
+          "name": "captcha",
+          "wire": [
+            "captcha"
+          ],
+          "ty": "string"
+        }
+      ]
+    }
+  }
+]

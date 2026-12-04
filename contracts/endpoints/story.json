@@ -1,0 +1,880 @@
+[
+  {
+    "service": "performanceStory/startStory",
+    "path": "/performanceStory/startStory",
+    "method": "POST",
+    "request": "PerformanceStoryRequest",
+    "response": "PerformanceStoryResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "story_id",
+          "wire": [
+            "storyId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "performance-story-start-story",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "reslock/lockConsumable",
+    "path": "/reslock/lockConsumable",
+    "request": "ReslockLockConsumableRequest",
+    "response": "ReslockLockConsumableResponse",
+    "handler": "reslock-lock-consumable",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 1,
+            "max": 2147483647
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "reslock/lockInventory",
+    "path": "/reslock/lockInventory",
+    "request": "ReslockLockInventoryRequest",
+    "response": "ReslockLockInventoryResponse",
+    "handler": "reslock-lock-inventory",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 1,
+            "max": 2147483647
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "reslock/unlockConsumable",
+    "path": "/reslock/unlockConsumable",
+    "request": "ReslockUnlockConsumableRequest",
+    "response": "ReslockUnlockConsumableResponse",
+    "handler": "reslock-unlock-consumable",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 1,
+            "max": 2147483647
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "reslock/unlockInventory",
+    "path": "/reslock/unlockInventory",
+    "request": "ReslockUnlockInventoryRequest",
+    "response": "ReslockUnlockInventoryResponse",
+    "handler": "reslock-unlock-inventory",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client",
+          "check": {
+            "min": 1,
+            "max": 2147483647
+          }
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "retro/getRetroPassReward",
+    "path": "/retro/getRetroPassReward",
+    "method": "POST",
+    "request": "RetroGetPassRewardRequest",
+    "response": "RetroGetPassRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "retro_id",
+          "wire": [
+            "retroId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "activity_id",
+          "wire": [
+            "activityId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "retro-pass-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    },
+    "type_source": "internal"
+  },
+  {
+    "service": "retro/getRetroTrailReward",
+    "path": "/retro/getRetroTrailReward",
+    "method": "POST",
+    "request": "RetroTrailRewardRequest",
+    "response": "RetroTrailRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "retro_id",
+          "wire": [
+            "retroId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "reward_id",
+          "wire": [
+            "rewardId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "retro-trail-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    },
+    "type_source": "internal"
+  },
+  {
+    "service": "retro/typeAct20side/competitionFinish",
+    "path": "/retro/typeAct20side/competitionFinish",
+    "method": "POST",
+    "request": "RetroCarCompetitionFinishRequest",
+    "response": "RetroCarCompetitionFinishResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "retro_id",
+          "wire": [
+            "retroId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "data",
+          "wire": [
+            "data"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "battle_data",
+          "wire": [
+            "battleData"
+          ],
+          "ty": "json",
+          "required": true
+        }
+      ]
+    },
+    "handler": "act20side-retro-competition-finish",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "ap_fail_return",
+          "wire": "apFailReturn",
+          "kind": "i64"
+        },
+        {
+          "name": "exp_scale",
+          "wire": "expScale",
+          "kind": "json"
+        },
+        {
+          "name": "gold_scale",
+          "wire": "goldScale",
+          "kind": "json"
+        },
+        {
+          "name": "item_return",
+          "wire": "itemReturn",
+          "kind": "json"
+        },
+        {
+          "name": "rewards",
+          "kind": "json"
+        },
+        {
+          "name": "first_rewards",
+          "wire": "firstRewards",
+          "kind": "json"
+        },
+        {
+          "name": "unlock_stages",
+          "wire": "unlockStages",
+          "kind": "json"
+        },
+        {
+          "name": "unusual_rewards",
+          "wire": "unusualRewards",
+          "kind": "json"
+        },
+        {
+          "name": "override_rewards",
+          "wire": "overrideRewards",
+          "kind": "json"
+        },
+        {
+          "name": "additional_rewards",
+          "wire": "additionalRewards",
+          "kind": "json"
+        },
+        {
+          "name": "diamond_material_rewards",
+          "wire": "diamondMaterialRewards",
+          "kind": "json"
+        },
+        {
+          "name": "furniture_rewards",
+          "wire": "furnitureRewards",
+          "kind": "json"
+        },
+        {
+          "name": "pry_result",
+          "wire": "pryResult",
+          "kind": "json"
+        },
+        {
+          "name": "alert",
+          "kind": "json"
+        },
+        {
+          "name": "suggest_friend",
+          "wire": "suggestFriend",
+          "kind": "bool"
+        },
+        {
+          "name": "extra",
+          "kind": "optional-json"
+        },
+        {
+          "name": "performance",
+          "kind": "i64"
+        },
+        {
+          "name": "expression",
+          "kind": "i64"
+        },
+        {
+          "name": "operation",
+          "kind": "i64"
+        },
+        {
+          "name": "total",
+          "kind": "i64"
+        },
+        {
+          "name": "level",
+          "kind": "json"
+        },
+        {
+          "name": "is_new",
+          "wire": "isNew",
+          "kind": "bool"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "retro/typeAct20side/competitionStart",
+    "path": "/retro/typeAct20side/competitionStart",
+    "method": "POST",
+    "request": "RetroCarCompetitionStartRequest",
+    "response": "RetroCarCompetitionStartResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "retro_id",
+          "wire": [
+            "retroId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "stage_id",
+          "wire": [
+            "stageId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "car",
+          "wire": [
+            "car"
+          ],
+          "ty": "json",
+          "required": true
+        }
+      ]
+    },
+    "handler": "act20side-retro-competition-start",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "battle_id",
+          "wire": "battleId",
+          "kind": "json"
+        },
+        {
+          "name": "ap_fail_return",
+          "wire": "apFailReturn",
+          "kind": "i64"
+        },
+        {
+          "name": "is_ap_protect",
+          "wire": "isApProtect",
+          "kind": "bool"
+        },
+        {
+          "name": "in_ap_protect_period",
+          "wire": "inApProtectPeriod",
+          "kind": "bool"
+        },
+        {
+          "name": "notify_power_score_not_enough_if_failed",
+          "wire": "notifyPowerScoreNotEnoughIfFailed",
+          "kind": "bool"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "retro/unlockRetroBlock",
+    "path": "/retro/unlockRetroBlock",
+    "method": "POST",
+    "request": "RetroUnlockRetroBlockRequest",
+    "response": "RetroUnlockRetroBlockResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "retro_id",
+          "wire": [
+            "retroId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "retro-unlock-block",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    },
+    "type_source": "internal"
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "story/finishStory",
+    "path": "/story/finishStory",
+    "request": "FinishStoryRequest",
+    "response": "FinishStoryResponse",
+    "handler": "story-finish-story",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "story_id",
+          "wire": [
+            "storyId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "storyreview/markStoryAcceKnown",
+    "path": "/storyreview/markStoryAcceKnown",
+    "request": "MarkStoryAcceKnownRequest",
+    "response": "MarkStoryAcceKnownResponce",
+    "handler": "storyreview-mark-acce-known",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "storyreview/readStory",
+    "path": "/storyreview/readStory",
+    "request": "ReadStoryRequest",
+    "response": "ReadStoryResponse",
+    "handler": "storyreview-read-story",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "story_id",
+          "wire": [
+            "storyId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "read_count",
+          "kind": "i64",
+          "wire": "readCount"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "client",
+    "auth": true,
+    "service": "storyreview/rewardGroup",
+    "path": "/storyreview/rewardGroup",
+    "request": "StoryReviewRewardRequest",
+    "response": "StoryReviewRewardResponse",
+    "handler": "storyreview-reward-group",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "group_id",
+          "wire": [
+            "groupId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "storyreview/trailReward",
+    "path": "/storyreview/trailReward",
+    "request": "StoryReviewGetTrialRewardRequest",
+    "response": "StoryReviewGetTrialRewardResponse",
+    "handler": "storyreview-trail-reward",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "group_id",
+          "wire": [
+            "groupId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "reward_id_list",
+          "wire": [
+            "rewardIdList"
+          ],
+          "ty": "string-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "kind": "json",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "auth": true,
+    "service": "storyreview/unlockStoryByCoin",
+    "path": "/storyreview/unlockStoryByCoin",
+    "request": "UnlockReviewByCoinRequest",
+    "response": "UnlockReviewByCoinResponse",
+    "handler": "storyreview-unlock-story-by-coin",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "story_id",
+          "wire": [
+            "storyId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "unlock_ts",
+          "kind": "i64",
+          "wire": "unlockTs"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  }
+]
