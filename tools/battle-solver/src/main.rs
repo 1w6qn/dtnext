@@ -7,7 +7,9 @@ mod matrix;
 mod model;
 mod native_search;
 mod opening;
+mod operator_data;
 mod proposals;
+mod report_action;
 mod roster;
 mod search;
 mod simulation;
@@ -277,6 +279,31 @@ fn verify(worker: &Path, directory: &Path, candidate: &Value, low_latency: bool)
         .with_context(|| format!("原生适配器没有返回有效 JSON（{}）", output.status))
 }
 
+fn action_line(raw: &Value) -> String {
+    use report_action::{ActionKind, ReportAction};
+
+    let action = ReportAction::read(raw);
+    let name = action.name.unwrap_or("");
+    let tile = action
+        .tile
+        .map(|(row, col)| format!("（{row}, {col}）"))
+        .unwrap_or_default();
+    let description = match action.kind {
+        ActionKind::Deploy | ActionKind::TokenDeploy | ActionKind::StageDeploy => {
+            let cost = raw["cost"]
+                .as_i64()
+                .map(|n| format!("，{n} 费"))
+                .unwrap_or_default();
+            format!("部署 {name}{tile}朝{}{cost}", action.facing.unwrap_or(""))
+        }
+        ActionKind::TokenRetreat => format!("撤退召唤物 {name}{tile}"),
+        ActionKind::Retreat => format!("撤退 {name}"),
+        ActionKind::Skill => format!("{name} 开启 {}", action.skill_name.unwrap_or("技能")),
+        ActionKind::Other(kind) => format!("{kind} {name}"),
+    };
+    format!("  {:>6.2} 秒　{description}", action.at)
+}
+
 fn show(r: &Value) {
     let message = match r["status"].as_str() {
         Some("verified") => "原生复验通关",
@@ -349,48 +376,7 @@ fn show(r: &Value) {
         println!("操作时间按游戏内秒数，坐标为（行, 列），左下角为（0, 0）");
     }
     for a in r["actions"].as_array().into_iter().flatten() {
-        let at = a["at"].as_f64().unwrap_or_default();
-        let kind = a["type"].as_str().unwrap_or_default();
-        let name = a["name"]
-            .as_str()
-            .or_else(|| {
-                a["charId"].as_str().map(|id| match (kind, id) {
-                    ("stageDeploy", "trap_049_candle") => "骑士之徽",
-                    _ => id,
-                })
-            })
-            .unwrap_or("");
-        if matches!(kind, "deploy" | "tokenDeploy" | "stageDeploy") {
-            let facing = a["facing"]
-                .as_str()
-                .or_else(|| {
-                    model::Direction::ALL
-                        .iter()
-                        .find(|direction| json!(direction) == a["direction"])
-                        .map(|dir| dir.label())
-                })
-                .unwrap_or("");
-            let cost = a["cost"]
-                .as_i64()
-                .map(|n| format!("，{n} 费"))
-                .unwrap_or_default();
-            println!(
-                "  {at:>6.2} 秒　部署 {name}（{}, {}）朝{}{}",
-                a["row"], a["col"], facing, cost
-            );
-        } else if kind == "tokenRetreat" {
-            println!(
-                "  {at:>6.2} 秒　撤退召唤物 {name}（{}, {}）",
-                a["row"], a["col"]
-            );
-        } else if kind == "retreat" {
-            println!("  {at:>6.2} 秒　撤退 {name}");
-        } else {
-            println!(
-                "  {at:>6.2} 秒　{name} 开启 {}",
-                a["skillName"].as_str().unwrap_or("技能")
-            );
-        }
+        println!("{}", action_line(a));
     }
     for warning in r["warnings"]
         .as_array()

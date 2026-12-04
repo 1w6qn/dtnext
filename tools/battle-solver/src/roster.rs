@@ -1,5 +1,6 @@
 use crate::input::RosterInput;
 use crate::model::{Cell, Placement};
+use crate::operator_data::{blackboard_entries, skill_level};
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_data::{List, Package, Record};
 use serde::{Deserialize, Serialize};
@@ -421,13 +422,8 @@ fn records(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
 }
 
 fn blackboard<'a>(row: Record<'a>, key: &str) -> BTreeMap<&'a str, f64> {
-    records(row.list(key))
-        .filter_map(|item| {
-            Some((
-                item.str("Key")?,
-                f64::from(item.f32("Value").unwrap_or_default()),
-            ))
-        })
+    blackboard_entries(Some(row), key)
+        .map(|(key, value)| (key, value.unwrap_or_default()))
         .collect()
 }
 
@@ -757,10 +753,7 @@ fn select_skill(
             "当前练度不能使用 {next} 级技能 {id}"
         );
     }
-    let record = pkg
-        .record("skill_table", "Skills", id)
-        .and_then(|s| s.list("Levels"))
-        .and_then(|list| list.table((level - 1) as usize))
+    let record = skill_level(pkg, id, level)
         .with_context(|| format!("技能 {id} 缺少 {level} 级数据"))?;
     let name = record.str("Name").unwrap_or(id);
     let effect = modeled_skill(id, record);

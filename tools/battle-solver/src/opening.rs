@@ -1,5 +1,6 @@
 use crate::level::{Geometry, Lane};
 use crate::model::{Cell, Deploy, Direction, Placement};
+use crate::operator_data::{first_blackboard_value, selected_skill};
 use crate::roster::{DpUpkeep, Operator};
 use crate::simulation::attack_cells;
 use dtnext_data::Package;
@@ -129,21 +130,10 @@ impl<'a> OpeningSkill<'a> {
         op: &Operator,
         ranges: &'a BTreeMap<String, SkillRange>,
     ) -> Option<Self> {
-        let row = pkg
-            .record("skill_table", "Skills", op.skill_id.as_deref()?)?
-            .list("Levels")?
-            .table(usize::try_from(op.skill_level - 1).ok()?)?;
-        let board = row.list("Blackboard");
+        let row = selected_skill(pkg, op)?;
         let value = |keys: &[&str], default: f64| {
             keys.iter()
-                .find_map(|key| {
-                    let board = board.as_ref()?;
-                    (0..board.len()).find_map(|i| {
-                        let item = board.table(i)?;
-                        (item.str("Key")? == *key)
-                            .then(|| f64::from(item.f32("Value").unwrap_or_default()))
-                    })
-                })
+                .find_map(|key| first_blackboard_value(Some(row), key))
                 .unwrap_or(default)
         };
         let interval = op.attack_interval.max(0.1);

@@ -53,9 +53,7 @@ pub fn previous_formation(draft: &Value, units: &[Operator]) -> Option<Vec<Deplo
                 row: a["row"].as_i64()?.try_into().ok()?,
                 col: a["col"].as_i64()?.try_into().ok()?,
             };
-            let direction = Direction::ALL
-                .into_iter()
-                .find(|dir| a["direction"] == serde_json::json!(dir))?;
+            let direction = Direction::from_report(&a["direction"])?;
             (used.insert(operator) && occupied.insert(cell)).then_some(Deploy {
                 operator,
                 cell,

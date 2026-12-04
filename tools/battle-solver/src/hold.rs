@@ -1,8 +1,9 @@
 use crate::level::Geometry;
 use crate::model::{Cell, Deploy, Direction, Placement};
+use crate::operator_data::{blackboard, character, selected_skill, unlocked, CharacterForm};
 use crate::roster::Operator;
 use crate::simulation::attack_cells;
-use dtnext_data::{Package, Record};
+use dtnext_data::Package;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,30 +19,6 @@ const JOBS: [Job; 5] = [Job::Open, Job::Block, Job::Damage, Job::Heal, Job::Shie
 
 fn has(text: &str, terms: &[&str]) -> bool {
     terms.iter().any(|term| text.contains(term))
-}
-
-fn board(row: Option<Record<'_>>) -> BTreeMap<&str, f64> {
-    row.and_then(|r| r.list("Blackboard"))
-        .into_iter()
-        .flat_map(|b| (0..b.len()).filter_map(move |i| b.table(i)))
-        .filter_map(|r| Some((r.str("Key")?, f64::from(r.f32("Value")?))))
-        .collect()
-}
-
-fn unlocked<'a>(bundle: Record<'a>, op: &Operator) -> Option<Record<'a>> {
-    let list = bundle.list("Candidates")?;
-    (0..list.len())
-        .rev()
-        .filter_map(|i| list.table(i))
-        .find(|r| {
-            let unlock = r.table("UnlockCondition");
-            let rank = (
-                unlock.and_then(|r| r.i64("Phase")).unwrap_or(0),
-                unlock.and_then(|r| r.i64("Level")).unwrap_or(1),
-            );
-            (i64::from(op.phase), i64::from(op.level)) >= rank
-                && i64::from(op.potential_rank) >= r.i64("RequiredPotentialRank").unwrap_or(0)
-        })
 }
 
 struct Kit {
@@ -61,26 +38,16 @@ struct Opposition {
 }
 
 fn kit(pkg: &Package, op: &Operator, enemy: &Opposition, shape: usize) -> Kit {
-    let ch = match op.tmpl_id.as_deref().filter(|s| *s != op.char_id) {
-        Some(form) => pkg.record("char_patch_table", "PatchChars", form),
-        None => pkg.record("character_table", "Characters", &op.char_id),
-    };
-    let trait_row = ch
-        .and_then(|r| r.table("Trait"))
-        .and_then(|r| unlocked(r, op));
+    let ch = character(pkg, op, CharacterForm::Current);
+    let trait_row = unlocked(ch.and_then(|r| r.table("Trait")), op);
     let trait_text = trait_row
         .and_then(|r| r.str("OverrideDescripton"))
         .filter(|s| !s.is_empty())
         .or_else(|| ch.and_then(|r| r.str("Description")))
         .unwrap_or_default();
-    let skill = op
-        .skill_id
-        .as_deref()
-        .and_then(|s| pkg.record("skill_table", "Skills", s))
-        .and_then(|s| s.list("Levels"))
-        .and_then(|l| l.table(usize::try_from(op.skill_level - 1).ok()?));
+    let skill = selected_skill(pkg, op);
     let text = skill.and_then(|s| s.str("Description")).unwrap_or_default();
-    let values = board(skill);
+    let values = blackboard(skill);
     let get = |keys: &[&str], default| {
         keys.iter()
             .find_map(|k| values.get(k).copied())
@@ -222,12 +189,9 @@ fn kit(pkg: &Package, op: &Operator, enemy: &Opposition, shape: usize) -> Kit {
     let mut self_heal = false;
     let mut aura_res = 0.0_f64;
     if let Some(talents) = ch.and_then(|r| r.list("Talents")) {
-        for row in (0..talents.len())
-            .filter_map(|i| talents.table(i))
-            .filter_map(|r| unlocked(r, op))
-        {
+        for row in (0..talents.len()).filter_map(|i| unlocked(talents.table(i), op)) {
             let desc = row.str("Description").unwrap_or("");
-            let b = board(Some(row));
+            let b = blackboard(Some(row));
             if op.heals && desc.contains("法术抗性") && has(desc, &["友方", "友军", "队友"])
             {
                 aura_res += b.get("magic_resistance").copied().unwrap_or(0.0).max(0.0);

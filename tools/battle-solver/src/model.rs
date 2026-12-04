@@ -1,6 +1,8 @@
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
+pub use crate::report_action::Direction;
+
 #[derive(
     Clone, Copy, Default, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize,
 )]
@@ -22,15 +24,6 @@ impl Placement {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Direction {
-    Right,
-    Up,
-    Left,
-    Down,
-}
-
 impl Direction {
     pub const ALL: [Self; 4] = [Self::Right, Self::Up, Self::Left, Self::Down];
 
@@ -43,15 +36,6 @@ impl Direction {
             Self::Down => (-col, row),
         };
         Cell { row, col }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Right => "右",
-            Self::Up => "上",
-            Self::Left => "左",
-            Self::Down => "下",
-        }
     }
 }
 
