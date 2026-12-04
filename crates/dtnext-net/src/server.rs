@@ -9,8 +9,8 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-use dtnext_contract::Handler;
-use dtnext_core::{respond, Clock};
+use dtnext_contract::{time_response, Handler};
+use dtnext_core::Clock;
 use dtnext_rules::vec_break::Version as VecBreakVersion;
 use dtnext_shard::{Act5D1Action, ClueOp, ShardRequest, ShardResult, TeamQuestCommand};
 
@@ -305,8 +305,8 @@ async fn handle_inner(
                 }
             }
             Handler::ArkhubPixel => crate::arkhub::http_download(&state, ts, req.uri().query().unwrap_or_default()).await,
-            Handler::ServerTime => json_ok(respond::server_time_body(ts)),
-            Handler::ServerTimeAuth => json_ok(respond::server_time_body_auth(ts)),
+            Handler::ServerTime => json_ok(time_response::server_time_body(ts)),
+            Handler::ServerTimeAuth => json_ok(time_response::server_time_body_auth(ts)),
             _ => not_found(&method, &path),
         });
     }

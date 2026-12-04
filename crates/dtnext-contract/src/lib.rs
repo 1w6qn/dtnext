@@ -9,6 +9,7 @@
 pub mod body;
 pub mod encode;
 pub mod generated;
+pub mod time_response;
 
 pub use body::{Body, BodyError, BodyMode};
 pub use generated::{
