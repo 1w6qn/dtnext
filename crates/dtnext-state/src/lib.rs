@@ -192,11 +192,28 @@ pub struct PlayerState {
     version: u64,
     /// 全量 user 对象字节缓存（None = 需要重建）。
     full: Option<Vec<u8>>,
-    /// 本响应尚未投影到 `deleted` 的完整路径（含顶层分区名）。
-    deleted: Vec<Vec<String>>,
+    deleted: Vec<DeletedValue>,
 }
 
+#[derive(Clone)]
+struct DeletedValue {
+    path: Vec<String>,
+    // 同一响应内重建对象时，客户端还需要删除旧对象中没有恢复的键。
+    object: Option<Arc<Obj>>,
+}
+
+/// 同一客户端会话跨驻留淘汰时暂存尚未投递的删除。
+pub struct PendingDeletes(Vec<DeletedValue>);
+
 impl PlayerState {
+    pub fn take_pending_deletes(&mut self) -> Option<PendingDeletes> {
+        (!self.deleted.is_empty()).then(|| PendingDeletes(std::mem::take(&mut self.deleted)))
+    }
+
+    pub fn restore_pending_deletes(&mut self, deletes: PendingDeletes) {
+        self.deleted.extend(deletes.0);
+    }
+
     /// 从旧存档 JSON（user 全量对象）导入；先经 serde 规范化再拆分区。
     pub fn from_save_json(bytes: &[u8]) -> Result<Self> {
         let value: Value =
@@ -434,15 +451,18 @@ impl PlayerState {
         if part.has_reusable_content() && !part.tree_ref()?.contains_at(rest) {
             return Ok(false);
         }
-        let removed = part.tree_mut()?.remove_at(rest);
-        if !removed {
+        let Some(removed) = part.tree_mut()?.remove_at(rest) else {
             return Ok(false);
-        }
+        };
         part.persist_dirty = true;
         if record_delta && part.key != EXT_PARTITION {
             let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
-            if !self.deleted.contains(&full) {
-                self.deleted.push(full);
+            if !self.deleted.iter().any(|deleted| deleted.path == full) {
+                let object = match removed {
+                    Val::Obj(obj) => Some(Arc::new(obj)),
+                    _ => None,
+                };
+                self.deleted.push(DeletedValue { path: full, object });
             }
         }
         self.full = None;

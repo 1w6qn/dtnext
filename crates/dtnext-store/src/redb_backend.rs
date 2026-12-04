@@ -89,8 +89,9 @@ impl Store {
     pub fn has_player(&self, uid: &str) -> Result<bool> {
         let txn = self.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
-        let present = table.get(uid)?.is_some_and(|row| decode_seq(row.value()).is_some());
-        Ok(present)
+        let row = table.get(uid)?;
+        Ok(decode_seq(row.as_ref().map(|row| row.value()))
+            .with_context(|| format!("read player sequence for {uid}"))?.is_some())
     }
 
     /// 读一个玩家的全部分区行；返回 (base_seq, [(分区名, 分区字节)])。
@@ -98,15 +99,9 @@ impl Store {
     pub fn load_player(&self, uid: &str) -> Result<Option<(u64, Vec<(String, Vec<u8>)>)>> {
         let txn = self.db.begin_read()?;
         let meta = txn.open_table(PLAYER_META)?;
-        let base_seq = match meta.get(uid)? {
-            Some(guard) => {
-                let bytes = guard.value();
-                if bytes.len() < 8 {
-                    return Ok(None);
-                }
-                u64::from_le_bytes(bytes[..8].try_into().expect("8-byte seq"))
-            }
-            None => return Ok(None),
+        let Some(base_seq) = decode_seq(meta.get(uid)?.as_ref().map(|row| row.value()))
+            .with_context(|| format!("read player sequence for {uid}"))? else {
+            return Ok(None);
         };
         drop(meta);
         let parts = txn.open_table(PARTS)?;

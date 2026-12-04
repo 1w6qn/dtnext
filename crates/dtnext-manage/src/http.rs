@@ -44,8 +44,6 @@ const SAVE_IMPORT_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_CHARS: usize = 2_000;
 const DEFAULT_PLAYER_LIMIT: usize = 50;
 const MAX_PLAYER_LIMIT: usize = 200;
-/// 本地过滤需要比返回页更大的样本（多取 4 倍）。
-const LIST_FANOUT: usize = 4;
 /// 会话 Cookie 名。
 const COOKIE_NAME: &str = "dn_admin";
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
@@ -606,11 +604,10 @@ async fn shard_detail<B: Backend>(
     let Ok(id) = id.parse::<usize>() else {
         return Err(ApiError::invalid_param("分片 id 必须是数字"));
     };
-    let stats = shard_stats(state).await?;
-    let Some(stat) = stats.iter().find(|s| s.id == id) else {
+    let Some(stat) = backend_call(state.ctx.backend.shard_stat(id)).await? else {
         return Err(ApiError::not_found("分片不存在"));
     };
-    Ok(json_ok(rid, shard_json(stat)))
+    Ok(json_ok(rid, shard_json(&stat)))
 }
 
 async fn players<B: Backend>(
@@ -622,21 +619,10 @@ async fn players<B: Backend>(
     require_read(state, headers)?;
     let limit = player_limit(query)?;
     let q = query_param(query, "q").unwrap_or_default();
-    // 后端只给有界样本；本地再做前缀过滤（精确 uid 也是前缀）。
-    let source = timed(state.ctx.backend.list_players(limit * LIST_FANOUT)).await?;
-    let source_capped = source.len() >= limit * LIST_FANOUT;
-    let mut matched: Vec<_> = if q.is_empty() {
-        source
-    } else {
-        source
-            .into_iter()
-            .filter(|p| p.uid.starts_with(&q))
-            .collect()
-    };
-    let total = matched.len();
-    let truncated = source_capped || total > limit;
-    matched.truncate(limit);
-    let items: Vec<Value> = matched
+    let page = backend_call(state.ctx.backend.list_players(&q, limit)).await?;
+    let total = page.total;
+    let truncated = total > page.entries.len();
+    let items: Vec<Value> = page.entries
         .into_iter()
         .map(|p| json!({ "uid": p.uid, "shard": p.shard }))
         .collect();

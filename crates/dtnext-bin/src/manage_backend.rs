@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use dtnext_manage::{
     Backend, BackendError, CaptureEntry, CaptureIngest, CaptureIngestItem, CaptureQuery,
-    CaptureStats, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
+    CaptureStats, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
 use dtnext_net::capture::{Capture, CaptureRecord, IngestItem};
 use dtnext_shard::{
-    ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter, ControlStats,
+    ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter,
     ShardRouter,
 };
 
@@ -56,19 +56,28 @@ async fn query(
     control(handle, make).await?.map_err(|err| BackendError(format!("shard control error: {err}")))
 }
 
-async fn stats(handle: &ControlHandle) -> Result<ControlStats, BackendError> {
+async fn stats(handle: &ControlHandle) -> Result<ShardStat, BackendError> {
     match query(handle, |reply| ControlRequest::Stats { reply }).await? {
-        ControlReply::Stats(stats) => Ok(stats),
+        ControlReply::Stats(stats) => Ok(ShardStat {
+            id: handle.id,
+            players: stats.players,
+            store_ok: stats.store_ok,
+            wal_bytes: stats.wal_bytes,
+        }),
         _ => Err(BackendError("unexpected stats reply".to_string())),
     }
 }
 
 async fn list_players(
     handle: &ControlHandle,
+    prefix: String,
     limit: usize,
-) -> Result<Vec<dtnext_shard::ControlPlayer>, BackendError> {
-    match query(handle, |reply| ControlRequest::ListPlayers { limit, reply }).await? {
-        ControlReply::Players(players) => Ok(players),
+) -> Result<PlayerList, BackendError> {
+    match query(handle, |reply| ControlRequest::ListPlayers { prefix, limit, reply }).await? {
+        ControlReply::Players { uids, total } => Ok(PlayerList {
+            entries: uids.into_iter().map(|uid| PlayerListEntry { uid, shard: handle.id }).collect(),
+            total,
+        }),
         _ => Err(BackendError("unexpected players reply".to_string())),
     }
 }
@@ -125,50 +134,46 @@ impl Backend for RouterBackend {
     }
 
     async fn shard_stats(&self) -> Vec<ShardStat> {
+        let mut reads = tokio::task::JoinSet::new();
         let mut out = Vec::with_capacity(self.controls.len());
         for handle in self.controls.iter() {
-            match stats(handle).await {
-                Ok(s) => out.push(ShardStat {
-                    id: handle.id,
-                    players: s.players,
-                    store_ok: s.store_ok,
-                    wal_bytes: s.wal_bytes,
-                }),
-                Err(err) => {
-                    tracing::warn!(shard = handle.id, error = %err, "admin shard stats failed");
-                    out.push(ShardStat {
-                        id: handle.id,
-                        players: 0,
-                        store_ok: false,
-                        wal_bytes: 0,
-                    });
-                }
+            out.push(ShardStat { id: handle.id, ..ShardStat::default() });
+            let handle = handle.clone();
+            reads.spawn(async move { (handle.id, stats(&handle).await) });
+        }
+        while let Some(result) = reads.join_next().await {
+            match result {
+                Ok((id, Ok(stat))) => out[id] = stat,
+                Ok((id, Err(err))) => tracing::warn!(shard = id, error = %err, "admin shard stats failed"),
+                Err(err) => tracing::warn!(error = %err, "admin shard stats task failed"),
             }
         }
         out
     }
 
-    async fn list_players(&self, limit: usize) -> Vec<PlayerListEntry> {
-        let mut out = Vec::new();
-        for handle in self.controls.iter() {
-            if out.len() >= limit {
-                break;
-            }
-            match list_players(handle, limit - out.len()).await {
-                Ok(players) => {
-                    for player in players {
-                        out.push(PlayerListEntry {
-                            uid: player.uid,
-                            shard: handle.id,
-                        });
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(shard = handle.id, error = %err, "admin list players failed")
-                }
-            }
+    async fn shard_stat(&self, id: usize) -> Result<Option<ShardStat>, BackendError> {
+        match self.controls.handle_at(id) {
+            Some(handle) => stats(handle).await.map(Some),
+            None => Ok(None),
         }
-        out
+    }
+
+    async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError> {
+        let mut reads = tokio::task::JoinSet::new();
+        for handle in self.controls.iter() {
+            let handle = handle.clone();
+            let prefix = prefix.to_owned();
+            reads.spawn(async move { list_players(&handle, prefix, limit).await });
+        }
+        let mut page = PlayerList::default();
+        while let Some(result) = reads.join_next().await {
+            let shard = result.map_err(|err| BackendError(err.to_string()))??;
+            page.total += shard.total;
+            page.entries.extend(shard.entries);
+            page.entries.sort_unstable_by(|a, b| a.uid.cmp(&b.uid));
+            page.entries.truncate(limit);
+        }
+        Ok(page)
     }
 
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError> {

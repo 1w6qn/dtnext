@@ -77,6 +77,7 @@ pub enum ControlRequest {
     },
     /// 列出当前驻留内存的玩家 uid；不会为了列表去物化新玩家。
     ListPlayers {
+        prefix: String,
         limit: usize,
         reply: tokio::sync::oneshot::Sender<ControlResult>,
     },
@@ -138,7 +139,7 @@ pub enum ControlRequest {
 pub enum ControlReply {
     Pong,
     Stats(ControlStats),
-    Players(Vec<ControlPlayer>),
+    Players { uids: Vec<String>, total: usize },
     PlayerMeta(Option<ControlPlayerMeta>),
     Partition(Option<Vec<u8>>),
 }
@@ -154,12 +155,6 @@ pub struct ControlStats {
     pub store_ok: bool,
     pub wal_bytes: u64,
     pub log_dir: Option<String>,
-}
-
-/// 玩家列表项。
-#[derive(Debug, Clone)]
-pub struct ControlPlayer {
-    pub uid: String,
 }
 
 /// 玩家元信息：状态版本 + 分区键（不含分区内容）。
@@ -224,6 +219,10 @@ impl ControlRouter {
         self.handles.len()
     }
 
+    pub fn handle_at(&self, id: usize) -> Option<&ControlHandle> {
+        self.handles.get(id)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &ControlHandle> {
         self.handles.iter()
     }
@@ -272,27 +271,25 @@ impl ShardRouter {
                 }
             }
         }
-        // 在建立分片线程前打开所有必需的库；失败时不让部分分片进入易失模式。
-        let mut stores = if require_storage {
-            let root = settings.log_dir.as_deref().context("durable shards need log_dir")?;
-            (0..shards)
-                .map(|id| ShardStore::open(root, id, settings.cache_mib * 1024 * 1024, settings.database)
-                    .with_context(|| format!("open required shard storage {id}")))
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-        } else {
-            Vec::new().into_iter()
-        };
+        anyhow::ensure!(!require_storage || settings.log_dir.is_some(), "durable shards need log_dir");
+        // 已有分片恢复失败时在收取请求之前退出，防止把存档当成易失的新账号。
+        let stores = (0..shards)
+            .map(|id| match settings.log_dir.as_deref() {
+                Some(root) => ShardStore::open(
+                    root, id, settings.cache_mib * 1024 * 1024, settings.database, require_storage,
+                ).with_context(|| format!("open shard storage {id}")),
+                None => Ok(None),
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
-        for id in 0..shards {
+        for (id, opened) in stores.into_iter().enumerate() {
             let (tx, rx) = mpsc::channel(1024);
             let (ctx_tx, ctx_rx) = mpsc::channel(32);
             let seed = seed.clone();
             let resources = Arc::clone(&resources);
             let settings = settings.clone();
-            let opened = stores.next();
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
                 .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings, opened))

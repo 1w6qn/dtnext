@@ -23,6 +23,12 @@ pub struct PlayerListEntry {
     pub shard: usize,
 }
 
+#[derive(Default)]
+pub struct PlayerList {
+    pub entries: Vec<PlayerListEntry>,
+    pub total: usize,
+}
+
 /// 玩家元信息（不含分区内容）。
 #[derive(Debug, Clone)]
 pub struct PlayerMeta {
@@ -143,8 +149,8 @@ pub enum SaveImportError {
 pub trait Backend: Send + Sync {
     async fn shard_count(&self) -> usize;
     async fn shard_stats(&self) -> Vec<ShardStat>;
-    /// 有界枚举（实现方按 limit 截断）；用于玩家搜索。
-    async fn list_players(&self, limit: usize) -> Vec<PlayerListEntry>;
+    async fn shard_stat(&self, id: usize) -> Result<Option<ShardStat>, BackendError>;
+    async fn list_players(&self, prefix: &str, limit: usize) -> Result<PlayerList, BackendError>;
     async fn player_meta(&self, uid: &str) -> Result<Option<PlayerMeta>, BackendError>;
     /// 读取单个分区的原始 JSON 字节；分区不存在返回 Ok(None)。
     async fn read_partition(&self, uid: &str, key: &str) -> Result<Option<Vec<u8>>, BackendError>;

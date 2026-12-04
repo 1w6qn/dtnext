@@ -1,5 +1,6 @@
-use super::slots::{write_i64, DeltaNode};
-use super::{PlayerState, EXT_PARTITION};
+use super::slots::{write_i64, DeltaNode, Obj, Val};
+use super::{DeletedValue, PlayerState, EXT_PARTITION};
+use std::sync::Arc;
 
 const BUILDING_FIELDS: &[&[&str]] = &[&["building"], &["event", "building"]];
 
@@ -29,6 +30,7 @@ impl PlayerState {
     }
 
     fn write_delta_fields(&mut self, out: &mut Vec<u8>, forced: &[&[&str]]) {
+        let deleted = self.deleted_entries();
         let mut modified = self.dirty_entries(&[]);
         for path in forced {
             let Some((&head, rest)) = path.split_first() else {
@@ -57,7 +59,7 @@ impl PlayerState {
         }
         out.extend_from_slice(b"\"modified\":");
         modified.encode(out);
-        self.finish_delta(out);
+        self.finish_delta(out, &deleted);
     }
 
     /// 基建同步把完整 building 直接编码进响应缓冲。返回值表示此增量能否复用到同一版本的后续响应。
@@ -77,13 +79,16 @@ impl PlayerState {
             other.encode_entries(out);
         }
         out.push(b'}');
-        self.finish_delta(out);
+        self.finish_delta(out, &DeltaNode::default());
         reusable
     }
 
     // 选定投影后才消费脏路径，通用回退仍能看到完整的 modified 与 deleted。
     fn building_projection(&mut self) -> Option<(usize, i64, bool)> {
-        let mut reusable = self.deleted.is_empty();
+        if !self.deleted.is_empty() {
+            return None;
+        }
+        let mut reusable = true;
         for part in self.parts.iter().filter(|part| part.dirty) {
             match part.key.as_str() {
                 "building" | EXT_PARTITION => {}
@@ -130,16 +135,50 @@ impl PlayerState {
         node
     }
 
-    fn finish_delta(&mut self, out: &mut Vec<u8>) {
-        out.extend_from_slice(b",\"deleted\":");
-        // 客户端按父路径接收被删的兄弟键数组，例如 {"inventory":["3003","3004"]}。
-        let mut groups: Vec<(Vec<String>, Vec<String>)> = Vec::new();
-        for path in &self.deleted {
-            let Some((key, parent)) = path.split_last() else {
+    fn deleted_entries(&mut self) -> DeltaNode {
+        let mut missing = Vec::new();
+        for mut removed in std::mem::take(&mut self.deleted) {
+            let (part, segments) = removed.path.split_first().expect("deleted state path");
+            let Some(&idx) = self.index.get(part) else {
                 continue;
             };
+            let Ok(root) = self.parts[idx].tree_ref() else {
+                continue;
+            };
+            let (key, parent) = segments
+                .split_last()
+                .expect("deleted field inside partition");
+            let parent = if parent.is_empty() {
+                root
+            } else if let Some(Val::Obj(obj)) = root.get_at(parent) {
+                obj
+            } else {
+                continue;
+            };
+            match parent.get(key) {
+                None => missing.push(removed),
+                Some(Val::Obj(current)) => {
+                    if let Some(old) = removed.object {
+                        missing_children(&old, current, &mut removed.path, &mut missing);
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        let mut groups: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+        for removed in missing {
+            let (key, parent) = removed.path.split_last().expect("deleted field");
             if let Some((_, keys)) = groups.iter_mut().find(|(path, _)| path == parent) {
-                keys.push(key.clone());
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            } else if groups
+                .iter()
+                .any(|(path, _)| path.starts_with(parent) || parent.starts_with(path))
+            {
+                // deleted 的同一节点只能是路径对象或键名数组。把冲突的删除留到下次增量，
+                // 重新检查届时的终态；客户端合并 modified 后才执行删除。
+                self.deleted.push(removed);
             } else {
                 groups.push((parent.to_vec(), vec![key.clone()]));
             }
@@ -151,17 +190,56 @@ impl PlayerState {
                 serde_json::to_vec(&keys).expect("string keys are JSON"),
             );
         }
-        deleted.encode(out);
-        self.clear_dirty();
+        deleted
     }
 
-    /// 全量响应已覆盖客户端，或增量已经写完。持久化脏位留给快照。
-    pub fn clear_dirty(&mut self) {
+    fn finish_delta(&mut self, out: &mut Vec<u8>, deleted: &DeltaNode) {
+        out.extend_from_slice(b",\"deleted\":");
+        deleted.encode(out);
+        self.clear_modified();
+    }
+
+    fn clear_modified(&mut self) {
         for part in &mut self.parts {
             part.dirty = false;
             part.whole = false;
             part.paths.clear();
         }
+    }
+
+    /// 全量响应已包含终态，也可以丢弃尚未发送的删除。持久化脏位留给快照。
+    pub fn clear_dirty(&mut self) {
+        self.clear_modified();
         self.deleted.clear();
+    }
+}
+
+fn missing_children(
+    old: &Obj,
+    current: &Obj,
+    path: &mut Vec<String>,
+    missing: &mut Vec<DeletedValue>,
+) {
+    for key in old.keys() {
+        path.push(key.to_owned());
+        match current.get(key) {
+            None => {
+                let object = match old.get(key) {
+                    Some(Val::Obj(obj)) => Some(Arc::new(obj.clone())),
+                    _ => None,
+                };
+                missing.push(DeletedValue {
+                    path: path.clone(),
+                    object,
+                });
+            }
+            Some(Val::Obj(child)) => {
+                if let Some(Val::Obj(previous)) = old.get(key) {
+                    missing_children(previous, child, path, missing);
+                }
+            }
+            Some(_) => {}
+        }
+        path.pop();
     }
 }

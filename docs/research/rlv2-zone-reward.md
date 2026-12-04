@@ -150,7 +150,7 @@
 
 1. **player 无 zoneReward 字段**：`crates/dtnext-rules/src/rlv2.rs:210-220` 的 `create_game` 初始化只有 `state/property/cursor/trace/pending/status/toEnding/chgEnding/hpShowState`；官方 `PlayerStatus` 有 `zoneReward/traderReturn` 两个 dict 字段。若新增，必须「只在非空时写」，避免改变现有真实档 syncData 字节。
 2. **无生产者**：层推进在 `rlv2.rs:5553-5668`（`CHOICE_LEAVE` 且 `cursor_x >= last_column`），只做 `cursor.zone+1` / 生成下一层 / 可能插 PREDICT/DICE，没有任何区域奖励发放或 zoneReward 写入。`select_choice` 的奖励发放走 `grant_reward_item`（`rlv2.rs:4722`）、遗物入包 `add_inventory_relic`（`:3509`）、响应 items 走 `grant_choice_item`（`:5233`），可复用。
-3. **delta 无删除能力**：`crates/dtnext-state/src/lib.rs:234-317` 只收集 dirty 路径当前值，`:315` 固定输出 `"deleted":{}`，没有「强制删除路径」API。客户端 `Torappu/PlayerDataDelta.cs:858-891` 的 `Apply` 先 `JsonConvertUtil.DeleteFromJson(deleted, prevRawData)` 再合并 modified；`JsonConvertUtil.cs:121-203`（末层 `target.Remove(propertyName)` 在 :188）证明 deleted 形状。**这是本切片的真正实现成本，且属跨 crate 改动（dtnext-state）。**
+3. **当时的 delta 删除缺口已补齐**。`confirmZoneReward` 通过状态接口记录删除，客户端以父路径下的键名数组移除展示键。2026-12-04 核对本机 PC 版 `GameAssembly.dll`（SHA-256 前缀 `814b3bc4344c`），`PlayerDataDelta.Apply` 先用 `PopulateJson` 合并 `modified`，再用 `DeleteFromJson` 应用 `deleted`。同一键出现在两者中时最终被删除。现行投影及跨层删除的处理见[玩家状态结构](../data/02-player-state.md)。
 4. **handler/契约/WAL 全缺**：无 net handler、无 shard 请求变体、无 WAL op、无响应 builder；`generated.rs:1331` 只有 ServiceCode 占位。
 
 ## 3. /rlv2/specialZone/leave 完整 spec

@@ -56,7 +56,7 @@
 
 | 小节 | 用途 |
 | --- | --- |
-| `[storage]` | `shard_database` 选择玩家分片后端：`"redb"`（默认）或 `"sqlite"`。 `config_cache_mib` 默认 8；`shard_cache_mib` 每分片独立，省略时热缓存不限为 32 MiB，否则 8 MiB；显式值均为 1–1024 MiB。SQLite 必须设置 `log_dir`，并始终要求分片数据库和恢复日志启动成功；redb 可通过 `require_shard_storage_on_start` 开启同样要求。 |
+| `[storage]` | `shard_database` 可选 `"redb"`（默认）或 `"sqlite"`。`config_cache_mib` 默认 8 MiB。`shard_cache_mib` 按分片设置，省略时热缓存不限为 32 MiB，否则为 8 MiB。两项缓存的显式值范围均为 1–1024 MiB。SQLite 和启用 `require_shard_storage_on_start` 的 redb 必须设置 `log_dir` 且存储启动成功。已有分片的恢复与新分片的降级条件见[持久化约束](design.md#8-持久化日志即事实)。 |
 | `[capture]` | `capacity` 默认 200、最大 4096。设 0 同时停用服务端采集及导入入环。 `max_body_bytes` 默认 16384、最大 262144；0 只保留元数据，元数据仍可能包含路径、查询串与 UID。条数乘正文上限不可超过 64 MiB（按每个方向计算，不是进程总内存上限）。不影响敏感路径排除。 |
 | `[system_content]` | `notice_path` → `data/system/server-notice.json`；`marquee_path` → `data/system/marquee.json`；`switch_releases_path` → `data/activity/switch-releases.json`。公告结构见 [JSON 样例](../config/server-notice.example.json)，开关签到结构见[玩法说明](design.md)。 |
 | `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |
