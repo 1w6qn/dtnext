@@ -145,18 +145,20 @@ impl PlayerState {
             let Ok(root) = self.parts[idx].tree_ref() else {
                 continue;
             };
-            let (key, parent) = segments
-                .split_last()
-                .expect("deleted field inside partition");
-            let parent = if parent.is_empty() {
-                root
-            } else if let Some(Val::Obj(obj)) = root.get_at(parent) {
-                obj
-            } else {
-                continue;
-            };
-            match parent.get(key) {
-                None => missing.push(removed),
+            let mut parent = root;
+            let mut current = None;
+            let mut depth = 1;
+            for key in segments {
+                depth += 1;
+                current = parent.get(key);
+                match current {
+                    Some(Val::Obj(child)) => parent = child,
+                    _ => break,
+                }
+            }
+            match current {
+                // 上层对象也被替换掉时，删除客户端仍可能保有的最外层缺失键。
+                None => missing.push((depth, removed)),
                 Some(Val::Obj(current)) => {
                     if let Some(old) = removed.object {
                         missing_children(&old, current, &mut removed.path, &mut missing);
@@ -166,8 +168,8 @@ impl PlayerState {
             }
         }
         let mut groups: Vec<(Vec<String>, Vec<String>)> = Vec::new();
-        for removed in missing {
-            let (key, parent) = removed.path.split_last().expect("deleted field");
+        for (depth, removed) in missing {
+            let (key, parent) = removed.path[..depth].split_last().expect("deleted field");
             if let Some((_, keys)) = groups.iter_mut().find(|(path, _)| path == parent) {
                 if !keys.contains(key) {
                     keys.push(key.clone());
@@ -218,7 +220,7 @@ fn missing_children(
     old: &Obj,
     current: &Obj,
     path: &mut Vec<String>,
-    missing: &mut Vec<DeletedValue>,
+    missing: &mut Vec<(usize, DeletedValue)>,
 ) {
     for key in old.keys() {
         path.push(key.to_owned());
@@ -228,10 +230,13 @@ fn missing_children(
                     Some(Val::Obj(obj)) => Some(Arc::new(obj.clone())),
                     _ => None,
                 };
-                missing.push(DeletedValue {
-                    path: path.clone(),
-                    object,
-                });
+                missing.push((
+                    path.len(),
+                    DeletedValue {
+                        path: path.clone(),
+                        object,
+                    },
+                ));
             }
             Some(Val::Obj(child)) => {
                 if let Some(Val::Obj(previous)) = old.get(key) {

@@ -410,12 +410,12 @@ impl Obj {
         cur.array_len()
     }
 
-    pub(crate) fn get_at(&self, segments: &[impl AsRef<str>]) -> Option<&Val> {
+    pub(crate) fn get_at(&self, segments: &[&str]) -> Option<&Val> {
         let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head.as_ref())?;
+        let mut cur = self.get(head)?;
         for seg in rest {
             match cur {
-                Val::Obj(obj) => cur = obj.get(seg.as_ref())?,
+                Val::Obj(obj) => cur = obj.get(seg)?,
                 _ => return None,
             }
         }
