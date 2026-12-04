@@ -380,7 +380,7 @@ TOP 遗留（按优先级）：
 
 - **助战列表**：按 PRTS 通用规则仅在初始招募阶段开放；`getTicketAssistList` 由网络层从好友与已登记社交账号读取助战资料，按内容包职业和 `MaxSquadAssistDisplayNum` 筛选。规则层还要求票 `needAssist=true`、state=1 且 `ProfessionList` 包含该职业，写入 `assistList[profession]` 的 `{orig,recruit}` 快照并保留 `needAssist` 原值。WAL op=284 冻结完整筛选结果，重放不查询社交数据。
 - **助战招募**：`recruitAssistChar` 只从票内已冻结名单中取 `recruit` 投影，校验初始招募阶段、票资格、职业、UID、干员与希望后，按内容包信赖上限置满信赖并消费对应希望；随后移除 RECRUIT、追加 troop 干员并累加 `dnExt.rlv2.run.assistRecruits`。WAL op=285 记录四个请求字段；response102 抓包的 `chars` 与 `playerDataDelta` 均已实现，`troopInstId` 保持候选值，troop 内 `instId` 使用局内序号。
-- **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/rlv2_routes.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
+- **存票闭环**：op=286 按 `StashableTickets` 与 `GameConst.recruitStashMaxNum` 存入变体 id，关闭原票并移除对应 pending；op=287 接受原票索引或存票 id，消费一张并创建/激活新票，候选用 `record.ts` 重放。规则位于 `crates/dtnext-rules/src/rlv2/recruit.rs`，协议分发在 `crates/dtnext-net/src/server/game_modes/rlv2.rs`，分片写入与恢复在 `crates/dtnext-shard/src/rlv2.rs` / `src/replay/rlv2.rs`。
 - **剩余 WEAK**：`powerScore` 暂沿用现有社交助战路由的占位值；stash/use 没有配对抓包；真实客户端流程未回归。本轮通过 rules/shard/net 编译与 `contract.ps1 -Check`，不以编译结果替代行为验证。PRTS 证据采用集成战略通用规则页 r448680（2026-11-08），具体主题仍以内容包为准。
 
 

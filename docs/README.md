@@ -1,36 +1,39 @@
 # 文档导航
 
-按当前任务选一篇入口即可。日常约定见 [AGENTS.md](../AGENTS.md)，启动命令见[项目首页](../README.md)。
+如何在本机启动见[项目首页](../README.md#快速开始)；修改代码前先看[开发约定](../AGENTS.md)。
 
-| 要做的事 | 先读 | 再按需定位 |
-| --- | --- | --- |
-| 改架构、请求执行或持久化 | [架构约束](design.md) | `crates/dtnext-shard`、`dtnext-state`、`dtnext-store` |
-| 生成内容包或查表 | [内容包](data/01-tables.md) | [资源格式](data/04-assets.md)、`tools/data-package` |
-| 修改玩家状态或落库 | [玩家状态](data/02-player-state.md) | [存档样本](data/02b-save-shape.md)、[持久化设计](design.md#8-持久化日志即事实) |
-| 维护端点与请求／响应 | [协议](data/03-protocol.md) | `contracts/`、`contract-gen` |
-| 改管理 API 或控制台 | [管理面约束](gui-design.md) | `crates/dtnext-manage`、`crates/dtnext-bin/src/manage_backend.rs` |
-| 配置离线基建排班、比较产出 | [基建规划使用手册](../tools/dtnext-base-plan/usage.md) | `config/base-plan.*.example.json` |
-| 查游戏业务依据和缺口 | [审计导航](audit/README.md) | [PRTS Wiki](https://prts.wiki/)、对应域的报告及 [research/](research/) 专题 |
-| 查机制、公式或活动规则 | [PRTS 机制知识库](kb/index.md) | [同步与检索](kb/README.md) |
-| 查集成战略与卫戍协议的社群实测 | [路标档案馆调研](research/lubiao-wiki.md) | 藏品池、地图构造与出怪预览 |
-| 用户要求审计或客户端联调 | [按需审计流程](audit/workflow.md) | 对应工具与既有证据 |
-| 启动本机私服、选择存档 | [客户端接入](client-service-2026-11-16.md) | [官服／私服切换](client-server-switching.md) |
-| 更新和发布游戏资源 | [资源更新](resource-updates.md) | `tools/data-package`、`dtnext-data::resources` |
-| 改 APK 或操作运行时桥 | [APK 流程](apk-workflow.md) | [元数据工具](../tools/il2cpp-metadata/README.md)、[运行时桥](../tools/il2cpp-bridge/README.md) |
+## 使用与运维
 
-## 资料的用途
+| 任务 | 入口 |
+| --- | --- |
+| 配置或部署服务 | [主配置字段](configuration.md) · [生产构建与启动](operations/production.md) · [可选的外部支付](operations/external-pay.md) |
+| 启动 PC 客户端、选存档或进入历史活动 | [客户端接入](client-service-2026-11-16.md) · [官服／私服切换](client-server-switching.md) |
+| 更新和发布游戏资源 | [资源更新、校验与回退](resource-updates.md) |
+| 调整集成战略 | 同一份[配置手册](operations/rlv2.md)覆盖[地图生成](operations/rlv2.md#地图生成)与[随机池](operations/rlv2.md#随机池)。 |
+| 查看或关闭卫戍协议协作房间 | [卫戍协议管理员 CLI](operations/stronghold-admin-cli.md) |
+| 配置离线基建排班、比较产出 | [基建规划使用手册](../tools/dtnext-base-plan/usage.md)，内含 `base-plan.json` 示例。 |
 
-- 常读入口记录当前约束、源码位置和常用操作；细节以对应实现、配置和契约清单为准。
-- `research/` 保存特定问题的行为依据，`audit/` 保存对应日期与范围的结论；只读目标主题。
-- `kb/` 是 PRTS 页面的固定修订快照与索引，用于离线查机制；数值以内容包为准。
-- [性能记录](perf/) 中的数字只适用于对应日期和环境。
-- 表数、路由数、存档体积随版本变化，从实际内容包、`contracts/` 和存档读取。
+## 开发与查证
+
+| 任务 | 入口 |
+| --- | --- |
+| 改架构、请求执行或持久化 | [分层架构](design.md#2-分层架构) · [持久化设计](design.md#8-持久化日志即事实) |
+| 生成内容包或查表 | [内容包](data/01-tables.md) · [资源格式](data/04-assets.md) · [数据包工具](../tools/data-package/) |
+| 修改玩家状态或协议 | [玩家状态](data/02-player-state.md) · [存档样本](data/02b-save-shape.md) · [协议清单](data/03-protocol.md) · [契约源](../contracts/) |
+| 改管理 API、控制台或客户端工具 | [管理面与控制台](gui-design.md) · [APK 工具说明](apk-workflow.md) · [元数据工具](../tools/il2cpp-metadata/README.md) · [运行时桥](../tools/il2cpp-bridge/README.md) |
+| 查游戏机制或专题依据 | [PRTS 固定修订索引](kb/index.md)与[同步说明](kb/README.md)；集成战略与卫戍协议的社群实测见[路标档案馆调研](research/lubiao-wiki.md)。 |
+| 确认某版本实测过什么 | [审计目录](audit/README.md)按域索引报告；需要复核时选用[审计流程](audit/workflow.md)。性能数字只适用于[性能记录](perf/)各自的环境。 |
+
+## 新文件放在哪里
+
+- **代码按职责和所属域放置。** 服务端代码放 `crates/<crate>/src/`；独立运行或有自己构建入口的程序放 `tools/<工具名>/`；跨工具编排放 `scripts/`。一个域需要多个 Rust 源文件时，用普通 `mod` 和同名子目录承接，文件用 `snake_case.rs`，避免用长前缀和多个 `#[path]` 在父目录模拟层级。目录整理不改协议名、CLI 名或存档格式。
+- **配置与产物分开。** 随仓运行配置放 `config/`，契约源放 `contracts/`。`data/` 内的规则数据与本地生成的包、缓存按[数据清单](data/01-tables.md)区分。运行中的账号、存档和日志留在 `run/`；`target/` 是构建产物，`tmp/` 也可能含本机工具链，都不放正式源码或手册。
+- **操作手册按任务合并。** 跨组件的操作步骤放 `operations/`，仅属于某个工具的命令与参数放其工具目录。同一主题只维护一份正文，其余入口链接到相应章节。新手册用不带日期的小写连字符名；已被脚本或配置引用的稳定入口不因统一外观而改名。
+- **证据按用途留存。** `docs/data/` 说明数据格式和协议；[research/](research/) 记录某个机制的依据；[audit/](audit/) 记录检查的版本、日期和范围；[kb/](kb/) 收录知识库索引。一次性审计或实验在文件名注明日期 `YYYY-MM-DD`，被取代且需要追溯的整份材料放 `archive/`，不当作当前操作说明。
 
 ## 历史资料
 
 - [《明日方舟》官方 PC 与 Android 客户端链接存档（2026-11-27）](archive/official-client-downloads-2026-11-27.md)
-- [本轮改写前的完整文档](archive/common-docs-2026-11-17/index.md)
+- [2026-11-17 常用文档快照](archive/common-docs-2026-11-17/index.md)
 - [原 README 实施流水](archive/readme-2026-11-16.md)
 - [第一版架构设计](archive/design-v1.md)
-
-历史版本用于追溯旧章节号、方案和实验，不作为当前实施步骤。
