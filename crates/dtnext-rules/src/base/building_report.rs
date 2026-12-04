@@ -1,6 +1,9 @@
 //! 基建交付任务与副手报告的日聚合。
 
-use super::*;
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+
+use crate::RuleError;
 
 /// 副手报告（/building/getAssistReport）的 dnExt 日聚合状态。
 ///
@@ -34,7 +37,7 @@ fn assist_report_advance(
     previous_roster: Option<&[(i64, f64)]>,
 ) -> Option<i64> {
     let boundary = assist_report_day_boundary(now);
-    let cur = dtnext_rules::ext_get(state, &ASSIST_REPORT_CUR);
+    let cur = crate::ext_get(state, &ASSIST_REPORT_CUR);
     let start = cur
         .as_ref()
         .and_then(|value| value.get("dayStart"))
@@ -57,7 +60,7 @@ fn assist_report_advance(
             let ts = (start + 86_400).to_string();
             let mut path = ASSIST_REPORT_DAYS.to_vec();
             path.push(ts.as_str());
-            if dtnext_rules::ext_set(state, &path, bucket).is_err() {
+            if crate::ext_set(state, &path, bucket).is_err() {
                 return None;
             }
         }
@@ -65,19 +68,19 @@ fn assist_report_advance(
     if cur.is_none() || start != Some(boundary) {
         let mut fresh = assist_report_empty();
         fresh["dayStart"] = serde_json::json!(boundary);
-        if dtnext_rules::ext_set(state, &ASSIST_REPORT_CUR, fresh).is_err() {
+        if crate::ext_set(state, &ASSIST_REPORT_CUR, fresh).is_err() {
             return None;
         }
     }
     let oldest = boundary - (ASSIST_REPORT_DAY_SPAN - 1) * 86_400;
-    for key in dtnext_rules::ext_object_keys(state, &ASSIST_REPORT_DAYS) {
+    for key in crate::ext_object_keys(state, &ASSIST_REPORT_DAYS) {
         let Ok(day) = key.parse::<i64>() else {
             continue;
         };
         if day < oldest {
             let mut path = ASSIST_REPORT_DAYS.to_vec();
             path.push(key.as_str());
-            if dtnext_rules::ext_remove(state, &path).is_err() {
+            if crate::ext_remove(state, &path).is_err() {
                 return None;
             }
         }
@@ -106,7 +109,7 @@ fn assist_report_final_favor(
 
 /// 制造站结算：在当前游戏日按产出物品累加 `count` 与实际生产秒 `time`（多房间逐次累加），
 /// 日内只写 `cur`，跨 04:00 后由 `assist_report_advance` 结算成已结束日桶。
-pub(super) fn assist_report_add_manufacture(
+pub fn assist_report_add_manufacture(
     state: &mut PlayerState,
     now: i64,
     item_id: &str,
@@ -122,7 +125,7 @@ pub(super) fn assist_report_add_manufacture(
     let path = ["building", "assistReport", "cur", "manufacture", item_id];
     let mut count_total = count;
     let mut time_total = seconds.max(0);
-    if let Some(value) = dtnext_rules::ext_get(state, &path) {
+    if let Some(value) = crate::ext_get(state, &path) {
         count_total += value
             .get("count")
             .and_then(serde_json::Value::as_i64)
@@ -133,11 +136,11 @@ pub(super) fn assist_report_add_manufacture(
             .unwrap_or(0);
     }
     let value = serde_json::json!({ "count": count_total, "time": time_total });
-    let _ = dtnext_rules::ext_set(state, &path, value);
+    let _ = crate::ext_set(state, &path, value);
 }
 
 /// 贸易结算：在当前游戏日累加龙门币 `count` 与已完成订单数 `order`（口径同制造）。
-pub(super) fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, orders: i64) {
+pub fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, orders: i64) {
     if gold <= 0 && orders <= 0 {
         return;
     }
@@ -147,7 +150,7 @@ pub(super) fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold:
     let path = ["building", "assistReport", "cur", "trading", "4001"];
     let mut count_total = gold.max(0);
     let mut order_total = orders.max(0);
-    if let Some(value) = dtnext_rules::ext_get(state, &path) {
+    if let Some(value) = crate::ext_get(state, &path) {
         count_total += value
             .get("count")
             .and_then(serde_json::Value::as_i64)
@@ -158,11 +161,11 @@ pub(super) fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold:
             .unwrap_or(0);
     }
     let value = serde_json::json!({ "count": count_total, "order": order_total });
-    let _ = dtnext_rules::ext_set(state, &path, value);
+    let _ = crate::ext_set(state, &path, value);
 }
 
 /// 三种订单交付入口与 WAL 重放使用同一任务事件投影，每单只计一次。
-pub(super) fn advance_delivery_missions(
+pub fn advance_delivery_missions(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -176,13 +179,13 @@ pub(super) fn advance_delivery_missions(
         *counts.entry(item.as_str()).or_insert(0_i64) += 1;
     }
     for (item, count) in counts {
-        dtnext_rules::mission_on_delivery_order(state, package, now, item, count)?;
+        crate::mission_on_delivery_order(state, package, now, item, count)?;
     }
     Ok(())
 }
 
 /// 贸易结算 gains 里的龙门币（4001/GOLD）总量。
-pub(super) fn assist_report_gold(gains: &[dtnext_rules::Bundle]) -> i64 {
+pub fn assist_report_gold(gains: &[crate::Bundle]) -> i64 {
     gains
         .iter()
         .filter(|bundle| bundle.id == "4001" || bundle.ty == "GOLD")
@@ -207,7 +210,7 @@ fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {
 ///
 /// `favorPoint` 在存档里是浮点叶子（`accrue_favor` 用 `leaf_f64` 累加），必须用 `get_f64` 读，
 /// 否则日内有一次 `+gain` 后整数读取会失败、报告退化成 0。
-pub(super) fn assist_report_favor_snapshot(state: &mut PlayerState) -> Vec<(i64, f64)> {
+pub fn assist_report_favor_snapshot(state: &mut PlayerState) -> Vec<(i64, f64)> {
     let ids = assist_report_assist_ids(state);
     assist_report_favor_for(state, ids)
 }
@@ -231,7 +234,7 @@ fn assist_report_favor_for(
 ///
 /// 无变化也落 `[v,v]`，使已结算桶能列出当日全部副手（与官服 4 桶一致）；仅当袭击值倒退
 /// （异常）时跳过。tick 的 WAL 重放会再次以同一 (before, after) 落到同一 `cur`，取值幂等。
-pub(super) fn assist_report_record_favor(
+pub fn assist_report_record_favor(
     state: &mut PlayerState,
     now: i64,
     before: &[(i64, f64)],
@@ -244,7 +247,7 @@ pub(super) fn assist_report_record_favor(
 }
 
 /// 换人后仍用换人前的名单补齐旧日桶，不能把新副手记入昨天。
-pub(super) fn assist_report_record_assist_change(
+pub fn assist_report_record_assist_change(
     state: &mut PlayerState,
     now: i64,
     before: &[(i64, f64)],
@@ -264,7 +267,7 @@ fn assist_report_write_favor(
     for ((id, before_favor), (_, after_favor)) in before.iter().zip(after.iter()) {
         let inst = id.to_string();
         let path = ["building", "assistReport", "cur", "favor", inst.as_str()];
-        let existing = dtnext_rules::ext_get(state, &path);
+        let existing = crate::ext_get(state, &path);
         let day_before = existing
             .as_ref()
             .and_then(|value| value.get("before"))
@@ -280,7 +283,7 @@ fn assist_report_write_favor(
             continue;
         }
         let value = serde_json::json!({ "before": day_before, "after": after_value });
-        let _ = dtnext_rules::ext_set(state, &path, value);
+        let _ = crate::ext_set(state, &path, value);
     }
 }
 
@@ -294,7 +297,7 @@ fn assist_report_clamp_favor(value: i64, max_favor: i64) -> i64 {
 
 /// 读端：按 04:00 日界起连续 0/-1/-2/-3 天的**已结束**游戏日桶组装 4 个报告；
 /// 缺桶的日期返回空对象/空数组（不伪造）。
-pub(super) fn assist_report_read(
+pub fn assist_report_read(
     state: &mut PlayerState,
     now: i64,
     max_favor: i64,
@@ -308,7 +311,7 @@ pub(super) fn assist_report_read(
         let day_key = day.to_string();
         let mut path = ASSIST_REPORT_DAYS.to_vec();
         path.push(day_key.as_str());
-        let bucket = dtnext_rules::ext_get(state, &path);
+        let bucket = crate::ext_get(state, &path);
         let manufacture = bucket
             .as_ref()
             .and_then(|value| value.get("manufacture"))

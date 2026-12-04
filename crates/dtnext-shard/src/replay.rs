@@ -439,10 +439,10 @@ impl<'a> Context<'a> {
         let payload = record_payload(record);
         let skill_scope_version = payload.as_ref().and_then(|payload| {
             match payload.get("buildingSkillScopeVersion")?.as_i64()? {
-                1 => Some(persist::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE),
-                2 => Some(persist::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER),
-                3 => Some(persist::BUILDING_ELAPSED_SKILL_DATA_FIXES),
-                4 => Some(persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE),
+                1 => Some(dtnext_rules::building_timeline::BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE),
+                2 => Some(dtnext_rules::building_timeline::BUILDING_ELAPSED_CONTROL_FACTION_ROSTER),
+                3 => Some(dtnext_rules::building_timeline::BUILDING_ELAPSED_SKILL_DATA_FIXES),
+                4 => Some(dtnext_rules::building_timeline::CURRENT_VERSION),
                 _ => None,
             }
         });

@@ -54,7 +54,6 @@ mod persist;
 mod player;
 mod social;
 use player::PlayerWorker;
-mod building_report;
 mod commit;
 mod gallery;
 mod mail;
@@ -949,7 +948,7 @@ impl ShardWorker {
                 package: resources.package.as_deref(),
             },
             ts,
-            persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
+            dtnext_rules::building_timeline::CURRENT_VERSION,
         )
         .map_err(anyhow_to_shard)?;
         if changed {
@@ -959,7 +958,7 @@ impl ShardWorker {
                         ts,
                         uid,
                         persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE],
+                        &[dtnext_rules::building_timeline::CURRENT_VERSION],
                     )
                     .map_err(anyhow_to_shard)?;
             }

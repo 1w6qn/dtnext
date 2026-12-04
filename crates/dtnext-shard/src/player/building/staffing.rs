@@ -1,7 +1,7 @@
 //! 进驻、休息、副手与换班预设。
 
 use super::PlayerWorker;
-use crate::building_report::{assist_report_favor_snapshot, assist_report_record_assist_change};
+use dtnext_rules::building_report::{assist_report_favor_snapshot, assist_report_record_assist_change};
 use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::{errors, response};

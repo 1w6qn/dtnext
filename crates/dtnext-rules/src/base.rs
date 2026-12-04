@@ -3,6 +3,8 @@
 pub mod accrue;
 pub mod building_events;
 pub mod building_push;
+pub mod building_report;
+pub mod building_timeline;
 pub mod building_skills;
 pub mod clue;
 pub mod construction;

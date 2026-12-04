@@ -53,7 +53,7 @@ pub use account::{
 
 mod base;
 pub use base::{
-    accrue, building_events, building_push, building_skills, clue, construction,
+    accrue, building_events, building_push, building_report, building_skills, building_timeline, clue, construction,
     diy, formula_unlock, furniture, housing, intimacy,
     labor, manufacture, meeting_board, mood, preset,
     recycle, resource_points, room, room_speed, specialization,

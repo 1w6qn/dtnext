@@ -1,7 +1,7 @@
 //! 制造订单、配方切换与无人机加速。
 
 use super::PlayerWorker;
-use crate::building_report::assist_report_add_manufacture;
+use dtnext_rules::building_report::assist_report_add_manufacture;
 use crate::{ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
