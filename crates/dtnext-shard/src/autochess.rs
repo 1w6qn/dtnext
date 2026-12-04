@@ -500,7 +500,7 @@ impl ShardWorker {
                     ),
                     _ => return Err(RuleError::bad_request("无效的卫戍协议命令").into()),
                 };
-                let bytes = super::activity_push::attach(&mut player.player, bytes,
+                let bytes = crate::activities::push::attach(&mut player.player, bytes,
                     |path| matches!(path, "autoChessSeasonUnlockMode" | "unlockAutoChessSkin"))?;
                 Self::tower_bytes(bytes)
             });

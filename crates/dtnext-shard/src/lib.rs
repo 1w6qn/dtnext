@@ -1,39 +1,11 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod activities;
 mod advanced_gacha;
-mod act12side;
-mod act9d0;
-mod act24side;
-mod act25side;
-mod act13side;
-mod act17side;
-mod act20side;
-mod act20side_social;
-mod act21side;
-mod activity_push;
-mod act27side;
-mod act29side;
-mod act35side;
 mod vec_break;
-mod act36side;
-mod act38side;
-mod act42d0;
-mod act12d6;
-mod act3d0;
-mod act5d0;
-mod act42side;
-mod act44side;
-mod act45side;
-mod act46side;
-mod act54side;
-mod act55side;
-mod act_dp;
 mod team_quest;
 mod interlock;
-mod activity_checkin;
-mod activity_mission;
-mod default_activity;
 mod fifth_anniv;
 mod mainline_bp;
 mod april_fool;
@@ -73,7 +45,6 @@ mod router;
 mod rune;
 mod runtime;
 mod save_import;
-mod activity_refresh;
 mod sync;
 mod shop_wal;
 mod stage_fog;
@@ -638,35 +609,6 @@ impl ShardWorker {
 
     fn refresh_mainss(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         self.commit_activity_refresh(uid, now, persist::OP_MAINSS, dtnext_rules::mainss::refresh)
-    }
-
-    fn refresh_act32side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if !self.resources.package.as_deref()
-            .is_some_and(|package| dtnext_rules::act32side::rewarding(package, now))
-        {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_ACT32SIDE, dtnext_rules::act32side::refresh)
-    }
-
-    fn refresh_act5d0(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_activity_if_needed(
-            uid, now, persist::OP_ACT5D0,
-            |state, package, now| {
-                dtnext_rules::act5d0::edition_at(package, now, true).is_some()
-                    || dtnext_rules::act5d0::retro_open(state)
-            },
-            dtnext_rules::act5d0::refresh,
-        )
-    }
-
-    fn refresh_wolumonde(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if !self.resources.package.as_deref().is_some_and(|package| {
-            dtnext_rules::act11d0::missions_available(package, now)
-        }) {
-            return Ok(());
-        }
-        self.commit_activity_refresh(uid, now, persist::OP_WOLUMONDE_REFRESH, dtnext_rules::mission::refresh_wolumonde)
     }
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
@@ -2017,10 +1959,6 @@ impl ShardWorker {
         })
     }
 
-    fn refresh_act19side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_activity_refresh(uid, now, persist::OP_ACT19SIDE, dtnext_rules::act19side::refresh)
-    }
-
     /// 模块 #8：/quest/editStageSixStarTag（词条保存；WAL op=275）。
     fn edit_stage_six_star_tag(
         &mut self,
@@ -2133,42 +2071,6 @@ impl ShardWorker {
         })
     }
 
-    fn activity_checkin(
-        &mut self,
-        uid: &str,
-        now: i64,
-        path: &str,
-        body: &serde_json::Value,
-    ) -> ShardResult {
-        let resources = self.resources.clone();
-        let vote = matches!(path, "/actcheckinvs/sign" | "/activity/actCheckinvs/sign");
-        let id = body.get(if vote { "actId" } else { "activityId" }).and_then(serde_json::Value::as_str);
-        let totals = id.and_then(|id| self.checkin_totals(id));
-        let switch_releases = id.and_then(|id| resources.switch_releases.get(id));
-        let seed = rand::random::<u64>();
-        let action = |player: &mut PlayerWorker, package: Option<&Package>| {
-            player.activity_checkin_response(
-                now,
-                path,
-                body,
-                package,
-                switch_releases,
-                totals.as_ref(),
-                seed,
-            )
-        };
-        if let Some(id) = id.filter(|_| vote) {
-            let taste_choice = body.get("tasteChoice").and_then(serde_json::Value::as_i64).unwrap_or(0);
-            self.commit_activity_vote_request(uid, now, id, taste_choice, action)
-        } else {
-            let operation = match path {
-                "/activity/floatParade/raffle" => persist::OP_FLOAT_PARADE,
-                _ => OP_ACTIVITY_CHECKIN,
-            };
-            self.commit_user_request_checked(uid, now, operation, action)
-        }
-    }
-
     fn cg_get_collection(&mut self, uid: &str) -> ShardResult {
         let list = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -2238,7 +2140,7 @@ impl ShardWorker {
             } else {
                 response::mainline_clue_unlock_body(part.as_bytes())
             };
-            let body = activity_push::attach(&mut player.player, body, |path| path.starts_with("mainlineClue"))?;
+            let body = activities::push::attach(&mut player.player, body, |path| path.starts_with("mainlineClue"))?;
             Ok(ShardReply {
                 bytes: Bytes::from(body),
                 gzip: false,
