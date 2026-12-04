@@ -4,6 +4,8 @@ mod battle;
 mod content;
 pub mod workshop;
 
+use crate::activities::sidestory::stage_cleared as passed;
+
 pub use battle::stage_belongs;
 pub(crate) use battle::{
     adjust_drops, favor_bonus, player_stage_open, retro_stage, seed_stage_entries, stage_open,
@@ -198,12 +200,6 @@ impl Board {
         }
         false
     }
-}
-
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .is_some_and(|value| value >= 2)
 }
 
 pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {

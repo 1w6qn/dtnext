@@ -25,11 +25,9 @@ pub(super) fn window<'a>(package: &'a Package, id: &str) -> Option<Window<'a>> {
         return None;
     }
     let row = package.record(TABLE, "BasicInfo", id)?;
-    let start = row.i64("StartTime")?;
-    let end = row.i64("EndTime")?;
-    let reward_end = row.i64("RewardEndTime")?;
+    let (start, end, reward_end) = crate::activities::sidestory::validated_times(row)?;
     let shop = row.str("TemplateShopId").filter(|shop| !shop.is_empty())?;
-    (start > 0 && start <= end && end <= reward_end).then_some(Window {
+    Some(Window {
         start,
         end,
         reward_end,

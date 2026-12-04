@@ -8,6 +8,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::sidestory::stage_cleared as passed;
 use crate::RuleError;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
@@ -40,13 +41,6 @@ pub struct Outcome {
 
 pub fn stage_belongs(stage: &str) -> bool {
     stage.starts_with("act42side_")
-}
-
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
 }
 
 fn task_state(state: &mut PlayerState, id: &str, task: &str) -> i64 {

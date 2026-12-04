@@ -156,27 +156,10 @@ pub(crate) fn roll(
 }
 
 fn lucky_furniture(package: &Package, original: bool, sample: u64) -> Option<RewardBundle> {
-    let themes = package
-        .root_record("building_data", "clz_Torappu_BuildingData")?
-        .table("CustomData")?
-        .list("Themes")?;
-    let mut pool = Vec::new();
-    for entry in (0..themes.len()).filter_map(|index| themes.table(index)) {
-        if !(entry.str("Key") == Some("furni_set_mis")
-            || (original && entry.str("Key") == Some("furni_set_arcadeHall")))
-        {
-            continue;
-        }
-        if let Some(items) = entry.table("Value").and_then(|row| row.list("Furnitures")) {
-            pool.extend((0..items.len()).filter_map(|index| items.str(index)));
-        }
-    }
-    if pool.is_empty() {
-        return None;
-    }
-    Some(RewardBundle::new(
-        pool[(sample % pool.len() as u64) as usize],
-        1,
-        "FURN",
-    ))
+    let themes: &[&str] = if original {
+        &["furni_set_mis", "furni_set_arcadeHall"]
+    } else {
+        &["furni_set_mis"]
+    };
+    crate::activities::sidestory::lucky_furniture(package, sample, themes)
 }

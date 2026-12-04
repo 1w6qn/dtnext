@@ -1,10 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::battle::{
-    default_stage_state, resolve_stage_at, seeded_stage_drop, stage_conditions_satisfied,
-    StandardBattleStage, COMPLETE_STATE,
-};
+use crate::battle::{seeded_stage_drop, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
@@ -108,21 +105,15 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for id in ["act29side_st01", "act29side_ex01", "act29side_s01"] {
-        let path = ["dungeon", "stages", id];
-        if state.contains(&path)
-            || stage_open(package, id, now) != Some(true)
-            || !player_stage_open(state, package, id, now)
-        {
-            continue;
-        }
-        if let Some(stage) = resolve_stage_at(package, id, now) {
-            if stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                state.set_value(&path, default_stage_state(id))?;
-            }
-        }
-    }
-    Ok(())
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        ["act29side_st01", "act29side_ex01", "act29side_s01"],
+        |state, id| {
+            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
+        },
+    )
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, char_id: &str) -> bool {

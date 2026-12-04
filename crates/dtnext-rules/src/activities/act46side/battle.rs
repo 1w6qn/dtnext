@@ -3,8 +3,9 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
+use crate::activities::sidestory::stage_cleared as cleared;
 use crate::act32side::TrapUnlock;
-use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::template_trap::{trap_count, valid_template_squad};
 use crate::{RewardBundle, RuleError};
 
@@ -22,13 +23,6 @@ const TRAP_UNLOCKS: [(&str, &str); 3] = [
 
 pub fn stage_belongs(stage: &str) -> bool {
     stage.starts_with(PREFIX)
-}
-
-fn cleared(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
 }
 
 pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
@@ -128,19 +122,15 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for stage_id in ["act46side_st01", "act46side_ex01", "act46side_s01"] {
-        let path = ["dungeon", "stages", stage_id];
-        if !state.contains(&path)
-            && stage_open(package, stage_id, now) == Some(true)
-            && player_stage_open(state, package, stage_id, now)
-            && battle::resolve_stage_at(package, stage_id, now).is_some_and(|stage| {
-                battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
-            })
-        {
-            state.set_value(&path, battle::default_stage_state(stage_id))?;
-        }
-    }
-    Ok(())
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        ["act46side_st01", "act46side_ex01", "act46side_s01"],
+        |state, id| {
+            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
+        },
+    )
 }
 
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {

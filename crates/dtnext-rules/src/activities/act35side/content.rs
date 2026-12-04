@@ -102,14 +102,9 @@ pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, Ru
 fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let basic = package.record(TABLE, "BasicInfo", id)?;
     let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
+    let (start, end, reward_end) = crate::activities::sidestory::validated_times(basic)?;
     (activity_type == ACTIVITY_TYPE
-        && basic.str("Id") == Some(id)
-        && start > 0
-        && start <= end
-        && end <= reward_end)
+        && basic.str("Id") == Some(id))
         .then_some(Schedule {
             start,
             end,

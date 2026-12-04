@@ -3,7 +3,6 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::battle::{default_stage_state, resolve_stage_at, stage_conditions_satisfied};
 
 use super::content::{self, TaskKind};
 use super::{
@@ -57,17 +56,13 @@ pub(super) fn seed_stage_entries(
     if mode != RETRO && edition_at(package, now, false).is_none() {
         return Ok(());
     }
-    for id in ["act21side_st01", "act21side_ex01", "act21side_s01"] {
-        let path = ["dungeon", "stages", id];
-        if !state.contains(&path) && stage_open(package, id, now) == Some(true) {
-            if let Some(stage) = resolve_stage_at(package, id, now) {
-                if stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                    state.set_value(&path, default_stage_state(id))?;
-                }
-            }
-        }
-    }
-    Ok(())
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        ["act21side_st01", "act21side_ex01", "act21side_s01"],
+        |_, id| stage_open(package, id, now) == Some(true),
+    )
 }
 
 pub(crate) fn escort_stage(package: &Package, id: &str) -> bool {

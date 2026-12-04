@@ -2,10 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
-use crate::battle::{
-    default_stage_state, resolve_stage_at, stage_conditions_satisfied, StandardBattleStage,
-    COMPLETE_STATE,
-};
+use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
@@ -32,18 +29,13 @@ pub(super) fn seed_stage_entries(
     if !playing(package, now) || !unlocked(state) {
         return Ok(());
     }
-    for id in ["act32side_st01", "act32side_ex01", "act32side_mo01"] {
-        let path = ["dungeon", "stages", id];
-        if state.contains(&path) || !stage_open(package, id, now) {
-            continue;
-        }
-        if let Some(stage) = resolve_stage_at(package, id, now) {
-            if stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                state.set_value(&path, default_stage_state(id))?;
-            }
-        }
-    }
-    Ok(())
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        ["act32side_st01", "act32side_ex01", "act32side_mo01"],
+        |_, id| stage_open(package, id, now),
+    )
 }
 
 fn detail(package: &Package) -> Option<Record<'_>> {

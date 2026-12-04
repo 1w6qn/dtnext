@@ -181,26 +181,10 @@ fn roll_drops(
 }
 
 fn lucky_furniture(package: &Package, roll: u64) -> Option<RewardBundle> {
-    let themes = package
-        .root_record("building_data", "clz_Torappu_BuildingData")?
-        .table("CustomData")?
-        .list("Themes")?;
     // 企鹅物流只记录家具掉落总数。当期常驻幸运家具套装内按件等权。
-    let mut pool = Vec::new();
-    for theme in (0..themes.len()).filter_map(|index| themes.table(index)) {
-        if !matches!(
-            theme.str("Key"),
-            Some("furni_set_teaCanteen" | "furni_set_amuselounge")
-        ) {
-            continue;
-        }
-        if let Some(items) = theme.table("Value").and_then(|row| row.list("Furnitures")) {
-            pool.extend((0..items.len()).filter_map(|index| items.str(index)));
-        }
-    }
-    if pool.is_empty() {
-        return None;
-    }
-    let id = pool[(roll % pool.len() as u64) as usize];
-    Some(RewardBundle::new(id, 1, "FURN"))
+    crate::activities::sidestory::lucky_furniture(
+        package,
+        roll,
+        &["furni_set_teaCanteen", "furni_set_amuselounge"],
+    )
 }

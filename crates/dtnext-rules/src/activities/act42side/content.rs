@@ -42,13 +42,8 @@ pub(crate) struct Schedule {
 
 pub(crate) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let row = package.record(TABLE, "BasicInfo", id)?;
-    let start = row.i64("StartTime")?;
-    let end = row.i64("EndTime")?;
-    let reward_end = row.i64("RewardEndTime")?;
-    (package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? == TYPE
-        && start > 0
-        && start <= end
-        && end <= reward_end)
+    let (start, end, reward_end) = crate::activities::sidestory::validated_times(row)?;
+    (package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? == TYPE)
         .then_some(Schedule {
             start,
             end,

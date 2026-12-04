@@ -18,19 +18,7 @@ pub(super) const FAVOR_CHARACTERS: [&str; 4] = [
 ];
 
 pub fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    let end_field = if reward_period {
-        "RewardEndTime"
-    } else {
-        "EndTime"
-    };
-    [RERUN, ORIGINAL].into_iter().find(|id| {
-        package
-            .record("activity_table", "BasicInfo", id)
-            .is_some_and(|row| {
-                matches!((row.i64("StartTime"), row.i64(end_field)),
-                    (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
-            })
-    })
+    crate::activities::sidestory::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
@@ -38,10 +26,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_clear(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
+    crate::activities::sidestory::stage_cleared(state, stage)
 }
 
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
@@ -100,26 +85,22 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for stage in [
-        "act25side_st01",
-        "act25side_ex01",
-        "act25side_s01_a",
-        "act25side_s01_b",
-        "act25side_sp01",
-        "act25side_sp02",
-    ] {
-        let path = ["dungeon", "stages", stage];
-        if !state.contains(&path)
-            && stage_open(package, stage, now) == Some(true)
-            && player_stage_open(state, package, stage, now)
-            && battle::resolve_stage_at(package, stage, now).is_some_and(|stage| {
-                battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
-            })
-        {
-            state.set_value(&path, battle::default_stage_state(stage))?;
-        }
-    }
-    Ok(())
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        [
+            "act25side_st01",
+            "act25side_ex01",
+            "act25side_s01_a",
+            "act25side_s01_b",
+            "act25side_sp01",
+            "act25side_sp02",
+        ],
+        |state, id| {
+            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
+        },
+    )
 }
 
 fn fog_index(stage: &str) -> Option<&'static str> {

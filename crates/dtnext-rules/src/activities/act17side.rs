@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use self::content::{Group, Source};
+use crate::activities::sidestory::stage_state;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::RuleError;
 
@@ -302,12 +303,6 @@ fn advance(state: &mut PlayerState, part: &str, id: &str, value: i64) -> Result<
         state.set_i64(&[SAVE, part, id], value)?;
     }
     Ok(())
-}
-
-fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
 }
 
 fn list_strings(list: Option<List<'_>>) -> impl Iterator<Item = &str> {

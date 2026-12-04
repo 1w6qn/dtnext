@@ -9,6 +9,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::sidestory::stage_state;
 use crate::reset::game_day_key;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
@@ -57,12 +58,6 @@ pub enum Action {
     ClearFlag {
         flag: String,
     },
-}
-
-fn stage_state(state: &mut PlayerState, stage_id: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or(0)
 }
 
 fn activity_id(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {

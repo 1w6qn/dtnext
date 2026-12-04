@@ -52,7 +52,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
 }
 
 pub(super) fn times(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
-    activity_times(basic_info(package, id)?)
+    crate::activities::sidestory::validated_times(basic_info(package, id)?)
 }
 
 fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -68,20 +68,13 @@ fn details(package: &Package) -> Option<List<'_>> {
         .list("TypeAct46SideData")
 }
 
-fn activity_times(basic: Record<'_>) -> Option<(i64, i64, i64)> {
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
-    (start > 0 && start <= end && end <= reward_end).then_some((start, end, reward_end))
-}
-
 fn read_activity(
     package: &Package,
     id: &str,
     basic: Record<'_>,
     detail: Record<'_>,
 ) -> Option<Activity> {
-    let (start_ts, end_ts, reward_end_ts) = activity_times(basic)?;
+    let (start_ts, end_ts, reward_end_ts) = crate::activities::sidestory::validated_times(basic)?;
     let constants = detail.table("ConstData")?;
     let stage_entries = detail.list("MonopolyStageDataMap")?;
     let mut stages = Vec::with_capacity(stage_entries.len());

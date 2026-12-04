@@ -1,7 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
@@ -69,24 +69,20 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for stage in [
-        "act44side_st01",
-        "act44side_ex01",
-        "act44side_s01",
-        "act44side_sp01",
-    ] {
-        let path = ["dungeon", "stages", stage];
-        if !state.contains(&path)
-            && stage_open(package, stage, now) == Some(true)
-            && player_stage_open(state, package, stage, now)
-            && battle::resolve_stage_at(package, stage, now).is_some_and(|stage| {
-                battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
-            })
-        {
-            state.set_value(&path, battle::default_stage_state(stage))?;
-        }
-    }
-    Ok(())
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        [
+            "act44side_st01",
+            "act44side_ex01",
+            "act44side_s01",
+            "act44side_sp01",
+        ],
+        |state, id| {
+            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
+        },
+    )
 }
 
 pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBattleStage) {
