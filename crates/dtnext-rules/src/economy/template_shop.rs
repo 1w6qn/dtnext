@@ -520,7 +520,7 @@ impl TemplateShopTables {
             {
                 return Ok(BuyOutcome::rejected());
             }
-            crate::arkodc::sync_currency(state)?;
+            crate::arkodc::WALLET.credit(state, 0)?;
         }
         if shop_id == crate::act54side::SHOP {
             if !package.is_some_and(|package| crate::act54side::rewarding(package, now))
@@ -528,7 +528,7 @@ impl TemplateShopTables {
             {
                 return Ok(BuyOutcome::rejected());
             }
-            crate::act54side::sync_currency(state)?;
+            crate::act54side::WALLET.credit(state, 0)?;
         }
         if shop_id == crate::act55side::SHOP {
             if !package.is_some_and(|package| crate::act55side::rewarding(package, now))
@@ -536,7 +536,7 @@ impl TemplateShopTables {
             {
                 return Ok(BuyOutcome::rejected());
             }
-            crate::act55side::sync_currency(state)?;
+            crate::act55side::WALLET.credit(state, 0)?;
         }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
             return Ok(BuyOutcome::rejected());

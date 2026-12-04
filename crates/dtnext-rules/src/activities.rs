@@ -32,6 +32,7 @@ pub mod activity_checkin;
 pub mod april_fool;
 pub mod arcade;
 pub mod backflow;
+pub(crate) mod currency;
 pub mod arkodc;
 pub mod default_activity;
 pub mod halfidle;

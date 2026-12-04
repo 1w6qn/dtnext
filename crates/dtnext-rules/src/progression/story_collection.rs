@@ -4,6 +4,7 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use crate::battle::{self, StandardBattleStage};
 use crate::grant::RewardBundle;
 use crate::RuleError;
@@ -155,38 +156,15 @@ fn favor_chars<'a>(id: &str, data: &Record<'a>, now: i64) -> Vec<&'a str> {
         .collect()
 }
 
-fn wallet(
-    state: &mut PlayerState,
-    id: &str,
-    shop: &str,
-    token: &str,
-    added: i64,
-) -> Result<(), RuleError> {
-    let activity_path = ["activity", TYPE, id, "coin"];
-    let shop_path = ["tshop", shop, "coin"];
-    let activity = state.get_i64(&activity_path);
-    let shop_coin = state.get_i64(&shop_path);
-    let inventory = state.inventory_count(token).max(0);
-    // 导入档可能只含商店余额，通用发奖的旧库存也要纳入同一钱包。
-    let balance = shop_coin
-        .or(activity)
-        .unwrap_or(0)
-        .checked_add(inventory)
-        .and_then(|balance| balance.checked_add(added))
-        .filter(|balance| *balance >= 0)
-        .ok_or_else(|| RuleError::internal("故事集商店余额无效"))?;
-    state.set_i64(&activity_path, balance)?;
-    state.set_i64(&shop_path, balance)?;
-    if !state.contains(&["tshop", shop, "info"]) {
-        state.set_value(&["tshop", shop, "info"], json!([]))?;
+fn wallet<'a>(id: &'a str, shop: &'a str, token: &'a str) -> ActivityWallet<'a> {
+    ActivityWallet {
+        shop,
+        token,
+        activity_coin: ["activity", TYPE, id, "coin"],
+        mirror: ActivityMirror::Always,
+        init: WalletInit::FillMissingFields,
+        invalid_balance: "故事集商店余额无效",
     }
-    if !state.contains(&["tshop", shop, "progressInfo"]) {
-        state.set_value(&["tshop", shop, "progressInfo"], json!({}))?;
-    }
-    if inventory > 0 {
-        state.remove_value_with_delta(&["inventory", token])?;
-    }
-    Ok(())
 }
 
 pub(crate) fn prepare_shop(
@@ -210,7 +188,7 @@ pub(crate) fn prepare_shop(
     let token = detail(package, id)
         .and_then(|data| data.str("TokenItemId"))
         .ok_or_else(|| RuleError::internal("故事集代币配置缺失"))?;
-    wallet(state, id, shop, token, 0)?;
+    wallet(id, shop, token).credit(state, 0)?;
     Ok(Some(true))
 }
 
@@ -234,7 +212,7 @@ pub(crate) fn grant_currency(
     if detail(package, id).and_then(|data| data.str("TokenItemId")) != Some(reward.id.as_str()) {
         return Ok(false);
     }
-    wallet(state, id, shop, &reward.id, reward.count)?;
+    wallet(id, shop, &reward.id).credit(state, reward.count)?;
     Ok(true)
 }
 
@@ -253,7 +231,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         }
         if let (Some(shop), Some(data)) = (basic.str("TemplateShopId"), row.table("Value")) {
             if let Some(token) = data.str("TokenItemId") {
-                wallet(state, id, shop, token, 0)?;
+                wallet(id, shop, token).credit(state, 0)?;
                 let path = ["activity", TYPE, id, "favorList"];
                 let favor = json!(favor_chars(id, &data, now));
                 if state.get(&path).as_ref() != Some(&favor) {

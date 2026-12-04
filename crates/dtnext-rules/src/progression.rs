@@ -2,6 +2,7 @@
 
 pub mod cg_gallery;
 pub mod equipment_mission;
+mod favor;
 pub mod gallery;
 pub mod mainline_bp;
 pub mod medal;

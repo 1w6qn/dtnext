@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{Value, json};
 
 use crate::RuleError;
 use crate::battle::{self, COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
-use crate::grant::{RewardBundle, grant_rewards_with_chars};
+use crate::grant::grant_rewards_with_chars;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
 pub(crate) use drops::adjust_drops;
@@ -21,7 +22,14 @@ pub(crate) const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const SHOP: &str = "shop_act55side";
 pub(crate) const COIN: &str = "act55side_token_record";
 pub(crate) const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
-const SHOP_COIN: [&str; 3] = ["tshop", SHOP, "coin"];
+pub(crate) const WALLET: ActivityWallet<'static> = ActivityWallet {
+    shop: SHOP,
+    token: COIN,
+    activity_coin: COIN_PATH,
+    mirror: ActivityMirror::Always,
+    init: WalletInit::RepairNulls,
+    invalid_balance: "失效的记录余额无效",
+};
 const FAVOR: [&str; 4] = [
     "char_4247_oxi",
     "char_4244_tocka",
@@ -94,50 +102,6 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char:
     FAVOR.contains(&char) && stage_open(package, stage, started_at)
 }
 
-pub(crate) fn sync_currency(state: &mut PlayerState) -> Result<(), RuleError> {
-    credit_currency(state, 0)
-}
-
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
-    if reward.id != COIN {
-        return Ok(false);
-    }
-    credit_currency(state, reward.count)?;
-    Ok(true)
-}
-
-fn credit_currency(state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
-    let inventory = state.inventory_count(COIN).max(0);
-    let balance = state
-        .get_i64(&SHOP_COIN)
-        .or_else(|| state.get_i64(&COIN_PATH))
-        .unwrap_or_default()
-        .checked_add(inventory)
-        .and_then(|balance| balance.checked_add(count))
-        .filter(|&balance| balance >= 0)
-        .ok_or_else(|| RuleError::internal("失效的记录余额无效"))?;
-    for path in [&COIN_PATH[..2], &COIN_PATH[..3], &SHOP_COIN[..2]] {
-        if state.get(path) == Some(Value::Null) {
-            state.set_value(path, json!({}))?;
-        }
-    }
-    for (field, default) in [("info", json!([])), ("progressInfo", json!({}))] {
-        let path = ["tshop", SHOP, field];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, default)?;
-        }
-    }
-    state.set_i64(&SHOP_COIN, balance)?;
-    state.set_i64(&COIN_PATH, balance)?;
-    if inventory > 0 {
-        state.remove_value_with_delta(&["inventory", COIN])?;
-    }
-    Ok(())
-}
-
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
@@ -150,7 +114,7 @@ pub fn refresh(
     {
         return Ok(Unlocks::default());
     }
-    sync_currency(state)?;
+    WALLET.credit(state, 0)?;
     let Some(activity) = content::active(package, now)? else {
         return Ok(Unlocks::default());
     };

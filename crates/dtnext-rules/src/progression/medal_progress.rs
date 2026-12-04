@@ -82,9 +82,6 @@ const MEDAL_TABLE: &str = "medal_table";
 const MEDAL_CONTAINER: &str = "MedalList";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
-const FAVOR_TABLE: &str = "favor_table";
-const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
-const DEFAULT_MAX_FAVOR: i64 = 25570;
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
 /// 保全派驻（爬塔）静态表与容器名。
@@ -178,34 +175,6 @@ fn char_entries(state: &mut PlayerState) -> Vec<Value> {
         Some(Value::Array(items)) => items,
         _ => Vec::new(),
     }
-}
-
-/// 信赖点 → 显示百分比（favor_table.FavorFrames；到 MaxFavor 为 200）。
-fn favor_percent(pkg: &Package, favor_point: i64) -> i64 {
-    let Some(root) = pkg.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
-        return 0;
-    };
-    let max_favor = root.i64("MaxFavor").unwrap_or(DEFAULT_MAX_FAVOR);
-    if favor_point >= max_favor {
-        return 200;
-    }
-    let Some(frames) = root.list("FavorFrames") else {
-        return 0;
-    };
-    let mut percent = 0;
-    for index in 0..frames.len() {
-        let Some(frame) = frames.table(index) else {
-            continue;
-        };
-        let Some(data) = frame.table("Data") else {
-            continue;
-        };
-        let need = data.i64("FavorPoint").unwrap_or(i64::MAX);
-        if favor_point >= need {
-            percent = data.i64("Percent").unwrap_or(percent);
-        }
-    }
-    percent
 }
 
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
@@ -2696,7 +2665,7 @@ fn evaluate_progress(
                 let percent = match ctx.favor.get(&point) {
                     Some(value) => *value,
                     None => {
-                        let value = favor_percent(pkg, point);
+                        let value = super::favor::percent(pkg, point);
                         ctx.favor.insert(point, value);
                         value
                     }
