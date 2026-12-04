@@ -9,7 +9,6 @@ import concurrent.futures
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -17,6 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from bootstrap import WORK, VERSIONS, digest, download
 from compile_act3 import compile_catalogue, encode, source_sections
+from immutable_artifacts import publish_directory, write_report
 
 
 HERE = Path(__file__).resolve().parent
@@ -167,24 +167,6 @@ def validate_roster_output(output, season):
             'diyPlaceholders': diy, 'potentialRanks': 6, 'derivedOperatorBodies': operators * 6}
 
 
-def publish_roster(stage, manifest):
-    """Publish immutable content addressed output; reject any existing drift."""
-    runtime_id = manifest['runtimeId']
-    destination = WORK / 'data/act3/runtime' / runtime_id
-    (stage / 'manifest.json').write_bytes(encode(manifest))
-    names = {*manifest['files'], 'manifest.json'}
-    if destination.exists():
-        if {p.name for p in destination.iterdir()} != names:
-            raise RuntimeError('Existing derived roster has unexpected files')
-        for name in sorted(names):
-            if (destination / name).read_bytes() != (stage / name).read_bytes():
-                raise RuntimeError(f'Existing derived roster drifted: {name}')
-    else:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(stage, destination)
-    return destination
-
-
 def compile_roster():
     catalogue = compile_catalogue()
     inputs, paths = verified_inputs()
@@ -224,11 +206,13 @@ def compile_roster():
                     'derivedRosterReady': True, 'targetEnvironmentReady': False, 'trainingAllowed': False,
                     'triggerReadiness': False, 'tokenRuntimeReady': False, 'nativeParityVerified': False,
                     'scope': 'Character bodies with explicit potentials; no match, economy or effect execution'}
-        destination = publish_roster(output, manifest)
+        destination = WORK / 'data/act3/runtime' / runtime_id
+        payloads = {name: output / name for name in files}
+        publish_directory(destination, {**payloads, 'manifest.json': encode(manifest)})
     report = {'runtimeId': runtime_id, 'manifest': str(destination / 'manifest.json'),
               'directory': str(destination), 'counts': counts,
               'derivedRosterReady': True, 'targetEnvironmentReady': False, 'trainingAllowed': False}
-    (WORK / 'reports/act3-roster.json').write_bytes(encode(report))
+    write_report(WORK / 'reports/act3-roster.json', encode(report))
     return report
 
 

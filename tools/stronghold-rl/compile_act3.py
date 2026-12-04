@@ -7,6 +7,7 @@ import hashlib
 import json
 
 from bootstrap import WORK, VERSIONS, digest
+from immutable_artifacts import publish_directory, write_report
 
 
 def encode(value):
@@ -130,20 +131,11 @@ def compile_catalogue():
                                'battle simulation', 'observation and action encoding', 'native parity']}
     encoded['manifest.json'] = encode(manifest)
     destination = WORK / 'data/act3/compiled' / catalogue_id
-    if destination.exists():
-        for name, contents in encoded.items():
-            if not (destination / name).is_file() or (destination / name).read_bytes() != contents:
-                raise RuntimeError(f'Existing catalogue drifted: {destination / name}')
-    else:
-        destination.mkdir(parents=True)
-        for name, contents in encoded.items():
-            with (destination / name).open('xb') as stream:
-                stream.write(contents)
+    publish_directory(destination, encoded, allow_extra_files=True)
     report = {'catalogueId': catalogue_id, 'manifest': str(destination / 'manifest.json'),
               'counts': counts, 'inputCatalogueReady': True, 'targetEnvironmentReady': False}
     output = WORK / 'reports/act3-catalogue.json'
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(encode(report))
+    write_report(output, encode(report))
     return report
 
 
