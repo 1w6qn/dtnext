@@ -4,9 +4,9 @@
 
 ## 维护入口
 
-- `tools/data-package/src/main.rs`：CLI、官方资源提取与包生成。
+- `tools/data-package/src/main.rs`：CLI、输入参数与命令分发；[读取资源包](../../tools/data-package/src/bundles/)与[构建内容包](../../tools/data-package/src/package/)由各自模块处理。
 - 打包、追加索引、离线校验和运行时加载共用[内容包清单](../../crates/dtnext-data/src/manifest.rs)。追加索引时保留其他阶段写入的元数据，清单的容器与条目总数同时计入已有索引和本次写入的索引。候选发布要求每张 FBO 表通过 schema 查找和索引构建，且全包至少产出一个索引容器。运行时可按需选择业务表。
-- [索引构建](../../tools/data-package/src/indexer.rs)和运行时按同一套 [FBO 字节读取](../../crates/dtnext-data/src/fbo.rs)定位字段和字符串。键中的无效 UTF-8 沿用离线索引的替换字符，运行时的字符串字段只返回合法 UTF-8。索引文件的编解码和校验见 [DPI1 格式](../../crates/dtnext-data/src/index/format.rs)。
+- [索引构建](../../tools/data-package/src/package/index/containers.rs)和运行时按同一套 [FBO 字节读取](../../crates/dtnext-data/src/fbo.rs)定位字段和字符串。键中的无效 UTF-8 沿用离线索引的替换字符，运行时的字符串字段只返回合法 UTF-8。索引文件的编解码和校验见 [DPI1 格式](../../crates/dtnext-data/src/index/format.rs)。
 - `data-package custom-content`：原创干员、关卡和剧情工程的初始化、校验及导出。
 - `crates/dtnext-data/src/`：运行期包、记录、schema 与索引读取。
 - 实际包的 `manifest.json`、`schema.json` 与 `index/`：本版本可用的表和字段。
@@ -33,7 +33,7 @@ data/pkg/<content_hash>/
 
 `schema.json` 与索引由索引步骤补充，不应仅凭目录存在就推断字段查询可用。工具会报告缺表，`build` 并非缺表即失败；需要判断某项能力时，看它实际依赖的表与索引。
 
-清单的 `tables` 记录每张表的来源、解码方式、文件路径和载荷 SHA-256。构建器按表名排序，将每张表的 `表名:解码方式:载荷哈希` 加换行后依次输入 SHA-256，十六进制结果即目录名 `content_hash`。索引步骤向同一清单补充 schema 和容器信息。资源更新器另用 `release.json` 文件字节的 SHA-256 作为资源发布 ID。[构建实现](../../tools/data-package/src/main.rs) · [资源发布](../resource-updates.md)
+清单的 `tables` 记录每张表的来源、解码方式、文件路径和载荷 SHA-256。构建器按表名排序，将每张表的 `表名:解码方式:载荷哈希` 加换行后依次输入 SHA-256，十六进制结果即目录名 `content_hash`。索引步骤向同一清单补充 schema 和容器信息。资源更新器另用 `release.json` 文件字节的 SHA-256 作为资源发布 ID。[构建实现](../../tools/data-package/src/package/build.rs) · [资源发布](../resource-updates.md)
 
 每个可索引容器对应一份 DPI1 文件，同一张表可以有多个容器。32 字节小端头之后依次是记录偏移表、键偏移表和键字节池。两张偏移表各含 `count` 个 `u32`。清单记录生成的容器和文件，运行期通过表名与容器名选择索引。[DPI1 编解码](../../crates/dtnext-data/src/index/format.rs)
 
