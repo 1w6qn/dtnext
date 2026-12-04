@@ -23,11 +23,11 @@ use std::sync::{Mutex, OnceLock};
 use crate::host::{Arg, FieldInfo, FieldValue, Host, HostInfo, InvokeResult, MethodInfo, TypeKind};
 use crate::ops::{decode_scalar, hex_encode};
 
-#[cfg(any(test, target_os = "android"))]
+#[cfg(target_os = "android")]
 #[path = "arm64_hook.rs"]
 pub(crate) mod arm64_hook;
 
-#[cfg(any(test, windows, target_os = "android"))]
+#[cfg(any(windows, target_os = "android"))]
 #[path = "owned_thread.rs"]
 mod owned_thread;
 

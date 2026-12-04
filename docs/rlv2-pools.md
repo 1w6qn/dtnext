@@ -1,6 +1,6 @@
 # 集成战略随机池配置
 
-在 `config/dtnext.toml` 的根级配置 `rlv2_pool_path = "config/rlv2-pools.example.json"`，然后重启服务。路径相对于服务端工作目录；不配置时沿用内置抽样。显式指定的文件无法读取或校验失败会阻止启动。
+在 `config/dtnext.toml` 的根级配置 `rlv2_pool_path = "config/rlv2-pools.local.json"`，然后重启服务。路径相对于服务端工作目录；不配置时沿用内置抽样。显式指定的文件无法读取或校验失败会阻止启动。
 
 JSON 按 **主题 ID → 池名 → 候选 ID → 权重** 组织。权重为 `0..=100` 的整数：
 

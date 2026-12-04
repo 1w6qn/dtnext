@@ -7,7 +7,7 @@
 cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --config ./base-plan.json
 ```
 
-如果每天只上线一次，直接用 `--config ./config/base-plan.daily.example.json`。这份预设按 72 小时规划，每隔 24 小时才允许收货、交单、加速和为下一班换人；设 `change_staff: false` 可锁定现有排班，仍会计算收货、交单和加速。`gold_reserve: 0` 允许消耗库存赤金，不要求把库存耗光；无人机超过容量会溢出，预设只分配实际攒下来的无人机。不传配置时仍保持原有默认行为。这份预设优化龙门币，不会切换到消耗材料的源石碎片配方。
+如果每天只上线一次，可在配置中设 `"visit_schedule": {"interval_hours": 24}`，用 `--hours 72` 比较三天收益；每隔 24 小时才允许收货、交单、加速和为下一班换人；设 `change_staff: false` 可锁定现有排班，仍会计算收货、交单和加速。`gold_reserve: 0` 允许消耗库存赤金，不要求把库存耗光；无人机超过容量会溢出，预设只分配实际攒下来的无人机。不传配置时仍保持原有默认行为。这份预设优化龙门币，不会切换到消耗材料的源石碎片配方。
 
 `base-plan.json` 示例：每 6、8、10 小时轮换上线，龙门币和经验按 2:1 计入目标；锁住某些房间的配方或人员，其余制造站允许自动在赤金与作战记录之间切换。
 
@@ -46,12 +46,12 @@ cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/p
 | 无人机 | 默认不用。用 `max_drones` 指定总预算（可用期初库存）；或设 `drain_natural_drones: true` 从空槽起算，只用计划内恢复的无人机，两者不同时配置。`max_drones_per_shift` 可额外限制每次上线。优先级 `trade_first` 先提升龙门币交付，有剩余可加速经验；`experience_first` 先完成经验，再考虑交付；`experience_only` 不用无人机推进贸易或赤金。设了上限或无可加速房间时，可能留有剩余。 |
 | 搜索 | `beam`、`branches` 控制每班候选；`refine_rounds` 可继续组合多个房间；`boost_beam` 控制同一次上线比较多少种贸易加速顺序（1 为逐单贪心）。 |
 
-**隔天或只在工作日上线。** 可用 `"visit_schedule": {"interval_hours": 48}` 从计划起点每 48 小时上线一次；间隔支持 1–168 小时。按星期安排时可直接用 `--config ./config/base-plan.weekdays.example.json`：UTC+08:00 周一至周五 20:00 上线，周末不上线。可改 `weekdays`、`time`（24 小时制 `HH:MM`）与 `utc_offset_minutes`（固定偏移，不处理夏令时）。计划起点若不在日程里，按原排班自然推进到第一次上线；计划截止若不在日程里，不额外收货、交单或加速。首次换班从计划内可收益的上线时段开始。报告逐段标注 `visitAtStart` 和 `visitAtEnd`。周末仓库、订单和无人机都可能在满额后停止累积。
+**隔天或只在工作日上线。** 可用 `"visit_schedule": {"interval_hours": 48}` 从计划起点每 48 小时上线一次；间隔支持 1–168 小时。按星期安排时在自备配置中填写工作日及上线时间。可改 `weekdays`、`time`（24 小时制 `HH:MM`）与 `utc_offset_minutes`（固定偏移，不处理夏令时）。计划起点若不在日程里，按原排班自然推进到第一次上线；计划截止若不在日程里，不额外收货、交单或加速。首次换班从计划内可收益的上线时段开始。报告逐段标注 `visitAtStart` 和 `visitAtEnd`。周末仓库、订单和无人机都可能在满额后停止累积。
 
 **一次对比多个方案。** `--config` 是基准，可重复传 `--compare`（最多共 8 份）：
 
 ```powershell
-cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --hours 168 --config ./config/base-plan.daily.example.json --compare ./config/base-plan.every-other-day.example.json --compare ./config/base-plan.weekdays.example.json
+cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --hours 168 --config ./config/base-plan.daily.local.json --compare ./config/base-plan.every-other-day.local.json --compare ./config/base-plan.weekdays.local.json
 ```
 
 每个方案从同一存档、内容包和时间窗独立求解。时间窗跟随基准配置（或显式传入的 `--start-ts`、`--hours`）；其他各自的目标、约束和日程仍独立生效，其他显式 CLI 参数则覆盖每个方案。报告并排列出净龙门币、经验、合成玉、搓玉材料消耗、期末赤金、无人机、收货时点数、带操作的上线数及换班房间数，并附相对基准的差值。`settlementVisits` 不含计划起点；`visitsWithActions` 包含班初动作与期末操作，若同一时刻既结算上一班又开启下一班只算一次。要看完整班表加 `--compare-details`。个别方案不可行时保留其他结果及错误说明；比较模式用 JSON 内的 `status`（`ok`、`partial`、`error`）判断是否全部成功，基准无法求解时不给相对差值。

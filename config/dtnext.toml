@@ -25,8 +25,8 @@ max_hot_players_per_shard = 1   # 0 不限制热缓存数量
 
 # 3. 按需玩法数据（省略使用内置规则或默认数据源）
 # stage_drop_patterns_path = "data/stage-drops-cn.json"
-# rlv2_map_path = "config/rlv2-map.example.json"
-# rlv2_pool_path = "config/rlv2-pools.example.json"
+# rlv2_map_path = "config/rlv2-map.local.json"
+# rlv2_pool_path = "config/rlv2-pools.local.json"
 # autochess_season_path = "data/autochess-season/activity_table.json"
 # autochess_regulation_path = "data/autochess-regulation/activity_table.json"
 # crisis_v2_season = "cc5"

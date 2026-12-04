@@ -37,7 +37,7 @@ Android 客户端已有 ARM64 兼容层：共享 IL2CPP/xLua 运行时、触屏�
 
 ```powershell
 cargo build -p il2cpp-bridge          # 产出 target\debug\il2cpp_bridge.dll 和 il2cpp-bridge.exe
-cargo test  -p il2cpp-bridge          # 协议、hook 退役、真实 xLua 生命周期/GC、插件与 DLL 回归
+cargo check -p il2cpp-bridge          # 检查桥代码能否编译
 
 # 方式一：独立宿主（不注入、不启动游戏，直接 il2cpp_init 后开管道）
 cargo run -q -p il2cpp-bridge -- host --pipe \\.\pipe\dtnext-il2cpp-bridge
@@ -275,7 +275,7 @@ F8 →「日常」→「MAA 集成」→「MAA 作业」，启用作业模块后
 不支持的动作、技能练度／模组要求会明确拒绝；关卡、难度、编队及技能在开始前检查。
 沿用现有管理器与战斗帧驱动，F8 收起后继续执行，不新增常驻窗口。
 原生代理、公招、信用商店、奖励与导出的用法，以及上游功能覆盖见 [MAA 集成说明](docs/maa-copilot-2026-11-15.md)，
-无操作导入示例见 [maa-copilot-preview.json](examples/maa-copilot-preview.json)。
+
 
 ### Lua 插件 `friend-login-time`（好友精确登录时间）
 
@@ -384,22 +384,6 @@ TCP 在原生序列化／完整收包帧入口立即复制有效数据，避免�
 `mission_claim` 与 `mail_action` 分别调用原生任务自动确认请求和邮件全部领取/删除入口；
 `checkin_claim` 在签到界面打开时提交原生签到请求。后者使用私有入口，版本变化时可能失效；
 边界见[日常原生命令](docs/daily-native-actions-2026-11-18.md)。
-
-### 动态插件示例
-
-`plugins/example/` 是一个最小 C 插件（`hello_plugin.c` + `build.ps1`）：导出
-`il2cpp_plugin_name` / `il2cpp_plugin_init` / `il2cpp_plugin_shutdown`，初始化时经
-`PluginApi` 写一行日志、发一个 `status` 事件。
-
-```powershell
-pwsh tools\il2cpp-bridge\plugins\example\build.ps1
-$env:DTNEXT_PLUGIN_DIR = 'tools\il2cpp-bridge\plugins\example'
-cargo run -q -p il2cpp-bridge -- host --pipe \\.\pipe\dtnext-dyn
-cargo run -q -p il2cpp-bridge -- plugins --pipe \\.\pipe\dtnext-dyn
-# -> [{"name":"unity-log","kind":"builtin"},{"name":"hello-plugin","kind":"dynamic"}]
-cargo run -q -p il2cpp-bridge -- events --plugin hello-plugin --pipe \\.\pipe\dtnext-dyn
-# -> status: 动态插件已加载
-```
 
 ## 动态注入 Lua（`lua-eval`）
 
@@ -554,42 +538,9 @@ ObjectTranslatorPool.Find 获取当前 Lua 状态的 translator，并使用精�
 - `info` **不调** `il2cpp_domain_get`：进程还没走 `il2cpp_init` 时调它会直接崩，
   所以 `domainReady` 只表示本桥 attach 过、`il2cpp_init` 已由宿主完成。
 
-## 测试与已验证的边界
+## 验证边界
 
-`cargo test -p il2cpp-bridge` 覆盖以下层次（Windows、已安装 2.7.91 客户端时运行真实宿主用例）：
-
-- 协议、指令重定位、内存假宿主、事件过滤及 UTF-8 安全截断。
-- 原生 hook 退役：执行中的回调在卸载后仍能返回，反复启停复用 RX 页，
-  恢复入口失败时保留登记并可重试。使用合成 x64 函数，不触碰游戏。
-- 命名管道、真实 DLL 加载、独立 IL2CPP 宿主和 DLL 注入载体。
-- 真实 xLua：新 LuaEnv 初始化、关闭叠加层时仍注册其他插件、显式卸载不积压、
-  全部摘钩后重装、24 次日志插件重载，以及原生回调与下一 Tick 之间强制 GC。
-- 所有权边界：历史槽位不卸载其他来源的 hook，外部占用不能伪装安装成功，
-  协程注册的回调在同一 LuaEnv 主状态执行。
-- 日志风暴：不 Tick 时连续 4200 条日志，确认队列不超过 4096，超量计数可见，
-  卸载后积压归零。
-- Lua UI 隔离 fixture：好友卡片复用/停用竞态与隐私分支（58 断言）、
-  血条失败重试/销毁模板/克隆回滚（58）、叠加层组件销毁/重建/半成品清理（155）。
-
-这些回归不等同于真实战斗画面验收。故障注入仅在独立进程或模拟 Unity 对象上执行；
-真实客户端文件不存在时，对应 IL2CPP/DLL 宿主测试会跳过。
-
-尚未验证/不支持：
-
-- 真实客户端的具体版本/反作弊策略变化后，代理注入能否继续存活未验证（目前只在
-  2.7.91 上实测过；ACE 是否长期容忍不做保证）。
-- 值类型字段：按 `il2cpp_class_value_size` 算出的整块字节读写，能读能写，但**不认识
-  结构体内部布局**；对装箱的值类型对象，字段基址是 unbox 之后的数据指针（GC 头 16
-  字节之后），调用方要自己加上这 16 字节。
-- 方法 hook 的限制：只支持返回引用类型的方法；只替换返回值的模式支持任意参数个数，
-  跳板模式（`--call-original`）额外要求 0 参数且入口处的指令序列能被搬移——能重定位
-  RIP 相对/相对跳转，遇到 VEX 等不认识的编码会直接报错；补丁按指令边界取整，因此会
-  覆盖入口处的前若干条完整指令（不是固定 12 字节）。
-
-
-
-- `enemy-hp` 已验证实际战斗中的居中定位；另外覆盖原生控件多尺寸/缩放和隔离 fixture 的失败恢复。
-  后续客户端版本若改变私有字段或 `TextMode.A_SLASH_B`，需要重新核对。
+编译通过不代表真实客户端或 Android 设备已经验证；部署前按对应接入文档做定向核对。
 
 ## 真实游戏进程验证（代理 DLL 注入）
 

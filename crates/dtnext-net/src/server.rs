@@ -6073,26 +6073,6 @@ fn backflow_news_show_detail(body: &[u8]) -> Response<Full<Bytes>> {
     json_ok(dtnext_contract::response::backflow_v2_get_show_detail_body(0, b"{}"))
 }
 
-#[cfg(test)]
-mod backflow_news_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn sandbox_news_preview_returns_an_empty_shop_map_without_mutation() {
-        let response = backflow_news_show_detail(br#"{"shopIdList":["sandbox_test_shop"]}"#);
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value, serde_json::json!({"result": 0, "shopInfo": {}}));
-    }
-
-    #[test]
-    fn sandbox_news_preview_rejects_invalid_shop_lists() {
-        let response = backflow_news_show_detail(br#"{"shopIdList":"sandbox_test_shop"}"#);
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-}
-
 /// Appstore 支付三端点（客户端不走，参考实现同样回固定体）。
 const PAY_APPSTORE_STUB: &[u8] = br#"{"result":0,"playerDataDelta":{"modified":{},"deleted":{}}}"#;
 

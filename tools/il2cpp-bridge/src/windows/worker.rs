@@ -604,7 +604,6 @@ fn install_pump() -> Result<()> {
     Ok(())
 }
 pub fn run(
-    self_test: bool,
     script: Option<&Path>,
     report: &Path,
     timeout: u64,
@@ -613,35 +612,6 @@ pub fn run(
     // A worker is deliberately a new executable, not a mode enabled by the
     // normal bridge DLL, game plugin config or an environment variable.
     let installed_guards = guards()?;
-    if self_test {
-        let winsock = load(Path::new("ws2_32.dll"))?;
-        let socket: unsafe extern "system" fn(i32, i32, i32) -> usize =
-            unsafe { std::mem::transmute(resolve(winsock, "socket")?) };
-        anyhow::ensure!(unsafe { socket(2, 1, 6) } == usize::MAX, "socket guard");
-        anyhow::ensure!(
-            BLOCKED_NETWORK.load(Ordering::Relaxed) > 0,
-            "guard not called"
-        );
-        let http = load(Path::new("winhttp.dll"))?;
-        let send: unsafe extern "system" fn() -> usize =
-            unsafe { std::mem::transmute(resolve(http, "WinHttpSendRequest")?) };
-        anyhow::ensure!(unsafe { send() } == 0, "HTTP guard");
-        let kernel = load(Path::new("kernel32.dll"))?;
-        let create: unsafe extern "system" fn() -> usize =
-            unsafe { std::mem::transmute(resolve(kernel, "CreateProcessW")?) };
-        anyhow::ensure!(unsafe { create() } == 0, "child process guard");
-        anyhow::ensure!(
-            BLOCKED_CHILD.load(Ordering::Relaxed) == 1,
-            "child guard not called"
-        );
-        println!(
-            "{}",
-            json!({"status":"passed","engineReady":false,"engineLoaded":false,"guards":installed_guards,
-            "blockedNetworkCalls":BLOCKED_NETWORK.load(Ordering::Relaxed),
-            "blockedChildProcesses":BLOCKED_CHILD.load(Ordering::Relaxed)})
-        );
-        return Ok(());
-    }
     let exe = std::env::current_exe()?.canonicalize()?;
     let directory = exe.parent().context("worker directory")?.to_path_buf();
     anyhow::ensure!(

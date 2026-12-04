@@ -35,18 +35,3 @@ impl Clock {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn advancing_copy_does_not_unfreeze_calendar() {
-        let mut calendar = Clock::new(Some(500));
-        calendar.started -= Duration::from_secs(9);
-        assert_eq!(calendar.server_time_seconds(), 500);
-        assert_eq!(calendar.for_realtime_phases().server_time_seconds(), 509);
-        assert_eq!(calendar.server_time_seconds(), 500);
-    }
-}

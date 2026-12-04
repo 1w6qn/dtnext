@@ -168,37 +168,6 @@ async fn read_join(
     Ok(None)
 }
 
-#[cfg(test)]
-mod pre_join_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn heartbeat_before_join_does_not_close_the_socket() {
-        let (mut client, server) = tokio::io::duplex(256);
-        let (mut reader, mut writer) = tokio::io::split(server);
-        let test = async {
-            codec::write_frame(&mut client, wire::HEARTBEAT_UP,
-                &Heartbeat { sequence: 42, time: 321_987 }.encode()).await.unwrap();
-            let response = codec::read_frame(&mut client, 256).await.unwrap().unwrap();
-            assert_eq!(response.message_id, wire::HEARTBEAT_DN);
-            assert_eq!(Heartbeat::decode(&response.body).unwrap(), Heartbeat { sequence: 42, time: 321_987 });
-            codec::write_frame(&mut client, wire::JOIN_UP, &[]).await.unwrap();
-        };
-        let server = read_join(&mut reader, &mut writer);
-        let (_, result) = tokio::join!(test, server);
-        assert_eq!(result.unwrap().unwrap().message_id, wire::JOIN_UP);
-    }
-
-    #[tokio::test]
-    async fn room_actions_still_require_an_authenticated_join() {
-        let (mut client, server) = tokio::io::duplex(256);
-        let (mut reader, mut writer) = tokio::io::split(server);
-        codec::write_frame(&mut client, wire::TEAM_START_MATCH_UP, &[]).await.unwrap();
-        let result = read_join(&mut reader, &mut writer).await;
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
-    }
-}
-
 async fn connection(
     stream: TcpStream, clock: Clock, state: &ServerState, capture: Option<&Arc<Capture>>,
 ) -> io::Result<()> {

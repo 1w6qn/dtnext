@@ -5,10 +5,10 @@
 | 配置 | 谁读取 | 相对路径基准 |
 | --- | --- | --- |
 | [dtnext.toml](../config/dtnext.toml) | `dtnext --config`；省略参数使用程序内置默认，不自动读取样例 | 服务进程工作目录 |
-| [dtnext.production.example.toml](../config/dtnext.production.example.toml) | 自管账号生产模板；先复制到个人配置并完成[部署检查](production.md) | 服务进程工作目录 |
+| [自备生产配置](production.md) | 自管账号配置；按部署要求编写并完成[部署检查](production.md) | 服务进程工作目录 |
 | [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
-| [asset-profile.example.toml](../config/asset-profile.example.toml) | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
-| [external-pay.example.toml](../config/external-pay.example.toml) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
+| 自备资源分发配置 | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
+| [外部支付配置](external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
 | PC 启动器生成的 `dtnext.client.toml` | `scripts/start-client-service.ps1` 生成并加载；从脚本参数调整，不手改生成物 | 启动器所选工作目录 |
 | 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp-bridge/README.md) |
 
@@ -58,7 +58,7 @@
 | --- | --- |
 | `[storage]` | `shard_database` 可选 `"redb"`（默认）或 `"sqlite"`。`config_cache_mib` 默认 8 MiB。`shard_cache_mib` 按分片设置，省略时热缓存不限为 32 MiB，否则为 8 MiB。两项缓存的显式值范围均为 1–1024 MiB。SQLite 和启用 `require_shard_storage_on_start` 的 redb 必须设置 `log_dir` 且存储启动成功。已有分片的恢复与新分片的降级条件见[持久化约束](design.md#8-持久化日志即事实)。 |
 | `[capture]` | `capacity` 默认 200、最大 4096。设 0 同时停用服务端采集及导入入环。 `max_body_bytes` 默认 16384、最大 262144；0 只保留元数据，元数据仍可能包含路径、查询串与 UID。条数乘正文上限不可超过 64 MiB（按每个方向计算，不是进程总内存上限）。不影响敏感路径排除。 |
-| `[system_content]` | `notice_path` → `data/system/server-notice.json`；`marquee_path` → `data/system/marquee.json`；`switch_releases_path` → `data/activity/switch-releases.json`。公告结构见 [JSON 样例](../config/server-notice.example.json)，开关签到结构见[玩法说明](design.md)。 |
+| `[system_content]` | `notice_path` → `data/system/server-notice.json`；`marquee_path` → `data/system/marquee.json`；`switch_releases_path` → `data/activity/switch-releases.json`。公告 JSON 包含 `title`、`content`，开关签到结构见[玩法说明](design.md)。 |
 | `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |
 | `[resource_update]` | 更新器、缓存与不可变发布的接线，详见 [配置与回退](resource-updates.md)。 |
 | `[asset_distribution]` | 给客户端分发当前、历史或补丁资源；默认关闭。分发与业务内容包独立，详见 [平台和 profile](resource-updates.md#客户端资源分发与历史配置)。 |

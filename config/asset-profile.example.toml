@@ -1,8 +1,0 @@
-# 独立分发 profile，不是服务主配置。配合 --asset-profile 使用。
-# 此样例从已验证的国服 Windows 内容发布推导版本与清单。
-# 相对路径以服务工作目录为基准。历史、补丁示例见 docs/resource-updates.md。
-mode = "current"
-platform = "windows"
-region = "cn"
-# conflict_policy = "auto"
-# history_root = "data/resource-cache/resource-history"

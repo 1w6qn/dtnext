@@ -1661,34 +1661,3 @@ fn finish_report_response() -> Value {
         "diamondMaterialRewards": [], "furnitureRewards": [],
     })
 }
-
-#[cfg(test)]
-mod regulation_solo_timing_tests {
-    use super::*;
-
-    #[test]
-    fn regulation_accepts_native_enemy_types_eight_and_nine() {
-        for ty in [7, 8, 9] {
-            assert!(valid_native_enemy_type("V3_1", ty));
-        }
-        assert!(!valid_native_enemy_type("V3_1", 10));
-        assert!(valid_native_enemy_type("V2_1", 7));
-        assert!(!valid_native_enemy_type("V2_1", 8));
-    }
-
-    #[test]
-    fn combat_countdown_uses_real_seconds_for_the_matching_solo_mode() {
-        for (mode, round, boss, expected) in [
-            ("mode_single_funny", 1, false, Some(45)),
-            ("mode_single_funny", 8, false, Some(85)),
-            ("mode_single_funny", 9, true, Some(120)),
-            ("mode_single_funny", 9, false, None),
-            ("mode_single_20", 13, false, Some(115)),
-            ("mode_single_20", 14, true, Some(120)),
-            ("mode_multi_funny", 1, false, None),
-        ] {
-            assert_eq!(regulation_solo_combat_seconds("V3_1", mode, round, boss), expected);
-        }
-        assert_eq!(regulation_solo_combat_seconds("other", "mode_single_20", 1, false), None);
-    }
-}

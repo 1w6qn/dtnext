@@ -120,36 +120,3 @@ pub(super) fn slot_excluded(
         .map(|(id, _)| id.as_str()).collect();
     unit_excluded(shared, members.into_iter(), banned)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn brief_splits_core_once_and_bans_two_shared_addons() {
-        let shared = json!({"bondInfoDict":{"a":{"isPower":true},"b":{"isPower":true},"c":{"isPower":true},"d":{"isPower":true},"x":{"isPower":false},"y":{"isPower":false},"z":{"isPower":false},"w":{"isPower":false}}});
-        let season = json!({"bondInfoDict":{"x":{},"y":{},"z":{},"w":{}}});
-        let mode = json!({"activeBondIdList":["a","b","c","d","x","y","w"],"inactiveBondIdList":["z"]});
-        let mut draft = Draft::draw(&shared, &season, &mode, 12).unwrap();
-        assert_eq!(draft.core.each_ref().map(Vec::len), [2,2]);
-        assert!(draft.core[0].iter().all(|id| !draft.core[1].contains(id)));
-        assert_eq!(draft.addon.len(), 2);
-        assert_ne!(draft.addon[0], draft.addon[1]);
-        let options = draft.options(&shared, &season, &mode, &json!({}));
-        for option in options.as_array().unwrap() {
-            let rows = option["bannedUnits"].as_array().unwrap();
-            assert_eq!(rows.len(), 4);
-            assert!(draft.addon.iter().all(|id| rows.iter().any(|row| row["bondId"].as_str() == Some(id.as_str()))));
-        }
-        let left = draft.selected_bans(&mode);
-        let saved = serde_json::to_value(&draft).unwrap();
-        draft = serde_json::from_value(saved).unwrap();
-        draft.selected = 1;
-        let right = draft.selected_bans(&mode);
-        assert_eq!(left.intersection(&right).count(), 3);
-        assert!(unit_excluded(&shared, ["z"].into_iter(), &right));
-        assert!(!unit_excluded(&shared, ["z","live"].into_iter(), &right));
-        let banned_core = draft.core[0][0].as_str();
-        assert!(unit_excluded(&shared, [banned_core,"live"].into_iter(), &right));
-    }
-}

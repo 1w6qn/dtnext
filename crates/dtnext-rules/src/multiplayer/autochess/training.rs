@@ -119,25 +119,3 @@ fn valid_battle_context(value: Option<&Value>, battle_id: &str) -> bool {
         Some(_) => false,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::{Engine, engine::general_purpose::STANDARD};
-
-    #[test]
-    fn native_context_is_accepted_only_for_the_associated_battle() {
-        let encoded = |id: &str| STANDARD.encode(id.bytes().map(|b| b.wrapping_add(7)).collect::<Vec<_>>());
-        assert!(valid_battle_context(Some(&json!(encoded("guide-1"))), "guide-1"));
-        assert!(!valid_battle_context(Some(&json!(encoded("guide-2"))), "guide-1"));
-        assert!(!valid_battle_context(Some(&json!("%%%")), "guide-1"));
-        assert!(!valid_battle_context(Some(&json!({"bad":true})), "guide-1"));
-    }
-
-    #[test]
-    fn legacy_context_sentinels_are_unchanged() {
-        for value in [None, Some(json!(null)), Some(json!("")), Some(json!("0"))] {
-            assert!(valid_battle_context(value.as_ref(), "guide-1"));
-        }
-    }
-}

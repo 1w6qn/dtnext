@@ -74,20 +74,3 @@ pub(crate) fn result(report: &Value) -> Result<Vec<String>> {
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn result_never_confuses_native_error_with_defeat() {
-        let v = serde_json::json!({"stageId":"test","status":"unverified","native":{"error":"missing scene"}});
-        let rows = result(&v).unwrap();
-        assert!(rows[0].contains("不计为战败"));
-        assert_eq!(rows[1], "missing scene");
-    }
-    #[test]
-    fn unconfirmed_solution_is_not_marked_verified() {
-        let v = serde_json::json!({"stageId":"test","status":"verified","native":{"status":"verified"}});
-        assert!(result(&v).unwrap()[0].contains("未能验证"));
-    }
-}

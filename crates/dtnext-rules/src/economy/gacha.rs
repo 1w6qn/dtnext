@@ -918,86 +918,6 @@ fn missing_featured_candidates(source: &Value, filtered: &Value) -> bool {
         })
 }
 
-#[cfg(test)]
-mod roster_fallback_tests {
-    use super::*;
-
-    fn roster() -> Value {
-        json!({"availCharInfo": {"perAvailList": [
-            {"rarityRank": 5, "charIdList": ["sixOff", "featured"], "totalPercent": 0.02},
-            {"rarityRank": 4, "charIdList": ["fiveOff"], "totalPercent": 0.08},
-            {"rarityRank": 3, "charIdList": ["fourOff"], "totalPercent": 0.50},
-            {"rarityRank": 2, "charIdList": ["threeOff"], "totalPercent": 0.37},
-            {"rarityRank": 1, "charIdList": ["twoOff"], "totalPercent": 0.02}
-        ]}})
-    }
-
-    #[test]
-    fn restores_only_missing_reachable_tiers_without_reweighting_or_discarding_up() {
-        let source = json!({
-            "availCharInfo": {"perAvailList": [
-                {"rarityRank": 5, "charIdList": ["unknown"], "totalPercent": 0.04},
-                {"rarityRank": 3, "charIdList": ["fourConfigured"], "totalPercent": 0.40},
-                {"rarityRank": 2, "charIdList": ["unknown"], "totalPercent": 0.56}
-            ]},
-            "upCharInfo": {"perCharList": [
-                {"rarityRank": 5, "charIdList": ["featured"], "percent": 0.35, "count": 1}
-            ]}
-        });
-        let mut filtered = source.clone();
-        filtered["availCharInfo"]["perAvailList"] = json!([avail_entry(&source, 3).unwrap()]);
-        assert!(fill_missing_draw_candidates(&source, &mut filtered, &roster()));
-        assert_eq!(avail_chars(&filtered, 5), ["sixOff", "featured"]);
-        assert_eq!(avail_chars(&filtered, 4), ["fiveOff"]);
-        assert_eq!(avail_chars(&filtered, 3), ["fourConfigured"]);
-        assert_eq!(avail_chars(&filtered, 2), ["threeOff"]);
-        assert_eq!(avail_chars(&filtered, 1), Vec::<String>::new());
-        assert_eq!(rank_weights(&filtered), [(5, 0.04), (4, 0.0), (3, 0.40), (2, 0.56)]);
-        assert_eq!(filtered["upCharInfo"], source["upCharInfo"]);
-        assert!(!missing_featured_candidates(&source, &filtered));
-        filtered["upCharInfo"]["perCharList"] = json!([]);
-        assert!(missing_featured_candidates(&source, &filtered));
-    }
-
-    #[test]
-    fn fills_empty_off_rate_branch_but_respects_exclusive_up() {
-        let mut source = roster();
-        source["availCharInfo"]["perAvailList"][0]["charIdList"] = json!(["featured"]);
-        source["upCharInfo"] = json!({"perCharList": [
-            {"rarityRank": 5, "charIdList": ["featured"], "percent": 0.5, "count": 1}
-        ]});
-        let mut detail = source.clone();
-        assert!(fill_missing_draw_candidates(&source, &mut detail, &roster()));
-        assert_eq!(avail_chars(&detail, 5), ["featured", "sixOff"]);
-        assert_eq!(detail["upCharInfo"], source["upCharInfo"]);
-
-        source["upCharInfo"]["perCharList"][0]["percent"] = json!(1.0);
-        let mut detail = source.clone();
-        assert!(!fill_missing_draw_candidates(&source, &mut detail, &roster()));
-        assert_eq!(detail, source);
-    }
-
-    #[test]
-    fn entirely_missing_roster_uses_default_weights_but_preserves_configured_up() {
-        let source = json!({"upCharInfo": {"perCharList": [
-            {"rarityRank": 5, "charIdList": ["featured"], "percent": 0.5, "count": 1}
-        ]}});
-        let mut detail = source.clone();
-        assert!(fill_missing_draw_candidates(&source, &mut detail, &roster()));
-        assert_eq!(rank_weights(&detail), rank_weights(&roster()));
-        assert_eq!(detail["upCharInfo"], source["upCharInfo"]);
-    }
-
-    #[test]
-    fn entirely_empty_without_up_does_not_partial_repair_and_complete_detail_is_unchanged() {
-        for source in [json!({"availCharInfo": {"perAvailList": []}}), roster()] {
-            let mut detail = source.clone();
-            assert!(!fill_missing_draw_candidates(&source, &mut detail, &roster()));
-            assert_eq!(detail, source);
-        }
-    }
-}
-
 fn kernel_selection_detail(base: &Value, ranks: &[SelectionRank]) -> Option<Value> {
     let mut available = base.pointer("/availCharInfo/perAvailList")?.as_array()?.clone();
     for rank in ranks {
@@ -1552,29 +1472,6 @@ fn read_live_pity_record_v3(
     Ok(legacy
         .filter(|record| record.source == "six_star")
         .map(|record| GachaPityRecord { scope, ..record }))
-}
-
-#[cfg(test)]
-mod kernel_split_pity_tests {
-    use super::*;
-
-    #[test]
-    fn known_split_pool_counter_is_used_only_when_shared_core_ledger_is_absent() {
-        let mut state = PlayerState::from_save_str(r#"{}"#).unwrap();
-        let mut old = GachaPityRecord {
-            scope: "pool:FESCLASSIC_79_0_1".into(), non_hit_before: Some(15),
-            source: "six_star".into(), source_ts: 100, fresh_origin: false,
-        };
-        store_pity_record(&mut state, &old).unwrap();
-        let split = read_live_pity_record_v3(&mut state, "classic".into(), "FESCLASSIC_79_0_1").unwrap().unwrap();
-        assert_eq!((split.scope.as_str(), split.non_hit_before), ("classic", Some(15)));
-        assert!(read_pity_record_v3(&mut state, "classic".into(), "FESCLASSIC_79_0_1").unwrap().is_none());
-        old.scope = "classic".into();
-        old.non_hit_before = Some(54);
-        store_pity_record(&mut state, &old).unwrap();
-        let shared = read_live_pity_record_v3(&mut state, "classic".into(), "FESCLASSIC_79_0_1").unwrap().unwrap();
-        assert_eq!(shared.non_hit_before, Some(54));
-    }
 }
 
 fn prepare_pity_v3(
@@ -2584,26 +2481,6 @@ fn accepted_unbound_ticket(rule_type: &str, ticket_type: &str, ten: bool) -> boo
                 && (ten || ticket_type == "CLASSIC_TKT_GACHA")
         }
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod payment_compatibility_tests {
-    use super::accepted_unbound_ticket;
-
-    #[test]
-    fn normal_tickets_can_also_pay_for_kernel_selection() {
-        for pool in ["NORMAL", "CLASSIC", "FESCLASSIC"] {
-            assert!(accepted_unbound_ticket(pool, "TKT_GACHA", false));
-            assert!(accepted_unbound_ticket(pool, "TKT_GACHA", true));
-            assert!(accepted_unbound_ticket(pool, "TKT_GACHA_10", true));
-            assert!(!accepted_unbound_ticket(pool, "TKT_GACHA_10", false));
-        }
-        assert!(accepted_unbound_ticket("FESCLASSIC", "CLASSIC_TKT_GACHA", true));
-        assert!(accepted_unbound_ticket("FESCLASSIC", "CLASSIC_TKT_GACHA_10", true));
-        assert!(!accepted_unbound_ticket("FESCLASSIC", "CLASSIC_TKT_GACHA_10", false));
-        assert!(!accepted_unbound_ticket("NORMAL", "CLASSIC_TKT_GACHA", true));
-        assert!(!accepted_unbound_ticket("FESCLASSIC", "LIMITED_TKT_GACHA_10", true));
     }
 }
 

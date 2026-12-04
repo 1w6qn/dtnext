@@ -54,7 +54,7 @@ pwsh -NoProfile -File scripts/autochess-schema.ps1 -Reference "<客户端类型�
 
 ## 自定义内容
 
-可为指定基础包追加一份最大 8 MiB 的 JSON。`base_content_hash` 取自该包的 `manifest.json`。切换基础包时，先按新包的 schema 和枚举核对记录，再更新此值。`records` 中每项指定 `table`、`container`、`id` 和 `fields`。字段名完全沿用 schema 中的拼写，枚举写整数，字典向量写成 `[{"Key": ..., "Value": ...}]`。同一容器中的 ID 必须唯一。省略可选字段可沿用现有规则的缺省值。[示例清单](../../config/custom-content.example.json)
+可为指定基础包追加一份最大 8 MiB 的 JSON。`base_content_hash` 取自该包的 `manifest.json`。切换基础包时，先按新包的 schema 和枚举核对记录，再更新此值。`records` 中每项指定 `table`、`container`、`id` 和 `fields`。字段名完全沿用 schema 中的拼写，枚举写整数，字典向量写成 `[{"Key": ..., "Value": ...}]`。同一容器中的 ID 必须唯一。省略可选字段可沿用现有规则的缺省值。
 
 | 内容 | 新增记录与现有流程 |
 | --- | --- |
@@ -66,13 +66,13 @@ pwsh -NoProfile -File scripts/autochess-schema.ps1 -Reference "<客户端类型�
 
 ### 创作、检查和导出
 
-`init` 生成可编辑的原创示例《潮线以外》，并从选定基础包读取哈希。工程、输出目录须使用新名称。
+`init` 写入绑定选定基础包的空白 `custom-content.json`。至少添加一条实际记录再运行 `check` 或 `build`。工程、输出目录须使用新名称。
 
 ```powershell
 . ./scripts/env.ps1
 $pkg = 'data/pkg/<基础包哈希>'
-$project = 'run/lantern-project'
-$out = 'run/lantern-build'
+$project = 'run/custom-project'
+$out = 'run/custom-build'
 New-Item -ItemType Directory -Force run | Out-Null
 cargo run -p data-package -- custom-content init --package $pkg --project $project
 cargo run -p data-package -- custom-content schema --package $pkg --table character_table --container Characters
@@ -90,10 +90,10 @@ cargo run -p data-package -- custom-content build --package $pkg --project $proj
 | `client/unity/DoctorateNextCustomBundles.cs` | Unity 编辑器脚本，用于将地图 JSON 和 AVG 文本制作成 Windows64 TextAsset bundle。 |
 | `client/check-native.lua` | 通过 PC Lua 桥只读核对新增表项是否已注册。记录多于 128 条时会增加后续脚本。 |
 
-示例序章首通授予干员「渡灯」并解锁普通关 `custom_lantern_path`。战斗求解器可用工程中的地图与编队输入，验证敌人路径和部署。原生场景与战斗资源另需配套。
+战斗求解器可用工程中的自定义关卡地图与自备编队输入验证敌人路径和部署。原生场景与战斗资源另需配套。
 
 ```powershell
-cargo run -p battle-solver -- --package $pkg --custom-content "$out/server/custom-content.json" --stage custom_lantern_path --levels "$project/levels" --roster "$project/roster.json" --max-evaluations 4 --json
+cargo run -p battle-solver -- --package $pkg --custom-content "$out/server/custom-content.json" --stage '<自定义关卡ID>' --levels "$project/levels" --roster "$project/roster.json" --max-evaluations 4 --json
 ```
 
 ### Unity 打包与原生核对
