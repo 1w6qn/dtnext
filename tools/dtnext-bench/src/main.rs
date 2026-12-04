@@ -255,6 +255,52 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
     Ok((ops, schedule))
 }
 
+struct PhaseRequests {
+    deadline: Instant,
+    limit: u64,
+    next_sequence: AtomicU64,
+    next_slot: Option<Mutex<Instant>>,
+    interval: Duration,
+}
+
+impl PhaseRequests {
+    async fn next(&self) -> Option<u64> {
+        let (sequence, slot) = {
+            let next = self
+                .next_slot
+                .as_ref()
+                .map(|pacer| pacer.lock().expect("pacer"));
+            let now = Instant::now();
+            let slot = next.as_deref().map_or(now, |next| now.max(*next));
+            if slot >= self.deadline {
+                if self.limit > 0 && self.next_sequence.load(Ordering::Relaxed) >= self.limit {
+                    return None;
+                }
+                // 限速时最后一个时间槽可能早于截止；统计仍覆盖完整的测量时间。
+                (None, self.deadline)
+            } else {
+                let seq = self.next_sequence.fetch_add(1, Ordering::Relaxed);
+                if self.limit > 0 && seq >= self.limit {
+                    return None;
+                }
+                if let Some(mut next) = next {
+                    *next = slot + self.interval;
+                }
+                (Some(seq), slot)
+            }
+        };
+        if slot > Instant::now() {
+            tokio::time::sleep_until(slot.into()).await;
+        }
+        sequence.filter(|_| self.start_time().is_some())
+    }
+
+    fn start_time(&self) -> Option<Instant> {
+        let now = Instant::now();
+        (now < self.deadline).then_some(now)
+    }
+}
+
 async fn run_phase(
     args: &Args,
     client: &BenchClient,
@@ -274,14 +320,16 @@ async fn run_phase(
             .map(|_| AtomicU64::new(0))
             .collect::<Vec<_>>(),
     );
-    let issued = Arc::new(AtomicU64::new(0));
     let uid_seq = Arc::new(AtomicU64::new(0));
     let uid_count = (args.uid_count > 0).then_some(args.uid_count);
-    let pacer = (args.rate > 0).then(|| Arc::new(tokio::sync::Mutex::new(Instant::now())));
-    let interval = std::time::Duration::from_secs_f64(1.0 / args.rate.max(1) as f64);
     let start = Instant::now();
-    let deadline = start + duration;
-    let limit = args.requests;
+    let requests = Arc::new(PhaseRequests {
+        deadline: start + duration,
+        limit: args.requests,
+        next_sequence: AtomicU64::new(0),
+        next_slot: (args.rate > 0).then(|| Mutex::new(start)),
+        interval: Duration::from_secs_f64(1.0 / args.rate.max(1) as f64),
+    });
 
     let mut tasks = Vec::with_capacity(args.connections);
     for _ in 0..args.connections {
@@ -291,28 +339,12 @@ async fn run_phase(
         let hist = Arc::clone(&hist);
         let ok = Arc::clone(&ok);
         let failed = Arc::clone(&failed);
-        let issued = Arc::clone(&issued);
+        let requests = Arc::clone(&requests);
         let uid_seq = Arc::clone(&uid_seq);
-        let pacer = pacer.clone();
         let uid_prefix = args.uid_prefix.clone();
         let secret = args.secret.clone();
         tasks.push(tokio::spawn(async move {
-            while Instant::now() < deadline {
-                let seq = issued.fetch_add(1, Ordering::Relaxed);
-                if limit > 0 && seq >= limit {
-                    break;
-                }
-                if let Some(pacer) = &pacer {
-                    let mut guard = pacer.lock().await;
-                    let now = Instant::now();
-                    let slot = if *guard < now { now } else { *guard };
-                    *guard = slot + interval;
-                    drop(guard);
-                    let wait = slot.saturating_duration_since(Instant::now());
-                    if !wait.is_zero() {
-                        tokio::time::sleep(wait).await;
-                    }
-                }
+            while let Some(seq) = requests.next().await {
                 let op_idx = schedule[(seq as usize) % schedule.len()];
                 let op = &ops[op_idx];
                 let mut builder = Request::builder().method(op.method.as_str()).uri(&op.uri);
@@ -334,7 +366,9 @@ async fn run_phase(
                         break;
                     }
                 };
-                let started = Instant::now();
+                let Some(started) = requests.start_time() else {
+                    break;
+                };
                 match client.request(req).await {
                     Ok(resp) => {
                         let status = resp.status();
