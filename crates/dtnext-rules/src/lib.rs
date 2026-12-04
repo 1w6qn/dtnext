@@ -20,14 +20,15 @@ pub mod system_push;
 
 mod activities;
 pub use activities::{
-    act11d0, act12d6, act12side, act13d5, act13side,
-    act17side, act19side, act20side, act21side, act24side,
-    act25side, act27side, act29side, act32side, act35side,
-    act36side, act38side, act3d0, act42d0, act42side,
-    act44side, act45side, act46side, act54side, act55side,
-    act5d0, act9d0, act_dp, activity_checkin, april_fool,
-    arcade, arkodc, backflow, default_activity, halfidle, open_server,
-    template_trap,
+    attendance::{activity_checkin, backflow, open_server},
+    events::{act3d0, act5d0, act9d0, act11d0, act12d6, act13d5, act42d0, act_dp},
+    shared::template_trap,
+    side_story::{
+        act12side, act13side, act17side, act19side, act20side, act21side, act24side,
+        act25side, act27side, act29side, act32side, act35side, act36side, act38side,
+        act42side, act44side, act45side, act46side, act54side, act55side,
+    },
+    standalone::{april_fool, arcade, arkodc, default_activity, halfidle},
 };
 
 mod game_modes;

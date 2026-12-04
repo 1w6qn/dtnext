@@ -4,7 +4,7 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
+use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use crate::battle::{self, StandardBattleStage};
 use crate::grant::RewardBundle;
 use crate::RuleError;
