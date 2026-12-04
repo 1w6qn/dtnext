@@ -1,6 +1,4 @@
-//! DoctorateNext 核心：配置、时钟、错误、协议响应构造。
-//!
-//! M0 只包含 server_time 所需的最小能力；后续由 contract 生成器替换 respond 模块。
+//! DoctorateNext 核心：配置、时钟、错误与管理命令类型。
 
 pub mod clock;
 pub mod ops_backup;
@@ -12,7 +10,6 @@ pub mod config;
 pub mod error;
 pub mod plugin_catalog;
 pub mod plugin_repository;
-pub mod respond;
 
 pub use clock::Clock;
 pub use config::{Config, ManageConfig};

@@ -4,7 +4,7 @@
 //! - 根/game 路由: {"status":0,"msg":"OK","data":{"serverTime":<n>,"isHoliday":false}}
 //! - auth 路由:    {"status":0,"type":"A","msg":"OK","data":{...}}
 //!
-//! 注意：这里手工定序。后续契约生成器产出通用编码器后，本模块作为 golden 基准保留。
+//! 两条路由共享时间来源，但有不同的外层字段；保留既有字段顺序。
 
 /// server_time 响应体（无 type 字段，根/game 路由）。
 pub fn server_time_body(server_time: i64) -> Vec<u8> {
