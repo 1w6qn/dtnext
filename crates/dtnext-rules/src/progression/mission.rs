@@ -180,8 +180,9 @@ pub fn confirm_activity_missions(
         }
         crate::autochess_verify1::ID => crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim),
         crate::halfidle::ID => halfidle::confirm(state, pkg, now, claim),
-        crate::arkodc::ACTIVITY_ID => act53side::confirm(state, pkg, now, claim),
-        crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
+        crate::arkodc::ACTIVITY_ID | crate::act54side::ID => {
+            confirm_activity_group(state, pkg, now, activity_id, claim)
+        }
         crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
         crate::mainline_bp::ID => crate::mainline_bp::claim_missions(state, pkg, now, claim),
         id if crate::mainss::is_activity(pkg, id) => mainss::confirm(state, pkg, now, id, claim),
@@ -194,6 +195,29 @@ pub fn confirm_activity_missions(
         crate::multiplay_verify2::ID => multiplay_verify2::confirm(state, pkg, now, claim),
         _ => Ok(MissionOutcome::default()),
     }
+}
+
+fn confirm_activity_group(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+    claim: ActivityClaim<'_>,
+) -> Result<MissionOutcome, RuleError> {
+    let mut out = MissionOutcome::default();
+    let Some((group, missions)) = activity_missions(pkg, activity_id) else {
+        return Ok(out);
+    };
+    let mut one = [String::new()];
+    let mut seen = HashSet::new();
+    for id in activity_claim_ids(activity_id, claim, &group, &mut one) {
+        if seen.insert(id) {
+            if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
+                confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn activity_claim_ids<'a>(
@@ -239,9 +263,6 @@ const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// 干员职业枚举：`character_table.Characters[].Profession` 是 int 枚举（实测 Amiya=32=CASTER），
 /// 不是字符串（旧实现读 str 恒空 ⇒ 带职业筛选的 HasChar 任务永远无法完成）。
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
-const FAVOR_TABLE: &str = "favor_table";
-const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
-const DEFAULT_MAX_FAVOR: i64 = 25570;
 
 pub const MISSION_STATE_LOCKED: i64 = 1;
 pub const MISSION_STATE_ACTIVE: i64 = 2;
@@ -1319,36 +1340,6 @@ fn add_progress_where(
     Ok(touched)
 }
 
-/// 信赖点 → 显示百分比（favor_table.FavorFrames；到 MaxFavor 为 200）。
-///
-/// 与勋章引擎同口径：最大值为 200%，帧表向下取最近一档。
-fn favor_percent_of(pkg: &Package, favor_point: i64) -> i64 {
-    let Some(root) = pkg.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
-        return 0;
-    };
-    let max_favor = root.i64("MaxFavor").unwrap_or(DEFAULT_MAX_FAVOR);
-    if favor_point >= max_favor {
-        return 200;
-    }
-    let Some(frames) = root.list("FavorFrames") else {
-        return 0;
-    };
-    let mut percent = 0;
-    for index in 0..frames.len() {
-        let Some(frame) = frames.table(index) else {
-            continue;
-        };
-        let Some(data) = frame.table("Data") else {
-            continue;
-        };
-        let need = data.i64("FavorPoint").unwrap_or(i64::MAX);
-        if favor_point >= need {
-            percent = data.i64("Percent").unwrap_or(percent);
-        }
-    }
-    percent
-}
-
 /// 状态回算：信赖达到 Param[2]% 的干员数（`CharIntimacy`）。
 fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
     // Param = [占位, 目标干员数, 信赖百分比阈值]
@@ -1371,7 +1362,7 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
             .get("favorPoint")
             .and_then(serde_json::Value::as_i64)
             .unwrap_or(0);
-        if favor_percent_of(pkg, point) >= need {
+        if super::favor::percent(pkg, point) >= need {
             matched += 1;
         }
     }

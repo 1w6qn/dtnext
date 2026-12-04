@@ -25,14 +25,11 @@ pub const HANDBOOK_TABLE: &str = "handbook_info_table";
 pub const HANDBOOK_CLASS: &str = "clz_Torappu_HandbookInfoTable";
 pub const MEDAL_TABLE: &str = "medal_table";
 pub const MEDAL_CLASS: &str = "clz_Torappu_MedalData";
-pub const FAVOR_TABLE: &str = "favor_table";
-pub const FAVOR_CLASS: &str = "clz_Torappu_FavorTable";
+pub use super::favor::{FAVOR_CLASS, FAVOR_TABLE};
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 pub const MISSION_COND_ENUM: &str = "enum__Torappu_SpCharMissionCondType";
 pub const UNLOCK_TYPE_ENUM: &str = "enum__Torappu_DataUnlockType";
 pub const CHAR_STORY_UNLOCK_TEMPLATE: &str = "CharStoryUnlock";
-/// 信赖上限兜底（favor_table.MaxFavor 缺省值）。
-const DEFAULT_MAX_FAVOR: i64 = 25570;
 
 /// 异格任务领奖结果。
 #[derive(Debug, Clone, Default)]
@@ -188,29 +185,6 @@ pub fn get_sp_char_mission_reward(
     })
 }
 
-/// 信赖显示值（0~200）→ 存档内部 favorPoint（favor_table.FavorFrames）。
-fn favor_point_for(package: &Package, favor: i64) -> i64 {
-    if let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) {
-        if let Some(frames) = root.list("FavorFrames") {
-            for index in 0..frames.len() {
-                let Some(frame) = frames.table(index) else {
-                    continue;
-                };
-                let Some(data) = frame.table("Data") else {
-                    continue;
-                };
-                let percent = data.i64("Percent").unwrap_or(-1);
-                if percent >= favor {
-                    return data.i64("FavorPoint").unwrap_or(0);
-                }
-            }
-        }
-        let max_favor = root.i64("MaxFavor").unwrap_or(DEFAULT_MAX_FAVOR);
-        return ((favor as f64 / 200.0) * max_favor as f64).ceil() as i64;
-    }
-    ((favor as f64 / 200.0) * DEFAULT_MAX_FAVOR as f64).ceil() as i64
-}
-
 /// 密录解锁条件里的 AWAKE/FAVOR 校验；返回未满足时的错误。
 fn check_unlock_params(
     package: &Package,
@@ -251,7 +225,7 @@ fn check_unlock_params(
                     .str("UnlockParam1")
                     .and_then(|text| text.trim().parse::<i64>().ok())
                     .unwrap_or(0);
-                let need = favor_point_for(package, favor);
+                let need = super::favor::points_for_percent(package, favor);
                 if character.favor_point < need {
                     return Err(RuleError::bad_request(format!(
                         "密录 {story_id} 需信赖 {favor}（当前信赖点数 {}/{need}）",

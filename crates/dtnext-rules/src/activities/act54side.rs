@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
+use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -41,6 +42,14 @@ const REWARD_CLAIMED: i64 = 2;
 const SAVE: [&str; 3] = ["activity", TYPE, ID];
 pub(crate) const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
 const SHOP_COIN: [&str; 3] = ["tshop", SHOP, "coin"];
+pub(crate) const WALLET: ActivityWallet<'static> = ActivityWallet {
+    shop: SHOP,
+    token: COIN,
+    activity_coin: COIN_PATH,
+    mirror: ActivityMirror::ExistingBalance,
+    init: WalletInit::CreateMissingShop,
+    invalid_balance: "校园商店余额无效",
+};
 
 pub fn stage_belongs(stage: &str) -> bool {
     stage.starts_with(STAGE_PREFIX)
@@ -67,46 +76,6 @@ pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
     FAVOR.contains(&char_id) && stage_open(package, stage, started_at)
-}
-
-pub(crate) fn sync_currency(state: &mut PlayerState) -> Result<(), RuleError> {
-    credit_currency(state, 0)
-}
-
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
-    if reward.id != COIN {
-        return Ok(false);
-    }
-    credit_currency(state, reward.count)?;
-    Ok(true)
-}
-
-fn credit_currency(state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
-    let shop = state.get_i64(&SHOP_COIN);
-    let activity = state.get_i64(&COIN_PATH);
-    // 早期实现将旧磁带发进通用仓库。迁入活动余额后移除原库存。
-    let legacy = state.inventory_count(COIN).max(0);
-    let balance = shop
-        .or(activity)
-        .unwrap_or(0)
-        .checked_add(legacy)
-        .and_then(|balance| balance.checked_add(count))
-        .filter(|&balance| balance >= 0)
-        .ok_or_else(|| RuleError::internal("校园商店余额无效"))?;
-    if !state.contains(&["tshop", SHOP]) {
-        state.set_value(&["tshop", SHOP], json!({"info": [], "progressInfo": {}}))?;
-    }
-    state.set_i64(&SHOP_COIN, balance)?;
-    if activity.is_some() {
-        state.set_i64(&COIN_PATH, balance)?;
-    }
-    if legacy > 0 {
-        state.remove_value_with_delta(&["inventory", COIN])?;
-    }
-    Ok(())
 }
 
 struct Activity<'a> {
@@ -394,7 +363,7 @@ pub fn refresh(
     let mut events = Vec::new();
     refresh_progress(&mut progress, state, &activity, now, &mut events);
     let mut update = save(state, previous, progress, events)?;
-    sync_currency(state)?;
+    WALLET.credit(state, 0)?;
     crate::mission::refresh_act54side_missions(state, package, now)?;
     update.changed = before != state.version();
     Ok(update)

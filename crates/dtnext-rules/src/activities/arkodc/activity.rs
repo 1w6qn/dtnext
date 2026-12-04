@@ -1,5 +1,6 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{json, Value};
 
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
@@ -12,7 +13,14 @@ use super::{
 };
 
 const COIN_ID: &str = "act53side_token_photo";
-const SHOP_COIN: [&str; 3] = ["tshop", SHOP_ID, "coin"];
+pub(crate) const WALLET: ActivityWallet<'static> = ActivityWallet {
+    shop: SHOP_ID,
+    token: COIN_ID,
+    activity_coin: COIN_PATH,
+    mirror: ActivityMirror::Always,
+    init: WalletInit::CreateMissingShop,
+    invalid_balance: "旅行者的背包余额无效",
+};
 const CAMPAIGN_COUNT: [&str; 4] = ["activity", ACTIVITY_TYPE, ACTIVITY_ID, "campaignCnt"];
 const FAVOR: [&str; 4] = [
     "char_1015_aglna2",
@@ -56,7 +64,7 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
 }
 
 pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
-    sync_currency(state)?;
+    WALLET.credit(state, 0)?;
     if !state.contains(&CAMPAIGN_COUNT) {
         state.set_i64(&CAMPAIGN_COUNT, 0)?;
     }
@@ -79,44 +87,6 @@ pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> Result<(
                 }
             }
         }
-    }
-    Ok(())
-}
-
-pub(crate) fn sync_currency(state: &mut PlayerState) -> Result<(), RuleError> {
-    credit_currency(state, 0)
-}
-
-pub(crate) fn grant_currency(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-) -> Result<bool, RuleError> {
-    if reward.id != COIN_ID {
-        return Ok(false);
-    }
-    credit_currency(state, reward.count)?;
-    Ok(true)
-}
-
-fn credit_currency(state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
-    let shop = state.get_i64(&SHOP_COIN);
-    let activity = state.get_i64(&COIN_PATH);
-    // 旧发奖路径把道具单独发到仓库。两个活动余额是镜像，仓库余额只迁入一次。
-    let inventory = state.inventory_count(COIN_ID).max(0);
-    let balance = shop
-        .or(activity)
-        .unwrap_or(0)
-        .checked_add(inventory)
-        .and_then(|balance| balance.checked_add(count))
-        .filter(|&balance| balance >= 0)
-        .ok_or_else(|| RuleError::internal("旅行者的背包余额无效"))?;
-    if !state.contains(&["tshop", SHOP_ID]) {
-        state.set_value(&["tshop", SHOP_ID], json!({"info": [], "progressInfo": {}}))?;
-    }
-    state.set_i64(&SHOP_COIN, balance)?;
-    state.set_i64(&COIN_PATH, balance)?;
-    if inventory > 0 {
-        state.remove_value_with_delta(&["inventory", COIN_ID])?;
     }
     Ok(())
 }

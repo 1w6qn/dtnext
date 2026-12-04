@@ -6,8 +6,8 @@ mod drops;
 mod story;
 
 pub(crate) use activity::{
-    adjust_drops, entered, favor_bonus, grant_currency, on_stage_clear, record_campaign,
-    stage_open, standard_stage, sync_currency,
+    adjust_drops, entered, favor_bonus, on_stage_clear, record_campaign,
+    stage_open, standard_stage, WALLET,
 };
 pub use activity::{rewarding, stage_belongs};
 pub(crate) use drops::roll_drops;
