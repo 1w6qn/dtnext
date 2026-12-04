@@ -99,8 +99,7 @@ fn stage_package(
             }
             let package = packages.remove(0).path();
             check_complete_package(&package)?;
-            crate::index_package(&package, &schemas)?;
-            check_indexes(&package, &schemas)?;
+            crate::index_package(&package, &schemas)?.require_complete()?;
             crate::verify(&package)?;
             dtnext_data::Package::open(&package)?;
             manifest.package = Some(format!(
