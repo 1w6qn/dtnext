@@ -1,15 +1,14 @@
 //! 「揭幕者们」与「雪山降临1101」首开、复刻的关卡通关任务。
 
 use super::{
-    activity_claim_ids, activity_missions, activity_reward_window_open, conditions_met,
-    confirm_loaded_activity_mission, evaluate_value, group_unlocked, param_at, progress_of,
+    activity_missions, activity_reward_window_open, conditions_met, confirm_activity_group,
+    evaluate_value, group_unlocked, param_at, progress_of,
     set_node, stage_state, state_of, target_of, ActivityClaim, GroupDef, MissionDef,
     MissionOutcome, MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED,
 };
 use crate::{act38side, act46side, medal_progress, RuleError};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StageMissionActivity {
@@ -113,24 +112,10 @@ impl StageMissionActivity {
         edition: &str,
         claim: ActivityClaim<'_>,
     ) -> Result<MissionOutcome, RuleError> {
-        let mut out = MissionOutcome::default();
         if self.open_edition(state, pkg, now, true) != Some(edition) {
-            return Ok(out);
+            return Ok(MissionOutcome::default());
         }
-        let Some((group, missions)) = activity_missions(pkg, edition) else {
-            return Ok(out);
-        };
-        let mut one = [String::new()];
-        let mut seen = HashSet::new();
-        for id in activity_claim_ids(edition, claim, &group, &mut one)
-            .iter()
-            .filter(|id| seen.insert(*id))
-        {
-            if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-                confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
-            }
-        }
-        Ok(out)
+        confirm_activity_group(state, pkg, now, edition, claim)
     }
 
     pub(super) fn can_refresh_for_claim(

@@ -36,6 +36,7 @@ pub(crate) mod currency;
 pub mod arkodc;
 pub mod default_activity;
 pub mod halfidle;
+mod milestone;
 pub mod open_server;
 mod sidestory;
 pub mod template_trap;

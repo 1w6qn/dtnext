@@ -67,6 +67,7 @@ mod act46side;
 mod autochess_season;
 mod autochess_verify1;
 mod battle;
+mod edition_params;
 
 pub use battle::{
     apply_battle_counters, apply_battle_medal_vals, apply_battle_medals, prepare_battle_medal_replay,
@@ -3781,16 +3782,14 @@ fn lone_trail_original_params(pkg: &Package, id: &str, params: &mut Vec<String>)
 
     match id {
         "medal_activity_25side_02" => {
-            if let Some(end) = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)
-                .and_then(|row| row.i64("RewardEndTime"))
-            {
+            if let Some(end) = edition_params::reward_deadline(pkg, ORIGINAL) {
                 if let Some(deadline) = params.get_mut(1) {
-                    *deadline = end.to_string();
+                    *deadline = end;
                 }
             }
         }
         "medal_activity_25side_03" => {
-            *params = vec![ORIGINAL.into(), "act25side_token_fdrchips".into(), "4000".into()];
+            *params = edition_params::coin_cost(ORIGINAL, "act25side_token_fdrchips", 4_000).into();
         }
         "medal_activity_25side_05" => {
             if let Some(ids) = params.first_mut() {
@@ -3815,9 +3814,8 @@ fn gunsmith_original_params(pkg: &Package, id: &str, params: &mut [String]) {
             }
         }
         ("medal_activity_42side_03", [edition, coin, amount, ..]) if edition == RERUN => {
-            *edition = ORIGINAL.to_owned();
-            *coin = "act42side_token_pacifier".to_owned();
-            *amount = "4000".to_owned();
+            [*edition, *coin, *amount] =
+                edition_params::coin_cost(ORIGINAL, "act42side_token_pacifier", 4_000);
         }
         ("medal_activity_42side_05", [missions, ..]) => {
             *missions = missions.replace("42sreActivity_", "42sideActivity_");
@@ -3831,7 +3829,9 @@ fn gunsmith_original_params(pkg: &Package, id: &str, params: &mut [String]) {
 
 fn wolumonde_original_params(def: &MedalDef) -> Option<Vec<String>> {
     match def.id.as_str() {
-        "medal_activity_11d0_09" => Some(vec!["act11d0".into(), "act11d0_token_currency".into(), "4000".into()]),
+        "medal_activity_11d0_09" => {
+            Some(edition_params::coin_cost("act11d0", "act11d0_token_currency", 4_000).into())
+        }
         "medal_activity_11d0_10" | "medal_activity_11d0_11" => {
             let mut params = def.params.clone();
             let missions = params.first_mut()?;
@@ -3847,16 +3847,13 @@ fn act19side_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String
 
     match def.id.as_str() {
         "medal_activity_19side_03" => {
-            let end = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?.i64("RewardEndTime")?;
-            Some(vec![def.params.first()?.clone(), end.to_string()])
+            let end = edition_params::reward_deadline(pkg, ORIGINAL)?;
+            Some(vec![def.params.first()?.clone(), end])
         }
         "medal_activity_19side_04" => {
-            Some(vec![ORIGINAL.into(), "act19side_token_reagents".into(), "4000".into()])
+            Some(edition_params::coin_cost(ORIGINAL, "act19side_token_reagents", 4_000).into())
         }
-        "medal_activity_19side_05" => {
-            let group = crate::mission::activity_group(pkg, ORIGINAL)?;
-            Some(vec![group.mission_ids.join(";"), group.mission_ids.len().to_string()])
-        }
+        "medal_activity_19side_05" => edition_params::mission_group(pkg, ORIGINAL, None),
         _ => None,
     }
 }
@@ -3881,14 +3878,13 @@ fn ideal_city_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<Strin
     let id = crate::act20side::ORIGINAL;
     match def.id.as_str() {
         "medal_activity_20side_02" => {
-            let end = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?.i64("RewardEndTime")?;
-            Some(vec![def.params.first()?.clone(), end.to_string()])
+            let end = edition_params::reward_deadline(pkg, id)?;
+            Some(vec![def.params.first()?.clone(), end])
         }
-        "medal_activity_20side_03" => Some(vec![id.into(), crate::act20side::coin(id)?.into(), "4000".into()]),
-        "medal_activity_20side_04" => {
-            let missions = crate::mission::activity_group(pkg, id)?.mission_ids.join(";");
-            Some(vec![missions, "50".into()])
+        "medal_activity_20side_03" => {
+            Some(edition_params::coin_cost(id, crate::act20side::coin(id)?, 4_000).into())
         }
+        "medal_activity_20side_04" => edition_params::mission_group(pkg, id, Some(50)),
         _ => None,
     }
 }
@@ -3899,11 +3895,12 @@ fn siracusano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<Strin
     match def.id.as_str() {
         "medal_activity_21side_03" => {
             let mut params = def.params.clone();
-            *params.get_mut(1)? = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?
-                .i64("RewardEndTime")?.to_string();
+            *params.get_mut(1)? = edition_params::reward_deadline(pkg, ORIGINAL)?;
             Some(params)
         }
-        "medal_activity_21side_04" => Some(vec![ORIGINAL.into(), ORIGINAL_COIN.into(), "4000".into()]),
+        "medal_activity_21side_04" => {
+            Some(edition_params::coin_cost(ORIGINAL, ORIGINAL_COIN, 4_000).into())
+        }
         "medal_activity_21side_05" => {
             let mut params = def.params.clone();
             let missions = params.first_mut()?;
@@ -3918,13 +3915,10 @@ fn volcano_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>>
     let id = crate::act27side::ORIGINAL;
     match def.id.as_str() {
         "medal_activity_27side_02" => {
-            let end = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, id)?.i64("RewardEndTime")?;
-            Some(vec![def.params.first()?.clone(), end.to_string()])
+            let end = edition_params::reward_deadline(pkg, id)?;
+            Some(vec![def.params.first()?.clone(), end])
         }
-        "medal_activity_27side_04" => {
-            let missions = crate::mission::activity_group(pkg, id)?.mission_ids;
-            Some(vec![missions.join(";"), missions.len().to_string()])
-        }
+        "medal_activity_27side_04" => edition_params::mission_group(pkg, id, None),
         _ => None,
     }
 }
@@ -3934,15 +3928,13 @@ fn tuning_original_params(pkg: &Package, def: &MedalDef) -> Option<Vec<String>> 
 
     match def.id.as_str() {
         "medal_activity_29side_02" => {
-            let deadline = pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)?
-                .i64("RewardEndTime")?;
-            Some(vec![def.params.first()?.clone(), deadline.to_string()])
+            let deadline = edition_params::reward_deadline(pkg, ORIGINAL)?;
+            Some(vec![def.params.first()?.clone(), deadline])
         }
-        "medal_activity_29side_03" => Some(vec![ORIGINAL.into(), "act29side_token_erin".into(), "4000".into()]),
-        "medal_activity_29side_05" => {
-            let group = crate::mission::activity_group(pkg, ORIGINAL)?;
-            Some(vec![group.mission_ids.join(";"), group.mission_ids.len().to_string()])
+        "medal_activity_29side_03" => {
+            Some(edition_params::coin_cost(ORIGINAL, "act29side_token_erin", 4_000).into())
         }
+        "medal_activity_29side_05" => edition_params::mission_group(pkg, ORIGINAL, None),
         "medal_activity_29side_06" => Some(vec![ORIGINAL.into(), "20".into()]),
         "medal_activity_29side_10" | "medal_activity_29side_105" => {
             Some(vec![ORIGINAL.into(), def.params.get(1)?.clone()])

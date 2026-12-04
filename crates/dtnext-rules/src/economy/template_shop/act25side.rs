@@ -238,7 +238,8 @@ pub(crate) fn replicate_furniture(
     package: &Package,
     reward: &RewardBundle,
 ) -> Result<Vec<RewardBundle>, RuleError> {
-    let Some((limit, value)) = furniture_exchange(package, &reward.id) else {
+    let Some((limit, value)) = super::positive_replication_exchange(package, RERUN, &reward.id)
+    else {
         return Ok(vec![reward.clone()]);
     };
     let owned = state
@@ -256,21 +257,4 @@ pub(crate) fn replicate_furniture(
     .into_iter()
     .filter(|reward| reward.count > 0)
     .collect())
-}
-
-fn furniture_exchange(package: &Package, id: &str) -> Option<(i64, i64)> {
-    let rows = package
-        .record("replicate_table", "Replications", RERUN)?
-        .list("ReplicateList")?;
-    (0..rows.len()).find_map(|index| {
-        let row = rows.table(index)?;
-        let item = row.table("Item")?;
-        let currency = row.table("ReplicateTokenItem")?;
-        if item.str("Id") != Some(id) || currency.str("Id") != Some("REP_COIN") {
-            return None;
-        }
-        let limit = item.i64("Count").filter(|count| *count > 0)?;
-        let value = currency.i64("Count").filter(|count| *count > 0)?;
-        Some((limit, value))
-    })
 }

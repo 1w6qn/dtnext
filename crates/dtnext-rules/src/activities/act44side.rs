@@ -9,8 +9,9 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_set};
-use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use crate::grant::RewardBundle;
 use crate::RuleError;
+use super::milestone;
 
 pub use battle::stage_belongs;
 pub(crate) use battle::{
@@ -345,39 +346,28 @@ pub fn claim(
         return Err(RuleError::bad_request("成交回馈未开放"));
     }
     let points = milestone_points(state, activity_id).unwrap_or(0);
-    if milestone_id.is_some_and(|id| {
-        !activity
-            .milestones
-            .iter()
-            .any(|row| row.id == id && row.points <= points)
-    }) {
+    if !milestone::request_reachable(&activity.milestones, milestone_id, points) {
         return Err(RuleError::bad_request("奖励档位不存在或宝物袋不足"));
     }
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
-    let mut got: Vec<String> = state
+    let got: Vec<String> = state
         .get(&got_path)
         .filter(|value| !value.is_null())
         .map(serde_json::from_value)
         .transpose()
         .map_err(invalid_game)?
         .unwrap_or_default();
-    let mut milestone_list = Vec::new();
-    let mut rewards = Vec::new();
-    for row in activity.milestones {
-        if row.points > points
-            || got.contains(&row.id)
-            || milestone_id.is_some_and(|id| id != row.id)
-        {
-            continue;
-        }
-        rewards.extend(replicate_reward(state, package, activity_id, &row.reward)?);
-        milestone_list.push(row.id);
-    }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !milestone_list.is_empty() {
-        got.extend(milestone_list.iter().cloned());
-        state.set_value(&got_path, json!(got))?;
-    }
+    let (milestone_list, items) = milestone::grant_reached(
+        state,
+        package,
+        now,
+        &got_path,
+        got,
+        activity.milestones,
+        milestone_id,
+        points,
+        |state, reward| replicate_reward(state, package, activity_id, reward),
+    )?;
     Ok(Claim {
         milestone_list,
         items,
