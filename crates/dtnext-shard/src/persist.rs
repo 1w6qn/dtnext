@@ -44,6 +44,19 @@ where
     changed
 }
 
+/// 在各收据完成版本、分区及形状校验后，一次发布冻结的分区值。
+pub(super) fn apply_partitions(
+    state: &mut PlayerState,
+    parts: &Map<String, Value>,
+) -> anyhow::Result<()> {
+    let mut staged = state.fork();
+    for (key, value) in parts {
+        staged.set_value(&[key], value.clone())?;
+    }
+    *state = staged;
+    Ok(())
+}
+
 /// 加载期玩家字段修复：version=1 + 冻结分区 patch（含隐藏的原值备份）。
 pub const OP_SAVE_REPAIR: u16 = 271;
 /// WAL 操作码：syncData（重放 = 判新会话写 lastOnlineTs/pushFlags.status、跨天刷新任务与勋章，见 apply_record）。
@@ -479,11 +492,11 @@ pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
 pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
 /// /campaignV2/battleFinish（通用战斗内核）。
 pub const OP_CAMPAIGN_V2_BATTLE_FINISH: u16 = 195;
-/// /quest/battleStart（通用战斗内核）。
+/// /quest/battleStart 是分区提交的操作标识。原事件帧已退役。
 pub const OP_QUEST_BATTLE_START: u16 = 196;
-/// /quest/battleFinish（通用战斗内核）。
+/// /quest/battleFinish 是分区提交的操作标识。原事件帧已退役。
 pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
-/// /quest/saveBattleReplay（payload {stageId,battleReplay}）。
+/// /quest/saveBattleReplay（questVersion=2 的分区收据）。
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
 /// 退役：旧符文开战日志，编号保留。
 pub const OP_RUNE_BATTLE_START: u16 = 200;

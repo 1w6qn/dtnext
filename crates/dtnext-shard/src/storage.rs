@@ -407,9 +407,7 @@ impl ShardStore {
             .map(|records| wal::load_pending(uid, records, base_seq))
             .transpose()?
             .unwrap_or_default();
-        for record in &records {
-            replay::validate_pending_format(record)?;
-        }
+        replay::validate_pending_formats(&records)?;
         // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
         // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
         let migrated = dtnext_rules::migrate_extensions(&mut state);

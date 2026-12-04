@@ -84,11 +84,5 @@ pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
         .get("partitions")
         .and_then(Value::as_object)
         .context("missing april partitions")?;
-    let mut staged = state.fork();
-    for (key, value) in parts {
-        // 与现场提交相同的结果分区；不使用当前内容包/时钟重新抽素材或发奖励。
-        staged.set_value(&[key], value.clone())?;
-    }
-    *state = staged;
-    Ok(())
+    persist::apply_partitions(state, parts)
 }

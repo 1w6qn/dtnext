@@ -185,7 +185,6 @@ pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
         .get("partitions")
         .and_then(Value::as_object)
         .context("missing gallery partitions")?;
-    let mut staged = state.fork();
     for (key, value) in parts {
         anyhow::ensure!(
             matches!(
@@ -204,8 +203,6 @@ pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
             ) && value.is_object(),
             "invalid gallery receipt partition"
         );
-        staged.set_value(&[key], value.clone())?;
     }
-    *state = staged;
-    Ok(())
+    persist::apply_partitions(state, parts)
 }

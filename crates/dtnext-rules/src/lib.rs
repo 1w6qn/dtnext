@@ -94,7 +94,7 @@ pub use battle::{
     load_battle_replay as quest_get_battle_replay,
     paradox_meta, replay_stage_for_battle as quest_replay_stage_for_battle,
     resolve_stage as resolve_battle_stage, save_battle_replay as quest_save_battle_replay,
-    save_battle_replay_replay as quest_save_battle_replay_replay, BattleStartOptions,
+    BattleStartOptions,
     FinishReplay as StandardBattleFinishReplay, MiniBattleStart, ParadoxAddon, ParadoxMeta,
     StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
     StartWrites as StandardBattleStartWrites,
