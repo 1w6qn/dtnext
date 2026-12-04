@@ -8,35 +8,15 @@ use super::{
 
 impl ShardWorker {
     pub(super) fn refresh_main_buff(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if main_buff::needs_refresh(state, &package, now) {
-            self.commit_user_request_checked(uid, now, persist::OP_MAIN_BUFF, |player, _| {
-                main_buff::refresh(&mut player.player, &package, now)?;
-                Self::tower_bytes(Vec::new())
-            })?;
-        }
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_MAIN_BUFF, main_buff::needs_refresh, main_buff::refresh,
+        )
     }
 
     pub(super) fn refresh_collection(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        if !collection::needs_refresh(
-            &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player,
-            &package,
-            now,
-        ) {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_COLLECTION, |player, _| {
-            collection::refresh(&mut player.player, &package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_COLLECTION, collection::needs_refresh, collection::refresh,
+        )
     }
 
     pub(super) fn claim_collection_rewards(
@@ -72,11 +52,7 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACTIVITY_MISSION, |player, _| {
-            mission_only::refresh(&mut player.player, &package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACTIVITY_MISSION, mission_only::refresh)
     }
 
     pub(super) fn confirm_activity_mission(

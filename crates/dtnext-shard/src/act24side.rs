@@ -21,7 +21,7 @@ pub(super) fn with_unlock_push(
 
 impl ShardWorker {
     pub(super) fn refresh_act24side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_sidestory(uid, now, persist::OP_ACT24SIDE, act24side::refresh)
+        self.commit_activity_refresh(uid, now, persist::OP_ACT24SIDE, act24side::refresh)
     }
 
     pub(super) fn act24side_command(

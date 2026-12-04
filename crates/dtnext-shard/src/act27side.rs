@@ -13,7 +13,7 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.refresh_sidestory(uid, now, persist::OP_ACT27SIDE, |state, package, now| {
+        self.commit_activity_refresh(uid, now, persist::OP_ACT27SIDE, |state, package, now| {
             act27side::refresh(state, package, now, None)
         })
     }

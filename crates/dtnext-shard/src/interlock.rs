@@ -1,22 +1,14 @@
 use dtnext_rules::{interlock, StandardBattleFinishOutcome};
 use serde_json::{json, to_vec};
 
-use super::{anyhow_to_shard, persist, random_battle_id, response};
+use super::{persist, random_battle_id, response};
 use super::{InterlockCommand, PlayerWorker, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_interlock(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if interlock::needs_refresh(state, &package, now) {
-            self.commit_user_request_checked(uid, now, persist::OP_INTERLOCK, |player, _| {
-                interlock::refresh(&mut player.player, &package, now)?;
-                Self::tower_bytes(Vec::new())
-            })?;
-        }
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_INTERLOCK, interlock::needs_refresh, interlock::refresh,
+        )
     }
 
     pub(super) fn interlock_command(

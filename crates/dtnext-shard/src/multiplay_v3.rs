@@ -12,13 +12,7 @@ impl ShardWorker {
         if self.resources.package.is_none() {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_V3, |player, package| {
-            if let Some(package) = package {
-                multiplay_v3::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY_V3, multiplay_v3::refresh)
     }
 
     pub(super) fn multiplay_v3_command(

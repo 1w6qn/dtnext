@@ -12,7 +12,7 @@ enum ResponseShape {
 
 impl ShardWorker {
     pub(super) fn refresh_act13side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_sidestory(uid, now, persist::OP_ACT13SIDE, act13side::refresh)
+        self.commit_activity_refresh(uid, now, persist::OP_ACT13SIDE, act13side::refresh)
     }
 
     pub(super) fn act13side_command(

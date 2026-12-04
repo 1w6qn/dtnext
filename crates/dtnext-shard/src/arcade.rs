@@ -8,13 +8,7 @@ use super::{
 
 impl ShardWorker {
     pub(super) fn refresh_arcade(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ARCADE, |player, package| {
-            if let Some(package) = package {
-                arcade::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ARCADE, arcade::refresh)
     }
 
     pub(super) fn arcade_command(

@@ -2,25 +2,13 @@ use bytes::Bytes;
 use dtnext_rules::fifth_anniv::{self, Command, Outcome};
 use serde_json::to_vec;
 
-use super::{anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
+use super::{persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_fifth_anniv(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !fifth_anniv::needs_refresh(&mut player.player, &package, now) {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_FIFTH_ANNIV, |player, _| {
-            fifth_anniv::refresh(&mut player.player, &package, now)?;
-            Ok(ShardReply {
-                bytes: Bytes::new(),
-                gzip: false,
-            })
-        })?;
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_FIFTH_ANNIV, fifth_anniv::needs_refresh, fifth_anniv::refresh,
+        )
     }
 
     pub(super) fn fifth_anniv(
