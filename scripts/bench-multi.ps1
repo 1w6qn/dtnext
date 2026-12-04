@@ -12,8 +12,8 @@
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench-multi.ps1
 #   ... -Players 500 -Warmup 5 -Duration 10 -Connections 64
-#   ... -Mix config/bench-m2-mixed.json -ThresholdMs 20 -BuildingThresholdMs 20
-#   ... -Mix config/bench-m2-realtime.json -RealTime -Rate 1000
+#   ... -Mix config/bench/building-mixed.json -ThresholdMs 20 -BuildingThresholdMs 20
+#   ... -Mix config/bench/building-realtime.json -RealTime -Rate 1000
 param(
     [string]$Exe = "target/release/dtnext.exe",
     [string]$BenchExe = "target/release/dtnext-bench.exe",
@@ -28,7 +28,7 @@ param(
     [int]$BuildingThresholdMs = 20,
     [string]$SeedSave = "D:/develop/DoctorateTs/data/user/databases/1.json",
     [string]$LogDir = "tmp/logs-bench-multi",
-    [string]$Mix = "config/bench-m1-mixed.json",
+    [string]$Mix = "config/bench/account-sync.json",
     [switch]$RealTime,
     [long]$Rate = 0
 )
