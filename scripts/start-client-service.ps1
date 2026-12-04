@@ -203,7 +203,7 @@ function Save-State {
 }
 $pluginPath = Join-Path $GameDir 'dtnext-plugins.json'
 $appliedPluginHash = $null
-$configExisted = Test-Path -LiteralPath $pluginPath
+$snapshot = if (-not $ServiceOnly) { Read-ClientPluginConfig $pluginPath }
 try {
     Assert-ClientGameClosed $gameRunningMessage
     Assert-ClientUpdateComplete $loader
@@ -258,21 +258,7 @@ try {
     & (Join-Path $loader 'update-bridge.ps1') -GameDir $GameDir -BridgeDll $bridge.path -StatePath $InstallStatePath
     $state.status = 'service-ready'
     Save-State
-    $pluginConfig = if ($configExisted) {
-        try { Get-Content -LiteralPath $pluginPath -Raw | ConvertFrom-Json -AsHashtable }
-        catch { throw '现有插件配置无法解析，原文件保留，未启动游戏。' }
-    } else { @{ version = 1; plugins = @{} } }
-    if ($pluginConfig.version -ne 1 -or $pluginConfig.plugins -isnot [System.Collections.IDictionary]) {
-        throw '现有插件配置结构不兼容，原文件保留，未启动游戏。'
-    }
-    if ($configExisted) {
-        $beforeHash = Get-ClientFileHash $pluginPath
-        $state.configBackup = Join-Path $WorkDir ('backups/dtnext-plugins.' + $beforeHash + '.json')
-        if (-not (Test-Path -LiteralPath $state.configBackup)) {
-            Copy-Item -LiteralPath $pluginPath -Destination $state.configBackup
-        }
-        if ((Get-ClientFileHash $state.configBackup) -ne $beforeHash) { throw '原插件配置备份校验失败。' }
-    }
+    $pluginConfig = $snapshot.Config
     foreach ($id in @('local-service', 'network-monitor')) {
         if (-not $pluginConfig.plugins.Contains($id)) { $pluginConfig.plugins[$id] = @{} }
         if ($pluginConfig.plugins[$id] -isnot [System.Collections.IDictionary]) { throw ('插件配置分组无效：' + $id) }
@@ -283,8 +269,9 @@ try {
     $pluginConfig.plugins['network-monitor'].enabled = $true
     $pluginConfig.plugins['network-monitor'].captureBodies = $false
     Assert-ClientGameClosed $gameRunningMessage
-    Write-ClientAtomicText $pluginPath ($pluginConfig | ConvertTo-Json -Depth 32)
-    $appliedPluginHash = Get-ClientFileHash $pluginPath
+    $change = Write-ClientPluginConfig $snapshot (Join-Path $WorkDir 'backups')
+    $appliedPluginHash = $change.Hash
+    $state.configBackup = $change.Backup
     $state.pluginConfigSha256 = $appliedPluginHash
     Save-State
     Assert-ClientGameClosed $gameRunningMessage
@@ -299,14 +286,9 @@ try {
     Write-Output ('状态与日志：' + $statePath)
 } catch {
     $failure = $_
-    # Restore only this invocation's exact write, and never touch a running client.
-    if ($appliedPluginHash -and -not (Test-ClientGameRunning) -and
-        (Test-Path -LiteralPath $pluginPath) -and (Get-ClientFileHash $pluginPath) -eq $appliedPluginHash) {
-        if ($configExisted -and $state.configBackup) {
-            Write-ClientAtomicText $pluginPath ([IO.File]::ReadAllText($state.configBackup))
-        } elseif (-not $configExisted) {
-            Remove-Item -LiteralPath $pluginPath
-        }
+    if ($appliedPluginHash -and -not (Test-ClientGameRunning)) {
+        try { Restore-ClientPluginConfig $pluginPath $appliedPluginHash $snapshot.Hash $state.configBackup }
+        catch { Write-Warning $_.Exception.Message }
     }
     $state.status = 'failed'
     $state.error = $failure.Exception.Message

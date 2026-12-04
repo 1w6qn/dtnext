@@ -105,13 +105,6 @@ struct Desktop {
     plugin_id: Entity<InputState>,
     release_root: Entity<InputState>,
     asset_profile: Entity<InputState>,
-    history_search: Entity<InputState>,
-    history_activity: Entity<InputState>,
-    history_slot: Entity<InputState>,
-    history_day: Entity<InputState>,
-    history_rewards: bool,
-    history_standalone: bool,
-    history_starting_roster: bool,
     history: pages::history::HistoryPage,
     player_uid: Entity<InputState>,
     room_key: Entity<InputState>,
@@ -197,14 +190,7 @@ impl Desktop {
                 std::env::var("DTNEXT_GUI_RELEASEROOT").unwrap_or_else(|_| path_text(&releases)),
             ),
             asset_profile: input(window, cx, "可选：现有分发 TOML，不应用", empty.clone()),
-            history_search: input(window, cx, "搜索活动名称或 ID", empty.clone()),
-            history_activity: input(window, cx, "活动 ID", empty.clone()),
-            history_slot: input(window, cx, "存档槽名", "default".into()),
-            history_day: input(window, cx, "留空继续已有进度；否则 1–366", empty.clone()),
-            history_rewards: false,
-            history_standalone: false,
-            history_starting_roster: false,
-            history: Default::default(),
+            history: pages::history::HistoryPage::new(window, cx),
             player_uid: input(window, cx, "玩家 UID", empty.clone()),
             room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
             room_cursor: None,
@@ -239,10 +225,10 @@ impl Desktop {
             Field::PluginId => &self.plugin_id,
             Field::ReleaseRoot => &self.release_root,
             Field::AssetProfile => &self.asset_profile,
-            Field::HistorySearch => &self.history_search,
-            Field::HistoryActivity => &self.history_activity,
-            Field::HistorySlot => &self.history_slot,
-            Field::HistoryDay => &self.history_day,
+            Field::HistorySearch => &self.history.search,
+            Field::HistoryActivity => &self.history.activity,
+            Field::HistorySlot => &self.history.slot,
+            Field::HistoryDay => &self.history.day,
             Field::PlayerUid => &self.player_uid,
             Field::BackupId => &self.saves.backup_id,
             Field::ImportFile => &self.saves.import_file,
@@ -806,18 +792,18 @@ impl Render for Desktop {
                     .child(self.row("存档槽", Field::HistorySlot, None, cx))
                     .child(self.row("活动日", Field::HistoryDay, None, cx))
                     .child(div().flex().flex_wrap().gap_2()
-                        .child(button("history-root", if self.history_standalone { "存档：独立历史入口" } else { "存档：旧桌面入口" }, false, !busy)
-                            .on_click(cx.listener(|this, _, _, cx| { this.history_standalone = !this.history_standalone; cx.notify(); })))
-                        .child(button("history-phase", if self.history_rewards { "时段：领奖期" } else { "时段：活动进行期" }, false, !busy)
-                            .on_click(cx.listener(|this, _, _, cx| { this.history_rewards = !this.history_rewards; cx.notify(); })))
+                        .child(button("history-root", if self.history.standalone { "存档：独立历史入口" } else { "存档：旧桌面入口" }, false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| { this.history.standalone = !this.history.standalone; cx.notify(); })))
+                        .child(button("history-phase", if self.history.rewards { "时段：领奖期" } else { "时段：活动进行期" }, false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| { this.history.rewards = !this.history.rewards; cx.notify(); })))
                         .child(button("history-check", "检查所选活动", true, !busy && self.history_package().is_ok())
                             .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx)))))
                     .child(self.row("游戏安装目录", Field::GameDir, Some(("pick-history-game", true)), cx))
                     .child(div().flex().flex_wrap().gap_2()
-                        .child(button("history-roster", if self.history_starting_roster { "新槽：初始阵容" } else { "新槽：沿用主档阵容" }, false, !busy)
-                            .on_click(cx.listener(|this, _, _, cx| { this.history_starting_roster = !this.history_starting_roster; cx.notify(); })))
+                        .child(button("history-roster", if self.history.starting_roster { "新槽：初始阵容" } else { "新槽：沿用主档阵容" }, false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| { this.history.starting_roster = !this.history.starting_roster; cx.notify(); })))
                         .child(button("history-enter", "进入已检查的历史活动", true,
-                                !busy && self.history.launch.as_ref().is_some_and(|p| p.verified.is_some()))
+                                !busy && self.verified_history(cx).is_ok())
                             .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx)))));
                 let matching = self.history.results.iter().filter(|(id, name)| {
                     id.to_lowercase().contains(&self.history.filter)
@@ -841,7 +827,7 @@ impl Render for Desktop {
                             .child(format!("{name} · {id}"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if !this.tasks.busy() {
-                                    this.history_activity.update(cx, |input, cx| {
+                                    this.history.activity.update(cx, |input, cx| {
                                         input.set_value(chosen.clone(), window, cx)
                                     });
                                     cx.notify();
@@ -1246,7 +1232,7 @@ impl Smoke {
                 ui.release_root.update(cx, |input, cx| {
                     input.set_value(self.resource_root, window, cx)
                 });
-                ui.history_activity
+                ui.history.activity
                     .update(cx, |input, cx| input.set_value(self.stage, window, cx));
                 ui.page = Page::History;
                 ui.refresh_releases(cx);
@@ -1308,7 +1294,7 @@ fn main() -> Result<()> {
                     let mut ui = Desktop::new(repo, window, cx);
                     if history_entry {
                         ui.page = Page::History;
-                        ui.history_standalone = true;
+                        ui.history.standalone = true;
                     }
                     ui
                 });

@@ -1,28 +1,65 @@
 use crate::{
-    Desktop, Field, backend, history_key, launch_path, launch_value, path_text,
+    Desktop, Field, backend, history_key, input, launch_path, launch_value, path_text,
     reports::{Report, preview},
     tasks::TaskCommand,
 };
 use anyhow::{Context as _, Result, ensure};
-use gpui::{App, Context};
+use gpui::{App, Context, Entity, Window};
+use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
-#[derive(Default)]
 pub(crate) struct HistoryPage {
     pub results: Vec<(String, String)>,
     pub filter: String,
-    pub launch: Option<HistoryLaunch>,
+    pub search: Entity<InputState>,
+    pub activity: Entity<InputState>,
+    pub slot: Entity<InputState>,
+    pub day: Entity<InputState>,
+    pub rewards: bool,
+    pub standalone: bool,
+    pub starting_roster: bool,
+    launch: Option<HistoryLaunch>,
 }
 
-pub(crate) struct HistoryLaunch {
-    release: String,
+impl HistoryPage {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
+        let page = Self {
+            results: Vec::new(),
+            filter: String::new(),
+            search: input(window, cx, "搜索活动名称或 ID", String::new()),
+            activity: input(window, cx, "活动 ID", String::new()),
+            slot: input(window, cx, "存档槽名", "default".into()),
+            day: input(window, cx, "留空继续已有进度；否则 1–366", String::new()),
+            rewards: false,
+            standalone: false,
+            starting_roster: false,
+            launch: None,
+        };
+        for field in [&page.activity, &page.slot, &page.day] {
+            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }).detach();
+        }
+        page
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct HistorySelection {
+    package: PathBuf,
     activity: String,
     slot: String,
     day: String,
     rewards: bool,
     standalone: bool,
-    pub verified: Option<(i64, String)>,
+}
+
+struct HistoryLaunch {
+    selection: HistorySelection,
+    verified: Option<(i64, String)>,
 }
 
 impl Desktop {
@@ -71,30 +108,45 @@ impl Desktop {
         ))
     }
 
+    fn history_selection(&self, cx: &App) -> Result<HistorySelection> {
+        Ok(HistorySelection {
+            package: self.history_package()?,
+            activity: self.value(Field::HistoryActivity, cx),
+            slot: self.value(Field::HistorySlot, cx),
+            day: self.value(Field::HistoryDay, cx),
+            rewards: self.history.rewards,
+            standalone: self.history.standalone,
+        })
+    }
+
+    pub(crate) fn verified_history(&self, cx: &App) -> Result<(&HistorySelection, i64, &str)> {
+        let plan = self.history.launch.as_ref().context("请先检查该历史活动")?;
+        ensure!(self.history_selection(cx)? == plan.selection, "活动、日期、槽位或所选发布已变化，请重新检查");
+        let (time, version) = plan.verified.as_ref().context("历史活动未通过检查")?;
+        Ok((&plan.selection, *time, version))
+    }
+
     pub(crate) fn history_check_command(&mut self, cx: &App) -> Result<TaskCommand> {
         let mut cmd = self.history_command()?;
-        let activity = self.value(Field::HistoryActivity, cx);
-        let slot = self.value(Field::HistorySlot, cx);
-        let day = self.value(Field::HistoryDay, cx);
+        let selection = self.history_selection(cx)?;
         ensure!(
-            history_key(&activity) && history_key(&slot),
+            history_key(&selection.activity) && history_key(&selection.slot),
             "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
         );
         ensure!(
-            day.is_empty() || !self.history_rewards,
+            selection.day.is_empty() || !selection.rewards,
             "指定日期与领奖期不能同时使用"
         );
-        let saves = self.history_root(self.history_standalone)?;
+        let saves = self.history_root(selection.standalone)?;
         let archive = launch_path("ASSETROOT")?
             .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history"));
-        let package = self.history_package()?;
         cmd.arg("--package")
-            .arg(path_text(&package))
+            .arg(path_text(&selection.package))
             .args([
                 "--history-activity",
-                &activity,
+                &selection.activity,
                 "--history-slot",
-                &slot,
+                &selection.slot,
                 "--history-assets",
                 "windows",
                 "--history-check",
@@ -104,21 +156,16 @@ impl Desktop {
             .arg(path_text(&saves))
             .arg("--history-asset-root")
             .arg(path_text(&archive));
-        if self.history_rewards {
+        if selection.rewards {
             cmd.arg("--history-rewards");
-        } else if !day.is_empty() {
-            let day: u32 = day.parse().context("活动日须为 1–366 的整数")?;
+        } else if !selection.day.is_empty() {
+            let day: u32 = selection.day.parse().context("活动日须为 1–366 的整数")?;
             ensure!((1..=366).contains(&day), "活动日须为 1–366 的整数");
             cmd.arg("--history-day").arg(day.to_string());
         }
         let dir = backend::report_dir(&self.repo, "history")?;
         self.history.launch = Some(HistoryLaunch {
-            release: path_text(&package),
-            activity,
-            slot,
-            day,
-            rewards: self.history_rewards,
-            standalone: self.history_standalone,
+            selection,
             verified: None,
         });
         Ok(TaskCommand::json(
@@ -131,7 +178,7 @@ impl Desktop {
     fn apply_history_check(&mut self, r: &Value) -> Result<Vec<String>> {
         let mut plan = self.history.launch.take().context("历史活动预览已失效")?;
         ensure!(
-            r["activity"] == plan.activity && r["slot"] == plan.slot,
+            r["activity"] == plan.selection.activity && r["slot"] == plan.selection.slot,
             "预览活动或槽位不匹配"
         );
         let time = r["time"].as_i64().context("缺少漫游时钟")?;
@@ -164,18 +211,7 @@ impl Desktop {
             return;
         }
         let result = (|| -> Result<_> {
-            let p = self.history.launch.take().context("请先检查该历史活动")?;
-            let package = self.history_package()?;
-            ensure!(
-                path_text(&package) == p.release
-                    && self.history_standalone == p.standalone
-                    && self.history_rewards == p.rewards
-                    && self.value(Field::HistoryActivity, cx) == p.activity
-                    && self.value(Field::HistorySlot, cx) == p.slot
-                    && self.value(Field::HistoryDay, cx) == p.day,
-                "活动、日期、槽位或所选发布已变化，请重新检查"
-            );
-            let (time, version) = p.verified.context("历史活动未通过检查")?;
+            let (p, time, version) = self.verified_history(cx)?;
             let game = self.value(Field::GameDir, cx);
             let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
             cmd.args([
@@ -184,12 +220,12 @@ impl Desktop {
                 "-Slot",
                 &p.slot,
                 "-ExpectedResourceVersion",
-                &version,
+                version,
                 "-ExpectedHistoryTime",
                 &time.to_string(),
             ])
             .arg("-Package")
-            .arg(path_text(&package))
+            .arg(path_text(&p.package))
             .arg("-ServerExe")
             .arg(path_text(&self.history_server()?))
             .arg("-HistoryRoot")
@@ -215,7 +251,7 @@ impl Desktop {
             } else if !p.day.is_empty() {
                 cmd.args(["-Day", &p.day]);
             }
-            if self.history_starting_roster {
+            if self.history.starting_roster {
                 cmd.arg("-UseStartingRoster");
             }
             Ok(TaskCommand::mutation(
@@ -223,6 +259,7 @@ impl Desktop {
                 backend::report_dir(&self.repo, "history-session")?,
             ))
         })();
+        self.history.launch = None;
         self.start_task(result, cx);
     }
 }

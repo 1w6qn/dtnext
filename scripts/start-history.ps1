@@ -10,6 +10,7 @@ param(
     [ValidateRange(0,366)][int]$Day, [switch]$Rewards
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService)) {
     $gpui = @{ History = $true }
@@ -167,19 +168,7 @@ function Stop-RoamServer($Process) {
 function Restore-Client($Launch) {
     $switch = $Launch.Switch
     if (-not $switch.configChanged) { return }
-    $path = $switch.pluginConfigPath
-    if (-not [IO.File]::Exists($path) -or (Get-FileHash -LiteralPath $path).Hash -ne $switch.pluginConfigSha256) {
-        throw '插件配置已由外部修改，未覆盖。'
-    }
-    if ($Launch.ConfigExisted) {
-        $temp = "$path.$([guid]::NewGuid().ToString('N')).tmp"
-        try {
-            [IO.File]::Copy($switch.configBackup, $temp)
-            $expect = [IO.Path]::GetFileName($switch.configBackup).Split('.')[1]
-            if ((Get-FileHash -LiteralPath $temp).Hash -ne $expect) { throw '原配置备份校验失败。' }
-            [IO.File]::Replace($temp, $path, [System.Management.Automation.Language.NullString]::Value)
-        } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
-    } else { [IO.File]::Delete($path) }
+    Restore-ClientPluginConfig $switch.pluginConfigPath $switch.pluginConfigSha256 $switch.originalPluginSha256 $switch.configBackup
 }
 
 function Start-Roam($Plan, [string[]]$Roster, [switch]$VerifyOnly) {
