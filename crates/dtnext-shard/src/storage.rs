@@ -10,7 +10,9 @@ use dtnext_state::PlayerState;
 use dtnext_core::config::ShardDatabase;
 use dtnext_store::PlayerStore as PlayerDb;
 
-use crate::persist::{self, PendingRecord, WalWriter};
+use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
+
+use crate::persist;
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
 /// 分片持久化状态：状态库 + WAL 尾部 + WAL 写入器。
@@ -91,7 +93,7 @@ impl ShardStore {
             .as_deref()
             .and_then(dtnext_store::decode_seq)
             .unwrap_or(0);
-        let recovery = persist::recover(&dir, shard_id as u32, snapshot_seq)?;
+        let recovery = wal::recover(&dir, shard_id as u32, snapshot_seq)?;
         Ok(Self {
             dir,
             shard_id: shard_id as u32,
@@ -165,7 +167,12 @@ impl ShardStore {
         if self.wal_failed {
             anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
         }
-        if let Err(err) = self.wal.append(ts, uid, op, payload) {
+        let durability = if op == persist::OP_SAVE_IMPORT {
+            AppendDurability::Sync
+        } else {
+            AppendDurability::Flush
+        };
+        if let Err(err) = self.wal.append(ts, uid, op, payload, durability) {
             self.wal_failed = true;
             return Err(err);
         }
@@ -188,7 +195,7 @@ impl ShardStore {
             self.pending
                 .entry(uid.to_owned())
                 .or_default()
-                .push(PendingRecord::save_import(seq, payload));
+                .push(PendingRecord::owned(seq, 0, persist::OP_SAVE_IMPORT, payload));
         }
         Ok(())
     }
@@ -298,7 +305,7 @@ impl ShardStore {
         self.db.flush_durable(seq)?;
         self.pending.clear();
         self.wal.close();
-        persist::delete_wal_files_before(&self.dir, seq);
+        wal::delete_wal_files_before(&self.dir, seq);
         self.wal = WalWriter::create(&self.dir, self.shard_id, seq)?;
         self.snapshot_seq = seq;
         self.last_snapshot_at = Instant::now();
@@ -397,7 +404,7 @@ impl ShardStore {
         let records = self
             .pending
             .get(uid)
-            .map(|records| persist::load_pending(uid, records, base_seq))
+            .map(|records| wal::load_pending(uid, records, base_seq))
             .transpose()?
             .unwrap_or_default();
         for record in &records {
@@ -435,7 +442,7 @@ impl ShardStore {
         if !repair.is_empty() {
             // WAL 必须成功才发布候选态；失败保留 pending，下一次物化仍能完整恢复。
             self.wal
-                .append(0, uid, persist::OP_SAVE_REPAIR, &repair.payload()?)?;
+                .append(0, uid, persist::OP_SAVE_REPAIR, &repair.payload()?, AppendDurability::Flush)?;
             self.next_seq = self.wal.seq();
             self.dirty.insert(uid.to_string());
             repair.apply(&mut state)?;

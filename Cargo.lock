@@ -633,7 +633,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
- "crc32fast",
  "dtnext-contract",
  "dtnext-core",
  "dtnext-data",
@@ -664,6 +663,7 @@ name = "dtnext-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "crc32fast",
  "redb",
  "rusqlite",
  "tracing",

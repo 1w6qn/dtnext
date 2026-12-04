@@ -11,7 +11,7 @@
 //! - `meta` 表承载分片级元数据（last snapshot seq 等）。
 //!
 //! 一致性与旧实现对齐：写入事务用 `Durability::None`（只保证事务原子性，不 fsync），
-//! 与 `persist::WalWriter` 的「append 只 flush 不 fsync、kill -9 依赖页缓存」同一语义。
+//! 与 `wal::WalWriter` 的「append 只 flush 不 fsync、kill -9 依赖页缓存」同一语义。
 
 use std::path::Path;
 
@@ -19,6 +19,7 @@ use anyhow::{Context, Result};
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
 mod player;
+pub mod wal;
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
 
 /// 每个分片目录下的数据库文件名。

@@ -3,7 +3,8 @@
 //! 该模块只解释已持久化记录；实时请求的提交策略仍由分片工作线程负责。
 
 use super::*;
-use crate::persist::{Record, OP_PAY_CONFIRM};
+use dtnext_store::wal::Record;
+use crate::persist::OP_PAY_CONFIRM;
 use crate::resources::ShardResources;
 use dtnext_rules::{
     BuildingConstants, ClueConstants, FurnitureIndex, ManufactFormula, TradingConstants,
