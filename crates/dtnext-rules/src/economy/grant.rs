@@ -616,87 +616,6 @@ pub fn merge_items(dst: &mut Vec<GrantedItem>, src: Vec<GrantedItem>) {
     }
 }
 
-/// 同物品同到期复用最小数字实例，否则分配大于全消耗品最大 Int32 编号的新实例。
-pub(crate) fn grant_consumable_instance(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-    expiry: i64,
-    cursor: &[&str],
-) -> Result<(), RuleError> {
-    if reward.count <= 0 || reward.count > i64::from(i32::MAX) {
-        return Err(RuleError::internal("消耗品奖励数量无效"));
-    }
-    let item = reward.id.as_str();
-    let mut existing: Option<(i32, String)> = None;
-    let mut seen = std::collections::BTreeSet::new();
-    let keys = state.object_keys(&["consumable", item]);
-    if keys.is_none() && state.contains(&["consumable", item]) {
-        return Err(RuleError::internal("消耗品实例表无效"));
-    }
-    for key in keys.unwrap_or_default() {
-        // 旧发奖产生的空键等历史记录没有可靠期限，不修复、不复用，也不把它当作编号。
-        let Ok(id) = key.parse::<i32>() else {
-            continue;
-        };
-        if !seen.insert(id) {
-            return Err(RuleError::internal("消耗品实例编号重复"));
-        }
-        if state.get_i64(&["consumable", item, &key, "ts"]) == Some(expiry)
-            && existing
-                .as_ref()
-                .map(|(previous, _)| id < *previous)
-                .unwrap_or(true)
-        {
-            existing = Some((id, key));
-        }
-    }
-    let key = if let Some((_, key)) = existing {
-        key
-    } else {
-        let mut maximum = match crate::ext::ext_get(state, cursor) {
-            None => 0,
-            Some(value) => value
-                .as_i64()
-                .filter(|id| *id >= 0 && *id <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("消耗品实例游标无效"))?,
-        };
-        let items = state.object_keys(&["consumable"]);
-        if items.is_none() && state.contains(&["consumable"]) {
-            return Err(RuleError::internal("消耗品分区无效"));
-        }
-        for other in items.unwrap_or_default() {
-            for key in state
-                .object_keys(&["consumable", &other])
-                .unwrap_or_default()
-            {
-                if let Ok(id) = key.parse::<i32>() {
-                    maximum = maximum.max(i64::from(id));
-                }
-            }
-        }
-        let id = maximum
-            .checked_add(1)
-            .filter(|id| *id <= i64::from(i32::MAX))
-            .ok_or_else(|| RuleError::internal("消耗品 Int32 实例编号已用尽"))?;
-        crate::ext::ext_set_i64(state, cursor, id)?;
-        let key = id.to_string();
-        state.set_value(
-            &["consumable", item, &key],
-            serde_json::json!({ "ts": expiry, "count": 0 }),
-        )?;
-        key
-    };
-    let count = state
-        .get_i64(&["consumable", item, &key, "count"])
-        .ok_or_else(|| RuleError::internal("消耗品实例数量缺失或无效"))?;
-    let next = count
-        .checked_add(reward.count)
-        .filter(|next| count >= 0 && *next <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("消耗品实例数量溢出或无效"))?;
-    state.set_i64(&["consumable", item, &key, "count"], next)?;
-    Ok(())
-}
-
 pub(crate) fn grant_activity_rewards(
     state: &mut PlayerState,
     package: &Package,
@@ -741,12 +660,7 @@ pub(crate) fn grant_activity_rewards(
         if expiry > 0 && now > expiry {
             return Err(RuleError::bad_request("活动奖励中的限时道具已过期"));
         }
-        grant_consumable_instance(
-            state,
-            reward,
-            expiry,
-            &["consumable", "instanceCursor"],
-        )?;
+        super::consumable::grant(state, &reward.id, reward.count, expiry, super::consumable::GrantSource::Activity)?;
         merge_item(
             &mut items,
             GrantedItem {

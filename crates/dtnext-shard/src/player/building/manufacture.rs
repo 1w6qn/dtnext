@@ -1,7 +1,6 @@
 //! 制造订单、配方切换与无人机加速。
 
 use super::PlayerWorker;
-use dtnext_rules::building_report::assist_report_add_manufacture;
 use crate::{ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
@@ -32,28 +31,6 @@ impl PlayerWorker {
         )?;
         if timed {
             self.refresh_manufacture_action(formulas, room_slot_ids, ts)?;
-        }
-        if let Some(pkg) = self.package.clone() {
-            // 任务事件：制造站生产（ManufactureItem）。
-            dtnext_rules::mission_on_manufacture_settle(
-                &mut self.player,
-                pkg.as_ref(),
-                ts,
-                &outcome.gained,
-                outcome.produced_total,
-            )?;
-            if outcome.produced_total > 0 {
-                dtnext_rules::medal_progress::settle_event_counter_medals(
-                    &mut self.player,
-                    &pkg,
-                    ts,
-                    "BuildingManufactureProductTimes",
-                )?;
-            }
-        }
-        // 副手报告日聚合：制造产出 itemId→{count,time}（time = 方案数×CostPoint/有效速度）。
-        for (item_id, count, seconds) in &outcome.assist {
-            assist_report_add_manufacture(&mut self.player, ts, item_id, *count, *seconds);
         }
         let part = self.take_delta_part();
         Ok(ShardReply {
@@ -97,7 +74,7 @@ impl PlayerWorker {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, ts,
             |state| dtnext_rules::change_manufacture_solution(
-                state, formulas, room_slot_id, target_formula_id, solution_count, input_capacity, ts,
+                state, package, formulas, room_slot_id, target_formula_id, solution_count, input_capacity, ts,
             ),
             |outcome| outcome.accepted,
         )?;
@@ -109,7 +86,7 @@ impl PlayerWorker {
             target = target_formula_id,
             found = outcome.found,
             accepted = outcome.accepted,
-            settled = outcome.settled,
+            settled = outcome.settlement.batches(),
             "changeManufactureSolution applied"
         );
         let part = self.take_delta_part();

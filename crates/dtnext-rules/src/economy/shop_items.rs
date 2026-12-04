@@ -1,55 +1,15 @@
-//! 商店当前规则的消耗品实例与严格发奖；旧商店 WAL 保持旧物品解释。
+//! 商店消耗品扣费、奖励内容与来源期限校验。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use super::consumable::{self, GrantSource};
 use crate::grant::{merge_item, merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
 const MAX_COUNT: i64 = i32::MAX as i64;
-
-struct ConsumableInstance {
-    id: i32,
-    key: String,
-    count: i64,
-    ts: i64,
-}
-
-/// 原生 consumable 是 ListDict<Int32, PlayerConsumableItem>，不能用空键代表默认实例。
-fn consumable_instances(
-    state: &mut PlayerState,
-    item_id: &str,
-) -> Result<Vec<ConsumableInstance>, RuleError> {
-    let path = ["consumable", item_id];
-    let keys = match state.object_keys(&path) {
-        Some(keys) => keys,
-        None if !state.contains(&path) => return Ok(Vec::new()),
-        None => return Err(RuleError::bad_request("商店消耗品实例容器无效")),
-    };
-    let mut seen = BTreeSet::new();
-    let mut instances = Vec::with_capacity(keys.len());
-    for key in keys {
-        let id = key
-            .parse::<i32>()
-            .ok()
-            .filter(|id| *id > 0)
-            .ok_or_else(|| RuleError::bad_request("商店消耗品实例键不是有效正 Int32"))?;
-        if !seen.insert(id) {
-            return Err(RuleError::bad_request("商店消耗品实例编号重复"));
-        }
-        let count = state
-            .get_i64(&["consumable", item_id, &key, "count"])
-            .filter(|count| (0..=MAX_COUNT).contains(count))
-            .ok_or_else(|| RuleError::bad_request("商店消耗品实例数量缺失或无效"))?;
-        let ts = state
-            .get_i64(&["consumable", item_id, &key, "ts"])
-            .ok_or_else(|| RuleError::bad_request("商店消耗品实例期限缺失或无效"))?;
-        instances.push(ConsumableInstance { id, key, count, ts });
-    }
-    Ok(instances)
-}
 
 /// 先规划整笔扣费，足额才写；显式实例只支付该实例，不借用其它实例或 inventory。
 pub(crate) fn charge_consumable(
@@ -72,7 +32,7 @@ pub(crate) fn charge_consumable(
         },
         None => None,
     };
-    let mut instances = consumable_instances(state, item_id)?;
+    let mut instances = consumable::shop_payment_instances(state, item_id)?;
     // 原生比较器按 ts 升序；同期限按实例数值升序是本服务确定性 tie-break。
     // IsValid 与 gacha v3 一致：count > 0 && (ts < 0 || ts > now)。
     instances.retain(|instance| {
@@ -280,52 +240,6 @@ fn plan_reward(
     Ok(())
 }
 
-/// 同物品同期限合并；新实例分配持久化正 Int32 游标，扫描全物品避免与其它来源撞号。
-fn grant_consumable(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-    expiry: i64,
-) -> Result<(), RuleError> {
-    let item = reward.id.as_str();
-    let mut instances = consumable_instances(state, item)?;
-    instances.sort_by_key(|instance| instance.id);
-    if let Some(instance) = instances.iter().find(|instance| instance.ts == expiry) {
-        let next = instance
-            .count
-            .checked_add(reward.count)
-            .filter(|count| *count <= MAX_COUNT)
-            .ok_or_else(|| RuleError::internal("商店消耗品实例数量溢出"))?;
-        state.set_i64(&["consumable", item, &instance.key, "count"], next)?;
-        return Ok(());
-    }
-    let mut maximum = match crate::ext::ext_get(state, &["shop", "consumableCursorV1"]) {
-        None => 0,
-        Some(value) => value
-            .as_i64()
-            .filter(|id| (0..=MAX_COUNT).contains(id))
-            .ok_or_else(|| RuleError::internal("商店消耗品实例分配游标无效"))?,
-    };
-    let item_ids = match state.object_keys(&["consumable"]) {
-        Some(ids) => ids,
-        None if !state.contains(&["consumable"]) => Vec::new(),
-        None => return Err(RuleError::internal("商店消耗品分区无效")),
-    };
-    for item_id in item_ids {
-        for instance in consumable_instances(state, &item_id)? {
-            maximum = maximum.max(i64::from(instance.id));
-        }
-    }
-    let id = maximum
-        .checked_add(1)
-        .filter(|id| *id <= MAX_COUNT)
-        .ok_or_else(|| RuleError::internal("商店消耗品 Int32 实例编号已用尽"))?;
-    let key = id.to_string();
-    crate::ext::ext_set_i64(state, &["shop", "consumableCursorV1"], id)?;
-    state.set_i64(&["consumable", item, &key, "ts"], expiry)?;
-    state.set_i64(&["consumable", item, &key, "count"], reward.count)?;
-    Ok(())
-}
-
 /// 先核验全部奖励，再在隔离状态发货；任何条目不支持或发货失败都不能留下部分奖励。
 pub(crate) fn grant_rewards(
     state: &mut PlayerState,
@@ -353,7 +267,7 @@ pub(crate) fn grant_rewards(
     for planned in plan {
         let reward = planned.reward;
         if let Some(expiry) = planned.expiry {
-            grant_consumable(&mut next, &reward, expiry)?;
+            consumable::grant(&mut next, &reward.id, reward.count, expiry, GrantSource::Shop)?;
             merge_item(
                 &mut items,
                 GrantedItem {

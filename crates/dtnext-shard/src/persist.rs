@@ -160,22 +160,12 @@ pub const OP_BUY_AP: u16 = 54;
 pub const OP_EXCHANGE_DIAMOND_SHARD: u16 = 55;
 pub const OP_USE_ITEMS: u16 = 56;
 
-/// 模块 #4：/mission/confirmMission（payload = {missionId}，ts=请求 now）。
+// 当前任务领奖用这些操作号标记分区收据的来源，直接输入 WAL 已退役。
 pub const OP_CONFIRM_MISSION: u16 = 57;
-
-/// 模块 #4：/mission/confirmMissionList（payload = {missionIds}，ts=请求 now）。
 pub const OP_CONFIRM_MISSION_LIST: u16 = 58;
-
-/// 模块 #4：/mission/autoConfirmMissions（payload = {type}，ts=请求 now）。
 pub const OP_AUTO_CONFIRM_MISSIONS: u16 = 59;
-
-/// 模块 #4：/mission/confirmMissionGroup（payload = {missionGroupId}，ts=请求 now）。
 pub const OP_CONFIRM_MISSION_GROUP: u16 = 60;
-
-/// 模块 #4：/mission/confirmMultiGroupMissionList（payload = {missionGroupIds}，ts=请求 now）。
 pub const OP_CONFIRM_MULTI_GROUP_MISSION_LIST: u16 = 61;
-
-/// 模块 #4：/mission/exchangeMissionRewards（payload = {targetRewardsId}，ts=请求 now）。
 pub const OP_EXCHANGE_MISSION_REWARDS: u16 = 62;
 
 /// 模块 #5：/charBuild/setDefaultSkill（payload {charInstId, defaultSkillIndex}）。
@@ -305,6 +295,30 @@ pub const OP_MEDAL_REWARD: u16 = 97;
 
 /// 模块 #9：/medal/setCustomData（payload = {index,data}）。
 pub const OP_MEDAL_SET_CUSTOM: u16 = 98;
+
+#[derive(Clone, Copy)]
+#[repr(u16)]
+pub(super) enum MedalRecord {
+    Reward = OP_MEDAL_REWARD,
+    Layout = OP_MEDAL_SET_CUSTOM,
+}
+
+impl MedalRecord {
+    pub(super) fn for_op(op: u16) -> Option<Self> {
+        match op {
+            OP_MEDAL_REWARD => Some(Self::Reward),
+            OP_MEDAL_SET_CUSTOM => Some(Self::Layout),
+            _ => None,
+        }
+    }
+
+    pub(super) fn version(self) -> u64 {
+        match self {
+            Self::Reward => 3,
+            Self::Layout => 2,
+        }
+    }
+}
 
 /// 模块 #9：/businessCard/editNameCard（payload = {flag,content}）。
 pub const OP_EDIT_NAME_CARD: u16 = 99;

@@ -3013,7 +3013,6 @@ fn evaluate_progress(
             Some((progress, target))
         }
         "ActivityTreasureGain" => {
-            let reissue = crate::act17side::medal_group(pkg, now)? == crate::act17side::REISSUE;
             let wanted = split_stat_list(param.first().map(String::as_str).unwrap_or(""));
             if wanted.is_empty() {
                 return None;
@@ -3022,16 +3021,7 @@ fn evaluate_progress(
                 value if value > 0 => value,
                 _ => wanted.len() as i64,
             };
-            let Some(Value::Object(treasures)) = state.get(&["deepSea", "treasures"]) else {
-                return None;
-            };
-            let progress = wanted
-                .iter()
-                .filter(|id| {
-                    let key = if reissue { id.as_str() } else { id.strip_suffix("_rep").unwrap_or(id) };
-                    treasures.get(key).and_then(Value::as_i64) == Some(1)
-                })
-                .count() as i64;
+            let progress = crate::act17side::medal_treasure_count(state, pkg, now, &wanted)?;
             Some((progress, target))
         }
         "CharmUnlock" => {

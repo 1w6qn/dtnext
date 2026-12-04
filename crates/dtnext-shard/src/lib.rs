@@ -1418,14 +1418,14 @@ impl ShardWorker {
                 uid,
                 now,
                 persist::OP_MAIN_BUFF,
-                |player, package| player.confirm_mission_response(now, mission_id, package, false),
+                |player, package| player.confirm_mission_response(now, mission_id, package),
             );
         }
         self.commit_current_mission_request(
             uid,
             now,
             OP_CONFIRM_MISSION,
-            |player, package| player.confirm_mission_response(now, mission_id, package, false),
+            |player, package| player.confirm_mission_response(now, mission_id, package),
         )
     }
 
@@ -2107,10 +2107,10 @@ impl ShardWorker {
 
     /// 勋章领奖和布局写入同样按准备、记录、发布顺序提交。
     fn medal_reward(&mut self, uid: &str, now: i64, medal_id: &str, group: &str) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_medal_request(
             uid,
             now,
-            OP_MEDAL_REWARD,
+            persist::MedalRecord::Reward,
             serde_json::json!({ "medalId": medal_id, "group": group }),
             |player, package| player.medal_reward_response(now, medal_id, group, package),
         )
@@ -2122,10 +2122,10 @@ impl ShardWorker {
         index: Option<&str>,
         data: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_mission_medal_request(
+        self.commit_medal_request(
             uid,
             0,
-            OP_MEDAL_SET_CUSTOM,
+            persist::MedalRecord::Layout,
             serde_json::json!({ "index": index, "data": data }),
             |player, _| player.medal_set_custom_data_response(index, data),
         )

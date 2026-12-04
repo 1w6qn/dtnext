@@ -782,7 +782,38 @@ fn progress_full(state: &mut PlayerState, meta: &MissionDef) -> bool {
     !progress.is_empty()
         && progress
             .iter()
-            .all(|(target, value)| *target > 0 && value >= target)
+            .all(|&(target, value)| MissionTarget::new(meta, target).reached(value))
+}
+
+struct MissionTarget {
+    display: i64,
+    team_requirement: Option<i64>,
+}
+
+impl MissionTarget {
+    fn new(meta: &MissionDef, display: i64) -> Self {
+        if meta.template == "GainTeamChar" {
+            // 官服 guide_48 完成时 value=3、target=1。势力数按 Param[1] 封顶并判定领奖。
+            Self {
+                display: 1,
+                team_requirement: Some(int_or(param_at(meta, 1), 1).max(1)),
+            }
+        } else {
+            Self {
+                display,
+                team_requirement: None,
+            }
+        }
+    }
+
+    fn required(&self) -> i64 {
+        self.team_requirement.unwrap_or(self.display)
+    }
+
+    fn reached(&self, value: i64) -> bool {
+        let required = self.required();
+        required > 0 && value >= required
+    }
 }
 
 /// 写任务节点：state + 单条 progress（官方结构；历史存档里被复制成 29 条的脏数据也归一）。
@@ -793,12 +824,12 @@ fn set_node(
     target: i64,
     value: i64,
 ) -> Result<bool, RuleError> {
-    let target = target.max(1);
-    let value = value.max(0).min(target);
-    write_node(state, meta, node_state, target, value)
+    let target = MissionTarget::new(meta, target.max(1));
+    write_mission_node(
+        state, &meta.ty, &meta.id, node_state, target.display, value.clamp(0, target.required()),
+    )
 }
 
-/// 写入任务节点（不做 value 夹取，调用方负责口径）。
 fn write_node(
     state: &mut PlayerState,
     meta: &MissionDef,
@@ -806,7 +837,9 @@ fn write_node(
     target: i64,
     value: i64,
 ) -> Result<bool, RuleError> {
-    write_mission_node(state, &meta.ty, &meta.id, node_state, target, value)
+    let target = MissionTarget::new(meta, target);
+    let value = target.team_requirement.map_or(value, |cap| value.clamp(0, cap));
+    write_mission_node(state, &meta.ty, &meta.id, node_state, target.display, value)
 }
 
 pub(crate) fn write_mission_node(
@@ -845,23 +878,6 @@ pub(crate) fn write_act13side_mission(
     value: i64,
 ) -> Result<bool, RuleError> {
     write_mission_node(state, ACTIVITY_MISSION_TYPE, id, status, target, value.clamp(0, target))
-}
-
-/// 写入「目标值与真实门槛分离」的任务节点（模板 GainTeamChar）。
-///
-/// 官方存档里该模板的 `progress.target` 恒为 1，而 `value` 会累计到 Param[1]
-/// （guide_43=1、guide_48=3，真实存档 guide_48 就是 `value:3/target:1`），
-/// 所以不能复用 [`set_node`]（它把 value 夹到 target，永远最多到 1）。
-fn set_team_char_node(
-    state: &mut PlayerState,
-    meta: &MissionDef,
-    target: i64,
-    value: i64,
-    cap: i64,
-) -> Result<bool, RuleError> {
-    let target = target.max(1);
-    let value = value.max(0).min(cap.max(1));
-    write_node(state, meta, MISSION_STATE_ACTIVE, target, value)
 }
 
 // —— 模板回算 ——
@@ -1141,10 +1157,7 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
             .max(0)
             .min(int_or(&meta.param[1], 1).max(1)),
         // 势力全员收集：按当前存档已全员收集的势力数回算（真实门槛在 Param[1]）。
-        "GainTeamChar" => {
-            let cap = int_or(param_at(meta, 1), 1).max(1);
-            completed_power_count(state, pkg).min(cap)
-        }
+        "GainTeamChar" => completed_power_count(state, pkg),
         _ => -1,
     }
 }
@@ -1174,18 +1187,9 @@ fn refresh_mission(
     // 官方进度只增不减：真实档存在 value > target 的超额样本（guide_34 = 12/1、
     // guide_66 = 22795/500、sub_15 = 3/1），回算不得把已存档的大值写小。
     let value = value.max(stored_value).max(0);
-    // GainTeamChar：官方存档 target 恒为 1，真实门槛在 Param[1]（guide_43=1、guide_48=3），
-    // 因此数值按 Param[1] 封顶、写回仍保留官方 target=1 的形状。
-    if meta.template == "GainTeamChar" {
-        let cap = int_or(param_at(meta, 1), 1).max(1);
-        let capped = value.min(cap);
-        set_team_char_node(state, meta, 1, capped, cap)?;
-        return Ok(capped >= cap);
-    }
-    // 目标位统一取数据表口径（真实档 477 条节点逐条对拍一致）。
     let target = target_of(meta);
     write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
-    Ok(value >= target)
+    Ok(MissionTarget::new(meta, target).reached(value))
 }
 
 // —— 公开的进度推进入口 ——
@@ -1279,7 +1283,8 @@ pub fn add_progress(
         let Some((target, value)) = progress.first().copied() else {
             continue;
         };
-        if target <= 0 || value >= target {
+        let required = MissionTarget::new(&meta, target).required();
+        if required <= 0 || value >= required {
             continue;
         }
         // 官方事件累加不夹到 target：真实档在 value > target 的样本（guide_66 = 22795/500），
@@ -1328,7 +1333,8 @@ fn add_progress_where(
         let Some((target, value)) = progress.first().copied() else {
             continue;
         };
-        if target <= 0 || value >= target {
+        let required = MissionTarget::new(&meta, target).required();
+        if required <= 0 || value >= required {
             continue;
         }
         // 同 add_progress：官方事件累加不夹到 target（真实档存在超额样本）。
@@ -1924,40 +1930,7 @@ pub fn on_gain_team_char(
     char_id: &str,
 ) -> Result<usize, RuleError> {
     let gained = newly_completed_powers(state, pkg, char_id);
-    if gained <= 0 {
-        return Ok(0);
-    }
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Ok(0);
-    };
-    let mut touched = 0;
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.template != "GainTeamChar" {
-            continue;
-        }
-        if state_of(state, &meta.ty, &mission_id) != MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if !is_unlocked(state, pkg, &mission_id) {
-            continue;
-        }
-        let progress = progress_of(state, &meta);
-        let Some((stored_target, value)) = progress.first().copied() else {
-            continue;
-        };
-        let cap = int_or(param_at(&meta, 1), 1).max(1);
-        if value >= cap {
-            continue;
-        }
-        let next = (value + gained).min(cap);
-        if set_team_char_node(state, &meta, stored_target.max(1), next, cap)? {
-            touched += 1;
-        }
-    }
-    Ok(touched)
+    add_progress(state, pkg, "GainTeamChar", gained)
 }
 
 /// SUB 组链头索引：`missionGroup → 组内后缀最小的任务 id`（按内容包指针缓存）。
@@ -2165,8 +2138,7 @@ fn target_of(meta: &MissionDef) -> i64 {
         "Rlv2StageSimpleEventMore" => param(6),
         "Rlv2GainItem" if branch == "1" => param(1),
         "Rlv2ShopRecycle" => param(2),
-        // GainTeamChar：官方存档 target 恒 1，真实门槛在 Param[1]（见 set_team_char_node）。
-        "GainTeamChar" | "Rlv2SettleGameTimes" => 1,
+        "Rlv2SettleGameTimes" => 1,
         // 其余「Param[1] = 目标值」的模板族（日常/周常/特勤与养成/基建单目标）。
         "Act3d0GainPoint"
         | "Act3d0Gacha"
@@ -2201,7 +2173,7 @@ fn target_of(meta: &MissionDef) -> i64 {
         // 一次性模板（Param 无目标位）：target 恒 1。
         _ => 1,
     };
-    target.max(1)
+    MissionTarget::new(meta, target.max(1)).display
 }
 
 /// 新播种任务的节点：链头（无前置）state=2 可见可做，链中 state=1 隐藏。
@@ -4333,14 +4305,6 @@ fn confirm_one_version(
     let progress = progress_of(state, &meta);
     let (target, value) = progress.first().copied().unwrap_or((1, 1));
     let target = target.max(1);
-    // GainTeamChar：官方 target 恒 1，真实门槛是 Param[1]（guide_48 = 3 个势力），
-    // 组内 value 不到门槛时不可领取（否则 1 个势力就能领走 guide_48）。
-    if meta.template == "GainTeamChar" {
-        let cap = int_or(param_at(&meta, 1), 1).max(1);
-        if value < cap {
-            return Ok(());
-        }
-    }
     // 官方进度只增不减：真实档已领取条目存在 value > target 的超额样本（sub_11 = 2/1、
     // guide_34 = 12/1），领取时不得把 value 拉回 target。
     write_node(
@@ -4445,18 +4409,6 @@ pub fn confirm_mission(
 ) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     confirm_one(state, pkg, now, mission_id, &mut out)?;
-    Ok(out)
-}
-
-/// 当前单条领取：消耗品使用经核验期限的数字实例；由分片准备态提交。
-pub fn confirm_mission_v2(
-    state: &mut PlayerState,
-    pkg: &Package,
-    now: i64,
-    mission_id: &str,
-) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
-    confirm_one_version(state, pkg, now, mission_id, &mut out, true, true)?;
     Ok(out)
 }
 

@@ -538,33 +538,53 @@ impl Model<'_> {
         result
     }
 
+    fn deliver_order(
+        &self,
+        state: &mut PlayerState,
+        now: i64,
+        slot: &String,
+        id: i64,
+    ) -> Result<Option<rules::trading::DeliveredOrder>> {
+        let mut outcome = rules::delivery_order(state, self.tick.package, now, slot, Some(id))?;
+        let receipt = outcome.rooms.get_mut(slot).and_then(Vec::pop);
+        if receipt.is_some() {
+            rules::recompute_char_scales_at(state, self.tick.package, now)?;
+            rules::refresh_trading_timeline(
+                state,
+                self.tick.trading,
+                std::slice::from_ref(slot),
+                now,
+            )?;
+        }
+        Ok(receipt)
+    }
+
     fn deliver(&self, state: &mut PlayerState, end: i64) -> Result<Vec<Value>> {
         let available = state.inventory_count(GOLD_BAR).saturating_sub(self.reserve);
         let orders = self.gold_orders(state);
         let mut deliveries = Vec::new();
         for choice in best_deliveries(&orders, available) {
             let order = &orders[choice];
-            let outcome =
-                rules::delivery_order(state, Some(self.package), end, &order.slot, Some(order.id))?;
-            if outcome.delivered {
-                rules::recompute_char_scales_at(state, Some(self.package), end)?;
-                rules::refresh_trading_timeline(
-                    state,
-                    self.tick.trading,
-                    std::slice::from_ref(&order.slot),
-                    end,
-                )?;
-                deliveries.push(
-                    json!({"slotId": order.slot, "orderId": order.id, "goldBars": order.cost,
-                    "lmd": outcome.gains.iter().filter(|g| g.id == LMD && g.ty == "GOLD")
-                        .map(|g| g.count).sum::<i64>()}),
-                );
-            }
+            let Some(receipt) = self.deliver_order(state, end, &order.slot, order.id)? else {
+                continue;
+            };
+            let bars: i64 = receipt
+                .delivery
+                .iter()
+                .filter(|cost| cost.id == GOLD_BAR)
+                .map(|cost| cost.count)
+                .sum();
+            let lmd = receipt
+                .gain
+                .filter(|gain| gain.id == LMD && gain.ty == "GOLD")
+                .map_or(0, |gain| gain.count);
+            deliveries.push(json!({
+                "slotId": order.slot, "orderId": receipt.inst_id, "goldBars": bars, "lmd": lmd
+            }));
         }
         Ok(deliveries)
     }
 
-    /// 尝试可立即完工的加速；深搜可先补赤金或把待交订单做完，再由后续动作兑现。
     fn staff_rosters(state: &mut PlayerState) -> BTreeMap<String, Vec<i64>> {
         state
             .object_keys(&["building", "roomSlots"])
@@ -602,6 +622,7 @@ impl Model<'_> {
                 Action::Formula(slot, id, count) => {
                     let outcome = rules::change_manufacture_solution(
                         state,
+                        self.tick.package,
                         self.tick.formulas,
                         slot,
                         id,

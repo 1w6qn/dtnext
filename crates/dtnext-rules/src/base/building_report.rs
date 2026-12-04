@@ -1,9 +1,6 @@
-//! 基建交付任务与副手报告的日聚合。
+//! 基建副手报告的日聚合。
 
-use dtnext_data::Package;
 use dtnext_state::PlayerState;
-
-use crate::RuleError;
 
 /// 副手报告（/building/getAssistReport）的 dnExt 日聚合状态。
 ///
@@ -162,35 +159,6 @@ pub fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, o
     }
     let value = serde_json::json!({ "count": count_total, "order": order_total });
     let _ = crate::ext_set(state, &path, value);
-}
-
-/// 三种订单交付入口与 WAL 重放使用同一任务事件投影，每单只计一次。
-pub fn advance_delivery_missions(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    items: &[String],
-) -> Result<(), RuleError> {
-    let Some(package) = package else {
-        return Ok(());
-    };
-    let mut counts = std::collections::BTreeMap::new();
-    for item in items {
-        *counts.entry(item.as_str()).or_insert(0_i64) += 1;
-    }
-    for (item, count) in counts {
-        crate::mission_on_delivery_order(state, package, now, item, count)?;
-    }
-    Ok(())
-}
-
-/// 贸易结算 gains 里的龙门币（4001/GOLD）总量。
-pub fn assist_report_gold(gains: &[crate::Bundle]) -> i64 {
-    gains
-        .iter()
-        .filter(|bundle| bundle.id == "4001" || bundle.ty == "GOLD")
-        .map(|bundle| bundle.count.max(0))
-        .sum()
 }
 
 fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {

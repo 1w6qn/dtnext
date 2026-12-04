@@ -24,6 +24,13 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    pub(crate) fn wal_version(self) -> u64 {
+        match self {
+            Self::ChangeManufactureSolution => 4,
+            _ => 3,
+        }
+    }
+
     pub(crate) fn from_op(op: u16) -> Option<Self> {
         Some(match op {
             OP_SETTLE_MANUFACTURE => Self::SettleManufacture,

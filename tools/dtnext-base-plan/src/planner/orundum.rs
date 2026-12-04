@@ -239,20 +239,15 @@ impl Model<'_> {
             if only_order.is_some_and(|expected| expected != id) {
                 continue;
             }
-            let result = rules::delivery_order(state, Some(self.package), now, slot, Some(id))?;
-            if !result.delivered {
+            let Some(receipt) = self.deliver_order(state, now, slot, id)? else {
                 continue;
-            }
-            rules::recompute_char_scales_at(state, Some(self.package), now)?;
-            rules::refresh_trading_timeline(
-                state,
-                self.tick.trading,
-                std::slice::from_ref(slot),
-                now,
-            )?;
+            };
+            let gain = receipt
+                .gain
+                .filter(|gain| gain.id == ORUNDUM)
+                .map_or(0, |gain| gain.count);
             deliveries.push(json!({
-                "slotId": slot, "orderId": id, "goldBars": 0, "lmd": 0,
-                "orundum": result.gains.iter().filter(|g| g.id == ORUNDUM).map(|g| g.count).sum::<i64>(),
+                "slotId": slot, "orderId": receipt.inst_id, "goldBars": 0, "lmd": 0, "orundum": gain,
             }));
         }
         Ok(deliveries)

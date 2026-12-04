@@ -274,74 +274,26 @@ impl<'a> Context<'a> {
             }
             return;
         }
-        if is_mission_medal_commit(record.op) {
+        if let Some(kind) = persist::MedalRecord::for_op(record.op) {
             let Some(payload) = record_payload(record) else {
                 return;
             };
             let mut staged = PlayerWorker::new(state.fork(), package.cloned());
-            let package = package.map(Arc::as_ref);
-            let text = |key: &str| {
-                payload
-                    .get(key)
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default()
-            };
-            let ids = |key: &str| {
-                payload
-                    .get(key)
-                    .and_then(serde_json::Value::as_array)
-                    .map(|values| {
-                        values
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            };
-            let result = match record.op {
-                OP_CONFIRM_MISSION => {
-                    staged.confirm_mission_response(record.ts, text("missionId"), package, true)
-                }
-                OP_CONFIRM_MISSION_LIST => {
-                    staged.confirm_mission_list_response(record.ts, &ids("missionIds"), package)
-                }
-                OP_AUTO_CONFIRM_MISSIONS => {
-                    staged.auto_confirm_missions_response(record.ts, text("type"), package)
-                }
-                OP_CONFIRM_MISSION_GROUP => staged.confirm_mission_group_response(
+            let result = match kind {
+                persist::MedalRecord::Reward => staged.medal_reward_response(
                     record.ts,
-                    text("missionGroupId"),
-                    package,
+                    payload["medalId"].as_str().unwrap_or_default(),
+                    payload["group"].as_str().unwrap_or_default(),
+                    package.map(Arc::as_ref),
                 ),
-                OP_CONFIRM_MULTI_GROUP_MISSION_LIST => staged
-                    .confirm_multi_group_mission_list_response(
-                        record.ts,
-                        &ids("missionIds"),
-                        &ids("missionGroupIds"),
-                        package,
-                    ),
-                OP_EXCHANGE_MISSION_REWARDS => staged.exchange_mission_rewards_response(
-                    record.ts,
-                    text("targetRewardsId"),
-                    package,
+                persist::MedalRecord::Layout => staged.medal_set_custom_data_response(
+                    payload["index"].as_str(), &payload["data"],
                 ),
-                OP_MEDAL_REWARD => staged.medal_reward_response(
-                    record.ts,
-                    text("medalId"),
-                    text("group"),
-                    package,
-                ),
-                OP_MEDAL_SET_CUSTOM => staged.medal_set_custom_data_response(
-                    payload.get("index").and_then(serde_json::Value::as_str),
-                    payload.get("data").unwrap_or(&serde_json::Value::Null),
-                ),
-                _ => unreachable!(),
             };
             match result {
                 Ok(_) => *state = staged.player,
                 Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, ?error,
-                "replay mission/medal v2 failed; state unchanged"),
+                    "replay medal request failed; state unchanged"),
             }
             return;
         }
@@ -2207,20 +2159,6 @@ fn is_story_review_commit(op: u16) -> bool {
                 | OP_FINISH_STORY)
 }
 
-fn is_mission_medal_commit(op: u16) -> bool {
-    matches!(
-        op,
-        OP_CONFIRM_MISSION
-            | OP_CONFIRM_MISSION_LIST
-            | OP_AUTO_CONFIRM_MISSIONS
-            | OP_CONFIRM_MISSION_GROUP
-            | OP_CONFIRM_MULTI_GROUP_MISSION_LIST
-            | OP_EXCHANGE_MISSION_REWARDS
-            | OP_MEDAL_REWARD
-            | OP_MEDAL_SET_CUSTOM
-    )
-}
-
 #[derive(Clone, Copy, Debug)]
 enum PendingFormat {
     Retired,
@@ -2236,7 +2174,9 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         | OP_CHANGE_SECRETARY | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME
         | OP_USE_RENAME_CARD | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
         | OP_SET_ASSIST_CHAR_LIST | OP_SET_CARD_SHOW_MEDAL | OP_RECEIVE_SOCIAL_POINT
-        | OP_QUEST_BATTLE_START | OP_QUEST_BATTLE_FINISH | OP_SYNC_DATA | persist::OP_MISSION_PERIOD_REFRESH => Retired,
+        | OP_QUEST_BATTLE_START | OP_QUEST_BATTLE_FINISH | OP_SYNC_DATA | persist::OP_MISSION_PERIOD_REFRESH
+        | OP_CONFIRM_MISSION | OP_CONFIRM_MISSION_LIST | OP_AUTO_CONFIRM_MISSIONS
+        | OP_CONFIRM_MISSION_GROUP | OP_CONFIRM_MULTI_GROUP_MISSION_LIST | OP_EXCHANGE_MISSION_REWARDS => Retired,
         OP_GACHA_CHOOSE_POOL_UP => JsonVersion("gachaVersion", 2),
         OP_GACHA_FREE_CHAR => JsonVersion("gachaVersion", 4),
         OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED => JsonVersion("gachaVersion", advanced_gacha::VERSION),
@@ -2252,7 +2192,7 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         | OP_DEPOT_USE_OPTION_VOUCHER => JsonVersion("depotVersion", 2),
         _ if is_quest_commit(op) => JsonVersion("questVersion", 2),
         _ if is_story_review_commit(op) => JsonVersion("storyReviewVersion", 2),
-        _ if is_mission_medal_commit(op) => JsonVersion("missionMedalVersion", 2),
+        OP_MEDAL_REWARD | OP_MEDAL_SET_CUSTOM => JsonVersion("missionMedalVersion", persist::MedalRecord::for_op(op)?.version()),
         _ => return building::pending_format(op).or_else(|| {
             shop::Receipt::for_op(op).map(shop::Receipt::pending_format)
         }),

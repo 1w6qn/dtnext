@@ -1,11 +1,10 @@
-//! Mission v2 的消耗品实例发放；旧 WAL 继续使用通用旧发奖管道。
-
-use std::collections::BTreeSet;
+//! 任务来源的消耗品有效期与奖励入账。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::economy::consumable::{self, GrantSource};
 use crate::grant::{merge_items, GrantOutcome, RewardBundle};
 use crate::{GrantedItem, RuleError};
 
@@ -54,75 +53,6 @@ fn consumable_expiry(
     )))
 }
 
-/// 同物品同到期实例合并；新实例扫描全消耗品分配不重复的正 Int32 编号。
-fn grant_consumable(
-    state: &mut PlayerState,
-    reward: &RewardBundle,
-    expiry: i64,
-) -> Result<(), RuleError> {
-    if reward.count <= 0 || reward.count > i64::from(i32::MAX) {
-        return Err(RuleError::internal("任务消耗品奖励数量无效"));
-    }
-    let item = reward.id.as_str();
-    let mut existing: Option<(i32, String)> = None;
-    let mut seen = BTreeSet::new();
-    for key in state.object_keys(&["consumable", item]).unwrap_or_default() {
-        let id = key
-            .parse::<i32>()
-            .map_err(|_| RuleError::internal("任务消耗品实例键不是有效 Int32"))?;
-        if !seen.insert(id) {
-            return Err(RuleError::internal("任务消耗品实例编号重复"));
-        }
-        if state.get_i64(&["consumable", item, &key, "ts"]) == Some(expiry)
-            && existing
-                .as_ref()
-                .map(|(previous, _)| id < *previous)
-                .unwrap_or(true)
-        {
-            existing = Some((id, key));
-        }
-    }
-    let key = if let Some((_, key)) = existing {
-        key
-    } else {
-        let mut maximum = match crate::ext::ext_get(state, &["mission", "consumableCursorV2"]) {
-            None => 0,
-            Some(value) => value
-                .as_i64()
-                .filter(|id| *id >= 0 && *id <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("任务消耗品实例分配游标无效"))?,
-        };
-        for other in state.object_keys(&["consumable"]).unwrap_or_default() {
-            for key in state
-                .object_keys(&["consumable", &other])
-                .unwrap_or_default()
-            {
-                let id = key
-                    .parse::<i32>()
-                    .map_err(|_| RuleError::internal("消耗品实例键不是有效 Int32"))?;
-                maximum = maximum.max(i64::from(id));
-            }
-        }
-        let id = maximum
-            .checked_add(1)
-            .filter(|id| *id <= i64::from(i32::MAX))
-            .ok_or_else(|| RuleError::internal("消耗品 Int32 实例编号已用尽"))?;
-        crate::ext::ext_set_i64(state, &["mission", "consumableCursorV2"], id)?;
-        let key = id.to_string();
-        state.set_value(&["consumable", item, &key], json!({ "ts": expiry, "count": 0 }))?;
-        key
-    };
-    let count = state
-        .get_i64(&["consumable", item, &key, "count"])
-        .ok_or_else(|| RuleError::internal("任务消耗品实例数量缺失或无效"))?;
-    let next = count
-        .checked_add(reward.count)
-        .filter(|next| count >= 0 && *next <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("任务消耗品实例数量溢出或无效"))?;
-    state.set_i64(&["consumable", item, &key, "count"], next)?;
-    Ok(())
-}
-
 pub(super) fn grant_rewards(
     state: &mut PlayerState,
     pkg: &Package,
@@ -136,20 +66,15 @@ pub(super) fn grant_rewards(
             continue;
         }
         if crate::item::is_consumable_type(&reward.item_type) {
-            if source_type == super::ACTIVITY_MISSION_TYPE
+            let (expiry, source) = if source_type == super::ACTIVITY_MISSION_TYPE
                 && reward.id == crate::depot::ARKODC_SUPPLY_PACK
                 && reward.item_type == "VOUCHER_MGACHA"
             {
-                crate::grant::grant_consumable_instance(
-                    state,
-                    reward,
-                    -1,
-                    &["consumable", "instanceCursor"],
-                )?;
+                (-1, GrantSource::Activity)
             } else {
-                let expiry = consumable_expiry(pkg, now, reward, source_type)?;
-                grant_consumable(state, reward, expiry)?;
-            }
+                (consumable_expiry(pkg, now, reward, source_type)?, GrantSource::Mission)
+            };
+            consumable::grant(state, &reward.id, reward.count, expiry, source)?;
             merge_items(
                 &mut out.items,
                 vec![GrantedItem {

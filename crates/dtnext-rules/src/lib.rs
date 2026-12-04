@@ -357,7 +357,7 @@ pub use trading::{
     change_strategy, delete_order, delivery_batch, delivery_order, load_trading_constants,
     refresh_trading_timeline,
     settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,
-    SaleSolutionOutcome, SettleSaleOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
+    SaleSolutionOutcome, StrategyOutcome, TradingAccrual, TradingConstants,
     BUILDING_TABLE as TRADING_BUILDING_TABLE, DEFAULT_GOLD_RATE, DEFAULT_ORDER_LIMITS,
     DEFAULT_REDUCE_TIME_UNIT, DEFAULT_STRATEGY_UNLOCK_LEVEL,
 };

@@ -1,11 +1,9 @@
 //! 交易队列、出货、换配方与进度推进。
 
 use super::PlayerWorker;
-use dtnext_rules::building_report::{advance_delivery_missions, assist_report_add_trading, assist_report_gold};
 use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
-use dtnext_rules::trading::{delivery_mission_items, DeliverySelection};
 use dtnext_rules::{RuleError, TradingConstants};
 
 impl PlayerWorker {
@@ -24,8 +22,6 @@ impl PlayerWorker {
         trading: &TradingConstants,
     ) -> ShardResult {
         self.accrue_before_trade(trading, ts)?;
-        let mission_items =
-            delivery_mission_items(&mut self.player, room_slot_ids, DeliverySelection::All);
         let outcome = dtnext_rules::settle_sale(
             &mut self.player,
             self.package.as_deref(),
@@ -34,24 +30,16 @@ impl PlayerWorker {
             ts,
         )
         .map_err(ShardError::from)?;
-        if outcome.settled_orders > 0 {
+        if outcome.count() > 0 {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
                 .map_err(ShardError::from)?;
         }
         dtnext_rules::refresh_trading_timeline(&mut self.player, trading, room_slot_ids, ts)
             .map_err(ShardError::from)?;
-        advance_delivery_missions(&mut self.player, self.package.as_deref(), ts, &mission_items)?;
-        // 副手报告日聚合：贸易站完成订单数 + 龙门币收益。
-        assist_report_add_trading(
-            &mut self.player,
-            ts,
-            assist_report_gold(&outcome.gains),
-            outcome.settled_orders as i64,
-        );
         tracing::info!(
             rooms = room_slot_ids.len(),
-            orders = outcome.settled_orders,
+            orders = outcome.count(),
             "settleSale"
         );
         let part = self.take_delta_part();
@@ -70,11 +58,6 @@ impl PlayerWorker {
         trading: &TradingConstants,
     ) -> ShardResult {
         self.accrue_before_trade(trading, ts)?;
-        let selection = order_id
-            .map(DeliverySelection::Order)
-            .unwrap_or(DeliverySelection::First);
-        let mission_items =
-            delivery_mission_items(&mut self.player, &[slot_id.to_string()], selection);
         let outcome = dtnext_rules::delivery_order(
             &mut self.player,
             self.package.as_deref(),
@@ -83,13 +66,10 @@ impl PlayerWorker {
             order_id,
         )
         .map_err(ShardError::from)?;
-        if outcome.delivered {
+        if outcome.count() > 0 {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
                 .map_err(ShardError::from)?;
-            advance_delivery_missions(&mut self.player, self.package.as_deref(), ts, &mission_items)?;
-            // 副手报告日聚合：完成 1 单 + 龙门币收益。
-            assist_report_add_trading(&mut self.player, ts, assist_report_gold(&outcome.gains), 1);
         }
         dtnext_rules::refresh_trading_timeline(
             &mut self.player,
@@ -101,8 +81,7 @@ impl PlayerWorker {
         tracing::info!(
             slot = slot_id,
             order_id = order_id,
-            delivered = outcome.delivered,
-            gains = outcome.gains.len(),
+            delivered = outcome.count() > 0,
             "deliveryOrder"
         );
         let part = self.take_delta_part();
@@ -120,10 +99,6 @@ impl PlayerWorker {
         trading: &TradingConstants,
     ) -> ShardResult {
         self.accrue_before_trade(trading, ts)?;
-        // 规则会清空库存，副手报告需要的完成订单数必须在调用前统计。
-        let mission_items =
-            delivery_mission_items(&mut self.player, slot_list, DeliverySelection::All);
-        let orders = mission_items.len() as i64;
         let delivered = dtnext_rules::delivery_batch(
             &mut self.player,
             self.package.as_deref(),
@@ -131,34 +106,18 @@ impl PlayerWorker {
             slot_list,
         )
         .map_err(ShardError::from)?;
-        if orders > 0 {
+        if delivered.count() > 0 {
             let package = self.package.clone();
             dtnext_rules::recompute_char_scales_at(&mut self.player, package.as_deref(), ts)
                 .map_err(ShardError::from)?;
         }
         dtnext_rules::refresh_trading_timeline(&mut self.player, trading, slot_list, ts)
             .map_err(ShardError::from)?;
-        advance_delivery_missions(&mut self.player, self.package.as_deref(), ts, &mission_items)?;
-        // 副手报告日聚合：本次批量交付完成的订单数 + 龙门币收益。
-        if orders > 0 {
-            let gold: i64 = delivered
-                .values()
-                .flatten()
-                .map(|bundle| {
-                    if bundle.id == "4001" || bundle.ty == "GOLD" {
-                        bundle.count.max(0)
-                    } else {
-                        0
-                    }
-                })
-                .sum();
-            assist_report_add_trading(&mut self.player, ts, gold, orders);
-        }
         let mut map = serde_json::Map::new();
-        for (slot_id, gains) in &delivered {
-            let bundles: Vec<serde_json::Value> =
-                gains.iter().map(|bundle| bundle.to_json()).collect();
-            map.insert(slot_id.clone(), serde_json::Value::Array(bundles));
+        for (slot_id, orders) in delivered.rooms {
+            let gains = orders.iter().filter_map(|order| order.gain.as_ref())
+                .map(|gain| gain.to_json()).collect();
+            map.insert(slot_id, serde_json::Value::Array(gains));
         }
         let delivered_bytes = serde_json::to_vec(&map).unwrap_or_else(|_| b"{}".to_vec());
         tracing::info!(rooms = slot_list.len(), "deliveryBatchOrder");

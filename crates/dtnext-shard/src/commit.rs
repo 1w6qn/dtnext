@@ -277,18 +277,17 @@ impl ShardWorker {
         })
     }
 
-    /// 任务与勋章先完成规则和响应编码；日志追加失败时不发布候选状态。
-    pub(super) fn commit_mission_medal_request(
+    pub(super) fn commit_medal_request(
         &mut self,
         uid: &str,
         now: i64,
-        op: u16,
+        record: persist::MedalRecord,
         mut payload: serde_json::Value,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, _, reply| {
-            payload["missionMedalVersion"] = serde_json::json!(2);
-            worker.append_optional_checked_json(uid, now, op, &payload)?;
+            payload["missionMedalVersion"] = serde_json::json!(record.version());
+            worker.append_optional_checked_json(uid, now, record as u16, &payload)?;
             Ok(reply)
         })
     }
@@ -504,7 +503,8 @@ impl ShardWorker {
         mut payload: serde_json::Value,
         action: impl FnOnce(&mut PlayerWorker) -> ShardResult,
     ) -> ShardResult {
-        payload["version"] = serde_json::json!(3);
+        let version = crate::building::timed::Kind::from_op(op).map_or(3, |kind| kind.wal_version());
+        payload["version"] = serde_json::json!(version);
         payload["buildingSkillScopeVersion"] = serde_json::json!(4);
         let resources = self.resources.clone();
         self.commit_staged_request(
