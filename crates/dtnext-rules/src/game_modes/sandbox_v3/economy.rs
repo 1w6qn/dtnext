@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context as _, Result};
 use serde_json::{json, Value};
 
-use super::{base_layout, list, Action, Context, INIT_GAP, NORM_GAP};
+use super::{base_layout, list, Action, BagSlot, Context, INIT_GAP, ITEM_TYPE_ENUM, NORM_GAP};
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, request: &Value) -> Result<Value> {
     match action {
@@ -119,7 +119,7 @@ fn item_type(ctx: &Context<'_>, id: &str) -> Option<i64> {
             let label = item["itemType"].as_str()?;
             (0..=28).find(|&value| {
                 ctx.package
-                    .enum_name("enum__Torappu_SandboxPermItemType", value)
+                    .enum_name(ITEM_TYPE_ENUM, value)
                     == Some(label)
             })
         })
@@ -200,16 +200,6 @@ fn rest(ctx: &Context<'_>) -> Result<()> {
     Ok(())
 }
 
-fn bag_bucket(item_type: i64) -> &'static str {
-    match item_type {
-        1 | 2 | 13 => "trap",
-        9 => "coin",
-        16 => "relic",
-        17 => "recipe",
-        _ => "material",
-    }
-}
-
 fn sell(ctx: &mut Context<'_>, request: &Value, home: bool) -> Result<Value> {
     if !home {
         rest(ctx)?;
@@ -233,17 +223,18 @@ fn sell(ctx: &mut Context<'_>, request: &Value, home: bool) -> Result<Value> {
             .unwrap_or_else(|| number(&row["sellVal"]))
     };
     let gain = multiply(price, count / unit)?;
-    let bucket = if home {
-        "trap"
+    let slot = if home {
+        BagSlot::Trap
     } else {
-        bag_bucket(item_type(ctx, item).context("未知的外勤物品")?)
+        BagSlot::for_shop(ctx.package, item_type(ctx, item).context("未知的外勤物品")?)
     };
+    let bucket = slot.key();
     let state = if home {
         &mut ctx.save["inventory"]
     } else {
         &mut ctx.save["current"]["bag"]
     };
-    if matches!(bucket, "relic" | "recipe") {
+    if slot.is_collection() {
         ensure!(count == 1, "此物品只能出售一份");
         let list = state[bucket].as_array_mut().context("物品不足")?;
         let index = list
@@ -867,8 +858,9 @@ fn build_slots(ctx: &Context<'_>, shop: &Value, roll: i64) -> Result<Vec<Value>>
                 let good_id = row["goodId"].as_str().unwrap_or_default();
                 let item = goods[good_id]["itemId"].as_str().unwrap_or_default();
                 let kind = item_type(ctx, item).unwrap_or_default();
-                !matches!(kind, 16 | 17)
-                    || (!rows(&current["bag"][bag_bucket(kind)]).any(|value| value == item)
+                let slot = BagSlot::for_shop(ctx.package, kind);
+                !slot.is_collection()
+                    || (!rows(&current["bag"][slot.key()]).any(|value| value == item)
                         && !slots.iter().any(|slot: &Value| slot["goodId"] == good_id))
             })
             .collect();
@@ -989,14 +981,18 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     ensure!(total > 0, "售货部商品配置无效");
     let source_item = name(good, "itemId")?;
     let mut item = source_item;
-    let mut kind = item_type(ctx, item).context("未知的售货部物品")?;
+    let kind = item_type(ctx, item).context("未知的售货部物品")?;
     let random_item = matches!(kind, 20 | 21);
     if random_item {
         ensure!(total == 1, "随机物资每次只能购买一份");
         let pool = name(&ctx.data["randomItemData"][item], "poolId")?;
         let pool = &ctx.data["itemRandomPoolData"][pool];
-        let kind = if kind == 20 { 16 } else { 17 };
-        let owned = &ctx.save["current"]["bag"][bag_bucket(kind)];
+        let slot = if kind == 20 {
+            BagSlot::Relic
+        } else {
+            BagSlot::Recipe
+        };
+        let owned = &ctx.save["current"]["bag"][slot.key()];
         let candidates: Vec<_> = rows(&pool["normalItemList"])
             .filter(|row| !rows(owned).any(|id| id == &row["itemId"]))
             .collect();
@@ -1010,11 +1006,12 @@ fn shop_buy(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
         ctx.private["shopPurchase"] =
             json!(serial.checked_add(1).context("售货部购买次数超出范围")?);
     }
-    kind = item_type(ctx, item).context("未知的售货部物品")?;
+    let kind = item_type(ctx, item).context("未知的售货部物品")?;
     let coin = coin_id(ctx.data, &good["coinType"])?;
-    let bucket = bag_bucket(kind);
+    let slot = BagSlot::for_shop(ctx.package, kind);
+    let bucket = slot.key();
     let bag = &mut ctx.save["current"]["bag"];
-    if matches!(bucket, "relic" | "recipe") {
+    if slot.is_collection() {
         ensure!(
             total == 1 && !rows(&bag[bucket]).any(|value| value == item),
             "该物品已获得或购买数量无效"

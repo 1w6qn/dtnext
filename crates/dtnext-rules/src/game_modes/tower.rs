@@ -465,15 +465,10 @@ pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// 同步 `season.period`：跨奖励周期清空「已入库数」；跨派驻周期清空周期清理记录。
-///
-/// 幂等：同一 `now` 域内重复调用不改变任何字段，WAL 重放同 `record.ts` 同结果。
 /// 一个关卡（`levels[levelId]`）的作战报酬展示条目。
-#[derive(Debug, Clone)]
 struct LevelDrop {
     item_id: String,
-    min: i64,
-    max: i64,
+    count: i64,
 }
 
 /// 读 `levels[levelId].DropInfo.DisplayDropInfo`（字典 entry 的 Key/Value 两列）。
@@ -507,8 +502,13 @@ fn level_drops(package: Option<&Package>, level_id: &str) -> Vec<LevelDrop> {
             continue;
         }
         let min = value.i64("MinCount").unwrap_or(0).max(0);
-        let max = value.i64("MaxCount").unwrap_or(min).max(min);
-        out.push(LevelDrop { item_id, min, max });
+        // 现行表给定固定掉落。未提供正下界时沿用展示上界。
+        let count = if min > 0 {
+            min
+        } else {
+            value.i64("MaxCount").unwrap_or(0).max(0)
+        };
+        out.push(LevelDrop { item_id, count });
     }
     out
 }
@@ -520,60 +520,92 @@ fn current_tally(state: &mut PlayerState, root: &Value) -> (i64, i64) {
     (at_i64(&tally, "low").max(0), at_i64(&tally, "high").max(0))
 }
 
-/// 把一层的作战报酬并入任务酬劳统计，返回本层的 drop 明细（受本周期额度上限截断）。
-///
-/// 官方数据里每层 `MinCount == MaxCount`（逐层值与 `RewardInfoList` 完全一致），
-/// 因此取 `MinCount` 即可；区间非空时按 `MinCount` 取保守下界（见 docs/research/tower-spec.md）。
+struct RewardQuota<'a> {
+    id: &'a str,
+    used: i64,
+    room: i64,
+    pending: i64,
+}
+
+struct PeriodTally<'a> {
+    low: RewardQuota<'a>,
+    high: RewardQuota<'a>,
+}
+
+impl<'a> PeriodTally<'a> {
+    fn new(detail: &'a DetailConst, root: &Value, (low, high): (i64, i64)) -> Self {
+        let items = &root["season"]["period"]["items"];
+        let quota = |id: &'a str, limit: i64, pending| {
+            let used = at_i64(items, id).max(0);
+            RewardQuota {
+                id,
+                used,
+                room: limit.saturating_sub(used).max(0),
+                pending,
+            }
+        };
+        Self {
+            low: quota(&detail.lower_item, detail.lower_limit, low),
+            high: quota(&detail.higher_item, detail.higher_limit, high),
+        }
+    }
+
+    fn add_drop(&mut self, entry: LevelDrop) -> Option<TallyDrop> {
+        let quota = if entry.item_id == self.low.id {
+            &mut self.low
+        } else if entry.item_id == self.high.id {
+            &mut self.high
+        } else {
+            return None;
+        };
+        let before = quota.pending;
+        quota.pending = before.saturating_add(entry.count).min(quota.room);
+        Some(TallyDrop {
+            item_id: entry.item_id,
+            before,
+            after: quota.pending,
+            max: quota.pending >= quota.room,
+        })
+    }
+
+    fn deposit(self, root: &mut Value) -> Vec<GrantedItem> {
+        let items = &mut root["season"]["period"]["items"];
+        let mut granted = Vec::new();
+        for quota in [self.low, self.high] {
+            let count = quota.pending.min(quota.room);
+            items[quota.id] = json!(quota.used + count);
+            if count > 0 {
+                granted.push(GrantedItem {
+                    id: quota.id.to_owned(),
+                    count,
+                    ty: "MATERIAL".to_owned(),
+                });
+            }
+        }
+        granted
+    }
+}
+
 fn accumulate_level_drops(
     state: &mut PlayerState,
-    root: &mut Value,
+    root: &Value,
     package: Option<&Package>,
     level_id: &str,
 ) -> Result<Vec<TallyDrop>, RuleError> {
     let detail = detail_const(package);
-    // 额度上限按「已入库数」扣减，超出部分不入本次任务统计。
-    let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
-    let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
-    let room_low = (detail.lower_limit - used_low).max(0);
-    let room_high = (detail.higher_limit - used_high).max(0);
-    let (mut low, mut high) = current_tally(state, root);
-    let mut out = Vec::new();
-    for entry in level_drops(package, level_id) {
-        let mut drop = TallyDrop {
-            item_id: entry.item_id.clone(),
-            ..Default::default()
-        };
-        // 官方数据 `MinCount == MaxCount`（逐层值与 `RewardInfoList` 完全一致），取 MinCount；
-        // 若将来出现区间，保守取下界（不臆造概率），MinCount 缺失时才退回 MaxCount。
-        let gain = if entry.min > 0 { entry.min } else { entry.max };
-        if entry.item_id == detail.lower_item {
-            drop.before = low;
-            low = (low + gain).min(room_low);
-            drop.after = low;
-            drop.max = low >= room_low;
-        } else if entry.item_id == detail.higher_item {
-            drop.before = high;
-            high = (high + gain).min(room_high);
-            drop.after = high;
-            drop.max = high >= room_high;
-        } else {
-            // 数据里目前只有两种数据增补物品；其它物品（未来新增）不计入任务酬劳统计。
-            drop.before = 0;
-            drop.after = 0;
-            continue;
-        }
-        out.push(drop);
-    }
+    let mut tally = PeriodTally::new(&detail, root, current_tally(state, root));
+    let out = level_drops(package, level_id)
+        .into_iter()
+        .filter_map(|entry| tally.add_drop(entry))
+        .collect();
     ext_set(
         state,
         &["tower", CURRENT_REWARD],
-        json!({ "low": low, "high": high }),
+        json!({ "low": tally.low.pending, "high": tally.high.pending }),
     )?;
     Ok(out)
 }
 
-/// 结算任务酬劳统计：按本周期「剩余可入库数」（limit - 已入库）发放，超出部分作废，
-/// 清空统计，返回实发物品。
 fn settle_tally(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -589,84 +621,35 @@ fn settle_tally(
         let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
         return Ok(Vec::new());
     }
-    let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
-    let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
-    let take_low = low.min((detail.lower_limit - used_low).max(0));
-    let take_high = high.min((detail.higher_limit - used_high).max(0));
-    root["season"]["period"]["items"][&detail.lower_item] = json!(used_low + take_low);
-    root["season"]["period"]["items"][&detail.higher_item] = json!(used_high + take_high);
-    let mut granted = Vec::new();
-    if take_low > 0 {
-        grant(state, now, &detail.lower_item, "MATERIAL", take_low)?;
-        granted.push(GrantedItem {
-            id: detail.lower_item.clone(),
-            count: take_low,
-            ty: "MATERIAL".to_string(),
-        });
-    }
-    if take_high > 0 {
-        grant(state, now, &detail.higher_item, "MATERIAL", take_high)?;
-        granted.push(GrantedItem {
-            id: detail.higher_item.clone(),
-            count: take_high,
-            ty: "MATERIAL".to_string(),
-        });
-    }
+    let granted = PeriodTally::new(&detail, root, (low, high)).deposit(root);
+    rewards::grant_rewards(state, now, &granted)?;
     let _ = ext_remove(state, &["tower", CURRENT_REWARD]);
     Ok(granted)
 }
-/// 扫荡（常态事务代理卡）跳过整塔作战时的作战报酬：逐层按 `MinCount` 累加，按当期额度入库。
-///
-/// 语义依据 prts.wiki：代理卡「跳过作战并立即结算相应报酬」，因此不再进任务酬劳统计，
-/// 而是直接受本周期「可入库额度」约束后入账；每层的取值口径与正常作战一致（下界）。
-///
-/// 只计算并返回实发条目（不直接入库）：调用方与周期清理记录一起 grant，避免重复发放。
+
 fn sweep_tally(
     package: Option<&Package>,
+    detail: &DetailConst,
     root: &mut Value,
     tower_id: &str,
     is_hard: bool,
     cleared_layers: i64,
 ) -> Vec<GrantedItem> {
-    let detail = detail_const(package);
-    let mut low = 0i64;
-    let mut high = 0i64;
+    let mut tally = PeriodTally::new(detail, root, (0, 0));
     for level_id in tower_levels(package, tower_id, is_hard)
         .into_iter()
         .take(cleared_layers.max(0) as usize)
     {
         for entry in level_drops(package, &level_id) {
-            let gain = if entry.min > 0 { entry.min } else { entry.max };
-            if entry.item_id == detail.lower_item {
-                low += gain;
-            } else if entry.item_id == detail.higher_item {
-                high += gain;
-            }
+            let _ = tally.add_drop(entry);
         }
     }
-    let used_low = at_i64(&root["season"]["period"]["items"], &detail.lower_item).max(0);
-    let used_high = at_i64(&root["season"]["period"]["items"], &detail.higher_item).max(0);
-    let take_low = low.min((detail.lower_limit - used_low).max(0));
-    let take_high = high.min((detail.higher_limit - used_high).max(0));
-    root["season"]["period"]["items"][&detail.lower_item] = json!(used_low + take_low);
-    root["season"]["period"]["items"][&detail.higher_item] = json!(used_high + take_high);
-    let mut granted = Vec::new();
-    if take_low > 0 {
-        granted.push(GrantedItem {
-            id: detail.lower_item.clone(),
-            count: take_low,
-            ty: "MATERIAL".to_string(),
-        });
+    if tally.low.pending == 0 && tally.high.pending == 0 {
+        return Vec::new();
     }
-    if take_high > 0 {
-        granted.push(GrantedItem {
-            id: detail.higher_item.clone(),
-            count: take_high,
-            ty: "MATERIAL".to_string(),
-        });
-    }
-    granted
+    tally.deposit(root)
 }
+
 fn mission_ids_of_group(package: Option<&Package>, season_id: &str) -> Vec<String> {
     let Some(record) = package.and_then(|pkg| pkg.record(TOWER_TABLE, MISSION_GROUP, season_id))
     else {
@@ -1251,7 +1234,7 @@ pub fn battle_finish(
         let best = at_i64(record, if hard { "hardBest" } else { "best" });
         outcome.is_new_record = !training && prev_cleared + 1 > best;
         if !training {
-            outcome.drop = accumulate_level_drops(state, &mut root, package, &stage)?;
+            outcome.drop = accumulate_level_drops(state, &root, package, &stage)?;
         }
         let next = coord + 1;
         let current = &mut root["current"];

@@ -413,7 +413,7 @@ fn claim_layer_rewards(
     granted
 }
 
-fn grant_rewards(
+pub(super) fn grant_rewards(
     state: &mut PlayerState,
     now: i64,
     items: &[GrantedItem],
@@ -454,11 +454,11 @@ pub fn sweep_game(
             .then(|| sweep_costs(state, &detail, item_id, inst_ids, now))
             .flatten();
         if let Some(costs) = costs {
-            let before = root["season"]["period"]["items"].clone();
-            let payout = sweep_tally(package, &mut root, &tower, hard, best);
-            if payout.is_empty() {
-                root["season"]["period"]["items"] = before;
-            } else {
+            let before = &root["season"]["period"]["items"];
+            let low_from = at_i64(before, &detail.lower_item);
+            let high_from = at_i64(before, &detail.higher_item);
+            let payout = sweep_tally(package, &detail, &mut root, &tower, hard, best);
+            if !payout.is_empty() {
                 let name = package
                     .and_then(|pkg| pkg.record("item_table", "Items", SWEEP_ITEM))
                     .and_then(|record| record.str("Name"))
@@ -490,9 +490,9 @@ pub fn sweep_game(
                 outcome = TowerSweepOutcome {
                     ok: true,
                     reward: SweepReward {
-                        low_from: at_i64(&before, &detail.lower_item),
+                        low_from,
                         low_to: at_i64(after, &detail.lower_item),
-                        high_from: at_i64(&before, &detail.higher_item),
+                        high_from,
                         high_to: at_i64(after, &detail.higher_item),
                     },
                     tower,

@@ -22,12 +22,11 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::char_ops::{
-    char_i64, char_id_of, char_key, char_object, costs_affordable, pay_costs, set_char_value,
-    template_unlocked, CharCostItem,
+    char_i64, char_id_of, char_key, char_object, cost_items, costs_affordable, merge_costs,
+    pay_costs, set_char_value, template_unlocked, CharCostItem,
 };
 use crate::RuleError;
 
-const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 const CHAR_PATCH_TABLE: &str = "char_patch_table";
 
 /// 模组端点结果（与 `char_ops::CharOutcome` 同形：changed 决定是否写 delta，result 回包字段）。
@@ -110,31 +109,11 @@ fn load_equip<'a>(package: &'a Package, equip_id: &str) -> Option<EquipDef<'a>> 
             let Some(items) = entry.list("Value") else {
                 continue;
             };
-            let mut merged: Vec<CharCostItem> = Vec::new();
-            for item_index in 0..items.len() {
-                let Some(bundle) = items.table(item_index) else {
-                    continue;
-                };
-                let id = bundle.str("Id").unwrap_or_default().to_string();
-                if id.is_empty() {
-                    continue;
-                }
-                let ty = package
-                    .enum_name(ITEM_TYPE_ENUM, bundle.i64("Type").unwrap_or(0))
-                    .unwrap_or("MATERIAL")
-                    .to_string();
-                let count = bundle.i64("Count").unwrap_or(0);
-                if count <= 0 {
-                    continue;
-                }
-                match merged
-                    .iter_mut()
-                    .find(|cost| cost.id == id && cost.ty == ty)
-                {
-                    Some(cost) => cost.count += count,
-                    None => merged.push(CharCostItem { id, ty, count }),
-                }
-            }
+            let mut merged = Vec::new();
+            merge_costs(
+                &mut merged,
+                cost_items(package, items).filter(|item| !item.id.is_empty()),
+            );
             costs.insert(level, merged);
         }
     }
@@ -325,15 +304,7 @@ fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> 
         let Some(costs) = def.costs.get(&level) else {
             continue;
         };
-        for cost in costs {
-            match merged
-                .iter_mut()
-                .find(|item| item.id == cost.id && item.ty == cost.ty)
-            {
-                Some(item) => item.count += cost.count,
-                None => merged.push(cost.clone()),
-            }
-        }
+        merge_costs(&mut merged, costs.iter().cloned());
     }
     merged
 }

@@ -17,8 +17,8 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::char_ops::{
-    char_i64, char_id_of, char_object, costs_affordable, pay_costs, set_char_value, CharCostItem,
-    CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
+    char_i64, char_id_of, char_object, cost_items, costs_affordable, merge_costs, pay_costs,
+    set_char_value, CharCostItem, CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
 };
 use crate::equip::catalog::{char_equips, EquipInfo};
 use crate::mission::collection::{record_operator, OperatorEvent};
@@ -571,24 +571,10 @@ pub fn evolve_char(
         .table(dest_evolve_phase as usize)
         .and_then(|phase| phase.list("EvolveCost"))
     {
-        for index in 0..list.len() {
-            let Some(item) = list.table(index) else {
-                continue;
-            };
-            let id = item.str("Id").unwrap_or_default().to_string();
-            let ty = package
-                .enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0))
-                .unwrap_or("MATERIAL")
-                .to_string();
-            let count = item.i64("Count").unwrap_or(0);
-            if count <= 0 || id.is_empty() {
-                continue;
-            }
-            match costs.iter_mut().find(|cost| cost.id == id && cost.ty == ty) {
-                Some(cost) => cost.count += count,
-                None => costs.push(CharCostItem { id, ty, count }),
-            }
-        }
+        merge_costs(
+            &mut costs,
+            cost_items(package, list).filter(|item| !item.id.is_empty()),
+        );
     }
     let Some(gold) = evolve_gold(package, &char_id, dest_evolve_phase) else {
         return Ok(GrowthOutcome::empty(char_inst_id));

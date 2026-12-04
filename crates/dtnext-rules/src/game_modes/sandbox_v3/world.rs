@@ -164,7 +164,7 @@ fn create(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
         "shop": {"shopId": "", "slots": [], "recruit": {"show": false, "price": 0},
             "refreshPrice": 0, "sellPrice": {}, "showBattleShop": false},
         "dailyReport": null, "event": null, "save": null,
-        "bag": {"coin": {}, "material": {}, "relic": [], "recipe": [], "trap": {}},
+        "bag": super::bag::empty(),
         "effect": {"rune": list(runes), "shopRefreshDiscount": 0, "shopRefreshFree": 0,
             "shopSlotAdd": 0, "shopStockAdd": {}, "shopDiscountRate": 0, "gapGainItem": {},
             "recipeRefreshDiscount": 0, "productAdd": {}, "trapDrop": {}, "buildReturn": {},

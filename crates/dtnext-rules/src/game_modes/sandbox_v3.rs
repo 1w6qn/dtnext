@@ -1,3 +1,4 @@
+mod bag;
 mod base_layout;
 mod battle;
 mod economy;
@@ -5,6 +6,7 @@ mod recruit;
 mod world;
 
 use anyhow::{ensure, Context as _, Result};
+use bag::{BagSlot, ITEM_TYPE_ENUM};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -56,6 +58,7 @@ pub struct Content {
     topics: Value,
     basic: Value,
     items: Value,
+    toolkit_ids: Vec<String>,
 }
 
 impl Content {
@@ -85,27 +88,55 @@ impl Content {
         if topics.as_object().is_none_or(Map::is_empty) {
             return Ok(None);
         }
-        for row in items
-            .as_object_mut()
-            .context("缺少生息演算道具表")?
-            .values_mut()
-        {
+        let mut toolkit_ids = Vec::new();
+        for (id, row) in items.as_object_mut().context("缺少生息演算道具表")? {
             if let Some(value) = row["itemType"].as_i64() {
                 row["itemTypeValue"] = json!(value);
-                if let Some(label) = package.enum_name("enum__Torappu_SandboxPermItemType", value) {
+                if let Some(label) = package.enum_name(ITEM_TYPE_ENUM, value) {
                     row["itemType"] = json!(label);
                 }
+            }
+            if row["itemType"] == "TOOLKIT" || row["itemType"] == 19 {
+                toolkit_ids.push(id.clone());
             }
         }
         Ok(Some(Self {
             topics,
             basic,
             items,
+            toolkit_ids,
         }))
     }
 
     pub fn contains(&self, topic: &str) -> bool {
         self.topics.get(topic).is_some()
+    }
+
+    // 旧休整商店把工具包计入 material，同局的战报和赠予则计入 trap。
+    fn restore_shop_toolkits(&self, player: &mut PlayerState, topic: &str) -> Result<()> {
+        for id in &self.toolkit_ids {
+            let from = [
+                PARTITION, "template", TEMPLATE, topic, "current", "bag", "material", id,
+            ];
+            let Some(count) = player.get_i64(&from).filter(|&n| n > 0) else {
+                continue;
+            };
+            let to = [
+                PARTITION, "template", TEMPLATE, topic, "current", "bag", "trap", id,
+            ];
+            let held = player.get_i64(&to).unwrap_or(0);
+            let moved = count.min(i64::from(i32::MAX).saturating_sub(held));
+            if held < 0 || moved <= 0 {
+                continue;
+            }
+            player.set_i64(&to, held + moved)?;
+            if moved == count {
+                player.remove_value_with_delta(&from)?;
+            } else {
+                player.set_i64(&from, count - moved)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -173,15 +204,12 @@ fn add_unique(values: &mut Value, value: Value) -> Result<()> {
 
 fn run_item(ctx: &mut Context<'_>, id: &str, count: i64) -> Result<()> {
     let kind = string(&ctx.items[id], "itemType")?;
-    let bag = &mut ctx.save["current"]["bag"];
-    match kind {
-        "RELIC" => add_unique(&mut bag["relic"], json!(id)),
-        "RECIPE" => add_unique(&mut bag["recipe"], json!(id)),
-        "COIN" => add_count(&mut bag["coin"], id, count, i32::MAX.into()).map(|_| ()),
-        "BUILDING" | "TACTICAL" | "TOOLKIT" | "ANIMAL" => {
-            add_count(&mut bag["trap"], id, count, i32::MAX.into()).map(|_| ())
-        }
-        _ => add_count(&mut bag["material"], id, count, i32::MAX.into()).map(|_| ()),
+    let slot = BagSlot::for_label(kind).unwrap_or(BagSlot::Material);
+    let contents = &mut ctx.save["current"]["bag"][slot.key()];
+    if slot.is_collection() {
+        add_unique(contents, json!(id))
+    } else {
+        add_count(contents, id, count, i32::MAX.into()).map(|_| ())
     }
 }
 
@@ -232,6 +260,7 @@ fn archive_map_music(music: &mut Value) -> Result<bool> {
 pub fn refresh(player: &mut PlayerState, content: &Content) -> Result<()> {
     root_defaults(player)?;
     for (topic, data) in content.topics.as_object().into_iter().flatten() {
+        content.restore_shop_toolkits(player, topic)?;
         let path = [PARTITION, "template", TEMPLATE, topic];
         if !player.contains(&path) {
             player.set_value(&path, Value::Null)?;
@@ -265,6 +294,7 @@ pub fn select_topic(
 ) -> Result<Value> {
     ensure!(content.contains(topic), "未知重启锚点主题");
     root_defaults(player)?;
+    content.restore_shop_toolkits(player, topic)?;
     let path = [PARTITION, "template", TEMPLATE, topic];
     let mut save = player.get(&path).unwrap_or_default();
     let data = &content.topics[topic];
@@ -302,6 +332,7 @@ pub fn apply(
     let topic = string(request, "topicId")?;
     ensure!(content.contains(topic), "未知重启锚点主题");
     root_defaults(player)?;
+    content.restore_shop_toolkits(player, topic)?;
     let path = [PARTITION, "template", TEMPLATE, topic];
     let private_path = ["dnExt", "sandboxV3", topic];
     let previous = player.get(&path).unwrap_or_default();

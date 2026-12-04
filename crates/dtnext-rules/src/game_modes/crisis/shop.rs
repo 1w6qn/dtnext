@@ -1,6 +1,6 @@
 //! PRTS 归档商品目录驱动的危机合约商店。
 //!
-//! 本服商品 id 只标识本目录，不冒充官服商品 id；列表与购买共用相同的筛选条件。
+//! 本服商品 id 标识归档条目，原生购买记录通过对应的商品 id 合并。
 //! 目录只提供历史数值，物品存在性与类型仍以本次规则收到的内容包为准。
 
 mod v2;
@@ -76,6 +76,40 @@ struct Good {
     good_type: Option<String>,
     #[serde(default)]
     rarity: Option<String>,
+}
+
+struct ShopCandidate<'a> {
+    good: &'a Good,
+    permanent: bool,
+    native_id: Option<&'a str>,
+    mapped_supply_time: i64,
+}
+
+enum ShopAction {
+    List,
+    Buy,
+}
+
+impl ShopCandidate<'_> {
+    fn available(
+        &self,
+        package: &Package,
+        now: i64,
+        reference_now: Option<i64>,
+        action: ShopAction,
+    ) -> bool {
+        if !self.good.open(now) || !self.good.item.supported(package) {
+            return false;
+        }
+        let Some(reference_now) = reference_now else {
+            return true;
+        };
+        // V2 展示按目录原始上架时间，常设购买采用映射时间，特设购买只受商品与赛季窗口限制。
+        match action {
+            ShopAction::List => self.good.item_supply_time <= reference_now,
+            ShopAction::Buy => !self.permanent || self.mapped_supply_time <= reference_now,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -196,6 +230,30 @@ impl Catalog {
         Some((seasons.get(&season_id)?, season_id))
     }
 
+    fn candidates<'a>(
+        &'a self,
+        season: Option<&'a Season>,
+        v2: bool,
+        permanent: bool,
+    ) -> impl Iterator<Item = ShopCandidate<'a>> {
+        let goods = season.map_or(&[][..], |season| {
+            if permanent {
+                &season.permanent
+            } else {
+                &season.season
+            }
+        });
+        goods
+            .iter()
+            .chain(self.v2_permanent.extra_goods(v2, permanent))
+            .map(move |good| ShopCandidate {
+                good,
+                permanent,
+                native_id: self.v2_permanent.native_id(v2, &good.good_id),
+                mapped_supply_time: self.v2_permanent.supply_time(good),
+            })
+    }
+
     /// 官方旧商品 id 没有可信映射时，不能把其正购买计数视为本服限购零次。
     /// 必须比较本代际所有赛季的精确 id；旧赛季本服记录不应误锁新赛季。
     fn has_unmapped_purchases(
@@ -294,10 +352,6 @@ impl Good {
     fn open(&self, now: i64) -> bool {
         // 0/0 是目录显式标记的历史归档，不能擅自延长到未来日期。
         (self.start_ts == 0 && self.end_ts == 0) || (self.start_ts <= now && now < self.end_ts)
-    }
-
-    fn supported(&self, package: &Package) -> bool {
-        self.item.supported(package)
     }
 
     fn to_json(&self, package: &Package, season_id: &str, v2: bool, index: usize) -> Value {
@@ -454,42 +508,28 @@ pub fn list(
     };
     let catalog = &tables.shop;
     let permanent_catalog = &catalog.v2_permanent;
-    let selected = catalog.season(tables, v2);
-    let season_id = selected.as_ref().map(|(_, id)| id.as_str()).unwrap_or("");
+    let (season, season_id) = catalog.season(tables, v2).unzip();
+    let season_id = season_id.as_deref().unwrap_or_default();
     let shop = read_shop(state, v2)?;
     let ledger = PurchaseLedger::load(state, v2, &shop)?;
-    let reference_now = tables.v2_schedule.reference_now(now);
+    let reference_now = v2.then(|| tables.v2_schedule.reference_now(now));
     for (key, permanent) in [("permanent", true), ("season", false)] {
         if !permanent && !season_shop_open(tables, now, v2) {
             continue;
         }
         let unmapped = catalog.has_unmapped_purchases(v2, season_id, permanent, &ledger.own);
-        let goods = selected
-            .as_ref()
-            .map(|(season, _)| {
-                if permanent {
-                    &season.permanent[..]
-                } else {
-                    &season.season[..]
-                }
-            })
-            .unwrap_or(&[]);
-        let list: Vec<_> = goods
-            .iter()
-            .chain(permanent_catalog.extra_goods(v2, permanent))
+        let list: Vec<_> = catalog
+            .candidates(season, v2, permanent)
             .enumerate()
-            .filter(|(_, good)| {
-                good.history_allowed(unmapped)
-                    && good.open(now)
-                    && good.supported(package)
-                    && (!v2 || good.item_supply_time <= reference_now)
+            .filter(|(_, candidate)| {
+                candidate.good.history_allowed(unmapped)
+                    && candidate.available(package, now, reference_now, ShopAction::List)
             })
-            .map(|(index, good)| {
+            .map(|(index, candidate)| {
+                let good = candidate.good;
                 let mut item = good.to_json(package, season_id, v2, index);
                 let wire_id = if v2 {
-                    permanent_catalog
-                        .native_id(v2, &good.good_id)
-                        .unwrap_or(&good.good_id)
+                    candidate.native_id.unwrap_or(&good.good_id)
                 } else {
                     &good.good_id
                 };
@@ -501,8 +541,8 @@ pub fn list(
                     item["availCount"] = json!(good.avail_count.saturating_sub(external).max(0));
                 }
                 if v2 && permanent {
-                    let supply_ts = permanent_catalog.supply_time(good);
-                    item["itemSupplyTime"] = json!(tables.v2_schedule.shift_time(supply_ts));
+                    item["itemSupplyTime"] =
+                        json!(tables.v2_schedule.shift_time(candidate.mapped_supply_time));
                 }
                 if v2 && !permanent {
                     item["startTs"] = json!(tables.v2_schedule.shop_start());
@@ -618,25 +658,15 @@ pub fn buy(
     let package = package.ok_or_else(|| RuleError::bad_request("危机合约商店缺少内容包"))?;
     let catalog = &tables.shop;
     let permanent_catalog = &catalog.v2_permanent;
-    let selected = catalog.season(tables, v2);
-    let season_id = selected.as_ref().map(|(_, id)| id.as_str()).unwrap_or("");
-    let (good, permanent) = selected
-        .iter()
-        .flat_map(|(season, _)| {
-            season
-                .permanent
-                .iter()
-                .map(|good| (good, true))
-                .chain(season.season.iter().map(|good| (good, false)))
-        })
-        .chain(
-            permanent_catalog
-                .extra_goods(v2, true)
-                .iter()
-                .map(|good| (good, true)),
-        )
-        .find(|(good, _)| permanent_catalog.matches_key(v2, &good.good_id, good_id))
+    let (season, season_id) = catalog.season(tables, v2).unzip();
+    let season_id = season_id.as_deref().unwrap_or_default();
+    let candidate = [true, false]
+        .into_iter()
+        .flat_map(|permanent| catalog.candidates(season, v2, permanent))
+        .find(|candidate| candidate.good.good_id == good_id || candidate.native_id == Some(good_id))
         .ok_or_else(|| RuleError::bad_request("危机合约商品不属于当前赛季"))?;
+    let permanent = candidate.permanent;
+    let good = candidate.good;
     if (!v2 && perm.is_some_and(|flag| flag != i64::from(permanent)))
         || (!permanent && !season_shop_open(tables, now, v2))
     {
@@ -647,12 +677,8 @@ pub fn buy(
     if v2 && perm.is_some_and(|flag| flag != 0 && flag != 1) {
         return Err(RuleError::bad_request("危机合约商品商店分区无效"));
     }
-    if !good.open(now)
-        || !good.supported(package)
-        || (v2
-            && permanent
-            && permanent_catalog.supply_time(good) > tables.v2_schedule.reference_now(now))
-    {
+    let reference_now = v2.then(|| tables.v2_schedule.reference_now(now));
+    if !candidate.available(package, now, reference_now, ShopAction::Buy) {
         return Err(RuleError::bad_request(
             "危机合约商品未开放或当前内容包不支持",
         ));

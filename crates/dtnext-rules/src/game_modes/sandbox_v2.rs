@@ -76,7 +76,30 @@ pub(crate) struct Context<'a> {
     pub(super) now: i64,
 }
 
+fn flag(value: &Value) -> bool {
+    value
+        .as_bool()
+        .unwrap_or_else(|| value.as_i64().unwrap_or_default() != 0)
+}
+
 impl Context<'_> {
+    fn active_dungeon(&self) -> &'static str {
+        if flag(&self.save["status"]["isRift"]) {
+            "rift"
+        } else {
+            "main"
+        }
+    }
+
+    fn ordinary_mode(&self) -> bool {
+        let status = &self.save["status"];
+        !flag(&status["isGuide"]) && !flag(&status["isChallenge"])
+    }
+
+    fn ordinary_main(&self, dungeon: &str) -> bool {
+        dungeon == "main" && self.ordinary_mode()
+    }
+
     pub(super) fn record_battle_operator(&mut self, char_id: &str) {
         crate::medal_progress::record_sandbox_v2(self.player, self.topic, Some(char_id));
     }

@@ -1,4 +1,4 @@
-use super::{battle, economy, Action, Context};
+use super::{battle, economy, flag, Action, Context};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
@@ -307,7 +307,7 @@ fn set_mode_runes(ctx: &mut Context<'_>) {
 
 fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
-    let dungeon = active_dungeon(ctx);
+    let dungeon = ctx.active_dungeon();
     battle::ensure_can_advance(ctx, dungeon)?;
     ctx.save[dungeon]["game"]["ap"] = json!(0);
     Ok(json!({}))
@@ -315,7 +315,7 @@ fn discard_ap(ctx: &mut Context<'_>) -> Result<Value> {
 
 fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
-    let dungeon = active_dungeon(ctx);
+    let dungeon = ctx.active_dungeon();
     battle::ensure_can_advance(ctx, dungeon)?;
     let from_day = number(&ctx.save[dungeon]["game"]["day"]);
     ensure!(
@@ -329,9 +329,7 @@ fn next_day(ctx: &mut Context<'_>) -> Result<Value> {
     );
     let next = from_day.checked_add(1).context("sandbox day overflow")?;
     let assessment_interval = number(&ctx.data["gameConst"]["daysBetweenAssessment"]);
-    let ordinary = dungeon == "main"
-        && !flag(&ctx.save["status"]["isGuide"])
-        && !flag(&ctx.save["status"]["isChallenge"]);
+    let ordinary = ctx.ordinary_main(dungeon);
     let assessment = ordinary && assessment_interval > 0 && from_day % assessment_interval == 0;
     ctx.save[dungeon]["game"]["day"] = json!(next);
     ctx.save[dungeon]["game"]["ap"] = ctx.save[dungeon]["game"]["maxAp"].clone();
@@ -383,9 +381,7 @@ fn settle_day(ctx: &mut Context<'_>) -> Result<Value> {
     );
     ctx.save["status"]["state"] = json!(ACTIVE);
     economy::settle_supply(ctx)?;
-    if active_dungeon(ctx) == "main"
-        && !flag(&ctx.save["status"]["isGuide"])
-        && !flag(&ctx.save["status"]["isChallenge"])
+    if ctx.ordinary_main(ctx.active_dungeon())
         && !flag(&ctx.save["main"]["report"]["daily"]["isLoad"])
     {
         ctx.save["challenge"]["hasSettleDayDoc"] = json!(true);
@@ -459,9 +455,7 @@ fn advance_season(ctx: &mut Context<'_>, dungeon: &str) -> bool {
 fn to_load(ctx: &mut Context<'_>) -> Result<Value> {
     ensure_active(ctx)?;
     ensure!(
-        !flag(&ctx.save["status"]["isRift"])
-            && !flag(&ctx.save["status"]["isGuide"])
-            && !flag(&ctx.save["status"]["isChallenge"]),
+        ctx.ordinary_main(ctx.active_dungeon()),
         "sandbox archives are unavailable in this mode"
     );
     ensure!(
@@ -597,11 +591,7 @@ fn unlock_node(ctx: &mut Context<'_>, dungeon: &str, node_id: &str) -> Result<()
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if number(&node["state"]) != 2
-        && dungeon == "main"
-        && !flag(&ctx.save["status"]["isGuide"])
-        && !flag(&ctx.save["status"]["isChallenge"])
-    {
+    if number(&node["state"]) != 2 && ctx.ordinary_main(dungeon) {
         let score = match number(&node["type"]) {
             1 | 2 | 11 | 13 | 14 | 15 => 0,
             4 | 10 | 12 => 500,
@@ -636,10 +626,7 @@ fn unlock_node(ctx: &mut Context<'_>, dungeon: &str, node_id: &str) -> Result<()
 }
 
 fn record_opened_nodes(ctx: &mut Context<'_>, count: i64) {
-    if count <= 0
-        || flag(&ctx.save["status"]["isGuide"])
-        || flag(&ctx.save["status"]["isChallenge"])
-    {
+    if count <= 0 || !ctx.ordinary_mode() {
         return;
     }
     for (id, target) in [
@@ -685,7 +672,7 @@ pub(super) fn record_craft(ctx: &mut Context<'_>, id: &str, count: i64) {
 }
 
 pub(super) fn record_raid(ctx: &mut Context<'_>, kind: i64) {
-    if flag(&ctx.save["status"]["isGuide"]) || flag(&ctx.save["status"]["isChallenge"]) {
+    if !ctx.ordinary_mode() {
         return;
     }
     let score = match kind {
@@ -754,18 +741,6 @@ fn ensure_active(ctx: &Context<'_>) -> Result<()> {
         "sandbox battle is in progress"
     );
     Ok(())
-}
-
-fn active_dungeon(ctx: &Context<'_>) -> &'static str {
-    if flag(&ctx.save["status"]["isRift"]) {
-        "rift"
-    } else {
-        "main"
-    }
-}
-
-fn flag(value: &Value) -> bool {
-    value.as_bool().unwrap_or_else(|| number(value) != 0)
 }
 
 fn number(value: &Value) -> i64 {

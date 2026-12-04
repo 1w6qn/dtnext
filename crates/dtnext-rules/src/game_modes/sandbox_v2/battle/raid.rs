@@ -506,11 +506,7 @@ fn spawn_bandit(ctx: &mut Context<'_>, day: i64) -> Result<()> {
 }
 
 pub(super) fn refresh_conditions(ctx: &mut Context<'_>) -> Result<()> {
-    if num(&ctx.save["status"]["state"]) != 1
-        || flag(&ctx.save["status"]["isGuide"])
-        || flag(&ctx.save["status"]["isRift"])
-        || flag(&ctx.save["status"]["isChallenge"])
-    {
+    if num(&ctx.save["status"]["state"]) != 1 || !ctx.ordinary_main(ctx.active_dungeon()) {
         return Ok(());
     }
     let gold = field(&ctx.data["basicConst"], "goldItemId")?.to_owned();
@@ -590,10 +586,7 @@ fn emergency_supply(ctx: &mut Context<'_>) -> Result<()> {
 
 pub(super) fn record_crabs(ctx: &mut Context<'_>, output: &Value) -> Result<()> {
     const ID: &str = "er_bonus_crzcrabs_2";
-    if flag(&ctx.save["status"]["isChallenge"])
-        || flag(&ctx.save["status"]["isGuide"])
-        || ctx.save["main"]["enemy"]["enemyRush"][ID].is_object()
-    {
+    if !ctx.ordinary_mode() || ctx.save["main"]["enemy"]["enemyRush"][ID].is_object() {
         return Ok(());
     }
     let kills = output["enemyDeathDetail"]
@@ -641,7 +634,7 @@ pub(super) fn record_crabs(ctx: &mut Context<'_>, output: &Value) -> Result<()> 
 
 fn record_clear(ctx: &mut Context<'_>, kind: i64) {
     world::record_raid(ctx, kind);
-    if flag(&ctx.save["status"]["isChallenge"]) || flag(&ctx.save["status"]["isGuide"]) {
+    if !ctx.ordinary_mode() {
         return;
     }
     match kind {

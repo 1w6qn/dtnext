@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::{
     activity_checkin::year5,
+    fifth_anniv::{ExploreCommand, Outcome},
     grant::{grant_rewards, item_type_name, RewardBundle},
     random::next_u64,
-    RuleError,
+    GrantedItem, RuleError,
 };
 
 const PATH: &[&str] = &["mainline", "explore"];
@@ -697,7 +698,7 @@ fn select_event(
     content: &Content<'_>,
     index: usize,
     rng: &mut u64,
-) -> Result<Value, RuleError> {
+) -> Result<Outcome, RuleError> {
     let game = explore
         .game
         .as_mut()
@@ -759,7 +760,11 @@ fn select_event(
     } else {
         game.node = event_node(content, game, rng)?;
     }
-    Ok(json!({ "success": success, "abilitiesDelta": delta, "choiceChose": choice_id }))
+    Ok(Outcome::EventSelected {
+        success,
+        abilities_delta: delta,
+        choice_id,
+    })
 }
 
 fn select_target(
@@ -902,19 +907,20 @@ fn claim(
     now: i64,
     outer: &mut Outer,
     content: &Content<'_>,
-    ids: &[&str],
-) -> Result<Value, RuleError> {
+    ids: &[String],
+) -> Result<Vec<GrantedItem>, RuleError> {
     let mut rewards = Vec::new();
     let mut claimed = BTreeSet::new();
     for id in ids {
+        let id = id.as_str();
         let row = content
             .missions
-            .get(*id)
+            .get(id)
             .ok_or_else(|| RuleError::bad_request("战线任务不存在"))?;
-        let Some(mission) = outer.mission.get(*id) else {
+        let Some(mission) = outer.mission.get(id) else {
             continue;
         };
-        if mission.state == CLAIMED || !mission.complete() || !claimed.insert(*id) {
+        if mission.state == CLAIMED || !mission.complete() || !claimed.insert(id) {
             continue;
         }
         let items = row
@@ -944,71 +950,48 @@ fn claim(
             mission.state = CLAIMED;
         }
     }
-    Ok(json!({ "reward": reward }))
+    Ok(reward)
 }
 
 pub fn handle(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    path: &str,
-    body: &Value,
+    command: &ExploreCommand,
+    chapter_ready: bool,
     seed: u64,
-) -> Result<Value, RuleError> {
+) -> Result<Outcome, RuleError> {
     let content = Content::read(package).ok_or_else(|| RuleError::internal("隐秘战线配置缺失"))?;
     let mut draft = state.fork();
     let mut explore = load(&mut draft)?;
-    let chapter_ready = year5::chapter_ready(&mut draft, package, now);
     refresh_explore(&mut explore, &mut draft, &content, chapter_ready)?;
-    let action = path.rsplit('/').next().unwrap_or(path);
-    let claiming = matches!(action, "confirmMission" | "confirmMissionList");
-    let late_claim = claiming
-        && package
-            .record("activity_table", "BasicInfo", year5::ID)
-            .is_some_and(|row| {
-                row.i64("EndTime").is_some_and(|end| end < now)
-                    && row.i64("RewardEndTime").is_some_and(|end| now <= end)
-                    && passed(&mut draft, year5::LIMITED_ENTRY)
-            });
-    if !(explore.outer.is_open && (chapter_ready || late_claim)) {
+    if !explore.outer.is_open {
         return Err(RuleError::bad_request("隐秘战线尚未开放"));
     }
     let mut rng = seed;
-    let index = || {
-        body.get("index")
-            .and_then(Value::as_u64)
-            .and_then(|index| usize::try_from(index).ok())
-            .ok_or_else(|| RuleError::bad_request("隐秘战线选项序号无效"))
-    };
-    let response = match action {
-        "selectInitGroup" => {
-            let group = body
-                .get("groupId")
-                .and_then(Value::as_str)
-                .ok_or_else(|| RuleError::bad_request("隐秘战线小队 ID 缺失"))?;
-            let inherit = body
-                .get("heritage")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+    let outcome = match command {
+        ExploreCommand::SelectGroup { group_id, heritage } => {
             if explore.game.is_some() {
                 return Err(RuleError::bad_request("请先结束当前隐秘战线行动"));
             }
             explore.game = Some(start_game(
                 &explore.outer,
                 &content,
-                group,
-                inherit,
+                group_id,
+                *heritage,
                 now,
                 &mut rng,
             )?);
-            json!({})
+            Outcome::GroupSelected
         }
-        "selectEventChoice" => select_event(&mut explore, &content, index()?, &mut rng)?,
-        "selectTargetChoice" => {
-            select_target(&mut explore, &mut draft, &content, index()?)?;
-            json!({})
+        ExploreCommand::SelectEvent { index } => {
+            select_event(&mut explore, &content, *index, &mut rng)?
         }
-        "confirmPassTarget" => {
+        ExploreCommand::SelectTarget { index } => {
+            select_target(&mut explore, &mut draft, &content, *index)?;
+            Outcome::TargetSelected
+        }
+        ExploreCommand::ConfirmPassTarget => {
             let game = explore
                 .game
                 .as_mut()
@@ -1016,42 +999,32 @@ pub fn handle(
             if game.state.state == Phase::WaitConfirm {
                 next_stage(game, &mut draft, &content, &mut rng)?;
             }
-            json!({})
+            Outcome::TargetPassed
         }
-        "settleGame" => {
+        ExploreCommand::Settle => {
             settle(&mut explore, &content)?;
-            json!({})
+            Outcome::Settled
         }
-        "giveUpGame" => {
+        ExploreCommand::GiveUp => {
             explore.game = None;
-            json!({})
+            Outcome::GaveUp
         }
-        "confirmMission" => {
-            let id = body
-                .get("id")
-                .and_then(Value::as_str)
-                .ok_or_else(|| RuleError::bad_request("战线任务 ID 缺失"))?;
-            claim(
-                &mut draft,
-                package,
-                now,
-                &mut explore.outer,
-                &content,
-                &[id],
-            )?
+        ExploreCommand::ClaimMission(id) => Outcome::MissionClaimed(claim(
+            &mut draft,
+            package,
+            now,
+            &mut explore.outer,
+            &content,
+            std::slice::from_ref(id),
+        )?),
+        ExploreCommand::ClaimMissions(ids) => {
+            if ids.len() > content.missions.len() {
+                return Err(RuleError::bad_request("战线任务 ID 列表无效"));
+            }
+            Outcome::MissionsClaimed(claim(&mut draft, package, now, &mut explore.outer, &content, ids)?)
         }
-        "confirmMissionList" => {
-            let ids = body
-                .get("idList")
-                .and_then(Value::as_array)
-                .filter(|ids| ids.len() <= content.missions.len())
-                .and_then(|ids| ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-                .ok_or_else(|| RuleError::bad_request("战线任务 ID 列表无效"))?;
-            claim(&mut draft, package, now, &mut explore.outer, &content, &ids)?
-        }
-        _ => return Err(RuleError::bad_request("未知隐秘战线操作")),
     };
     store(&mut draft, explore)?;
     *state = draft;
-    Ok(response)
+    Ok(outcome)
 }

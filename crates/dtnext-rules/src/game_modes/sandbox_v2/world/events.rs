@@ -1,5 +1,5 @@
 use super::{
-    active_dungeon, ensure_active, flag, number, record_ap, roll, story, unlock_node, Context,
+    ensure_active, flag, number, record_ap, roll, story, unlock_node, Context,
     MAIN_LAYOUT,
 };
 use crate::sandbox_v2::battle;
@@ -54,7 +54,7 @@ struct Selection<'a> {
 
 fn selection<'a>(ctx: &Context<'_>, req: &'a Value) -> Result<Selection<'a>> {
     ensure_active(ctx)?;
-    let dungeon = active_dungeon(ctx);
+    let dungeon = ctx.active_dungeon();
     let node = text(req, "nodeId")?;
     let event = text(req, "eventId")?;
     let choice = text(req, "choiceId")?;
@@ -371,7 +371,7 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
     }
     ctx.save["mission"]["squad"] = json!(remaining);
 
-    if !flag(&ctx.save["status"]["isGuide"]) && !flag(&ctx.save["status"]["isChallenge"]) {
+    if ctx.ordinary_mode() {
         for row in array_mut(&mut ctx.save["quest"]["pending"]) {
             if matches!(
                 row["id"].as_str(),
@@ -396,10 +396,7 @@ pub(super) fn advance(ctx: &mut Context<'_>, from_day: i64, assessment: bool) ->
 }
 
 pub(super) fn refresh_rift_offers(ctx: &mut Context<'_>) -> Result<()> {
-    if ctx.topic != "sandbox_1"
-        || flag(&ctx.save["status"]["isGuide"])
-        || flag(&ctx.save["status"]["isChallenge"])
-    {
+    if ctx.topic != "sandbox_1" || !ctx.ordinary_mode() {
         return Ok(());
     }
     // PRTS 沙洲遗闻/陌域的五处接取地点，节点映射取主地图的相同区域和关卡。

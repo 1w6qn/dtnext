@@ -769,8 +769,7 @@ pub enum ShardRequest {
     FifthAnniv {
         uid: String,
         now: i64,
-        path: String,
-        body: serde_json::Value,
+        command: dtnext_rules::fifth_anniv::Command,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #4：/mission/confirmMission（WAL op=57）。

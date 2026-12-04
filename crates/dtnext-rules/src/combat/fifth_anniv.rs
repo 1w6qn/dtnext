@@ -1,12 +1,52 @@
+use std::collections::BTreeMap;
+
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::activity_checkin::year5;
-use crate::{fifth_anniv_archive, fifth_anniv_explore, RuleError};
+use crate::{fifth_anniv_archive, fifth_anniv_explore, GrantedItem, RuleError};
 
 pub(crate) const EG6: &str = "spst_14-01";
 const EG6_PATH: &[&str] = &["dungeon", "cowLevel", EG6];
+
+pub enum Command {
+    Archive { topic_id: String, claim: ArchiveClaim },
+    Explore(ExploreCommand),
+}
+
+pub enum ArchiveClaim {
+    Entry,
+    Node(String),
+}
+
+pub enum ExploreCommand {
+    ClaimMission(String),
+    ClaimMissions(Vec<String>),
+    SelectGroup { group_id: String, heritage: bool },
+    SelectEvent { index: usize },
+    SelectTarget { index: usize },
+    ConfirmPassTarget,
+    Settle,
+    GiveUp,
+}
+
+pub enum Outcome {
+    ArchiveEntered(Vec<Value>),
+    ArchiveNodeClaimed(Vec<GrantedItem>),
+    MissionClaimed(Vec<GrantedItem>),
+    MissionsClaimed(Vec<GrantedItem>),
+    GroupSelected,
+    EventSelected {
+        success: bool,
+        abilities_delta: BTreeMap<String, i64>,
+        choice_id: String,
+    },
+    TargetSelected,
+    TargetPassed,
+    Settled,
+    GaveUp,
+}
 
 pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bool {
     year5::chapter_ready(state, package, now)
@@ -25,29 +65,31 @@ pub fn handle(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    path: &str,
-    body: &Value,
+    command: &Command,
     seed: u64,
-) -> Result<Value, RuleError> {
-    if !needs_refresh(state, package, now) && !late_claim(state, package, now, path) {
+) -> Result<Outcome, RuleError> {
+    let chapter_ready = needs_refresh(state, package, now);
+    if !chapter_ready && !late_claim(state, package, now, command) {
         return Err(RuleError::bad_request("慈悲灯塔尚未开放"));
     }
-    if path.starts_with("/explore/") {
-        let fields = fifth_anniv_explore::handle(state, package, now, path, body, seed)?;
-        fifth_anniv_archive::refresh(state, package, now)?;
-        Ok(fields)
-    } else {
-        fifth_anniv_archive::handle(state, package, now, path, body)
+    match command {
+        Command::Archive { topic_id, claim } => {
+            fifth_anniv_archive::handle(state, package, now, topic_id, claim)
+        }
+        Command::Explore(command) => {
+            let outcome =
+                fifth_anniv_explore::handle(state, package, now, command, chapter_ready, seed)?;
+            fifth_anniv_archive::refresh(state, package, now)?;
+            Ok(outcome)
+        }
     }
 }
 
-fn late_claim(state: &mut PlayerState, package: &Package, now: i64, path: &str) -> bool {
+fn late_claim(state: &mut PlayerState, package: &Package, now: i64, command: &Command) -> bool {
     matches!(
-        path,
-        fifth_anniv_archive::ENTRY_PATH
-            | fifth_anniv_archive::CLAIM_PATH
-            | "/explore/confirmMission"
-            | "/explore/confirmMissionList"
+        command,
+        Command::Archive { .. }
+            | Command::Explore(ExploreCommand::ClaimMission(_) | ExploreCommand::ClaimMissions(_))
     ) && package
         .record("activity_table", "BasicInfo", year5::ID)
         .is_some_and(|row| {
