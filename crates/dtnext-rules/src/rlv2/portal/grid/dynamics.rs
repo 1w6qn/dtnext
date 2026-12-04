@@ -153,7 +153,7 @@ fn nearby_glades(
             }
             if let Some((node, grid_node)) = nodes.get(&next).zip(grid.get(&next)) {
                 if next != start
-                    && node_kind(node, grid_node) == Some(GLADE)
+                    && node_kind(node, grid_node) == Some(EMPTY_GLADE)
                     && grid_node["state"].as_i64() != Some(2)
                 {
                     glades.insert(next.clone());
@@ -225,7 +225,7 @@ pub(in crate::rlv2) fn initialize_zone_dynamics(
                 node["visibility"] = json!(0);
             }
             Some(RESIDENT) => {
-                node["type"] = json!(GLADE);
+                node["type"] = json!(EMPTY_GLADE);
                 node.as_object_mut().expect("grid map node").remove("stage");
                 grid_node["content"] = json!({});
             }
@@ -314,7 +314,7 @@ pub(super) fn step_bandits(
                         node["zone_end"].as_bool() != Some(true)
                             && grid["state"].as_i64() != Some(2)
                             && node_kind(node, grid)
-                                    .is_some_and(|kind| kind != RESIDENT && (kind == GLADE || !is_revisitable(kind)))
+                                    .is_some_and(|kind| kind != RESIDENT && (kind == EMPTY_GLADE || !is_revisitable(kind)))
                     })
             })
             .collect();
@@ -371,7 +371,7 @@ pub(in crate::rlv2) fn settle_resident_victory(
             &[
                 "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "type",
             ],
-            GLADE,
+            EMPTY_GLADE,
         )?;
         candidate.remove_value_with_delta(&[
             "rlv2", "current", "map", "zones", &zone_key, "nodes", id, "stage",

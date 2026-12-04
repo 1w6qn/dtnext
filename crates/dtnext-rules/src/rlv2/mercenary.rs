@@ -5,7 +5,7 @@ use crate::char_growth::{GAME_DATA_CLASS, GAME_DATA_TABLE, official_skills};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER, SKIN_TABLE, SKINS_CONTAINER};
 use std::collections::BTreeMap;
 
-pub(super) const NODE: i64 = 33_554_432;
+pub(super) use super::event_kind::EMERGENCY_AID as NODE;
 pub(super) const STATE: &str = "MERCENARY";
 const THEME: &str = "rogue_6";
 const PRICE: i64 = 4;

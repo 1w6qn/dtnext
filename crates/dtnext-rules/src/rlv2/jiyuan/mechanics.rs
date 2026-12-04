@@ -311,10 +311,10 @@ pub(in crate::rlv2) fn continues(current: &Value, zone: i64) -> bool {
         || (matches!(zone, 5..=7) && has(current, DOLL))
 }
 
-pub(in crate::rlv2) fn floor_options(state: &mut PlayerState) -> crate::rlv2_map::Rogue5FloorOptions {
+pub(in crate::rlv2) fn floor_options(state: &mut PlayerState) -> crate::rlv2::map::Rogue5FloorOptions {
     let current = state.get(&["rlv2", "current"]).unwrap_or_default();
     let long_box = has(&current, BOX);
-    crate::rlv2_map::Rogue5FloorOptions {
+    crate::rlv2::map::Rogue5FloorOptions {
         expanded: learned(state, "rogue_5_outbuff_50"),
         long_box,
         expedition: long_box || learned(state, "rogue_5_outbuff_7"),

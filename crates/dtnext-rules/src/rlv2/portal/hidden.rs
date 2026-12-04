@@ -117,7 +117,7 @@ pub(in crate::rlv2) fn enter_hidden(
         "rogue_4",
         &format!("hidden-layout|{target}|{layout_index}"),
     );
-    let generated = crate::rlv2_map::generate_rogue4_hidden_zone(
+    let generated = crate::rlv2::map::generate_rogue4_hidden_zone(
         detail,
         target,
         target_key,
@@ -253,7 +253,7 @@ pub(in crate::rlv2) fn enter_caerula(
     let position = player["cursor"]["position"].as_object()
         .ok_or_else(|| RuleError::bad_request("当前来源位置无效"))?;
     let origin = json!({"returnZone": source, "returnPosition": position});
-    let map = crate::rlv2_map::generate_rogue2_hidden_zone(detail, seed)
+    let map = crate::rlv2::map::generate_rogue2_hidden_zone(detail, seed)
         .ok_or_else(|| RuleError::internal("绀碧摇篮关卡缺失"))?;
     current["map"]["zones"]["7"] = map["zones"]["7"].clone();
     crate::ext::ext_set(state, &["rlv2", "portal", "hidden", "7"], origin)?;

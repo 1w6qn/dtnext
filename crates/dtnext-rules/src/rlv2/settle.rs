@@ -36,11 +36,8 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value, json};
 
 use crate::RuleError;
-use crate::rlv2::common::{default_ending, mode_id};
-
-const RLV2_TABLE: &str = "roguelike_topic_table";
-const RLV2_DETAILS: &str = "Details";
-const RLV2_MODULES: &str = "Modules";
+use super::common::{default_ending, mode_id};
+use super::{RLV2_DETAILS, RLV2_MODULES, RLV2_TABLE};
 
 /// 通过层数档位分（下标 = 通过层数，>7 按 7 截取）。rogue_6 第 1 档为 40（参考实现实测）。
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];

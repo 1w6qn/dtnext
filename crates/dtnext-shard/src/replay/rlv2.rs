@@ -115,13 +115,13 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 let config = payload
                     .get("mapConfigV1")
                     .map(|snapshot| {
-                        dtnext_rules::rlv2_map::RunMapConfig::from_snapshot(&args.theme, snapshot)
+                        dtnext_rules::rlv2::map::RunMapConfig::from_snapshot(&args.theme, snapshot)
                     })
                     .transpose()?;
                 let pool_config = payload
                     .get("poolConfigV1")
                     .map(|snapshot| {
-                        dtnext_rules::rlv2_pools::RunPoolConfig::from_snapshot(
+                        dtnext_rules::rlv2::pools::RunPoolConfig::from_snapshot(
                             &args.theme,
                             snapshot,
                         )
@@ -586,7 +586,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             let Some(package) = package else {
                 return;
             };
-            if let Err(err) = dtnext_rules::rlv2_settle::game_settle(state, package, record.ts) {
+            if let Err(err) = dtnext_rules::rlv2::settle::game_settle(state, package, record.ts) {
                 tracing::warn!(
                     seq = record.seq,
                     uid = %record.uid,

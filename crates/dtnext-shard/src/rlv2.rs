@@ -749,9 +749,9 @@ impl ShardWorker {
                 let outer_before = theme.as_deref()
                     .and_then(|theme| staged.player.get(&["rlv2", "outer", theme]))
                     .unwrap_or_else(|| serde_json::json!({}));
-                let outcome = dtnext_rules::rlv2_settle::game_settle(&mut staged.player, package, now)
+                let outcome = dtnext_rules::rlv2::settle::game_settle(&mut staged.player, package, now)
                     .map_err(ShardError::from)?;
-                let mut outer = dtnext_rules::rlv2_settle::build_settle_outer(
+                let mut outer = dtnext_rules::rlv2::settle::build_settle_outer(
                     &outer_before, &outcome.outer, outcome.mission_samples, outcome.relic_samples,
                 );
                 if !outcome.sp_operator_info.is_empty() {
