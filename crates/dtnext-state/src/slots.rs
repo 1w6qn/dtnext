@@ -543,6 +543,10 @@ pub(crate) struct DeltaNode {
 }
 
 impl DeltaNode {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(crate) fn insert(&mut self, segments: &[String], value: Vec<u8>) {
         let Some((head, rest)) = segments.split_first() else {
             self.leaf = Some(value);
@@ -575,17 +579,7 @@ impl DeltaNode {
 
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         out.push(b'{');
-        for (n, (key, node)) in self.entries.iter().enumerate() {
-            if n > 0 {
-                out.push(b',');
-            }
-            out.extend_from_slice(&encode_key_json(key));
-            out.push(b':');
-            match &node.leaf {
-                Some(bytes) => out.extend_from_slice(bytes),
-                None => node.encode(out),
-            }
-        }
+        self.encode_entries(out);
         out.push(b'}');
     }
 }

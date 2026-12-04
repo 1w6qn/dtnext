@@ -1,17 +1,16 @@
 //! 计时生产与贸易：实时提交和 WAL 恢复共用领域命令及响应适配。
 
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use std::borrow::Cow;
 
 use dtnext_data::Package;
-use dtnext_rules::{ManufactFormula, RuleError, TradingConstants};
-use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::resources::ShardResources;
 use crate::{persist::*, PlayerWorker, ShardError, ShardResult, ShardWorker};
 
 #[derive(Clone, Copy)]
 #[repr(u16)]
-enum Kind {
+pub(crate) enum Kind {
     SettleManufacture = OP_SETTLE_MANUFACTURE,
     ChangeManufactureSolution = OP_CHANGE_MANUFACTURE_SOLUTION,
     SettleSale = OP_SETTLE_SALE,
@@ -25,7 +24,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn from_op(op: u16) -> Option<Self> {
+    pub(crate) fn from_op(op: u16) -> Option<Self> {
         Some(match op {
             OP_SETTLE_MANUFACTURE => Self::SettleManufacture,
             OP_CHANGE_MANUFACTURE_SOLUTION => Self::ChangeManufactureSolution,
@@ -40,10 +39,6 @@ impl Kind {
             _ => return None,
         })
     }
-}
-
-pub(crate) fn is_timed_building(op: u16) -> bool {
-    Kind::from_op(op).is_some()
 }
 
 pub(crate) enum TimedAction<'a> {
@@ -88,13 +83,6 @@ pub(crate) enum TimedAction<'a> {
         slot_id: &'a str,
         cost: Option<i64>,
     },
-}
-
-struct Inputs<'a> {
-    formulas: &'a HashMap<String, ManufactFormula>,
-    trading: &'a TradingConstants,
-    input_capacity: i64,
-    reduce_time_unit: i64,
 }
 
 impl<'a> TimedAction<'a> {
@@ -153,68 +141,12 @@ impl<'a> TimedAction<'a> {
         }
     }
 
-    fn decode(kind: Kind, payload: &'a Value) -> Result<Self, ShardError> {
-        // 旧有 v3 的解码容错是协议的一部分，列表过滤、字段默认值和必填字段各自保留。
-        let slots = |key: &str| {
-            Cow::Owned(
-                payload[key]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|value| value.as_str().map(str::to_owned))
-                    .collect(),
-            )
-        };
-        let missing = |key: &str| ShardError::from(RuleError::bad_request(format!("缺少 {key}")));
-        let required_text = |key: &str| payload[key].as_str().ok_or_else(|| missing(key));
-        Ok(match kind {
-            Kind::SettleManufacture => Self::SettleManufacture {
-                room_slot_ids: slots("roomSlotIdList"),
-                supplement: payload["supplement"].as_i64().unwrap_or_default(),
-            },
-            Kind::ChangeManufactureSolution => Self::ChangeManufactureSolution {
-                room_slot_id: payload["roomSlotId"].as_str().unwrap_or_default(),
-                target_formula_id: payload["targetFormulaId"].as_str().unwrap_or_default(),
-                solution_count: payload["solutionCount"].as_i64().unwrap_or_default(),
-            },
-            Kind::SettleSale => Self::SettleSale {
-                room_slot_ids: slots("roomSlotIdList"),
-            },
-            Kind::DeliveryOrder => Self::DeliveryOrder {
-                slot_id: required_text("slotId")?,
-                order_id: payload["orderId"].as_i64(),
-            },
-            Kind::DeliveryBatchOrder => Self::DeliveryBatchOrder {
-                slot_list: slots("slotList"),
-            },
-            Kind::AccelerateOrder => Self::AccelerateOrder {
-                slot_id: required_text("slotId")?,
-                order_id: payload["orderId"].as_i64(),
-                cost: payload["cost"].as_i64(),
-            },
-            Kind::ChangeStrategy => Self::ChangeStrategy {
-                slot_id: required_text("slotId")?,
-                strategy: required_text("strategy")?,
-            },
-            Kind::ChangeSaleSolution => Self::ChangeSaleSolution {
-                slot_id: required_text("slotId")?,
-                strategy: payload["targetFormulaId"].as_str(),
-                stock_limit: payload["solutionCount"].as_i64(),
-            },
-            Kind::DeleteOrder => Self::DeleteOrder {
-                slot_id: required_text("slotId")?,
-                order_id: payload["orderId"]
-                    .as_i64()
-                    .ok_or_else(|| missing("orderId"))?,
-            },
-            Kind::AccelerateSolution => Self::AccelerateSolution {
-                slot_id: required_text("slotId")?,
-                cost: payload["cost"].as_i64(),
-            },
-        })
-    }
-
-    fn apply(&self, player: &mut PlayerWorker, now: i64, inputs: Inputs<'_>) -> ShardResult {
+    pub(crate) fn apply(
+        &self,
+        player: &mut PlayerWorker,
+        now: i64,
+        resources: &ShardResources,
+    ) -> ShardResult {
         match self {
             Self::SettleManufacture {
                 room_slot_ids,
@@ -224,8 +156,8 @@ impl<'a> TimedAction<'a> {
                     now,
                     room_slot_ids,
                     *supplement,
-                    inputs.input_capacity,
-                    inputs.formulas,
+                    resources.manufact_input_capacity,
+                    &resources.manufact_formulas,
                 )
                 .map_err(ShardError::from),
             Self::ChangeManufactureSolution {
@@ -234,28 +166,30 @@ impl<'a> TimedAction<'a> {
                 solution_count,
             } => player
                 .change_manufacture_solution_response(
-                    inputs.formulas,
+                    &resources.manufact_formulas,
                     room_slot_id,
                     target_formula_id,
                     *solution_count,
-                    inputs.input_capacity,
+                    resources.manufact_input_capacity,
                     now,
                 )
                 .map_err(ShardError::from),
             Self::SettleSale { room_slot_ids } => {
-                player.settle_sale_response(now, room_slot_ids, inputs.trading)
+                player.settle_sale_response(now, room_slot_ids, &resources.trading)
             }
             Self::DeliveryOrder { slot_id, order_id } => {
-                player.delivery_order_response(now, slot_id, *order_id, inputs.trading)
+                player.delivery_order_response(now, slot_id, *order_id, &resources.trading)
             }
             Self::DeliveryBatchOrder { slot_list } => {
-                player.delivery_batch_order_response(now, slot_list, inputs.trading)
+                player.delivery_batch_order_response(now, slot_list, &resources.trading)
             }
             Self::AccelerateOrder {
                 slot_id,
                 order_id,
                 cost,
-            } => player.accelerate_order_response(now, slot_id, *order_id, *cost, inputs.trading),
+            } => {
+                player.accelerate_order_response(now, slot_id, *order_id, *cost, &resources.trading)
+            }
             Self::ChangeStrategy { slot_id, strategy } => {
                 player.change_strategy_response(now, slot_id, strategy)
             }
@@ -268,17 +202,17 @@ impl<'a> TimedAction<'a> {
                 slot_id,
                 *strategy,
                 *stock_limit,
-                inputs.trading,
+                &resources.trading,
             ),
             Self::DeleteOrder { slot_id, order_id } => {
-                player.delete_order_response(now, slot_id, *order_id, inputs.trading)
+                player.delete_order_response(now, slot_id, *order_id, &resources.trading)
             }
             Self::AccelerateSolution { slot_id, cost } => player.accelerate_solution_response(
                 now,
                 slot_id,
                 *cost,
-                inputs.formulas,
-                inputs.reduce_time_unit,
+                &resources.manufact_formulas,
+                reduce_time_unit(resources.package.as_deref()),
             ),
         }
     }
@@ -303,44 +237,7 @@ impl ShardWorker {
             now,
             action.kind() as u16,
             action.payload(),
-            |player| {
-                action.apply(
-                    player,
-                    now,
-                    Inputs {
-                        formulas: &resources.manufact_formulas,
-                        trading: &resources.trading,
-                        input_capacity: resources.manufact_input_capacity,
-                        reduce_time_unit: reduce_time_unit(resources.package.as_deref()),
-                    },
-                )
-            },
+            |player| action.apply(player, now, &resources),
         )
     }
-}
-
-pub(crate) fn replay(
-    op: u16,
-    payload: &Value,
-    now: i64,
-    state: &mut PlayerState,
-    package: Option<Arc<Package>>,
-    trading: &TradingConstants,
-    formulas: &HashMap<String, ManufactFormula>,
-) -> Result<(), ShardError> {
-    let kind = Kind::from_op(op).expect("validated timed building operation");
-    let action = TimedAction::decode(kind, payload)?;
-    let inputs = Inputs {
-        trading,
-        formulas,
-        input_capacity: package
-            .as_deref()
-            .map(dtnext_rules::manufact_input_capacity)
-            .unwrap_or(dtnext_rules::MANUFACT_INPUT_CAPACITY),
-        reduce_time_unit: reduce_time_unit(package.as_deref()),
-    };
-    let mut player = PlayerWorker::new(state.fork(), package);
-    action.apply(&mut player, now, inputs)?;
-    *state = player.player;
-    Ok(())
 }

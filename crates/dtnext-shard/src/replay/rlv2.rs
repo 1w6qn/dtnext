@@ -43,7 +43,7 @@ pub(super) fn is_op(op: u16) -> bool {
 }
 
 pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) {
-    let package = context.package;
+    let package = context.package();
     match record.op {
         OP_RLV2_COPPER => {
             let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };

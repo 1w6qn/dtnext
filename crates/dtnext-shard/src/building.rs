@@ -11,6 +11,19 @@ use dtnext_state::PlayerState;
 
 pub(super) use dtnext_rules::building_timeline::{fast_forward, tick_elapsed, tick_manufacture, BuildingTickResources};
 
+pub(super) fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
+    player
+        .object_keys(&["building", "roomSlots"])
+        .unwrap_or_default()
+        .iter()
+        .any(|slot| {
+            player
+                .get(&["building", "roomSlots", slot, "charInstIds"])
+                .and_then(|ids| ids.as_array().cloned())
+                .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(target)))
+        })
+}
+
 /// 实时和 WAL 共享随机计划、产出和任务事件；旧记录不额外推进基建时钟。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_workshop(

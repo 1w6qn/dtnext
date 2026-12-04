@@ -1,4 +1,4 @@
-//! 社交关系存储（reactor 侧）：加载/落盘 `dtnext-social` 的纯状态。
+//! 社交关系存储（reactor 侧）：加载/落盘 `dtnext_rules::social` 的纯状态。
 //!
 //! 关系数据跨玩家，不属于任何单个玩家存档；这里用一把互斥锁包住整份状态，
 //! 每次变更后写回**控制面 redb 库**的 aux 行 `social:state`（`Durability::Immediate`）——
