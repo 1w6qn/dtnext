@@ -3,23 +3,62 @@
 use super::resources::{ShardResources, ShardSettings};
 use super::runtime::run_shard;
 use super::*;
+use tokio::sync::mpsc;
 
 pub struct ShardHandle {
     pub id: usize,
-    tx: SyncSender<ShardRequest>,
+    tx: mpsc::Sender<ShardRequest>,
 }
 
+#[derive(Debug)]
+pub enum ShardDispatchError {
+    Full,
+    Closed,
+    ReplyLost,
+}
+
+impl std::fmt::Display for ShardDispatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Full => "shard queue is full",
+            Self::Closed => "shard queue is closed",
+            Self::ReplyLost => "shard closed its reply after accepting the request",
+        })
+    }
+}
+
+impl std::error::Error for ShardDispatchError {}
+
 impl ShardHandle {
-    pub fn send(&self, req: ShardRequest) -> Result<()> {
-        self.tx
-            .send(req)
-            .map_err(|_| anyhow::anyhow!("shard {} is gone", self.id))
+    pub async fn enqueue<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
+    ) -> Result<oneshot::Receiver<T>, ShardDispatchError> {
+        let (reply, response) = oneshot::channel();
+        self.tx.send(make(reply)).await
+            .map_err(|_| ShardDispatchError::Closed)?;
+        Ok(response)
     }
 
-    pub fn try_send(&self, req: ShardRequest) -> Result<()> {
-        self.tx
-            .try_send(req)
-            .map_err(|_| anyhow::anyhow!("shard {} is busy or closed", self.id))
+    pub async fn request<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
+    ) -> Result<T, ShardDispatchError> {
+        let response = self.enqueue(make).await?;
+        response.await.map_err(|_| ShardDispatchError::ReplyLost)
+    }
+
+    /// 满队列立即拒绝。只有 ReplyLost 表示分片已接收，业务可能已经提交。
+    pub async fn try_request<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
+    ) -> Result<T, ShardDispatchError> {
+        let (reply, response) = oneshot::channel();
+        self.tx.try_send(make(reply)).map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => ShardDispatchError::Full,
+            mpsc::error::TrySendError::Closed(_) => ShardDispatchError::Closed,
+        })?;
+        response.await.map_err(|_| ShardDispatchError::ReplyLost)
     }
 }
 
@@ -157,15 +196,14 @@ impl std::error::Error for ControlError {}
 #[derive(Clone)]
 pub struct ControlHandle {
     pub id: usize,
-    tx: std::sync::mpsc::SyncSender<ControlRequest>,
+    tx: mpsc::Sender<ControlRequest>,
 }
 
 impl ControlHandle {
-    /// 投递一条控制命令。队列深度 32，满时阻塞：调用方（管理面）需自行加超时，
-    /// 不能用无界等待拖住自己的响应线程。
-    pub fn send(&self, req: ControlRequest) -> std::result::Result<(), String> {
+    pub async fn send(&self, req: ControlRequest) -> std::result::Result<(), String> {
         self.tx
             .send(req)
+            .await
             .map_err(|_| format!("shard {} control channel is gone", self.id))
     }
 
@@ -249,10 +287,8 @@ impl ShardRouter {
         let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
         for id in 0..shards {
-            let (tx, rx) = sync_channel(1024);
-            // 管理面控制通道：与玩家请求通道相互独立的小深度有界队列（深度 32）。
-            // 控制命令积压时只阻塞管理面，不给玩家热路径增加等待。
-            let (ctx_tx, ctx_rx) = sync_channel::<ControlRequest>(32);
+            let (tx, rx) = mpsc::channel(1024);
+            let (ctx_tx, ctx_rx) = mpsc::channel(32);
             let seed = seed.clone();
             let resources = Arc::clone(&resources);
             let settings = settings.clone();
@@ -317,7 +353,7 @@ impl ShardRouter {
     pub fn shutdown(&self) {
         for handle in &self.handles {
             let (tx, rx) = std::sync::mpsc::channel();
-            if handle.send(ShardRequest::Shutdown { reply: tx }).is_ok() {
+            if handle.tx.blocking_send(ShardRequest::Shutdown { reply: tx }).is_ok() {
                 let _ = rx.recv_timeout(Duration::from_secs(30));
             }
         }

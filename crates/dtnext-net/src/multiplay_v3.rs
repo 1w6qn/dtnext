@@ -14,7 +14,7 @@ use dtnext_shard::ShardRequest;
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, Semaphore};
+use tokio::sync::{mpsc, Semaphore};
 use tokio::time;
 
 use crate::autochess::codec::Frame;
@@ -401,19 +401,6 @@ fn seat_token(verify2: bool) -> String {
     if verify2 { format!("{VERIFY2_TOKEN_PREFIX}{token}") } else { token }
 }
 
-pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListener> {
-    match configured {
-        Some(configured) => TcpListener::bind(configured).await,
-        None => match TcpListener::bind(SocketAddr::new(ip, 8544)).await {
-            Ok(listener) => Ok(listener),
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
-                TcpListener::bind(SocketAddr::new(ip, 0)).await
-            }
-            Err(error) => Err(error),
-        },
-    }
-}
-
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
     let clients = Arc::new(Semaphore::new(512));
@@ -461,8 +448,7 @@ async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
     let is_friend = state
         .social()
         .read(|social| social.has_friend(&outcome.uid, &battle.partner_uid));
-    let (reply, response) = oneshot::channel();
-    let request = if outcome.activity_id == multiplay_verify2::ID {
+    let make_request = |reply| if outcome.activity_id == multiplay_verify2::ID {
         ShardRequest::MultiplayVerify2 {
             uid: outcome.uid.clone(),
             now: outcome.now,
@@ -486,12 +472,9 @@ async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
             reply,
         }
     };
-    let sent = state.handle_for(&outcome.uid).send(request);
-    if sent.is_err() {
-        return false;
-    }
+    let request = state.handle_for(&outcome.uid).request(make_request);
     matches!(
-        time::timeout(Duration::from_secs(5), response).await,
+        time::timeout(Duration::from_secs(5), request).await,
         Ok(Ok(Ok(_)))
     )
 }

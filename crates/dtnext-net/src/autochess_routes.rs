@@ -12,15 +12,6 @@ use serde_json::{json, Value};
 use super::{bad_request, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
 
-pub(super) fn invite_activity<'a>(kind: Option<&str>, id: Option<&'a str>) -> Option<&'a str> {
-    if matches!(kind, Some("ACTIVITY" | "0")) {
-        id.filter(|id| dtnext_rules::autochess::data::is_legacy_activity(id)
-            || *id == dtnext_rules::autochess::data::ACTIVITY_ID)
-    } else {
-        None
-    }
-}
-
 pub(super) async fn invite(
     state: &ServerState,
     uid: &str,

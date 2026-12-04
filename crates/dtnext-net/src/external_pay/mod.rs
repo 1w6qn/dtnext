@@ -330,17 +330,17 @@ async fn shard(
     command: ExternalPayCommand,
 ) -> Result<PayOrder, Reply> {
     let handle = state.shard_handle_at(index).ok_or_else(bad_request)?;
-    let (reply, rx) = tokio::sync::oneshot::channel();
-    handle
-        .try_send(ShardRequest::ExternalPay {
+    let result = handle
+        .try_request(|reply| ShardRequest::ExternalPay {
             now,
             command,
             reply,
         })
+        .await
         .map_err(|_| service_unavailable())?;
-    match rx.await {
-        Ok(Ok(out)) => serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
-        out => Err(shard_reply(out.ok(), 200)),
+    match result {
+        Ok(out) => serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
+        Err(error) => Err(shard_reply(Some(Err(error)), 200)),
     }
 }
 

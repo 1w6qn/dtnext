@@ -1,6 +1,5 @@
 use std::{
     io,
-    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::Duration,
 };
@@ -11,7 +10,7 @@ use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, TcpStream},
-    sync::{oneshot, Semaphore},
+    sync::Semaphore,
     task::JoinSet,
     time,
 };
@@ -37,22 +36,6 @@ const MAX_PAYLOAD: usize = 64 * 1024;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const BOSS_STEP_MS: u64 = 100;
-
-pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListener> {
-    if let Some(address) = configured {
-        return TcpListener::bind(address).await;
-    }
-    for port in 30050..30100 {
-        match TcpListener::bind(SocketAddr::new(ip, port)).await {
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => continue,
-            result => return result,
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AddrInUse,
-        "AutoChess TCP ports unavailable",
-    ))
-}
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     let address = listener.local_addr()?;
@@ -112,19 +95,21 @@ impl Ticket<'_> {
         args["serverId"] = json!(self.join.server_id);
         args["serverToken"] = json!(self.join.server_token);
         args["command"] = json!(command);
-        let (reply, response) = oneshot::channel();
-        state
+        let deadline = time::Instant::now() + JOIN_TIMEOUT;
+        let admission = state
             .handle_for(self.join.uid)
-            .send(ShardRequest::AutoChess {
+            .enqueue(|reply| ShardRequest::AutoChess {
                 uid: self.join.uid.to_owned(),
                 now: clock.server_time_seconds(),
                 action: "socket",
                 args,
                 reply,
-            })
-            .map_err(|_| io::Error::other("AutoChess player shard unavailable"))?;
-        let response = time::timeout(JOIN_TIMEOUT, response)
-            .await?
+            });
+        let reply = time::timeout_at(deadline, admission).await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "AutoChess shard queue timeout"))?
+            .map_err(io::Error::other)?;
+        let response = time::timeout_at(deadline, reply).await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "AutoChess shard reply timeout"))?
             .map_err(|_| io::Error::other("AutoChess player shard closed"))?
             .map_err(|error| {
                 let kind = if error.status < 500 {

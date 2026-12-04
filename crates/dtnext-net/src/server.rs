@@ -12,7 +12,7 @@ use tokio::net::TcpListener;
 use dtnext_contract::{time_response, Handler};
 use dtnext_core::Clock;
 use dtnext_rules::vec_break::Version as VecBreakVersion;
-use dtnext_shard::{Act5D1Action, ClueOp, ShardRequest, ShardResult, TeamQuestCommand};
+use dtnext_shard::{Act5D1Action, ClueOp, ShardRequest, ShardResult};
 
 use crate::state::ServerState;
 
@@ -87,6 +87,8 @@ mod act42d0_routes;
 
 #[path = "team_quest_routes.rs"]
 mod team_quest_routes;
+#[path = "invite_routes.rs"]
+mod invite_routes;
 
 #[path = "boss_rush_routes.rs"]
 mod boss_rush_routes;
@@ -152,14 +154,17 @@ pub async fn serve(
     client_lua_console: bool,
 ) -> std::io::Result<()> {
     let local_game = listener.local_addr()?.ip() == std::net::Ipv4Addr::LOCALHOST;
+    let mut connections = tokio::task::JoinSet::new();
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (stream, peer) = tokio::select! {
+            accepted = listener.accept() => accepted?,
+            _ = connections.join_next(), if !connections.is_empty() => continue,
+        };
         let io = TokioIo::new(stream);
-        let clock = clock;
         let state = Arc::clone(&state);
         let assets = assets.clone();
         let plugins = plugins.clone();
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let service = service_fn(move |req| {
                 let state = Arc::clone(&state);
                 let assets = assets.clone();
@@ -1876,22 +1881,14 @@ async fn handle_inner(
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let msg = ShardRequest::UseItem {
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UseItem {
                 uid: uid.clone(),
                 now,
                 item_id: req.item_id,
                 inst_id: req.inst_id,
                 count: req.count.unwrap_or(0),
-                reply: tx,
-            };
-            if state.handle_for(&uid).send(msg).is_err() {
-                return Ok(service_unavailable());
-            }
-            let out = match rx.await {
-                Ok(result) => Some(result),
-                Err(_) => None,
-            };
+                reply,
+            }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ChangeSecretary => {
@@ -3386,262 +3383,10 @@ async fn handle_inner(
             )
             .await
         }
-        Handler::InviteRefreshList => {
-            let Some(req) = dtnext_contract::request::InvitedRefreshRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            if let Some(activity) = autochess_routes::invite_activity(
-                req.invite_type.as_deref(), req.invite_id.as_deref(),
-            ) {
-                return Ok(autochess_routes::invite(&state, &uid, activity,
-                    clock.server_time_seconds(), "inviteRefresh", serde_json::json!({})).await);
-            }
-            if let Some(activity_id) = team_quest_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                return Ok(
-                    team_quest_routes::send(
-                        &state,
-                        &uid,
-                        clock.server_time_seconds(),
-                        activity_id,
-                        TeamQuestCommand::RefreshInvites,
-                        endpoint.status,
-                    )
-                    .await,
-                );
-            }
-            if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
-                return Ok(crate::arkhub::refresh_invites(&state, &uid, clock).await);
-            }
-            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                return Ok(multiplay_v3_routes::refresh_invites(
-                    &state,
-                    &uid,
-                    activity_id,
-                    clock.server_time_seconds(),
-                )
-                .await);
-            }
-            // 客户端 refresh 的响应类型只带增量，不回邀请列表。
-            Ok(json_ok(
-                dtnext_contract::response::invite_refresh_list_body(
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-        Handler::InviteSend => {
-            let Some(req) = dtnext_contract::request::InviteRequest::parse(&body).ok() else {
-                return Ok(bad_request());
-            };
-            let (Some(id), Some(target)) = (req.invite_id.as_deref(), req.to_uid.as_deref()) else {
-                return Ok(bad_request());
-            };
-            if !valid_invite_id(id)
-                || !matches!(req.invite_type.as_deref(), Some("ACTIVITY" | "0"))
-                || !crate::state::valid_dev_uid(target) || target == uid
-            {
-                return Ok(bad_request());
-            }
-            if let Some(activity) = autochess_routes::invite_activity(
-                req.invite_type.as_deref(), req.invite_id.as_deref(),
-            ) {
-                if !state.social().read(|social| social.has_friend(&uid, target)) {
-                    return Ok(json_ok(dtnext_contract::response::invite_send_body(
-                        3, dtnext_contract::encode::EMPTY_DELTA,
-                    )));
-                }
-                return Ok(autochess_routes::invite(&state, target, activity,
-                    clock.server_time_seconds(), "inviteReceive", serde_json::json!({"fromUid":uid})).await);
-            }
-            if let Some(activity_id) = team_quest_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                let Some(to_uid) = req.to_uid else {
-                    return Ok(bad_request());
-                };
-                let is_friend = state.social().read(|social| social.has_friend(&uid, &to_uid));
-                return Ok(
-                    team_quest_routes::send(
-                        &state,
-                        &uid,
-                        clock.server_time_seconds(),
-                        activity_id,
-                        TeamQuestCommand::SendInvite { to_uid, is_friend },
-                        endpoint.status,
-                    )
-                    .await,
-                );
-            }
-            if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
-                return Ok(crate::arkhub::send_invite(&state, &uid, req.to_uid.as_deref(), clock).await);
-            }
-            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                return Ok(multiplay_v3_routes::send_invite(
-                    &state,
-                    &uid,
-                    activity_id,
-                    req.to_uid.as_deref(),
-                    clock.server_time_seconds(),
-                )
-                .await);
-            }
-            Ok(json_ok(dtnext_contract::response::invite_send_body(
-                3,
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
-        }
-        Handler::InviteProcess => {
-            let Some(req) = dtnext_contract::request::ProcessInviteRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let (Some(id), Some(from), Some(index), Some(operate)) = (
-                req.invite_id.as_deref(), req.from_uid.as_deref(), req.from_idx, req.operate,
-            ) else {
-                return Ok(bad_request());
-            };
-            if !valid_invite_id(id)
-                || !matches!(req.invite_type.as_deref(), Some("ACTIVITY" | "0"))
-                || !crate::state::valid_dev_uid(from) || from == uid
-                || !(0..=i64::from(i32::MAX)).contains(&index) || !matches!(operate, 0 | 1)
-            {
-                return Ok(bad_request());
-            }
-            let friends = operate == 0 || state.social().read(|social| social.has_friend(&uid, from));
-            if let Some(activity) = autochess_routes::invite_activity(
-                req.invite_type.as_deref(), req.invite_id.as_deref(),
-            ) {
-                return Ok(autochess_routes::invite(&state, &uid, activity,
-                    clock.server_time_seconds(), "inviteProcess", serde_json::json!({
-                        "fromUid":from, "fromIdx":index, "operate":operate, "canAccept":friends,
-                    })).await);
-            }
-            if let Some(activity_id) = team_quest_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                let (Some(from_uid), Some(from_idx), Some(operate)) =
-                    (req.from_uid, req.from_idx, req.operate)
-                else {
-                    return Ok(bad_request());
-                };
-                return Ok(
-                    team_quest_routes::send(
-                        &state,
-                        &uid,
-                        clock.server_time_seconds(),
-                        activity_id,
-                        TeamQuestCommand::ProcessInvite {
-                            from_uid,
-                            from_idx,
-                            operate,
-                            can_accept: friends,
-                        },
-                        endpoint.status,
-                    )
-                    .await,
-                );
-            }
-            if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
-                return Ok(crate::arkhub::process_invite(&state, &uid, req, clock).await);
-            }
-            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                return Ok(multiplay_v3_routes::process_invite(
-                    &state,
-                    &uid,
-                    activity_id,
-                    &req,
-                    clock.server_time_seconds(),
-                )
-                .await);
-            }
-            Ok(json_ok(dtnext_contract::response::invite_process_body(
-                2, dtnext_contract::encode::EMPTY_DELTA,
-            )))
-        }
-        Handler::InviteSwitchAccept => {
-            let Some(req) = dtnext_contract::request::InvitedSettingRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            if let Some(activity) = autochess_routes::invite_activity(
-                req.invite_type.as_deref(), req.invite_id.as_deref(),
-            ) {
-                return Ok(autochess_routes::invite(&state, &uid, activity,
-                    clock.server_time_seconds(), "inviteSwitch", serde_json::json!({"operate":req.operate})).await);
-            }
-            if let Some(activity_id) = team_quest_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                let Some(operate) = req.operate else {
-                    return Ok(bad_request());
-                };
-                return Ok(
-                    team_quest_routes::send(
-                        &state,
-                        &uid,
-                        clock.server_time_seconds(),
-                        activity_id,
-                        TeamQuestCommand::SwitchInvite { operate },
-                        endpoint.status,
-                    )
-                    .await,
-                );
-            }
-            if let Some(activity_id) = multiplay_v3_routes::invite_activity(
-                &state,
-                req.invite_type.as_deref(),
-                req.invite_id.as_deref(),
-            ) {
-                return Ok(multiplay_v3_routes::switch_invite_accept(
-                    &state,
-                    &uid,
-                    activity_id,
-                    req.operate,
-                    clock.server_time_seconds(),
-                )
-                .await);
-            }
-            let invite_type = if crate::arkhub::is_hall_invite(req.invite_type.as_deref(), req.invite_id.as_deref()) {
-                if !matches!(req.operate, Some(0 | 1)) { return Ok(bad_request()); }
-                "ACTIVITY".to_owned()
-            } else {
-                req.invite_type.unwrap_or_default()
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::InviteSwitchAccept {
-                uid: uid_for_shard,
-                now,
-                invite_type,
-                invite_id: req.invite_id.unwrap_or_default(),
-                operate: req.operate.unwrap_or(0),
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
+        Handler::InviteRefreshList => Ok(invite_routes::refresh(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteSend => Ok(invite_routes::send(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteProcess => Ok(invite_routes::process(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteSwitchAccept => Ok(invite_routes::switch_accept(&state, &uid, &body, clock, endpoint.status).await),
         Handler::TemplateTrapSetTrapSquad => {
             let Some(req) = dtnext_contract::request::SetTemplateTrapRequest::parse(&body).ok()
             else {
@@ -5874,11 +5619,6 @@ fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> 
     state.authenticate(auth_uid(req).as_deref(), auth_secret(req).as_deref())
 }
 
-fn valid_invite_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 128
-        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-}
-
 fn auth_uid(req: &Request<Incoming>) -> Option<String> {
     req.headers()
         .get("uid")
@@ -5894,15 +5634,12 @@ fn auth_secret(req: &Request<Incoming>) -> Option<String> {
 }
 
 /// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。
-async fn send_to_shard<F>(state: &ServerState, uid: &str, make: F) -> Option<ShardResult>
-where
-    F: FnOnce(tokio::sync::oneshot::Sender<ShardResult>) -> ShardRequest,
-{
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    if state.handle_for(uid).send(make(tx)).is_err() {
-        return None;
-    }
-    rx.await.ok()
+async fn send_to_shard<T>(
+    state: &ServerState,
+    uid: &str,
+    make: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> ShardRequest,
+) -> Option<T> {
+    state.handle_for(uid).request(make).await.ok()
 }
 
 /// 统一错误响应：状态码与 body 都来自契约表（contracts/errors.json）。

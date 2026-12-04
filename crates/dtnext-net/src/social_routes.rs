@@ -902,7 +902,6 @@ pub(super) async fn dispatch(
             let Some(out) =
                 send_to_shard(&state, &target_uid, |reply| ShardRequest::SocialProfile {
                     uid: target_uid.clone(),
-                    require_existing: true,
                     context: None,
                     sort_keys: Vec::new(),
                     reply,
@@ -933,11 +932,8 @@ pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>
         let handle = state
             .shard_handle_at(index)
             .ok_or_else(service_unavailable)?;
-        let (reply, receiver) = tokio::sync::oneshot::channel();
-        handle
-            .send(ShardRequest::SocialPlayerIds { reply })
+        let out = handle.request(|reply| ShardRequest::SocialPlayerIds { reply }).await
             .map_err(|_| service_unavailable())?;
-        let out = receiver.await.map_err(|_| service_unavailable())?;
         let bytes = match out {
             Ok(out) => out.bytes,
             Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
@@ -949,21 +945,15 @@ pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>
     Ok(ids.into_iter().collect())
 }
 
-/// 按请求顺序读取真实账号资料；任一失败则完整保留错误，不返回半截列表。
 async fn social_friend_limit(
     state: &ServerState,
     uid: &str,
 ) -> Result<usize, Response<Full<Bytes>>> {
-    let out = send_to_shard(state, uid, |reply| ShardRequest::SocialFriendLimit {
+    let out = social_query(state, uid, |reply| ShardRequest::SocialFriendLimit {
         uid: uid.to_string(),
         reply,
-    })
-    .await;
-    match out {
-        Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
-        Some(Err(err)) => Err(shard_reply(Some(Err(err)), 200)),
-        None => Err(service_unavailable()),
-    }
+    }).await?;
+    serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
 }
 
 pub(super) async fn social_profiles(
@@ -975,23 +965,15 @@ pub(super) async fn social_profiles(
         .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
 }
 
-async fn social_read(
+async fn social_query<T>(
     state: &ServerState,
     uid: &str,
-    now: i64,
-) -> Result<serde_json::Value, Response<Full<Bytes>>> {
-    let out = send_to_shard(state, uid, |reply| ShardRequest::SocialRead {
-        uid: uid.to_string(),
-        now,
-        reply,
-    })
-    .await
-    .ok_or_else(service_unavailable)?;
-    match out {
-        Ok(reply) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
-        Err(err) => Err(shard_reply(Some(Err(err)), 200)),
-    }
+    make: impl FnOnce(tokio::sync::oneshot::Sender<ShardResult<T>>) -> ShardRequest,
+) -> Result<T, Response<Full<Bytes>>> {
+    send_to_shard(state, uid, make).await.ok_or_else(service_unavailable)?
+        .map_err(|err| shard_reply(Some(Err(err)), 200))
 }
+
 async fn social_command(
     state: &ServerState,
     uid: &str,
@@ -1000,38 +982,29 @@ async fn social_command(
     args: serde_json::Value,
     take_delta: bool,
 ) -> Result<serde_json::Value, Response<Full<Bytes>>> {
-    let out = send_to_shard(state, uid, |reply| ShardRequest::SocialCommand {
+    let out = social_query(state, uid, |reply| ShardRequest::SocialCommand {
         uid: uid.to_string(),
         now,
         action: action.to_string(),
         args,
         take_delta,
         reply,
-    })
-    .await
-    .ok_or_else(service_unavailable)?;
-    match out {
-        Ok(reply) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
-        Err(err) => Err(shard_reply(Some(Err(err)), 200)),
-    }
+    }).await?;
+    serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
 }
 pub(super) async fn social_drain(
     state: &ServerState,
     uid: &str,
     now: i64,
 ) -> Result<(), Response<Full<Bytes>>> {
-    let source = social_read(state, uid, now).await?;
-    if let Some(events) = source.get("outbox").and_then(serde_json::Value::as_object) {
-        let mut ordered: Vec<_> = events.iter().collect();
-        ordered.sort_by_key(|(id,event)| (event["ts"].as_i64().unwrap_or(0), event["kind"] == "boardEmoji", id.as_str()));
-        for (id, event) in ordered.into_iter().take(32) {
-            let target = event
-                .get("target")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(service_unavailable)?;
-            social_command(state, target, now, "receive", event.clone(), false).await?;
-            social_command(state, uid, now, "ack", serde_json::json!({"id":id}), false).await?;
-        }
+    let events = social_query(state, uid, |reply| ShardRequest::SocialOutbox {
+        uid: uid.to_owned(), reply,
+    }).await?;
+    for entry in events {
+        let target = entry.event.get("target").and_then(serde_json::Value::as_str)
+            .ok_or_else(service_unavailable)?.to_owned();
+        social_command(state, &target, now, "receive", entry.event, false).await?;
+        social_command(state, uid, now, "ack", serde_json::json!({"id":entry.id}), false).await?;
     }
     Ok(())
 }
@@ -1135,20 +1108,15 @@ async fn social_profiles_for_rows(
     uids: &[String],
     sort_keys: &[String],
 ) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
-    let snapshot = social_read(state, viewer, now).await?;
-    let context = serde_json::from_value(
-        snapshot
-            .get("context")
-            .cloned()
-            .ok_or_else(service_unavailable)?,
-    )
-    .map_err(|_| service_unavailable())?;
-    social_profiles_with(state, uids, Some(context), sort_keys, true).await
+    let context = social_query(state, viewer, |reply| ShardRequest::SocialContext {
+        uid: viewer.to_owned(), now, reply,
+    }).await?;
+    social_profiles_with(state, uids, Some(Arc::new(context)), sort_keys, true).await
 }
 async fn social_profiles_with(
     state: &ServerState,
     uids: &[String],
-    context: Option<dtnext_shard::SocialProfileContext>,
+    context: Option<Arc<dtnext_shard::SocialProfileContext>>,
     sort_keys: &[String],
     allow_missing: bool,
 ) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
@@ -1156,7 +1124,6 @@ async fn social_profiles_with(
     for uid in uids {
         let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
             uid: uid.clone(),
-            require_existing: true,
             context: context.clone(),
             sort_keys: sort_keys.to_vec(),
             reply,

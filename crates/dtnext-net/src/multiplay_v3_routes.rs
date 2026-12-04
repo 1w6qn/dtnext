@@ -330,17 +330,6 @@ async fn settle_like(state: &ServerState, uid: &str, now: i64, args: Value) -> H
     json_ok(Value::Object(fields).to_string().into_bytes())
 }
 
-pub(super) fn invite_activity<'a>(
-    state: &ServerState,
-    kind: Option<&str>,
-    id: Option<&'a str>,
-) -> Option<&'a str> {
-    if matches!(kind, Some("ACTIVITY" | "0")) {
-        return id.filter(|activity| state.is_multiplay_v3(activity));
-    }
-    None
-}
-
 pub(super) async fn refresh_invites(
     state: &ServerState,
     uid: &str,

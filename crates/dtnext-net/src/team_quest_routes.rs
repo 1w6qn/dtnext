@@ -62,18 +62,6 @@ pub(super) async fn dispatch(
     Ok(send(state, uid, now, &activity_id, command, status).await)
 }
 
-pub(super) fn invite_activity<'a>(
-    state: &ServerState,
-    kind: Option<&str>,
-    id: Option<&'a str>,
-) -> Option<&'a str> {
-    // PlayerInviteType.ACTIVITY 的原生序列化值为 ACTIVITY，枚举数值为 0。
-    if matches!(kind, Some("ACTIVITY" | "0")) {
-        return id.filter(|id| state.is_team_quest(id));
-    }
-    None
-}
-
 pub(super) async fn send(
     state: &ServerState,
     uid: &str,

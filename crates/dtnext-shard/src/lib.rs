@@ -98,12 +98,12 @@ pub use request::{
     FireworkWorkshopCommand,
     Act3D0Command, Act42D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, InterlockCommand, MailGrantItem,
-    MainlineBpClaim, NativeQuestAssist, Rlv2Command, Rlv2SarkazCommand, ShardRequest, StoryCollectionLegacyCommand,
+    MainlineBpClaim, NativeQuestAssist, Rlv2Command, Rlv2SarkazCommand, ShardRequest, SocialOutboxEntry, StoryCollectionLegacyCommand,
 };
 pub use dtnext_rules::act12d6::Command as Act12D6Command;
 pub use router::{
     ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
-    ControlResult, ControlRouter, ControlStats, ShardHandle, ShardRouter,
+    ControlResult, ControlRouter, ControlStats, ShardDispatchError, ShardHandle, ShardRouter,
 };
 pub use save_import::{SaveImport, SaveImportError, SaveImportMode};
 use storage::ShardStore;
@@ -112,7 +112,6 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -325,7 +324,7 @@ pub struct ShardError {
 }
 
 /// 分片请求的统一结果类型。
-pub type ShardResult = std::result::Result<ShardReply, ShardError>;
+pub type ShardResult<T = ShardReply> = std::result::Result<T, ShardError>;
 
 impl ShardError {
     /// 动态错误：状态码与 body 模板来自契约 errors 表，文案 JSON 转义后填入。
@@ -417,11 +416,6 @@ struct ShardWorker {
     snapshot_interval: Option<Duration>,
     /// 专精训练是否即时完成（只影响新请求；重放按 WAL payload 里的 instant 字段）。
     specialization_time_zero: bool,
-    /// 非驻留玩家的好友名片模板：从种子存档构建一次，之后只替换 uid 字段。
-    ///
-    /// 种子是只读模板，所有「不在内存里的账号」名片内容（除 uid）都相同，
-    /// 因此不必每次请求都重新解析 1.3MB 存档（实测把 65ms/次降到 ~0.1ms）。
-    profile_baseline: Option<serde_json::Value>,
 }
 
 impl ShardWorker {
@@ -470,7 +464,6 @@ impl ShardWorker {
             shop_free_cash: settings.shop_free_cash,
             purchase_restrictions: settings.purchase_restrictions,
             specialization_time_zero: settings.specialization_time_zero,
-            profile_baseline: None,
         };
         worker.import_legacy_mail(settings.mail_legacy_path.as_deref());
         worker.import_legacy_pay_orders(settings.pay_orders_path.as_deref());
@@ -6103,14 +6096,6 @@ impl ShardWorker {
             );
         }
         Ok(self.touch_player(uid, promote))
-    }
-
-    /// 社交查询也可能解析槽树。只触碰已经驻留的账号，保持查询的加载边界。
-    fn touch_resident_player(&mut self, uid: &str) {
-        if self.max_hot_players != 0 && self.players.contains_key(uid) {
-            let promote = self.make_hot_player_room(uid);
-            self.touch_player(uid, promote);
-        }
     }
 
     fn make_hot_player_room(&mut self, uid: &str) -> bool {

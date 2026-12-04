@@ -314,7 +314,11 @@ pub enum ArkOdcCommand {
     },
 }
 
-/// 分片命令（M1：账号同步类 + 模块 #1 + 关停）。
+pub struct SocialOutboxEntry {
+    pub id: String,
+    pub event: serde_json::Value,
+}
+
 pub enum ShardRequest {
     SyncData {
         uid: String,
@@ -597,10 +601,14 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    SocialRead {
+    SocialOutbox {
+        uid: String,
+        reply: oneshot::Sender<ShardResult<Vec<SocialOutboxEntry>>>,
+    },
+    SocialContext {
         uid: String,
         now: i64,
-        reply: oneshot::Sender<ShardResult>,
+        reply: oneshot::Sender<ShardResult<SocialProfileContext>>,
     },
     SocialCommand {
         uid: String,
@@ -610,12 +618,9 @@ pub enum ShardRequest {
         take_delta: bool,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 社交：读好友资料；详情模式只接受已有账号并恢复其持久化状态。
     SocialProfile {
         uid: String,
-        /// 名片详情只接受已有账号，并从持久化状态恢复非驻留账号。
-        require_existing: bool,
-        context: Option<dtnext_rules::social_profile::SocialProfileContext>,
+        context: Option<Arc<SocialProfileContext>>,
         sort_keys: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
@@ -634,7 +639,7 @@ pub enum ShardRequest {
         value: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 会客室：读一个账号的留言板内容（只读；玩家不在内存时用种子存档拼）。
+    /// 会客室：读已有账号的留言板内容。
     MessageBoardSnapshot {
         uid: String,
         now: i64,
@@ -2809,7 +2814,8 @@ impl ShardRequest {
             | Self::SocialPlayerIds { .. }
             | Self::ExternalPay { .. }
             | Self::BuildingVisitSnapshot { .. }
-            | Self::SocialRead { .. }
+            | Self::SocialOutbox { .. }
+            | Self::SocialContext { .. }
             | Self::SocialCommand { .. }
             | Self::SocialProfile { .. }
             | Self::SocialFriendLimit { .. }
