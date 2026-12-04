@@ -3,9 +3,10 @@
 param([string]$GameDir)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'lib/DesktopGui.ps1')
-. (Join-Path $PSScriptRoot 'lib/DesktopClient.ps1')
+$scriptsRoot = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent $scriptsRoot
+. (Join-Path $scriptsRoot 'lib/desktop/runtime-checks.ps1')
+. (Join-Path $scriptsRoot 'lib/desktop/client.ps1')
 $install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
 if ($GameDir) {
     $path = Get-DesktopArknightsDirectory $GameDir

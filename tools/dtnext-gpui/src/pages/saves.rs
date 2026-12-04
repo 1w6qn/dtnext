@@ -6,7 +6,8 @@ use gpui_component::input::InputState;
 use serde_json::Value;
 
 use crate::{
-    Desktop, Field, MUTED, backend, button, card, history_key, input, path_text,
+    Desktop, Field, backend, history_key, input, path_text,
+    window::{MUTED, button, card},
     reports::{Report, preview},
     service::{LocalService, ManageScript},
     tasks::TaskCommand,

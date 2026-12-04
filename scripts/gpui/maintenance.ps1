@@ -4,11 +4,12 @@ param([Parameter(Mandatory)][ValidateSet('tools','solver')][string]$Kind)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$repo = Split-Path -Parent $PSScriptRoot
+$scriptsRoot = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent $scriptsRoot
 if (-not $IsWindows -or $repo -notmatch '^[D-Zd-z]:[\\/]') {
     throw '仅允许在 Windows 的非 C 盘仓库构建。'
 }
-. (Join-Path $PSScriptRoot 'env.ps1')
+. (Join-Path $scriptsRoot 'env.ps1')
 $env:TMPDIR = $env:TEMP
 # This child builds the server workspace, not the GUI's MSVC workspace.
 $env:CARGO_TARGET_DIR = Join-Path $repo 'target'

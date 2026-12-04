@@ -1,3 +1,5 @@
+mod view;
+
 use crate::{
     Desktop, Field, backend, history_key, input, launch_path, launch_value, path_text,
     reports::{Report, preview},

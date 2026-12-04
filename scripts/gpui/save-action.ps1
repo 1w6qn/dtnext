@@ -13,7 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-. (Join-Path $PSScriptRoot 'lib/DesktopManage.ps1')
+. (Join-Path $PSScriptRoot '../lib/desktop/management.ps1')
 
 $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
 try {
