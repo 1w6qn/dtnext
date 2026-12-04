@@ -54,7 +54,7 @@ pub(crate) fn refresh_permissions(
         return Ok(());
     };
     let mut additions = Vec::new();
-    for (retro_id, retro) in crate::activities::tables::dictionary(root, "RetroActList") {
+    for (retro_id, retro) in crate::activities::shared::tables::dictionary(root, "RetroActList") {
         if !tracked.contains_key(retro_id) {
             continue;
         }
