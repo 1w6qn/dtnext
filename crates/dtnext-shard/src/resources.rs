@@ -15,6 +15,7 @@ use dtnext_rules::activity_checkin::SwitchReleases;
 use sha2::{Digest, Sha256};
 
 use super::ShardOptions;
+use crate::activities::checkin::CheckinTotals;
 
 mod config_import;
 pub use config_import::import_startup_configs;
@@ -36,7 +37,7 @@ pub(super) struct ShardResources {
     pub(super) package: Option<Arc<Package>>,
     pub(super) stage_drop_patterns: Option<dtnext_rules::battle::drop_patterns::DropPatterns>,
     pub(super) switch_releases: SwitchReleases,
-    pub(super) checkin_totals: super::activity_checkin::CheckinTotals,
+    pub(super) checkin_totals: CheckinTotals,
     pub(super) team_quest_contents: BTreeMap<String, dtnext_rules::team_quest::Content>,
     pub(super) team_quest_journal: Option<super::team_quest::Journal>,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
@@ -446,7 +447,7 @@ impl ShardResources {
             }
         });
         Ok(Self {
-            checkin_totals: super::activity_checkin::CheckinTotals::new(shards),
+            checkin_totals: CheckinTotals::new(shards),
             team_quest_contents,
             team_quest_journal,
             switch_releases,

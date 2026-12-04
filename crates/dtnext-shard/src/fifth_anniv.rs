@@ -24,7 +24,7 @@ impl ShardWorker {
             let delta = player.take_delta_part();
             let bytes = encode(outcome, delta.as_bytes())
                 .map_err(|err| ShardError::internal(err.to_string()))?;
-            let bytes = super::activity_push::attach(&mut player.player, bytes, |path| {
+            let bytes = crate::activities::push::attach(&mut player.player, bytes, |path| {
                 matches!(path, "exploreUnlock" | "exploreUnlockNewStage")
             })?;
             Ok(ShardReply {

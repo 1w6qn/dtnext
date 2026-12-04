@@ -1,6 +1,10 @@
 //! 任务、关卡、勋章与故事进度的规则调用和响应。
 
 use super::PlayerWorker;
+use crate::activities::{
+    push,
+    side_story::{act35side, act38side, act44side, act55side},
+};
 use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
@@ -863,8 +867,8 @@ impl PlayerWorker {
             "finishStoryStage"
         );
         let rewards = Self::granted_items_json(&outcome.rewards)?;
-        let push = crate::act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
-        let push = crate::act55side::with_unlock_push(push, &outcome.newspaper_unlocks)?;
+        let push = act35side::with_unlock_push(None, outcome.carving_unlock.as_deref())?;
+        let push = act55side::with_unlock_push(push, &outcome.newspaper_unlocks)?;
         let volcano_unlocks = match package {
             Some(package) if outcome.changed
                 && (dtnext_rules::act27side::stage_belongs(stage_id)
@@ -874,10 +878,10 @@ impl PlayerWorker {
             }
             _ => Vec::new(),
         };
-        let push = crate::activity_push::append_encoded(push, volcano_unlocks)?;
-        let push = crate::act38side::with_unlock_push(push, &outcome.firework_unlocks)?;
-        let push = crate::act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
-        let push = crate::activity_push::append_encoded(push, outcome.activity_push)?;
+        let push = push::append_encoded(push, volcano_unlocks)?;
+        let push = act38side::with_unlock_push(push, &outcome.firework_unlocks)?;
+        let push = act44side::with_unlock_push(push, outcome.informant_unlock.as_deref())?;
+        let push = push::append_encoded(push, outcome.activity_push)?;
         let part = self.take_delta_part();
         Ok((
             ShardReply {

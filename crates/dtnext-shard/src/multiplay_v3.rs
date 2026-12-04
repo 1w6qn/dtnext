@@ -47,7 +47,7 @@ impl ShardWorker {
                 fields.insert("playerDataDelta".into(), delta);
                 let push = dtnext_rules::system_push::take_activity(&mut player.player,
                     |path| path == "multiplayerV3NewUnlock")?;
-                super::activity_push::merge(&mut response, push)?;
+                crate::activities::push::merge(&mut response, push)?;
             }
             let bytes = serde_json::to_vec(&response)
                 .map_err(|error| ShardError::internal(error.to_string()))?;
