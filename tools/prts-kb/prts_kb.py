@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -392,55 +393,71 @@ def topic_map(config: dict) -> tuple[dict[str, list[str]], dict[str, str]]:
     return pages, titles
 
 
+@dataclass(frozen=True)
+class PagePlan:
+    requested: str
+    resolved: str
+    topics: list[str]
+    remote: dict | None
+    local: dict | None
+    status: str
+
+
+def plan_pages(config: dict, index: dict) -> tuple[dict[str, str], list[PagePlan]]:
+    page_topics, _ = topic_map(config)
+    remote = query_pages(list(page_topics))
+    aliases = {**index.get("aliases", {}), **remote["aliases"]}
+    local_pages = index.get("pages", {})
+    plan = []
+    for requested, topics in page_topics.items():
+        resolved = resolve_alias(aliases, requested)
+        info = remote["pages"].get(resolved)
+        old = local_pages.get(resolved)
+        if info is None:
+            status = "missing_remote"
+        elif not old or not old.get("file") or not (PAGES_DIR / old["file"]).is_file():
+            status = "missing_local"
+        elif old.get("revid") != info["lastrevid"]:
+            status = "stale"
+        else:
+            status = "current"
+        plan.append(PagePlan(requested, resolved, topics, info, old, status))
+    return aliases, plan
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     config = load_config()
     index = load_index()
-    page_topics, _ = topic_map(config)
-    requested = list(page_topics)
-
-    print(f"配置页面 {len(requested)} 个，开始查询远端修订……")
-    remote = query_pages(requested)
-    aliases = {**index.get("aliases", {}), **remote["aliases"]}
-
-    local_pages: dict = index.get("pages", {})
+    aliases, plan = plan_pages(config, index)
     new_pages: dict = {}
     missing: list[str] = []
     fetched = skipped = failed = 0
 
-    for requested_title in requested:
-        resolved = resolve_alias(aliases, requested_title)
-        info = remote["pages"].get(resolved)
-        if info is None:
+    for item in plan:
+        resolved, info, old = item.resolved, item.remote, item.local
+        if item.status == "missing_remote":
             missing.append(resolved)
-            print(f"[缺失] {requested_title} -> {resolved}")
+            print(f"[缺失] {item.requested} -> {resolved}")
             continue
 
-        old = local_pages.get(resolved)
-        old_file = PAGES_DIR / old["file"] if old and old.get("file") else None
-        if (
-            old
-            and old.get("revid") == info["lastrevid"]
-            and old_file
-            and old_file.exists()
-            and not args.force
-        ):
-            new_pages[resolved] = {**old, "topics": page_topics[requested_title]}
+        if item.status == "current" and not args.force:
+            new_pages[resolved] = {**old, "topics": item.topics}
             skipped += 1
             continue
 
         if args.dry_run:
-            print(f"[待抓取] {requested_title} -> {resolved} (r{info['lastrevid']})")
+            print(f"[待抓取] {item.requested} -> {resolved} (r{info['lastrevid']})")
             fetched += 1
             continue
 
-        print(f"[抓取] {requested_title} -> {resolved} (r{info['lastrevid']})")
+        print(f"[抓取] {item.requested} -> {resolved} (r{info['lastrevid']})")
         try:
             page = fetch_page(resolved)
         except Exception as exc:  # noqa: BLE001 - 单页失败不终止整批
             failed += 1
             eprint(f"  失败：{exc}")
             if old:
-                new_pages[resolved] = {**old, "topics": page_topics[requested_title]}
+                new_pages[resolved] = {**old, "topics": item.topics}
             continue
 
         filename = page_filename(page["pageid"], page["title"])
@@ -464,13 +481,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
             "revid": page["revid"],
             "timestamp": info.get("timestamp"),
             "file": filename,
-            "topics": page_topics[requested_title],
+            "topics": item.topics,
             "section_count": len(page["sections"]),
             "chars": len(page["text"]),
             "url": wiki_url(page["title"], page["revid"]),
         }
         fetched += 1
         time.sleep(args.delay)
+
+    if args.dry_run:
+        print(f"预览：待抓取 {fetched}，跳过 {skipped}，缺失 {len(missing)}")
+        return 0
 
     index.update(
         {
@@ -493,28 +514,18 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    config = load_config()
-    index = load_index()
-    page_topics, _ = topic_map(config)
-    remote = query_pages(list(page_topics))
-    aliases = {**index.get("aliases", {}), **remote["aliases"]}
-    local_pages = index.get("pages", {})
+    _, plan = plan_pages(load_config(), load_index())
     stale = missing_local = missing_remote = ok = 0
 
-    for requested_title in page_topics:
-        resolved = resolve_alias(aliases, requested_title)
-        info = remote["pages"].get(resolved)
-        local = local_pages.get(resolved)
-        if info is None:
-            print(f"[远端缺失] {requested_title} -> {resolved}")
+    for item in plan:
+        if item.status == "missing_remote":
+            print(f"[远端缺失] {item.requested} -> {item.resolved}")
             missing_remote += 1
-            continue
-        if local is None:
-            print(f"[本地缺失] {resolved} (远端 r{info['lastrevid']})")
+        elif item.status == "missing_local":
+            print(f"[本地缺失] {item.resolved} (远端 r{item.remote['lastrevid']})")
             missing_local += 1
-            continue
-        if local.get("revid") != info["lastrevid"]:
-            print(f"[有更新] {resolved}: 本地 r{local.get('revid')} -> 远端 r{info['lastrevid']}")
+        elif item.status == "stale":
+            print(f"[有更新] {item.resolved}: 本地 r{item.local.get('revid')} -> 远端 r{item.remote['lastrevid']}")
             stale += 1
         else:
             ok += 1
