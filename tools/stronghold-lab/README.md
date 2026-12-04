@@ -8,7 +8,7 @@
 
 ```powershell
 . ./scripts/env.ps1
-cargo build --locked --offline --target-dir target/client-service-build -p dtnext-bin --features stronghold-lab --bin dtnext-stronghold-env
+cargo build --locked --offline --target-dir target/client-service-build -p dtnext-stronghold-env --features stronghold-lab
 $envExe = './target/client-service-build/debug/dtnext-stronghold-env.exe'
 $package = './tmp/autochess-implementation/socket-smoke/package' # 示例：本机规程验证包
 python -B tools/stronghold-lab/train.py --env $envExe --package $package train --episodes 256 --eval-episodes 64 --seed 4139 --output tools/stronghold-lab/.work/prep-v1
