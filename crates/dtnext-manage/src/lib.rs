@@ -13,8 +13,8 @@ pub mod session;
 pub mod token;
 
 pub use backend::{
-    Backend, BackendError, CaptureEntry, CaptureIngest, CaptureIngestItem, CaptureQuery,
-    CaptureStats, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
+    Backend, BackendError, CaptureIngest, CaptureIngestItem,
+    PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
 pub use catalog::{Catalog, CatalogEntry};

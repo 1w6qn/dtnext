@@ -1,5 +1,6 @@
 //! DoctorateNext 核心：配置、时钟、错误与管理命令类型。
 
+pub mod capture;
 pub mod clock;
 pub mod ops_backup;
 pub mod ops_building;

@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dtnext_manage::{
-    Backend, BackendError, CaptureEntry, CaptureIngest, CaptureIngestItem, CaptureQuery,
-    CaptureStats, PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
+    Backend, BackendError, CaptureIngest, CaptureIngestItem,
+    PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
-use dtnext_net::capture::{Capture, CaptureRecord, IngestItem};
+use dtnext_core::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
+use dtnext_net::capture::{Capture, IngestItem};
 use dtnext_shard::{
     ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter,
     ShardRouter,
@@ -102,28 +103,6 @@ async fn read_partition(
     }).await? {
         ControlReply::Partition(bytes) => Ok(bytes),
         _ => Err(BackendError("unexpected partition reply".to_string())),
-    }
-}
-
-fn capture_entry(record: CaptureRecord) -> CaptureEntry {
-    CaptureEntry {
-        seq: record.seq,
-        source: record.source,
-        at_ms: record.at_ms,
-        method: record.method,
-        path: record.path,
-        query: record.query,
-        status: record.status,
-        duration_ms: record.duration_ms,
-        uid: record.uid,
-        user_agent: record.user_agent,
-        req_bytes: record.req_bytes,
-        resp_bytes: record.resp_bytes,
-        req_body: record.req_body,
-        resp_body: record.resp_body,
-        req_truncated: record.req_truncated,
-        resp_truncated: record.resp_truncated,
-        note: record.note,
     }
 }
 
@@ -305,36 +284,16 @@ impl Backend for RouterBackend {
         }
     }
 
-    async fn capture_list(&self, query: CaptureQuery) -> (Vec<CaptureEntry>, CaptureStats) {
-        let filter = dtnext_net::capture::CaptureFilter {
-            limit: query.limit,
-            offset: query.offset,
-            method: query.method,
-            text: query.text,
-            status_class: query.status_class,
-            since_seq: query.since_seq,
-            source: query.source,
-        };
-        let items = self
-            .capture
-            .list(&filter)
-            .into_iter()
-            .map(capture_entry)
-            .collect();
-        let stats = self.capture.stats();
-        (
-            items,
-            CaptureStats {
-                capacity: stats.capacity,
-                stored: stats.stored,
-                dropped: stats.dropped,
-                last_seq: stats.last_seq,
-            },
-        )
+    async fn capture_list(&self, query: CaptureQuery) -> CapturePage<CaptureSummary> {
+        self.capture.list(&query)
     }
 
-    async fn capture_get(&self, seq: u64) -> Option<CaptureEntry> {
-        self.capture.get(seq).map(capture_entry)
+    async fn capture_export(&self) -> CapturePage<CaptureRecord> {
+        self.capture.export()
+    }
+
+    async fn capture_get(&self, seq: u64) -> Option<CaptureRecord> {
+        self.capture.get(seq)
     }
 
     async fn capture_clear(&self) -> usize {

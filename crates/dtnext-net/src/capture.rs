@@ -15,8 +15,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 单次列表查询最多返回的条数（管理面兜底，防止一次拖走整环）。
-pub const MAX_LIST_LIMIT: usize = 200;
+use dtnext_core::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
 
 /// 需要脱敏的字段名（大小写不敏感；JSON key 与 urlencoded 字段共用）。
 const SENSITIVE_KEYS: &[&str] = &[
@@ -41,57 +40,6 @@ const SENSITIVE_KEYS: &[&str] = &[
     "old_password",
     "oldpassword",
 ];
-
-/// 一条已完成的请求记录。body 已脱敏；`*_truncated` 表示 body 超限未记录。
-#[derive(Clone, Debug)]
-pub struct CaptureRecord {
-    pub seq: u64,
-    /// 记录来源：`server` 为本服游戏端口，其余为外部上报（如 `official-pc`）。
-    pub source: String,
-    /// Unix 毫秒（服务端时钟；外部上报可携带客户端时间）。
-    pub at_ms: u64,
-    pub method: String,
-    pub path: String,
-    pub query: String,
-    pub status: u16,
-    pub duration_ms: u64,
-    pub uid: Option<String>,
-    pub user_agent: Option<String>,
-    pub req_bytes: usize,
-    pub resp_bytes: usize,
-    pub req_body: Option<String>,
-    pub resp_body: Option<String>,
-    pub req_truncated: bool,
-    pub resp_truncated: bool,
-    /// 未记录 body 的原因（如 gzip / 超限 / 非 UTF-8）。
-    pub note: Option<String>,
-}
-
-/// 抓包环的统计。
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CaptureStats {
-    pub capacity: usize,
-    pub stored: usize,
-    /// 因容量上限被淘汰的条数。
-    pub dropped: u64,
-    /// 最近分配的序号（未必还在环里）。
-    pub last_seq: u64,
-}
-
-/// 列表过滤条件（全部可选；`text` 同时匹配 path/query/uid）。
-#[derive(Clone, Debug, Default)]
-pub struct CaptureFilter {
-    pub limit: usize,
-    pub offset: usize,
-    pub method: Option<String>,
-    pub text: Option<String>,
-    /// 状态码类别：2 表示 2xx、4 表示 4xx、5 表示 5xx。
-    pub status_class: Option<u16>,
-    /// 只返回 seq > since 的记录（增量拉取）。
-    pub since_seq: Option<u64>,
-    /// 只返回指定来源（`server` / `official-pc` …）。
-    pub source: Option<String>,
-}
 
 /// 外部抓包上报的一条记录：body 是原始字节，入库时统一走脱敏/截断规则。
 #[derive(Clone, Debug, Default)]
@@ -202,8 +150,30 @@ impl CaptureDraft {
 struct Inner {
     capacity: usize,
     next_seq: u64,
+    last_cursor: u64,
     dropped: u64,
     records: VecDeque<CaptureRecord>,
+}
+
+impl Inner {
+    fn push(&mut self, mut record: CaptureRecord) {
+        self.last_cursor = self.last_cursor.saturating_add(1);
+        record.summary.cursor = self.last_cursor;
+        self.records.push_back(record);
+        if self.records.len() > self.capacity {
+            self.records.pop_front();
+            self.dropped = self.dropped.saturating_add(1);
+        }
+    }
+
+    fn stats(&self) -> CaptureStats {
+        CaptureStats {
+            capacity: self.capacity,
+            stored: self.records.len(),
+            dropped: self.dropped,
+            last_seq: self.last_cursor,
+        }
+    }
 }
 
 /// 有界抓包环；所有请求线程与管理线程共享同一个 `Arc<Capture>`。
@@ -220,6 +190,7 @@ impl Capture {
             inner: Mutex::new(Inner {
                 capacity,
                 next_seq: 1,
+                last_cursor: 0,
                 dropped: 0,
                 records: VecDeque::new(),
             }),
@@ -308,30 +279,28 @@ impl Capture {
             });
         }
         let record = CaptureRecord {
-            seq: draft.seq,
-            source: draft.source,
-            at_ms: draft.at_ms,
-            method: draft.method,
-            path: draft.path,
-            query: draft.query,
-            status,
-            duration_ms,
-            uid: draft.uid,
-            user_agent: draft.user_agent,
-            req_bytes: draft.req_bytes,
-            resp_bytes,
+            summary: CaptureSummary {
+                seq: draft.seq,
+                cursor: 0,
+                source: draft.source,
+                at_ms: draft.at_ms,
+                method: draft.method,
+                path: draft.path,
+                query: draft.query,
+                status,
+                duration_ms,
+                uid: draft.uid,
+                user_agent: draft.user_agent,
+                req_bytes: draft.req_bytes,
+                resp_bytes,
+                req_truncated: draft.req_truncated,
+                resp_truncated: view.truncated,
+                note,
+            },
             req_body: draft.req_body,
             resp_body: view.text,
-            req_truncated: draft.req_truncated,
-            resp_truncated: view.truncated,
-            note,
         };
-        let mut inner = self.lock();
-        inner.records.push_back(record);
-        while inner.records.len() > inner.capacity {
-            inner.records.pop_front();
-            inner.dropped = inner.dropped.saturating_add(1);
-        }
+        self.lock().push(record);
     }
 
     /// 外部抓包上报：把已经成对的请求/响应写入同一个环。
@@ -393,53 +362,67 @@ impl Capture {
             let seq = inner.next_seq;
             inner.next_seq = inner.next_seq.saturating_add(1);
             let record = CaptureRecord {
-                seq,
-                source: item.source,
-                at_ms: item.at_ms.unwrap_or_else(now_ms),
-                method: item.method,
-                path: item.path,
-                query: item.query,
-                status: item.status,
-                duration_ms: item.duration_ms,
-                uid: item.uid,
-                user_agent: item.user_agent,
-                req_bytes,
-                resp_bytes,
+                summary: CaptureSummary {
+                    seq,
+                    cursor: 0,
+                    source: item.source,
+                    at_ms: item.at_ms.unwrap_or_else(now_ms),
+                    method: item.method,
+                    path: item.path,
+                    query: item.query,
+                    status: item.status,
+                    duration_ms: item.duration_ms,
+                    uid: item.uid,
+                    user_agent: item.user_agent,
+                    req_bytes,
+                    resp_bytes,
+                    req_truncated: req.truncated,
+                    resp_truncated: resp.truncated,
+                    note,
+                },
                 req_body: req.text,
                 resp_body: resp.text,
-                req_truncated: req.truncated,
-                resp_truncated: resp.truncated,
-                note,
             };
-            inner.records.push_back(record);
-            while inner.records.len() > inner.capacity {
-                inner.records.pop_front();
-                inner.dropped = inner.dropped.saturating_add(1);
-            }
+            inner.push(record);
             accepted += 1;
         }
         accepted
     }
 
-    /// 最新优先的列表快照。
-    pub fn list(&self, filter: &CaptureFilter) -> Vec<CaptureRecord> {
-        let limit = filter.limit.clamp(1, MAX_LIST_LIMIT);
+    pub fn list(&self, query: &CaptureQuery) -> CapturePage<CaptureSummary> {
+        self.snapshot(query, |record| record.summary.clone())
+    }
+
+    pub fn export(&self) -> CapturePage<CaptureRecord> {
+        self.snapshot(&CaptureQuery { limit: MAX_LIST_LIMIT, ..Default::default() }, Clone::clone)
+    }
+
+    fn snapshot<T>(&self, query: &CaptureQuery, project: impl Fn(&CaptureRecord) -> T) -> CapturePage<T> {
         let inner = self.lock();
-        inner
-            .records
-            .iter()
-            .rev()
-            .filter(|record| matches_filter(record, filter))
-            .skip(filter.offset)
-            .take(limit)
-            .cloned()
-            .collect()
+        let stats = inner.stats();
+        let limit = query.limit.clamp(1, MAX_LIST_LIMIT);
+        let matches = inner.records.iter().filter(|r| matches_filter(&r.summary, query));
+        let (items, next_cursor) = if query.since_cursor.is_some() {
+            // 从最旧的未读行取一页，再按管理面约定以最新优先展示。
+            let mut matches = matches.skip(query.offset);
+            let rows: Vec<_> = matches.by_ref().take(limit).collect();
+            let cursor = if matches.next().is_some() {
+                rows.last().expect("positive page limit").summary.cursor
+            } else {
+                stats.last_seq
+            };
+            (rows.into_iter().rev().map(project).collect(), cursor)
+        } else {
+            let rows = matches.rev().skip(query.offset).take(limit).map(project).collect();
+            (rows, stats.last_seq)
+        };
+        CapturePage { items, stats, next_cursor }
     }
 
     /// 按 seq 取单条（管理面详情页用，含 body）。
     pub fn get(&self, seq: u64) -> Option<CaptureRecord> {
         let inner = self.lock();
-        inner.records.iter().find(|r| r.seq == seq).cloned()
+        inner.records.iter().find(|r| r.summary.seq == seq).cloned()
     }
 
     /// 清空环，返回被清掉的条数。只影响内存，不触碰任何游戏状态。
@@ -451,16 +434,6 @@ impl Capture {
         dropped
     }
 
-    pub fn stats(&self) -> CaptureStats {
-        let inner = self.lock();
-        CaptureStats {
-            capacity: inner.capacity,
-            stored: inner.records.len(),
-            dropped: inner.dropped,
-            last_seq: inner.next_seq.saturating_sub(1),
-        }
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         // 抓包是旁路：锁中毒不应拖垮游戏面，直接复用内部值。
         match self.inner.lock() {
@@ -470,9 +443,9 @@ impl Capture {
     }
 }
 
-fn matches_filter(record: &CaptureRecord, filter: &CaptureFilter) -> bool {
-    if let Some(since) = filter.since_seq {
-        if record.seq <= since {
+fn matches_filter(record: &CaptureSummary, filter: &CaptureQuery) -> bool {
+    if let Some(since) = filter.since_cursor {
+        if record.cursor <= since {
             return false;
         }
     }
