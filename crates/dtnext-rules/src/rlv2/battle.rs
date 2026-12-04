@@ -1906,7 +1906,7 @@ fn battle_finish_inner(
                 }
             }
         }
-        let summary = crate::rlv2_settle::build_summary(state, pkg, now, i64::from(victory))?;
+        let summary = crate::rlv2::settle::build_summary(state, pkg, now, i64::from(victory))?;
         let event = summary.event(state, event_index);
         summary.save_brief(state)?;
         event

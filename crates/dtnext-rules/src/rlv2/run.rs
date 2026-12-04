@@ -7,7 +7,7 @@ pub fn create_game(
     pkg: &Package,
     now: i64,
     args: &CreateGameArgs,
-    map_config: Option<&crate::rlv2_map::RunMapConfig>,
+    map_config: Option<&crate::rlv2::map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Vec<Value>, RuleError> {
     let mut candidate = state.fork();
@@ -21,7 +21,7 @@ fn create_game_inner(
     pkg: &Package,
     now: i64,
     args: &CreateGameArgs,
-    map_config: Option<&crate::rlv2_map::RunMapConfig>,
+    map_config: Option<&crate::rlv2::map::RunMapConfig>,
     pool_config: Option<&RunPoolConfig>,
 ) -> Result<Vec<Value>, RuleError> {
     let theme = args.theme.as_str();
@@ -728,13 +728,13 @@ pub fn give_up_game(
     {
         if matches!(theme.as_str(), "rogue_1" | "rogue_3") {
             crate::ext::ext_remove(state, &["rlv2", "run"])?;
-            crate::rlv2_settle::clear_current(state)?;
+            crate::rlv2::settle::clear_current(state)?;
         } else {
             super::blackstream_opening::abort(state)?;
         }
         return Ok(GiveUpOutcome::Cleared);
     }
-    let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;
+    let summary = crate::rlv2::settle::build_summary(state, pkg, now, 0)?;
     let event_index = next_event_index(state)?;
     let event = summary.event(state, event_index);
     state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;

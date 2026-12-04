@@ -1709,7 +1709,7 @@ fn select_choice_inner(
         } else {
             let portal_seed = seed(now, &theme, &format!("portal|{choice}|{zone_id}"));
             Some(
-                crate::rlv2_map::generate_rogue3_portal_zone(
+                crate::rlv2::map::generate_rogue3_portal_zone(
                     &detail,
                     zone_id,
                     *zone_index,

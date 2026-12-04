@@ -2,7 +2,7 @@
 
 use dtnext_state::PlayerState;
 
-use crate::rlv2_pools::{PoolKind, RunPoolConfig};
+use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
 use crate::RuleError;
 

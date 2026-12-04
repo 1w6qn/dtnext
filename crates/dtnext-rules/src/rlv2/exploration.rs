@@ -1174,7 +1174,7 @@ fn generate_run_zone_inner(
 ) -> Result<(Value, Option<Value>), RuleError> {
     let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
         .as_ref()
-        .map(|snapshot| crate::rlv2_map::RunMapConfig::from_snapshot(theme, snapshot))
+        .map(|snapshot| crate::rlv2::map::RunMapConfig::from_snapshot(theme, snapshot))
         .transpose()?;
     let pool_config = crate::ext::ext_get(state, &["rlv2", "run", "poolConfigV1"])
         .as_ref()
@@ -1196,7 +1196,7 @@ fn generate_run_zone_inner(
             .ok_or_else(|| RuleError::internal("古堡内容包缺失"))?;
         let grade = current.pointer("/game/equivalentGrade").and_then(Value::as_i64).unwrap_or(0);
         let predefined = current.pointer("/game/predefined").and_then(Value::as_str);
-        let generated = crate::rlv2_map::generate_castle_zone(
+        let generated = crate::rlv2::map::generate_castle_zone(
             &detail, zone, seed, config.as_ref(), grade, predefined, returning,
         )?;
         (generated, None)
@@ -1204,13 +1204,13 @@ fn generate_run_zone_inner(
         let current = state.get(&["rlv2", "current"]).ok_or_else(|| RuleError::internal("水月对局状态缺失"))?;
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme).ok_or_else(|| RuleError::internal("水月主题配置缺失"))?;
         let variations = super::caerula_combat::floor_variations(&detail, &current, zone, seed);
-        (crate::rlv2_map::generate_rogue2_run_zone(&detail, zone, seed, config.as_ref(), variations), None)
+        (crate::rlv2::map::generate_rogue2_run_zone(&detail, zone, seed, config.as_ref(), variations), None)
     } else {
-        crate::rlv2_map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?
+        crate::rlv2::map::generate_zone(pkg, theme, zone, seed, config.as_ref(), rogue5_options)?
     };
     if let Some(pool_config) = pool_config.as_ref() {
         if let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme) {
-            crate::rlv2_map::apply_stage_pool_config(
+            crate::rlv2::map::apply_stage_pool_config(
                 &mut generated,
                 truth.as_mut(),
                 &detail,
@@ -1223,7 +1223,7 @@ fn generate_run_zone_inner(
     }
     if let Some(current) = castle.as_ref() {
         super::phantom_endings::set_floor_boss(current, &mut generated, zone);
-        truth = crate::rlv2_map::mask_castle_zone(&mut generated, zone);
+        truth = crate::rlv2::map::mask_castle_zone(&mut generated, zone);
     }
     Ok((generated, truth))
 }
@@ -1353,7 +1353,7 @@ pub(super) fn recompute_fog(
             .filter(|node| node.get("fts").is_some())
             .max_by_key(|node| (node["fts"].as_i64().unwrap_or(0), node_pos_x(node)))
             .and_then(|node| node.get("pos")).cloned();
-        return Ok(crate::rlv2_map::refresh_castle_fog(zone, &truth, position.as_ref()));
+        return Ok(crate::rlv2::map::refresh_castle_fog(zone, &truth, position.as_ref()));
     }
     let truth_nodes = truth
         .get("nodes")

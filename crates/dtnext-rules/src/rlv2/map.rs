@@ -23,7 +23,9 @@ use dtnext_data::{Package, Record};
 use serde_json::{Map, Value, json};
 
 use crate::RuleError;
-use crate::rlv2_pools::{PoolKind, RunPoolConfig};
+use super::event_kind::*;
+use super::pools::{PoolKind, RunPoolConfig};
+use super::{RLV2_DETAILS, RLV2_TABLE};
 
 mod castle;
 mod config;
@@ -37,37 +39,6 @@ use rogue6::{ROGUE6_F1_FAR, ROGUE6_F1_NEAR, rogue6_types};
 pub use rogue6::{
     Rogue6Floor, Rogue6FloorOptions, Rogue6Route, generate_rogue6_floor, rogue6_portal_templates,
 };
-
-const RLV2_TABLE: &str = "roguelike_topic_table";
-const RLV2_DETAILS: &str = "Details";
-
-// 客户端 RoguelikeEventType 位标志（RoguelikeEventType.cs:9-79）。
-const BATTLE_NORMAL: i64 = 1;
-const BATTLE_ELITE: i64 = 2;
-const BATTLE_BOSS: i64 = 4;
-const SHOP: i64 = 8;
-const INCIDENT: i64 = 32;
-const TREASURE: i64 = 64;
-const ENTERTAINMENT: i64 = 128;
-const UNKNOWN: i64 = 256;
-const REST: i64 = 16;
-const WISH: i64 = 512;
-const SACRIFICE: i64 = 1024;
-const EXPEDITION: i64 = 2048;
-const BATTLE_SHOP: i64 = 4096;
-const PORTAL: i64 = 8192;
-const STORY: i64 = 32_768;
-const STORY_HIDDEN: i64 = 65_536;
-const ALCHEMY: i64 = 131_072;
-const DUEL: i64 = 262_144;
-const SECRET_SHOP: i64 = 2_097_152;
-const TUNNEL: i64 = 4_194_304;
-const VISIBLE_END: i64 = 8_388_608;
-const VISIBLE_PATH: i64 = 16_777_216;
-const EMERGENCY_AID: i64 = 33_554_432;
-const RAIN_VIEW: i64 = 67_108_864;
-const RESIDENT: i64 = 134_217_728;
-const EMPTY_GLADE: i64 = 268_435_456;
 
 /// splitmix64 的 keyed 随机源：种子 = FNV-1a(seed_bytes + key)，保证同一 (seed,key) 同序列。
 struct Rng {

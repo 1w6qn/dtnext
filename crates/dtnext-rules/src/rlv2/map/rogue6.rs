@@ -8,7 +8,7 @@ use super::{
     EXPEDITION, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, RLV2_DETAILS, RLV2_TABLE, SACRIFICE,
     SECRET_SHOP, SHOP, STORY, TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
 };
-use crate::rlv2_pools::{PoolKind, RunPoolConfig};
+use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use crate::RuleError;
 use dtnext_data::{Package, Record};
 use serde_json::{json, Map, Value};

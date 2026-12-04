@@ -1,15 +1,20 @@
 //! 集成战略 V2 规则门面。业务阶段按 run、exploration、battle、shop、recruit 等模块划分。
 //! 跨阶段事件序号、确定性种子和运行计数器由 common 维护；状态仍由所属 shard 独占。
+//! 地图生成、抽取权重与结算分别归入 map、pools、settle；共享节点类型及内容表键由本领域统一维护。
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::rlv2_pools::{PoolKind, RunPoolConfig};
+use pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::{SeededRng, WorkshopRng};
 use crate::RuleError;
 
+mod event_kind;
+pub mod map;
+pub mod pools;
 mod push;
+pub mod settle;
 pub use push::{PushSnapshot, newly_unlocked_challenge};
 
 pub(crate) mod blackstream;

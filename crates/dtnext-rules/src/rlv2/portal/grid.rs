@@ -1,7 +1,12 @@
 use crate::rlv2::blackstream_bands as bands;
 use crate::rlv2::common::seed;
+use crate::rlv2::event_kind::{
+    BATTLE_BOSS, BATTLE_ELITE, BATTLE_NORMAL, BATTLE_SHOP, DUEL, EMERGENCY_AID,
+    EMPTY_GLADE, INCIDENT, PORTAL, RAIN_VIEW, RESIDENT, REST, SACRIFICE, SECRET_SHOP, SHOP,
+    TUNNEL, VISIBLE_END, VISIBLE_PATH, WISH,
+};
 use crate::rlv2::scrap;
-use crate::rlv2_map::rogue6::{
+use crate::rlv2::map::rogue6::{
     position as template_position, rogue6_portal_templates, Rogue6Construction,
 };
 use crate::workshop_synth::{SeededRng, WorkshopRng};
@@ -20,25 +25,6 @@ const PORTAL_PATH: &[&str] = &["rlv2", "run", "gridPortal"];
 
 const CHOICE_TELEPORT: i64 = 7;
 const CHOICE_SCRAP_PAY_SHOW: i64 = 27;
-
-const BATTLE_NORMAL: i64 = 1;
-const BATTLE_ELITE: i64 = 2;
-const BATTLE_BOSS: i64 = 4;
-const REST: i64 = 16;
-const INCIDENT: i64 = 32;
-const WISH: i64 = 512;
-const SACRIFICE: i64 = 1024;
-const SHOP: i64 = 4096;
-const PORTAL: i64 = 8192;
-const DUEL: i64 = 262_144;
-const SECRET_SHOP: i64 = 2_097_152;
-const TUNNEL: i64 = 4_194_304;
-const VISIBLE_END: i64 = 8_388_608;
-const VISIBLE_PATH: i64 = 16_777_216;
-const EMERGENCY_AID: i64 = super::super::mercenary::NODE;
-const RAIN_VIEW: i64 = 67_108_864;
-const RESIDENT: i64 = 134_217_728;
-const GLADE: i64 = 268_435_456;
 
 const GRID_NOT_REACHED: i64 = 0;
 const GRID_RECURSIVE: i64 = 1;
@@ -67,7 +53,7 @@ const PORTAL_RULES: &[TypeRule] = &[
         max_count: Some(1),
     },
     TypeRule {
-        kind: SHOP,
+        kind: BATTLE_SHOP,
         min_distance: 1,
         max_distance: usize::MAX,
         max_count: Some(2),
@@ -79,7 +65,7 @@ const PORTAL_RULES: &[TypeRule] = &[
         max_count: Some(2),
     },
     TypeRule {
-        kind: GLADE,
+        kind: EMPTY_GLADE,
         min_distance: 2,
         max_distance: usize::MAX,
         max_count: Some(16),
@@ -260,7 +246,7 @@ fn blind_spot_types(detail: &Record<'_>, zone_id: &str) -> Vec<i64> {
                     "INCIDENT" => Some(INCIDENT),
                     "BATTLE_NORMAL" => Some(BATTLE_NORMAL),
                     "BATTLE_ELITE" => Some(BATTLE_ELITE),
-                    "BATTLE_SHOP" => Some(SHOP),
+                    "BATTLE_SHOP" => Some(BATTLE_SHOP),
                     "WISH" => Some(WISH),
                     _ => None,
                 })
@@ -318,11 +304,11 @@ fn pick_type(distance: usize, counts: &BTreeMap<i64, usize>, rng: &mut SeededRng
     candidates
         .get(random_index(rng, candidates.len()))
         .map(|rule| rule.kind)
-        .unwrap_or(GLADE)
+        .unwrap_or(EMPTY_GLADE)
 }
 
 fn is_shop(kind: i64) -> bool {
-    matches!(kind, SHOP | SECRET_SHOP | EMERGENCY_AID)
+    matches!(kind, BATTLE_SHOP | SECRET_SHOP | EMERGENCY_AID)
 }
 
 fn is_battle(kind: i64) -> bool {
@@ -337,13 +323,13 @@ fn is_initially_lit(kind: i64) -> bool {
 }
 
 fn is_map_initially_visible(kind: i64) -> bool {
-    kind == GLADE || is_initially_lit(kind)
+    kind == EMPTY_GLADE || is_initially_lit(kind)
 }
 
 fn is_revisitable(kind: i64) -> bool {
     matches!(
         kind,
-        8 | SHOP | SECRET_SHOP | EMERGENCY_AID | GLADE | VISIBLE_END | VISIBLE_PATH | TUNNEL
+        SHOP | BATTLE_SHOP | SECRET_SHOP | EMERGENCY_AID | EMPTY_GLADE | VISIBLE_END | VISIBLE_PATH | TUNNEL
     )
 }
 
@@ -461,7 +447,7 @@ fn portal_stage<'a>(stages: &'a [String], kind: i64, rng: &mut SeededRng) -> Opt
         BATTLE_BOSS => matches!(*id, "ro6_t_13" | "ro6_t_14" | "ro6_t_15"),
         RESIDENT => matches!(*id, "ro6_t_10" | "ro6_t_11"),
         DUEL => id.starts_with("ro6_duel_"),
-        SHOP => matches!(*id, "ro6_t_6" | "ro6_t_7"),
+        BATTLE_SHOP => matches!(*id, "ro6_t_6" | "ro6_t_7"),
         _ => false,
     }).collect::<Vec<_>>();
     pool.get(random_index(rng, pool.len())).copied()
@@ -479,7 +465,7 @@ fn build_zones(
 ) -> (Value, Value) {
     let dist = distances(template);
     let start = template_position(template.start);
-    let mut kinds = BTreeMap::from([(start, GLADE)]);
+    let mut kinds = BTreeMap::from([(start, EMPTY_GLADE)]);
     let mut counts = BTreeMap::new();
     for &(slot, kind) in template.fixed {
         kinds.insert(template_position(slot), kind);
@@ -492,12 +478,12 @@ fn build_zones(
         }
         let kind = match family {
             1..=4 => if random_index(rng, 3) == 0 { BATTLE_ELITE } else { BATTLE_NORMAL },
-            5 => blind_spot.get(random_index(rng, blind_spot.len())).copied().unwrap_or(GLADE),
+            5 => blind_spot.get(random_index(rng, blind_spot.len())).copied().unwrap_or(EMPTY_GLADE),
             7 => BATTLE_NORMAL,
             8 => DUEL,
             9 => SACRIFICE,
-            6 if random_index(rng, 3) != 0 => GLADE,
-            _ => dist.get(&slot).map(|distance| pick_type(*distance, &counts, rng)).unwrap_or(GLADE),
+            6 if random_index(rng, 3) != 0 => EMPTY_GLADE,
+            _ => dist.get(&slot).map(|distance| pick_type(*distance, &counts, rng)).unwrap_or(EMPTY_GLADE),
         };
         kinds.insert(slot, kind);
         *counts.entry(kind).or_default() += 1;
@@ -740,7 +726,7 @@ pub(in crate::rlv2) fn complete_domain_node(
     }
     let kind = cell["type"].as_i64().unwrap_or(0);
     let gold = match var {
-        "variation_7" if kind != GLADE => 10,
+        "variation_7" if kind != EMPTY_GLADE => 10,
         "variation_9" if kind == SACRIFICE => 5,
         _ => return Ok(()),
     };
@@ -895,7 +881,7 @@ fn refresh_blind_spot(
         .as_object_mut().ok_or_else(|| RuleError::internal("黑潭节点缺失"))?;
     for (id, cell) in nodes {
         let cell_state = &mut grid[id];
-        let old_kind = node_kind(cell, cell_state).unwrap_or(GLADE);
+        let old_kind = node_kind(cell, cell_state).unwrap_or(EMPTY_GLADE);
         if cell.get("fts").is_some()
             || cell_state["state"].as_i64() != Some(0)
             || matches!(old_kind, TUNNEL | RAIN_VIEW)
@@ -934,7 +920,7 @@ impl MovePlan {
     }
 
     fn opens_event(&self) -> bool {
-        !matches!(self.kind, GLADE | TUNNEL | RAIN_VIEW)
+        !matches!(self.kind, EMPTY_GLADE | TUNNEL | RAIN_VIEW)
     }
 }
 
@@ -978,9 +964,9 @@ fn accepts_vehicle_node(filter: &str, kind: i64) -> bool {
     match filter {
         "ALL" => true,
         "BATTLES" => battle,
-        "EVENTS" => !battle && kind != GLADE,
-        "EMPTY" => kind == GLADE,
-        "BATTLE_SHOP" => matches!(kind, 8 | SHOP),
+        "EVENTS" => !battle && kind != EMPTY_GLADE,
+        "EMPTY" => kind == EMPTY_GLADE,
+        "BATTLE_SHOP" => matches!(kind, SHOP | BATTLE_SHOP),
         "BATTLE_NORMAL" => kind == BATTLE_NORMAL,
         "BATTLE_ELITE" => kind == BATTLE_ELITE,
         "BATTLE_BOSS" => kind == BATTLE_BOSS,
@@ -1253,7 +1239,7 @@ fn prepare_route(
     } else {
         base_kind
     };
-    if last == &origin && kind != GLADE {
+    if last == &origin && kind != EMPTY_GLADE {
         return Err(RuleError::bad_request("已经在该节点"));
     }
     let tunnel_exit = if kind == TUNNEL {
@@ -1313,7 +1299,7 @@ fn has_node_index(id: &str, map_node: &Value) -> bool {
 fn walk_through(map_node: &Value, grid_node: &Value) -> bool {
     grid_node.pointer("/content/savage").is_none_or(Value::is_null)
         && (matches!(grid_node["state"].as_i64(), Some(GRID_RECURSIVE | GRID_FINISHED))
-            || matches!(node_kind(map_node, grid_node), Some(GLADE | TUNNEL)))
+            || matches!(node_kind(map_node, grid_node), Some(EMPTY_GLADE | TUNNEL)))
 }
 
 fn validate_walk(
@@ -1559,13 +1545,13 @@ fn finish_grid_route(
     for id in passed {
         let map_node = &mut map["zones"][map_key]["nodes"][id];
         let grid_node = &mut current["module"]["gridZone"]["zones"][module_key]["nodes"][id];
-        let kind = node_kind(map_node, grid_node).unwrap_or(GLADE);
-        if !is_revisitable(kind) && kind != GLADE
+        let kind = node_kind(map_node, grid_node).unwrap_or(EMPTY_GLADE);
+        if !is_revisitable(kind) && kind != EMPTY_GLADE
             && !deferred_story(map_node, grid_node)
             && !(ordinary_zone && weather.is_eye(id))
         {
             changed.insert(id.to_string());
-            map_node["type"] = json!(GLADE);
+            map_node["type"] = json!(EMPTY_GLADE);
             map_node["visibility"] = json!(0);
             if map_node
                 .as_object_mut()
@@ -1596,13 +1582,13 @@ fn finish_grid_route(
         let kind = if id == last {
             plan.base_kind
         } else {
-            node_kind(map_node, grid_node).unwrap_or(GLADE)
+            node_kind(map_node, grid_node).unwrap_or(EMPTY_GLADE)
         };
         if kind == RAIN_VIEW && grid_node["state"].as_i64() != Some(2) {
             rain_ap = true;
         }
         let next_state = if is_revisitable(kind)
-            && kind != GLADE
+            && kind != EMPTY_GLADE
             && (id == last || id == landing || grid_node["state"] == GRID_RECURSIVE)
         {
             GRID_RECURSIVE

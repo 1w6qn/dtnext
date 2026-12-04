@@ -4,7 +4,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::rlv2_pools::{PoolKind, RunPoolConfig};
+use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::SeededRng;
 use crate::RuleError;
 

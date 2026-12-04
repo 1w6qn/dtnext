@@ -5,7 +5,7 @@ use super::super::blackstream_effects::{
 };
 use super::super::blackstream_story::{self as story, BEACON, BLUEPRINT, PACT, PILGRIMAGE};
 use super::super::*;
-use crate::rlv2_map::rogue6::{generate_rogue6_floor, Rogue6FloorOptions, Rogue6Route};
+use crate::rlv2::map::rogue6::{generate_rogue6_floor, Rogue6FloorOptions, Rogue6Route};
 
 const THEME: &str = "rogue_6";
 const HUNT: &[&str] = &["rlv2", "run", "gridHunt"];
@@ -397,7 +397,7 @@ pub(in crate::rlv2) fn enter_floor(
     let route = route(current);
     let config = crate::ext::ext_get(state, &["rlv2", "run", "mapConfigV1"])
         .as_ref()
-        .map(|v| crate::rlv2_map::RunMapConfig::from_snapshot(THEME, v))
+        .map(|v| crate::rlv2::map::RunMapConfig::from_snapshot(THEME, v))
         .transpose()?;
     let unlocked = state.get(&["rlv2", "outer", THEME, "buff", "unlocked"]);
     let mut layout = generate_rogue6_floor(

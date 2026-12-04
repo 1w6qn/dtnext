@@ -4,7 +4,7 @@ use dtnext_data::Record;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::rlv2_pools::{PoolKind, RunPoolConfig};
+use crate::rlv2::pools::{PoolKind, RunPoolConfig};
 use crate::workshop_synth::SeededRng;
 use crate::RuleError;
 
@@ -16,17 +16,12 @@ use super::{
     sarkaz_mechanics, sarkaz_story, scrap, seed, training_effects,
 };
 
-/// 内容包 RoguelikeEventType 的节点类型（与 rlv2_map.rs 的常量保持一致）。
-pub(super) const EV_SHOP: i64 = 8;
-pub(super) const EV_REST: i64 = 16;
-pub(super) const EV_WISH: i64 = 512;
-pub(super) const EV_SACRIFICE: i64 = 1_024;
-pub(super) const EV_EXPEDITION: i64 = 2_048;
-pub(super) const EV_BATTLE_SHOP: i64 = 4_096;
-pub(super) const EV_PORTAL: i64 = 8_192;
-pub(super) const EV_STORY: i64 = 32_768;
-pub(super) const EV_STORY_HIDDEN: i64 = 65_536;
-const EV_EVACUATE: i64 = 16_777_216;
+pub(super) use super::event_kind::{
+    BATTLE_SHOP as EV_BATTLE_SHOP, EXPEDITION as EV_EXPEDITION, PORTAL as EV_PORTAL,
+    REST as EV_REST, SACRIFICE as EV_SACRIFICE, SHOP as EV_SHOP, STORY as EV_STORY,
+    STORY_HIDDEN as EV_STORY_HIDDEN, WISH as EV_WISH,
+};
+use super::event_kind::VISIBLE_PATH as EV_EVACUATE;
 
 /// 内容包 Choices 的一行（选场景子集/预 roll 奖励用）。
 #[derive(Clone)]

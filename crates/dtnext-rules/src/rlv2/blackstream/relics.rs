@@ -1,7 +1,7 @@
 //! 黑流树海收藏品：随机池、入手效果与服务端消费的常驻效果。
 use super::reward_pools;
 use super::super::*;
-use crate::rlv2_pools::PoolKind;
+use crate::rlv2::pools::PoolKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
