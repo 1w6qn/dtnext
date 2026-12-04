@@ -86,10 +86,9 @@ const playerPage = (() => {
         tr.append(actionCell(player.uid, "detailPanel"), cell(player.shard, "number"));
         return tr;
       });
-      const empty = result.truncated ? "当前样本中没有匹配的玩家" : "没有匹配的玩家";
-      $("playerRows").replaceChildren(...(rows.length ? rows : [rowMessage(2, empty)]));
+      $("playerRows").replaceChildren(...(rows.length ? rows : [rowMessage(2, "没有匹配的玩家")]));
       setText("playerCount", result.truncated
-        ? "显示 " + rows.length + " 条 · 搜索范围受限"
+        ? "显示 " + rows.length + " 条，共 " + numberFormat.format(result.total) + " 条"
         : "共 " + numberFormat.format(result.total) + " 条");
     } catch (error) {
       if (visit !== view.visit) return;

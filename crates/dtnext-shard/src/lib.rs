@@ -103,7 +103,7 @@ pub use request::{
 };
 pub use dtnext_rules::act12d6::Command as Act12D6Command;
 pub use router::{
-    ControlError, ControlHandle, ControlPlayer, ControlPlayerMeta, ControlReply, ControlRequest,
+    ControlError, ControlHandle, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardDispatchError, ShardHandle, ShardRouter,
 };
 pub use save_import::{SaveImport, SaveImportError, SaveImportMode};
@@ -406,6 +406,7 @@ struct ShardWorker {
     purchase_restrictions: Arc<PurchaseRestrictions>,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
+    evicted_deletes: HashMap<String, dtnext_state::PendingDeletes>,
     max_hot_players: usize,
     hot_players: HashSet<String>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
@@ -425,19 +426,8 @@ impl ShardWorker {
         seed: PlayerSeed,
         resources: Arc<resources::ShardResources>,
         settings: resources::ShardSettings,
-        opened: Option<ShardStore>,
+        store: Option<ShardStore>,
     ) -> Self {
-        let store = opened.or_else(|| {
-            let log_dir = settings.log_dir.as_deref()?;
-            match ShardStore::open(log_dir, shard_id, settings.cache_mib * 1024 * 1024, settings.database) {
-                Ok(store) => Some(store),
-                Err(err) => {
-                    tracing::warn!(shard = shard_id, error = %err,
-                        "open shard persistence failed; running without durability");
-                    None
-                }
-            }
-        });
         if let Some(store) = store.as_ref() {
             if let Err(error) = resources.checkin_totals.load(shard_id, store) {
                 tracing::error!(shard_id, %error, "load check-in activity counters failed");
@@ -456,6 +446,7 @@ impl ShardWorker {
             resources,
             max_players: settings.max_players,
             players: HashMap::new(),
+            evicted_deletes: HashMap::new(),
             max_hot_players: settings.max_hot_players,
             hot_players: HashSet::new(),
             access_seq: 0,
@@ -5788,8 +5779,8 @@ impl ShardWorker {
             ControlRequest::Stats { reply } => {
                 let _ = reply.send(Ok(ControlReply::Stats(self.control_stats())));
             }
-            ControlRequest::ListPlayers { limit, reply } => {
-                let _ = reply.send(Ok(ControlReply::Players(self.control_list_players(limit))));
+            ControlRequest::ListPlayers { prefix, limit, reply } => {
+                let _ = reply.send(Ok(self.control_list_players(&prefix, limit)));
             }
             ControlRequest::PlayerMeta { uid, reply } => {
                 let _ = reply.send(self.control_player_meta(&uid));
@@ -5851,14 +5842,23 @@ impl ShardWorker {
         }
     }
 
-    /// 列出当前驻留内存的玩家 uid；limit 夹到 1..=10000，不物化新玩家。
-    fn control_list_players(&self, limit: usize) -> Vec<ControlPlayer> {
+    /// 统计所有驻留匹配项，只保留字典序最小的一页。
+    fn control_list_players(&self, prefix: &str, limit: usize) -> ControlReply {
         let limit = limit.clamp(1, 10_000);
-        self.players
-            .keys()
-            .take(limit)
-            .map(|uid| ControlPlayer { uid: uid.clone() })
-            .collect()
+        let mut matches = std::collections::BinaryHeap::with_capacity(limit);
+        let mut total = 0;
+        for uid in self.players.keys().filter(|uid| uid.starts_with(prefix)) {
+            total += 1;
+            if matches.len() < limit {
+                matches.push(uid);
+            } else if let Some(mut last) = matches.peek_mut() {
+                if uid < *last {
+                    *last = uid;
+                }
+            }
+        }
+        let uids = matches.into_sorted_vec().into_iter().cloned().collect();
+        ControlReply::Players { uids, total }
     }
 
     /// 玩家元信息：Phase 1 允许按需物化（管理面查单个玩家详情时容忍一次
@@ -5946,6 +5946,9 @@ impl ShardWorker {
                 )?;
                 repair.apply(&mut state)?;
                 state.clear_dirty();
+            }
+            if let Some(deletes) = self.evicted_deletes.remove(uid) {
+                state.restore_pending_deletes(deletes);
             }
             self.players.insert(
                 uid.to_owned(),

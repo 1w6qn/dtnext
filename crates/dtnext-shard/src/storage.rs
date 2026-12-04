@@ -81,20 +81,32 @@ impl ShardStore {
         Ok(())
     }
 
-    pub(super) fn open(log_dir: &Path, shard_id: usize, cache_bytes: usize, backend: ShardDatabase) -> Result<Self> {
+    pub(super) fn open(
+        log_dir: &Path,
+        shard_id: usize,
+        cache_bytes: usize,
+        backend: ShardDatabase,
+        required: bool,
+    ) -> Result<Option<Self>> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
-        let db = match backend {
+        let fresh = !required
+            && (!dir.try_exists()? || dir.read_dir()?.next().transpose()?.is_none());
+        let opened = match backend {
             ShardDatabase::Redb => PlayerDb::redb(&dir.join(dtnext_store::PLAYER_DB_FILE), cache_bytes),
             ShardDatabase::Sqlite => PlayerDb::sqlite(&dir.join(dtnext_store::SQLITE_SHARD_FILE), cache_bytes),
-        }.with_context(|| format!("open {backend:?} shard database {}", dir.display()))?;
-        // 常规快照边界来自状态库，先读取它可直接过滤已落库的 WAL 帧。
-        let snapshot_seq = db
-            .meta_get("snapshot_seq")?
-            .as_deref()
-            .and_then(dtnext_store::decode_seq)
+        };
+        let db = match opened {
+            Err(err) if fresh => {
+                tracing::warn!(shard = shard_id, error = %err, "new shard database unavailable; running without durability");
+                return Ok(None);
+            }
+            result => result.with_context(|| format!("open {backend:?} shard database {}", dir.display()))?,
+        };
+        let snapshot_seq = dtnext_store::decode_seq(db.meta_get("snapshot_seq")?.as_deref())
+            .context("read shard snapshot sequence")?
             .unwrap_or(0);
         let recovery = wal::recover(&dir, shard_id as u32, snapshot_seq)?;
-        Ok(Self {
+        Ok(Some(Self {
             dir,
             shard_id: shard_id as u32,
             db,
@@ -106,7 +118,7 @@ impl ShardStore {
             last_snapshot_at: Instant::now(),
             dirty: HashSet::new(),
             full_save: HashSet::new(),
-        })
+        }))
     }
 
     pub(super) fn next_seq(&self) -> u64 {
@@ -296,6 +308,7 @@ impl ShardStore {
         if !self.has_snapshot_work() {
             return Ok(());
         }
+        anyhow::ensure!(!self.wal_failed, "snapshot disabled after WAL failure; recovery required");
         let started = Instant::now();
         let mut written = SnapshotStats::default();
         for uid in &self.dirty {
@@ -316,9 +329,7 @@ impl ShardStore {
         // 冷档物化可能追加修复帧。以所有基线写完后的序号推进检查点。
         let seq = self.next_seq;
         self.db.flush_durable(seq)?;
-        let next_wal = WalWriter::create(&self.dir, self.shard_id, seq)?;
-        self.wal = next_wal;
-        wal::delete_wal_files_before(&self.dir, seq);
+        self.wal.checkpoint()?;
         for uid in self.dirty.drain() {
             if let Some(player) = players.get_mut(&uid) {
                 player.player.acknowledge_snapshot();
@@ -529,7 +540,11 @@ impl ShardWorker {
                 .save_evicted(&uid, &self.players[&uid].player)
                 .with_context(|| format!("save evicted player {uid}"))?;
         }
-        self.players.remove(&uid);
+        if let Some(deletes) = self.players.remove(&uid)
+            .and_then(|mut worker| worker.player.take_pending_deletes())
+        {
+            self.evicted_deletes.insert(uid.clone(), deletes);
+        }
         self.hot_players.remove(&uid);
         tracing::warn!(
             uid = %uid,

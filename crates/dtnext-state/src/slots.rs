@@ -410,12 +410,12 @@ impl Obj {
         cur.array_len()
     }
 
-    pub(crate) fn get_at(&self, segments: &[&str]) -> Option<&Val> {
+    pub(crate) fn get_at(&self, segments: &[impl AsRef<str>]) -> Option<&Val> {
         let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head)?;
+        let mut cur = self.get(head.as_ref())?;
         for seg in rest {
             match cur {
-                Val::Obj(obj) => cur = obj.get(seg)?,
+                Val::Obj(obj) => cur = obj.get(seg.as_ref())?,
                 _ => return None,
             }
         }
@@ -489,25 +489,20 @@ impl Obj {
         cur.as_f64()
     }
 
-    /// 删除嵌套路径上的键（不存在返回 false）。
-    pub(crate) fn remove_at(&mut self, segments: &[&str]) -> bool {
-        let Some((head, rest)) = segments.split_first() else {
-            return false;
-        };
+    pub(crate) fn remove_at(&mut self, segments: &[&str]) -> Option<Val> {
+        let (head, rest) = segments.split_first()?;
         if rest.is_empty() {
-            let Some(pos) = self.index.get(*head).copied() else {
-                return false;
-            };
-            self.entries.remove(pos);
+            let pos = *self.index.get(*head)?;
+            let removed = self.entries.remove(pos);
             self.index.clear();
             for (n, entry) in self.entries.iter().enumerate() {
                 self.index.insert(entry.key.clone(), n);
             }
-            return true;
+            return Some(removed.val);
         }
         match self.get_mut(head) {
             Some(Val::Obj(inner)) => inner.remove_at(rest),
-            _ => false,
+            _ => None,
         }
     }
 

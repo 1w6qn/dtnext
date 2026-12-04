@@ -96,10 +96,8 @@ impl Sqlite {
             .conn
             .prepare_cached("SELECT seq FROM player_meta WHERE uid=?1")?;
         let seq: Option<Vec<u8>> = stmt.query_row([uid], |row| row.get(0)).optional()?;
-        seq.as_deref()
-            .map(|bytes| decode_seq(bytes).context("invalid SQLite player sequence"))
-            .transpose()?;
-        Ok(seq.is_some())
+        Ok(decode_seq(seq.as_deref())
+            .with_context(|| format!("read player sequence for {uid}"))?.is_some())
     }
 
     pub(super) fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
@@ -109,8 +107,10 @@ impl Sqlite {
                 row.get(0)
             })
             .optional()?;
-        let Some(seq) = seq else { return Ok(None) };
-        let seq = decode_seq(&seq).context("invalid SQLite player sequence")?;
+        let Some(seq) = decode_seq(seq.as_deref())
+            .with_context(|| format!("read player sequence for {uid}"))? else {
+            return Ok(None);
+        };
         let parts = {
             let mut stmt =
                 tx.prepare_cached("SELECT name,value FROM parts WHERE uid=?1 ORDER BY name")?;

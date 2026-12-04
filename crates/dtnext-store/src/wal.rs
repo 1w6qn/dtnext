@@ -13,11 +13,11 @@
 
 use std::collections::{hash_map::Entry, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 const LOG_MAGIC: &[u8; 4] = b"DTL2";
 
 const WAL_HEADER_LEN: usize = 4 + 8 + 8 + 2;
@@ -126,36 +126,42 @@ fn encode_frame(seq: u64, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Vec<u8
 
 struct WalScan {
     records: Vec<(String, PendingRecord)>,
-    max_seq: Option<u64>,
+    end_seq: u64,
     valid_bytes: u64,
     bytes: u64,
 }
 
-fn read_wal_bytes(reader: &mut impl Read, out: &mut [u8]) -> io::Result<bool> {
-    match reader.read_exact(out) {
-        Ok(()) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(err) => Err(err),
-    }
-}
-
-/// 遇到撕裂或坏帧即停止；覆盖范围内的 payload 也校验，但不保存位置。
-fn scan_wal(path: &Path, base: u64) -> Result<WalScan> {
+/// 已写完的帧必须通过序号和校验和检查。只有文件末尾不足一帧可以截断。
+fn scan_wal(path: &Path, start: u64, base: u64) -> Result<WalScan> {
     let file = File::open(path).with_context(|| format!("open wal {}", path.display()))?;
     let bytes = file.metadata()?.len();
     let mut reader = BufReader::new(file);
     let path = Arc::new(path.to_owned());
     let mut records = Vec::new();
-    let mut max_seq = None::<u64>;
+    let mut end_seq = start;
     let mut offset = 0;
     let mut uid_bytes = Vec::new();
     let mut payload_chunk = [0; 64 * 1024];
-    'frames: while bytes - offset >= WAL_HEADER_LEN as u64 {
+    while offset < bytes {
         let mut header = [0; WAL_HEADER_LEN];
-        if !read_wal_bytes(&mut reader, &mut header)? || &header[..4] != LOG_MAGIC {
+        let header_len = (bytes - offset).min(WAL_HEADER_LEN as u64) as usize;
+        reader.read_exact(&mut header[..header_len])?;
+        let magic_len = header_len.min(LOG_MAGIC.len());
+        ensure!(
+            header[..magic_len] == LOG_MAGIC[..magic_len],
+            "invalid WAL magic at byte {offset}"
+        );
+        if header_len >= 12 {
+            let seq = u64::from_le_bytes(header[4..12].try_into().unwrap());
+            ensure!(
+                seq == end_seq,
+                "expected WAL sequence {end_seq} at byte {offset}, found {seq}"
+            );
+        }
+        if header_len < WAL_HEADER_LEN {
             break;
         }
-        let seq = u64::from_le_bytes(header[4..12].try_into().unwrap());
+        let seq = end_seq;
         let ts = i64::from_le_bytes(header[12..20].try_into().unwrap());
         let uid_len = u16::from_le_bytes(header[20..22].try_into().unwrap()) as usize;
         let metadata_bytes = (WAL_HEADER_LEN + uid_len + WAL_TAIL_LEN) as u64;
@@ -164,14 +170,9 @@ fn scan_wal(path: &Path, base: u64) -> Result<WalScan> {
         }
         uid_bytes.resize(uid_len, 0);
         let mut tail = [0; WAL_TAIL_LEN];
-        if !read_wal_bytes(&mut reader, &mut uid_bytes)? || !read_wal_bytes(&mut reader, &mut tail)?
-        {
-            break;
-        }
-        let uid = match std::str::from_utf8(&uid_bytes) {
-            Ok(uid) => uid,
-            Err(_) => break,
-        };
+        reader.read_exact(&mut uid_bytes)?;
+        reader.read_exact(&mut tail)?;
+        let uid = std::str::from_utf8(&uid_bytes).context("invalid WAL uid")?;
         let op = u16::from_le_bytes(tail[..2].try_into().unwrap());
         let len = u32::from_le_bytes(tail[2..6].try_into().unwrap());
         let crc = u32::from_le_bytes(tail[6..10].try_into().unwrap());
@@ -184,16 +185,15 @@ fn scan_wal(path: &Path, base: u64) -> Result<WalScan> {
         while remaining > 0 {
             let chunk_len = remaining.min(payload_chunk.len());
             let chunk = &mut payload_chunk[..chunk_len];
-            if !read_wal_bytes(&mut reader, chunk)? {
-                break 'frames;
-            }
+            reader.read_exact(chunk)?;
             hasher.update(chunk);
             remaining -= chunk_len;
         }
-        if hasher.finalize() != crc {
-            break;
-        }
-        max_seq = Some(max_seq.map_or(seq, |previous| previous.max(seq)));
+        ensure!(
+            hasher.finalize() == crc,
+            "invalid WAL CRC at sequence {seq}"
+        );
+        end_seq = seq.checked_add(1).context("WAL sequence overflow")?;
         if seq >= base {
             let record = PendingRecord {
                 seq,
@@ -212,7 +212,7 @@ fn scan_wal(path: &Path, base: u64) -> Result<WalScan> {
     }
     Ok(WalScan {
         records,
-        max_seq,
+        end_seq,
         valid_bytes: offset,
         bytes,
     })
@@ -244,17 +244,6 @@ fn list_wal_files(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     Ok(files)
 }
 
-/// 删除所有起始序号 < seq 的 WAL 文件（其记录已被 seq 快照覆盖）。
-pub fn delete_wal_files_before(dir: &Path, seq: u64) {
-    for (start, path) in list_wal_files(dir).unwrap_or_default() {
-        if start < seq {
-            if let Err(err) = fs::remove_file(&path) {
-                tracing::warn!(path = %path.display(), error = %err, "remove covered wal file failed");
-            }
-        }
-    }
-}
-
 /// 单条记录写入后的持久化级别。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppendDurability {
@@ -267,15 +256,14 @@ pub struct WalWriter {
     path: PathBuf,
     file: Option<File>,
     seq: u64,
+    // 已扫描过的封闭段及其排他结束序号。快照只回收这些段。
+    previous: Vec<(u64, PathBuf)>,
 }
 
 impl WalWriter {
-    /// 从 start_seq 开始写新的 WAL 文件。
-    pub fn create(dir: &Path, _shard_id: u32, start_seq: u64) -> Result<Self> {
-        fs::create_dir_all(dir).with_context(|| format!("create shard dir {}", dir.display()))?;
-        let path = dir.join(format!("wal-{start_seq}.log"));
+    fn open(path: PathBuf, start_seq: u64, existing: bool) -> Result<Self> {
         let file = OpenOptions::new()
-            .create(true)
+            .create_new(!existing)
             .append(true)
             .open(&path)
             .with_context(|| format!("open wal {}", path.display()))?;
@@ -283,7 +271,37 @@ impl WalWriter {
             path,
             file: Some(file),
             seq: start_seq,
+            previous: Vec::new(),
         })
+    }
+
+    fn discard_covered(&mut self, checkpoint: u64) {
+        self.previous.retain(|(end, path)| {
+            if *end > checkpoint {
+                return true;
+            }
+            match fs::remove_file(path) {
+                Ok(()) => false,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "remove covered wal file failed");
+                    true
+                }
+            }
+        });
+    }
+
+    /// 分片已持久化当前序号前的所有写入，可以从该序号开新段。
+    pub fn checkpoint(&mut self) -> Result<()> {
+        let path = self.path.with_file_name(format!("wal-{}.log", self.seq));
+        if path != self.path {
+            let mut next = Self::open(path, self.seq, false)?;
+            next.previous = std::mem::take(&mut self.previous);
+            next.previous.push((self.seq, self.path.clone()));
+            *self = next;
+        }
+        self.discard_covered(self.seq);
+        Ok(())
     }
 
     pub fn seq(&self) -> u64 {
@@ -299,6 +317,15 @@ impl WalWriter {
         payload: &[u8],
         durability: AppendDurability,
     ) -> Result<()> {
+        ensure!(
+            u16::try_from(uid.len()).is_ok(),
+            "WAL uid exceeds frame length"
+        );
+        ensure!(
+            u32::try_from(payload.len()).is_ok(),
+            "WAL payload exceeds frame length"
+        );
+        let next_seq = self.seq.checked_add(1).context("WAL sequence overflow")?;
         let frame = encode_frame(self.seq, ts, uid, op, payload);
         let file = self.file.as_mut().context("wal writer is closed")?;
         let result = file.write_all(&frame).and_then(|_| {
@@ -313,7 +340,7 @@ impl WalWriter {
             self.close();
             return Err(error).with_context(|| format!("append wal {}", self.path.display()));
         }
-        self.seq += 1;
+        self.seq = next_seq;
         Ok(())
     }
 
@@ -337,80 +364,101 @@ pub struct Recovery {
     pub wal: WalWriter,
     pub next_seq: u64,
 }
-fn open_recovered_wal(
-    dir: &Path,
-    shard_id: u32,
+
+struct RecoveryPlan {
     next_seq: u64,
-    torn_tails: &HashMap<PathBuf, u64>,
-) -> Result<WalWriter> {
-    let path = dir.join(format!("wal-{next_seq}.log"));
-    if let Some(&valid) = torn_tails.get(&path) {
-        OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_len(valid))
-            .with_context(|| format!("trim wal {}", path.display()))?;
-    }
-    WalWriter::create(dir, shard_id, next_seq)
+    pending: HashMap<String, Vec<PendingRecord>>,
+    segments: Vec<(u64, PathBuf)>,
+    incomplete_tail: Option<(PathBuf, u64)>,
 }
 
-/// 打开一个分片目录并恢复状态。
+impl RecoveryPlan {
+    fn scan(dir: &Path, checkpoint: u64) -> Result<Self> {
+        let mut files = list_wal_files(dir)?.into_iter().peekable();
+        let mut plan = Self {
+            next_seq: checkpoint,
+            pending: HashMap::new(),
+            segments: Vec::new(),
+            incomplete_tail: None,
+        };
+        while let Some((start, path)) = files.next() {
+            let next_start = files.peek().map(|(start, _)| *start);
+            ensure!(
+                next_start != Some(start),
+                "duplicate WAL segment starting at {start}"
+            );
+            ensure!(
+                start < checkpoint || start == plan.next_seq,
+                "expected WAL segment at {}, found {}",
+                plan.next_seq,
+                path.display()
+            );
+            let scan = scan_wal(&path, start, checkpoint)
+                .with_context(|| format!("scan WAL {}", path.display()))?;
+            if let Some((_, first)) = scan.records.first() {
+                ensure!(
+                    first.seq == plan.next_seq,
+                    "expected WAL sequence {}, found {} in {}",
+                    plan.next_seq,
+                    first.seq,
+                    path.display()
+                );
+            }
+            plan.next_seq = plan.next_seq.max(scan.end_seq);
+            for (uid, record) in scan.records {
+                plan.pending.entry(uid).or_default().push(record);
+            }
+            if scan.valid_bytes < scan.bytes {
+                // 旧进程可能已从半帧的序号续开下一段。只有接续完整或已被快照覆盖才接受。
+                if let Some(next) = next_start {
+                    ensure!(
+                        next == scan.end_seq || next <= checkpoint,
+                        "incomplete WAL {} before segment {next}",
+                        path.display()
+                    );
+                } else {
+                    plan.incomplete_tail = Some((path.clone(), scan.valid_bytes));
+                }
+            }
+            plan.segments.push((scan.end_seq, path));
+        }
+        Ok(plan)
+    }
+
+    fn open(self, dir: &Path, checkpoint: u64) -> Result<Recovery> {
+        if let Some((path, valid)) = self.incomplete_tail {
+            let file = OpenOptions::new().write(true).open(&path)?;
+            file.set_len(valid)
+                .and_then(|_| file.sync_all())
+                .with_context(|| format!("trim incomplete WAL {}", path.display()))?;
+        }
+        let path = dir.join(format!("wal-{}.log", self.next_seq));
+        let existing = self.segments.iter().any(|(_, seen)| seen == &path);
+        let mut wal = WalWriter::open(path, self.next_seq, existing)?;
+        wal.previous = self
+            .segments
+            .into_iter()
+            .filter(|(_, path)| path != &wal.path)
+            .collect();
+        wal.discard_covered(checkpoint);
+        Ok(Recovery {
+            pending: self.pending,
+            wal,
+            next_seq: self.next_seq,
+        })
+    }
+}
+
+/// 先只读验证检查点之后的连续记录，再开放写入与已覆盖段的回收。
 pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
     fs::create_dir_all(dir).with_context(|| format!("create shard dir {}", dir.display()))?;
-    let base = checkpoint;
-    let mut records = Vec::new();
-    let mut covered = Vec::new();
-    let mut torn_tails = HashMap::new();
-    for (start, path) in list_wal_files(dir)? {
-        let scan = match scan_wal(&path, base) {
-            Ok(scan) => scan,
-            Err(err) => {
-                tracing::warn!(path = %path.display(), error = %err, "read wal failed; skipping it");
-                continue;
-            }
-        };
-        if scan.valid_bytes < scan.bytes {
-            tracing::warn!(
-                path = %path.display(),
-                bytes = scan.bytes,
-                valid = scan.valid_bytes,
-                "wal tail is torn; ignoring incomplete frame"
-            );
-        }
-        if scan.max_seq.unwrap_or(start) < base {
-            covered.push(path);
-        } else if scan.valid_bytes < scan.bytes {
-            torn_tails.insert(path, scan.valid_bytes);
-        }
-        records.extend(scan.records);
-    }
-    for path in covered {
-        if let Err(err) = fs::remove_file(&path) {
-            tracing::warn!(path = %path.display(), error = %err, "remove covered wal file failed");
-        }
-    }
-    records.sort_by_key(|(_, record)| record.seq);
-    records.dedup_by_key(|(_, record)| record.seq);
-    let next_seq = match records.last() {
-        Some((_, record)) => record.seq.checked_add(1).context("WAL sequence overflow")?,
-        None => base,
-    };
-    let mut pending: HashMap<String, Vec<PendingRecord>> = HashMap::new();
-    for (uid, record) in records {
-        pending.entry(uid).or_default().push(record);
-    }
-    let pending_records: usize = pending.values().map(Vec::len).sum();
-    let wal = open_recovered_wal(dir, shard_id, next_seq, &torn_tails)?;
+    let plan = RecoveryPlan::scan(dir, checkpoint)?;
+    let recovery = plan.open(dir, checkpoint)?;
     tracing::info!(
         shard = shard_id,
         snapshot_seq = checkpoint,
-        pending_records,
-        next_seq,
+        next_seq = recovery.next_seq,
         "recovered shard state"
     );
-    Ok(Recovery {
-        pending,
-        wal,
-        next_seq,
-    })
+    Ok(recovery)
 }
