@@ -91,9 +91,8 @@ pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act1
 pub use dtnext_rules::social_profile::SocialProfileContext;
 pub use request::{Act5D1Action, TeamQuestCommand};
 pub use request::{parse_recycle_cost_items, BuildingCommand};
-pub use resources::{import_switch_releases, import_system_marquee};
+pub use resources::import_startup_configs;
 mod server_notice;
-pub use server_notice::import_server_notice;
 pub use request::{
     Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
     FireworkWorkshopCommand,
@@ -248,7 +247,7 @@ pub struct ShardOptions {
     pub stage_drop_patterns_path: Option<PathBuf>,
     /// 服务端配置库（`data/config.redb`）：商店/危机/凭证/寻访详情/邮件种子都从这里读；
     /// None = 静态配置全部禁用（端点退化）。
-    pub config: Option<Arc<dtnext_store::Store>>,
+    pub config: Option<Arc<dtnext_store::ConfigStore>>,
     /// 集成战略地图配置路径；缺省用内置地图。
     pub rlv2_map_path: Option<PathBuf>,
     /// 集成战略候选池权重配置路径；缺省所有候选等权。

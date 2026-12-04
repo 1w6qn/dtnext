@@ -1,9 +1,9 @@
-//! The player data plane is selectable; the control-plane Store remains redb.
+//! 玩家存储可选 redb 或 SQLite，分区、恢复序号与关联业务行共享事务。
 use std::path::Path;
 
 use anyhow::Result;
 
-use super::{sqlite::Sqlite, Store};
+use super::{redb_backend::RedbPlayer, sqlite::Sqlite};
 
 pub type PlayerSnapshot = (u64, Vec<(String, Vec<u8>)>);
 pub const SQLITE_SHARD_FILE: &str = "state.sqlite3";
@@ -11,16 +11,16 @@ pub const SQLITE_SHARD_FILE: &str = "state.sqlite3";
 pub struct PlayerStore(Backend);
 
 enum Backend {
-    Redb(Store),
+    Redb(RedbPlayer),
     Sqlite(Sqlite),
 }
 
 macro_rules! operations {
-    ($(fn $method:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
+    ($(fn $method:ident($($arg:ident: $ty:ty),*) -> $ret:ty $(=> $field:ident)?;)*) => {
         impl PlayerStore {
             $(pub fn $method(&self $(, $arg: $ty)*) -> $ret {
                 match &self.0 {
-                    Backend::Redb(db) => db.$method($($arg),*),
+                    Backend::Redb(db) => db $(.$field)? .$method($($arg),*),
                     Backend::Sqlite(db) => db.$method($($arg),*),
                 }
             })*
@@ -33,15 +33,15 @@ operations! {
     fn has_player(uid: &str) -> Result<bool>;
     fn load_player(uid: &str) -> Result<Option<PlayerSnapshot>>;
     fn meta_get(key: &str) -> Result<Option<Vec<u8>>>;
-    fn aux_get(key: &str) -> Result<Option<Vec<u8>>>;
-    fn aux_set_durable(key: &str, value: &[u8]) -> Result<()>;
-    fn aux_apply_durable(upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()>;
+    fn aux_get(key: &str) -> Result<Option<Vec<u8>>> => aux;
+    fn aux_set_durable(key: &str, value: &[u8]) -> Result<()> => aux;
+    fn aux_apply_durable(upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> => aux;
     fn flush_durable(snapshot_seq: u64) -> Result<()>;
 }
 
 impl PlayerStore {
     pub fn redb(path: &Path, cache: usize) -> Result<Self> {
-        Ok(Self(Backend::Redb(Store::open(path, cache)?)))
+        Ok(Self(Backend::Redb(RedbPlayer::open(path, cache)?)))
     }
 
     pub fn sqlite(path: &Path, cache: usize) -> Result<Self> {

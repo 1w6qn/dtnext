@@ -1,7 +1,7 @@
 //! 启动时加载的共享只读资源与各分片的运行设置。
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -16,6 +16,9 @@ use sha2::{Digest, Sha256};
 
 use super::ShardOptions;
 
+mod config_import;
+pub use config_import::import_startup_configs;
+
 const SWITCH_RELEASES_KEY: &str = "activity/switch-releases.json";
 
 fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
@@ -26,38 +29,6 @@ fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
         "开关签到须配置有效的活动 ID、奖励 ID 和 Unix 秒"
     );
     Ok(releases)
-}
-
-pub fn import_switch_releases(store: &dtnext_store::Store, path: &Path) -> anyhow::Result<bool> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error).with_context(|| format!("读取开关签到配置：{}", path.display())),
-    };
-    parse_switch_releases(&bytes)
-        .with_context(|| format!("解析开关签到配置：{}", path.display()))?;
-    if store.config_get(SWITCH_RELEASES_KEY)?.as_deref() == Some(bytes.as_slice()) {
-        return Ok(false);
-    }
-    store.config_set(SWITCH_RELEASES_KEY, &bytes)?;
-    Ok(true)
-}
-
-/// 跑马灯文件存在时覆盖旧配置；缺失不影响现有库配置。
-pub fn import_system_marquee(store: &dtnext_store::Store, path: &std::path::Path) -> anyhow::Result<bool> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(err).context("读取系统跑马灯"),
-    };
-    let _: dtnext_rules::system_push::Marquee = serde_json::from_slice(&bytes)
-        .context("解析系统跑马灯")?;
-    let key = "system/marquee.json";
-    if store.config_get(key)?.as_deref() == Some(bytes.as_slice()) {
-        return Ok(false);
-    }
-    store.config_set(key, &bytes)?;
-    Ok(true)
 }
 
 /// 同一次启动共享规则数据和奇象交换提交记录。玩家状态仍由各分片独占。
@@ -131,32 +102,18 @@ impl ShardResources {
         };
         // 静态配置统一从配置库（data/config.redb）读取；外置 JSON 只是首次导入来源。
         let config_store = options.config.as_deref();
-        let load_blobs = |prefix: &str| -> dtnext_rules::MemorySource {
+        let load_blobs = |prefix: &str| -> anyhow::Result<dtnext_rules::MemorySource> {
             let mut source = dtnext_rules::MemorySource::new();
-            let Some(store) = config_store else {
-                return source;
-            };
-            match store.config_keys(prefix) {
-                Ok(keys) => {
-                    for key in keys {
-                        match store.config_get(&key) {
-                            Ok(Some(bytes)) => {
-                                if let Some(name) = key.strip_prefix(prefix) {
-                                    source.insert(name.to_string(), bytes);
-                                }
-                            }
-                            Ok(None) => {}
-                            Err(err) => {
-                                tracing::warn!(key = %key, error = %err, "read config row failed")
-                            }
-                        }
-                    }
+            if let Some(store) = config_store {
+                for (key, bytes) in store.config_scan(prefix)
+                    .with_context(|| format!("读取配置分区 {prefix}"))?
+                {
+                    source.insert(&key[prefix.len()..], bytes);
                 }
-                Err(err) => tracing::warn!(prefix, error = %err, "list config keys failed"),
             }
-            source
+            Ok(source)
         };
-        let switch_releases = load_blobs("activity/")
+        let switch_releases = load_blobs("activity/")?
             .blob("switch-releases.json")
             .and_then(|bytes| match parse_switch_releases(&bytes) {
                 Ok(releases) => Some(releases),
@@ -166,12 +123,12 @@ impl ShardResources {
                 }
             })
             .unwrap_or_default();
-        let system_marquee = load_blobs("system/")
+        let system_marquee = load_blobs("system/")?
             .blob("marquee.json")
             .map(|bytes| serde_json::from_slice(&bytes).context("解析 system/marquee.json"))
             .transpose()?;
-        let shop_source = load_blobs("shop/");
-        let depot_source = load_blobs("depot/");
+        let shop_source = load_blobs("shop/")?;
+        let depot_source = load_blobs("depot/")?;
         // 凭证表只读，一次性加载后各分片共享（缺失/非法 -> 干员凭证池禁用，其余凭证照常）。
         let voucher = match depot_source.blob("voucher.json") {
             Some(bytes) => match dtnext_rules::VoucherTable::from_json(&bytes) {
@@ -238,8 +195,8 @@ impl ShardResources {
             }
         };
         let crisis = if config_store.is_some() {
-            let v1_source = load_blobs("crisis/");
-            let v2_source = load_blobs("crisisV2/");
+            let v1_source = load_blobs("crisis/")?;
+            let v2_source = load_blobs("crisisV2/")?;
             let tables = dtnext_rules::CrisisTables::from_source(
                 &v1_source,
                 &v2_source,

@@ -5,6 +5,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
+use crate::aux_store::AuxStore;
+
 use super::decode_seq;
 
 /// 每个分片目录下的数据库文件名。
@@ -17,9 +19,7 @@ const PLAYER_META: TableDefinition<&str, &[u8]> = TableDefinition::new("player_m
 /// 分片级元数据（"snapshot_seq" 等）。
 const SHARD_META: TableDefinition<&str, &[u8]> = TableDefinition::new("shard_meta");
 /// 非玩家数据（订单/社交/邮件…）。
-const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
-/// 配置行（服务端配置/静态表；与玩家数据分开，可独立成库）。
-const CONFIG: TableDefinition<&str, &[u8]> = TableDefinition::new("config");
+pub(super) const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
 
 const SEP: u8 = 0x1f;
 
@@ -42,40 +42,46 @@ fn seq_bytes(seq: u64) -> [u8; 8] {
     seq.to_le_bytes()
 }
 
-/// 一个分片的嵌入式状态库。
-pub struct Store {
-    db: Database,
+pub(super) type RowTable = TableDefinition<'static, &'static str, &'static [u8]>;
+
+pub(super) fn open_database(
+    path: &Path,
+    cache_bytes: usize,
+    tables: &[RowTable],
+) -> Result<Database> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("create store dir {}", parent.display()))?;
+    }
+    let mut builder = redb::Builder::new();
+    builder.set_cache_size(cache_bytes.max(1024 * 1024));
+    let db = builder
+        .create(path)
+        .with_context(|| format!("open database {}", path.display()))?;
+    let mut txn = db.begin_write()?;
+    txn.set_durability(Durability::None)?;
+    for definition in tables {
+        txn.open_table(*definition)?;
+    }
+    txn.commit()?;
+    Ok(db)
 }
 
-impl Store {
-    /// 打开（不存在则创建）一个分片库；`cache_bytes` 是 redb 页缓存上限。
-    pub fn open(path: &Path, cache_bytes: usize) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create store dir {}", parent.display()))?;
-        }
-        let mut builder = redb::Builder::new();
-        builder.set_cache_size(cache_bytes.max(1024 * 1024));
-        let db = builder
-            .create(path)
-            .with_context(|| format!("open player database {}", path.display()))?;
-        // 建表（redb 首次写事务里 open_table 即创建）。
-        let mut txn = db.begin_write()?;
-        txn.set_durability(Durability::None)?;
-        {
-            let _ = txn.open_table(PARTS)?;
-            let _ = txn.open_table(PLAYER_META)?;
-            let _ = txn.open_table(SHARD_META)?;
-            let _ = txn.open_table(AUX)?;
-            let _ = txn.open_table(CONFIG)?;
-        }
-        txn.commit()?;
-        Ok(Self { db })
+pub(super) struct RedbPlayer {
+    pub(super) aux: AuxStore,
+}
+
+impl RedbPlayer {
+    pub(super) fn open(path: &Path, cache: usize) -> Result<Self> {
+        let db = open_database(path, cache, &[PARTS, PLAYER_META, SHARD_META, AUX])?;
+        Ok(Self {
+            aux: AuxStore { db },
+        })
     }
 
     /// 只读枚举已有玩家的元数据 key，按 uid 字典序返回；不加载玩家分区。
     pub fn player_ids(&self) -> Result<Vec<String>> {
-        let txn = self.db.begin_read()?;
+        let txn = self.aux.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
         let mut ids = Vec::new();
         for item in table.iter()? {
@@ -87,20 +93,22 @@ impl Store {
 
     /// 只查玩家序号行，不读取所有存档分区。
     pub fn has_player(&self, uid: &str) -> Result<bool> {
-        let txn = self.db.begin_read()?;
+        let txn = self.aux.db.begin_read()?;
         let table = txn.open_table(PLAYER_META)?;
         let row = table.get(uid)?;
         Ok(decode_seq(row.as_ref().map(|row| row.value()))
-            .with_context(|| format!("read player sequence for {uid}"))?.is_some())
+            .with_context(|| format!("read player sequence for {uid}"))?
+            .is_some())
     }
 
     /// 读一个玩家的全部分区行；返回 (base_seq, [(分区名, 分区字节)])。
     /// 该玩家不在库中时返回 None（调用方回退到种子）。
     pub fn load_player(&self, uid: &str) -> Result<Option<(u64, Vec<(String, Vec<u8>)>)>> {
-        let txn = self.db.begin_read()?;
+        let txn = self.aux.db.begin_read()?;
         let meta = txn.open_table(PLAYER_META)?;
         let Some(base_seq) = decode_seq(meta.get(uid)?.as_ref().map(|row| row.value()))
-            .with_context(|| format!("read player sequence for {uid}"))? else {
+            .with_context(|| format!("read player sequence for {uid}"))?
+        else {
             return Ok(None);
         };
         drop(meta);
@@ -165,7 +173,7 @@ impl Store {
         if parts.is_empty() && removed.is_empty() && aux.is_empty() {
             return Ok(());
         }
-        let mut txn = self.db.begin_write()?;
+        let mut txn = self.aux.db.begin_write()?;
         txn.set_durability(durability)?;
         {
             let mut table = txn.open_table(PARTS)?;
@@ -196,7 +204,7 @@ impl Store {
     /// 因此快照流程必须在对齐 WAL 之前调用本方法；它会顺带把 `snapshot_seq` 写进
     /// 分片元数据表。
     pub fn flush_durable(&self, snapshot_seq: u64) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
+        let mut txn = self.aux.db.begin_write()?;
         txn.set_durability(Durability::Immediate)?;
         {
             let mut table = txn.open_table(SHARD_META)?;
@@ -208,288 +216,39 @@ impl Store {
 
     /// 尝试压缩库文件（回收空闲页；只会缩小文件，不改数据）。
     pub fn compact(&mut self) -> Result<bool> {
-        Ok(self.db.compact()?)
-    }
-
-    /// 删除一个玩家的全部行。
-    pub fn remove_player(&self, uid: &str) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::None)?;
-        {
-            let mut parts = txn.open_table(PARTS)?;
-            let prefix = uid_prefix(uid);
-            let keys: Vec<String> = parts
-                .range::<&str>(prefix.as_str()..)?
-                .map(|item| item.map(|(key, _)| key.value().to_string()))
-                .collect::<std::result::Result<_, _>>()?;
-            for key in keys {
-                parts.remove(key.as_str())?;
-            }
-        }
-        {
-            let mut meta = txn.open_table(PLAYER_META)?;
-            meta.remove(uid)?;
-        }
-        txn.commit()?;
-        Ok(())
+        Ok(self.aux.db.compact()?)
     }
 
     /// 分片级元数据读取。
     pub fn meta_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let txn = self.db.begin_read()?;
+        let txn = self.aux.db.begin_read()?;
         let table = txn.open_table(SHARD_META)?;
         Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
     }
+}
 
-    /// 分片级元数据写入。
-    pub fn meta_set(&self, key: &str, value: &[u8]) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::None)?;
-        {
-            let mut table = txn.open_table(SHARD_META)?;
-            table.insert(key, value)?;
+pub(super) fn scan_rows(
+    db: &Database,
+    definition: RowTable,
+    prefix: &str,
+    after: Option<&str>,
+    limit: usize,
+) -> Result<Vec<(String, Vec<u8>)>> {
+    let txn = db.begin_read()?;
+    let table = txn.open_table(definition)?;
+    let mut out = Vec::new();
+    let start = after
+        .filter(|key| key.starts_with(prefix))
+        .unwrap_or(prefix);
+    for item in table.range::<&str>(start..)? {
+        let (key, value) = item?;
+        let key = key.value();
+        if !key.starts_with(prefix) || out.len() >= limit {
+            break;
         }
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// 非玩家数据读取。
-    pub fn aux_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(AUX)?;
-        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
-    }
-
-    /// 非玩家数据写入。
-    pub fn aux_set(&self, key: &str, value: &[u8]) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::None)?;
-        {
-            let mut table = txn.open_table(AUX)?;
-            table.insert(key, value)?;
-        }
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// 非玩家数据写入并立即 fsync（邮件等没有 WAL 重放兜底的数据必须用这个）。
-    ///
-    /// Durability::None 的提交在后续 Immediate 提交之前不落盘，kill -9 会整段丢失；
-    /// 玩家分区行有 WAL 重放兜底，aux 行没有，所以对持久性有要求的 aux 写走本方法。
-    pub fn aux_set_durable(&self, key: &str, value: &[u8]) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        {
-            let mut table = txn.open_table(AUX)?;
-            table.insert(key, value)?;
-        }
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// Publish related non-player records and their lookup keys as one durable change.
-    pub fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)], removals: &[String]) -> Result<()> {
-        if upserts.is_empty() && removals.is_empty() {
-            return Ok(());
-        }
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        {
-            let mut table = txn.open_table(AUX)?;
-            for key in removals {
-                table.remove(key.as_str())?;
-            }
-            for (key, value) in upserts {
-                table.insert(key.as_str(), value.as_slice())?;
-            }
-        }
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// 非玩家数据删除。
-    pub fn aux_remove(&self, key: &str) -> Result<()> {
-        self.aux_remove_with(key, Durability::None)
-    }
-
-    pub fn aux_remove_durable(&self, key: &str) -> Result<()> {
-        self.aux_remove_with(key, Durability::Immediate)
-    }
-
-    fn aux_remove_with(&self, key: &str, durability: Durability) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(durability)?;
-        {
-            let mut table = txn.open_table(AUX)?;
-            table.remove(key)?;
-        }
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// 按前缀枚举非玩家数据（如 "pay:"、"social:"）。
-    pub fn aux_scan(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
-        self.aux_scan_page(prefix, None, usize::MAX)
-    }
-
-    pub fn aux_scan_page(&self, prefix: &str, after: Option<&str>, limit: usize) -> Result<Vec<(String, Vec<u8>)>> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(AUX)?;
-        let mut out = Vec::new();
-        let start = after.filter(|key| key.starts_with(prefix)).unwrap_or(prefix);
-        for item in table.range::<&str>(start..)? {
-            let (key, value) = item?;
-            let key = key.value();
-            if !key.starts_with(prefix) || out.len() >= limit {
-                break;
-            }
-            if Some(key) != after {
-                out.push((key.to_string(), value.value().to_vec()));
-            }
-        }
-        Ok(out)
-    }
-
-    /// 配置行读取（服务端配置/静态表字节）。
-    pub fn config_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(CONFIG)?;
-        Ok(table.get(key)?.map(|guard| guard.value().to_vec()))
-    }
-
-    /// 只读检查离线配置库；不创建新库或触发恢复。
-    pub fn read_config_file(path: &Path, key: &str) -> Result<Option<Vec<u8>>> {
-        let db = redb::ReadOnlyDatabase::open(path)?;
-        let txn = db.begin_read()?;
-        match txn.open_table(CONFIG) {
-            Ok(table) => Ok(table.get(key)?.map(|guard| guard.value().to_vec())),
-            Err(redb::TableError::TableDoesNotExist(_)) => Ok(None),
-            Err(error) => Err(error.into()),
+        if Some(key) != after {
+            out.push((key.to_string(), value.value().to_vec()));
         }
     }
-
-    /// 配置行写入并立即 fsync（配置文件没有别的副本，必须 durable）。
-    pub fn config_set(&self, key: &str, value: &[u8]) -> Result<()> {
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        {
-            let mut table = txn.open_table(CONFIG)?;
-            table.insert(key, value)?;
-        }
-        txn.commit()?;
-        Ok(())
-    }
-
-    /// 原子应用一个资源发布的配置行，并立即 fsync 发布标记 `resources/current`。
-    /// 同一发布不再覆盖配置库中的人工定制；新发布仅替换列明的 key，不删除其它行。
-    /// 返回实际变更的配置行数（不含发布标记）；任何失败都不会提交部分行或标记。
-    pub fn config_apply_release(
-        &self,
-        id: &str,
-        values: &std::collections::BTreeMap<String, Vec<u8>>,
-    ) -> Result<usize> {
-        anyhow::ensure!(!id.is_empty(), "empty resource release id");
-        anyhow::ensure!(
-            !values.contains_key("resources/current"),
-            "resource configs cannot replace the release marker"
-        );
-        let mut txn = self.db.begin_write()?;
-        txn.set_durability(Durability::Immediate)?;
-        let updated = {
-            let mut table = txn.open_table(CONFIG)?;
-            if table
-                .get("resources/current")?
-                .is_some_and(|current| current.value() == id.as_bytes())
-            {
-                return Ok(0);
-            }
-            let mut updated = 0usize;
-            for (key, value) in values {
-                let unchanged = table
-                    .get(key.as_str())?
-                    .is_some_and(|current| current.value() == value.as_slice());
-                if !unchanged {
-                    table.insert(key.as_str(), value.as_slice())?;
-                    updated += 1;
-                }
-            }
-            table.insert("resources/current", id.as_bytes())?;
-            updated
-        };
-        txn.commit()?;
-        Ok(updated)
-    }
-
-    /// 按前缀枚举配置行 key。
-    pub fn config_keys(&self, prefix: &str) -> Result<Vec<String>> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(CONFIG)?;
-        let mut out = Vec::new();
-        for item in table.range::<&str>(prefix..)? {
-            let (key, _) = item?;
-            let key = key.value();
-            if !key.starts_with(prefix) {
-                break;
-            }
-            out.push(key.to_string());
-        }
-        Ok(out)
-    }
-
-    /// 首次启动导入：目录下所有 .json 文件按 <prefix><文件名> 写入配置行（已存在则跳过）。
-    ///
-    /// 返回本次新导入的文件数；目录不存在返回 0。导入后库是唯一事实来源，外置文件
-    /// 只作为迁移来源保留。
-    pub fn config_import_dir(&self, dir: &Path, prefix: &str) -> Result<usize> {
-        let entries = match std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(err) => {
-                return Err(
-                    anyhow::Error::new(err).context(format!("read config dir {}", dir.display()))
-                )
-            }
-        };
-        let mut imported = 0usize;
-        for entry in entries {
-            let entry = entry.context("read config dir entry")?;
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            if !name.ends_with(".json") {
-                continue;
-            }
-            let key = format!("{prefix}{name}");
-            if self.config_get(&key)?.is_some() {
-                continue;
-            }
-            let bytes = std::fs::read(&path)
-                .with_context(|| format!("read config file {}", path.display()))?;
-            self.config_set(&key, &bytes)?;
-            imported += 1;
-        }
-        Ok(imported)
-    }
-
-    /// 首次启动导入单个文件到指定配置行（已存在则跳过）；返回是否导入。
-    pub fn config_import_file(&self, source: &Path, key: &str) -> Result<bool> {
-        if self.config_get(key)?.is_some() {
-            return Ok(false);
-        }
-        match std::fs::read(source) {
-            Ok(bytes) => {
-                self.config_set(key, &bytes)?;
-                Ok(true)
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(err) => {
-                Err(anyhow::Error::new(err)
-                    .context(format!("read config file {}", source.display())))
-            }
-        }
-    }
+    Ok(out)
 }

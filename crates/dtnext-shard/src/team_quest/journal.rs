@@ -54,12 +54,12 @@ pub(super) struct View {
 
 /// 小队、成员索引、邀请和进度在分片间共享一个事务写入点。
 pub(crate) struct Journal {
-    store: Option<dtnext_store::Store>,
+    store: Option<dtnext_store::AuxStore>,
     memory: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
 struct Transaction<'a> {
-    store: Option<&'a dtnext_store::Store>,
+    store: Option<&'a dtnext_store::AuxStore>,
     memory: &'a mut BTreeMap<String, Vec<u8>>,
     changes: BTreeMap<String, Option<Vec<u8>>>,
     activity: &'a str,
@@ -276,7 +276,7 @@ impl Journal {
         let store = log_dir
             .map(|dir| {
                 std::fs::create_dir_all(dir)?;
-                dtnext_store::Store::open(&dir.join("team-quest.redb"), 8 * 1024 * 1024)
+                dtnext_store::AuxStore::open(&dir.join("team-quest.redb"), 8 * 1024 * 1024)
             })
             .transpose()?;
         Ok(Self {

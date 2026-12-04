@@ -23,7 +23,7 @@ pub(in crate::autochess) struct RoomReply {
 }
 
 pub(crate) struct RoomJournal {
-    store: dtnext_store::Store,
+    store: dtnext_store::AuxStore,
     // Room state, membership, and the matching index are written in one database transaction.
     writer: Mutex<BTreeMap<String, (u8, i32)>>,
 }
@@ -32,7 +32,7 @@ impl RoomJournal {
     pub fn open(log_dir: &Path) -> anyhow::Result<Self> {
         std::fs::create_dir_all(log_dir)?;
         let store =
-            dtnext_store::Store::open(&log_dir.join("autochess-rooms.redb"), 8 * 1024 * 1024)?;
+            dtnext_store::AuxStore::open(&log_dir.join("autochess-rooms.redb"), 8 * 1024 * 1024)?;
         Ok(Self {
             store,
             writer: Mutex::new(BTreeMap::new()),

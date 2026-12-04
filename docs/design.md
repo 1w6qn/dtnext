@@ -37,7 +37,7 @@
 | 管理 HTTP 与 Web 控制台 | [dtnext-manage](../crates/dtnext-manage)，通过分片控制通道访问玩家 |
 | 内容打包、契约生成、基准与本机启动 | [tools](../tools)、[scripts](../scripts) |
 
-存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。数据库和日志负责字节持久化；分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
+存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。配置通过[配置库](../crates/dtnext-store/src/config_store.rs)读写，独立的社交、账号和房间库使用[辅助行库](../crates/dtnext-store/src/aux_store.rs)。玩家快照与相关业务行仍由分片在同一数据库事务中写入。分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
 离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层，不链接分片、网络或数据库。实时基建、WAL 重放和规划器共同使用规则层时间推进。
 
@@ -64,11 +64,11 @@
 
 ## 6. 内容包与资源发布
 
-构建期提取官方资源并生成 schema 和索引，运行期 mmap 读取 FBO 与索引，JSON 载荷按各自格式读取。资源发布 ID、内容包 hash 和客户端资源版本分别标识不同对象。见[内容包](data/01-tables.md)和[资源更新](resource-updates.md)。
+构建期提取官方资源并生成 schema 和索引，运行期 mmap 读取 FBO 与索引，JSON 载荷按各自格式读取。启动时沿用所选发布在校验阶段打开的内容包，再叠加配置指定的自定义内容。资源发布 ID、内容包 hash 和客户端资源版本分别标识不同对象。见[内容包](data/01-tables.md)和[资源更新](resource-updates.md)。
 
 ## 7. 管理面与配置
 
-`dtnext-core::Config` 定义配置，TOML 通过 `--config` 加载。管理面使用独立监听、线程和凭据，经分片控制通道读取玩家状态。 管理 CLI 归入管理面包，只作为回环 HTTP 客户端，不链接游戏网络、分片或数据库。新增运营写命令经分片执行并记录 WAL。见[管理面约束](gui-design.md)。
+`dtnext-core::Config` 定义配置，TOML 通过 `--config` 加载。本地业务配置首次导入前先校验待补缺的文件，公告、跑马灯与签到开关按文件内容更新。这批变更在同一个配置库事务中提交。管理面使用独立监听、线程和凭据，经分片控制通道读取玩家状态。管理 CLI 归入管理面包，只作为回环 HTTP 客户端，不链接游戏网络、分片或数据库。新增运营写命令经分片执行并记录 WAL。见[管理面约束](gui-design.md)。
 
 ## 8. 持久化：日志即事实
 

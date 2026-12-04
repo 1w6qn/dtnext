@@ -317,37 +317,56 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-pub fn load_current_if_present(root: &Path) -> Result<Option<Release>> {
-    let current = root.join("current.json");
-    match fs::symlink_metadata(&current) {
-        Ok(_) => load_current(root)
-            .map(Some)
-            .with_context(|| format!("verify resource release from {}", current.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error)
-            .with_context(|| format!("inspect resource current pointer {}", current.display())),
+/// 服务启动沿用校验时打开的索引和 schema。只查看元数据的工具会立即释放映射。
+pub struct OpenedRelease {
+    pub release: Release,
+    pub package: Option<crate::Package>,
+}
+
+impl OpenedRelease {
+    pub fn current_if_present(root: &Path) -> Result<Option<Self>> {
+        let current = root.join("current.json");
+        match fs::symlink_metadata(&current) {
+            Ok(_) => Self::current(root).map(Some)
+                .with_context(|| format!("verify resource release from {}", current.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error)
+                .with_context(|| format!("inspect resource current pointer {}", current.display())),
+        }
     }
+
+    fn current(root: &Path) -> Result<Self> {
+        let pointer: Current = serde_json::from_slice(
+            &fs::read(root.join("current.json")).context("read resource current pointer")?,
+        )?;
+        Self::open(root, &pointer.release)
+    }
+
+    pub fn open(root: &Path, id: &str) -> Result<Self> {
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            bail!("invalid resource release id");
+        }
+        open_release_dir(root.join("releases").join(id), id)
+    }
+}
+
+pub fn load_current_if_present(root: &Path) -> Result<Option<Release>> {
+    Ok(OpenedRelease::current_if_present(root)?.map(|opened| opened.release))
 }
 
 pub fn load_current(root: &Path) -> Result<Release> {
-    let current: Current = serde_json::from_slice(
-        &fs::read(root.join("current.json")).context("read resource current pointer")?,
-    )?;
-    load_release(root, &current.release)
+    Ok(OpenedRelease::current(root)?.release)
 }
 
 pub fn load_release(root: &Path, id: &str) -> Result<Release> {
-    if id.len() != 64
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    {
-        bail!("invalid resource release id");
-    }
-    verify_release_dir(root.join("releases").join(id), id)
+    Ok(OpenedRelease::open(root, id)?.release)
 }
 
 pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
+    Ok(open_release_dir(root, id)?.release)
+}
+
+fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     let bytes = fs::read(root.join("release.json"))?;
     if sha256(&bytes) != id {
         bail!("resource release manifest hash mismatch");
@@ -363,7 +382,7 @@ pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
             bail!("resource hash mismatch: {name}");
         }
     }
-    if let Some(package) = &manifest.package {
+    let package = if let Some(package) = &manifest.package {
         safe_relative(package)?;
         if !manifest
             .files
@@ -389,8 +408,10 @@ pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
             }
         }
         // 使用实际运行期加载器校验索引与 schema；不修改现有内容包。
-        crate::Package::open(root.join(package))?;
-    }
+        Some(crate::Package::open(root.join(package))?)
+    } else {
+        None
+    };
     let mut configs = BTreeMap::new();
     for key in &manifest.config_keys {
         validate_key(key)?;
@@ -403,11 +424,9 @@ pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
         validate_config(key, &value)?;
         configs.insert(key.clone(), bytes);
     }
-    Ok(Release {
-        id: id.to_owned(),
-        root,
-        manifest,
-        configs,
+    Ok(OpenedRelease {
+        release: Release { id: id.to_owned(), root, manifest, configs },
+        package,
     })
 }
 
