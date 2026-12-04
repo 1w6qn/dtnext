@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::{response, Package, PlayerState, ShardError, ShardResult, ShardWorker};
 use crate::persist::{OP_GACHA_ADVANCED, OP_GACHA_TEN_ADVANCED};
 
-pub(super) const VERSION: u64 = 3;
+pub(super) const VERSION: u64 = 4;
 
 #[derive(Serialize, Deserialize)]
 enum Tickets {

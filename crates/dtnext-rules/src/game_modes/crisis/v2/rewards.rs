@@ -8,7 +8,8 @@ use super::{
     CRISIS_V2_STATE_CLAIMED, CRISIS_V2_STATE_READY, CrisisEmptyOutcome, CrisisTables, child,
     json_str, map_stage_type, read_crisis_v2, store_crisis_v2, v2_check_entry,
 };
-use crate::grant::{RewardBundle, grant_consumable_instance, grant_rewards, merge_item};
+use crate::economy::consumable::{self, GrantSource};
+use crate::grant::{RewardBundle, grant_rewards, merge_item};
 use crate::{GrantedItem, RuleError};
 
 const COIN_TYPE: &str = "CRS_SHOP_COIN_V2";
@@ -432,12 +433,7 @@ pub fn v2_confirm_missions(
     for reward in others {
         if crate::item::is_consumable_type(&reward.item_type) {
             let expiry = consumable_expiry(package, &reward)?;
-            grant_consumable_instance(
-                &mut next,
-                &reward,
-                expiry,
-                &["crisisV2", "consumableCursorV2"],
-            )?;
+            consumable::grant(&mut next, &reward.id, reward.count, expiry, GrantSource::Crisis)?;
             merge_item(
                 &mut outcome.items,
                 GrantedItem {

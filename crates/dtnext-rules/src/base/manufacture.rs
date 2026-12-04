@@ -391,23 +391,73 @@ pub fn manufact_input_capacity(package: &Package) -> i64 {
         .unwrap_or(MANUFACT_INPUT_CAPACITY)
 }
 
-/// 一次结算的结果（响应 supplement 字段 = 请求里的房间数）。
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ManufacturedProduct {
+    batches: i64,
+    item_id: String,
+    count: i64,
+    costs: Vec<ManufactCost>,
+    seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettleOutcome {
-    /// 结算的房间数（= room_slot_ids.len()，对齐参考实现的 supplement 字段）。
     pub rooms: usize,
-    /// 本次实际承担成本并结算的方案数总和（任务/勋章事件口径）。
-    pub produced_total: i64,
-    /// 实际发放的物品（itemId, count），供测试/日志核对。
-    pub gained: Vec<(String, i64)>,
-    /// 副手报告日聚合：本次实际入包的主产物 (itemId, 总数量, 生产秒)。
-    ///
-    /// 生产秒 = 已结算方案数 × 配方 CostPoint ÷ 有效速度（1 + room.buff.speed），
-    /// 即「多条生产线累计生产秒」；官服 2026-11-12 抓包 3003 赤金 18 份 × 4320 =
-    /// 77760 与本口径精确一致。同一次结算的主产物可能来自多个房间，逐房间推入。
-    pub assist: Vec<(String, i64, i64)>,
-    /// 消耗的金币（GOLD 成本）。
-    pub spent_gold: i64,
+    products: Vec<ManufacturedProduct>,
+}
+
+impl SettleOutcome {
+    pub fn batches(&self) -> i64 {
+        self.products
+            .iter()
+            .fold(0i64, |sum, product| sum.saturating_add(product.batches))
+    }
+
+    fn record(
+        &self,
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        let batches = self.batches();
+        if batches == 0 {
+            return Ok(());
+        }
+        crate::medal_progress::record_manufacture(state, batches);
+        if let Some(package) = package {
+            let spent_gold = self
+                .products
+                .iter()
+                .flat_map(|product| &product.costs)
+                .filter(|cost| cost.ty == "GOLD")
+                .fold(0i64, |sum, cost| sum.saturating_add(cost.count));
+            crate::mission::mission_only::record_gold(state, package, now, spent_gold)?;
+            let gained = self
+                .products
+                .iter()
+                .map(|product| (product.item_id.clone(), product.count))
+                .collect::<Vec<_>>();
+            crate::mission_on_manufacture_settle(state, package, now, &gained, batches)?;
+            crate::medal_progress::settle_event_counter_medals(
+                state,
+                package,
+                now,
+                "BuildingManufactureProductTimes",
+            )?;
+        }
+        for product in &self.products {
+            if let Some(seconds) = product.seconds {
+                crate::building_report::assist_report_add_manufacture(
+                    state,
+                    now,
+                    &product.item_id,
+                    product.count,
+                    seconds,
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 fn gold_of(state: &mut PlayerState) -> i64 {
@@ -472,11 +522,7 @@ pub fn settle_manufacture(
             // 未知/非法 slotId：跳过而不是 500（参考实现同样防御）。
             continue;
         }
-        accrue_manufacture(state, formulas, slot_id, ts)?;
-        let harvested = state
-            .get_i64(&path(slot_id, "outputSolutionCnt"))
-            .unwrap_or(0);
-        out.produced_total += settle_room_internal(state, formulas, slot_id, harvested, &mut out)?;
+        let harvested = collect_room(state, formulas, slot_id, ts, &mut out)?;
         reset_room_after_settle(
             state,
             formulas,
@@ -487,106 +533,113 @@ pub fn settle_manufacture(
             ts,
         )?;
     }
-    if let Some(package) = package {
-        crate::mission::mission_only::record_gold(state, package, ts, out.spent_gold)?;
-    }
-    // 勋章 BuildingManufactureProductTimes：累计制造产出的方案数（实时/重放共用本函数）。
-    if out.produced_total > 0 {
-        crate::medal_progress::record_manufacture(state, out.produced_total);
-    }
+    out.record(state, package, ts)?;
     Ok(out)
 }
 
-/// 结算一个房间的产出/消耗（对应参考实现的 _settleManufactureInternal）。
-fn settle_room_internal(
+fn collect_room(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
-    harvested: i64,
+    now: i64,
     out: &mut SettleOutcome,
 ) -> Result<i64, RuleError> {
+    accrue_manufacture(state, formulas, slot_id, now)?;
+    let harvested = state
+        .get_i64(&path(slot_id, "outputSolutionCnt"))
+        .unwrap_or(0);
     if harvested <= 0 {
-        return Ok(0);
+        return Ok(harvested);
     }
     let Some(formula) = formula_for(state, formulas, slot_id) else {
-        return Ok(0);
+        return Ok(harvested);
     };
-    let per_count = formula.count.max(0);
-    // 副手报告的生产秒口径：按房间当前有效速度（100% + buff.speed）折算。
-    let speed_bonus = state
-        .get(&path(slot_id, "buff"))
-        .and_then(|buff| buff.get("speed").and_then(|value| value.as_f64()))
-        .unwrap_or(0.0);
-    let speed = 1.0 + speed_bonus;
-    let gain_count = per_count.saturating_mul(harvested);
-    let item_id = formula.item_id.clone();
-    let costs = formula.costs.clone();
-    state.inventory_add(&item_id, gain_count)?;
-
-    // 余额校验：只结算能承担的部分，避免负库存/负金币。
-    let mut affordable = harvested;
-    for cost in &costs {
-        if cost.count <= 0 {
-            continue;
+    let mut costs: Vec<ManufactCost> = Vec::new();
+    for cost in formula.costs.into_iter().filter(|cost| cost.count > 0) {
+        // 所有 GOLD 行共用 status.gold，其余成本按 inventory 物品合并。
+        let previous =
+            costs
+                .iter_mut()
+                .find(|previous| match (previous.ty.as_str(), cost.ty.as_str()) {
+                    ("GOLD", "GOLD") => true,
+                    ("GOLD", _) | (_, "GOLD") => false,
+                    _ => previous.id == cost.id,
+                });
+        if let Some(previous) = previous {
+            previous.count = previous
+                .count
+                .checked_add(cost.count)
+                .ok_or_else(|| RuleError::internal("制造配方成本溢出"))?;
+        } else {
+            costs.push(cost);
         }
-        let need = cost.count.saturating_mul(harvested);
-        let have = if cost.ty == "GOLD" {
+    }
+    let mut batches = harvested;
+    for cost in &costs {
+        let available = if cost.ty == "GOLD" {
             gold_of(state)
         } else {
             state.inventory_count(&cost.id)
         };
-        if need > 0 && have < need {
-            affordable = affordable.min(have / cost.count);
-        }
+        batches = batches.min(available.max(0) / cost.count);
     }
-    if affordable <= 0 {
-        // 材料不足：回退产出，已产方案退回 remainSolutionCnt，等下次结算再补扣。
-        state.inventory_add(&item_id, -gain_count)?;
+    let count = formula
+        .count
+        .max(0)
+        .checked_mul(batches)
+        .ok_or_else(|| RuleError::internal("制造产出数量溢出"))?;
+    for cost in &mut costs {
+        cost.count *= batches;
+    }
+    let product_input = costs
+        .iter()
+        .find(|cost| cost.ty != "GOLD" && cost.id == formula.item_id)
+        .map_or(0, |cost| cost.count);
+    state
+        .inventory_count(&formula.item_id)
+        .checked_sub(product_input)
+        .and_then(|balance| balance.checked_add(count))
+        .ok_or_else(|| RuleError::internal("制造产出库存溢出"))?;
+    if batches < harvested {
+        // 普通收货继续排产未支付的批次。换方与取消按新计划覆盖剩余份数。
         let remain = state
             .get_i64(&path(slot_id, "remainSolutionCnt"))
             .unwrap_or(0);
-        set_field(state, slot_id, "remainSolutionCnt", remain + harvested)?;
-        set_field(state, slot_id, "outputSolutionCnt", 0)?;
-        return Ok(0);
+        let remain = remain
+            .checked_add(harvested - batches)
+            .ok_or_else(|| RuleError::internal("制造排产份数溢出"))?;
+        set_field(state, slot_id, "remainSolutionCnt", remain)?;
     }
-    let settle_count = harvested.min(affordable);
-    if settle_count != harvested {
-        let unsold = harvested - settle_count;
-        state.inventory_add(&item_id, -per_count.saturating_mul(unsold))?;
-        let remain = state
-            .get_i64(&path(slot_id, "remainSolutionCnt"))
-            .unwrap_or(0);
-        set_field(state, slot_id, "remainSolutionCnt", remain + unsold)?;
-        set_field(state, slot_id, "outputSolutionCnt", unsold)?;
-    }
-    for cost in &costs {
-        if cost.count <= 0 {
-            continue;
+    if batches > 0 {
+        for cost in &costs {
+            if cost.ty == "GOLD" {
+                let balance = gold_of(state) - cost.count;
+                state.set_i64(&["status", "gold"], balance)?;
+            } else {
+                state.inventory_add(&cost.id, -cost.count)?;
+            }
         }
-        let amount = cost.count.saturating_mul(settle_count);
-        if cost.ty == "GOLD" {
-            let gold = gold_of(state);
-            state.set_i64(&["status", "gold"], gold - amount)?;
-            out.spent_gold = out.spent_gold.saturating_add(amount);
-        } else {
-            state.inventory_add(&cost.id, -amount)?;
-        }
+        let speed = 1.0
+            + state
+                .get(&path(slot_id, "buff"))
+                .and_then(|buff| buff.get("speed")?.as_f64())
+                .unwrap_or(0.0);
+        // 副手报告按旧配方和收货时的有效速度，累计各生产线实际投入的秒数。
+        let seconds = (count > 0 && formula.cost_point > 0 && speed > 0.0)
+            .then(|| (batches as f64 * formula.cost_point as f64 / speed).round() as i64);
+        state.inventory_add(&formula.item_id, count)?;
+        out.products.push(ManufacturedProduct {
+            batches,
+            item_id: formula.item_id,
+            count,
+            costs,
+            seconds,
+        });
+    } else {
+        // 首次收货即使材料不足，已接管的产物库存会记录零余额。
+        state.inventory_add(&formula.item_id, 0)?;
     }
-    if gain_count > 0 {
-        // 先推副手报告明细（item_id 随后被 gained 移动）。
-        if formula.cost_point > 0 && speed > 0.0 {
-            let seconds =
-                ((settle_count as f64) * (formula.cost_point as f64) / speed).round() as i64;
-            out.assist.push((
-                item_id.clone(),
-                per_count.saturating_mul(settle_count),
-                seconds,
-            ));
-        }
-        out.gained
-            .push((item_id, per_count.saturating_mul(settle_count)));
-    }
-    Ok(settle_count)
+    Ok(harvested)
 }
 
 /// 结算后重置房间（对应参考实现 settleManufacture 里 settle 之后的收尾逻辑）。
@@ -643,14 +696,14 @@ pub struct ChangeSolutionOutcome {
     pub found: bool,
     /// 目标配方是否可用：false 时按"未解锁"拒绝（不结算已产出、不切换）。
     pub accepted: bool,
-    /// 切换前结算掉的方案数（供测试/日志核对）。
-    pub settled: i64,
+    pub settlement: SettleOutcome,
 }
 
 /// 切换前推进并结算已产出的批次。PC 在取消排产时发送空配方和零份量；
 /// 这个组合停止生产，不应走未知配方的拒绝分支。
 pub fn change_manufacture_solution(
     state: &mut PlayerState,
+    package: Option<&Package>,
     formulas: &HashMap<String, ManufactFormula>,
     room_slot_id: &str,
     target_formula_id: &str,
@@ -676,14 +729,8 @@ pub fn change_manufacture_solution(
             return Ok(out);
         }
     }
-    // 先推进并结算当前方案：与参考实现 _accrueManufacture + _settleManufactureInternal 一致。
-    accrue_manufacture(state, formulas, room_slot_id, ts)?;
-    let harvested = state
-        .get_i64(&path(room_slot_id, "outputSolutionCnt"))
-        .unwrap_or(0);
-    out.settled = harvested;
-    let mut settled = SettleOutcome::default();
-    settle_room_internal(state, formulas, room_slot_id, harvested, &mut settled)?;
+    out.settlement.rooms = 1;
+    collect_room(state, formulas, room_slot_id, ts, &mut out.settlement)?;
     set_field(state, room_slot_id, "state", i64::from(!cancel))?;
     state.set_value(
         &path(room_slot_id, "formulaId"),
@@ -695,6 +742,7 @@ pub fn change_manufacture_solution(
     set_field(state, room_slot_id, "remainSolutionCnt", count)?;
     set_field(state, room_slot_id, "outputSolutionCnt", 0)?;
     set_process_point(state, room_slot_id, 0.0)?;
+    out.settlement.record(state, package, ts)?;
     out.accepted = true;
     Ok(out)
 }

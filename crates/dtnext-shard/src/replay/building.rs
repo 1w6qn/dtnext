@@ -16,8 +16,7 @@ pub(super) fn pending_format(op: u16) -> Option<PendingFormat> {
     let version = match op {
         OP_CHANGE_DIY_SOLUTION | OP_UPGRADE_ROOM => 3,
         OP_SET_PRIVATE_DORM_OWNER | OP_WORKSHOP_DECOMPOSITION => 2,
-        _ if Kind::from_op(op).is_some() => 3,
-        _ => return None,
+        _ => Kind::from_op(op)?.wal_version(),
     };
     Some(PendingFormat::JsonVersion("version", version))
 }

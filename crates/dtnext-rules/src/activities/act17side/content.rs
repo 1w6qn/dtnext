@@ -24,6 +24,11 @@ pub(super) enum Source {
 
 type Records<'a> = BTreeMap<&'a str, Record<'a>>;
 
+pub(super) fn treasure_rows<'a>(package: &'a Package, period: &str) -> Option<Records<'a>> {
+    let (_, detail, _) = details(package).find(|(id, _, _)| *id == period)?;
+    map(detail, "TreasureNodeDataMap", "NodeId")
+}
+
 pub(super) struct Group<'a> {
     pub id: &'a str,
     pub source: Source,

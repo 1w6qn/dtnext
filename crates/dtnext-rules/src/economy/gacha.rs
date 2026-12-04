@@ -2669,63 +2669,9 @@ fn grant_extra_item_v3(
     pool: &PoolInfo,
 ) -> Result<(), RuleError> {
     let end = limited_coin_expiry_v3(tables, pool)?;
-    let item = pool.lmtgsid.as_str();
-    let mut existing: Option<(i32, String)> = None;
-    let mut seen = std::collections::BTreeSet::new();
-    for key in state.object_keys(&["consumable", item]).unwrap_or_default() {
-        let id = key
-            .parse::<i32>()
-            .map_err(|_| RuleError::internal("限定契约币实例键不是有效 Int32"))?;
-        if !seen.insert(id) {
-            return Err(RuleError::internal("限定契约币实例编号重复"));
-        }
-        if state.get_i64(&["consumable", item, &key, "ts"]) == Some(end)
-            && existing
-                .as_ref()
-                .map(|(previous, _)| id < *previous)
-                .unwrap_or(true)
-        {
-            existing = Some((id, key));
-        }
-    }
-    let key = if let Some((_, key)) = existing {
-        key
-    } else {
-        let mut maximum = match crate::ext::ext_get(state, &["gacha", "consumableCursorV3"]) {
-            None => 0,
-            Some(value) => value
-                .as_i64()
-                .filter(|id| *id >= 0 && *id <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("消耗品实例分配游标无效"))?,
-        };
-        for other_item in state.object_keys(&["consumable"]).unwrap_or_default() {
-            for key in state
-                .object_keys(&["consumable", &other_item])
-                .unwrap_or_default()
-            {
-                let id = key
-                    .parse::<i32>()
-                    .map_err(|_| RuleError::internal("消耗品实例键不是有效 Int32"))?;
-                maximum = maximum.max(i64::from(id));
-            }
-        }
-        let id = maximum
-            .checked_add(1)
-            .filter(|id| *id <= i64::from(i32::MAX))
-            .ok_or_else(|| RuleError::internal("消耗品 Int32 实例编号已用尽"))?;
-        ext_set_i64(state, &["gacha", "consumableCursorV3"], id)?;
-        let key = id.to_string();
-        state.set_i64(&["consumable", item, &key, "ts"], end)?;
-        key
-    };
-    let count = state
-        .get_i64(&["consumable", item, &key, "count"])
-        .unwrap_or(0);
-    let next = count
-        .checked_add(1)
-        .filter(|next| count >= 0 && *next <= i64::from(i32::MAX))
-        .ok_or_else(|| RuleError::internal("限定契约币实例数量溢出或无效"))?;
-    state.set_i64(&["consumable", item, &key, "count"], next)?;
+    super::consumable::grant(
+        state, &pool.lmtgsid, 1, end, super::consumable::GrantSource::LimitedGacha,
+    )?;
     crate::grant::merge_items(
         &mut outcome.items,
         vec![crate::item::GrantedItem {

@@ -26,7 +26,7 @@
 //! - 每单交付先聚合并校验 delivery 余额；不可负担的订单保留库存，不扣费也不发奖；
 //! - 抽签用 (uid, instId) 派生的确定性伪随机数，使 WAL 重放逐字一致（参考实现用随机数）。
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
 
@@ -239,73 +239,56 @@ impl Bundle {
     }
 }
 
-/// 贸易站结算（settleSale）统计。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SettleSaleOutcome {
-    pub settled_orders: usize,
-    pub gains: Vec<Bundle>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveredOrder {
+    pub inst_id: Option<i64>,
+    pub delivery: Vec<Bundle>,
+    pub gain: Option<Bundle>,
 }
 
-/// 单笔交付（deliveryOrder）结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeliveryOutcome {
-    pub delivered: bool,
-    pub gains: Vec<Bundle>,
+    pub rooms: BTreeMap<String, Vec<DeliveredOrder>>,
 }
 
-/// 对照交付请求选择订单，供交付前记录任务事件使用。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeliverySelection {
-    All,
-    First,
-    Order(i64),
-}
-pub fn delivery_mission_items(
-    state: &mut PlayerState,
-    slot_ids: &[String],
-    selection: DeliverySelection,
-) -> Vec<String> {
-    fn item_id(order: &Value) -> String {
-        order
-            .get("delivery")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find_map(|item| item.get("id").and_then(Value::as_str))
-            .unwrap_or_default()
-            .to_string()
+impl DeliveryOutcome {
+    pub fn count(&self) -> usize {
+        self.rooms.values().map(Vec::len).sum()
     }
 
-    let mut items = Vec::new();
-    // 与交付使用同一规则预演，批量订单依次消耗余额；预演不改变实际玩家状态。
-    let mut prepared = state.fork();
-    let mut seen = BTreeSet::new();
-    for slot_id in slot_ids {
-        if !seen.insert(slot_id.as_str()) {
-            continue;
-        }
-        let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
-            continue;
-        };
-        let Some(stock) = room.get("stock").and_then(Value::as_array) else {
-            continue;
-        };
-        let orders = match selection {
-            DeliverySelection::All => stock.iter().collect::<Vec<_>>(),
-            DeliverySelection::First => stock.first().into_iter().collect(),
-            DeliverySelection::Order(wanted) => stock
-                .iter()
-                .find(|order| order.get("instId").and_then(Value::as_i64) == Some(wanted))
-                .into_iter()
-                .collect(),
-        };
-        for order in orders {
-            if matches!(settle_one(&mut prepared, order, None), Ok(Some(_))) {
-                items.push(item_id(order));
+    fn record(
+        &self,
+        state: &mut PlayerState,
+        package: Option<&Package>,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        let mut by_item = BTreeMap::new();
+        let mut gold = 0i64;
+        for order in self.rooms.values().flatten() {
+            // 零交付的特殊订单也推进“任意订单”；指定货物任务按原生订单首项。
+            let item = order.delivery.first().map_or("", |cost| cost.id.as_str());
+            *by_item.entry(item).or_insert(0i64) += 1;
+            if let Some(gain) = &order.gain {
+                if gain.id == "4001" || gain.ty == "GOLD" {
+                    gold = gold.saturating_add(gain.count.max(0));
+                }
             }
         }
+        if let Some(package) = package {
+            for (item, count) in by_item {
+                crate::mission_on_delivery_order(state, package, now, item, count)?;
+            }
+        }
+        crate::building_report::assist_report_add_trading(state, now, gold, self.count() as i64);
+        Ok(())
     }
-    items
+}
+
+#[derive(Clone, Copy)]
+enum DeliveryMode {
+    Sale,
+    Batch,
+    Single(Option<i64>),
 }
 
 /// 单笔加速（accelerateOrder）结果。
@@ -471,37 +454,16 @@ fn apply_bundle(state: &mut PlayerState, id: &str, ty: &str, count: i64) -> Resu
 }
 
 /// 每单先按实际余额字段聚合成本，避免重复 delivery 项分别通过余额检查后透支。
-fn can_settle_order(state: &mut PlayerState, order: &Value) -> bool {
-    let Some(list) = order.get("delivery").and_then(Value::as_array) else {
-        return false;
-    };
+fn can_settle_order(state: &mut PlayerState, delivery: &[Bundle]) -> bool {
     let mut costs = BTreeMap::new();
-    for bundle in list {
-        let Some(id) = bundle
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-        else {
-            return false;
-        };
-        let Some(count) = bundle
-            .get("count")
-            .and_then(Value::as_i64)
-            .filter(|count| *count >= 0)
-        else {
-            return false;
-        };
-        let ty = bundle
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("MATERIAL");
-        let key = match ty {
+    for bundle in delivery {
+        let key = match bundle.ty.as_str() {
             "GOLD" => ("GOLD", ""),
             "DIAMOND_SHD" => ("DIAMOND_SHD", ""),
-            _ => ("MATERIAL", id),
+            _ => ("MATERIAL", bundle.id.as_str()),
         };
         let need = costs.entry(key).or_insert(0i64);
-        let Some(total) = need.checked_add(count) else {
+        let Some(total) = need.checked_add(bundle.count) else {
             return false;
         };
         *need = total;
@@ -516,57 +478,66 @@ fn can_settle_order(state: &mut PlayerState, order: &Value) -> bool {
     })
 }
 
-/// 结算单条订单：先检查整单成本，再扣 delivery、发 gain；余额不足返回 None。
+fn order_costs(order: &Value) -> Option<Vec<Bundle>> {
+    order
+        .get("delivery")?
+        .as_array()?
+        .iter()
+        .map(|item| {
+            Some(Bundle {
+                id: item.get("id")?.as_str()?.to_owned(),
+                ty: item
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("MATERIAL")
+                    .to_owned(),
+                count: item.get("count")?.as_i64()?,
+            })
+            .filter(|cost| !cost.id.is_empty() && cost.count >= 0)
+        })
+        .collect()
+}
+
 fn settle_one(
     state: &mut PlayerState,
     order: &Value,
     event: Option<(&Package, i64)>,
-) -> Result<Option<Vec<Bundle>>, RuleError> {
-    if !can_settle_order(state, order) {
+) -> Result<Option<DeliveredOrder>, RuleError> {
+    let Some(delivery) = order_costs(order).filter(|costs| can_settle_order(state, costs)) else {
         return Ok(None);
-    }
-    let mut gains = Vec::new();
+    };
     let mut spent_gold = 0i64;
-    if let Some(list) = order.get("delivery").and_then(Value::as_array) {
-        for bundle in list {
-            let Some(id) = bundle.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let ty = bundle
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or("MATERIAL");
-            let count = bundle.get("count").and_then(Value::as_i64).unwrap_or(1);
-            apply_bundle(state, id, ty, -count)?;
-            if ty == "GOLD" && count > 0 {
-                spent_gold = spent_gold.saturating_add(count);
-            }
+    for cost in &delivery {
+        apply_bundle(state, &cost.id, &cost.ty, -cost.count)?;
+        if cost.ty == "GOLD" {
+            spent_gold = spent_gold.saturating_add(cost.count);
         }
     }
     if let Some((package, now)) = event {
         crate::mission::mission_only::record_gold(state, package, now, spent_gold)?;
     }
-    if let Some(gain) = order.get("gain").filter(|value| value.is_object()) {
-        let id = gain
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let ty = gain
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or("MATERIAL")
-            .to_string();
-        let count = gain.get("count").and_then(Value::as_i64).unwrap_or(0);
-        if !id.is_empty() {
-            apply_bundle(state, &id, &ty, count)?;
-            gains.push(Bundle { id, ty, count });
-        }
+    let gain = order.get("gain").and_then(|gain| {
+        let id = gain.get("id")?.as_str()?.to_owned();
+        (!id.is_empty()).then(|| Bundle {
+            id,
+            ty: gain
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("MATERIAL")
+                .to_owned(),
+            count: gain.get("count").and_then(Value::as_i64).unwrap_or(0),
+        })
+    });
+    if let Some(bundle) = &gain {
+        apply_bundle(state, &bundle.id, &bundle.ty, bundle.count)?;
     }
-    Ok(Some(gains))
+    Ok(Some(DeliveredOrder {
+        inst_id: order.get("instId").and_then(Value::as_i64),
+        delivery,
+        gain,
+    }))
 }
 
-/// 确定性伪随机数（splitmix64），供订单交付数抽签用。
 fn roll(uid: i64, inst_id: i64) -> f64 {
     let mut x = (uid as u64)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -1486,45 +1457,19 @@ fn accrue_trading_slot_objects(
 pub fn settle_sale(
     state: &mut PlayerState,
     package: Option<&Package>,
-    constants: &TradingConstants,
+    _constants: &TradingConstants,
     slot_ids: &[String],
     now: i64,
-) -> Result<SettleSaleOutcome, RuleError> {
-    let _ = constants;
-    let mut out = SettleSaleOutcome::default();
-    let mut seen = BTreeSet::new();
-    for slot_id in slot_ids {
-        if !seen.insert(slot_id.as_str()) {
-            continue;
-        }
-        let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
-            continue;
-        };
-        let Some(stock) = room.get("stock").and_then(Value::as_array) else {
-            continue;
-        };
-        if stock.is_empty() {
-            continue;
-        }
-        let orders = stock.clone();
-        let mut remaining = Vec::new();
-        for order in &orders {
-            if let Some(gains) = settle_one(state, order, package.map(|pkg| (pkg, now)))? {
-                out.gains.extend(gains);
-                out.settled_orders += 1;
-            } else {
-                remaining.push(order.clone());
-            }
-        }
-        if remaining.len() < orders.len() {
-            state.set_value(&tr_path(slot_id, "stock"), Value::Array(remaining))?;
-            state.set_value(&tr_path(slot_id, "lastUpdateTime"), json!(now))?;
-        }
-    }
-    Ok(out)
+) -> Result<DeliveryOutcome, RuleError> {
+    deliver(
+        state,
+        package,
+        now,
+        slot_ids.iter().map(String::as_str),
+        DeliveryMode::Sale,
+    )
 }
 
-/// 交付一笔订单（按 instId；缺省取队首，对应 deliveryOrder）。
 pub fn delivery_order(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -1532,93 +1477,92 @@ pub fn delivery_order(
     slot_id: &str,
     order_id: Option<i64>,
 ) -> Result<DeliveryOutcome, RuleError> {
-    delivery_order_inner(state, slot_id, order_id, package.map(|pkg| (pkg, now)))
-}
-fn delivery_order_inner(
-    state: &mut PlayerState,
-    slot_id: &str,
-    order_id: Option<i64>,
-    event: Option<(&Package, i64)>,
-) -> Result<DeliveryOutcome, RuleError> {
-    let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
-        return Ok(DeliveryOutcome::default());
-    };
-    let Some(stock) = room.get("stock").and_then(Value::as_array) else {
-        return Ok(DeliveryOutcome::default());
-    };
-    let index = match order_id {
-        Some(want) => stock
-            .iter()
-            .position(|order| order.get("instId").and_then(Value::as_i64) == Some(want)),
-        None if !stock.is_empty() => Some(0),
-        None => None,
-    };
-    let Some(index) = index else {
-        return Ok(DeliveryOutcome::default());
-    };
-    let Some(gains) = settle_one(state, &stock[index], event)? else {
-        return Ok(DeliveryOutcome::default());
-    };
-    if let Some((package, now)) = event {
-        crate::backflow::advance(state, package, now, crate::backflow::Progress::Trade, 1)?;
-    }
-    let mut rest = stock.clone();
-    rest.remove(index);
-    state.set_value(&tr_path(slot_id, "stock"), Value::Array(rest))?;
-    Ok(DeliveryOutcome {
-        delivered: true,
-        gains,
-    })
+    deliver(
+        state,
+        package,
+        now,
+        std::iter::once(slot_id),
+        DeliveryMode::Single(order_id),
+    )
 }
 
-/// 批量交付：结算列表里各贸易站可负担的库存订单（对应 deliveryBatchOrder）。
 pub fn delivery_batch(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     slot_ids: &[String],
-) -> Result<std::collections::BTreeMap<String, Vec<Bundle>>, RuleError> {
-    delivery_batch_inner(state, slot_ids, package.map(|pkg| (pkg, now)))
+) -> Result<DeliveryOutcome, RuleError> {
+    deliver(
+        state,
+        package,
+        now,
+        slot_ids.iter().map(String::as_str),
+        DeliveryMode::Batch,
+    )
 }
-fn delivery_batch_inner(
+
+fn deliver<'a>(
     state: &mut PlayerState,
-    slot_ids: &[String],
-    event: Option<(&Package, i64)>,
-) -> Result<std::collections::BTreeMap<String, Vec<Bundle>>, RuleError> {
-    let mut delivered = std::collections::BTreeMap::new();
-    for slot_id in slot_ids {
-        // 同一房间只交付一次；再次读取空库存会把先前的真实收益覆盖成空响应。
-        if delivered.contains_key(slot_id) {
+    package: Option<&Package>,
+    now: i64,
+    slots: impl Iterator<Item = &'a str>,
+    mode: DeliveryMode,
+) -> Result<DeliveryOutcome, RuleError> {
+    let mut outcome = DeliveryOutcome::default();
+    for slot in slots {
+        if outcome.rooms.contains_key(slot) {
             continue;
         }
-        let Some(room) = state.get(&["building", "rooms", "TRADING", slot_id]) else {
-            delivered.insert(slot_id.clone(), Vec::new());
+        // 批量协议保留每个请求房间，未知或无可交订单时回空列表。
+        let receipts = outcome.rooms.entry(slot.to_owned()).or_default();
+        let Some(Value::Array(stock)) = state.get(&tr_path(slot, "stock")) else {
             continue;
         };
-        let Some(stock) = room.get("stock").and_then(Value::as_array) else {
-            delivered.insert(slot_id.clone(), Vec::new());
-            continue;
+        let selected = match mode {
+            DeliveryMode::Single(Some(id)) => {
+                let Some(index) = stock
+                    .iter()
+                    .position(|order| order.get("instId").and_then(Value::as_i64) == Some(id))
+                else {
+                    continue;
+                };
+                Some(index)
+            }
+            DeliveryMode::Single(None) => Some(0),
+            DeliveryMode::Sale | DeliveryMode::Batch => None,
         };
-        let orders = stock.clone();
-        let mut gains = Vec::new();
         let mut remaining = Vec::new();
-        for order in &orders {
-            if let Some(order_gains) = settle_one(state, order, event)? {
-                gains.extend(order_gains);
-            } else {
-                remaining.push(order.clone());
+        for (index, order) in stock.into_iter().enumerate() {
+            if selected.is_none_or(|want| index == want) {
+                if let Some(receipt) = settle_one(state, &order, package.map(|pkg| (pkg, now)))? {
+                    receipts.push(receipt);
+                    continue;
+                }
             }
+            remaining.push(order);
         }
-        if remaining.len() < orders.len() {
-            if let Some((package, now)) = event {
-                crate::backflow::advance(state, package, now, crate::backflow::Progress::Trade,
-                    (orders.len() - remaining.len()) as i64)?;
+        if !receipts.is_empty() {
+            match mode {
+                DeliveryMode::Sale => {
+                    state.set_i64(&tr_path(slot, "lastUpdateTime"), now)?;
+                }
+                DeliveryMode::Batch | DeliveryMode::Single(_) => {
+                    if let Some(package) = package {
+                        crate::backflow::advance(
+                            state,
+                            package,
+                            now,
+                            crate::backflow::Progress::Trade,
+                            receipts.len() as i64,
+                        )?;
+                    }
+                }
             }
-            state.set_value(&tr_path(slot_id, "stock"), Value::Array(remaining))?;
+            state.set_value(&tr_path(slot, "stock"), Value::Array(remaining))?;
         }
-        delivered.insert(slot_id.clone(), gains);
     }
-    Ok(delivered)
+    outcome.record(state, package, now)?;
+    Ok(outcome)
 }
 
 /// 加速 next.order 所指的生产订单；调用方先按 now 推进自然生产。

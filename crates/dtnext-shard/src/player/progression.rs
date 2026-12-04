@@ -23,16 +23,12 @@ impl PlayerWorker {
         now: i64,
         mission_id: &str,
         package: Option<&Package>,
-        replay_period_exchange: bool,
     ) -> ShardResult {
         let package =
             package.ok_or_else(|| ShardError::internal("内容包未加载，无法领取任务奖励"))?;
-        let outcome = if replay_period_exchange {
-            dtnext_rules::mission::confirm_mission_v2(&mut self.player, package, now, mission_id)
-        } else {
-            dtnext_rules::mission::confirm_single_mission(&mut self.player, package, now, mission_id)
-        }
-        .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::mission::confirm_single_mission(
+            &mut self.player, package, now, mission_id,
+        ).map_err(ShardError::from)?;
         tracing::info!(
             mission = %mission_id,
             items = outcome.items.len(),

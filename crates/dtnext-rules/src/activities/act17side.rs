@@ -548,9 +548,50 @@ fn require_node(
     Ok(())
 }
 
-fn treasure_read(state: &mut PlayerState, group: &Group<'_>, node: &str, id: &str) -> bool {
-    step(state, "treasures", id) >= READ
-        || (group.id != REISSUE && step(state, "treasures", node) >= READ)
+struct Treasure<'a> {
+    id: &'a str,
+    node: &'a str,
+    legacy_node: bool,
+}
+
+impl<'a> Treasure<'a> {
+    fn from_row(period: &str, row: Record<'a>) -> Option<Self> {
+        Some(Self {
+            id: row.str("TreasureId")?,
+            node: row.str("NodeId")?,
+            legacy_node: matches!(period, ORIGINAL | RETRO),
+        })
+    }
+
+    fn opened(&self, state: &mut PlayerState) -> bool {
+        step(state, "treasures", self.id) >= READ
+            || (self.legacy_node && step(state, "treasures", self.node) >= READ)
+    }
+}
+
+pub(crate) fn medal_treasure_count(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    wanted: &[String],
+) -> Option<i64> {
+    let period = medal_group(package, now)?;
+    state.get(&[SAVE, "treasures"])?.as_object()?;
+    let rows = content::treasure_rows(package, period)?;
+    // 现行勋章清单用复刻 TreasureId。通过两期表中的同一 NodeId 对应到首开宝箱。
+    let rerun = (period == ORIGINAL).then(|| content::treasure_rows(package, REISSUE)).flatten();
+    let wanted: BTreeSet<_> = wanted.iter().map(String::as_str).collect();
+    let mut count = 0;
+    for row in rows.into_values() {
+        let treasure = Treasure::from_row(period, row)?;
+        let listed = wanted.contains(treasure.id) || rerun.as_ref()
+            .and_then(|rows| rows.get(treasure.node)?.str("TreasureId"))
+            .is_some_and(|id| wanted.contains(id));
+        if listed && treasure.opened(state) {
+            count += 1;
+        }
+    }
+    Some(count)
 }
 
 fn mission_ready(state: &mut PlayerState, package: &Package, group: &Group<'_>, id: &str) -> bool {
@@ -647,13 +688,11 @@ fn refresh_group(
     if let Source::Activity { start, .. } = group.source {
         let marker = &["act17side", "treasureRound"];
         if group.id == REISSUE && crate::ext::ext_get_i64(state, marker) != Some(start) {
-            for (&node, row) in &group.treasures {
-                if step(state, "nodes", node) == DONE
-                    && row
-                        .str("TreasureId")
-                        .is_some_and(|id| !treasure_read(state, group, node, id))
-                {
-                    state.set_i64(&[SAVE, "nodes", node], AVAILABLE)?;
+            for &row in group.treasures.values() {
+                if let Some(treasure) = Treasure::from_row(group.id, row) {
+                    if step(state, "nodes", treasure.node) == DONE && !treasure.opened(state) {
+                        state.set_i64(&[SAVE, "nodes", treasure.node], AVAILABLE)?;
+                    }
                 }
             }
             crate::ext::ext_set_i64(state, marker, start)?;
@@ -909,15 +948,15 @@ fn open_treasure(
     node: &str,
     treasure: &str,
 ) -> Result<Vec<Value>, RuleError> {
-    let row = *group
-        .treasures
-        .get(node)
-        .filter(|row| row.str("TreasureId") == Some(treasure))
+    let row = *group.treasures.get(node)
+        .ok_or_else(|| denied("愚人号宝箱与节点不匹配"))?;
+    let treasure = Treasure::from_row(group.id, row)
+        .filter(|entry| entry.id == treasure)
         .ok_or_else(|| denied("愚人号宝箱与节点不匹配"))?;
     if group.nodes.get(node).and_then(|row| row.str("PlaceId")) != Some(place) {
         return Err(denied("愚人号宝箱与地点不匹配"));
     }
-    if treasure_read(state, group, node, treasure) {
+    if treasure.opened(state) {
         return Ok(Vec::new());
     }
     if !missions_ready(state, package, group, row) {
@@ -944,7 +983,7 @@ fn open_treasure(
     for item in &granted.items {
         crate::mission::on_deepsea_coin_gain(state, package, now, group.id, &item.id, item.count)?;
     }
-    advance(state, "treasures", treasure, READ)?;
+    advance(state, "treasures", treasure.id, READ)?;
     complete_node(state, node)?;
     Ok(granted.reward_items)
 }
