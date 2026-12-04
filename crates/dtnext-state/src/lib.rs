@@ -386,18 +386,19 @@ impl PlayerState {
             .collect()
     }
 
-    /// 自上次落库以来被修改的分区（编码后的紧凑 JSON 字节）；读取即清持久化脏位。
-    ///
-    /// 与 delta 脏位相互独立：delta 每次响应后清空，快照/淘汰仍要知道哪些分区需要写库。
-    pub fn take_persist_partitions(&mut self) -> Vec<(String, Vec<u8>)> {
-        let mut out = Vec::new();
+    /// 编码快照候选。分片在数据库提交后单独确认，失败可用同一份状态重试。
+    pub fn snapshot_partitions(&self, full: bool) -> Vec<(String, Vec<u8>)> {
+        self.parts
+            .iter()
+            .filter(|part| full || part.persist_dirty)
+            .map(|part| (part.key.clone(), part.encoded()))
+            .collect()
+    }
+
+    pub fn acknowledge_snapshot(&mut self) {
         for part in &mut self.parts {
-            if part.persist_dirty {
-                out.push((part.key.clone(), part.encoded()));
-                part.persist_dirty = false;
-            }
+            part.persist_dirty = false;
         }
-        out
     }
 
     /// 仍有未落库分区的分区名（诊断/日志用）。
@@ -407,19 +408,6 @@ impl PlayerState {
             .filter(|part| part.persist_dirty)
             .map(|part| part.key.as_str())
             .collect()
-    }
-
-    /// 全部分区的编码字节（落库首写/迁移用）；读取即清所有持久化脏位。
-    ///
-    /// 玩家第一次从种子构造时状态库里还没有基线，只写「改过的分区」会丢失其余分区，
-    /// 因此首写要走全量镜像；之后再退化为增量写。
-    pub fn take_full_partitions(&mut self) -> Vec<(String, Vec<u8>)> {
-        let mut out = Vec::with_capacity(self.parts.len());
-        for part in &mut self.parts {
-            out.push((part.key.clone(), part.encoded()));
-            part.persist_dirty = false;
-        }
-        out
     }
 
     /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。

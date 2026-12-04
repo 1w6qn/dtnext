@@ -27,11 +27,29 @@ impl Progress {
     }
 }
 
+pub(super) struct Personal {
+    pub progress: Progress,
+    pub imported_closed: bool,
+    pub applied_invite: Option<i64>,
+}
+
+#[derive(serde::Deserialize, Serialize)]
+struct InviteDecision {
+    from: String,
+    operate: i64,
+    result: i64,
+}
+
+pub(super) struct Outcome {
+    pub result: i64,
+    pub invite: Option<i64>,
+}
+
 pub(super) struct View {
     pub team: Value,
     pub inbox: Value,
     pub progress: Progress,
-    pub result: i64,
+    pub outcome: Outcome,
 }
 
 /// 小队、成员索引、邀请和进度在分片间共享一个事务写入点。
@@ -189,6 +207,39 @@ impl Transaction<'_> {
         Ok(inbox)
     }
 
+    fn process_invite(
+        &mut self,
+        uid: &str,
+        team: &Team,
+        inbox: &mut Inbox,
+        from: &str,
+        index: i64,
+        operate: i64,
+        can_accept: bool,
+        capacity: usize,
+        now: i64,
+    ) -> Result<Outcome, ShardError> {
+        let key = format!("{uid}:{index}");
+        if let Some(decision) = self.get::<InviteDecision>("decision", &key)? {
+            return Ok(if decision.from == from && decision.operate == operate {
+                Outcome { result: decision.result, invite: Some(index) }
+            } else {
+                Outcome { result: 2, invite: None }
+            });
+        }
+        let Some(invitation) = inbox.take(from, index) else {
+            return Ok(Outcome { result: 2, invite: None });
+        };
+        let valid = operate == 0 || (can_accept && team.members.len() == 1
+            && self.team(&invitation.code, now)?.is_some_and(|other| {
+                other.has_member(from) && other.members.len() < capacity
+            }));
+        let result = if valid { 0 } else { 2 };
+        self.set("invite", uid, inbox)?;
+        self.set("decision", &key, &InviteDecision { from: from.to_owned(), operate, result })?;
+        Ok(Outcome { result, invite: Some(index) })
+    }
+
     fn send_invite(
         &mut self,
         team: &Team,
@@ -234,6 +285,10 @@ impl Journal {
         })
     }
 
+    pub(super) fn is_durable(&self) -> bool {
+        self.store.is_some()
+    }
+
     fn transact<T>(
         &self,
         activity: &str,
@@ -268,13 +323,19 @@ impl Journal {
         })
     }
 
+    pub(super) fn acknowledge_invite(&self, activity: &str, uid: &str, index: i64) -> Result<(), ShardError> {
+        self.transact(activity, |tx| {
+            tx.remove("decision", &format!("{uid}:{index}"));
+            Ok(())
+        })
+    }
+
     pub(super) fn update<T>(
         &self,
         content: &Content,
         uid: &str,
         now: i64,
-        personal: Progress,
-        imported_closed: bool,
+        personal: Personal,
         command: &TeamQuestCommand,
         prepare: impl FnOnce(View) -> Result<T, ShardError>,
     ) -> Result<T, ShardError> {
@@ -283,11 +344,12 @@ impl Journal {
             let mut inbox = tx.inbox(uid, now)?;
             let existing: Option<Inbox> = tx.get("invite", uid)?;
             if existing.is_none() {
-                inbox.closed = imported_closed;
-                if imported_closed {
+                inbox.closed = personal.imported_closed;
+                if personal.imported_closed {
                     tx.set("invite", uid, &inbox)?;
                 }
             }
+            let mut processed_invite = None;
             let result = match command {
                 TeamQuestCommand::Join { team_id }
                     if team_id.len() == 14
@@ -318,16 +380,19 @@ impl Journal {
                     operate,
                     can_accept,
                 } => {
-                    if let Some(invitation) = inbox.take(from_uid, *from_idx) {
-                        tx.set("invite", uid, &inbox)?;
-                        let valid = *operate == 0 || (*can_accept && team.members.len() == 1
-                            && tx.team(&invitation.code, now)?.is_some_and(|other| {
-                                other.has_member(from_uid) && other.members.len() < content.capacity
-                            }));
-                        if valid { 0 } else { 2 }
-                    } else {
-                        2
+                    // 上次若在个人 WAL 同步后、清除共享回执前退出，按个人标记补确认。
+                    if let Some(previous) = personal.applied_invite {
+                        let key = format!("{uid}:{previous}");
+                        if tx.get::<InviteDecision>("decision", &key)?.is_some() {
+                            tx.remove("decision", &key);
+                        }
                     }
+                    let outcome = tx.process_invite(
+                        uid, &team, &mut inbox, from_uid, *from_idx, *operate, *can_accept,
+                        content.capacity, now,
+                    )?;
+                    processed_invite = outcome.invite;
+                    outcome.result
                 }
                 TeamQuestCommand::RefreshInvites => {
                     if inbox.unread {
@@ -344,10 +409,10 @@ impl Journal {
                 TeamQuestCommand::SwitchInvite { .. } => 2,
                 _ => 0,
             };
-            if tx.get::<Progress>("progress", uid)?.unwrap_or_default() != personal {
-                tx.set("progress", uid, &personal)?;
+            if tx.get::<Progress>("progress", uid)?.unwrap_or_default() != personal.progress {
+                tx.set("progress", uid, &personal.progress)?;
             }
-            let mut progress = personal;
+            let mut progress = personal.progress;
             for member in team.members.iter().filter(|member| member.uid != uid) {
                 progress.add(
                     tx.get::<Progress>("progress", &member.uid)?
@@ -358,7 +423,7 @@ impl Journal {
                 team: team.player_view(uid),
                 inbox: inbox.view(),
                 progress,
-                result,
+                outcome: Outcome { result, invite: processed_invite },
             })
         })
     }
