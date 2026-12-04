@@ -9,14 +9,13 @@ use crate::{
     medal_progress::settle_ungrouped_activity_medals,
 };
 
+use super::super::multiplay_training as training;
 use super::{
     EXT, ID, ROOT,
     content::{self, Content, Difficulty, Mode, Project},
     entered, progression, refresh, stage_score,
 };
 
-const GUIDE_PENDING: &str = "guidePending";
-const GUIDE_RECEIPT: &str = "guideReceipt";
 const MULTI_PENDING: &str = "multiPending";
 const MULTI_RECEIPT: &str = "multiReceipt";
 
@@ -31,7 +30,7 @@ pub(super) fn start(
 ) -> Result<Value, RuleError> {
     let blocked = || json!({"result":1,"battleId":""});
     let (pending_key, scene, partner) = if training {
-        (GUIDE_PENDING, "", "")
+        (training::PENDING, "", "")
     } else {
         let scene = required_string(args, "sceneId")?;
         let partner = required_string(args, "partnerUid")?;
@@ -102,27 +101,6 @@ fn stage_mode<'a>(data: &'a Content, stage: &str) -> Result<(&'a str, &'a Mode),
     Ok((&entry.mode_id, mode))
 }
 
-fn encrypted_report(record: &Value, encrypted: &str) -> Option<Value> {
-    let report =
-        crate::tower::decrypt_battle_data(encrypted, record["loginTime"].as_i64()?).ok()?;
-    let (battle_id, complete_state, _) = crate::battle::report_fields(&report);
-    (record["battleId"].as_str() == Some(battle_id.as_str())
-        && (1..=3).contains(&complete_state)
-        && report["stageId"]
-            .as_str()
-            .is_none_or(|stage| record["stageId"] == stage))
-    .then_some(report)
-}
-
-fn cheat(data: &Value) -> bool {
-    let flag = &data["isCheat"];
-    flag == true
-        || flag.as_i64().is_some_and(|flag| flag != 0)
-        || flag
-            .as_str()
-            .is_some_and(|flag| !flag.is_empty() && flag != "0")
-}
-
 pub(super) fn finish_training(
     state: &mut PlayerState,
     package: &Package,
@@ -131,18 +109,14 @@ pub(super) fn finish_training(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let encrypted = required_string(args, "data")?;
-    if let Some(receipt) = ext_get(state, &[EXT, GUIDE_RECEIPT])
-        .filter(|receipt| encrypted_report(receipt, encrypted).is_some())
-    {
-        return Ok(receipt["response"].clone());
+    let receipt_path = [EXT, training::RECEIPT];
+    if let Some(response) = training::cached_response(state, &receipt_path, encrypted) {
+        return Ok(response);
     }
-    let mut pending = pending_finish(state, package, now, GUIDE_PENDING)?;
-    let report = encrypted_report(&pending, encrypted)
+    let pending = pending_finish(state, package, now, training::PENDING)?;
+    let report = training::matching_report(&pending, encrypted)
         .ok_or_else(|| RuleError::bad_request("促融共竞教学战报与开局记录不符"))?;
-    if [args, &report]
-        .into_iter()
-        .any(|input| cheat(&input["battleData"]))
-    {
+    if training::has_cheat_flag(&report, args) {
         return Err(RuleError::bad_request("促融共竞教学战报校验失败"));
     }
 
@@ -177,15 +151,9 @@ pub(super) fn finish_training(
         false,
         None,
     );
-    let response = json!({
-        "result":0,"data":settlement,"rewards":[],"unusualRewards":[],
-        "additionalRewards":[],"overrideRewards":[],"diamondMaterialRewards":first.into_iter().collect::<Vec<_>>(),
-        "furnitureRewards":[],"itemReturn":[],"apFailReturn":0,
-    });
-    pending["response"] = response.clone();
-    ext_set(state, &[EXT, GUIDE_RECEIPT], pending)?;
-    ext_remove(state, &[EXT, GUIDE_PENDING])?;
-    Ok(response)
+    training::save_response(
+        state, &[EXT, training::PENDING], &receipt_path, pending, settlement, first.into_iter().collect(),
+    )
 }
 
 pub(super) fn finish_multi(

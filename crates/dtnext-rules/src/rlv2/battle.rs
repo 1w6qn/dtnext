@@ -1882,7 +1882,6 @@ fn battle_finish_inner(
             } }
         })
     } else {
-        let success = if victory { 1 } else { 0 };
         if theme == "rogue_2" || battle_damage != (0, 0) || phantom.hp_reward > 0 {
             state.set_value(
                 &["rlv2", "current", "player", "property"],
@@ -1907,28 +1906,10 @@ fn battle_finish_inner(
                 }
             }
         }
-        let summary = crate::rlv2_settle::build_summary(state, pkg, now, success)?;
-        let detail_str = crate::rlv2_settle::build_detail_str(
-            state,
-            &summary.theme,
-            &summary.brief,
-            &summary.record,
-        );
-        // 官方 battleFinish 把结算摘要写进 current.record.brief（抓包 702）。
-        state.set_value(
-            &["rlv2", "current", "record"],
-            json!({ "brief": summary.brief.clone() }),
-        )?;
-        json!({
-            "index": format!("e_{event_index}"),
-            "type": "GAME_SETTLE",
-            "content": {
-                "success": success,
-                "result": { "brief": summary.brief, "record": summary.record },
-                "detailStr": detail_str,
-                "popReport": success == 1,
-            }
-        })
+        let summary = crate::rlv2_settle::build_summary(state, pkg, now, i64::from(victory))?;
+        let event = summary.event(state, event_index);
+        summary.save_brief(state)?;
+        event
     };
     let pending = player["pending"]
         .as_array_mut()

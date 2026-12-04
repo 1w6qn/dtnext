@@ -8,6 +8,7 @@ pub mod football;
 pub mod interlock;
 pub mod invite;
 pub mod multiplay;
+mod multiplay_training;
 pub mod multiplay_v3;
 pub mod multiplay_verify2;
 pub mod team_quest;

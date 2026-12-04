@@ -7,6 +7,7 @@ use crate::{
     ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
 };
 
+use super::super::multiplay_training as training;
 use super::{EXT, FAMILY, Season, mode_unlocked, number, progression, stage_value, string};
 
 pub(super) fn start(
@@ -19,7 +20,7 @@ pub(super) fn start(
 ) -> Result<Value, RuleError> {
     let id = season.id.as_str();
     let key = if guide {
-        "guidePending"
+        training::PENDING
     } else {
         "multiPending"
     };
@@ -91,18 +92,6 @@ fn update_stage(
     Ok(())
 }
 
-fn report_for(record: &Value, encrypted: &str) -> Option<Value> {
-    let report =
-        crate::tower::decrypt_battle_data(encrypted, record["loginTime"].as_i64()?).ok()?;
-    let (battle_id, rank, _) = crate::battle::report_fields(&report);
-    (record["battleId"].as_str() == Some(battle_id.as_str())
-        && (1..=3).contains(&rank)
-        && report["stageId"]
-            .as_str()
-            .is_none_or(|id| record["stageId"] == id))
-    .then_some(report)
-}
-
 pub(super) fn finish_guide(
     state: &mut PlayerState,
     package: &Package,
@@ -114,25 +103,17 @@ pub(super) fn finish_guide(
     let encrypted = args["data"]
         .as_str()
         .ok_or_else(|| RuleError::bad_request("缺少促融共竞训练战报"))?;
-    let receipt = ext_get(state, &[EXT, id, "guideReceipt"]);
-    if let Some(receipt) = receipt.filter(|receipt| report_for(receipt, encrypted).is_some()) {
-        return Ok(receipt["response"].clone());
+    let receipt_path = [EXT, id, training::RECEIPT];
+    let pending_path = [EXT, id, training::PENDING];
+    if let Some(response) = training::cached_response(state, &receipt_path, encrypted) {
+        return Ok(response);
     }
-    let mut pending = ext_get(state, &[EXT, id, "guidePending"])
+    let pending = ext_get(state, &pending_path)
         .ok_or_else(|| RuleError::bad_request("没有待结算的促融共竞训练"))?;
-    let report = report_for(&pending, encrypted)
+    let report = training::matching_report(&pending, encrypted)
         .filter(|_| now >= number(&pending, "startTs"))
         .ok_or_else(|| RuleError::bad_request("促融共竞训练战报与开战记录不匹配"))?;
-    if [&report["battleData"], &args["battleData"]]
-        .into_iter()
-        .any(|data| {
-            data["isCheat"]
-                .as_str()
-                .is_some_and(|flag| !flag.is_empty() && flag != "0")
-                || data["isCheat"].as_bool() == Some(true)
-                || data["isCheat"].as_i64().is_some_and(|flag| flag != 0)
-        })
-    {
+    if training::has_cheat_flag(&report, args) {
         return Err(RuleError::bad_request("促融共竞训练战报校验失败"));
     }
     let stage = string(&pending, "stageId")?;
@@ -171,13 +152,7 @@ pub(super) fn finish_guide(
         "",
         json!({"item":[],"milestoneAdd":0,"gainDailyReward":false}),
     );
-    let response = json!({"result":0,"data":data,"rewards":[],"unusualRewards":[],
-        "additionalRewards":[],"overrideRewards":[],"diamondMaterialRewards":first,
-        "furnitureRewards":[],"itemReturn":[],"apFailReturn":0});
-    pending["response"] = response.clone();
-    ext_set(state, &[EXT, id, "guideReceipt"], pending)?;
-    ext_remove(state, &[EXT, id, "guidePending"])?;
-    Ok(response)
+    training::save_response(state, &pending_path, &receipt_path, pending, data, first)
 }
 
 pub(super) fn finish_multi(
