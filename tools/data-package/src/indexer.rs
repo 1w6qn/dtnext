@@ -1,24 +1,11 @@
 //! 内容包索引生成：schema 驱动，从 FBO 里找出「容器字段（dict/vec）」并产出主键索引。
 //!
-//! 索引文件格式（与 docs/data/04-assets.md 提案一致）：
-//!   [0..4)   magic "DPI1"
-//!   [4..6)   format_version=1 (u16 LE)
-//!   [6]      key_kind: 0=u32, 1=utf8
-//!   [7]      flags: bit0=已排序
-//!   [8..12)  count u32
-//!   [12..16) key_bytes u32
-//!   [16..24) fbo_bytes u64
-//!   [24..32) reserved
-//!   [32..32+4c)             record_offset u32[count]
-//!   [32+4c..32+8c)          key_offset u32[count]      (utf8: offset into key_pool; u32: 0)
-//!   [32+8c..32+8c+key_bytes) key_pool (UTF-8)
-//!
 //! 记录偏移 = FBO 内「值表/记录表」的绝对字节位置，运行期可直接 flatbuffers::Table::new。
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 
 #[derive(Debug, Clone)]
 pub struct Field {
@@ -372,64 +359,15 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
     Ok(out)
 }
 
-/// 写索引文件，返回 (路径, count, key_kind)。
+/// 写入主键索引，返回记录数。
 pub fn write_index(container: &Container, fbo_len: usize, out_path: &Path) -> Result<usize> {
-    let count = container.keys.len();
-    let key_bytes: usize = container.keys.iter().map(|k| k.len()).sum();
-    let mut buf: Vec<u8> = Vec::with_capacity(32 + count * 8 + key_bytes);
-    buf.extend_from_slice(b"DPI1");
-    buf.extend_from_slice(&1u16.to_le_bytes());
-    buf.push(if container.key_kind == "u32" { 0 } else { 1 });
-    buf.push(1); // sorted
-    buf.extend_from_slice(&(count as u32).to_le_bytes());
-    buf.extend_from_slice(&(key_bytes as u32).to_le_bytes());
-    buf.extend_from_slice(&(fbo_len as u64).to_le_bytes());
-    buf.extend_from_slice(&0u64.to_le_bytes()); // reserved
-
-    let record_off_start = buf.len();
-    buf.resize(record_off_start + count * 4, 0);
-    let key_off_start = buf.len();
-    buf.resize(key_off_start + count * 4, 0);
-    let pool_start = buf.len();
-    let mut pool: Vec<u8> = Vec::with_capacity(key_bytes);
-    for (i, key) in container.keys.iter().enumerate() {
-        let rec = container.record_offsets[i];
-        buf[record_off_start + i * 4..record_off_start + i * 4 + 4]
-            .copy_from_slice(&rec.to_le_bytes());
-        let off = pool.len() as u32;
-        buf[key_off_start + i * 4..key_off_start + i * 4 + 4].copy_from_slice(&off.to_le_bytes());
-        pool.extend_from_slice(key);
-    }
-    buf.extend_from_slice(&pool);
-    debug_assert_eq!(pool_start + key_bytes, buf.len());
-    std::fs::write(out_path, &buf)?;
-    Ok(count)
-}
-
-/// 校验索引文件结构，返回 (count, key_kind)。
-pub fn validate_index_file(bytes: &[u8]) -> Result<(usize, u8)> {
-    if bytes.len() < 32 || &bytes[0..4] != b"DPI1" {
-        bail!("bad index magic");
-    }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version != 1 {
-        bail!("unsupported index version {version}");
-    }
-    let key_kind = bytes[6];
-    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-    let key_bytes = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-    let fbo_bytes = u64::from_le_bytes(bytes[16..24].try_into().unwrap()) as usize;
-    let need = 32 + count * 8 + key_bytes;
-    if need != bytes.len() {
-        bail!("index size mismatch: need {need}, got {}", bytes.len());
-    }
-    // 记录偏移必须落在 FBO 内
-    for i in 0..count {
-        let off =
-            u32::from_le_bytes(bytes[32 + i * 4..32 + i * 4 + 4].try_into().unwrap()) as usize;
-        if off >= fbo_bytes {
-            bail!("record offset {off} out of fbo range {fbo_bytes}");
-        }
-    }
-    Ok((count, key_kind))
+    let key_kind = if container.key_kind == "u32" { 0 } else { 1 };
+    let bytes = dtnext_data::index::encode_index(
+        &container.keys,
+        &container.record_offsets,
+        key_kind,
+        fbo_len as u64,
+    )?;
+    std::fs::write(out_path, bytes)?;
+    Ok(container.keys.len())
 }

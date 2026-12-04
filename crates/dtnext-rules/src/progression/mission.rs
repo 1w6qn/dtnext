@@ -58,11 +58,10 @@ mod act25side;
 mod act29side;
 mod act32side;
 mod act36side;
-mod act38side;
 mod act42side;
 mod act44side;
 mod act45side;
-mod act46side;
+mod stage_clear;
 mod act53side;
 mod act54side;
 mod act55side;
@@ -75,6 +74,10 @@ pub(crate) mod multiplay;
 mod multiplay_v3;
 mod multiplay_verify2;
 pub(crate) mod interlock;
+
+use stage_clear::StageMissionActivity;
+pub use stage_clear::refresh_firework_missions;
+pub(crate) use stage_clear::{record_act46side_battle, record_firework_battle, refresh_act46side_missions};
 
 pub(crate) use act5d0::record_act5d0_battle;
 pub use act5d0::refresh_act5d0;
@@ -103,14 +106,11 @@ pub(crate) use act29side::{
 pub(crate) use act32side::record_act32side_battle;
 pub use act32side::refresh_act32side_missions;
 pub(crate) use act36side::{record_act36side_clear, refresh_act36side_missions};
-pub(crate) use act38side::record_firework_battle;
-pub use act38side::refresh_firework_missions;
 pub(crate) use act42side::{record_gunsmith_battle, refresh_gunsmith_missions};
 pub(crate) use act44side::record_informant_battle;
 pub use act44side::refresh_informant;
 pub(crate) use act45side::record_act45side_battle;
 pub use act45side::refresh_act45side_missions;
-pub(crate) use act46side::{record_act46side_battle, refresh_act46side_missions};
 pub(crate) use act53side::refresh as refresh_arkodc_missions;
 pub(crate) use act54side::refresh_act54side_missions;
 pub(crate) use act55side::advance_act55side_missions;
@@ -140,6 +140,9 @@ pub fn confirm_activity_missions(
     activity_id: &str,
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
+    if let Some(activity) = StageMissionActivity::for_edition(activity_id) {
+        return activity.confirm(state, pkg, now, activity_id, claim);
+    }
     match activity_id {
         crate::default_activity::ID => default_activity::confirm(state, pkg, now, claim),
         mission_only::ID => mission_only::confirm(state, pkg, now, claim),
@@ -168,9 +171,6 @@ pub fn confirm_activity_missions(
         id if act29side::is_edition(id) => act29side::confirm_missions(state, pkg, now, id, claim),
         crate::act32side::ID => act32side::confirm_missions(state, pkg, now, claim),
         crate::act36side::ID => act36side::confirm_missions(state, pkg, now, claim),
-        crate::act38side::ORIGINAL | crate::act38side::RERUN => {
-            act38side::confirm_firework_missions(state, pkg, now, activity_id, claim)
-        }
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
             act42side::confirm_gunsmith_missions(state, pkg, now, activity_id, claim)
         }
@@ -183,9 +183,6 @@ pub fn confirm_activity_missions(
         }
         crate::autochess_verify1::ID => crate::autochess_verify1::progression::confirm_missions(state, pkg, now, claim),
         crate::halfidle::ID => halfidle::confirm(state, pkg, now, claim),
-        crate::act46side::ORIGINAL | crate::act46side::RERUN => {
-            act46side::confirm(state, pkg, now, activity_id, claim)
-        }
         crate::arkodc::ACTIVITY_ID => act53side::confirm(state, pkg, now, claim),
         crate::act54side::ID => act54side::confirm(state, pkg, now, claim),
         crate::act55side::ID => act55side::confirm(state, pkg, now, claim),
@@ -4107,17 +4104,12 @@ fn confirm_loaded_activity_mission(
     }
     let siracusano = matches!(meta.mission_group.as_str(), crate::act21side::ORIGINAL | crate::act21side::RERUN);
     let lone_trail = act25side::is_edition(&meta.mission_group);
-    let firework = matches!(
-        meta.mission_group.as_str(),
-        crate::act38side::ORIGINAL | crate::act38side::RERUN
-    );
-    if firework {
-        if !act38side::claim_open(state, pkg, now, &meta.mission_group)
-            || !activity_reward_window_open(state, pkg, now, meta, group)
-        {
+    let stage_activity = StageMissionActivity::for_edition(&meta.mission_group);
+    if let Some(activity) = stage_activity {
+        if !activity.can_refresh_for_claim(state, pkg, now, meta, group) {
             return Ok(());
         }
-        out.changed |= act38side::refresh_mission(state, pkg, meta)?;
+        out.changed |= stage_clear::refresh_mission(state, pkg, meta)?;
     }
     let gunsmith = matches!(
         meta.mission_group.as_str(),
@@ -4140,16 +4132,6 @@ fn confirm_loaded_activity_mission(
         }
         out.changed |= act44side::refresh_mission(state, pkg, meta)?;
     }
-    let rebuild = matches!(
-        meta.mission_group.as_str(),
-        crate::act46side::ORIGINAL | crate::act46side::RERUN
-    );
-    if rebuild {
-        if !act46side::claim_open(state, pkg, now, &meta.mission_group) {
-            return Ok(());
-        }
-        out.changed |= act46side::refresh_mission(state, pkg, meta)?;
-    }
     if state_of(state, &meta.ty, mission_id) != MISSION_STATE_ACTIVE
         || !progress_full(state, meta)
         || !conditions_met(state, pkg, meta)
@@ -4171,21 +4153,20 @@ fn confirm_loaded_activity_mission(
         std::borrow::Cow::Owned(act25side::claim_rewards(state, pkg, meta)?)
     } else if is_act29side {
         std::borrow::Cow::Owned(act29side::claim_rewards(state, pkg, meta)?)
-    } else if meta.mission_group == crate::act38side::RERUN {
-        std::borrow::Cow::Owned(act38side::rerun_rewards(state, pkg, meta)?)
     } else if gunsmith {
         std::borrow::Cow::Owned(act42side::claim_rewards(state, pkg, meta)?)
     } else if is_mission_only {
         std::borrow::Cow::Owned(mission_only::task_rewards(pkg, meta)?)
     } else if meta.mission_group == act44side::RERUN {
         std::borrow::Cow::Owned(act44side::rerun_rewards(state, pkg, meta)?)
-    } else if meta.mission_group == crate::act46side::RERUN {
-        std::borrow::Cow::Owned(act46side::rerun_rewards(state, pkg, meta)?)
     } else if meta.mission_group == crate::act13d5::RERUN {
         std::borrow::Cow::Owned(meta.rewards.iter().cloned()
             .flat_map(|reward| crate::template_shop::casimir_rerun_rewards(pkg, state, reward))
             .collect())
-    } else if matches!(meta.mission_group.as_str(), crate::act20side::RERUN | crate::act27side::RERUN) {
+    } else if matches!(
+        meta.mission_group.as_str(),
+        crate::act20side::RERUN | crate::act27side::RERUN | crate::act38side::RERUN | crate::act46side::RERUN
+    ) {
         let mut grants = Vec::new();
         for reward in &meta.rewards {
             if reward.item_type == "FURN" {
@@ -4267,17 +4248,14 @@ fn confirm_loaded_activity_mission(
     if is_act29side {
         crate::medal_progress::settle_tuning_medals(state, pkg, now)?;
     }
-    if firework {
-        crate::medal_progress::settle_firework_medals(state, pkg, now)?;
+    if let Some(activity) = stage_activity {
+        activity.settle_medals(state, pkg, now)?;
     }
     if gunsmith {
         crate::medal_progress::settle_gunsmith_medals(state, pkg, now)?;
     }
     if informant {
         crate::medal_progress::settle_act44side_mission_medals(state, pkg, now)?;
-    }
-    if rebuild {
-        crate::medal_progress::settle_act46side_mission_medals(state, pkg, now)?;
     }
     Ok(())
 }

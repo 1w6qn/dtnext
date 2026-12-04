@@ -1,4 +1,4 @@
-//! /pay/* —— 支付订单：下单、确认发货与订单文件。
+//! /pay/* —— 支付下单与确认发货。
 //!
 //! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/pay：
 //! - 商品表 data/shop/AllProductList.json（productList 386 条，形状可信/数值不可信），
@@ -183,38 +183,6 @@ impl PayOrder {
     pub fn delivered(&self) -> bool {
         self.status == STATUS_DELIVERED
     }
-}
-
-/// 读取订单文件；不存在返回空列表。
-pub fn load_orders(path: &Path) -> Result<Vec<PayOrder>, RuleError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            if text.trim().is_empty() {
-                return Ok(Vec::new());
-            }
-            serde_json::from_str(&text).map_err(|err| {
-                RuleError::internal(format!("解析支付订单文件失败 {}: {err}", path.display()))
-            })
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(err) => Err(RuleError::internal(format!(
-            "读取支付订单文件失败 {}: {err}",
-            path.display()
-        ))),
-    }
-}
-
-/// 覆盖写订单文件（父目录不存在时创建）。
-pub fn save_orders(path: &Path, orders: &[PayOrder]) -> Result<(), RuleError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|err| {
-            RuleError::internal(format!("创建支付订单目录失败 {}: {err}", parent.display()))
-        })?;
-    }
-    let body = serde_json::to_vec(orders)
-        .map_err(|err| RuleError::internal(format!("序列化支付订单失败: {err}")))?;
-    std::fs::write(path, body)
-        .map_err(|err| RuleError::internal(format!("写入支付订单失败 {}: {err}", path.display())))
 }
 
 /// 未确认（未发货）订单 id 列表。

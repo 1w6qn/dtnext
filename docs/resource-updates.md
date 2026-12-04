@@ -109,7 +109,7 @@ key = "gacha/gacha_detail_table.json"
 source = "../run/resource-snapshots/gacha_detail_table.json"
 ```
 
-支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。`shop/shop-schedule.json` 可配置商店列表生成器与窗口投影；缺失时使用兼容默认策略。目录不存在、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
+支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。`shop/shop-schedule.json` 配置商店列表生成器与窗口投影。省略该文件时使用默认策略。提供文件时须指定 `version: 1` 和至少一个 `stores` 条目。资源发布与服务端加载使用[同一份排期定义](../crates/dtnext-data/src/shop_schedule.rs)。目录不存在、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
 
 普通文件优先级为目录快照 < 官服同步 < 显式 `[[json]]`。卡池详情按池 ID 合并：开启官服同步或使用下方历史增量时，先继承上次已校验发布中的详情（优先于目录基线），再由本次官服响应更新当前开放池。因此卡池轮换后，上一轮抓到的详情不会丢失。不希望继承时，在 TOML 顶层设置 `preserve_gacha_history = false`；也可显式开启。非增量的 `[[json]]` 仍整表替换。响应信封的 `playerDataDelta` 不导入。
 

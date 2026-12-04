@@ -60,7 +60,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                         && !state.contains(&["dungeon", "stages", stage])
                         && stage_open(package, stage, now) == Some(true)
                     {
-                        crate::battle::scan_unlock_chain(state, package, anchor, rank, now)?;
+                        crate::combat::stage_progress::scan_unlock_chain(state, package, anchor, rank, now)?;
                     }
                 }
             }
@@ -415,7 +415,7 @@ pub(crate) fn grant_activity_item(
             state.set_i64(&["activity", TYPE, COLLAB_SEQUEL, "unlockItemMap", &reward.id], 1)?;
             let rank = stage_rank(state, "act50side_08");
             if rank >= 2 {
-                crate::battle::scan_unlock_chain(state, package, "act50side_08", rank, now)?;
+                crate::combat::stage_progress::scan_unlock_chain(state, package, "act50side_08", rank, now)?;
             }
             return Ok(true);
         }

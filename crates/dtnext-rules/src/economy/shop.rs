@@ -16,9 +16,10 @@
 
 use std::path::Path;
 
+pub use dtnext_data::shop_schedule::ShopListKind;
+use dtnext_data::shop_schedule::{ListWindowPolicy, ShopGenerator, ShopSchedule};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::blob_source::{BlobSource, DirSource};
@@ -49,96 +50,20 @@ const FILE_FURNI: &str = "FurniGoodList.json";
 const FILE_SOCIAL: &str = "SocialGoodList.json";
 const FILE_SCHEDULE: &str = "shop-schedule.json";
 
-/// 列表侧的时间窗口投影。购买侧始终独立执行商品/商店窗口校验。
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ListWindowPolicy {
-    PassThrough,
-    ShopEnd,
-    ActiveGoodList,
-    ActiveGoodsAndGroups,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ShopGenerator {
-    Snapshot,
-    DailyCreditRows,
-    LimitedPool,
-    ScheduledPackages,
-    VoucherSkins,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ShopScheduleFile {
-    version: u32,
-    stores: std::collections::HashMap<String, ScheduleEntry>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ScheduleEntry {
-    generator: ShopGenerator,
-    list_window: ListWindowPolicy,
-}
-
-/// 商店列表种类（与契约 handler 一一对应）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ShopListKind {
-    Low,
-    High,
-    Classic,
-    Extra,
-    Lmtgs,
-    Epgs,
-    Rep,
-    Skin,
-    Cash,
-    Gp,
-    Furni,
-    Social,
-    VoucherSkin,
-}
-
-impl ShopListKind {
-    /// wire 名（小写，不带 get/GoodList）→ 种类。
-    pub fn from_wire(name: &str) -> Option<Self> {
-        Some(match name {
-            "low" => Self::Low,
-            "high" => Self::High,
-            "classic" => Self::Classic,
-            "extra" => Self::Extra,
-            "lmtgs" => Self::Lmtgs,
-            "epgs" => Self::Epgs,
-            "rep" => Self::Rep,
-            "skin" => Self::Skin,
-            "cash" => Self::Cash,
-            "gp" => Self::Gp,
-            "furni" => Self::Furni,
-            "social" => Self::Social,
-            "voucher-skin" => Self::VoucherSkin,
-            _ => return None,
-        })
-    }
-
-    /// 商店存档键（GP 特殊：嵌套分档，读取在下方处理）。
-    pub(crate) fn store_key(self) -> &'static str {
-        match self {
-            Self::Low => "LS",
-            Self::High => "HS",
-            Self::Classic => "CLASSIC",
-            Self::Extra => "ES",
-            Self::Lmtgs => "LMTGS",
-            Self::Epgs => "EPGS",
-            Self::Rep => "REP",
-            Self::Skin => "SKIN",
-            Self::Cash => "CASH",
-            Self::Gp => "GP",
-            Self::Furni => "FURNI",
-            Self::Social => "SOCIAL",
-            Self::VoucherSkin => "SKIN",
-        }
+pub(crate) fn store_key(kind: ShopListKind) -> &'static str {
+    match kind {
+        ShopListKind::Low => "LS",
+        ShopListKind::High => "HS",
+        ShopListKind::Classic => "CLASSIC",
+        ShopListKind::Extra => "ES",
+        ShopListKind::Lmtgs => "LMTGS",
+        ShopListKind::Epgs => "EPGS",
+        ShopListKind::Rep => "REP",
+        ShopListKind::Skin | ShopListKind::VoucherSkin => "SKIN",
+        ShopListKind::Cash => "CASH",
+        ShopListKind::Gp => "GP",
+        ShopListKind::Furni => "FURNI",
+        ShopListKind::Social => "SOCIAL",
     }
 }
 
@@ -158,7 +83,7 @@ pub struct ShopTables {
     furni: Value,
     social: Value,
     rows: crate::credit_shop::CreditRows,
-    schedule: std::collections::HashMap<ShopListKind, ScheduleEntry>,
+    schedule: Option<ShopSchedule>,
 }
 
 impl ShopTables {
@@ -444,7 +369,8 @@ impl ShopTables {
     fn apply_list_window(&self, kind: ShopListKind, value: &mut Value, now: i64) {
         let policy = self
             .schedule
-            .get(&kind)
+            .as_ref()
+            .and_then(|schedule| schedule.get(kind))
             .map(|entry| entry.list_window)
             .unwrap_or_else(|| default_list_window(kind));
         match policy {
@@ -469,9 +395,10 @@ impl ShopTables {
 
     fn generator(&self, kind: ShopListKind) -> ShopGenerator {
         self.schedule
-            .get(&kind)
+            .as_ref()
+            .and_then(|schedule| schedule.get(kind))
             .map(|entry| entry.generator)
-            .unwrap_or_else(|| default_generator(kind))
+            .unwrap_or_else(|| kind.generator())
     }
 
     /// GP 礼包商店列表（切片 161）：官方响应载荷 + 内容包目录校验 + 时间窗/等级过滤。
@@ -700,53 +627,13 @@ fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
     }
 }
 
-fn load_schedule(
-    src: &dyn BlobSource,
-) -> Result<std::collections::HashMap<ShopListKind, ScheduleEntry>, RuleError> {
+fn load_schedule(src: &dyn BlobSource) -> Result<Option<ShopSchedule>, RuleError> {
     let Some(bytes) = src.blob(FILE_SCHEDULE) else {
-        return Ok(Default::default());
+        return Ok(None);
     };
-    let schedule: ShopScheduleFile = serde_json::from_slice(&bytes).map_err(|err| {
+    serde_json::from_slice(&bytes).map(Some).map_err(|err| {
         RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}"))
-    })?;
-    if schedule.version != 1 {
-        return Err(RuleError::internal(format!(
-            "不支持的商店窗口配置版本: {}",
-            schedule.version
-        )));
-    }
-    let mut policies = std::collections::HashMap::new();
-    for (name, entry) in schedule.stores {
-        let kind = ShopListKind::from_wire(&name)
-            .ok_or_else(|| RuleError::internal(format!("未知商店窗口配置: {name}")))?;
-        if !generator_allowed(kind, entry.generator) {
-            return Err(RuleError::internal(format!(
-                "商店生成器与商店类型不匹配: {name}"
-            )));
-        }
-        policies.insert(kind, entry);
-    }
-    Ok(policies)
-}
-
-fn generator_allowed(kind: ShopListKind, generator: ShopGenerator) -> bool {
-    match kind {
-        ShopListKind::Lmtgs => matches!(generator, ShopGenerator::LimitedPool),
-        ShopListKind::Gp => matches!(generator, ShopGenerator::ScheduledPackages),
-        ShopListKind::Social => matches!(generator, ShopGenerator::DailyCreditRows),
-        ShopListKind::VoucherSkin => matches!(generator, ShopGenerator::VoucherSkins),
-        _ => matches!(generator, ShopGenerator::Snapshot),
-    }
-}
-
-fn default_generator(kind: ShopListKind) -> ShopGenerator {
-    match kind {
-        ShopListKind::Lmtgs => ShopGenerator::LimitedPool,
-        ShopListKind::Gp => ShopGenerator::ScheduledPackages,
-        ShopListKind::Social => ShopGenerator::DailyCreditRows,
-        ShopListKind::VoucherSkin => ShopGenerator::VoucherSkins,
-        _ => ShopGenerator::Snapshot,
-    }
+    })
 }
 
 fn default_list_window(kind: ShopListKind) -> ListWindowPolicy {
@@ -1161,10 +1048,4 @@ pub(crate) fn bought_count(state: &mut PlayerState, store: &str, good_id: &str) 
         }
     }
     best
-}
-
-// 合同：store_key 仅用于诊断/未来购买层，先保留占位避免 dead_code 噪音。
-#[allow(dead_code)]
-fn store_key_of(kind: ShopListKind) -> &'static str {
-    kind.store_key()
 }
