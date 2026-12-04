@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use super::{Action, Context, economy, world};
+use super::{Action, Context, economy, flag, world};
 use crate::grant::{self, RewardBundle};
 
 pub(super) use rift::reserve_rift;
@@ -84,10 +84,6 @@ fn num(value: &Value) -> i64 {
     value.as_i64().unwrap_or_default()
 }
 
-fn flag(value: &Value) -> bool {
-    value.as_bool().unwrap_or_else(|| num(value) != 0)
-}
-
 fn list(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
@@ -122,14 +118,6 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .as_str()
         .filter(|s| !s.is_empty())
         .with_context(|| format!("缺少 {key}"))
-}
-
-fn dungeon_key(save: &Value) -> &'static str {
-    if flag(&save["status"]["isRift"]) {
-        "rift"
-    } else {
-        "main"
-    }
 }
 
 fn set_squad(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
@@ -215,7 +203,7 @@ fn battle_uuid(ctx: &mut Context<'_>, node: &str) -> String {
 
 fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     let index = req["squadIdx"].as_i64().context("缺少出战编队")?;
-    let dungeon = dungeon_key(&ctx.save);
+    let dungeon = ctx.active_dungeon();
     let day = num(&ctx.save[dungeon]["game"]["day"]);
     ensure!(day > 0, "演算尚未开始");
     ensure!(
@@ -408,7 +396,7 @@ fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     ensure!(monthly == !month.is_empty(), "沙洲遗闻战斗结算入口不匹配");
     let dungeon = field(&pending, "dungeon")?;
     ensure!(
-        dungeon == dungeon_key(&ctx.save) && pending["day"] == ctx.save[dungeon]["game"]["day"],
+        dungeon == ctx.active_dungeon() && pending["day"] == ctx.save[dungeon]["game"]["day"],
         "沙洲遗闻战斗已跨日"
     );
     let output = &req["sandboxV2Data"];

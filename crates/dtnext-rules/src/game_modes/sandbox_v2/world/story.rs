@@ -497,10 +497,7 @@ fn gate_destroyed(ctx: &Context<'_>, node: &str) -> bool {
 }
 
 fn enabled(ctx: &Context<'_>) -> bool {
-    ctx.topic == "sandbox_1"
-        && !["isGuide", "isChallenge", "isRift"]
-            .into_iter()
-            .any(|key| flag(&ctx.save["status"][key]))
+    ctx.topic == "sandbox_1" && ctx.ordinary_main(ctx.active_dungeon())
 }
 
 fn has_answer_suffix(choice: &str) -> bool {

@@ -17,7 +17,7 @@
 //!   目标语种的干员/NPC设置，仅更新支持者，并写 status.globalVoiceLan；
 //! - changeMarkStar：预检全部值为 0/1，再按 charId 写 starMark（请求键 set，兼容 chrIdDict）；
 //! - lockChar / sellChar：2.7 客户端数据模型无 locked 字段、官方已下架出售，均为校验空操作。
-use dtnext_data::{Package, Record};
+use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -75,6 +75,40 @@ pub struct CharCostItem {
     /// 物品类型名（MATERIAL / GOLD ...）。
     pub ty: String,
     pub count: i64,
+}
+
+pub(crate) fn cost_items<'a>(
+    package: &'a Package,
+    list: List<'a>,
+) -> impl Iterator<Item = CharCostItem> + 'a {
+    (0..list.len()).filter_map(move |index| {
+        let item = list.table(index)?;
+        let count = item.i64("Count").unwrap_or(0);
+        (count > 0).then(|| CharCostItem {
+            id: item.str("Id").unwrap_or_default().to_owned(),
+            ty: package
+                .enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0))
+                .unwrap_or("MATERIAL")
+                .to_owned(),
+            count,
+        })
+    })
+}
+
+pub(crate) fn merge_costs(
+    costs: &mut Vec<CharCostItem>,
+    additions: impl IntoIterator<Item = CharCostItem>,
+) {
+    for item in additions {
+        if let Some(existing) = costs
+            .iter_mut()
+            .find(|existing| existing.id == item.id && existing.ty == item.ty)
+        {
+            existing.count += item.count;
+        } else {
+            costs.push(item);
+        }
+    }
 }
 
 pub(crate) fn char_key(inst: i64) -> String {
@@ -348,27 +382,7 @@ fn skill_upgrade_plan(
         let Some(costs) = entry.list("LvlUpCost") else {
             continue;
         };
-        for index in 0..costs.len() {
-            let Some(item) = costs.table(index) else {
-                continue;
-            };
-            let id = item.str("Id").unwrap_or_default().to_string();
-            let ty = package
-                .enum_name(ITEM_TYPE_ENUM, item.i64("Type").unwrap_or(0))
-                .unwrap_or("MATERIAL")
-                .to_string();
-            let count = item.i64("Count").unwrap_or(0);
-            if count <= 0 {
-                continue;
-            }
-            match merged
-                .iter_mut()
-                .find(|cost| cost.id == id && cost.ty == ty)
-            {
-                Some(cost) => cost.count += count,
-                None => merged.push(CharCostItem { id, ty, count }),
-            }
-        }
+        merge_costs(&mut merged, cost_items(package, costs));
     }
     Some(SkillUpgradePlan {
         costs: merged,

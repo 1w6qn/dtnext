@@ -4385,7 +4385,7 @@ async fn handle_inner(
         | Handler::FifthAnnivExplorePass
         | Handler::FifthAnnivExploreSettle
         | Handler::FifthAnnivExploreGiveUp => {
-            fifth_anniv_routes::dispatch(&state, &uid, &path, &body, clock, endpoint.status).await
+            fifth_anniv_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart | Handler::ActivityFootballBattleFinish => {
             football_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await

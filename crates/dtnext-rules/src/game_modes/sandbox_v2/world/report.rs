@@ -1,12 +1,9 @@
-use super::{flag, number, Context};
+use super::{number, Context};
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 pub(super) fn add_score(ctx: &mut Context<'_>, key: &str, score: i64) {
-    if score > 0
-        && !flag(&ctx.save["status"]["isGuide"])
-        && !flag(&ctx.save["status"]["isChallenge"])
-    {
+    if score > 0 && ctx.ordinary_mode() {
         let current = number(&ctx.private["world"]["score"][key]);
         ctx.private["world"]["score"][key] = json!(current.saturating_add(score));
     }
@@ -52,7 +49,7 @@ pub(super) fn assess(ctx: &mut Context<'_>, day: i64) -> Result<()> {
     let mut token = 0;
     let mut cent = number(&ctx.save["tech"]["cent"]);
     let mut coin = 0;
-    if !flag(&ctx.save["status"]["isChallenge"]) && !flag(&ctx.save["status"]["isGuide"]) {
+    if ctx.ordinary_mode() {
         let threshold = number(&ctx.data["gameConst"]["techProgressScore"]).max(1);
         let bank = number(&ctx.save["tech"]["token"]);
         let spent = ctx.save["tech"]["unlock"]

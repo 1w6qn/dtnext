@@ -1,4 +1,4 @@
-use super::{MAIL_ROW_PREFIX, MAIL_SEQ_KEY};
+use super::next_mail_id;
 use crate::ShardWorker;
 use dtnext_core::ops_mail::{MailError, MailOperation};
 use dtnext_rules::mail::{MailItem, MailReward, MailTemplate, TYPE_FROM_SYSTEM};
@@ -12,11 +12,6 @@ const MAX_INBOX: usize = 1000;
 fn storage(error: impl std::fmt::Debug) -> MailError {
     tracing::warn!(?error, "operator mailbox storage failed");
     MailError::Unavailable
-}
-
-fn next_id(next: &mut i64) -> Result<i64, MailError> {
-    *next = next.checked_add(1).ok_or(MailError::Unavailable)?;
-    Ok(*next)
 }
 
 impl ShardWorker {
@@ -157,24 +152,13 @@ impl ShardWorker {
         let mut next = self.mail_sequence().map_err(storage)?;
         let mut list = match self.mail_row(uid).map_err(storage)? {
             Some(list) => list,
-            None => {
-                let mut initial = Vec::new();
-                for template in &self.resources.mail_seed {
-                    initial.push(MailItem::from_template(
-                        uid,
-                        next_id(&mut next)?,
-                        template,
-                        now,
-                    ));
-                }
-                initial
-            }
+            None => self.mail_prepare_seed(uid, now, &mut next).map_err(storage)?,
         };
         if list.len() >= MAX_INBOX {
             return Err(MailError::Conflict("邮箱达到运营写入上限"));
         }
         next = next.max(list.iter().map(|mail| mail.mail_id).max().unwrap_or(0));
-        let id = next_id(&mut next)?;
+        let id = next_mail_id(&mut next).map_err(storage)?;
         let template = MailTemplate {
             mail_type: TYPE_FROM_SYSTEM.to_owned(),
             from: dtnext_rules::mail::RHODES_ISLAND_SENDER_ID.to_owned(),
@@ -187,21 +171,8 @@ impl ShardWorker {
         list.push(MailItem::from_template(uid, id, &template, now));
         // 行、序号和发件回执同时落盘；发信不改玩家资产，领取继续走原事务。
         let receipt = json!({"id":id, "digest":digest, "createdAt":now, "requestId":request_id});
-        self.store
-            .as_ref()
-            .ok_or(MailError::Unavailable)?
-            .aux_apply_durable(&[
-                (
-                    format!("{MAIL_ROW_PREFIX}{uid}"),
-                    serde_json::to_vec(&list).map_err(storage)?,
-                ),
-                (
-                    MAIL_SEQ_KEY.to_owned(),
-                    serde_json::to_vec(&id).map_err(storage)?,
-                ),
-                (receipt_key, serde_json::to_vec(&receipt).map_err(storage)?),
-            ])
-            .map_err(storage)?;
+        let receipt = (receipt_key, serde_json::to_vec(&receipt).map_err(storage)?);
+        self.mail_save_delivery(uid, &list, Some(id), Some(receipt)).map_err(storage)?;
         tracing::info!(
             uid,
             mail_id = id,

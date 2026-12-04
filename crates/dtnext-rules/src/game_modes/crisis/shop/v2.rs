@@ -135,10 +135,6 @@ impl PermanentCatalog {
         }
     }
 
-    pub(super) fn matches_key(&self, v2: bool, local: &str, requested: &str) -> bool {
-        self.native_id(v2, local) == Some(requested) || local == requested
-    }
-
     pub(super) fn native_id(&self, v2: bool, local: &str) -> Option<&str> {
         if v2 {
             Some(self.shop_keys.get(local)?.official_id.as_str())

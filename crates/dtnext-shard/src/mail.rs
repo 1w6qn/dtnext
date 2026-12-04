@@ -20,11 +20,16 @@ enum MailReplyKind {
     Remove,
 }
 
-impl ShardWorker {
-    // ---------- 邮件（状态库 aux 行 "mail:<uid>"；替代原 reactor 侧 data/mails.json） ----------
+fn next_mail_id(sequence: &mut i64) -> Result<i64, ShardError> {
+    *sequence = sequence
+        .checked_add(1)
+        .ok_or_else(|| ShardError::internal("邮件编号已用尽"))?;
+    Ok(*sequence)
+}
 
+impl ShardWorker {
     /// 读邮箱行；缺行返回 None（= 该账号尚未初始化）。
-    fn mail_row(&mut self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
+    fn mail_row(&self, uid: &str) -> Result<Option<Vec<MailItem>>, ShardError> {
         let Some(store) = self.store.as_ref() else {
             return Err(ShardError::unavailable("邮件存储需要分片持久化"));
         };
@@ -38,18 +43,6 @@ impl ShardWorker {
             Ok(list) => Ok(Some(list)),
             Err(err) => Err(ShardError::internal(format!("邮件存储损坏：{err}"))),
         }
-    }
-
-    /// 写邮箱行（整行覆盖；邮件量小，按行写即可）。
-    fn mail_save_row(&mut self, uid: &str, list: &[MailItem]) -> Result<(), ShardError> {
-        let bytes = serde_json::to_vec(list)
-            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
-        let Some(store) = self.store.as_ref() else {
-            return Err(ShardError::unavailable("邮件存储需要分片持久化"));
-        };
-        store
-            .aux_set(&format!("{MAIL_ROW_PREFIX}{uid}"), &bytes)
-            .map_err(anyhow_to_shard)
     }
 
     /// 取邮箱行；首次访问按种子模板生成（跨账号单调 mailId，最小 1000000）。
@@ -66,32 +59,51 @@ impl ShardWorker {
         let store = self.store.as_ref()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
         let sequence = store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)?
-            .and_then(|bytes| serde_json::from_slice::<i64>(&bytes).ok());
+            .map(|bytes| serde_json::from_slice::<i64>(&bytes))
+            .transpose().map_err(|err| ShardError::internal(format!("decode mail sequence: {err}")))?;
         Ok(sequence.unwrap_or(999_999).max(999_999))
     }
 
-    fn mail_seed_row(&mut self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
-        let base = self.mail_sequence()?;
-        let mut next = base;
+    fn mail_prepare_seed(
+        &self,
+        uid: &str,
+        now: i64,
+        next: &mut i64,
+    ) -> Result<Vec<MailItem>, ShardError> {
         let mut list = Vec::with_capacity(self.resources.mail_seed.len());
         for template in &self.resources.mail_seed {
-            next += 1;
-            list.push(MailItem::from_template(uid, next, template, now));
-        }
-        self.mail_save_row(uid, &list)?;
-        if next != base {
-            if let Some(store) = self.store.as_ref() {
-                match serde_json::to_vec(&next) {
-                    Ok(bytes) => {
-                        if let Err(err) = store.aux_set(MAIL_SEQ_KEY, &bytes) {
-                            tracing::warn!(error = %err, "persist mail id counter failed");
-                        }
-                    }
-                    Err(err) => tracing::warn!(error = %err, "encode mail id counter failed"),
-                }
-            }
+            list.push(MailItem::from_template(uid, next_mail_id(next)?, template, now));
         }
         Ok(list)
+    }
+
+    fn mail_seed_row(&self, uid: &str, now: i64) -> Result<Vec<MailItem>, ShardError> {
+        let mut next = self.mail_sequence()?;
+        let list = self.mail_prepare_seed(uid, now, &mut next)?;
+        self.mail_save_delivery(uid, &list, (!list.is_empty()).then_some(next), None)?;
+        Ok(list)
+    }
+
+    fn mail_save_delivery(
+        &self,
+        uid: &str,
+        list: &[MailItem],
+        sequence: Option<i64>,
+        receipt: Option<(String, Vec<u8>)>,
+    ) -> Result<(), ShardError> {
+        let row = serde_json::to_vec(list)
+            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
+        let mut rows = vec![(format!("{MAIL_ROW_PREFIX}{uid}"), row)];
+        if let Some(sequence) = sequence {
+            let counter = serde_json::to_vec(&sequence)
+                .map_err(|err| ShardError::internal(format!("encode mail sequence: {err}")))?;
+            rows.push((MAIL_SEQ_KEY.to_owned(), counter));
+        }
+        rows.extend(receipt);
+        self.store.as_ref()
+            .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?
+            .aux_apply_durable(&rows)
+            .map_err(anyhow_to_shard)
     }
 
     fn mail_deliver_collection_refunds(
@@ -109,7 +121,7 @@ impl ShardWorker {
         let refunds = collection::take_refunds(&mut prepared)?;
         let mut next = self.mail_sequence()?.max(list.iter().map(|mail| mail.mail_id).max().unwrap_or(0));
         for refund in refunds {
-            next = next.checked_add(1).ok_or_else(|| ShardError::internal("邮件编号已用尽"))?;
+            let id = next_mail_id(&mut next)?;
             let template = dtnext_rules::mail::MailTemplate {
                 mail_type: dtnext_rules::mail::TYPE_FROM_SYSTEM.to_owned(),
                 from: dtnext_rules::mail::RHODES_ISLAND_SENDER_ID.to_owned(),
@@ -118,7 +130,7 @@ impl ShardWorker {
                 items: vec![dtnext_rules::mail::MailReward::new("4001", refund.count, "GOLD")],
                 ..Default::default()
             };
-            list.push(MailItem::from_template(uid, next, &template, refund.created_at));
+            list.push(MailItem::from_template(uid, id, &template, refund.created_at));
         }
 
         let row = serde_json::to_vec(&list).map_err(|err| ShardError::internal(err.to_string()))?;

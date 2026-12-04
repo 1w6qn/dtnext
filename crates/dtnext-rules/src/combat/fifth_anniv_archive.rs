@@ -7,11 +7,9 @@ use serde_json::{json, Map, Value};
 use crate::activity_checkin::year5;
 use crate::battle::COMPLETE_STATE;
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::fifth_anniv::{ArchiveClaim, Outcome};
 use crate::grant::{grant_rewards, grant_rewards_with_chars, RewardBundle};
-use crate::{GrantedItem, RuleError};
-
-pub const ENTRY_PATH: &str = "/mainline/enterCharVoiceRecord";
-pub const CLAIM_PATH: &str = "/mainline/confirmCharVoiceRecordReward";
+use crate::RuleError;
 
 const TOPIC: &str = "mission_archive_main_14";
 const ARCHIVE_PATH: &[&str] = &["mainline", "charVoiceRecord", TOPIC];
@@ -107,13 +105,6 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-fn request_id<'a>(body: &'a Value, field: &str) -> Result<&'a str, RuleError> {
-    body.get(field)
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RuleError::bad_request(format!("缺少尘封密室 {field}")))
-}
-
 fn clip_character(node: Record<'_>) -> Result<&str, RuleError> {
     node.list("Clips")
         .and_then(|clips| clips.table(0))
@@ -126,10 +117,13 @@ pub fn handle(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    path: &str,
-    body: &Value,
-) -> Result<Value, RuleError> {
-    if request_id(body, "topicId")? != TOPIC {
+    topic_id: &str,
+    claim: &ArchiveClaim,
+) -> Result<Outcome, RuleError> {
+    if topic_id.is_empty() {
+        return Err(RuleError::bad_request("缺少尘封密室 topicId"));
+    }
+    if topic_id != TOPIC {
         return Err(RuleError::bad_request("未知的尘封密室主题"));
     }
     let topic = topic(package).ok_or_else(|| RuleError::bad_request("尘封密室未开放"))?;
@@ -141,29 +135,31 @@ pub fn handle(
         .list("Nodes")
         .ok_or_else(|| RuleError::internal("尘封密室节点配置缺失"))?;
     let entered = archive.get("confirmEnterReward").and_then(Value::as_bool) == Some(true);
-    let reward = match path {
-        ENTRY_PATH if entered => Vec::new(),
-        ENTRY_PATH => {
+    let outcome = match claim {
+        ArchiveClaim::Entry if entered => Outcome::ArchiveEntered(Vec::new()),
+        ArchiveClaim::Entry => {
             let node = definitions
                 .table(0)
                 .ok_or_else(|| RuleError::internal("尘封密室入口奖励配置缺失"))?;
             let bundle = RewardBundle::new(clip_character(node)?, 1, "CHAR");
             let result = grant_rewards_with_chars(&mut draft, package, now, &[bundle])?;
             archive.insert("confirmEnterReward".to_owned(), json!(true));
-            result.reward_items
+            Outcome::ArchiveEntered(result.reward_items)
         }
-        CLAIM_PATH => {
-            let node_id = request_id(body, "nodeId")?;
+        ArchiveClaim::Node(node_id) => {
+            if node_id.is_empty() {
+                return Err(RuleError::bad_request("缺少尘封密室 nodeId"));
+            }
             let node = (0..definitions.len())
                 .filter_map(|index| definitions.table(index))
-                .find(|node| node.str("NodeId") == Some(node_id))
+                .find(|node| node.str("NodeId") == Some(node_id.as_str()))
                 .ok_or_else(|| RuleError::bad_request("未知的尘封密室节点"))?;
             let status = archive
                 .get_mut("nodes")
-                .and_then(|nodes| nodes.get_mut(node_id))
+                .and_then(|nodes| nodes.get_mut(node_id.as_str()))
                 .ok_or_else(|| RuleError::internal("尘封密室节点状态缺失"))?;
             match status.as_i64() {
-                Some(CLAIMED) => Vec::new(),
+                Some(CLAIMED) => Outcome::ArchiveNodeClaimed(Vec::new()),
                 Some(UNLOCKED) if entered => {
                     let character = clip_character(node)?;
                     let token = package
@@ -181,14 +177,13 @@ pub fn handle(
                         &[RewardBundle::new(token, 1, "MATERIAL")],
                     )?;
                     *status = json!(CLAIMED);
-                    items.iter().map(GrantedItem::to_json).collect()
+                    Outcome::ArchiveNodeClaimed(items)
                 }
                 _ => return Err(RuleError::bad_request("尘封密室节点尚不可领取")),
             }
         }
-        _ => return Err(RuleError::bad_request("未知的尘封密室操作")),
     };
     draft.set_value(ARCHIVE_PATH, Value::Object(archive))?;
     *state = draft;
-    Ok(json!({ "reward": reward }))
+    Ok(outcome)
 }

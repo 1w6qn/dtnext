@@ -3,7 +3,8 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
 use super::{
-    list, number, stage, string, Context, GAME_FINISH, GAP_REPORT, INIT_GAP, IN_BATTLE, NORM_GAP,
+    bag, list, number, stage, string, BagSlot, Context, GAME_FINISH, GAP_REPORT, INIT_GAP,
+    IN_BATTLE, NORM_GAP,
 };
 
 const CONSTRUCTION_BASE_DESTROYED: i64 = 2;
@@ -304,7 +305,7 @@ fn battle_bag(ctx: &Context<'_>, snapshot: &Value) -> Result<Value> {
     let items = snapshot["itemSave"]
         .as_array()
         .context("缺少建设物资快照")?;
-    let mut bag = json!({"coin": {}, "material": {}, "recipe": [], "relic": [], "trap": {}});
+    let mut bag = bag::empty();
     let mut seen = BTreeSet::new();
     for item in items {
         let id = string(item, "itemId")?;
@@ -314,15 +315,11 @@ fn battle_bag(ctx: &Context<'_>, snapshot: &Value) -> Result<Value> {
         if count == 0 {
             continue;
         }
-        match kind {
-            "COIN" => bag["coin"][id] = json!(count),
-            "FOODMAT" | "SPECIALMAT" | "BUILDINGMAT" | "PRODUCT" => {
-                bag["material"][id] = json!(count)
-            }
-            "BUILDING" | "ANIMAL" | "TACTICAL" | "TOOLKIT" => bag["trap"][id] = json!(count),
-            "RECIPE" => super::add_unique(&mut bag["recipe"], json!(id))?,
-            "RELIC" => super::add_unique(&mut bag["relic"], json!(id))?,
-            _ => anyhow::bail!("建设物资类型无效 {kind}"),
+        let slot = BagSlot::for_label(kind).with_context(|| format!("建设物资类型无效 {kind}"))?;
+        if slot.is_collection() {
+            super::add_unique(&mut bag[slot.key()], json!(id))?;
+        } else {
+            bag[slot.key()][id] = json!(count);
         }
     }
     let order = &snapshot["relicItemOrder"];

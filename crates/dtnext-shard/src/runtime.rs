@@ -629,8 +629,8 @@ pub(super) fn run_shard(
             } => {
                 let _ = reply.send(worker.claim_mainline_bp(&uid, now, &activity_id, claim));
             }
-            ShardRequest::FifthAnniv { uid, now, path, body, reply } => {
-                let _ = reply.send(worker.fifth_anniv(&uid, now, &path, &body));
+            ShardRequest::FifthAnniv { uid, now, command, reply } => {
+                let _ = reply.send(worker.fifth_anniv(&uid, now, &command));
             }
             ShardRequest::ConfirmMission {
                 uid,

@@ -435,11 +435,7 @@ pub(super) fn finish_world(
             ctx.save["status"]["state"] = json!(3);
         }
     }
-    if succeeded
-        && dungeon == "main"
-        && !flag(&ctx.save["status"]["isGuide"])
-        && !flag(&ctx.save["status"]["isChallenge"])
-    {
+    if succeeded && ctx.ordinary_main(dungeon) {
         for id in strings(&pending["operators"]) {
             ctx.record_battle_operator(id);
         }

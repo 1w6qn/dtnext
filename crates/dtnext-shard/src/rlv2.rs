@@ -842,31 +842,18 @@ impl ShardWorker {
         now: i64,
         count: Option<i64>,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::rlv2::bank_withdraw(&mut player.player, &package, count)
-                .map_err(ShardError::from)?
-        };
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "count": count })).unwrap_or_default();
-            self.log_record(now, uid, OP_RLV2_BANK_WITHDRAW, &payload);
-        }
-        tracing::info!(changed, count, "rlv2 bankWithdraw");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::rlv2_bank_withdraw_body(part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_rlv2_progression_request(
+            uid, now, OP_RLV2_BANK_WITHDRAW, serde_json::json!({ "count": count }),
+            |player, package| {
+                let changed = dtnext_rules::rlv2::bank_withdraw(&mut player.player, package, count)?;
+                tracing::info!(changed, count, "rlv2 bankWithdraw");
+                let part = player.take_delta_part();
+                Ok((changed, ShardReply {
+                    bytes: Bytes::from(response::rlv2_bank_withdraw_body(part.as_bytes())),
+                    gzip: false,
+                }))
+            },
+        )
     }
 
     /// /rlv2/confirmTraderReturn：发放商人返回礼物并清 status。
