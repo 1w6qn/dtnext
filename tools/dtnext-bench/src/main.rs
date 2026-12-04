@@ -9,8 +9,8 @@ use http_body_util::{BodyExt, Full};
 use hyper::Request;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
-use serde::Deserialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 type BenchClient = Client<hyper_util::client::legacy::connect::HttpConnector, Full<Bytes>>;
 
@@ -63,6 +63,9 @@ struct Args {
     /// 全局限速：每秒总请求数（0 = 不限）；用于按真实客户端轮询频率压测
     #[arg(long, default_value_t = 0)]
     rate: u64,
+    /// 将预热和正式测量统计另存为 JSON，延迟单位为微秒
+    #[arg(long)]
+    json_out: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,11 +119,33 @@ fn parse_headers(raw: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct PhaseStats {
     ok: u64,
     failed: u64,
-    elapsed: f64,
-    per_op: Vec<Histogram<u64>>,
+    elapsed_seconds: f64,
+    rps: f64,
+    operations: Vec<OperationStats>,
+}
+
+#[derive(Serialize)]
+struct OperationStats {
+    name: String,
+    ok: u64,
+    failed: u64,
+    rps: f64,
+    #[serde(flatten)]
+    latency: Option<Latency>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Latency {
+    p50_us: u64,
+    p90_us: u64,
+    p99_us: u64,
+    max_us: u64,
 }
 
 #[tokio::main]
@@ -131,21 +156,24 @@ async fn main() -> anyhow::Result<()> {
     let schedule = Arc::new(schedule);
     let client: BenchClient = Client::builder(TokioExecutor::new()).build_http();
 
-    if args.warmup > 0 {
+    let warmup = if args.warmup > 0 {
         let warm = run_phase(
             &args,
             &client,
             Arc::clone(&ops),
             Arc::clone(&schedule),
-            false,
+            args.json_out.is_some(),
             Duration::from_secs(args.warmup),
         )
         .await;
         println!(
             "warmup: ok={} failed={} elapsed={:.2}s",
-            warm.ok, warm.failed, warm.elapsed
+            warm.ok, warm.failed, warm.elapsed_seconds
         );
-    }
+        Some(warm)
+    } else {
+        None
+    };
     let stats = run_phase(
         &args,
         &client,
@@ -156,31 +184,27 @@ async fn main() -> anyhow::Result<()> {
     )
     .await;
 
-    let elapsed = stats.elapsed.max(0.001);
     println!(
         "ok={} failed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
         stats.ok,
         stats.failed,
-        elapsed,
-        stats.ok as f64 / elapsed,
+        stats.elapsed_seconds,
+        stats.rps,
         ops.len(),
         args.uid_count
     );
-    for (idx, op) in ops.iter().enumerate() {
-        let hist = &stats.per_op[idx];
-        if hist.is_empty() {
+    for op in &stats.operations {
+        let Some(latency) = &op.latency else {
             continue;
-        }
+        };
         println!(
             "{:<18} ok={:<8} rps={:<9.0} p50={:>6}us p90={:>6}us p99={:>6}us max={:>7}us",
-            op.name,
-            hist.len(),
-            hist.len() as f64 / elapsed,
-            hist.value_at_quantile(0.50),
-            hist.value_at_quantile(0.90),
-            hist.value_at_quantile(0.99),
-            hist.max()
+            op.name, op.ok, op.rps, latency.p50_us, latency.p90_us, latency.p99_us, latency.max_us
         );
+    }
+    if let Some(path) = &args.json_out {
+        let report = json!({"warmup": warmup, "measurement": stats});
+        std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
     }
     Ok(())
 }
@@ -245,7 +269,11 @@ async fn run_phase(
             .collect::<Vec<_>>(),
     ));
     let ok = Arc::new(AtomicU64::new(0));
-    let failed = Arc::new(AtomicU64::new(0));
+    let failed = Arc::new(
+        (0..ops.len())
+            .map(|_| AtomicU64::new(0))
+            .collect::<Vec<_>>(),
+    );
     let issued = Arc::new(AtomicU64::new(0));
     let uid_seq = Arc::new(AtomicU64::new(0));
     let uid_count = (args.uid_count > 0).then_some(args.uid_count);
@@ -302,7 +330,7 @@ async fn run_phase(
                 let req = match builder.body(Full::new(op.body.clone())) {
                     Ok(req) => req,
                     Err(_) => {
-                        failed.fetch_add(1, Ordering::Relaxed);
+                        failed[op_idx].fetch_add(1, Ordering::Relaxed);
                         break;
                     }
                 };
@@ -320,11 +348,11 @@ async fn run_phase(
                                 }
                             }
                         } else {
-                            failed.fetch_add(1, Ordering::Relaxed);
+                            failed[op_idx].fetch_add(1, Ordering::Relaxed);
                         }
                     }
                     Err(_) => {
-                        failed.fetch_add(1, Ordering::Relaxed);
+                        failed[op_idx].fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
@@ -333,12 +361,30 @@ async fn run_phase(
     for task in tasks {
         let _ = task.await;
     }
-    let elapsed = start.elapsed().as_secs_f64().max(0.001);
-    let per_op = hist.lock().map(|guard| guard.clone()).unwrap_or_default();
+    let elapsed_seconds = start.elapsed().as_secs_f64().max(0.001);
+    let ok = ok.load(Ordering::Relaxed);
+    let operations: Vec<_> = ops
+        .iter()
+        .zip(hist.lock().expect("histograms").iter())
+        .zip(failed.iter())
+        .map(|((op, hist), failures)| OperationStats {
+            name: op.name.clone(),
+            ok: hist.len(),
+            failed: failures.load(Ordering::Relaxed),
+            rps: hist.len() as f64 / elapsed_seconds,
+            latency: (!hist.is_empty()).then(|| Latency {
+                p50_us: hist.value_at_quantile(0.50),
+                p90_us: hist.value_at_quantile(0.90),
+                p99_us: hist.value_at_quantile(0.99),
+                max_us: hist.max(),
+            }),
+        })
+        .collect();
     PhaseStats {
-        ok: ok.load(Ordering::Relaxed),
-        failed: failed.load(Ordering::Relaxed),
-        elapsed,
-        per_op,
+        ok,
+        failed: operations.iter().map(|op| op.failed).sum(),
+        elapsed_seconds,
+        rps: ok as f64 / elapsed_seconds,
+        operations,
     }
 }
