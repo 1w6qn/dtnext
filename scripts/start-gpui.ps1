@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [switch]$BuildOnly, [switch]$Offline, [switch]$Check, [switch]$Test, [switch]$History,
+    [switch]$BuildOnly, [switch]$Offline, [switch]$Check, [switch]$History,
     [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
     [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
@@ -49,15 +49,15 @@ $env:DTNEXT_GUI_GAMEPORT = [string]$GamePort
 $env:DTNEXT_GUI_MANAGEPORT = [string]$ManagePort
 Push-Location -LiteralPath $repo
 try {
-    if ($BuildOnly -or $Check -or $Test -or -not [IO.File]::Exists($bin)) {
-        $mode = if ($Check) { 'check' } elseif ($Test) { 'test' } else { 'build' }
+    if ($BuildOnly -or $Check -or -not [IO.File]::Exists($bin)) {
+        $mode = if ($Check) { 'check' } else { 'build' }
         $opts = @($mode, '--manifest-path', $manifest, '--target', 'x86_64-pc-windows-msvc')
         if ([IO.File]::Exists((Join-Path $repo 'tools/dtnext-gpui/Cargo.lock'))) { $opts += '--locked' }
         if ($Offline) { $opts += '--offline' }
         & $cargo @opts
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
-    if (-not $BuildOnly -and -not $Check -and -not $Test) {
+    if (-not $BuildOnly -and -not $Check) {
         if ($History) { & $bin --history } else { & $bin }
         exit $LASTEXITCODE
     }

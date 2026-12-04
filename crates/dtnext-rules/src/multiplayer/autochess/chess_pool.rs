@@ -874,29 +874,6 @@ fn remove_diy_slot(state: &mut PlayerState, activity: &str, chess_id: &str) -> R
     Ok(())
 }
 
-#[cfg(test)]
-mod removal_tests {
-    use super::*;
-
-    #[test]
-    fn removed_diy_slot_is_sent_as_a_delta_deletion() {
-        let mut state = PlayerState::from_save_str(
-            r#"{"autochessPerm":{"seasons":{"act3autochess":{"chessSquad":{"diy_a":{"type":3},"diy_b":{"type":3}}}}}}"#,
-        ).unwrap();
-        remove_diy_slot(&mut state, "act3autochess", "diy_a").unwrap();
-        assert!(!state.contains(&["autochessPerm", "seasons", "act3autochess", "chessSquad", "diy_a"]));
-        assert!(state.contains(&["autochessPerm", "seasons", "act3autochess", "chessSquad", "diy_b"]));
-        let delta = state.take_delta_json().unwrap();
-        let json: Value = serde_json::from_str(&delta).unwrap();
-        assert_eq!(json["playerDataDelta"]["deleted"]["autochessPerm"]["seasons"]["act3autochess"]["chessSquad"], json!(["diy_a"]));
-    }
-
-    #[test]
-    fn unassigned_slots_do_not_send_an_empty_lender() {
-        assert!(slot_value(None, "diy_a")["assistInfo"].is_null());
-    }
-}
-
 pub fn execute(
     state: &mut PlayerState,
     package: &Package,

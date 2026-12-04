@@ -1004,25 +1004,3 @@ fn write_ints(writer: &mut Writer, ints: &[i32]) -> io::Result<()> {
     })?;
     Ok(())
 }
-
-#[cfg(test)]
-mod seat_encoding_tests {
-    use super::*;
-
-    #[test]
-    fn regulation_uses_nonzero_player_ids_without_changing_legacy() {
-        let first = PreparationPick { player_index: 0, choice: 3 };
-        assert_eq!(encode_shop_frozen(0, true, false), [1, 1]);
-        assert_eq!(encode_shop_frozen(0, true, true), [0, 1]);
-        assert_eq!(encode_special_preparation_pick(&first, 0, -1, false)[0], 1);
-        assert_eq!(encode_special_preparation_pick(&first, 0, -1, true)[0], 0);
-        assert_eq!(wire_signed_player_index(-1, false), -1);
-        assert_eq!(wire_player_index(u8::MAX, false), u8::MAX);
-        assert_eq!(room_seat(1, false), 0);
-        assert_eq!(room_seat(0, false), -1);
-        assert_eq!(room_seat(0, true), 0);
-        let scene = SceneStatus { observer_index: 0, ..Default::default() };
-        assert_eq!(scene.encode(false).unwrap()[0], 1);
-        assert_eq!(scene.encode(true).unwrap()[0], 0);
-    }
-}

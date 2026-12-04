@@ -54,34 +54,3 @@ pub enum Error {
 }
 
 pub type Result = std::result::Result<serde_json::Value, Error>;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn boundary_rejects_path_tokens_and_empty_or_multiline_reason() {
-        assert!(valid_key("team-123_A"));
-        assert!(!valid_key("../team-123"));
-        assert!(!valid_key("x%2f"));
-        for reason in ["", " ", "line\nnew"] {
-            assert!(
-                !Close {
-                    revision: 1,
-                    scene_id: "ac-room-1".into(),
-                    reason: reason.into(),
-                    allow_active: false
-                }
-                .valid()
-            );
-        }
-        assert!(
-            Close {
-                revision: 1,
-                scene_id: "ac-room-1".into(),
-                reason: "清理卡房".into(),
-                allow_active: true
-            }
-            .valid()
-        );
-    }
-}

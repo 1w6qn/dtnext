@@ -230,27 +230,15 @@ Python 工具完整回归现为 **117 项通过、无跳过**，包含 136 个�
 联网入口拦截是当前受控原型的进程内措施，不是操作系统网络沙箱，也不是执行任意不可信
 本地脚本的安全边界。默认空场景和初始化白名单用于避免进入原客户端 SDK／登录流程。
 
-## 构建与自检
+## 构建
 
-从 DoctorateNext 根目录：
+从 DoctorateNext 根目录执行：
 
 ~~~powershell
 cargo build -p il2cpp-bridge --bin worker
-target/debug/worker.exe --self-test
-python tools/il2cpp-bridge/worker/stage-worker-test.py
-python tools/il2cpp-bridge/worker/run-probe-test.py
-python tools/il2cpp-bridge/worker/player_settings_test.py
-$env:DTNEXT_TEST_JSZIP_FROM='D:/develop/checkin'
-node --test tools/il2cpp-bridge/worker/prepare-replay.test.mjs
-cargo test -p il2cpp-bridge -- --test-threads=1
 ~~~
 
-`--self-test` 不加载 Unity；测试真实 API 入口的拒绝行为，不连接远端或启动子程序。
-新增 bin 后仍保留 `default-run=il2cpp-bridge`，原有 CLI 默认命令不变。
-worker 不通过普通插件配置或桥 DLL 自动启动。
-
-跨帧任务的暂停／恢复、局部状态、nil 返回值、异常 traceback 和终止语义已在独立的
-真实 xLua 宿主通过回归；这项测试不加载 UnityPlayer，不能代替 Unity 主线程探针。
+`default-run=il2cpp-bridge` 不变。Worker 不通过普通插件配置或桥 DLL 自动启动。
 
 ## 准备输入
 

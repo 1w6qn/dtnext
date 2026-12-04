@@ -1,3 +1,0 @@
-[mcp_servers.doctorate_next]
-command = "D:/develop/DoctorateNext/target/debug/il2cpp-bridge.exe"
-args = ["mcp"]

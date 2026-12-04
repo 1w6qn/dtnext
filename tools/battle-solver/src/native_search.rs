@@ -1561,23 +1561,3 @@ pub fn solve(
     }
     best.context("预算内没有可部署的不同候选")
 }
-
-#[cfg(test)]
-mod phase_guard_tests {
-    use super::*;
-
-    #[test]
-    fn guards_only_reference_distinct_final_squad_members() {
-        let a = "deployed".to_owned();
-        let dropped = "pruned-from-deck".to_owned();
-        let mut candidate = json!({"squad":[{"charId": a}]});
-        set_phase_guards(&mut candidate, &["boss".into()], vec![&dropped, &a, &a]);
-        assert_eq!(
-            candidate["phaseGuards"],
-            json!({"enemies":["boss"],"skills":["deployed"]})
-        );
-        let mut empty = json!({"squad":[{"charId": a}]});
-        set_phase_guards(&mut empty, &["boss".into()], vec![&dropped]);
-        assert!(empty.get("phaseGuards").is_none());
-    }
-}

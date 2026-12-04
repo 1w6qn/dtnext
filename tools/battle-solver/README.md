@@ -16,7 +16,7 @@ $worker = "D:/workers/v079/slot-0"
 ```
 
 - 关卡接受编号或 stageId。H8-4 的地图在 `obt/hard/level_hard_08-04.json`，也接受用双下划线展开目录的文件名，或直接指定该 JSON。
-- 存档接受 `troop.chars`、同步响应中的 `user.troop`、单个 troop 分区或[简化名单](examples/roster.json)。完整存档按当前形态枚举已解锁的技能和各自的专精，使用实际等级、精英阶段、潜能、信赖和已装模组。简化名单只搜索给出的技能。其 `phase`、`skillIndex` 从 0 开始，`skillLevel` 为实际 1 至 10 级，支持直接提供 `favorBattlePhase`。
+- 存档接受 `troop.chars`、同步响应中的 `user.troop`、单个 troop 分区或简化名单。完整存档按当前形态枚举已解锁的技能和各自的专精，使用实际等级、精英阶段、潜能、信赖和已装模组。简化名单只搜索给出的技能。其 `phase`、`skillIndex` 从 0 开始，`skillLevel` 为实际 1 至 10 级，支持直接提供 `favorBattlePhase`。
 - 缺省内容包跟随 `data/resources/current.json`，可用 `--package` 指定已索引内容包。[内容包说明](../../docs/data/01-tables.md)
 - `--max-squad`、`--max-actions`、`--max-seconds` 分别限制编队人数、玩家操作数与最后可操作的游戏秒数。`--max-evaluations` 限制快速评估的草案数，`--native-candidates` 限制原生候选数。可重复传入 `--verify-with`，每个路径必须是独立的 worker 副本。并行批次完成后即检查是否已达标。
 - `--json` 输出结构化结果。`--native-output` 可指定新的证据目录。目录下的 `solution.json` 保存最佳结果，每个评估目录保存当时提议的操作与原生报告。部署格的行、列从 0 开始，原点在左下角。
@@ -29,7 +29,7 @@ $worker = "D:/workers/v079/slot-0"
 
 ```powershell
 $env:DTNEXT_WORKER_SCRATCH = "D:/workers/low-scratch"
-.\target\release\battle-solver.exe realtime --input tools/battle-solver/examples/realtime-1-7.json --worker D:/workers/v079/slot-0 --output D:/evidence/realtime-01
+.\target\release\battle-solver.exe realtime --input D:/input/realtime.json --worker D:/workers/v079/slot-0 --output D:/evidence/realtime-01
 ```
 
 低完整性 Worker 需要已创建且带可继承 Low 完整性标签的临时目录。输出使用新目录。策略从空 Journal 开局，在每次 `ManualFrameTick` 前读取当前费用、可部署卡、原生可建造格、技能就绪状态和敌人位置。策略每拍最多提交一个部署或开技，原生引擎推进后核对队列，撤销该拍被推迟的提案。每次开技后须观察到就绪状态解除或换上新的干员实例，才允许再次开同一技能。
@@ -61,7 +61,7 @@ $env:DTNEXT_WORKER_SCRATCH = "D:/workers/low-scratch"
 
 地图带 `night` 标记时，视野会改变开局及战斗中的可部署格。计划格不可用时，已就绪的干员会改到附近可部署格。附近没有合适格子时，求解器可用关卡发放的骑士之徽照亮计划格。道具部署计入操作预算，实际牌组身份和落点写入操作表，并用普通原生回放复核。[长夜临光战场规则，修订 431462](https://prts.wiki/index.php?oldid=431462)
 
-在 317 名自有干员的存档上，以满生命三星为目标从空场生成 6 个草案，评估 2 个候选。首个候选只保住 1 点生命，求解器据此调整后半场开技。第二个候选独立复放后剩余生命 2/2，击败 39 名敌人，12 名平民全部抵达。V079 引擎共运行 3 次，搜索到验证用时 61.48 秒。12 人编队执行 61 步，游戏内用时 453.87 秒。其中一次需要在 65.133 秒主动撤退占格的魂灵之影，再部署玛恩纳。[该次求解的编队与操作表](examples/h8-4-v079.txt)
+在 317 名自有干员的存档上，以满生命三星为目标从空场生成 6 个草案，评估 2 个候选。首个候选只保住 1 点生命，求解器据此调整后半场开技。第二个候选独立复放后剩余生命 2/2，击败 39 名敌人，12 名平民全部抵达。V079 引擎共运行 3 次，搜索到验证用时 61.48 秒。12 人编队执行 61 步，游戏内用时 453.87 秒。其中一次需要在 65.133 秒主动撤退占格的魂灵之影，再部署玛恩纳。
 
 不提供 worker 时，轻量模拟对已建模的伤害、治疗、阻挡、费用和技能使用 0.25 秒步长，通关结果标为 `predicted`。使用完整存档时，默认技能和已建模的其他已解锁技能共享同一干员名额，求解器会分出部分评估预算尝试换技。遇到护送、动态符文、条件出兵或轻量模型无法解释的敌人能力时，求解器根据真实地图、可见排程和编队练度给出 `candidate`，并说明需要原生验证的部分。新指令可由匹配版本的游戏引擎执行，未知动态出兵以原生结算计数。输入中的无效地图坐标和损坏数值会报错。[战斗机制知识库](../../docs/kb/index.md#combat)
 
@@ -72,7 +72,7 @@ $env:DTNEXT_WORKER_SCRATCH = "D:/workers/low-scratch"
 轻量模拟支持按战斗、出兵波次或出兵片段时钟停驻的路线检查点。若敌人到达检查点时已超过指定时刻，就继续移动。原生搜索在给完整阵容评分时计入这些停驻时刻，复用各路线的预计抵达时间与可攻击区间。V079 的 LS-5 首个敌人在检查点等到出兵片段开始后 55 秒。[敌人移动规则，修订 455918](https://prts.wiki/index.php?title=敌人移动&oldid=455918)
 
 ```powershell
-.\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster tools/battle-solver/examples/roster.json
+.\target\release\battle-solver.exe --stage 1-7 --levels $levels --roster D:/input/roster.json
 ```
 
 `not-found` 表示预算内未达标，`unverified` 表示现有回放未能给出达标证明。达标返回退出码 0，未找到返回 1，待验证、资源不足或输入错误返回 2。原生搜索需要所选地图的场景和所用干员资源。条件出兵、额外路线和战中分支可能改变实际目标数，这时 `exactEnemyCount` 为 false，通关以原生结算为准。冻结阵容从同版皮肤表与形态表还原升变干员，使用基底实例和对应形态的技能。输入须使用自有干员。
@@ -96,7 +96,7 @@ $env:DTNEXT_WORKER_SCRATCH = "D:/workers/low-scratch"
 
 ## 活动关卡 DS-1
 
-2026 年 12 月 2 日使用国服 V080 和同一份 317 人存档，从 DS-1「小仙女」的实际出兵、地图和练度生成首个候选。8 人编队执行 7 次部署、7 次开技。生成和严格复放都在游戏内 114.30 秒击败 13 名敌人，3/3 生命、三星。正式求解入口共用 17.40 秒，另将导出的 BattleReplay 回读并重放，三星结算一致。[本次操作序列](examples/ds-1-v080.txt) · [活动公告](https://ak.hypergryph.com/news/4913)
+2026 年 12 月 2 日使用国服 V080 和同一份 317 人存档，从 DS-1「小仙女」的实际出兵、地图和练度生成首个候选。8 人编队执行 7 次部署、7 次开技。生成和严格复放都在游戏内 114.30 秒击败 13 名敌人，3/3 生命、三星。正式求解入口共用 17.40 秒，另将导出的 BattleReplay 回读并重放，三星结算一致。[活动公告](https://ak.hypergryph.com/news/4913)
 
 ```powershell
 .\target\release\battle-solver.exe --stage act56side_01 --package $v080Package --levels $levels --roster $player --verify-with $ds1Worker --low-latency --seed 17 --max-evaluations 1 --native-candidates 1 --export-dir tmp/ds-1-exports

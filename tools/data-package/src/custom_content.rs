@@ -14,15 +14,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 const MANIFEST: &str = "custom-content.json";
-const EXAMPLE_CONTENT: &str = include_str!("../../../config/custom-content.example.json");
-const EXAMPLE_LEVEL: &[u8] =
-    include_bytes!("../../battle-solver/examples/level_dtnext_lantern.json");
-const EXAMPLE_STORY: &str = "[name=\"渡灯\"]灯还亮着。潮退之前，沿着浮标走。\n[name=\"渡灯\"]过了最后一个浮标，我在对岸等你。\n";
 const UNITY_BUILDER: &[u8] = include_bytes!("../custom-content/DoctorateNextCustomBundles.cs");
 
 #[derive(Debug, Subcommand)]
 pub(super) enum Command {
-    /// 将原创示例工程写入新目录，并绑定所选基础包。
+    /// 创建空白自定义内容工程，并绑定所选基础包。
     Init {
         #[arg(long)]
         package: PathBuf,
@@ -188,31 +184,12 @@ pub(super) fn run(command: Command) -> Result<()> {
 
 fn init(package_path: &Path, project: &Path) -> Result<()> {
     let package = open_package(package_path)?;
-    let mut content: Value = serde_json::from_str(EXAMPLE_CONTENT)?;
-    content["base_content_hash"] = json!(&package.content_hash);
-    let manifest = json_bytes(&content)?;
-    package
-        .with_custom_content_bytes(&manifest)
-        .context("所选基础包不兼容示例工程")?;
-
-    publish::directory(project, |staging| {
-        write_file(staging, MANIFEST, &manifest)?;
-        write_file(
-            staging,
-            "levels/custom/level_dtnext_lantern.json",
-            EXAMPLE_LEVEL,
-        )?;
-        write_file(
-            staging,
-            "stories/custom/lantern_prologue.txt",
-            EXAMPLE_STORY.as_bytes(),
-        )?;
-        write_json(
-            staging,
-            "roster.json",
-            &json!([{"charId":"char_9901_lantern","phase":0,"level":1}]),
-        )
-    })?;
+    let content = json!({
+        "version": 1,
+        "base_content_hash": package.content_hash,
+        "records": [],
+    });
+    publish::directory(project, |staging| write_json(staging, MANIFEST, &content))?;
     println!("{}", json!({ "project": project }));
     Ok(())
 }

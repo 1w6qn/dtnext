@@ -1,7 +1,7 @@
 //! IL2CPP registrations owned by bridge-created threads. Existing game-thread
 //! registrations are borrowed and must never be detached by the bridge.
 use anyhow::{bail, Result};
-#[cfg(any(test, target_os = "android"))]
+#[cfg(target_os = "android")]
 use std::cell::RefCell;
 use std::ffi::c_void;
 
@@ -51,12 +51,12 @@ pub(super) fn scope(domain: Ptr, current: Current, attach: Attach, detach: Detac
     Ok(Scope { _owned: owned, _same_thread: std::marker::PhantomData })
 }
 
-#[cfg(any(test, target_os = "android"))]
+#[cfg(target_os = "android")]
 thread_local! {
     static OWNED: RefCell<Option<Registration>> = const { RefCell::new(None) };
 }
 
-#[cfg(any(test, target_os = "android"))]
+#[cfg(target_os = "android")]
 pub(super) fn attach(domain: Ptr, current: Current, attach: Attach, detach: Detach) -> Result<()> {
     if domain.is_null() {
         bail!("无法附着到空 IL2CPP domain");

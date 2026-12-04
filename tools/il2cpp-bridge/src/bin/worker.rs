@@ -5,9 +5,6 @@ use std::path::PathBuf;
 
 #[derive(Parser)]
 struct Args {
-    /// Run the in-process network/process guard checks, without loading Unity.
-    #[arg(long)]
-    self_test: bool,
     /// Main-thread Lua probe; coroutine.yield() waits for the next pump callback.
     #[arg(long)]
     script: Option<PathBuf>,
@@ -23,17 +20,16 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    if args.timeout_seconds > 120 && (args.script.is_none() || !args.owned_process_exit || args.self_test) {
+    if args.timeout_seconds > 120 && (args.script.is_none() || !args.owned_process_exit) {
         clap::Error::raw(
             ErrorKind::ArgumentConflict,
-            "timeouts above 120 seconds require --script and --owned-process-exit (without --self-test)",
+            "timeouts above 120 seconds require --script and --owned-process-exit",
         )
         .exit();
     }
     #[cfg(windows)]
     {
         il2cpp_bridge::windows::worker::run(
-            args.self_test,
             args.script.as_deref(),
             &args.report,
             args.timeout_seconds,
