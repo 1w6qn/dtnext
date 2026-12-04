@@ -3,13 +3,14 @@
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::{header::HeaderMap, Method, Response};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{
     json_ok, now_ms, only_get, only_post, query_param, require_read, timed, verify_csrf, ApiError,
     State,
 };
-use crate::backend::{Backend, CaptureEntry, CaptureIngest, CaptureQuery};
+use crate::backend::{Backend, CaptureIngest};
+use dtnext_core::capture::{CaptureQuery, MAX_LIST_LIMIT};
 
 pub(super) async fn route<B: Backend>(
     state: &State<B>,
@@ -48,7 +49,6 @@ pub(super) async fn route<B: Backend>(
 }
 
 const DEFAULT_CAPTURE_LIMIT: usize = 100;
-const MAX_CAPTURE_LIMIT: usize = 200;
 const MAX_INGEST_ITEMS: usize = 200;
 
 fn parse_query(query: &str) -> Result<CaptureQuery, ApiError> {
@@ -57,7 +57,7 @@ fn parse_query(query: &str) -> Result<CaptureQuery, ApiError> {
             .trim()
             .parse::<usize>()
             .map_err(|_| ApiError::invalid_param("limit 必须是正整数"))?
-            .clamp(1, MAX_CAPTURE_LIMIT),
+            .clamp(1, MAX_LIST_LIMIT),
         _ => DEFAULT_CAPTURE_LIMIT,
     };
     let offset = match query_param(query, "offset") {
@@ -83,11 +83,11 @@ fn parse_query(query: &str) -> Result<CaptureQuery, ApiError> {
         }
         _ => None,
     };
-    let since_seq = match query_param(query, "since") {
+    let since_cursor = match query_param(query, "since") {
         Some(raw) if !raw.trim().is_empty() => Some(
             raw.trim()
                 .parse::<u64>()
-                .map_err(|_| ApiError::invalid_param("since 必须是正整数序号"))?,
+                .map_err(|_| ApiError::invalid_param("since 必须是非负整数游标"))?,
         ),
         _ => None,
     };
@@ -97,39 +97,9 @@ fn parse_query(query: &str) -> Result<CaptureQuery, ApiError> {
         method,
         text,
         status_class,
-        since_seq,
+        since_cursor,
         source: query_param(query, "source").filter(|value| !value.trim().is_empty()),
     })
-}
-
-/// 列表省略正文，详情及导出按需附带。
-fn entry_json(entry: &CaptureEntry) -> Value {
-    json!({
-        "seq": entry.seq,
-        "source": entry.source,
-        "atMs": entry.at_ms,
-        "method": entry.method,
-        "path": entry.path,
-        "query": entry.query,
-        "status": entry.status,
-        "durationMs": entry.duration_ms,
-        "uid": entry.uid,
-        "userAgent": entry.user_agent,
-        "reqBytes": entry.req_bytes,
-        "respBytes": entry.resp_bytes,
-        "reqTruncated": entry.req_truncated,
-        "respTruncated": entry.resp_truncated,
-        "note": entry.note,
-    })
-}
-
-fn detail_json(entry: &CaptureEntry) -> Value {
-    let mut value = entry_json(entry);
-    if let Value::Object(map) = &mut value {
-        map.insert("reqBody".to_string(), json!(entry.req_body));
-        map.insert("respBody".to_string(), json!(entry.resp_body));
-    }
-    value
 }
 
 async fn list<B: Backend>(
@@ -140,19 +110,8 @@ async fn list<B: Backend>(
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     require_read(state, headers)?;
     let filter = parse_query(query)?;
-    let (items, stats) = timed(state.ctx.backend.capture_list(filter)).await?;
-    Ok(json_ok(
-        rid,
-        json!({
-            "items": items.iter().map(entry_json).collect::<Vec<_>>(),
-            "stats": {
-                "capacity": stats.capacity,
-                "stored": stats.stored,
-                "dropped": stats.dropped,
-                "lastSeq": stats.last_seq,
-            },
-        }),
-    ))
+    let page = timed(state.ctx.backend.capture_list(filter)).await?;
+    Ok(json_ok(rid, json!(page)))
 }
 
 async fn detail<B: Backend>(
@@ -166,7 +125,7 @@ async fn detail<B: Backend>(
         .parse()
         .map_err(|_| ApiError::invalid_param("序号必须是正整数"))?;
     match timed(state.ctx.backend.capture_get(seq)).await? {
-        Some(entry) => Ok(json_ok(rid, json!({ "item": detail_json(&entry) }))),
+        Some(entry) => Ok(json_ok(rid, json!({ "item": entry }))),
         None => Err(ApiError::not_found("该序号已不在抓包环中")),
     }
 }
@@ -177,24 +136,12 @@ async fn export<B: Backend>(
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     require_read(state, headers)?;
-    let query = CaptureQuery {
-        limit: MAX_CAPTURE_LIMIT,
-        ..Default::default()
-    };
-    let (items, stats) = timed(state.ctx.backend.capture_list(query)).await?;
-    Ok(json_ok(
-        rid,
-        json!({
-            "exportedAtMs": now_ms(),
-            "stats": {
-                "capacity": stats.capacity,
-                "stored": stats.stored,
-                "dropped": stats.dropped,
-                "lastSeq": stats.last_seq,
-            },
-            "items": items.iter().map(detail_json).collect::<Vec<_>>(),
-        }),
-    ))
+    let page = timed(state.ctx.backend.capture_export()).await?;
+    Ok(json_ok(rid, json!({
+        "exportedAtMs": now_ms(),
+        "stats": page.stats,
+        "items": page.items,
+    })))
 }
 
 async fn clear<B: Backend>(

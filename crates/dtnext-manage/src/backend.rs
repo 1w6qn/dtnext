@@ -3,6 +3,7 @@
 //! 实现方在 dtnext-bin（桥接 ShardRouter 的控制通道）。本 crate 不依赖 dtnext-shard，
 //! 便于 HTTP/鉴权层独立编译与审查。
 
+use dtnext_core::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use std::fmt;
 
 /// 单个分片的只读统计。
@@ -36,51 +37,6 @@ pub struct PlayerMeta {
     pub shard: usize,
     pub version: u64,
     pub partitions: Vec<String>,
-}
-
-/// 一条服务端抓包记录。body 已脱敏；超限/二进制只给 `*_truncated` 与 `note`。
-#[derive(Debug, Clone)]
-pub struct CaptureEntry {
-    pub seq: u64,
-    /// 来源：`server` 为本服游戏端口，其余为外部上报（如 `official-pc`）。
-    pub source: String,
-    pub at_ms: u64,
-    pub method: String,
-    pub path: String,
-    pub query: String,
-    pub status: u16,
-    pub duration_ms: u64,
-    pub uid: Option<String>,
-    pub user_agent: Option<String>,
-    pub req_bytes: usize,
-    pub resp_bytes: usize,
-    pub req_body: Option<String>,
-    pub resp_body: Option<String>,
-    pub req_truncated: bool,
-    pub resp_truncated: bool,
-    pub note: Option<String>,
-}
-
-/// 抓包环统计。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CaptureStats {
-    pub capacity: usize,
-    pub stored: usize,
-    pub dropped: u64,
-    pub last_seq: u64,
-}
-
-/// `GET /admin/v1/capture` 的查询条件（全部可选）。
-#[derive(Debug, Clone, Default)]
-pub struct CaptureQuery {
-    pub limit: usize,
-    pub offset: usize,
-    pub method: Option<String>,
-    pub text: Option<String>,
-    pub status_class: Option<u16>,
-    pub since_seq: Option<u64>,
-    /// 只返回指定来源。
-    pub source: Option<String>,
 }
 
 /// 外部抓包上报的单条记录（`POST /admin/v1/capture/ingest`）。
@@ -198,9 +154,10 @@ pub trait Backend: Send + Sync {
     ) -> Result<SaveImport, SaveImportError>;
 
     /// 服务端 HTTP 抓包（内存环，最新优先）+ 环统计。
-    async fn capture_list(&self, query: CaptureQuery) -> (Vec<CaptureEntry>, CaptureStats);
+    async fn capture_list(&self, query: CaptureQuery) -> CapturePage<CaptureSummary>;
+    async fn capture_export(&self) -> CapturePage<CaptureRecord>;
     /// 单条抓包详情（含 body）；序号已滑出环时返回 None。
-    async fn capture_get(&self, seq: u64) -> Option<CaptureEntry>;
+    async fn capture_get(&self, seq: u64) -> Option<CaptureRecord>;
     /// 清空抓包环，返回清除条数（只影响内存，不是游戏状态写入）。
     async fn capture_clear(&self) -> usize;
     /// 外部抓包上报（例如官方客户端进程内的抓包代理），返回写入条数。
