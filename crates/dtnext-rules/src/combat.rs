@@ -9,3 +9,4 @@ pub mod mainline_clue;
 pub mod mainss;
 pub mod quest;
 pub mod six_star;
+pub(crate) mod stage_progress;

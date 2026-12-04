@@ -9,7 +9,7 @@
 //!   拒绝时不写档、不发奖，按 SpecialStoryStageRewardResponse 只回 rewards 与 delta；
 //!   开放窗口未到的剧情关同样拒绝；首通把 state 置 3 并发放 `StageDropInfo.DisplayDetailRewards`
 //!   中 DropType∈{1,8} 的首通掉落（st_/act*_st0x 剧情关实测为 4002 至纯源石 ×1），
-//!   解锁链扫描已接入（crate::battle::scan_unlock_chain，只从本次结算关卡出发）；
+//!   以本次结算关卡为起点扫描解锁链；
 //! - getCowLevelReward：奖励声明在 StageTable.Stages[id].S_extraInfo[0].Rewards，
 //!   物品类型由 ItemTable.Items[id].ItemType 权威取值；任一物品缺定义整批拒发（fail-closed，
 //!   不写已领标记）；只有 cowLevel[id].fts > 0 且 rts <= 0 才可领取，只更新 rts；
@@ -535,10 +535,7 @@ pub fn finish_story_stage(
         draft.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 0)?;
         draft.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
     }
-    // 主线指针独立于关卡补建：已入档下关与无反向依赖的跨区起点同样可推进。
-    crate::battle::advance_main_stage_progress(&mut draft, package, now, stage_id)?;
-    // 解锁链：剧情关结算即 COMPLETE，锚点档位按 3 计算（参考实现 finishStoryStage 恒传 3）。
-    let unlock_stages = crate::battle::scan_unlock_chain(&mut draft, package, stage_id, 3, now)?;
+    let unlock_stages = super::stage_progress::on_stage_clear(&mut draft, package, stage_id, 3, now)?;
     crate::mainss::on_clear(&mut draft, package, stage_id, now, now)?;
     crate::mainss::record_special_story(&mut draft, package, stage_id, now)?;
     if stage.zone_id == crate::activity_checkin::year5::ZONE_ID {

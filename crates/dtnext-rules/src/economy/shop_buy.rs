@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use crate::calendar::civil_from_days;
 use crate::grant::{merge_item, RewardBundle};
 use crate::item::{is_consumable_type, status_field};
-use crate::shop::{bought_count, good_window_open, skin_exists, ShopListKind, ShopTables};
+use crate::shop::{bought_count, good_window_open, skin_exists, store_key, ShopListKind, ShopTables};
 use crate::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
 use crate::{GrantedItem, RuleError};
@@ -611,7 +611,7 @@ pub fn buy_store_good(
                         buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
                     if outcome.accepted {
                         if let Some(pkg) = package {
-                            crate::mission::on_shop_purchase(state, pkg, now, kind.store_key(), 0)?;
+                            crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), 0)?;
                         }
                     }
                     return Ok(outcome);
@@ -636,7 +636,7 @@ pub fn buy_store_good(
                 ShopListKind::High => Currency::item("4004", Some("HGG_SHD")),
                 _ => Currency::item("classic_normal_ticket", Some("CLASSIC_SHD")),
             };
-            let store = kind.store_key();
+            let store = store_key(kind);
             let Some(items) = settle_flat_good(
                 state,
                 package,
@@ -683,7 +683,7 @@ pub fn buy_store_good(
                 return Ok(BuyOutcome::rejected());
             }
         }
-        let store = kind.store_key();
+        let store = store_key(kind);
         let avail = field_i64(&good, "availCount").unwrap_or(-1);
         let (currency, price) = match kind {
             ShopListKind::Low => (
@@ -792,7 +792,7 @@ pub fn buy_store_good(
             } else {
                 0
             };
-            crate::mission::on_shop_purchase(state, pkg, now, kind.store_key(), social_point)?;
+            crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), social_point)?;
         }
         Ok(BuyOutcome::accepted(items))
     })
@@ -887,7 +887,7 @@ fn buy_progress_tier(
     kind: ShopListKind,
     progress_good_id: &str,
 ) -> Result<BuyOutcome, RuleError> {
-    let store = kind.store_key();
+    let store = store_key(kind);
     let Some(tiers) = table
         .get("progressGoodList")
         .and_then(|list| list.get(progress_good_id))

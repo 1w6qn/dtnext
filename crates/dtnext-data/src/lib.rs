@@ -14,6 +14,7 @@ pub mod index;
 pub mod record;
 pub mod schema;
 pub mod resources;
+pub mod shop_schedule;
 pub use index::Index;
 pub use record::{List, Record};
 pub use schema::{Kind, Schema};

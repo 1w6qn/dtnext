@@ -111,7 +111,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if can_receive(state, &activity, now) {
         ensure_save(state)?;
         if activity.playing(now) {
-            battle::scan_unlock_chain(state, package, MAIN_ENTRY, 2, now)?;
+            crate::combat::stage_progress::scan_unlock_chain(state, package, MAIN_ENTRY, 2, now)?;
         }
         crate::mission::interlock::refresh(state, package, now)?;
     } else if activity.ended(now) {

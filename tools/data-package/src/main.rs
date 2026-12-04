@@ -966,7 +966,7 @@ fn verify(package: &Path) -> Result<()> {
                 let rel = idx.get("file").and_then(|v| v.as_str()).unwrap_or("");
                 let want_count = idx.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 match fs::read(package.join(rel)) {
-                    Ok(index_bytes) => match indexer::validate_index_file(&index_bytes) {
+                    Ok(index_bytes) => match dtnext_data::index::validate_index(&index_bytes) {
                         Ok((count, _kind)) => {
                             if count != want_count {
                                 eprintln!("{name}: index {rel} count {count} != {want_count}");

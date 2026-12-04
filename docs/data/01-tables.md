@@ -5,7 +5,7 @@
 ## 维护入口
 
 - `tools/data-package/src/main.rs`：CLI、官方资源提取与包生成。
-- `tools/data-package/src/indexer.rs`：schema 驱动的索引构建。
+- [索引构建](../../tools/data-package/src/indexer.rs)根据 schema 提取记录。打包、离线逐条校验和运行时 mmap 读取共用 [DPI1 格式](../../crates/dtnext-data/src/index/format.rs)。
 - `data-package custom-content`：原创干员、关卡和剧情工程的初始化、校验及导出。
 - `crates/dtnext-data/src/`：运行期包、记录、schema 与索引读取。
 - 实际包的 `manifest.json`、`schema.json` 与 `index/`：本版本可用的表和字段。
