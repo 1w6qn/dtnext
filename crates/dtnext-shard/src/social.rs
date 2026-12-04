@@ -143,24 +143,34 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn social_read(&mut self, uid: &str, now: i64) -> ShardResult {
-        if !self.players.contains_key(uid) {
-            self.social_profile(uid, true, None, &[])?;
-        } else {
-            self.touch_resident_player(uid);
+    pub(super) fn existing_social_player(&mut self, uid: &str) -> ShardResult<&mut PlayerWorker> {
+        if !self.known_player(uid).map_err(anyhow_to_shard)? {
+            return Err(RuleError::bad_request("玩家不存在").into());
         }
-        let player = self.players.get_mut(uid).expect("existing player");
-        let context =
-            dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now);
-        let outbox = dtnext_rules::ext::ext_get(&mut player.player, &["socialOutbox"])
-            .unwrap_or_else(|| serde_json::json!({}));
-        let pending = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"]);
-        let last = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "lastBattle"]);
-        let bytes=serde_json::to_vec(&serde_json::json!({"context":context,"outbox":outbox,"pendingBattle":pending,"lastBattle":last})).map_err(|e|ShardError::internal(e.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        self.player_mut(uid).map_err(anyhow_to_shard)
+    }
+
+    pub(super) fn social_context(&mut self, uid: &str, now: i64) -> ShardResult<SocialProfileContext> {
+        let player = self.existing_social_player(uid)?;
+        Ok(dtnext_rules::social_profile::social_profile_context(&mut player.player, uid, now))
+    }
+
+    pub(super) fn social_outbox(&mut self, uid: &str) -> ShardResult<Vec<SocialOutboxEntry>> {
+        let state = &mut self.existing_social_player(uid)?.player;
+        let ids = state.object_keys(&["dnExt", "socialOutbox"]).unwrap_or_default();
+        let mut ordered: Vec<_> = ids.into_iter().map(|id| {
+            let ts = state.get_i64(&["dnExt", "socialOutbox", &id, "ts"]).unwrap_or(0);
+            let emoji = state.get_str(&["dnExt", "socialOutbox", &id, "kind"]).as_deref() == Some("boardEmoji");
+            (ts, emoji, id)
+        }).collect();
+        ordered.sort_unstable();
+        let mut batch = Vec::with_capacity(ordered.len().min(32));
+        for (_, _, id) in ordered.into_iter().take(32) {
+            let event = state.get(&["dnExt", "socialOutbox", &id])
+                .ok_or_else(|| ShardError::internal("社交发件箱事件缺失"))?;
+            batch.push(SocialOutboxEntry { id, event });
+        }
+        Ok(batch)
     }
 
     pub(super) fn social_player_ids(&self) -> ShardResult {
@@ -178,17 +188,8 @@ impl ShardWorker {
     }
 
     pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult {
-        if !self.players.contains_key(uid) {
-            let known = match self.store.as_ref() {
-                Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
-                None => false,
-            };
-            if !known {
-                return Err(ShardError::from(RuleError::bad_request("玩家不存在")));
-            }
-        }
         let package = self.resources.package.clone();
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.existing_social_player(uid)?;
         let limit = dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut player.player);
         Ok(ShardReply {
             bytes: Bytes::from(limit.to_string()),
@@ -197,90 +198,35 @@ impl ShardWorker {
     }
 
     pub(super) fn social_profile(
-        &mut self,
-        uid: &str,
-        require_existing: bool,
-        context: Option<&dtnext_rules::social_profile::SocialProfileContext>,
-        sort_keys: &[String],
+        &mut self, uid: &str, context: Option<&SocialProfileContext>, sort_keys: &[String],
     ) -> ShardResult {
-        if require_existing && !self.players.contains_key(uid) {
-            // 详情查询不能把任意陌生 uid 伪装成种子账号。已有账号走正常恢复路径，
-            // 读出快照和 WAL 的最新状态；不记登录/同步操作，也不写业务 WAL。
-            let known = match self.store.as_ref() {
-                Some(store) => store.has_player(uid).map_err(anyhow_to_shard)?,
-                None => false,
-            };
-            if !known {
-                return Err(ShardError::from(RuleError::bad_request("玩家不存在")));
-            }
-            self.player_mut(uid).map_err(anyhow_to_shard)?;
-        } else {
-            self.touch_resident_player(uid);
-        }
-        let mut profile = match self.players.get_mut(uid) {
-            Some(player) => {
-                let mut view = match context {
-                    Some(context) => dtnext_rules::social_profile::social_profile_for(
-                        &mut player.player,
-                        uid,
-                        context,
-                        self.resources.package.as_deref(),
-                    ),
-                    None => dtnext_rules::social_profile::social_profile_with_package(
-                        &mut player.player, uid, self.resources.package.as_deref(),
-                    ),
-                };
-                if let Some(package) = self.resources.package.as_ref() {
-                    dtnext_rules::social_profile::project_amiya_assist_templates(
-                        &mut player.player, package, &mut view,
-                    );
-                    view["activity"] = dtnext_rules::social_sort::social_sort_activity(
-                        &mut player.player,
-                        package,
-                        sort_keys,
-                        |state, family, id| {
-                            let context = context?;
-                            if family == "AUTOCHESS_SEASON" {
-                                let (active_id, _) = self.resources.autochess_season.as_ref()?.active_version(context.now)?;
-                                if active_id != id {
-                                    return None;
-                                }
-                                let rooms = self.resources.autochess_rooms.as_ref()?;
-                                let expire = rooms.public_battle_expire(uid, id, context.now).ok()?;
-                                return Some(dtnext_rules::social_sort::battle_presence(expire));
-                            }
-                            crate::team_quest::public_view(state, &self.resources, id, uid, context.now)
-                        },
-                    );
-                }
-                view
-            }
-            None => {
-                // 非驻留账号统一回退到种子基线（见 profile_baseline 注释）；模板只建一次。
-                if self.profile_baseline.is_none() {
-                    let mut state = self.seed.load().map_err(anyhow_to_shard)?;
-                    self.profile_baseline = Some(dtnext_rules::social_profile::social_profile_with_package(
-                        &mut state, uid, self.resources.package.as_deref(),
-                    ));
-                }
-                self.profile_baseline
-                    .clone()
-                    .unwrap_or(serde_json::Value::Null)
-            }
+        let resources = Arc::clone(&self.resources);
+        let package = resources.package.as_deref();
+        let state = &mut self.existing_social_player(uid)?.player;
+        let mut profile = match context {
+            Some(context) => dtnext_rules::social_profile::social_profile_for(state, uid, context, package),
+            None => dtnext_rules::social_profile::social_profile_with_package(state, uid, package),
         };
-        // 名片里的 uid 必须是被查询账号，而不是种子存档里的 status.uid。
-        if let Some(object) = profile.as_object_mut() {
-            object.insert(
-                "uid".to_string(),
-                serde_json::Value::String(uid.to_string()),
+        if let Some(package) = package {
+            dtnext_rules::social_profile::project_amiya_assist_templates(state, package, &mut profile);
+            profile["activity"] = dtnext_rules::social_sort::social_sort_activity(
+                state, package, sort_keys, |state, family, id| {
+                    let context = context?;
+                    if family == "AUTOCHESS_SEASON" {
+                        let (active_id, _) = resources.autochess_season.as_ref()?.active_version(context.now)?;
+                        if active_id != id {
+                            return None;
+                        }
+                        let rooms = resources.autochess_rooms.as_ref()?;
+                        let expire = rooms.public_battle_expire(uid, id, context.now).ok()?;
+                        return Some(dtnext_rules::social_sort::battle_presence(expire));
+                    }
+                    crate::team_quest::public_view(state, &resources, id, uid, context.now)
+                },
             );
         }
-        let bytes =
-            serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        let bytes = serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
+        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
     }
 
     pub(super) fn set_push_flag(
@@ -302,11 +248,7 @@ impl ShardWorker {
     }
 
     pub(super) fn message_board_snapshot(&mut self, uid: &str, now: i64) -> ShardResult {
-        if !self.players.contains_key(uid)
-            && !self.store.as_ref().map(|s|s.has_player(uid)).transpose().map_err(anyhow_to_shard)?.unwrap_or(false) {
-            return Err(RuleError::bad_request("玩家不存在").into());
-        }
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let player = self.existing_social_player(uid)?;
         let board = dtnext_rules::others_message_board_content(&mut player.player, now);
         let visitors: Vec<_> = board.this_week.iter().map(|v| dtnext_rules::meeting_board::public_board_visitor(v, true)).collect();
         let bytes = serde_json::to_vec(&visitors).map_err(|err| ShardError::internal(err.to_string()))?;

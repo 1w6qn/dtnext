@@ -13,7 +13,7 @@ use dtnext_shard::ShardRequest;
 use rand::{rngs::OsRng, Rng, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, Semaphore};
+use tokio::sync::{mpsc, Semaphore};
 use tokio::time::{self, Instant};
 
 use crate::state::ServerState;
@@ -273,19 +273,6 @@ fn random_token() -> String {
     )
 }
 
-pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListener> {
-    match configured {
-        Some(configured) => TcpListener::bind(configured).await,
-        None => match TcpListener::bind(SocketAddr::new(ip, 8543)).await {
-            Ok(listener) => Ok(listener),
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
-                TcpListener::bind(SocketAddr::new(ip, 0)).await
-            }
-            Err(error) => Err(error),
-        },
-    }
-}
-
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "EnemyDuel TCP listening");
     let clients = Arc::new(Semaphore::new(512));
@@ -336,18 +323,16 @@ pub(crate) async fn record_outcome(
     uid: &str,
     data: Value,
 ) -> Option<dtnext_shard::ShardResult> {
-    let (reply, response) = oneshot::channel();
-    state
+    let request = state
         .handle_for(uid)
-        .send(ShardRequest::EnemyDuelCommand {
+        .request(|reply| ShardRequest::EnemyDuelCommand {
             uid: uid.to_owned(),
             now,
             action: "recordMulti".to_owned(),
             args: data,
             reply,
-        })
-        .ok()?;
-    time::timeout(Duration::from_secs(5), response)
+        });
+    time::timeout(Duration::from_secs(5), request)
         .await
         .ok()?
         .ok()

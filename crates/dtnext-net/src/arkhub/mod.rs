@@ -1,7 +1,7 @@
 mod duel_round;
 mod exchange;
 mod http;
-pub(crate) use http::{is_hall_invite, process_invite, refresh_invites, send_invite};
+pub(crate) use http::{process_invite, refresh_invites, send_invite};
 mod messages;
 mod multiplayer;
 mod pheromone;
@@ -16,7 +16,6 @@ pub(crate) use http::{
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
-use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,7 +25,7 @@ use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;
 use tokio::net::tcp::OwnedReadHalf;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, Semaphore};
+use tokio::sync::{mpsc, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::ServerState;
@@ -253,22 +252,6 @@ impl Gateway {
             .into_iter()
             .find(|peer| scene::unit_id(&peer.uid) == unit_id)
     }
-}
-
-pub async fn bind(ip: IpAddr, override_addr: Option<&str>) -> io::Result<TcpListener> {
-    if let Some(address) = override_addr {
-        return TcpListener::bind(address).await;
-    }
-    for port in 30000..30050 {
-        match TcpListener::bind(SocketAddr::new(ip, port)).await {
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => continue,
-            result => return result,
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AddrInUse,
-        "ArkHub ports 30000–30049 unavailable",
-    ))
 }
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
@@ -563,16 +546,13 @@ async fn send(
     now: i64,
     command: ArkhubCommand,
 ) -> Option<ShardResult> {
-    let (reply, receiver) = oneshot::channel();
-    shard
-        .try_send(ShardRequest::Arkhub {
-            uid: uid.to_string(),
-            now,
-            command,
-            reply,
-        })
-        .ok()?;
-    tokio::time::timeout(IO_TIMEOUT, receiver).await.ok()?.ok()
+    let request = shard.request(|reply| ShardRequest::Arkhub {
+        uid: uid.to_string(),
+        now,
+        command,
+        reply,
+    });
+    tokio::time::timeout(IO_TIMEOUT, request).await.ok()?.ok()
 }
 
 struct Fields<'a>(Vec<wire::ProtoField<'a>>);

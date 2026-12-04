@@ -14,7 +14,7 @@ use dtnext_shard::ShardRequest;
 use rand::{rngs::OsRng, seq::SliceRandom, Rng, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, Notify, Semaphore};
+use tokio::sync::{mpsc, Notify, Semaphore};
 use tokio::time::{self, Instant};
 
 use crate::{autochess::codec::Frame, ServerState};
@@ -405,13 +405,6 @@ fn token() -> String {
     format!("{:032x}", u128::from_be_bytes(bytes))
 }
 
-pub async fn bind(ip: IpAddr, configured: Option<&str>) -> io::Result<TcpListener> {
-    match configured {
-        Some(address) => TcpListener::bind(address).await,
-        None => TcpListener::bind(SocketAddr::new(ip, 0)).await,
-    }
-}
-
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
     let clients = Arc::new(Semaphore::new(512));
@@ -442,13 +435,12 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                     let state = Arc::clone(&state);
                     tasks.spawn(async move {
                         let _permit = permit;
-                        let (reply, response) = oneshot::channel();
-                        let sent = state.handle_for(&delivery.uid).send(ShardRequest::Multiplay {
+                        let request = state.handle_for(&delivery.uid).request(|reply| ShardRequest::Multiplay {
                             uid:delivery.uid.clone(), now, action:Action::RecordOutcome,
                             args:delivery.args.clone(), reply,
-                        }).is_ok();
-                        let success = sent && matches!(
-                            time::timeout(Duration::from_secs(5), response).await, Ok(Ok(Ok(_)))
+                        });
+                        let success = matches!(
+                            time::timeout(Duration::from_secs(5), request).await, Ok(Ok(Ok(_)))
                         );
                         state.multiplay().delivered(&delivery, success);
                     });

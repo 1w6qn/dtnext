@@ -49,7 +49,7 @@
 
 ## 3. 请求生命周期
 
-1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。基建同步、制造、贸易与回收的[路由](../crates/dtnext-net/src/building_routes.rs)共用 [BuildingCommand](../crates/dtnext-shard/src/request/building.rs)，业务时间与回复通道随请求送达一次。
+1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。普通请求异步等待有界队列容量。卫戍 TCP 在同一截止时间内分别等待入队和回执，ArkHub 交换区分未入队与受理后丢失回执。基建同步、制造、贸易与回收的[路由](../crates/dtnext-net/src/building_routes.rs)共用 [BuildingCommand](../crates/dtnext-shard/src/request/building.rs)，业务时间与回复通道随请求送达一次。
 2. 分片按需恢复玩家。写操作先完成校验，再扣费、发奖或推进状态。
 3. 准备态流程依次执行 `fork → 规则与响应 → WAL → 发布候选状态`。检查式追加失败时不发布候选状态。旧分支仍存在先记日志的流程，失败处理由各提交入口决定。见 [commit.rs](../crates/dtnext-shard/src/commit.rs)。
 4. 账号全量同步与在线同步按各自入口调用[共享刷新阶段](../crates/dtnext-shard/src/sync.rs)。分片装配响应时由状态层消费本次客户端增量，持久化脏位留给快照。见[玩家响应](../crates/dtnext-shard/src/player)。

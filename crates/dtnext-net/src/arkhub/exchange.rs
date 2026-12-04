@@ -1,15 +1,14 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use dtnext_shard::{ArkhubCommand, ShardRequest};
+use dtnext_shard::{ArkhubCommand, ShardDispatchError, ShardRequest, ShardResult};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
-use tokio::sync::oneshot;
 
 use super::messages::*;
 use super::play::{creature_brief, creature_change};
 use super::wire::{Frame, ProtoBuilder};
-use super::{command, fields, packet, request, Context, Packet, Session};
+use super::{command, fields, packet, Context, Packet, Session, IO_TIMEOUT};
 
 const CREATED: u64 = 200;
 const SUCCESS: u64 = 201;
@@ -267,28 +266,12 @@ async fn validate(context: &Context, offer: &Offer) -> Option<Value> {
 }
 
 async fn commit(context: &Context, uid: &str, args: Value) -> io::Result<bool> {
-    let (reply, receiver) = oneshot::channel();
-    if context
-        .state
-        .handle_for(uid)
-        .try_send(ShardRequest::Arkhub {
-            uid: uid.to_owned(),
-            now: context.clock.server_time_seconds(),
-            command: ArkhubCommand::Exchange {
-                action: "commit",
-                args,
-            },
-            reply,
-        })
-        .is_err()
-    {
-        return Ok(false);
+    match exchange_request(context, uid, "commit", args).await {
+        Ok(result) => Ok(result.is_ok()),
+        Err(ShardDispatchError::Full | ShardDispatchError::Closed) => Ok(false),
+        // The commit may already be durable. Leave recovery to the shard.
+        Err(error @ ShardDispatchError::ReplyLost) => Err(io::Error::new(io::ErrorKind::BrokenPipe, error)),
     }
-    // An accepted request may already be durable when its reply is delayed or lost.
-    let result = receiver
-        .await
-        .map_err(|error| io::Error::new(io::ErrorKind::BrokenPipe, error))?;
-    Ok(result.is_ok())
 }
 
 async fn apply(context: &Context, uid: &str, id: &str) -> Option<Packet> {
@@ -307,13 +290,18 @@ async fn apply(context: &Context, uid: &str, id: &str) -> Option<Packet> {
 }
 
 async fn shard(context: &Context, uid: &str, action: &'static str, args: Value) -> Option<Value> {
-    let result = request(
-        &context.state,
-        uid,
-        context.clock.server_time_seconds(),
-        ArkhubCommand::Exchange { action, args },
-    )
-    .await?
-    .ok()?;
+    let request = exchange_request(context, uid, action, args);
+    let result = tokio::time::timeout(IO_TIMEOUT, request).await.ok()?.ok()?.ok()?;
     serde_json::from_slice(&result.bytes).ok()
+}
+
+async fn exchange_request(
+    context: &Context, uid: &str, action: &'static str, args: Value,
+) -> Result<ShardResult, ShardDispatchError> {
+    context.state.handle_for(uid).try_request(|reply| ShardRequest::Arkhub {
+        uid: uid.to_owned(),
+        now: context.clock.server_time_seconds(),
+        command: ArkhubCommand::Exchange { action, args },
+        reply,
+    }).await
 }

@@ -4,4 +4,4 @@ pub mod team_protocol;
 mod transport;
 mod projection;
 
-pub use transport::{bind, serve};
+pub use transport::serve;

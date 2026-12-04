@@ -259,29 +259,15 @@ pub(super) async fn providers(
     let mut profiles = Vec::new();
     // 每批并行、按原顺序收集，既不串行等待所有分片，也不填满单个分片邮箱。
     for batch in candidates.chunks(16) {
-        let calls = batch
-            .iter()
-            .map(|candidate| {
-                let (reply, rx) = tokio::sync::oneshot::channel();
-                let request = ShardRequest::SocialProfile {
-                    uid: candidate.uid.clone(),
-                    require_existing: true,
-                    context: None,
-                    sort_keys: Vec::new(),
-                    reply,
-                };
-                state
-                    .handle_for(&candidate.uid)
-                    .send(request)
-                    .ok()
-                    .map(|_| rx)
+        let calls = batch.iter().map(|candidate| {
+            send_to_shard(state, &candidate.uid, |reply| ShardRequest::SocialProfile {
+                uid: candidate.uid.clone(),
+                context: None,
+                sort_keys: Vec::new(),
+                reply,
             })
-            .collect::<Vec<_>>();
-        for (candidate, call) in batch.iter().zip(calls) {
-            let out = match call {
-                Some(rx) => rx.await.ok(),
-                None => None,
-            };
+        });
+        for (candidate, out) in batch.iter().zip(futures_util::future::join_all(calls).await) {
             let out = match out {
                 Some(Ok(out)) => out,
                 Some(Err(err)) if err.status == 400 => continue,

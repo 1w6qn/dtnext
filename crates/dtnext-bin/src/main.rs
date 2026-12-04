@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 mod activity_history;
+mod listeners;
 mod version_test_account;
 mod manage_backend;
 mod manage_catalog;
@@ -323,8 +324,9 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(&listen)
         .await
         .with_context(|| format!("bind {listen}"))?;
+    let game_address = listener.local_addr()?;
     if auth_mode == dtnext_net::AuthMode::Managed {
-        anyhow::ensure!(listener.local_addr()?.ip().is_loopback(), "managed accounts require a loopback HTTP listener behind a TLS reverse proxy");
+        anyhow::ensure!(game_address.ip().is_loopback(), "managed accounts require a loopback HTTP listener behind a TLS reverse proxy");
     }
     let seed_save = args.seed_save.clone().or_else(|| cfg.seed_save.clone());
     let mut seed = match &seed_save {
@@ -493,10 +495,10 @@ async fn main() -> anyhow::Result<()> {
         autochess_season_path: cfg.autochess_season_path.as_ref().map(std::path::PathBuf::from),
         autochess_regulation_path: cfg.autochess_regulation_path.as_ref().map(std::path::PathBuf::from),
         package,
-        stage_drop_patterns_path: cfg.stage_drop_patterns_path.map(std::path::PathBuf::from),
+        stage_drop_patterns_path: cfg.stage_drop_patterns_path.take().map(std::path::PathBuf::from),
         config: Some(config_store.clone()),
-        rlv2_map_path: cfg.rlv2_map_path.map(std::path::PathBuf::from),
-        rlv2_pool_path: cfg.rlv2_pool_path.map(std::path::PathBuf::from),
+        rlv2_map_path: cfg.rlv2_map_path.take().map(std::path::PathBuf::from),
+        rlv2_pool_path: cfg.rlv2_pool_path.take().map(std::path::PathBuf::from),
         max_players_per_shard: cfg.max_players_per_shard.max(1),
         max_hot_players_per_shard: cfg.max_hot_players_per_shard,
         snapshot_interval_ms: cfg.snapshot_interval_ms,
@@ -555,58 +557,8 @@ async fn main() -> anyhow::Result<()> {
         cfg.capture.max_body_bytes,
     );
     let backend = manage_backend::RouterBackend::new(&router, capture.clone());
-    let arkhub_listener = match dtnext_net::arkhub::bind(listener.local_addr()?.ip(), cfg.arkhub_listen.as_deref()).await {
-        Ok(listener) => Some(listener),
-        Err(error) => {
-            tracing::warn!(%error, "ArkHub TCP listener unavailable");
-            None
-        }
-    };
-    let arkhub_port = arkhub_listener.as_ref().map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?.unwrap_or_default();
-    let autochess_listener = match dtnext_net::autochess::bind(listener.local_addr()?.ip(), cfg.autochess_listen.as_deref()).await {
-        Ok(listener) => Some(listener),
-        Err(error) => {
-            tracing::warn!(%error, "AutoChess TCP listener unavailable");
-            None
-        }
-    };
-    let autochess_port = autochess_listener.as_ref()
-        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
-    let enemy_duel_listener = match dtnext_net::enemy_duel::bind(
-        listener.local_addr()?.ip(),
-        cfg.enemy_duel_listen.as_deref(),
-    ).await {
-        Ok(listener) => Some(listener),
-        Err(error) => {
-            tracing::warn!(%error, "EnemyDuel TCP listener unavailable");
-            None
-        }
-    };
-    let enemy_duel_port = enemy_duel_listener.as_ref()
-        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
-    let multiplay_listener = match dtnext_net::multiplay::bind(
-        listener.local_addr()?.ip(), cfg.multiplay_listen.as_deref(),
-    ).await {
-        Ok(listener) => Some(listener),
-        Err(error) => {
-            tracing::warn!(%error, "Multiplay TCP listener unavailable");
-            None
-        }
-    };
-    let multiplay_port = multiplay_listener.as_ref()
-        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
-    let multiplay_v3_listener = match dtnext_net::multiplay_v3::bind(
-        listener.local_addr()?.ip(), cfg.multiplay_v3_listen.as_deref(),
-    ).await {
-        Ok(listener) => Some(listener),
-        Err(error) => {
-            tracing::warn!(%error, "MultiplayV3 TCP listener unavailable");
-            None
-        }
-    };
-    let multiplay_v3_port = multiplay_v3_listener.as_ref()
-        .map(|listener| listener.local_addr().map(|addr| addr.port())).transpose()?;
-    let state = Arc::new(dtnext_net::ServerState::new(
+    let listeners = listeners::GameListeners::bind(game_address.ip(), &cfg).await?;
+    let state = dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
         cfg.dev_secret.clone(),
         cfg.major_version.clone(),
@@ -614,15 +566,11 @@ async fn main() -> anyhow::Result<()> {
         router,
         social,
         capture,
-    ).with_user_accounts(cfg.user_accounts.as_ref())?
-        .with_arkhub(arkhub_port, cfg.arkhub_host.clone())
+    ).with_user_accounts(cfg.user_accounts.as_ref())?;
+    let state = Arc::new(listeners.advertise(state, &cfg)
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
-        .with_autochess(autochess_port, cfg.autochess_host.clone())
-        .with_enemy_duel(enemy_duel_port, cfg.enemy_duel_host.clone())
-        .with_multiplay(multiplay_port, cfg.multiplay_host.clone())
         .with_multiplay_policy(cfg.multiplay_policy)
         .context("open configured multiplayer diagnostic directory")?
-        .with_multiplay_v3(multiplay_v3_port, cfg.multiplay_v3_host.clone())
         .with_survey_urls(&cfg.survey_urls)?
         .with_building_emoji_catalog(&cfg.building_emoji_catalog)?
         .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);
@@ -630,51 +578,10 @@ async fn main() -> anyhow::Result<()> {
         let time = frozen.expect("validated history clock");
         activity_history::save_clock(&config_store, time)?;
         tracing::info!(activity = ?args.history_activity, frozen_time = time, work_dir = %dir.display(),
-            address = %listener.local_addr()?, "history roam ready");
+            address = %game_address, "history roam ready");
     }
     let clock = Clock::new(frozen);
-    let arkhub_task = arkhub_listener.map(|listener| {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(error) = dtnext_net::arkhub::serve(listener, clock, state).await {
-                tracing::warn!(%error, "ArkHub TCP listener stopped");
-            }
-        })
-    });
-    let autochess_task = autochess_listener.map(|listener| {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(error) = dtnext_net::autochess::serve(listener, clock, state).await {
-                tracing::warn!(%error, "AutoChess TCP listener stopped");
-            }
-        })
-    });
-
-    let enemy_duel_task = enemy_duel_listener.map(|listener| {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(error) = dtnext_net::enemy_duel::serve(listener, clock, state).await {
-                tracing::warn!(%error, "EnemyDuel TCP listener stopped");
-            }
-        })
-    });
-    let multiplay_task = multiplay_listener.map(|listener| {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(error) = dtnext_net::multiplay::serve(listener, clock, state).await {
-                tracing::warn!(%error, "Multiplay TCP listener stopped");
-            }
-        })
-    });
-    let multiplay_v3_task = multiplay_v3_listener.map(|listener| {
-        let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(error) = dtnext_net::multiplay_v3::serve(listener, clock, state).await {
-                tracing::warn!(%error, "MultiplayV3 TCP listener stopped");
-            }
-        })
-    });
-
+    let mut listener_tasks = listeners.start(clock, &state);
     // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，
     // 不影响游戏面（与 docs/gui-design.md §5.1 一致）。
     let admin_listen = cfg
@@ -707,7 +614,6 @@ async fn main() -> anyhow::Result<()> {
                     env!("CARGO_PKG_VERSION").to_string(),
                 );
                 ctx.clock = clock;
-                let game_address = listener.local_addr()?;
                 if cfg.client_lua_console && cfg.manage.lua_console_write
                     && game_address.ip() == std::net::Ipv4Addr::LOCALHOST
                 {
@@ -753,47 +659,31 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing::info!("dtnext ready");
 
-    tokio::select! {
+    let http_result = tokio::select! {
         res = dtnext_net::server::serve(listener, clock, state.clone(), assets, plugin_delivery, cfg.client_lua_console) => {
-            res.context("http server failed")?;
+            res.context("http server failed")
         }
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutdown signal received");
+            Ok(())
         }
         _ = launcher_input_closed(args.history_parent_stdin || args.launcher_stdin) => {
             tracing::info!("launcher closed its input pipe");
+            Ok(())
         }
-    }
-    // 优雅关停：所有分片写最终快照并关闭 WAL（kill -9 时则依赖周期快照 + WAL 重放）。
-    // 先停管理面（停止接受新请求），再让分片写最终快照。
-    if let Some(tx) = manage_shutdown.take() {
+    };
+    if let Some(tx) = manage_shutdown {
         let _ = tx.send(());
     }
-    if let Some(join) = manage_thread.take() {
-        let _ = join.join();
-    }
-    if let Some(task) = arkhub_task {
-        task.abort();
-    }
-    if let Some(task) = autochess_task {
-        task.abort();
-    }
-    if let Some(task) = enemy_duel_task {
-        task.abort();
-        let _ = task.await;
-    }
-    if let Some(task) = multiplay_task {
-        task.abort();
-        let _ = task.await;
-    }
-    if let Some(task) = multiplay_v3_task {
-        task.abort();
-        let _ = task.await;
-    }
-    let shutdown_state = state.clone();
-    let _ = tokio::task::spawn_blocking(move || shutdown_state.shutdown()).await;
+    listener_tasks.shutdown().await;
+    let shutdown = tokio::task::spawn_blocking(move || {
+        if let Some(join) = manage_thread {
+            let _ = join.join();
+        }
+        state.shutdown();
+    }).await.context("shard shutdown task failed");
     tracing::info!("dtnext stopped");
-    Ok(())
+    http_result.and(shutdown)
 }
 
 fn init_tracing(filter: &str) {

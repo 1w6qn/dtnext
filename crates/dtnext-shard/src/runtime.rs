@@ -3,6 +3,11 @@
 use super::*;
 use crate::resources::{ShardResources, ShardSettings};
 use dtnext_rules::vec_break::BattleMode;
+use std::sync::mpsc::RecvTimeoutError;
+use std::task::{self, Poll, Wake, Waker};
+use std::thread;
+use std::time::Instant;
+use tokio::sync::mpsc::Receiver;
 
 mod building;
 mod rlv2;
@@ -11,29 +16,28 @@ pub(super) fn run_shard(
     id: usize,
     shards: usize,
     seed: PlayerSeed,
-    rx: Receiver<ShardRequest>,
-    ctx_rx: Receiver<ControlRequest>,
+    mut rx: Receiver<ShardRequest>,
+    mut ctx_rx: Receiver<ControlRequest>,
     resources: Arc<ShardResources>,
     settings: ShardSettings,
     opened: Option<ShardStore>,
 ) {
-    // 空闲分片也要按间隔落快照：`recv` 只在有请求时返回，若一直静默就不会触发
-    // maybe_snapshot，进程被 kill -9 时状态库还停留在旧快照。用带超时的 recv 轮询。
     let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
+    let waker = Waker::from(Arc::new(ShardThread(thread::current())));
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened);
     worker.recover_arkhub_exchanges(id, shards);
     let mut requested_shutdown = false;
     loop {
-        let req = match rx.recv_timeout(poll_interval) {
+        let req = match recv_timeout(&mut rx, &waker, poll_interval) {
             Ok(req) => req,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            Err(RecvTimeoutError::Timeout) => {
                 // 空闲轮询档期：先把管理面控制命令处理掉，再落快照。
-                drain_control(&mut worker, &ctx_rx, 8);
+                drain_control(&mut worker, &mut ctx_rx, 8);
                 worker.recover_arkhub_exchanges(id, shards);
                 worker.maybe_snapshot();
                 continue;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
         // 必须早于业务与 delta 编码：部分结算先执行后记业务 WAL，不能在 log_record 中刷新。
         if let Some((uid, now)) = req.mission_period_context() {
@@ -425,23 +429,18 @@ pub(super) fn run_shard(
             }
             ShardRequest::BuildingVisitSnapshot { uid, reply } => {
                 let out = (|| -> crate::ShardResult {
-                    if !worker.players.contains_key(&uid) {
-                        let known = worker.store.as_ref().map(|s| s.has_player(&uid))
-                            .transpose().map_err(crate::anyhow_to_shard)?.unwrap_or(false);
-                        if !known {
-                            return Err(dtnext_rules::RuleError::bad_request("玩家不存在").into());
-                        }
-                    }
-                    let player = worker.player_mut(&uid).map_err(crate::anyhow_to_shard)?;
+                    let player = worker.existing_social_player(&uid)?;
                     let snapshot = dtnext_rules::social_profile::building_visit_snapshot(&mut player.player, &uid);
                     let bytes = serde_json::to_vec(&snapshot).map_err(|e| crate::ShardError::internal(e.to_string()))?;
                     Ok(crate::ShardReply { bytes: bytes::Bytes::from(bytes), gzip: false })
                 })();
                 let _ = reply.send(out);
             }
-            ShardRequest::SocialRead { uid, now, reply } => {
-                let out = worker.social_read(&uid, now);
-                let _ = reply.send(out);
+            ShardRequest::SocialOutbox { uid, reply } => {
+                let _ = reply.send(worker.social_outbox(&uid));
+            }
+            ShardRequest::SocialContext { uid, now, reply } => {
+                let _ = reply.send(worker.social_context(&uid, now));
             }
             ShardRequest::SocialCommand {
                 uid,
@@ -456,13 +455,11 @@ pub(super) fn run_shard(
             }
             ShardRequest::SocialProfile {
                 uid,
-                require_existing,
                 context,
                 sort_keys,
                 reply,
             } => {
-                let out =
-                    worker.social_profile(&uid, require_existing, context.as_ref(), &sort_keys);
+                let out = worker.social_profile(&uid, context.as_deref(), &sort_keys);
                 let _ = reply.send(out);
             }
             ShardRequest::SocialFriendLimit { uid, reply } => {
@@ -2776,7 +2773,7 @@ pub(super) fn run_shard(
             break;
         }
         // 玩家请求处理完再顺带处理少量控制命令：管理面有进展，但玩家热路径优先。
-        drain_control(&mut worker, &ctx_rx, 2);
+        drain_control(&mut worker, &mut ctx_rx, 2);
         worker.maybe_snapshot();
     }
     if !requested_shutdown {
@@ -2789,12 +2786,39 @@ pub(super) fn run_shard(
 ///
 /// 只在玩家请求的间隙/超时空档调用，绝不放在 recv_timeout 之前：
 /// 玩家请求永远优先，控制命令不能把热路径挤到队尾。
-fn drain_control(worker: &mut ShardWorker, rx: &Receiver<ControlRequest>, max: usize) {
+fn drain_control(worker: &mut ShardWorker, rx: &mut Receiver<ControlRequest>, max: usize) {
     for _ in 0..max {
         match rx.try_recv() {
             Ok(req) => worker.handle_control(req),
             // 没有命令，或路由器已销毁（关停中）：立即停手。
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            Err(_) => break,
         }
+    }
+}
+
+struct ShardThread(thread::Thread);
+
+impl Wake for ShardThread {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// 分片线程需同时等待 Tokio 队列或空闲维护期限。unpark 的令牌覆盖注册后、park 前的唤醒。
+fn recv_timeout<T>(rx: &mut Receiver<T>, waker: &Waker, interval: Duration) -> Result<T, RecvTimeoutError> {
+    let mut context = task::Context::from_waker(waker);
+    let deadline = Instant::now() + interval;
+    loop {
+        if let Poll::Ready(value) = rx.poll_recv(&mut context) {
+            return value.ok_or(RecvTimeoutError::Disconnected);
+        }
+        let Some(wait) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(RecvTimeoutError::Timeout);
+        };
+        thread::park_timeout(wait);
     }
 }

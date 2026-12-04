@@ -187,10 +187,6 @@ pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response
     )
 }
 
-pub(crate) fn is_hall_invite(kind: Option<&str>, id: Option<&str>) -> bool {
-    matches!(kind, Some("ACTIVITY" | "0")) && id == Some(ARKHUB_ACTIVITY_ID)
-}
-
 pub(crate) async fn refresh_invites(
     state: &ServerState,
     uid: &str,

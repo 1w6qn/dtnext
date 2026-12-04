@@ -35,27 +35,29 @@ impl RouterBackend {
     }
 }
 
-fn send(handle: &ControlHandle, req: ControlRequest) -> Result<(), BackendError> {
-    handle
-        .send(req)
-        .map_err(|err| BackendError(format!("shard control send failed: {err}")))
+async fn control<T>(
+    handle: &ControlHandle,
+    make: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> ControlRequest,
+) -> Result<T, BackendError> {
+    tokio::time::timeout(CONTROL_TIMEOUT, async {
+        let (reply, response) = tokio::sync::oneshot::channel();
+        handle.send(make(reply)).await
+            .map_err(|err| BackendError(format!("shard control send failed: {err}")))?;
+        response.await.map_err(|_| BackendError("shard control channel closed".into()))
+    })
+    .await
+    .map_err(|_| BackendError("shard control timeout".into()))?
 }
 
-async fn recv(
-    rx: tokio::sync::oneshot::Receiver<ControlResult>,
+async fn query(
+    handle: &ControlHandle,
+    make: impl FnOnce(tokio::sync::oneshot::Sender<ControlResult>) -> ControlRequest,
 ) -> Result<ControlReply, BackendError> {
-    match tokio::time::timeout(CONTROL_TIMEOUT, rx).await {
-        Err(_) => Err(BackendError("shard control timeout".to_string())),
-        Ok(Err(_)) => Err(BackendError("shard control channel closed".to_string())),
-        Ok(Ok(Err(err))) => Err(BackendError(format!("shard control error: {err}"))),
-        Ok(Ok(Ok(reply))) => Ok(reply),
-    }
+    control(handle, make).await?.map_err(|err| BackendError(format!("shard control error: {err}")))
 }
 
 async fn stats(handle: &ControlHandle) -> Result<ControlStats, BackendError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    send(handle, ControlRequest::Stats { reply: tx })?;
-    match recv(rx).await? {
+    match query(handle, |reply| ControlRequest::Stats { reply }).await? {
         ControlReply::Stats(stats) => Ok(stats),
         _ => Err(BackendError("unexpected stats reply".to_string())),
     }
@@ -65,9 +67,7 @@ async fn list_players(
     handle: &ControlHandle,
     limit: usize,
 ) -> Result<Vec<dtnext_shard::ControlPlayer>, BackendError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    send(handle, ControlRequest::ListPlayers { limit, reply: tx })?;
-    match recv(rx).await? {
+    match query(handle, |reply| ControlRequest::ListPlayers { limit, reply }).await? {
         ControlReply::Players(players) => Ok(players),
         _ => Err(BackendError("unexpected players reply".to_string())),
     }
@@ -77,15 +77,7 @@ async fn player_meta(
     handle: &ControlHandle,
     uid: &str,
 ) -> Result<Option<dtnext_shard::ControlPlayerMeta>, BackendError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    send(
-        handle,
-        ControlRequest::PlayerMeta {
-            uid: uid.to_string(),
-            reply: tx,
-        },
-    )?;
-    match recv(rx).await? {
+    match query(handle, |reply| ControlRequest::PlayerMeta { uid: uid.to_string(), reply }).await? {
         ControlReply::PlayerMeta(meta) => Ok(meta),
         _ => Err(BackendError("unexpected meta reply".to_string())),
     }
@@ -96,16 +88,9 @@ async fn read_partition(
     uid: &str,
     key: &str,
 ) -> Result<Option<Vec<u8>>, BackendError> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    send(
-        handle,
-        ControlRequest::ReadPartition {
-            uid: uid.to_string(),
-            key: key.to_string(),
-            reply: tx,
-        },
-    )?;
-    match recv(rx).await? {
+    match query(handle, |reply| ControlRequest::ReadPartition {
+        uid: uid.to_string(), key: key.to_string(), reply,
+    }).await? {
         ControlReply::Partition(bytes) => Ok(bytes),
         _ => Err(BackendError("unexpected partition reply".to_string())),
     }
@@ -207,14 +192,10 @@ impl Backend for RouterBackend {
         command: dtnext_core::ops_stronghold::Command,
     ) -> dtnext_core::ops_stronghold::Result {
         use dtnext_core::ops_stronghold::Error;
-        let (tx, rx) = tokio::sync::oneshot::channel();
         // Cross-shard cooperative rooms share one durable journal. A single control
         // lane avoids redundant disk scans and keeps the same bounded queue.
-        send(self.controls.handle_for("stronghold-admin"),
-            ControlRequest::StrongholdAdmin { now, command, reply: tx })
-            .map_err(|_| Error::Unavailable)?;
-        tokio::time::timeout(CONTROL_TIMEOUT, rx).await
-            .map_err(|_| Error::Unavailable)?
+        control(self.controls.handle_for("stronghold-admin"),
+            |reply| ControlRequest::StrongholdAdmin { now, command, reply }).await
             .map_err(|_| Error::Unavailable)?
     }
 
@@ -222,25 +203,18 @@ impl Backend for RouterBackend {
         &self, uid: &str, edit: dtnext_core::ops_gold::GoldEdit, request_id: &str,
     ) -> dtnext_core::ops_gold::GoldResult {
         use dtnext_core::ops_gold::GoldError;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        send(self.controls.handle_for(uid), ControlRequest::OperatorGold {
-            uid: uid.to_owned(), edit, request_id: request_id.to_owned(), reply: tx,
-        }).map_err(|_| GoldError::Storage)?;
-        tokio::time::timeout(CONTROL_TIMEOUT, rx).await
-            .map_err(|_| GoldError::Storage)?
-            .map_err(|_| GoldError::Storage)?
+        control(self.controls.handle_for(uid), |reply| ControlRequest::OperatorGold {
+            uid: uid.to_owned(), edit, request_id: request_id.to_owned(), reply,
+        }).await.map_err(|_| GoldError::Storage)?
     }
 
     async fn building_fast_forward(
         &self, uid: &str, now: i64, edit: dtnext_core::ops_building::FastForward,
     ) -> dtnext_core::ops_building::FastForwardResult {
         use dtnext_core::ops_building::FastForwardError::Unavailable;
-        let (reply, result) = tokio::sync::oneshot::channel();
-        send(self.controls.handle_for(uid), ControlRequest::BuildingFastForward {
+        control(self.controls.handle_for(uid), |reply| ControlRequest::BuildingFastForward {
             uid: uid.to_owned(), now, edit, reply,
-        }).map_err(|_| Unavailable)?;
-        tokio::time::timeout(CONTROL_TIMEOUT, result).await
-            .map_err(|_| Unavailable)?.map_err(|_| Unavailable)?
+        }).await.map_err(|_| Unavailable)?
     }
 
     async fn operator_backup(
@@ -251,22 +225,17 @@ impl Backend for RouterBackend {
         request_id: &str,
     ) -> dtnext_core::ops_backup::BackupResult {
         use dtnext_core::ops_backup::BackupError;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        send(
+        control(
             self.controls.handle_for(uid),
-            ControlRequest::OperatorBackup {
+            |reply| ControlRequest::OperatorBackup {
                 uid: uid.to_owned(),
                 now,
                 operation,
                 request_id: request_id.to_owned(),
-                reply: tx,
+                reply,
             },
         )
-        .map_err(|_| BackupError::Storage)?;
-        tokio::time::timeout(CONTROL_TIMEOUT, rx)
-            .await
-            .map_err(|_| BackupError::Storage)?
-            .map_err(|_| BackupError::Storage)?
+        .await.map_err(|_| BackupError::Storage)?
     }
 
     async fn operator_mail(
@@ -277,22 +246,17 @@ impl Backend for RouterBackend {
         request_id: &str,
     ) -> dtnext_core::ops_mail::MailResult {
         use dtnext_core::ops_mail::MailError;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        send(
+        control(
             self.controls.handle_for(uid),
-            ControlRequest::OperatorMail {
+            |reply| ControlRequest::OperatorMail {
                 uid: uid.to_owned(),
                 now,
                 operation,
                 request_id: request_id.to_owned(),
-                reply: tx,
+                reply,
             },
         )
-        .map_err(|_| MailError::Unavailable)?;
-        tokio::time::timeout(CONTROL_TIMEOUT, rx)
-            .await
-            .map_err(|_| MailError::Unavailable)?
-            .map_err(|_| MailError::Unavailable)?
+        .await.map_err(|_| MailError::Unavailable)?
     }
 
     async fn import_save(
