@@ -2,12 +2,11 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
 
+use crate::activities::tables::dictionary;
 use crate::grant::{item_type_name, RewardBundle};
 use crate::RuleError;
 
 pub(super) const TYPE: &str = "ARCADE";
-const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Rank {
@@ -131,38 +130,17 @@ impl Activity {
 }
 
 pub(super) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
-    (activity_type == TYPE
-        && basic.str("Id") == Some(id)
-        && start > 0
-        && start <= end
-        && end <= reward_end)
-        .then_some(Schedule {
-            start,
-            end,
-            reward_end,
-        })
+    let basic = crate::activities::tables::verified_basic(package, id, TYPE)?;
+    let (start, end, reward_end) = crate::activities::sidestory::validated_times(basic)?;
+    Some(Schedule {
+        start,
+        end,
+        reward_end,
+    })
 }
 
 pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    package
-        .root_record(TABLE, CLASS)
-        .and_then(|root| root.table("Activity"))
-        .into_iter()
-        .flat_map(|activity| dictionary(activity, "TypeActArcadeData"))
-}
-
-fn dictionary<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    record.list(field).into_iter().flat_map(|list| {
-        (0..list.len()).filter_map(move |index| {
-            let entry = list.table(index)?;
-            Some((entry.str("Key")?, entry.table("Value")?))
-        })
-    })
+    crate::activities::tables::detail_entries(package, "TypeActArcadeData")
 }
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {

@@ -2,12 +2,11 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
+pub(super) use crate::activities::tables::dictionary as dict;
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
 use super::{ORIGINAL, RERUN, TYPE};
-
-const TABLE: &str = "activity_table";
 
 pub(super) struct Schedule {
     pub start: i64,
@@ -19,42 +18,22 @@ pub(super) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     if ![ORIGINAL, RERUN].contains(&id) {
         return None;
     }
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
-    (basic.str("Id") == Some(id)
-        && activity_type == TYPE
-        && 0 < start
-        && start <= end
-        && end <= reward_end)
-        .then_some(Schedule {
-            start,
-            end,
-            reward_end,
-        })
+    let basic = crate::activities::tables::verified_basic(package, id, TYPE)?;
+    let (start, end, reward_end) = crate::activities::sidestory::validated_times(basic)?;
+    Some(Schedule {
+        start,
+        end,
+        reward_end,
+    })
 }
 
 pub(super) fn records(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
     (0..list.len()).filter_map(move |index| list.table(index))
 }
 
-pub(super) fn dict<'a>(
-    row: Record<'a>,
-    field: &str,
-) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    row.list(field)
-        .into_iter()
-        .flat_map(records)
-        .filter_map(|entry| Some((entry.str("Key")?, entry.table("Value")?)))
-}
-
 pub(super) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let activity = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")?
-        .table("Activity")?;
-    dict(activity, "TypeAct3d0Data").find_map(|(key, value)| (key == id).then_some(value))
+    crate::activities::tables::detail_entries(package, "TypeAct3d0Data")
+        .find_map(|(key, row)| (key == id).then_some(row))
 }
 
 pub(super) fn milestones(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {

@@ -182,15 +182,8 @@ pub(super) fn milestones(package: &Package, id: &str) -> Result<Vec<Milestone>, 
 }
 
 pub(super) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let list = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")?
-        .table("Activity")?
-        .list("TypeAct27SideData")?;
-    tables(list).flatten().find_map(|entry| {
-        (entry.str("Key")? == id)
-            .then(|| entry.table("Value"))
-            .flatten()
-    })
+    crate::activities::tables::detail_entries(package, "TypeAct27SideData")
+        .find_map(|(key, row)| (key == id).then_some(row))
 }
 
 fn reward(package: &Package, row: Record<'_>) -> Option<RewardBundle> {

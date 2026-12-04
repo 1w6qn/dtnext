@@ -78,13 +78,8 @@ pub(super) fn open_window(package: &Package, id: &str) -> Option<(i64, i64, i64)
     if ![RERUN, ORIGINAL].contains(&id) {
         return None;
     }
-    let row = package.record(TABLE, "BasicInfo", id)?;
-    let ty = package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)?;
-    let start = row.i64("StartTime")?;
-    let end = row.i64("EndTime")?;
-    let reward_end = row.i64("RewardEndTime")?;
-    (ty == TYPE && row.str("Id") == Some(id) && start > 0 && start <= end && end <= reward_end)
-        .then_some((start, end, reward_end))
+    let row = crate::activities::tables::verified_basic(package, id, TYPE)?;
+    crate::activities::sidestory::validated_times(row)
 }
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {

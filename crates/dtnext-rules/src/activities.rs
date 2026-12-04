@@ -39,4 +39,5 @@ pub mod halfidle;
 mod milestone;
 pub mod open_server;
 mod sidestory;
+pub(crate) mod tables;
 pub mod template_trap;

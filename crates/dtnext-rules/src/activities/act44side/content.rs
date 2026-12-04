@@ -8,8 +8,6 @@ use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
 use crate::RuleError;
 
-const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 const ACTIVITY_TYPE: &str = "TYPE_ACT44SIDE";
 const BEGINNER_CUSTOMER: &str = "citizen_beginner";
 
@@ -67,23 +65,12 @@ pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Stri
 }
 
 fn schedule(package: &Package, id: &str) -> Option<ActivityWindow> {
-    let info = package.record(TABLE, "BasicInfo", id)?;
-    let activity_type = package.enum_name("enum__Torappu_ActivityType", info.i64("Type")?)?;
-    let window = ActivityWindow::read(info)?;
-    (activity_type == ACTIVITY_TYPE
-        && info.str("Id") == Some(id))
-        .then_some(window)
+    let basic = crate::activities::tables::verified_basic(package, id, ACTIVITY_TYPE)?;
+    ActivityWindow::read(basic)
 }
 
 fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    package
-        .root_record(TABLE, CLASS)
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("TypeAct44SideData"))
-        .into_iter()
-        .flat_map(tables)
-        .flatten()
-        .filter_map(|entry| Some((entry.str("Key")?, entry.table("Value")?)))
+    crate::activities::tables::detail_entries(package, "TypeAct44SideData")
 }
 
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {

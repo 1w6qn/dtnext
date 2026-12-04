@@ -8,35 +8,19 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::sidestory::{self, ActivityPeriod, row_in_window, stage_cleared};
+use super::tables::dictionary;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
 
 pub(crate) const TYPE: &str = "TYPE_ACT9D0";
 const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 const MAIN_ENTRY: &str = "main_01-10";
 const FIRST_CLEAR: &str = include_str!("../../../../data/act9d0/first-clear.json");
 const NORMAL_COIN: &str = include_str!("../../../../data/act9d0/normal-coin.json");
 const FAVORS: &str = include_str!("../../../../data/act9d0/favor.json");
 
-pub(crate) fn dictionary<'a>(
-    record: Record<'a>,
-    field: &str,
-) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    record.list(field).into_iter().flat_map(|rows| {
-        (0..rows.len()).filter_map(move |index| {
-            let row = rows.table(index)?;
-            Some((row.str("Key")?, row.table("Value")?))
-        })
-    })
-}
-
 fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    package
-        .root_record(TABLE, CLASS)
-        .and_then(|root| root.table("Activity"))
-        .into_iter()
-        .flat_map(|activity| dictionary(activity, "TypeAct9d0Data"))
+    crate::activities::tables::detail_entries(package, "TypeAct9d0Data")
 }
 
 pub(crate) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
