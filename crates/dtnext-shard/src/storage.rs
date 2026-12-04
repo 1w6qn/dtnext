@@ -125,9 +125,13 @@ impl ShardStore {
         self.next_seq
     }
 
+    pub(super) fn wal_usable(&self) -> bool {
+        !self.wal_failed
+    }
+
     pub(super) fn status(&self) -> StorageStatus {
         StorageStatus {
-            usable: !self.wal_failed,
+            usable: self.wal_usable(),
             wal_bytes: store_log_bytes(&self.dir),
             log_dir: self.dir.to_string_lossy().into_owned(),
         }

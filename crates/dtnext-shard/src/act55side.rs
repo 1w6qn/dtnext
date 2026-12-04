@@ -4,37 +4,6 @@ use serde_json::{Value, json};
 use super::{ShardError, ShardResult, ShardWorker, persist, response};
 
 impl ShardWorker {
-    pub(super) fn refresh_act55side(
-        &mut self,
-        uid: &str,
-        now: i64,
-    ) -> Result<Option<bytes::Bytes>, ShardError> {
-        if !self
-            .resources
-            .package
-            .as_deref()
-            .is_some_and(|package| act55side::rewarding(package, now))
-        {
-            return Ok(None);
-        }
-        let result = self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_ACT55SIDE,
-            |player, package| {
-                let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
-                let unlocks = act55side::refresh(&mut player.player, package, now, None)?;
-                dtnext_rules::mission::refresh_act55side_missions(
-                    &mut player.player,
-                    package,
-                    now,
-                )?;
-                Self::tower_bytes(with_unlock_push(None, &unlocks)?.unwrap_or_default())
-            },
-        )?;
-        Ok((!result.bytes.is_empty()).then_some(result.bytes))
-    }
-
     pub(super) fn settle_newspaper(
         &mut self,
         uid: &str,
@@ -82,6 +51,11 @@ pub(super) fn with_unlock_push(
         .transpose()
         .map_err(json_error)?
         .unwrap_or_default();
+    append_unlock_messages(&mut messages, unlocks);
+    serde_json::to_vec(&messages).map(Some).map_err(json_error)
+}
+
+pub(super) fn append_unlock_messages(messages: &mut Vec<Value>, unlocks: &Unlocks) {
     let act_id = &unlocks.activity_id;
     if unlocks.outer {
         messages.push(json!({"path":"act55sideOuterOpen","payload":{"actId":act_id}}));
@@ -92,7 +66,6 @@ pub(super) fn with_unlock_push(
             "payload": {"actId": act_id, "newspaperId": paper}
         }));
     }
-    serde_json::to_vec(&messages).map(Some).map_err(json_error)
 }
 
 fn json_error(error: serde_json::Error) -> ShardError {

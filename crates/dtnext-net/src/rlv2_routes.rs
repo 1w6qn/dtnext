@@ -147,20 +147,9 @@ pub(super) async fn dispatch(
         },
         Handler::Rlv2GetTicketAssistList => {
             let req = parse!(RoguelikeGetTicketAssistListRequest);
-            let Some(page) = state.assist_refresh.next_ticket_page(
-                uid, &req.profession, clock.server_time_seconds(),
-            ) else {
-                return Ok(bad_request());
-            };
-            let assist_list = match assist_routes::providers(state, uid, page, true).await {
-                Ok(profiles) => profiles,
-                Err(reply) => return Ok(reply),
-            };
-            Rlv2Command::GetTicketAssistList {
-                ticket_index: req.ticket_index,
-                profession: req.profession,
-                assist_list,
-            }
+            return Ok(assist_routes::ticket_list(
+                state, uid, clock.server_time_seconds(), status, req.ticket_index, req.profession,
+            ).await);
         }
         Handler::Rlv2RecruitAssistChar => {
             let req = parse!(RoguelikeRecruitAssistCharRequest);

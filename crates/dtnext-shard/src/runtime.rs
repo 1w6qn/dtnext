@@ -26,6 +26,7 @@ pub(super) fn run_shard(
     let waker = Waker::from(Arc::new(ShardThread(thread::current())));
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened);
     worker.recover_arkhub_exchanges(id, shards);
+    worker.recover_autochess_switches(shards);
     let mut requested_shutdown = false;
     loop {
         let req = match recv_timeout(&mut rx, &waker, poll_interval) {
@@ -34,22 +35,15 @@ pub(super) fn run_shard(
                 // 空闲轮询档期：先把管理面控制命令处理掉，再落快照。
                 drain_control(&mut worker, &mut ctx_rx, 8);
                 worker.recover_arkhub_exchanges(id, shards);
+                worker.recover_autochess_switches(shards);
                 worker.maybe_snapshot();
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        // 必须早于业务与 delta 编码：部分结算先执行后记业务 WAL，不能在 log_record 中刷新。
-        if let Some((uid, now)) = req.mission_period_context() {
-            if let Err(err) = worker.prepare_social_period(uid, now) {
-                tracing::error!(uid,error=?err,"prepare social period failed");
-                continue;
-            }
-            if let Err(err) = worker.prepare_mission_period(uid, now) {
-                tracing::error!(uid, error = %err, "prepare mission period failed; rejecting request");
-                continue;
-            }
-        }
+        let Some(req) = req.prepare_periods(&mut worker) else {
+            continue;
+        };
         match req {
             ShardRequest::AutoChess { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.autochess_command(&uid, now, action, &args));

@@ -383,35 +383,57 @@ pub(super) fn send_like(
     state: &mut PlayerState,
     uid: &str,
     season: &Season,
+    now: i64,
     args: &Value,
 ) -> Result<Value, RuleError> {
     let id = season.id.as_str();
-    let (scene, partner) = battle::recent_partner(state, id, args)?;
+    let recorded = args["sceneId"].as_str().and_then(|scene| {
+        state.get_str(&["dnExt", EXT, id, "sentLikes", scene])
+            .map(|partner| (scene.to_owned(), partner))
+    });
+    let (scene, partner) = match recorded {
+        Some(recorded) => recorded,
+        None => battle::recent_partner(state, id, args)?,
+    };
+    if partner == uid {
+        return Err(RuleError::bad_request("不能为自己点赞"));
+    }
     let path = [EXT, id, "sentLikes", &scene];
     if ext_get(state, &path).is_none() {
         ext_set(state, &path, json!(partner))?;
         progression::add_stat(state, id, "likesSent", 0, 1)?;
     }
-    Ok(json!({"like":{"activityId":id,"sceneId":scene,"sourceUid":uid,"partnerUid":partner}}))
+    let event = format!("{}:{}", super::LIKE_EVENT, json!([id, scene, uid, partner]));
+    if ext_get(state, &["socialOutbox", &event]).is_none() {
+        crate::social_events::queue(state, &event, &partner, super::LIKE_EVENT, now,
+            json!({"activityId":id,"sceneId":scene,"sourceUid":uid,"partnerUid":partner}),
+        )?;
+    }
+    Ok(json!({}))
 }
 
 pub(super) fn receive_like(
     state: &mut PlayerState,
     season: &Season,
     args: &Value,
-) -> Result<Value, RuleError> {
+) -> Result<(), RuleError> {
     let id = season.id.as_str();
     let scene = string(args, "sceneId")?;
     let source = string(args, "sourceUid")?;
     let path = [EXT, id, "receivedLikes", scene];
-    if ext_get(state, &path).is_none() {
-        let count_path = ["activity", FAMILY, id, "collection", "info", "likeCnt"];
-        let previous = state.get_i64(&count_path).unwrap_or(0);
-        progression::add_stat(state, id, "likesReceived", previous, 1)?;
-        state.set_i64(&count_path, previous.saturating_add(1))?;
-        ext_set(state, &path, json!(source))?;
+    if let Some(received) = ext_get(state, &path) {
+        return if received.as_str() == Some(source) {
+            Ok(())
+        } else {
+            Err(RuleError::internal("促融共竞点赞场景的发送方不一致"))
+        };
     }
-    Ok(json!({}))
+    let count_path = ["activity", FAMILY, id, "collection", "info", "likeCnt"];
+    let previous = state.get_i64(&count_path).unwrap_or(0);
+    progression::add_stat(state, id, "likesReceived", previous, 1)?;
+    state.set_i64(&count_path, previous.saturating_add(1))?;
+    ext_set(state, &path, json!(source))?;
+    Ok(())
 }
 
 pub(super) fn record_photo(

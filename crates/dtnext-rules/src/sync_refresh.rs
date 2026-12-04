@@ -14,7 +14,7 @@
 //!    [`GATE_TTL_SECS`] 秒生效，换来重复同步 12ms → ~0ms。
 //!
 //! 进程重启后 `version()` 从 0 重新开始，必然与存档里的门控版本号不一致 ⇒ 至少完整刷新一次。
-//! WAL 重放路径（`apply_record` 的 OP_SYNC_DATA 臂）不经过本模块，保持逐次完整回算。
+//! 账号同步的 WAL 保存已提交的分区，恢复时直接应用结果。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;

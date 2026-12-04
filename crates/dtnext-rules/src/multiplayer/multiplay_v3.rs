@@ -17,6 +17,7 @@ use crate::grant::RewardBundle;
 use crate::{GrantedItem, RuleError};
 
 const EXT: &str = "multiplayV3";
+pub const LIKE_EVENT: &str = "multiplayV3Like";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -38,7 +39,6 @@ pub enum Action {
     GuideBattleFinish,
     Report,
     SettleLike,
-    ReceiveLike,
     InviteRefresh,
     InviteReceive,
     InviteProcess,
@@ -158,12 +158,7 @@ pub fn execute(
         }
         Action::GuideBattleFinish => battle::finish_guide(state, package, &season, now, args),
         Action::Report => collection::report(state, &season, now, args),
-        Action::SettleLike => collection::send_like(state, uid, &season, args),
-        Action::ReceiveLike => {
-            let response = collection::receive_like(state, &season, args)?;
-            crate::mission::refresh_multiplay_v3_missions(state, package, now, activity_id)?;
-            Ok(response)
-        }
+        Action::SettleLike => collection::send_like(state, uid, &season, now, args),
         Action::InviteRefresh
         | Action::InviteReceive
         | Action::InviteProcess
@@ -171,6 +166,28 @@ pub fn execute(
     }?;
     notify_unlocks(state, &season, now, Some(before), coin)?;
     Ok(result)
+}
+
+pub(crate) fn deliver_like(
+    state: &mut PlayerState, package: &Package, uid: &str, now: i64, sent_at: i64, like: &Value,
+) -> Result<(), RuleError> {
+    let id = string(like, "activityId")?;
+    let season = content::load(package, id)?;
+    if string(like, "partnerUid")? != uid || string(like, "sourceUid")? == uid
+        || !(season.start..=season.reward_end).contains(&sent_at)
+    {
+        return Err(RuleError::bad_request("无效的促融共竞点赞记录"));
+    }
+    season::check_entry(state)?;
+    season::ensure(state, &season)?;
+    if (season.start..=season.reward_end).contains(&now) {
+        season::refresh_daily(state, &season, now)?;
+    }
+    let before = unlock_status(state, &season, now);
+    let coin = buff_coin(state, &season);
+    collection::receive_like(state, &season, like)?;
+    crate::mission::refresh_multiplay_v3_missions(state, package, now, id)?;
+    notify_unlocks(state, &season, now, Some(before), coin)
 }
 
 fn string<'a>(args: &'a Value, name: &str) -> Result<&'a str, RuleError> {

@@ -195,7 +195,13 @@ pub(super) async fn dispatch(
         Action::CreateTeam | Action::JoinTeam | Action::StartMatch | Action::QueryMatch => {
             lobby(state, uid, now, host, action, args).await
         }
-        Action::SettleLike => settle_like(state, uid, now, args).await,
+        Action::SettleLike | Action::BattleFinish | Action::GetInfo => {
+            let out = command(state, uid, now, action, args).await;
+            if matches!(out, Some(Ok(_))) && super::social_routes::social_drain(state, uid, now).await.is_err() {
+                tracing::warn!(uid, "multiplay V3 social delivery deferred");
+            }
+            shard_reply(out, 200)
+        }
         _ => shard_reply(command(state, uid, now, action, args).await, 200),
     };
     Ok(response)
@@ -305,27 +311,6 @@ async fn lobby(
     fields.insert("result".into(), packet["result"].clone());
     if action != Action::StartMatch {
         fields.insert("team".into(), packet["team"].clone());
-    }
-    json_ok(Value::Object(fields).to_string().into_bytes())
-}
-
-async fn settle_like(state: &ServerState, uid: &str, now: i64, args: Value) -> HttpResponse {
-    let mut fields = match command_json(state, uid, now, Action::SettleLike, args).await {
-        Ok(fields) => fields,
-        Err(response) => return response,
-    };
-    if let Some(like) = fields.remove("like").filter(|like| !like.is_null()) {
-        let Some(partner_uid) = like["partnerUid"].as_str().map(str::to_owned) else {
-            return service_unavailable();
-        };
-        if partner_uid == uid || like["sourceUid"].as_str() != Some(uid) {
-            return service_unavailable();
-        }
-        // 发送方的比赛记录先落盘。收件方以来源 uid 和场景幂等记账，重试无需复制点赞。
-        let result = command(state, &partner_uid, now, Action::ReceiveLike, like).await;
-        if !matches!(result, Some(Ok(_))) {
-            return shard_reply(result, 200);
-        }
     }
     json_ok(Value::Object(fields).to_string().into_bytes())
 }
