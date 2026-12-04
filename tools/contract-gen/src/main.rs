@@ -1474,6 +1474,7 @@ fn render(
         type_map.stats.files, type_map.stats.classes, type_map.stats.unmatched
     ));
     out.push_str("\n");
+    out.push_str("#[cfg(feature = \"routes\")]\nmod routes {\n");
     out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n");
     out.push_str("pub enum Method {\n    Get,\n    Post,\n}\n\n");
     out.push_str("impl Method {\n");
@@ -1562,6 +1563,7 @@ fn render(
     out.push_str("}\n\n");
     out.push_str("/// 已实现端点（M0 用于状态页/验收）。\n");
     out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
+    out.push_str("}\n\n#[cfg(feature = \"routes\")]\npub use routes::*;\n");
     render_surface(surface, &mut out);
     render_types(type_map, &mut out);
     render_errors(errors, &mut out);
@@ -1589,7 +1591,7 @@ fn render_fields(reference: Option<&TypeRefDef>) -> String {
 
 fn render_types(type_map: &TypeMapFile, out: &mut String) {
     out.push_str("\n/// 客户端路径 -> 请求/响应类映射（contracts/type-map.json 生成）。\n");
-    out.push_str("pub mod types {\n");
+    out.push_str("#[cfg(feature = \"catalog\")]\npub mod types {\n");
     out.push_str("    use crate::EnvelopeKind;\n\n");
     out.push_str("    #[derive(Debug)]\n");
     out.push_str("    pub struct FieldSpec {\n        pub name: &'static str,\n        pub ty: &'static str,\n    }\n\n");
@@ -1713,7 +1715,7 @@ fn render_results(results: &[ResultDefJson], out: &mut String) {
 fn render_surface(surface: &[SurfaceRow], out: &mut String) {
     out.push_str("\n/// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。\n");
     out.push_str("/// implemented 表示该路径已被端点表实现（不是 planned）。\n");
-    out.push_str("pub mod surface {\n");
+    out.push_str("#[cfg(feature = \"catalog\")]\npub mod surface {\n");
     out.push_str("    /// 客户端常量与路径的对应方式。\n");
     out.push_str("    #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
     out.push_str("    pub enum MatchKind {\n        Exact,\n        Segment,\n        Loose,\n        Missing,\n    }\n\n");
