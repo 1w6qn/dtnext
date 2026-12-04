@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::{array, excluded_ids, schedule_tag, Cell, DeploymentOptions, EnemyPanel};
 use crate::input::StageInfo;
+use crate::operator_data::{character, CharacterForm};
 use crate::roster::Operator;
 
 const DIFFICULTIES: &[&str] = &["NORMAL", "FOUR_STAR", "EASY", "SIX_STAR"];
@@ -303,12 +304,7 @@ fn apply_operator_rule(
             continue;
         }
         // 部署位按当前形态在内容表里的值筛选。钩索师和推击手的额外高台部署权不改这个值。
-        let data = if form != op.char_id {
-            pkg.record("char_patch_table", "PatchChars", form)
-        } else {
-            pkg.record("character_table", "Characters", &op.char_id)
-        }
-        .context("内容包缺少当前干员形态")?;
+        let data = character(pkg, op, CharacterForm::Current).context("内容包缺少当前干员形态")?;
         let profession = data.i64("Profession").context("缺少职业位掩码")? as u64;
         let position = data.i64("Position").context("缺少干员部署位掩码")? as u64;
         if (profession & professions == 0 && !(packed && professions == 0))

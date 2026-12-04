@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::input::StageInfo;
 use crate::level::{Geometry, Stage};
 use crate::model::{Deploy, Direction, Placement};
+use crate::operator_data::{blackboard, selected_skill};
 use crate::roster::Operator;
 use crate::simulation::attack_cells;
 use crate::{member, proposals, verify, Args};
@@ -140,14 +141,6 @@ fn screen(map: &Geometry, units: &[Operator], plan: &[Deploy], breaches: &BTreeS
     value + 4.5 * worst + 2.2 * shelter
 }
 
-fn skill_row<'a>(pkg: &'a Package, op: &Operator) -> Option<dtnext_data::Record<'a>> {
-    op.skill_id
-        .as_deref()
-        .and_then(|id| pkg.record("skill_table", "Skills", id))
-        .and_then(|row| row.list("Levels"))
-        .and_then(|list| list.table(op.skill_level.saturating_sub(1) as usize))
-}
-
 struct SkillPolicy {
     manual: bool,
     stance: bool,
@@ -157,7 +150,7 @@ struct SkillPolicy {
 }
 
 fn policy(pkg: &Package, op: &Operator) -> SkillPolicy {
-    let skill = skill_row(pkg, op);
+    let skill = selected_skill(pkg, op);
     let manual = skill.is_some_and(|s| s.i64("SkillType") == Some(1));
     let duration = skill.and_then(|s| s.f32("Duration")).unwrap_or(0.0) as f64;
     let text = skill.and_then(|s| s.str("Description")).unwrap_or("");
@@ -185,7 +178,7 @@ fn policy(pkg: &Package, op: &Operator) -> SkillPolicy {
 }
 
 fn skill_rating(pkg: &Package, op: &Operator) -> f64 {
-    let Some(data) = skill_row(pkg, op) else {
+    let Some(data) = selected_skill(pkg, op) else {
         return 0.0;
     };
     let manual = data.i64("SkillType") == Some(1);
@@ -193,16 +186,7 @@ fn skill_rating(pkg: &Package, op: &Operator) -> f64 {
     let sp = data.table("SpData");
     let cost = sp.and_then(|r| r.i64("SpCost")).unwrap_or(0).max(1) as f64;
     let initial = sp.and_then(|r| r.i64("InitSp")).unwrap_or(0) as f64;
-    let mut stats = BTreeMap::new();
-    if let Some(list) = data.list("Blackboard") {
-        for i in 0..list.len() {
-            if let Some(v) = list.table(i) {
-                if let (Some(k), Some(n)) = (v.str("Key"), v.f32("Value")) {
-                    stats.insert(k, f64::from(n));
-                }
-            }
-        }
-    }
+    let stats = blackboard(Some(data));
     let buff = |key| stats.get(key).copied().unwrap_or_default();
     let uptime = if duration < 0.0 {
         0.9
@@ -242,25 +226,16 @@ fn reserve_strength(pkg: &Package, op: &Operator, armor: f64, res: f64) -> f64 {
     if !op.can_attack {
         return 0.0;
     }
-    let skill = skill_row(pkg, op);
-    let mut blackboard = BTreeMap::new();
-    if let Some(list) = skill.and_then(|s| s.list("Blackboard")) {
-        for i in 0..list.len() {
-            if let Some(item) = list.table(i) {
-                if let (Some(k), Some(v)) = (item.str("Key"), item.f32("Value")) {
-                    blackboard.insert(k, f64::from(v));
-                }
-            }
-        }
-    }
-    let value = |k: &str| blackboard.get(k).copied().unwrap_or(0.0);
+    let skill = selected_skill(pkg, op);
+    let values = blackboard(skill);
+    let value = |k: &str| values.get(k).copied().unwrap_or(0.0);
     let desc = skill.and_then(|s| s.str("Description")).unwrap_or("");
     let sp = skill.and_then(|s| s.table("SpData"));
     let wait = sp.map_or(0, |r| {
         r.i64("SpCost").unwrap_or(0) - r.i64("InitSp").unwrap_or(0)
     });
     let burst = 1.0 / (1.0 + wait.max(0) as f64 / 15.0);
-    let scale = blackboard
+    let scale = values
         .iter()
         .filter(|(k, _)| k.ends_with("atk_scale") || k.contains("atk_scale_"))
         .map(|(_, n)| *n)
@@ -508,7 +483,7 @@ fn make_plan(
             && op.profession != "PIONEER"
             && (op.can_attack || matches!(op.sub_profession.as_str(), "librator" | "phalanx"))
         {
-            let skill_range = skill_row(pkg, op)
+            let skill_range = selected_skill(pkg, op)
                 .and_then(|skill| skill.str("RangeId"))
                 .and_then(|id| pkg.record("range_table", "Ranges", id))
                 .and_then(|range| range.list("Grids"))
@@ -854,10 +829,7 @@ fn previous(
             row: i32::try_from(a["row"].as_i64().context("缺少行号")?)?,
             col: i32::try_from(a["col"].as_i64().context("缺少列号")?)?,
         };
-        let direction = Direction::ALL
-            .into_iter()
-            .find(|d| json!(d) == a["direction"])
-            .context("已有候选朝向无效")?;
+        let direction = Direction::from_report(&a["direction"]).context("已有候选朝向无效")?;
         ensure!(
             used.insert(&units[id].char_id)
                 && cells.insert(cell)
@@ -1509,6 +1481,9 @@ pub fn solve(
                 if let Some(resolved) = native["resolvedActions"].as_array() {
                     let mut actions = resolved.clone();
                     for action in &mut actions {
+                        if let Some(dir) = Direction::from_report(&action["direction"]) {
+                            action["facing"] = json!(dir.label());
+                        }
                         let Some(actor) = report["squad"]
                             .as_array()
                             .and_then(|s| s.iter().find(|o| o["charId"] == action["charId"]))
@@ -1530,12 +1505,6 @@ pub fn solve(
                         action["name"] = json!(op.name);
                         if action["type"] == "deploy" {
                             action["cost"] = json!(op.cost);
-                            if let Some(dir) = crate::model::Direction::ALL
-                                .into_iter()
-                                .find(|d| json!(d) == action["direction"])
-                            {
-                                action["facing"] = json!(dir.label());
-                            }
                         } else if action["type"] == "skill" {
                             action["skillId"] = json!(op.skill_id);
                             action["skillName"] = json!(op.skill_name);

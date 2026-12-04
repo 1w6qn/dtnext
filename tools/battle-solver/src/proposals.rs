@@ -1,8 +1,9 @@
 use crate::level::Geometry;
 use crate::model::{Cell, Deploy, Direction, Placement};
+use crate::operator_data::{blackboard, character, selected_skill, unlocked, CharacterForm};
 use crate::roster::{DpUpkeep, Operator};
 use crate::simulation::attack_cells;
-use dtnext_data::{Package, Record};
+use dtnext_data::Package;
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Random(u64);
@@ -190,36 +191,6 @@ struct Rating {
     hit: f64,
 }
 
-fn character<'a>(pkg: &'a Package, op: &Operator) -> Option<Record<'a>> {
-    if let Some(form) = op.tmpl_id.as_deref().filter(|id| *id != op.char_id) {
-        pkg.record("char_patch_table", "PatchChars", form)
-    } else {
-        pkg.record("character_table", "Characters", &op.char_id)
-    }
-}
-
-fn unlocked<'a>(bundle: Option<Record<'a>>, op: &Operator) -> Option<Record<'a>> {
-    let rows = bundle?.list("Candidates")?;
-    (0..rows.len())
-        .rev()
-        .filter_map(|i| rows.table(i))
-        .find(|row| {
-            let cond = row.table("UnlockCondition");
-            let phase = cond.and_then(|c| c.i64("Phase")).unwrap_or(0);
-            let level = cond.and_then(|c| c.i64("Level")).unwrap_or(1);
-            (i64::from(op.phase), i64::from(op.level)) >= (phase, level)
-                && i64::from(op.potential_rank) >= row.i64("RequiredPotentialRank").unwrap_or(0)
-        })
-}
-
-fn blackboard(row: Option<Record<'_>>) -> BTreeMap<&str, f64> {
-    row.and_then(|r| r.list("Blackboard"))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)))
-        .filter_map(|pair| Some((pair.str("Key")?, f64::from(pair.f32("Value")?))))
-        .collect()
-}
-
 pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> Option<DpUpkeep> {
     if op.sub_profession != "merchant" {
         return None;
@@ -235,7 +206,7 @@ pub fn merchant_upkeep(pkg: &Package, op: &Operator) -> Option<DpUpkeep> {
         let cost = -*blackboard(row).get("extra_cost")?;
         (cost.is_finite() && cost > 0.0).then_some(cost as f32)
     };
-    let char_data = character(pkg, op);
+    let char_data = character(pkg, op, CharacterForm::Current);
     let lee = op.char_id == "char_322_lmlee";
     let mut shield_cost = if lee {
         let talent = char_data.and_then(|row| row.list("Talents")?.table(1));
@@ -310,13 +281,7 @@ struct SkillUse {
 
 // These estimates only rank proposals. Native battle determines every actual hit, cost and heal.
 fn skill_use(pkg: &Package, op: &Operator, horizon: f64, first_wave: f64) -> SkillUse {
-    let row = op
-        .skill_id
-        .as_deref()
-        .and_then(|id| pkg.record("skill_table", "Skills", id))
-        .and_then(|r| r.list("Levels"))
-        .and_then(|levels| levels.table(usize::try_from(op.skill_level - 1).ok()?));
-    let Some(row) = row else {
+    let Some(row) = selected_skill(pkg, op) else {
         return SkillUse::default();
     };
     let bb = blackboard(Some(row));
@@ -438,7 +403,7 @@ fn skill_use(pkg: &Package, op: &Operator, horizon: f64, first_wave: f64) -> Ski
 }
 
 fn rating(pkg: &Package, op: &Operator, horizon: f64, first_wave: f64) -> Rating {
-    let char_row = character(pkg, op);
+    let char_row = character(pkg, op, CharacterForm::Current);
     let trait_row = unlocked(char_row.and_then(|r| r.table("Trait")), op);
     let trait_values = blackboard(trait_row);
     let get = |key: &str, default: f64| trait_values.get(key).copied().unwrap_or(default);

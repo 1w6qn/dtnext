@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 
 use crate::level::Geometry;
 use crate::model::{Cell, Deploy, Direction, Placement};
+use crate::operator_data::{
+    blackboard, character, first_blackboard_value, selected_skill, unlocked, CharacterForm,
+};
 use crate::roster::Operator;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,22 +51,8 @@ struct Kit {
 }
 
 fn kit(pkg: &Package, op: &Operator, ranges: &BTreeMap<String, Range>) -> Kit {
-    let skill = op
-        .skill_id
-        .as_deref()
-        .and_then(|id| pkg.record("skill_table", "Skills", id))
-        .and_then(|s| s.list("Levels"))
-        .and_then(|s| s.table(usize::try_from(op.skill_level - 1).ok()?));
-    let mut board = BTreeMap::new();
-    if let Some(rows) = skill.and_then(|s| s.list("Blackboard")) {
-        for i in 0..rows.len() {
-            if let Some(r) = rows.table(i) {
-                if let (Some(k), Some(v)) = (r.str("Key"), r.f32("Value")) {
-                    board.insert(k, f64::from(v));
-                }
-            }
-        }
-    }
+    let skill = selected_skill(pkg, op);
+    let board = blackboard(skill);
     let bb = |key: &str| board.get(key).copied().unwrap_or(0.0);
     let sp = skill.and_then(|s| s.table("SpData"));
     let warm = (sp.and_then(|s| s.i64("SpCost")).unwrap_or(0)
@@ -126,37 +115,12 @@ fn kit(pkg: &Package, op: &Operator, ranges: &BTreeMap<String, Range>) -> Kit {
                 / (1.0 + warm / 180.0);
     }
     if class == "WARRIOR" && manual && targets >= 3.0 && bb("hp_ratio") == 0.0 {
-        let trait_attack = pkg
-            .record("character_table", "Characters", &op.char_id)
-            .and_then(|r| r.table("Trait"))
-            .and_then(|r| r.list("Candidates"))
-            .and_then(|rows| {
-                (0..rows.len())
-                    .rev()
-                    .filter_map(|i| rows.table(i))
-                    .find(|r| {
-                        let unlock = r.table("UnlockCondition");
-                        (i64::from(op.phase), i64::from(op.level))
-                            >= (
-                                unlock.and_then(|c| c.i64("Phase")).unwrap_or(0),
-                                unlock.and_then(|c| c.i64("Level")).unwrap_or(1),
-                            )
-                            && i64::from(op.potential_rank)
-                                >= r.i64("RequiredPotentialRank").unwrap_or(0)
-                    })
-            })
-            .and_then(|r| r.list("Blackboard"))
-            .and_then(|rows| {
-                (0..rows.len())
-                    .filter_map(|i| rows.table(i))
-                    .find(|r| r.str("Key") == Some("atk"))
-            })
-            .and_then(|r| r.f32("Value"))
-            .unwrap_or(0.0);
+        let trait_data = character(pkg, op, CharacterForm::Base).and_then(|r| r.table("Trait"));
+        let trait_attack = first_blackboard_value(unlocked(trait_data, op), "atk").unwrap_or(0.0);
         score[Job::Sweeper as usize] = atk
             * targets.min(8.0).sqrt()
             * bb("attack@atk_scale").max(bb("d_atk_scale")).max(1.0)
-            * (1.0 + bb("trait_up") * f64::from(trait_attack))
+            * (1.0 + bb("trait_up") * trait_attack)
             * (1.0 + 0.55 * bb("def").clamp(-1.0, 0.0))
             / (hit_rate * (1.0 + warm / 80.0));
     }
@@ -1073,9 +1037,7 @@ impl<'a> BurstPool<'a> {
                                     .iter()
                                     .rev()
                                     .find(|d| d["type"] == "deploy" && d["charId"] == *id)?;
-                                let dir = Direction::ALL
-                                    .into_iter()
-                                    .find(|d| json!(d) == original["direction"])?;
+                                let dir = Direction::from_report(&original["direction"])?;
                                 Some(
                                     footprint(
                                         &self.units[k].range,
