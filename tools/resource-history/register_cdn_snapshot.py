@@ -1,6 +1,7 @@
 """Register a paired original CDN version response and hot-update list."""
 import argparse
 import csv
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -9,9 +10,10 @@ import re
 import tempfile
 
 FIELDS = ("region", "version", "platform", "client_versions", "manifest_version", "bytes", "sha256", "file")
-VERSION = re.compile(r"\d{2}(?:-\d{2}){5}[-_][0-9a-fA-F]{6,8}\Z")
+VERSION = re.compile(r"([0-9]{2}(?:-[0-9]{2}){5})[-_][0-9a-fA-F]{6,8}\Z")
 CLIENT = re.compile(r"[0-9]+(?:\.[0-9]+)+\Z")
 MANIFEST = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
+PLATFORMS = ("Windows", "Android", "IOS")
 LIMIT = 32 * 1024 * 1024
 
 
@@ -23,18 +25,30 @@ def read(path, limit):
     return data
 
 
-def register(root, platform, version_file, manifest_file):
-    version = json.loads(read(version_file, 64 * 1024))
-    raw = read(manifest_file, LIMIT)
-    manifest = json.loads(raw)
+def snapshot_pair(version, manifest):
+    if not isinstance(version, dict) or not isinstance(manifest, dict):
+        raise ValueError("版本响应与热更清单必须是 JSON 对象")
     release = version.get("resVersion", "")
     client = version.get("clientVersion", "")
     identity = manifest.get("manifestVersion", "")
-    if not (isinstance(release, str) and VERSION.fullmatch(release)
-            and isinstance(client, str) and CLIENT.fullmatch(client)
+    match = VERSION.fullmatch(release) if isinstance(release, str) else None
+    bundles = manifest.get("abInfos")
+    if not (match and isinstance(client, str) and len(client) <= 64 and CLIENT.fullmatch(client)
             and isinstance(identity, str) and MANIFEST.fullmatch(identity)
-            and release == manifest.get("versionId") and manifest.get("abInfos")):
+            and release == manifest.get("versionId") and isinstance(bundles, list) and bundles):
         raise ValueError("版本响应与热更清单不匹配或缺少必要字段")
+    year, *rest = (int(part) for part in match[1].split("-"))
+    datetime(2000 + year, *rest)
+    return release, client, identity
+
+
+def register(root, platform, version_file, manifest_file):
+    if platform not in PLATFORMS:
+        raise ValueError(f"未知客户端平台：{platform}")
+    version = json.loads(read(version_file, 64 * 1024).decode("utf-8-sig"))
+    raw = read(manifest_file, LIMIT)
+    manifest = json.loads(raw.decode("utf-8-sig"))
+    release, client, identity = snapshot_pair(version, manifest)
     folder = root / platform
     idx = folder / "index.csv"
     rows = []
@@ -88,7 +102,7 @@ def register(root, platform, version_file, manifest_file):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--platform", choices=("Windows", "Android", "IOS"), required=True)
+    parser.add_argument("--platform", choices=PLATFORMS, required=True)
     parser.add_argument("--version-file", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()

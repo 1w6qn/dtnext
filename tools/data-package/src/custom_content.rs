@@ -1,15 +1,16 @@
 mod assets;
 mod native;
+mod publish;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 use clap::Subcommand;
-use dtnext_data::{resources::sha256, Package, CUSTOM_CONTENT_MAX_BYTES};
-use serde::{Deserialize, Serialize};
+use dtnext_data::{read_custom_content_bytes, resources::sha256, CustomContent, Package};
+use serde::Serialize;
 use serde_json::{json, Value};
 
 const MANIFEST: &str = "custom-content.json";
@@ -55,24 +56,10 @@ pub(super) enum Command {
     },
 }
 
-#[derive(Deserialize)]
-struct Manifest {
-    records: Vec<Entry>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Entry {
-    pub(super) table: String,
-    pub(super) container: String,
-    pub(super) id: String,
-    pub(super) fields: Value,
-}
-
 struct Project {
     base_content_hash: String,
-    custom_content_sha256: String,
     manifest_bytes: Vec<u8>,
-    records: Vec<Entry>,
+    content: CustomContent,
     assets: Vec<assets::Asset>,
 }
 
@@ -86,28 +73,17 @@ impl Project {
             path.starts_with(&root) && path.is_file(),
             "{MANIFEST} 必须是工程内文件"
         );
-        let mut manifest_bytes = Vec::new();
-        File::open(&path)?
-            .take((CUSTOM_CONTENT_MAX_BYTES + 1) as u64)
-            .read_to_end(&mut manifest_bytes)?;
+        let manifest_bytes = read_custom_content_bytes(&path)?;
         let package = open_package(package)?
             .with_custom_content_bytes(&manifest_bytes)
             .with_context(|| format!("校验 {}", path.display()))?;
-        let json = manifest_bytes
-            .strip_prefix(&[0xef, 0xbb, 0xbf])
-            .unwrap_or(&manifest_bytes);
-        let manifest: Manifest = serde_json::from_slice(json)?;
-        let content_hash = package
-            .custom_content_summary()
-            .map(|(hash, _)| hash.to_owned())
-            .context("自定义清单未加载")?;
-        let records = manifest.records;
-        let assets = assets::collect(&root, &records)?;
+        let base_content_hash = package.content_hash.clone();
+        let content = package.into_custom_content().context("自定义清单未加载")?;
+        let assets = assets::collect(&root, content.records())?;
         Ok(Self {
-            base_content_hash: package.content_hash,
-            custom_content_sha256: content_hash,
+            base_content_hash,
             manifest_bytes,
-            records,
+            content,
             assets,
         })
     }
@@ -119,19 +95,18 @@ impl Project {
         }
         json!({
             "base_content_hash": self.base_content_hash,
-            "custom_content_sha256": self.custom_content_sha256,
-            "records": self.records.len(),
+            "custom_content_sha256": self.content.sha256(),
+            "records": self.content.records().len(),
             "assets": assets_by_kind,
         })
     }
 
     fn export(&self, output: &Path) -> Result<()> {
-        create_output(output)?;
         write_file(output, "server/custom-content.json", &self.manifest_bytes)?;
 
         type Rows<'a> = BTreeMap<&'a str, &'a Value>;
         let mut tables: BTreeMap<&str, BTreeMap<&str, Rows<'_>>> = BTreeMap::new();
-        for entry in &self.records {
+        for entry in self.content.records() {
             tables
                 .entry(&entry.table)
                 .or_default()
@@ -158,7 +133,7 @@ impl Project {
                 "sha256": sha256(&asset.bytes),
             }));
         }
-        for (index, records) in self.records.chunks(native::PAGE_SIZE).enumerate() {
+        for (index, records) in self.content.records().chunks(native::PAGE_SIZE).enumerate() {
             let path = if index == 0 {
                 "client/check-native.lua".to_owned()
             } else {
@@ -177,7 +152,7 @@ impl Project {
             &json!({
                 "version": 1,
                 "base_content_hash": self.base_content_hash,
-                "custom_content_sha256": self.custom_content_sha256,
+                "custom_content_sha256": self.content.sha256(),
                 "assets": catalog,
             }),
         )
@@ -203,8 +178,7 @@ pub(super) fn run(command: Command) -> Result<()> {
             output,
         } => {
             let project = Project::open(&package, &project)?;
-            project
-                .export(&output)
+            publish::directory(&output, |staging| project.export(staging))
                 .with_context(|| format!("导出至 {}", output.display()))?;
             println!("{}", project.report());
             Ok(())
@@ -221,23 +195,24 @@ fn init(package_path: &Path, project: &Path) -> Result<()> {
         .with_custom_content_bytes(&manifest)
         .context("所选基础包不兼容示例工程")?;
 
-    create_output(project)?;
-    write_file(project, MANIFEST, &manifest)?;
-    write_file(
-        project,
-        "levels/custom/level_dtnext_lantern.json",
-        EXAMPLE_LEVEL,
-    )?;
-    write_file(
-        project,
-        "stories/custom/lantern_prologue.txt",
-        EXAMPLE_STORY.as_bytes(),
-    )?;
-    write_json(
-        project,
-        "roster.json",
-        &json!([{"charId":"char_9901_lantern","phase":0,"level":1}]),
-    )?;
+    publish::directory(project, |staging| {
+        write_file(staging, MANIFEST, &manifest)?;
+        write_file(
+            staging,
+            "levels/custom/level_dtnext_lantern.json",
+            EXAMPLE_LEVEL,
+        )?;
+        write_file(
+            staging,
+            "stories/custom/lantern_prologue.txt",
+            EXAMPLE_STORY.as_bytes(),
+        )?;
+        write_json(
+            staging,
+            "roster.json",
+            &json!([{"charId":"char_9901_lantern","phase":0,"level":1}]),
+        )
+    })?;
     println!("{}", json!({ "project": project }));
     Ok(())
 }
@@ -290,10 +265,6 @@ fn schema(package: &Path, table: &str, container: &str) -> Result<()> {
 
 fn open_package(path: &Path) -> Result<Package> {
     Package::open(path).with_context(|| format!("打开基础包 {}", path.display()))
-}
-
-fn create_output(path: &Path) -> Result<()> {
-    fs::create_dir(path).with_context(|| format!("创建新目录 {}（父目录须存在）", path.display()))
 }
 
 fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>> {

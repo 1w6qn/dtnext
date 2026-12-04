@@ -49,7 +49,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let rendered = contracts.render()?;
+    let rendered = contracts.render();
     if args.check {
         if std::fs::read_to_string(&args.out).unwrap_or_default() != rendered {
             bail!(

@@ -9,6 +9,53 @@ fn is_handler_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
+    let mut items = Declarations::default();
+    let mut requests = BTreeMap::new();
+    let mut functions = BTreeSet::new();
+    let mut variants = BTreeMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        if let Some(body) = &row.body {
+            let name = row.request.as_deref().context("body without request type")?;
+            match requests.get(name) {
+                Some(previous) if *previous != body => {
+                    bail!("conflicting request type in body declarations: {name}");
+                }
+                Some(_) => {}
+                None => {
+                    requests.insert(name, body);
+                    items.request_rows.push(index);
+                }
+            }
+        }
+        if let Some(handler) = &row.handler {
+            let variant = handler_variant(handler);
+            if !variant.starts_with(|c: char| c.is_ascii_alphabetic()) || variant == "Self" {
+                bail!("invalid generated handler variant {variant:?} for {handler}");
+            }
+            match variants.get(&variant) {
+                Some(previous) if *previous != handler => {
+                    bail!("handlers {previous} and {handler} generate the same variant {variant}");
+                }
+                Some(_) => {}
+                None => {
+                    variants.insert(variant.clone(), handler);
+                    items.handlers.push((handler.clone(), variant));
+                }
+            }
+        }
+        if row.response_layout.is_some() {
+            let handler = row.handler.as_deref().context("response layout without handler")?;
+            let function = format!("{}_body", handler.replace('-', "_"));
+            if !functions.insert(function.clone()) {
+                bail!("duplicate generated response function: {function}");
+            }
+            items.response_functions.push((index, function));
+        }
+    }
+    Ok(items)
+}
+
 fn is_rust_ident(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {

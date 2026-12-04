@@ -18,6 +18,7 @@ struct Manifest {
 pub(crate) struct Contracts {
     manifest_version: u32,
     rows: Vec<Row>,
+    declarations: Declarations,
     surface: Vec<SurfaceRow>,
     surface_version: u32,
     surface_source: String,
@@ -50,6 +51,7 @@ impl Contracts {
             endpoints.extend(domain);
         }
         let rows = validate::build_rows(&endpoints)?;
+        let declarations = validate::declarations(&rows)?;
         let surface_file: SurfaceFile = read_json(surface_path)?;
         let surface = validate::build_surface(&surface_file, &rows)?;
         let type_map = read_json(type_map_path)?;
@@ -59,6 +61,7 @@ impl Contracts {
         Ok(Self {
             manifest_version: manifest.version,
             rows,
+            declarations,
             surface,
             surface_version: surface_file.version,
             surface_source: surface_file.source,
@@ -77,6 +80,22 @@ impl Contracts {
             self.type_map.mappings.len(), self.errors.len(), self.results.len()
         )
     }
+}
+
+#[derive(Default)]
+struct Declarations {
+    handlers: Vec<(String, String)>,
+    request_rows: Vec<usize>,
+    response_functions: Vec<(usize, String)>,
+}
+
+fn handler_variant(name: &str) -> String {
+    name.split('-')
+        .filter_map(|part| {
+            let mut chars = part.chars();
+            Some(chars.next()?.to_ascii_uppercase().to_string() + chars.as_str())
+        })
+        .collect()
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
