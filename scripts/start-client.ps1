@@ -127,17 +127,8 @@ if ($HistoryResources -and (-not $install.bridgeSha256 -or (Get-ClientFileHash $
 }
 if (-not $WorkDir) { $WorkDir = Join-Path $repo 'run/client-service' }
 $WorkDir = [IO.Path]::GetFullPath($WorkDir)
-$configExisted = Test-Path -LiteralPath $pluginPath
-$beforeHash = if ($configExisted) { Get-ClientFileHash $pluginPath } else { $null }
-$config = if ($configExisted) {
-    try { Get-Content -LiteralPath $pluginPath -Raw | ConvertFrom-Json -AsHashtable -NoEnumerate }
-    catch { throw '现有插件配置无法解析，原文件保留，未启动游戏。' }
-} else { @{ version = 1; plugins = @{} } }
-if ($config -isnot [System.Collections.IDictionary] -or
-    ($config.version -isnot [int] -and $config.version -isnot [long]) -or $config.version -ne 1 -or
-    $config.plugins -isnot [System.Collections.IDictionary]) {
-    throw '现有插件配置结构不兼容，原文件保留，未启动游戏。'
-}
+$snapshot = Read-ClientPluginConfig $pluginPath
+$config = $snapshot.Config
 $local = $config.plugins['local-service']
 if ($config.plugins.Contains('local-service') -and $local -isnot [System.Collections.IDictionary]) {
     throw 'local-service 插件配置分组无效，原文件保留，未启动游戏。'
@@ -159,28 +150,19 @@ if ($changed) {
 $state = [ordered]@{
     mode = $Mode; status = 'prepared'; gameExe = $gameExe; pluginConfigPath = $pluginPath
     configChanged = [bool]$changed; configBackup = $null; gamePid = $null
+    originalPluginSha256 = $snapshot.Hash; pluginConfigSha256 = $snapshot.Hash
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir 'backups') | Out-Null
 $appliedHash = $null
 try {
     if ($changed) {
-        if ($configExisted) {
-            $state.configBackup = Join-Path $WorkDir ('backups/dtnext-plugins.' + $beforeHash + '.json')
-            if (-not (Test-Path -LiteralPath $state.configBackup)) {
-                Copy-Item -LiteralPath $pluginPath -Destination $state.configBackup
-            }
-            if ((Get-ClientFileHash $state.configBackup) -ne $beforeHash) { throw '原插件配置备份校验失败。' }
-        }
         Assert-ClientGameClosed $gameRunningMessage
         Assert-ClientUpdateComplete $loader
-        if ((Test-Path -LiteralPath $pluginPath) -ne $configExisted -or
-            ($configExisted -and (Get-ClientFileHash $pluginPath) -ne $beforeHash)) {
-            throw '插件配置已被其它来源修改，取消切换，请核对后重试。'
-        }
-        Write-ClientAtomicText $pluginPath ($config | ConvertTo-Json -Depth 100)
-        $appliedHash = Get-ClientFileHash $pluginPath
+        $change = Write-ClientPluginConfig $snapshot (Join-Path $WorkDir 'backups')
+        $appliedHash = $change.Hash
+        $state.configBackup = $change.Backup
+        $state.pluginConfigSha256 = $appliedHash
     }
-    $state.pluginConfigSha256 = if (Test-Path -LiteralPath $pluginPath) { Get-ClientFileHash $pluginPath } else { $null }
     if ($ConfigureOnly) {
         $state.status = 'configured'
     } else {
@@ -191,10 +173,9 @@ try {
         $state.status = 'game-started-awaiting-client-verification'
     }
 } catch {
-    if ($appliedHash -and -not (Test-ClientGameRunning) -and
-        (Test-Path -LiteralPath $pluginPath) -and (Get-ClientFileHash $pluginPath) -eq $appliedHash) {
-        if ($configExisted) { Write-ClientAtomicText $pluginPath ([IO.File]::ReadAllText($state.configBackup)) }
-        else { Remove-Item -LiteralPath $pluginPath }
+    if ($appliedHash -and -not (Test-ClientGameRunning)) {
+        try { Restore-ClientPluginConfig $pluginPath $appliedHash $snapshot.Hash $state.configBackup }
+        catch { Write-Warning $_.Exception.Message }
     }
     throw
 }
@@ -206,7 +187,7 @@ catch {
     Write-Warning "客户端已启动，但未写入切换状态：$($_.Exception.Message)"
 }
 if ($PassThru) {
-    return [pscustomobject]@{ Game = $game; Switch = $state; ConfigExisted = $configExisted }
+    return [pscustomobject]@{ Game = $game; Switch = $state; ConfigExisted = [bool]$snapshot.Hash }
 }
 $label = if ($enabled) { '私服（本机 DoctorateNext）' } else { '官服（原生登录与服务地址）' }
 Write-Output ('已选择' + $label + $(if ($ConfigureOnly) { '；未启动游戏。' } else { '；客户端已启动。' }))
