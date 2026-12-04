@@ -168,7 +168,6 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #1：使用物品 → 校验/扣减/发放，响应带 items + 本次 delta。
     pub(crate) fn use_item_response(
         &mut self,
         now: i64,
@@ -180,28 +179,9 @@ impl PlayerWorker {
             .package
             .clone()
             .ok_or_else(|| ShardError::unavailable("内容包未加载"))?;
-        let req = dtnext_rules::UseItemRequest {
-            item_id: item_id.to_string(),
-            inst_id: inst_id.map(str::to_string),
-            count,
-        };
+        let req = dtnext_rules::UseItemRequest::new(item_id, inst_id.map(str::to_owned), count);
         let outcome = dtnext_rules::use_item(&package, &mut self.player, now, &req)?;
-
-        // 响应形状对齐旧实现：{items:[ItemBundle...], playerDataDelta:{modified,deleted}}
-        let mut items = String::with_capacity(8 + outcome.items.len() * 48);
-        items.push('[');
-        for (index, item) in outcome.items.iter().enumerate() {
-            if index > 0 {
-                items.push(',');
-            }
-            items.push_str(&item.to_json().to_string());
-        }
-        items.push(']');
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_item_body(items.as_bytes(), part.as_bytes())),
-            gzip: false,
-        })
+        self.item_receipt(outcome, response::use_item_body)
     }
 
     /// 社交：写 pushFlags[key] 并回传 delta 内层（好友申请红点）。
@@ -419,7 +399,6 @@ impl PlayerWorker {
         }
     }
 
-    /// 模块 #3：/user/useItems 响应（items 为礼包产出，delta 为状态变化）。
     pub(crate) fn use_items_response(
         &mut self,
         items: &serde_json::Value,
@@ -427,19 +406,47 @@ impl PlayerWorker {
         package: Option<&Package>,
     ) -> ShardResult {
         let package = package.ok_or_else(|| ShardError::internal("内容包未加载，无法使用物品"))?;
-        let commands = dtnext_rules::parse_use_item_commands(items)
+        let requests = parse_use_item_requests(items)
             .ok_or_else(|| ShardError::from(dtnext_rules::RuleError::bad_request("非法参数")))?;
-        let outcome = dtnext_rules::use_items(package, &mut self.player, now, &commands)
-            .map_err(ShardError::from)?;
+        let outcome = dtnext_rules::use_items(package, &mut self.player, now, &requests)?;
         tracing::info!(count = outcome.items.len(), "useItems");
-        let granted: Vec<serde_json::Value> =
-            outcome.items.iter().map(|item| item.to_json()).collect();
-        let granted =
-            serde_json::to_vec(&granted).map_err(|err| ShardError::internal(err.to_string()))?;
+        self.item_receipt(outcome, response::use_items_body)
+    }
+
+    fn item_receipt(
+        &mut self,
+        outcome: dtnext_rules::UseItemOutcome,
+        body: fn(&[u8], &[u8]) -> Vec<u8>,
+    ) -> ShardResult {
+        let granted = serde_json::to_vec(&outcome.items)
+            .map_err(|err| ShardError::internal(err.to_string()))?;
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::use_items_body(&granted, part.as_bytes())),
+            bytes: Bytes::from(body(&granted, part.as_bytes())),
             gzip: false,
         })
     }
+}
+
+/// 解析 useItems 请求体里的 items 数组；非法结构返回 None（调用方转 400）。
+fn parse_use_item_requests(items: &serde_json::Value) -> Option<Vec<dtnext_rules::UseItemRequest>> {
+    let array = items.as_array()?;
+    let mut out = Vec::with_capacity(array.len());
+    for entry in array {
+        let item_id = entry.get("itemId")?.as_str()?.to_string();
+        let count = entry.get("cnt")?.as_i64()?;
+        if count <= 0 || count > i64::from(i32::MAX) {
+            return None;
+        }
+        let inst_id = match entry.get("instId") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(text)) => Some(text.parse::<i32>().ok()?.to_string()),
+            Some(serde_json::Value::Number(number)) => {
+                Some(i32::try_from(number.as_i64()?).ok()?.to_string())
+            }
+            _ => return None,
+        };
+        out.push(dtnext_rules::UseItemRequest::new(item_id, inst_id, count));
+    }
+    Some(out)
 }

@@ -2,6 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::template_trap::{trap_count, valid_template_squad};
 use crate::{RewardBundle, RuleError};
 
 pub(crate) mod battle;
@@ -130,13 +131,6 @@ fn trap_config(package: &Package) -> Option<Record<'_>> {
     package.record(TABLE, "ActivityTraps", ID)
 }
 
-fn trap_count(node: &Value, id: &str) -> i64 {
-    node.get("traps")
-        .and_then(|traps| traps.get(id))
-        .and_then(|trap| trap.get("count"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-}
 
 #[derive(Debug, Clone)]
 pub struct TrapUnlock {
@@ -217,32 +211,5 @@ pub(crate) fn valid_trap_squad(
     if !playing(package, now) || !unlocked(state) {
         return false;
     }
-    let Some(config) = trap_config(package) else {
-        return false;
-    };
-    let Some(consts) = config.table("TrapConstData") else {
-        return false;
-    };
-    let Some(maximum) = consts
-        .i64("TrapMaximum")
-        .and_then(|value| usize::try_from(value).ok())
-    else {
-        return false;
-    };
-    if squad.len() > maximum || (squad.is_empty() && consts.bool("MustSelectTrap") == Some(true)) {
-        return false;
-    }
-    let Some(traps) = config.list("TemplateTraps") else {
-        return false;
-    };
-    let Some(node) = state.get(DOMAIN) else {
-        return false;
-    };
-    squad.iter().enumerate().all(|(index, id)| {
-        !squad[..index].contains(id)
-            && trap_count(&node, id) > 0
-            && (0..traps.len())
-                .filter_map(|idx| traps.table(idx))
-                .any(|row| row.str("Key") == Some(id))
-    })
+    trap_config(package).is_some_and(|config| valid_template_squad(state, config, DOMAIN, squad))
 }

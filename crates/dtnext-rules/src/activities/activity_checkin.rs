@@ -19,6 +19,7 @@ use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
 use crate::april_fool;
+use crate::reset::{game_day_key, latest_game_day_start};
 use crate::grant::{RewardBundle, grant_activity_rewards};
 use crate::{GrantedItem, RuleError};
 
@@ -27,16 +28,9 @@ const ROOT_CLASS: &str = "clz_Torappu_ActivityTable";
 const ACTIVITY_ENUM: &str = "enum__Torappu_ActivityType";
 const ITEM_ENUM: &str = "enum__Torappu_ItemType";
 const MAX_CHECKIN_INDEX: i64 = 366;
-const GAME_DAY_OFFSET_SECS: i64 = 4 * 60 * 60;
 
 /// 各平台播放量达标后，由运营记录的奖励解锁时刻。
 pub type SwitchReleases = BTreeMap<String, BTreeMap<String, i64>>;
-
-pub(crate) fn game_day_key(timestamp: i64) -> i64 {
-    timestamp
-        .saturating_add(GAME_DAY_OFFSET_SECS)
-        .div_euclid(86_400)
-}
 
 fn bad_request(message: impl Into<String>) -> RuleError {
     RuleError::bad_request(message)
@@ -343,7 +337,7 @@ fn advance_history(
         }
         activity.insert(
             "lastTs".into(),
-            Value::from(game_day_key(now) * 86_400 - GAME_DAY_OFFSET_SECS),
+            Value::from(latest_game_day_start(now)),
         );
     }
     let count = history.len().min(max);
@@ -664,7 +658,7 @@ fn checkin_access_claim(
     activity.insert("currentStatus".into(), Value::from(0));
     activity.insert(
         "lastTs".into(),
-        Value::from(game_day_key(now) * 86_400 - GAME_DAY_OFFSET_SECS),
+        Value::from(latest_game_day_start(now)),
     );
     write_activity(state, "CHECKIN_ACCESS", id, activity)?;
     Ok(response_field("items", &items))

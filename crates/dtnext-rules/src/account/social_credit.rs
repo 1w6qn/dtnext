@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::reset::game_day_key;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
@@ -95,11 +96,6 @@ impl SocialCreditConstants {
     }
 }
 
-/// 国服 UTC+8 04:00 日界。饱和加法避免异常业务时间溢出。
-pub fn day_index(now: i64) -> i64 {
-    now.saturating_add(4 * 3600).div_euclid(86_400)
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DailyCreditOutcome {
     pub changed: bool,
@@ -183,7 +179,7 @@ pub fn refresh_daily(
     package: &Package,
     now: i64,
 ) -> Result<DailyCreditOutcome, RuleError> {
-    let day = day_index(now);
+    let day = game_day_key(now);
     let mut out = DailyCreditOutcome {
         day,
         ..DailyCreditOutcome::default()
@@ -279,8 +275,8 @@ pub fn record_delivered_assist(
     event_id: &str,
 ) -> Result<AssistCreditOutcome, RuleError> {
     validate_event_id(event_id)?;
-    let day = day_index(now);
-    let event_day = day_index(event_ts);
+    let day = game_day_key(now);
+    let event_day = game_day_key(event_ts);
     if event_day == day {
         return record_assist_be_used(state, package, now, event_id);
     }
@@ -384,7 +380,7 @@ fn record_assist_event(
     let Some(Value::Object(mut today)) = ext_get(state, DAILY_PATH) else {
         return Ok(out);
     };
-    if today.get("day").and_then(Value::as_i64) != Some(day_index(now)) {
+    if today.get("day").and_then(Value::as_i64) != Some(game_day_key(now)) {
         // 业务时间回拨或迟到的旧日事实不能改写较新的计数。
         return Ok(out);
     }

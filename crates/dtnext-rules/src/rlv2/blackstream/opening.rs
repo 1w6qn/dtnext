@@ -213,12 +213,12 @@ pub(in crate::rlv2) fn practitioner_character(pkg: &Package, id: &str) -> Result
         for skill in character["skills"].as_array_mut().into_iter().flatten() {
             skill["specializeLevel"] = json!(3);
         }
-        if let Some(equip) = crate::char_growth::char_equips(pkg, id)
+        if let Some(equip) = crate::equip::catalog::char_equips(pkg, id)
             .into_iter()
             .find(|equip| equip.show_phase == 2)
         {
-            character["equip"][&equip.uid] = json!({"hide":0,"locked":0,"level":3});
-            character["currentEquip"] = json!(equip.uid);
+            character["equip"][&equip.id] = json!({"hide":0,"locked":0,"level":3});
+            character["currentEquip"] = json!(equip.id);
         }
     }
     Ok(character)

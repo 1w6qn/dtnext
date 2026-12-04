@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
 use crate::act32side::TrapUnlock;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use crate::template_trap::{trap_count, valid_template_squad};
 use crate::{RewardBundle, RuleError};
 
 pub const RETRO: &str = "permanent_sidestory_35_Ratracing_Our_Steps";
@@ -219,10 +220,6 @@ fn trap_config<'a>(state: &mut PlayerState, package: &'a Package, now: i64) -> O
     package.record("activity_table", "ActivityTraps", domain)
 }
 
-fn trap_count(domain: &Value, trap: &str) -> i64 {
-    domain["traps"][trap]["count"].as_i64().unwrap_or(0)
-}
-
 pub(crate) fn refresh_traps(
     state: &mut PlayerState,
     package: &Package,
@@ -327,31 +324,6 @@ pub(crate) fn valid_trap_squad(
     now: i64,
     squad: &[String],
 ) -> bool {
-    let Some(config) = trap_config(state, package, now) else {
-        return false;
-    };
-    let Some(consts) = config.table("TrapConstData") else {
-        return false;
-    };
-    let Some(maximum) = consts
-        .i64("TrapMaximum")
-        .and_then(|value| usize::try_from(value).ok())
-    else {
-        return false;
-    };
-    if squad.len() > maximum || (squad.is_empty() && consts.bool("MustSelectTrap") == Some(true)) {
-        return false;
-    }
-    let Some(traps) = config.list("TemplateTraps") else {
-        return false;
-    };
-    state.get(DOMAIN).is_some_and(|domain| {
-        squad.iter().enumerate().all(|(index, id)| {
-            !squad[..index].contains(id)
-                && trap_count(&domain, id) > 0
-                && (0..traps.len())
-                    .filter_map(|index| traps.table(index))
-                    .any(|row| row.str("Key") == Some(id))
-        })
-    })
+    trap_config(state, package, now)
+        .is_some_and(|config| valid_template_squad(state, config, DOMAIN, squad))
 }

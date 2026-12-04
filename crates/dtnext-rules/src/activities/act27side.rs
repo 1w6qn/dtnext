@@ -9,7 +9,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
-use crate::open_server::day_key;
+use crate::reset::game_day_key;
 use crate::RuleError;
 
 use content::MarketData;
@@ -149,7 +149,7 @@ fn initialize(
     let day = state
         .get_i64(&["activity", TYPE, id, "day"])
         .unwrap_or_default();
-    let calendar = day_key(now);
+    let calendar = game_day_key(now);
     let signed_path = ["activity", TYPE, id, "signedIn"];
     let signed_in = state.get(&signed_path) == Some(json!(true));
     let calendar_path = ["dnExt", ORIGINAL, id, "signInDate"];
@@ -250,7 +250,7 @@ pub fn apply(
     let market = &mut load_market(state, id)?;
     let day_path = ["activity", TYPE, id, "day"];
     let day = state.get_i64(&day_path).unwrap_or_default();
-    let calendar = day_key(now);
+    let calendar = game_day_key(now);
     let sign_in = ["dnExt", ORIGINAL, id, "signInDate"];
     let settled = ["dnExt", ORIGINAL, id, "settledDay"];
     let seed_path = ["dnExt", ORIGINAL, id, "seed"];

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::reset::game_day_key;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
@@ -53,7 +54,7 @@ pub fn social_profile_context(
     if let Some(Value::Object(last_visits)) =
         viewer.get(&["dnExt", "socialRelations", "lastVisits"])
     {
-        let business_day = social_business_day(now);
+        let business_day = game_day_key(now);
         for (friend_uid, visit) in last_visits {
             // 新的逐好友时间戳优先；已知过期/无效时间也不得被旧名单重新判真。
             visited_friend_ids.remove(&friend_uid);
@@ -63,7 +64,7 @@ pub fn social_profile_context(
             let Some(ts) = visit.as_i64() else {
                 continue;
             };
-            if ts > 0 && ts <= now && social_business_day(ts) == business_day {
+            if ts > 0 && ts <= now && game_day_key(ts) == business_day {
                 visited_friend_ids.insert(friend_uid);
             }
         }
@@ -89,11 +90,6 @@ pub fn social_profile_context(
         visited_friend_ids: visited_friend_ids.into_iter().collect(),
         received_clue_count,
     }
-}
-
-fn social_business_day(ts: i64) -> i64 {
-    ts.saturating_add(crate::reset::GAME_RESET_UTC_OFFSET_SECONDS - 4 * 3600)
-        .div_euclid(86_400)
 }
 
 /// 拼好友名片并叠加请求者视角的关系字段；不会写任一玩家状态。

@@ -179,7 +179,7 @@ pub use intimacy::{
     IntimacyOutcome, PrivateDormIntimacyOutcome, DEFAULT_MAX_FAVOR,
 };
 pub use invite::switch_invite_accept;
-pub use item::{check_use_item, grant_ap, use_item, GrantedItem, UseItemOutcome, UseItemRequest};
+pub use item::{check_use_item, grant_ap, use_item, use_items, GrantedItem, UseItemOutcome, UseItemRequest};
 pub use labor::{buy_labor, BuyLaborOutcome, BuyLaborReject};
 pub use manufacture::{
     accelerate_solution, accelerate_solution_with, accrue_manufacture, accrue_manufacture_with,
@@ -280,8 +280,8 @@ pub use reslock::{
 };
 pub use resource_points::{
     apply_resource_point_projection, apply_transformations, resource_point_produce,
-    resource_pool_from_active, resource_pool_from_state, stationed_chars, write_from_active,
-    ResourcePointCtx, StationedChar,
+    resource_pool_from_active, resource_pool_from_state, write_from_active,
+    ResourcePointCtx,
 };
 pub use retro::{
     retro_pass_reward, retro_trail_reward, retro_unlock_cost, unlock_retro_block,
@@ -363,9 +363,8 @@ pub use trading::{
 };
 pub use user_profile::{
     avatar_known, bind_nick_name, buy_ap, change_avatar, change_resume, change_secretary,
-    evaluate_nick_name, exchange_diamond_shard, parse_use_item_commands, use_items,
-    use_rename_card, BuyApOutcome, DiamondShardOutcome, RenameOutcome, UseItemCommand,
-    UseItemsOutcome, DIAMOND_SHARD_INSUFFICIENT_MSG, NICKNAME_ACCEPTED,
+    evaluate_nick_name, exchange_diamond_shard, use_rename_card, BuyApOutcome, DiamondShardOutcome,
+    RenameOutcome, DIAMOND_SHARD_INSUFFICIENT_MSG, NICKNAME_ACCEPTED,
 };
 pub use workshop::{apply_workshop_projection, neutral_workshop_buff, workshop_buff_for};
 pub use workshop_synth::{

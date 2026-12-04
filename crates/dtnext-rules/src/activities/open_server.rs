@@ -41,8 +41,6 @@ pub const CHAIN_LOGIN_CONTAINER: &str = "ChainLoginData";
 pub const CHECKIN_CONTAINER: &str = "CheckInData";
 /// 物品类型枚举。
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
-/// 每日刷新边界（官方 04:00 UTC+8 → now + 4h 的 UTC 日界），与 checkin.rs 同口径。
-pub const DAILY_REFRESH_OFFSET_SECS: i64 = 4 * 3600;
 /// 连签天数（ChainLoginData 0..6，第 7 档下标 6 为终奖）。
 pub const CHAIN_DAYS: usize = 7;
 /// 累计签到档位（CheckInData 0..13）。
@@ -51,12 +49,6 @@ pub const CHECKIN_DAYS: usize = 14;
 pub const CHAIN_FINAL_INDEX: usize = 6;
 const REFRESH_DAY: &[&str] = &["openServer", "refreshDay"];
 const CHAIN_CLAIMED: &[&str] = &["openServer", "chainClaimed"];
-
-/// 当前时间对应的 day key（04:00 UTC+8 边界）。
-pub fn day_key(now: i64) -> i64 {
-    now.saturating_add(DAILY_REFRESH_OFFSET_SECS)
-        .div_euclid(86400)
-}
 
 /// 当前生效时段 id（StartTs <= now <= EndTs），无匹配返回 None。
 fn active_schedule_id(package: &Package, now: i64) -> Option<String> {
@@ -229,7 +221,7 @@ fn ensure_daily(
         }
     }
 
-    let day = day_key(now);
+    let day = crate::reset::game_day_key(now);
     let stored = ext_get_i64(state, REFRESH_DAY);
     if active && stored.is_none_or(|previous| day > previous) {
         ext_set_i64(state, REFRESH_DAY, day)?;

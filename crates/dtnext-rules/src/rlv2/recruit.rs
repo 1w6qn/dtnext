@@ -1,7 +1,8 @@
 //! 集成战略 V2 招募券发放与招募生命周期。
 
 use super::*;
-use crate::char_growth::{char_equips, official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
+use crate::char_growth::{official_skills, GAME_DATA_CLASS, GAME_DATA_TABLE};
+use crate::equip::catalog::char_equips;
 use crate::char_ops::{CHARACTER_TABLE, CHAR_PATCH_TABLE, CHARS_CONTAINER, PATCH_INFOS_CONTAINER};
 use dtnext_data::List;
 use std::collections::{BTreeMap, BTreeSet};
@@ -2419,14 +2420,14 @@ fn temporary_recruit_candidate(
     }
     let equips = char_equips(pkg, char_id);
     if let Some(equip) = equips.last() {
-        candidate["currentEquip"] = json!(equip.uid);
+        candidate["currentEquip"] = json!(equip.id);
         candidate["equip"] = Value::Object(
             equips
                 .iter()
                 .map(|equip| {
                     (
-                        equip.uid.clone(),
-                        json!({"hide":0,"locked":0,"level":if equip.free_unlock { 1 } else { 3 }}),
+                        equip.id.clone(),
+                        json!({"hide":0,"locked":0,"level":if equip.free_unlock() { 1 } else { 3 }}),
                     )
                 })
                 .collect(),

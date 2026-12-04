@@ -1,12 +1,10 @@
-//! /user/useItem —— 使用物品（M0 模块 #1）。
+//! 单项与批量使用物品。
 //!
 //! 直接使用仅允许理智补给与礼包；改名卡、凭证等由专用规则入口消费。
 //! - 余额来源按 ItemType 三选一：status 字段 / inventory[itemId] / consumable[itemId][instId].count；
 //! - 礼包按 ItemPackInfos.Content 发放，缺失/不支持的配置拒绝使用并保留本体；
 //! - AP_SUPPLY 按 ApSupplies.Ap 折算理智，先计自然恢复，再校验 ApBuyThreshold；
 //! - 公开入口成功后才提交隔离状态，失败不留下扣物品或部分发奖。
-
-/// 旧版本 WAL 的物品规则，保留当时的扣减与发放行为。
 
 use std::collections::HashMap;
 
@@ -19,7 +17,7 @@ use crate::RuleError;
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 
 /// 使用物品请求（客户端 POST body）。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UseItemRequest {
     pub item_id: String,
     pub inst_id: Option<String>,
@@ -139,19 +137,32 @@ pub fn use_item(
     now: i64,
     req: &UseItemRequest,
 ) -> Result<UseItemOutcome, RuleError> {
+    use_items(pkg, state, now, std::slice::from_ref(req))
+}
+
+/// 同一批中后续物品可以使用前项的产出；全部成功后才提交状态。
+pub fn use_items(
+    pkg: &Package,
+    state: &mut PlayerState,
+    now: i64,
+    requests: &[UseItemRequest],
+) -> Result<UseItemOutcome, RuleError> {
     let mut next = state.fork();
-    let outcome = apply_use_item(pkg, &mut next, now, req)?;
+    let mut outcome = UseItemOutcome::default();
+    for req in requests {
+        apply_use_item(pkg, &mut next, now, req, &mut outcome)?;
+    }
     *state = next;
     Ok(outcome)
 }
 
-/// 在调用方已隔离的状态上执行；批量使用顺序调用，整批成功后再提交，避免逐项 fork。
-pub(crate) fn apply_use_item(
+fn apply_use_item(
     pkg: &Package,
     state: &mut PlayerState,
     now: i64,
     req: &UseItemRequest,
-) -> Result<UseItemOutcome, RuleError> {
+    outcome: &mut UseItemOutcome,
+) -> Result<(), RuleError> {
     let (item_type, item_name, pack, ap_grant) = use_item_plan(pkg, req)?;
     check_consumable_expiry(state, &req.item_id, req.inst_id.as_deref(), now)?;
     if ap_grant > 0 {
@@ -177,17 +188,16 @@ pub(crate) fn apply_use_item(
         req.count,
     )?;
 
-    let mut out = UseItemOutcome::default();
     for bundle in pack {
         grant(state, now, &bundle.id, &bundle.ty, bundle.count)?;
-        out.items.push(bundle);
+        outcome.items.push(bundle);
     }
     if ap_grant > 0 {
         // 理智恢复只写 status.ap：参考实现（DoctorateTs inventory.resolveUseItemRewards）
         // 的 items 只含礼包产出，理智条目不进回执，否则客户端会拿到 id 为空的物品条目。
         grant(state, now, "", "AP_GAMEPLAY", ap_grant)?;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// 只读校验单条命令的类型、配置、数量与余额。

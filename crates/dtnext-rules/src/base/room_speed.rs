@@ -343,7 +343,7 @@ fn count_scaled_value(
 }
 
 /// 从 `building.roomSlots` 读 (槽位, 房间类型, 等级, 在岗实例) 列表。
-fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, i64, Vec<i64>)> {
+pub(crate) fn room_slots_of(state: &mut PlayerState) -> Vec<(String, String, i64, Vec<i64>)> {
     let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
         return Vec::new();
     };

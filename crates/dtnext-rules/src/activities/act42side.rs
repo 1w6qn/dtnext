@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::RuleError;
 use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
-use crate::open_server::day_key;
+use crate::reset::game_day_key;
 
 use content::{Activity, TYPE};
 
@@ -142,7 +142,7 @@ fn refresh_entry(
     let day_path = [EXT, id, "refreshDay"];
     let pending_path = [EXT, id, "pendingCoffee"];
     let tier_path = [EXT, id, "dailyRewardTier"];
-    let day = day_key(now);
+    let day = game_day_key(now);
     state.set_value(&path, json!(available))?;
     if !state.contains(&["activity", TYPE, id, "favorList"]) {
         state.set_value(&["activity", TYPE, id, "favorList"], json!(economy::FAVOR))?;

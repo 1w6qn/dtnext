@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
+use crate::equip::catalog::char_equips;
 use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
@@ -142,7 +143,7 @@ pub fn unlock_training_node(
                     .parse::<i64>()
                     .map_err(|_| RuleError::bad_request("干员实例编号无效"))?;
                 reconcile_skills(&mut candidate, pkg, inst, char_id)?;
-                reconcile_equips(&mut candidate, pkg, inst, char_id)?;
+                reconcile_equips(&mut candidate, inst, char_id, &char_equips(pkg, char_id))?;
                 crate::mission::on_evolve_char(&mut candidate, pkg, phase)?;
                 record_operator(&mut candidate, pkg, now, inst, OperatorEvent::Evolve { previous: current })?;
             }

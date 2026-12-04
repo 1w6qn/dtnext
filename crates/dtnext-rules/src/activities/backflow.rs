@@ -7,8 +7,8 @@ use crate::{
     RuleError,
     ext::{ext_get_i64, ext_set_i64},
     grant::{RewardBundle, grant_rewards_with_chars, merge_items},
-    open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, day_key, v3::lookup},
-    reset::{latest_game_day_start, next_daily_boundary},
+    open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, v3::lookup},
+    reset::{game_day_key, latest_game_day_start, next_daily_boundary},
 };
 
 const DAY: i64 = 86_400;
@@ -290,8 +290,8 @@ fn initialize(
     }
     ext_set_i64(state, OWNED, start)?;
     ext_set_i64(state, MISSION_STATUS_ENCODING, NATIVE_MISSION_STATUS_ENCODING)?;
-    ext_set_i64(state, LOGIN_DAY, day_key(now) - 1)?;
-    ext_set_i64(state, OPEN_DAY, day_key(now))?;
+    ext_set_i64(state, LOGIN_DAY, game_day_key(now) - 1)?;
+    ext_set_i64(state, OPEN_DAY, game_day_key(now))?;
     refresh(state, pkg, now, true)
 }
 
@@ -301,7 +301,7 @@ fn refresh_open(
     now: i64,
     current: &mut Value,
 ) -> Result<(), RuleError> {
-    let day = day_key(now);
+    let day = game_day_key(now);
     let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
     if previous > day {
         return Ok(());
@@ -328,7 +328,7 @@ fn open_remaining(
     if remaining == 0 {
         return (0, false);
     }
-    let day = day_key(now);
+    let day = game_day_key(now);
     let public_resource =
         (field == "fullOpen").then(|| crate::open_server::v3::force_open_periods(pkg, None));
     let paused = |ts| {
@@ -368,7 +368,7 @@ fn refresh(
         return Ok(());
     }
     refresh_open(state, pkg, now, &mut current)?;
-    let day = day_key(now);
+    let day = game_day_key(now);
     let old = ext_get_i64(state, LOGIN_DAY).unwrap_or(day);
     if online && day > old {
         if !finish(&current, now) {
@@ -412,7 +412,7 @@ pub fn needs_status_refresh(state: &mut PlayerState, now: i64) -> bool {
     needs_mission_status_upgrade(state)
         || (last > 0 && now >= last && now - hidden >= 3600)
         || owned_current(state).is_some_and(|cur| {
-            now >= value_i64(&cur["start"]) && ext_get_i64(state, LOGIN_DAY) != Some(day_key(now))
+            now >= value_i64(&cur["start"]) && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now))
         })
 }
 
@@ -488,7 +488,7 @@ pub(crate) fn advance(
     } else {
         "long"
     };
-    if bucket == "daily" && ext_get_i64(state, LOGIN_DAY) != Some(day_key(now)) {
+    if bucket == "daily" && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now)) {
         // 跨日后的首个实际业务请求亦算在线；不会因为客户端没先主动 sync 而漏记。
         refresh(state, pkg, now, true)?;
         let Some(refreshed) = owned_current(state) else {
@@ -547,7 +547,7 @@ fn open_status(state: &mut PlayerState, pkg: &Package, now: i64, field: &str) ->
     if now < value_i64(&current["start"]) {
         return Some(false);
     }
-    let day = day_key(now);
+    let day = game_day_key(now);
     let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
     Some(
         previous <= day
@@ -672,7 +672,7 @@ fn claim_inner(
         }
         "mission" | "missionGroup" | "allMissions" => {
             for bucket in ["daily", "long"] {
-                if bucket == "daily" && ext_get_i64(&mut draft, LOGIN_DAY) != Some(day_key(now)) {
+                if bucket == "daily" && ext_get_i64(&mut draft, LOGIN_DAY) != Some(game_day_key(now)) {
                     continue;
                 }
                 let Some(groups) = cur["mission"][bucket].as_object_mut() else {

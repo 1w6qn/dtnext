@@ -248,21 +248,16 @@ pub(crate) fn initial_template_profile(
         patch_default_skin(package, base, template)?
     };
     let mut equips = Map::new();
-    let mut equip_keys = package.keys("uniequip_table", "EquipDict").unwrap_or_default();
-    equip_keys.sort();
-    for equip_id in equip_keys {
-        let Some(equip) = package.record("uniequip_table", "EquipDict", &equip_id) else {
-            continue;
-        };
-        let equip_template = equip.str("TmplId").filter(|id| !id.is_empty()).unwrap_or(base);
-        if equip.str("CharId") != Some(base) || equip_template != template {
+    let mut modules = crate::equip::catalog::char_equips(package, base);
+    modules.sort_by(|left, right| left.id.cmp(&right.id));
+    for info in modules {
+        if info.template_id != template {
             continue;
         }
-        let visible = phase >= equip.i64("ShowEvolvePhase").unwrap_or(2);
-        let free = equip.i64("UnlockEvolvePhase").unwrap_or(0) <= 0
-            && equip.i64("UnlockLevel").unwrap_or(0) <= 0;
-        equips.insert(equip_id, json!({
-            "hide": i64::from(!visible), "locked": i64::from(!visible || !free), "level": 1,
+        let visible = phase >= info.show_phase;
+        let locked = !visible || !info.free_unlock();
+        equips.insert(info.id, json!({
+            "hide": i64::from(!visible), "locked": i64::from(locked), "level": 1,
         }));
     }
     // 基础职业从旧本体迁入时只保留本体已有的对应数据，不丢专精和装备进度。

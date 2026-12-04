@@ -406,9 +406,8 @@ fn deliver_subscription(
     else {
         return Ok(None);
     };
-    let offset = crate::checkin::DAILY_REFRESH_OFFSET_SECS;
-    let day = now.saturating_add(offset).div_euclid(DAY);
-    let day_start = day.saturating_mul(DAY).saturating_sub(offset);
+    let day = crate::reset::game_day_key(now);
+    let day_start = crate::reset::game_day_start_from_key(day);
     let old_start = state.get_i64(START).unwrap_or(0);
     let old_end = state.get_i64(END).unwrap_or(0);
     if old_start > now || (old_end >= now && old_start <= 0) {

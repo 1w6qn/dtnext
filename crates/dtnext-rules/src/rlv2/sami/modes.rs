@@ -66,12 +66,12 @@ fn interview_character(pkg: &Package, id: &str) -> Result<Value, RuleError> {
     for skill in character["skills"].as_array_mut().into_iter().flatten() {
         skill["specializeLevel"] = json!(3);
     }
-    if let Some(module) = crate::char_growth::char_equips(pkg, id)
+    if let Some(module) = crate::equip::catalog::char_equips(pkg, id)
         .into_iter()
         .find(|equip| equip.show_phase == 2)
     {
-        character["equip"][&module.uid] = json!({"hide":0,"locked":0,"level":3});
-        character["currentEquip"] = json!(module.uid);
+        character["equip"][&module.id] = json!({"hide":0,"locked":0,"level":3});
+        character["currentEquip"] = json!(module.id);
     }
     Ok(character)
 }
