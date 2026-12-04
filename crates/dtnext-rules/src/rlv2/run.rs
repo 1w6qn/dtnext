@@ -735,29 +735,11 @@ pub fn give_up_game(
         return Ok(GiveUpOutcome::Cleared);
     }
     let summary = crate::rlv2_settle::build_summary(state, pkg, now, 0)?;
-    let detail_str = crate::rlv2_settle::build_detail_str(
-        state,
-        &summary.theme,
-        &summary.brief,
-        &summary.record,
-    );
     let event_index = next_event_index(state)?;
-    let event = json!({
-        "index": format!("e_{event_index}"),
-        "type": "GAME_SETTLE",
-        "content": {
-            "success": 0,
-            "result": { "brief": summary.brief.clone(), "record": summary.record },
-            "detailStr": detail_str,
-            "popReport": false,
-        }
-    });
+    let event = summary.event(state, event_index);
     state.set_value(&["rlv2", "current", "player", "pending"], json!([event]))?;
     state.set_value(&["rlv2", "current", "player", "state"], json!("PENDING"))?;
-    state.set_value(
-        &["rlv2", "current", "record"],
-        json!({ "brief": summary.brief }),
-    )?;
+    summary.save_brief(state)?;
     Ok(GiveUpOutcome::Cleared)
 }
 

@@ -938,6 +938,29 @@ pub struct SettleSummary {
     pub record: Value,
 }
 
+impl SettleSummary {
+    pub(crate) fn event(&self, state: &mut PlayerState, index: i64) -> Value {
+        let detail = build_detail_str(state, &self.theme, &self.brief, &self.record);
+        let success = &self.brief["success"];
+        json!({
+            "index": format!("e_{index}"),
+            "type": "GAME_SETTLE",
+            "content": {
+                "success": success,
+                "result": {"brief": self.brief, "record": self.record},
+                "detailStr": detail,
+                "popReport": success.as_i64() == Some(1),
+            },
+        })
+    }
+
+    /// 抓包 702 的 current.record.brief 与待结算事件使用同一份摘要。
+    pub(crate) fn save_brief(self, state: &mut PlayerState) -> Result<(), RuleError> {
+        state.set_value(&["rlv2", "current", "record"], json!({"brief": self.brief}))?;
+        Ok(())
+    }
+}
+
 /// 生成 GAME_SETTLE 的 brief/record（battleFinish 失败/终战、giveUpGame 共用）。
 ///
 /// 数据来源只有 rlv2.current（player/map/troop/inventory/buff/module）、
