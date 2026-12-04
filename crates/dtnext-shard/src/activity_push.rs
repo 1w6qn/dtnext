@@ -33,6 +33,24 @@ pub(super) fn merge(body: &mut Value, push: Vec<Value>) -> Result<(), ShardError
     Ok(())
 }
 
+pub(super) fn append_encoded(
+    push: Option<Vec<u8>>,
+    added: impl IntoIterator<Item = Value>,
+) -> Result<Option<Vec<u8>>, ShardError> {
+    let mut added = added.into_iter().peekable();
+    if added.peek().is_none() {
+        return Ok(push);
+    }
+    let mut messages: Vec<Value> = push
+        .as_deref()
+        .map(serde_json::from_slice)
+        .transpose()
+        .map_err(json_error)?
+        .unwrap_or_default();
+    messages.extend(added);
+    serde_json::to_vec(&messages).map(Some).map_err(json_error)
+}
+
 fn json_error(error: serde_json::Error) -> ShardError {
     ShardError::internal(error.to_string())
 }

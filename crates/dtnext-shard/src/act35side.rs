@@ -1,18 +1,14 @@
 use dtnext_contract::encode::{self, Part};
 use dtnext_rules::act35side::{self, Action, Outcome};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{persist, response, Act35SideCommand, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_act35side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT35SIDE, |player, package| {
-            if let Some(package) = package {
-                act35side::refresh(&mut player.player, package, now, None)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT35SIDE, |state, package, now| {
+            act35side::refresh(state, package, now, None)
+        })
     }
 
     pub(super) fn act35side_command(
@@ -87,14 +83,10 @@ pub(super) fn with_unlock_push(
     let Some(activity_id) = activity_id else {
         return Ok(push);
     };
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(json_error)?
-        .unwrap_or_default();
-    messages.push(json!({"path":"act35sideUnlockCarving","payload":{"actId":activity_id}}));
-    serde_json::to_vec(&messages).map(Some).map_err(json_error)
+    crate::activity_push::append_encoded(
+        push,
+        [json!({"path":"act35sideUnlockCarving","payload":{"actId":activity_id}})],
+    )
 }
 
 fn json_error(error: serde_json::Error) -> ShardError {

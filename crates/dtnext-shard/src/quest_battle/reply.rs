@@ -88,7 +88,8 @@ impl ShardWorker {
         let push_message =
             act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
         let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
-        let push_message = act27side::with_unlock_push(push_message, activities.volcano_unlocks)?;
+        let push_message =
+            crate::activity_push::append_encoded(push_message, activities.volcano_unlocks)?;
         let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
         let push_message =
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
@@ -106,7 +107,7 @@ impl ShardWorker {
             "path": "templateTrapUnlock",
             "payload": {"domainId": dtnext_rules::act46side::TRAP_DOMAIN, "trapId": &trap.id, "isFirst": trap.is_first},
         })));
-        let push_message = act54side::with_push(push_message, activity_push)?;
+        let push_message = crate::activity_push::append_encoded(push_message, activity_push)?;
         let push_message =
             act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
         act36side::with_unlock_push(push_message, &outcome.act36side_unlock)

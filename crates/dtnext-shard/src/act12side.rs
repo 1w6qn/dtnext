@@ -6,13 +6,7 @@ use super::{persist, response, Act12SideCommand, ShardError, ShardResult, ShardW
 
 impl ShardWorker {
     pub(super) fn refresh_act12side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT12SIDE, |player, package| {
-            if let Some(package) = package {
-                act12side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT12SIDE, act12side::refresh)
     }
 
     pub(super) fn act12side_command(

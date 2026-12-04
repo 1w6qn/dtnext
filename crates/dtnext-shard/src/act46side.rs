@@ -1,17 +1,13 @@
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{persist, response, Act46SideCommand, ShardError, ShardResult, ShardWorker};
 use dtnext_rules::act46side::{self, Action, Outcome};
 
 impl ShardWorker {
     pub(super) fn refresh_act46side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT46SIDE, |player, package| {
-            if let Some(package) = package {
-                act46side::refresh(&mut player.player, package, now, None)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT46SIDE, |state, package, now| {
+            act46side::refresh(state, package, now, None)
+        })
     }
 
     pub(super) fn act46side_command(
@@ -92,12 +88,8 @@ pub(super) fn with_outer_open_push(
     let Some(activity_id) = activity_id else {
         return Ok(push);
     };
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(json_error)?
-        .unwrap_or_default();
-    messages.push(json!({"path":"act46sideOuterOpen","payload":{"actId":activity_id}}));
-    serde_json::to_vec(&messages).map_err(json_error).map(Some)
+    crate::activity_push::append_encoded(
+        push,
+        [json!({"path":"act46sideOuterOpen","payload":{"actId":activity_id}})],
+    )
 }

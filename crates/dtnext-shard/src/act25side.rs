@@ -4,13 +4,7 @@ use super::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_act25side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT25SIDE, |player, package| {
-            if let Some(package) = package {
-                act25side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT25SIDE, act25side::refresh)
     }
 
     pub(super) fn act25side_command(
