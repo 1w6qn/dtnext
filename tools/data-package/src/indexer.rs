@@ -2,6 +2,7 @@
 //!
 //! 记录偏移 = FBO 内「值表/记录表」的绝对字节位置，运行期可直接 flatbuffers::Table::new。
 
+use dtnext_data::fbo::{field_pos, read_int, read_table, read_vec, root_table, string_bytes};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -152,62 +153,8 @@ pub fn write_schema_json(
     Ok((classes.len(), enums.len()))
 }
 
-fn u16le(buf: &[u8], off: usize) -> Option<u16> {
-    if off + 2 > buf.len() {
-        return None;
-    }
-    Some(u16::from_le_bytes([buf[off], buf[off + 1]]))
-}
-
-fn u32le(buf: &[u8], off: usize) -> Option<u32> {
-    if off + 4 > buf.len() {
-        return None;
-    }
-    Some(u32::from_le_bytes([
-        buf[off],
-        buf[off + 1],
-        buf[off + 2],
-        buf[off + 3],
-    ]))
-}
-
-fn i32le(buf: &[u8], off: usize) -> Option<i32> {
-    u32le(buf, off).map(|v| v as i32)
-}
-
-/// flatbuffers 字段偏移：vtable 语义，slot 是 vtable 字节偏移（4/6/8...）。
-fn field_offset(buf: &[u8], pos: usize, slot: usize) -> Option<usize> {
-    if pos < 4 || pos + 4 > buf.len() {
-        return None;
-    }
-    let soff = i32le(buf, pos)?;
-    if soff == 0 {
-        return None;
-    }
-    let vt = (pos as i64 - soff as i64) as usize;
-    if vt + 2 > buf.len() {
-        return None;
-    }
-    let vtable_size = u16le(buf, vt)? as usize;
-    if vtable_size < 4 || slot + 2 > vtable_size || vt + slot + 2 > buf.len() {
-        return None;
-    }
-    let entry = u16le(buf, vt + slot)?;
-    if entry == 0 {
-        return None;
-    }
-    Some(pos + entry as usize)
-}
-
-fn read_string(buf: &[u8], off: usize) -> Option<String> {
-    let rel = u32le(buf, off)? as usize;
-    let str_pos = off.checked_add(rel)?;
-    let len = u32le(buf, str_pos)? as usize;
-    let start = str_pos.checked_add(4)?;
-    if start + len > buf.len() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&buf[start..start + len]).to_string())
+fn index_string(buf: &[u8], offset: usize) -> Option<String> {
+    Some(String::from_utf8_lossy(string_bytes(buf, offset)?).into_owned())
 }
 
 /// 容器（顶层 dict/vec 字段）解析结果。
@@ -231,8 +178,8 @@ fn key_from_record(buf: &[u8], record_pos: usize, fields: &[Field]) -> Option<(S
         }
     });
     for f in candidates {
-        if let Some(off) = field_offset(buf, record_pos, f.slot) {
-            if let Some(key) = read_string(buf, off) {
+        if let Some(off) = field_pos(buf, record_pos, f.slot) {
+            if let Some(key) = index_string(buf, off) {
                 if !key.is_empty() {
                     return Some((key, f.name.clone()));
                 }
@@ -243,7 +190,7 @@ fn key_from_record(buf: &[u8], record_pos: usize, fields: &[Field]) -> Option<(S
 }
 
 pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
-    let root_pos = u32le(fbo, 0).ok_or_else(|| anyhow::anyhow!("fbo too small"))? as usize;
+    let root_pos = root_table(fbo).ok_or_else(|| anyhow::anyhow!("invalid FBO root table"))?;
     let root_fields = schema
         .tables
         .get(&schema.root)
@@ -260,18 +207,13 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         if !is_dict && !is_record_vec {
             continue;
         }
-        let Some(field_off) = field_offset(fbo, root_pos, field.slot) else {
+        let Some(field_off) = field_pos(fbo, root_pos, field.slot) else {
             continue;
         };
-        let Some(vec_rel) = u32le(fbo, field_off) else {
+        let Some((len, base)) = read_vec(fbo, field_off) else {
             continue;
         };
-        let vec_pos = field_off + vec_rel as usize;
-        let Some(len) = u32le(fbo, vec_pos) else {
-            continue;
-        };
-        let base = vec_pos + 4;
-        if len as usize > fbo.len() / 4 {
+        if len > (fbo.len() - base) / 4 {
             continue;
         }
 
@@ -279,15 +221,10 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
         let mut keys: Vec<Vec<u8>> = Vec::new();
         let mut key_kind = "utf8";
 
-        for i in 0..len as usize {
-            let child_pos = base + 4 * i;
-            let Some(child_rel) = u32le(fbo, child_pos) else {
+        for i in 0..len {
+            let Some(elem_pos) = read_table(fbo, base + 4 * i) else {
                 continue;
             };
-            let elem_pos = child_pos + child_rel as usize;
-            if elem_pos >= fbo.len() {
-                continue;
-            }
             if is_dict {
                 let dict_name = ty;
                 let dict_fields = match schema.tables.get(dict_name) {
@@ -299,33 +236,29 @@ pub fn build_containers(fbo: &[u8], schema: &Schema) -> Result<Vec<Container>> {
                 let (Some(kf), Some(vf)) = (key_field, value_field) else {
                     continue;
                 };
-                let Some(key_off) = field_offset(fbo, elem_pos, kf.slot) else {
+                let Some(key_off) = field_pos(fbo, elem_pos, kf.slot) else {
                     continue;
                 };
                 let key_bytes = match kf.ty.as_str() {
-                    "string" => match read_string(fbo, key_off) {
+                    "string" => match index_string(fbo, key_off) {
                         Some(s) => s.into_bytes(),
                         None => continue,
                     },
                     "int" | "enum" => {
                         key_kind = "u32";
-                        match i32le(fbo, key_off) {
+                        match read_int(fbo, key_off, 4) {
                             Some(v) => v.to_string().into_bytes(),
                             None => continue,
                         }
                     }
                     _ => continue,
                 };
-                let Some(value_off) = field_offset(fbo, elem_pos, vf.slot) else {
+                let Some(value_off) = field_pos(fbo, elem_pos, vf.slot) else {
                     continue;
                 };
-                let Some(value_rel) = u32le(fbo, value_off) else {
+                let Some(record_pos) = read_table(fbo, value_off) else {
                     continue;
                 };
-                let record_pos = value_off + value_rel as usize;
-                if record_pos >= fbo.len() {
-                    continue;
-                }
                 keys.push(key_bytes);
                 record_offsets.push(record_pos as u32);
             } else {

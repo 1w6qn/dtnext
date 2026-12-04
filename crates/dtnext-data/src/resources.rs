@@ -362,20 +362,12 @@ pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
         {
             bail!("resource package missing manifest/schema");
         }
-        let package_manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(root.join(package).join("manifest.json"))?)?;
-        let tables = package_manifest["tables"]
-            .as_array()
-            .context("resource package tables")?;
-        let mut references = vec![package_manifest["schema"]["file"]
-            .as_str()
-            .unwrap_or("schema.json")];
-        for table in tables {
-            references.push(table["file"].as_str().context("resource table path")?);
-            if let Some(indexes) = table["indexes"].as_array() {
-                for index in indexes {
-                    references.push(index["file"].as_str().context("resource index path")?);
-                }
+        let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
+        let mut references = vec![package_manifest.schema_file()];
+        for table in &package_manifest.tables {
+            references.push(&table.file);
+            for index in table.indexes.iter().flatten() {
+                references.push(&index.file);
             }
         }
         for file in references {

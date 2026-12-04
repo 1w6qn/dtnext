@@ -8,6 +8,7 @@ use std::fmt;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{Map, Value};
 
+use crate::fbo::{field_pos, read_int, read_table, read_vec, string_bytes, u16le, u32le, vtable};
 use crate::schema::{ClassDef, Kind, Schema, SchemaField};
 
 const JSON_MAX_DEPTH: usize = 40;
@@ -37,17 +38,12 @@ impl fmt::Debug for Record<'_> {
 
 impl<'a> Record<'a> {
     pub fn new(buf: &'a [u8], pos: usize, class: &'a ClassDef, schema: &'a Schema) -> Option<Self> {
-        // 表头 4 字节 soffset 必须能指向一个合法 vtable
-        if pos + 4 > buf.len() {
-            return None;
-        }
-        let rec = Self {
+        vtable(buf, pos)?;
+        Some(Self {
             source: ValueRef::FlatBuffer { buf, pos },
             class,
             schema,
-        };
-        let _ = field_count(buf, pos)?;
-        Some(rec)
+        })
     }
 
     pub(crate) fn from_json(
@@ -165,14 +161,8 @@ impl<'a> Record<'a> {
         let mut rows: Vec<Vec<i64>> = Vec::with_capacity(len);
         for row in 0..len {
             let elem = start.checked_add(row.checked_mul(4)?)?;
-            let table = elem.checked_add(u32le(buf, elem)? as usize)?;
-            let soff = u32le(buf, table)? as i32;
-            let vtable = (table as i64 - soff as i64) as usize;
-            let vtable_size = u16le(buf, vtable)? as usize;
-            if vtable_size < 6 {
-                return None;
-            }
-            let entry = u16le(buf, vtable.checked_add(4)?)? as usize;
+            let table = read_table(buf, elem)?;
+            let entry = usize::from(u16le(vtable(buf, table)?, 4)?);
             if entry == 0 {
                 rows.push(Vec::new());
                 continue;
@@ -460,7 +450,7 @@ impl<'a> List<'a> {
 impl<'a> ValueRef<'a> {
     fn str(self) -> Option<&'a str> {
         match self {
-            Self::FlatBuffer { buf, pos } => read_str(buf, pos),
+            Self::FlatBuffer { buf, pos } => std::str::from_utf8(string_bytes(buf, pos)?).ok(),
             Self::Json(value) => value.as_str(),
         }
     }
@@ -707,69 +697,6 @@ fn elem_stride(kind: Kind) -> Option<usize> {
         Kind::VecF32 => 4,
         Kind::VecF64 => 8,
         Kind::VecInt(width) => width as usize,
-        _ => return None,
-    })
-}
-
-fn u16le(buf: &[u8], off: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(buf.get(off..off + 2)?.try_into().ok()?))
-}
-
-fn u32le(buf: &[u8], off: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(buf.get(off..off + 4)?.try_into().ok()?))
-}
-
-pub(crate) fn field_count(buf: &[u8], pos: usize) -> Option<usize> {
-    let soff = u32le(buf, pos)? as i32;
-    if soff == 0 {
-        return None;
-    }
-    let vt = (pos as i64 - soff as i64) as usize;
-    let size = u16le(buf, vt)? as usize;
-    Some(size)
-}
-
-/// vtable 语义：slot 是 vtable 字节偏移，返回字段值的绝对位置。
-pub(crate) fn field_pos(buf: &[u8], pos: usize, slot: usize) -> Option<usize> {
-    let soff = u32le(buf, pos)? as i32;
-    if soff == 0 {
-        return None;
-    }
-    let vt = (pos as i64 - soff as i64) as usize;
-    let vtable_size = u16le(buf, vt)? as usize;
-    if vtable_size < 4 || slot + 2 > vtable_size {
-        return None;
-    }
-    let entry = u16le(buf, vt + slot)? as usize;
-    if entry == 0 {
-        return None;
-    }
-    Some(pos + entry)
-}
-
-pub(crate) fn read_str(buf: &[u8], off: usize) -> Option<&str> {
-    let str_pos = off.checked_add(u32le(buf, off)? as usize)?;
-    let len = u32le(buf, str_pos)? as usize;
-    let start = str_pos.checked_add(4)?;
-    std::str::from_utf8(buf.get(start..start + len)?).ok()
-}
-
-pub(crate) fn read_table(buf: &[u8], off: usize) -> Option<usize> {
-    off.checked_add(u32le(buf, off)? as usize)
-}
-
-pub(crate) fn read_vec(buf: &[u8], off: usize) -> Option<(usize, usize)> {
-    let vec_pos = off.checked_add(u32le(buf, off)? as usize)?;
-    let len = u32le(buf, vec_pos)? as usize;
-    Some((len, vec_pos + 4))
-}
-
-pub(crate) fn read_int(buf: &[u8], off: usize, width: u8) -> Option<i64> {
-    Some(match width {
-        1 => *buf.get(off)? as i8 as i64,
-        2 => i16::from_le_bytes(buf.get(off..off + 2)?.try_into().ok()?) as i64,
-        4 => u32le(buf, off)? as i32 as i64,
-        8 => i64::from_le_bytes(buf.get(off..off + 8)?.try_into().ok()?),
         _ => return None,
     })
 }
