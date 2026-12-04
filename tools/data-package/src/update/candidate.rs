@@ -1,0 +1,299 @@
+use super::*;
+
+pub(super) fn build(update: &Update, expected_res: Option<&str>) -> Result<Candidate> {
+    // 每次使用新 staging 目录。失败留下证据，下次不重放半成品。
+    let stage = update.root.join(format!(".staging-{}", std::process::id()));
+    if stage.exists() {
+        fs::remove_dir_all(&stage)?;
+    }
+    fs::create_dir_all(&stage)?;
+    let mut manifest = Manifest {
+        format_version: 1,
+        res_version: None,
+        client_version: None,
+        package: None,
+        config_keys: Vec::new(),
+        files: BTreeMap::new(),
+    };
+    stage_package(update, &stage, &mut manifest, expected_res)?;
+    stage_configs(update, &stage, &mut manifest)?;
+    if manifest.package.is_none() && manifest.config_keys.is_empty() {
+        bail!("no resources configured; enable Excel or configure JSON/official sources");
+    }
+    hash_tree(&stage, &stage, &mut manifest.files)?;
+    let bytes = serde_json::to_vec_pretty(&manifest)?;
+    let id = resources::sha256(&bytes);
+    fs::write(stage.join("release.json"), bytes)?;
+    Ok(Candidate { stage, id })
+}
+
+fn stage_package(
+    update: &Update,
+    stage: &Path,
+    manifest: &mut Manifest,
+    expected_res: Option<&str>,
+) -> Result<()> {
+    let cfg = &update.config;
+    let client = &update.client;
+    let base = &update.base;
+    if cfg.excel {
+        let schemas = relative(base, &cfg.schemas);
+        if !schemas.join("gacha_table.json").is_file() {
+            bail!(
+                "missing FBS schemas at {}; configure schemas before updating Excel",
+                schemas.display()
+            );
+        }
+        let version: Value =
+            serde_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?;
+        let observed = version["clientVersion"].as_str();
+        if let Some(expected) = &cfg.client_version {
+            if observed != Some(expected) {
+                bail!("upstream clientVersion {observed:?} differs from configured {expected:?}; verify schemas and client compatibility before changing the pin");
+            }
+        }
+        let res = version["resVersion"]
+            .as_str()
+            .context("version has no resVersion")?;
+        if res.is_empty()
+            || !res
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            bail!("invalid resVersion");
+        }
+        if let Some(expected) = expected_res {
+            if res != expected {
+                bail!("upstream resVersion {res:?} differs from requested {expected:?}");
+            }
+        }
+        let assets = cfg.assets_url.replace("{resVersion}", res);
+        let hot_bytes = get(
+            client,
+            &format!("{}/hot_update_list.json", assets.trim_end_matches('/')),
+            MAX_JSON,
+            cfg.retries,
+        )?;
+        let hot: Value = serde_json::from_slice(&hot_bytes)?;
+        if let Some(v) = hot["versionId"].as_str() {
+            if v != res {
+                bail!("hot_update_list version does not match resVersion");
+            }
+        }
+        let mut schema_hashes = BTreeMap::new();
+        hash_tree(&schemas, &schemas, &mut schema_hashes)?;
+        let inputs = serde_json::to_vec(&serde_json::json!({
+            "hot_update_sha256": resources::sha256(&hot_bytes), "schemas": schema_hashes
+        }))?;
+        let hot_path = stage.join("hot_update_list.json");
+        fs::write(&hot_path, &hot_bytes)?;
+        let reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
+        if !reused {
+            let bundle_dir = update.cache.join("bundles");
+            let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
+            crate::build(&bundle_dir, &hot_path, stage)?;
+            let mut packages: Vec<_> =
+                fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
+            if packages.len() != 1 {
+                bail!("expected one generated content package");
+            }
+            let package = packages.remove(0).path();
+            check_complete_package(&package)?;
+            crate::index_package(&package, &schemas)?;
+            check_indexes(&package, &schemas)?;
+            crate::verify(&package)?;
+            dtnext_data::Package::open(&package)?;
+            manifest.package = Some(format!(
+                "pkg/{}",
+                package.file_name().unwrap().to_string_lossy()
+            ));
+            eprintln!("excel: downloaded={count} cached={cached} res_version={res}");
+        } else {
+            eprintln!("excel: unchanged res_version={res}; reused verified package");
+        }
+        manifest.res_version = Some(res.into());
+        manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);
+        fs::write(
+            stage.join("version.json"),
+            serde_json::to_vec_pretty(&version)?,
+        )?;
+        fs::write(stage.join("excel-input.json"), inputs)?;
+    } else if let Some(package) = &cfg.package {
+        let source = relative(base, package).canonicalize()?;
+        crate::verify(&source)?;
+        check_complete_package(&source)?;
+        let pkg = dtnext_data::Package::open(&source)?;
+        let rel = format!("pkg/{}", pkg.content_hash);
+        copy_tree(&source, &stage.join(&rel))?;
+        manifest.package = Some(rel);
+    }
+    Ok(())
+}
+
+fn cache_bundles(
+    client: &Client,
+    bundle_dir: &Path,
+    hot: &Value,
+    assets: &str,
+    retries: u32,
+) -> Result<(usize, usize)> {
+    let bundles = hot["abInfos"]
+        .as_array()
+        .context("hot update list has no abInfos")?;
+    fs::create_dir_all(bundle_dir)?;
+    let mut count = 0;
+    let mut names = BTreeSet::new();
+    for bundle in bundles {
+        let name = bundle["name"].as_str().context("bundle has no name")?;
+        if !name.starts_with("anon/") {
+            continue;
+        }
+        let stem = name
+            .strip_prefix("anon/")
+            .and_then(|s| s.strip_suffix(".bin"))
+            .context("unexpected anon bundle name")?;
+        if stem.len() != 32 || !stem.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("invalid anon bundle name");
+        }
+        let file = format!("anon_{stem}.dat");
+        if !names.insert(file.clone()) {
+            bail!("duplicate bundle name");
+        }
+        let size = bundle["totalSize"]
+            .as_u64()
+            .context("bundle has no totalSize")?;
+        if size == 0 || size > MAX_BUNDLE {
+            bail!("bundle size exceeds limit");
+        }
+        let dest = bundle_dir.join(&file);
+        let stamp = resources::sha256(&serde_json::to_vec(bundle)?);
+        if !valid_bundle(&dest, size, &stamp)? {
+            let bytes = get(
+                client,
+                &format!("{}/{file}", assets.trim_end_matches('/')),
+                MAX_BUNDLE,
+                retries,
+            )?;
+            validate_bundle_bytes(&bytes, bundle)?;
+            write_atomic(&dest, &bytes)?;
+            write_atomic(
+                &dest.with_extension("json"),
+                &serde_json::to_vec(&serde_json::json!({
+                    "metadata": stamp, "sha256": resources::sha256(&bytes)
+                }))?,
+            )?;
+            count += 1;
+        }
+    }
+    if names.is_empty() {
+        bail!("hot update list has no anon bundles");
+    }
+    Ok((count, names.len() - count))
+}
+
+fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Result<()> {
+    let cfg = &update.config;
+    let client = &update.client;
+    let base = &update.base;
+    let mut configs = BTreeMap::new();
+    for source in &cfg.directory {
+        let dir = relative(base, &source.source);
+        let mut count = 0;
+        for entry in fs::read_dir(&dir)
+            .with_context(|| format!("read resource source directory {}", dir.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if !entry.file_type()?.is_file()
+                || path.extension().and_then(|s| s.to_str()) != Some("json")
+            {
+                continue;
+            }
+            if entry.metadata()?.len() > MAX_JSON {
+                bail!("JSON source too large");
+            }
+            let key = format!("{}/{}", source.prefix, entry.file_name().to_string_lossy());
+            resources::validate_key(&key)?;
+            let value = serde_json::from_slice::<Value>(&fs::read(&path)?)
+                .with_context(|| format!("invalid resource source {}", path.display()))?;
+            if configs.insert(key, value).is_some() {
+                bail!("duplicate directory resource key");
+            }
+            count += 1;
+        }
+        if count == 0 {
+            bail!("empty resource source directory: {}", dir.display());
+        }
+    }
+    // 已结束的池不再出现在官服同步结果里；以此前校验发布继承它们。
+    if cfg.preserve_gacha_history() {
+        if let Some(bytes) = update
+            .baseline
+            .as_ref()
+            .and_then(|release| release.configs.get(GACHA_DETAIL_KEY))
+        {
+            merge_gacha_details(&mut configs, serde_json::from_slice(bytes)?, true)?;
+        }
+    }
+
+    if let Some(session) = &cfg.official_session {
+        let package = manifest
+            .package
+            .as_ref()
+            .map(|p| dtnext_data::Package::open(stage.join(p)))
+            .transpose()?;
+        for (key, value) in official::fetch(client, &relative(base, session), package.as_ref())? {
+            if key == GACHA_DETAIL_KEY {
+                merge_gacha_details(&mut configs, value, true)?;
+            } else {
+                configs.insert(key, value);
+            }
+        }
+    }
+    let mut keys = BTreeSet::new();
+    for source in &cfg.json {
+        resources::validate_key(&source.key)?;
+        if !keys.insert(&source.key) {
+            bail!("duplicate JSON source: {}", source.key);
+        }
+        if source.merge_missing && (source.key != GACHA_DETAIL_KEY || source.sha256.is_none()) {
+            bail!("merge_missing requires the gacha detail key and a pinned sha256");
+        }
+        let bytes = if source.source.starts_with("https://") || source.source.starts_with("http://")
+        {
+            get(client, &source.source, MAX_JSON, cfg.retries)?
+        } else {
+            let path = relative(base, Path::new(&source.source));
+            if fs::metadata(&path)?.len() > MAX_JSON {
+                bail!("JSON source too large");
+            }
+            fs::read(path)?
+        };
+        if let Some(want) = &source.sha256 {
+            if resources::sha256(&bytes) != want.to_ascii_lowercase() {
+                bail!("JSON source hash mismatch: {}", source.key);
+            }
+        }
+        let value: Value = serde_json::from_slice(&bytes)
+            .with_context(|| format!("invalid JSON source: {}", source.key))?;
+        if source.merge_missing {
+            resources::validate_config(GACHA_DETAIL_KEY, &value)?;
+            merge_gacha_details(&mut configs, value, false)?;
+        } else {
+            configs.insert(source.key.clone(), value);
+        }
+    }
+    for (key, mut value) in configs {
+        resources::validate_key(&key)?;
+        // 官服响应信封中的玩家 delta 不能成为资源库的一部分。
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("playerDataDelta");
+        }
+        resources::validate_config(&key, &value)?;
+        let path = stage.join("configs").join(&key);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, serde_json::to_vec(&value)?)?;
+        manifest.config_keys.push(key);
+    }
+    Ok(())
+}

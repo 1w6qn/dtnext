@@ -317,6 +317,18 @@ fn validate_config_shape(key: &str, value: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+pub fn load_current_if_present(root: &Path) -> Result<Option<Release>> {
+    let current = root.join("current.json");
+    match fs::symlink_metadata(&current) {
+        Ok(_) => load_current(root)
+            .map(Some)
+            .with_context(|| format!("verify resource release from {}", current.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error)
+            .with_context(|| format!("inspect resource current pointer {}", current.display())),
+    }
+}
+
 pub fn load_current(root: &Path) -> Result<Release> {
     let current: Current = serde_json::from_slice(
         &fs::read(root.join("current.json")).context("read resource current pointer")?,
