@@ -118,8 +118,14 @@ impl ShardWorker {
                 .store
                 .as_mut()
                 .ok_or_else(|| ShardError::unavailable("社交写入需要可用的持久化日志"))?;
+            use dtnext_store::wal::AppendDurability;
+            let durability = if action == "receive" && args["kind"] == dtnext_rules::multiplay_v3::LIKE_EVENT {
+                AppendDurability::Sync
+            } else {
+                AppendDurability::Flush
+            };
             store
-                .append_checked(now, uid, persist::OP_SOCIAL_COMMIT, &payload)
+                .append_with_durability(now, uid, persist::OP_SOCIAL_COMMIT, &payload, durability)
                 .map_err(anyhow_to_shard)?;
             let player = self.players.get_mut(uid).expect("prepared player");
             player.publish_state(prepared);

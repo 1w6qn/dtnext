@@ -453,15 +453,6 @@ impl<'a> Context<'a> {
             return;
         }
         match record.op {
-            persist::OP_MISSION_PERIOD_REFRESH => {
-                if let Some(package) = package {
-                    if let Err(err) =
-                        dtnext_rules::mission::refresh_mission_period(state, package, record.ts)
-                    {
-                        tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay mission period refresh failed");
-                    }
-                }
-            }
             persist::OP_USER_COMMIT_V2 | persist::OP_RETRO_REFRESH | persist::OP_SOCIAL_COMMIT => {
                 let Some(payload) = record_payload(record) else {
                     return;
@@ -489,54 +480,6 @@ impl<'a> Context<'a> {
                 };
                 if let Err(error) = persist::apply_partitions(state, parts) {
                     tracing::error!(seq = record.seq, op = record.op, %error, "replay partition commit failed");
-                }
-            }
-            OP_SYNC_DATA => {
-                // pushFlags.status 与 lastOnlineTs 由下面的 refresh_missions 按同一「新会话」
-                // 判定重算（与 live 路径同一函数），这里不再单独置位。
-                // 凭证区月度轮转已从 syncData 移出（官方 syncData 不推进 LS 编号），
-                // 列表/购买端点各自在 live 路径处理，因此重放 syncData 时不再轮转。
-                if let Err(err) = dtnext_rules::credit_shop_refresh_daily(state, record.ts) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay refresh credit shop failed"
-                    );
-                }
-                if let Some(package) = package {
-                    // 与 live 路径同一门控：同一条 syncData 记录在「状态没变」时重放只是空转。
-                    // 门控记录本身也是幂等的（版本号/时刻/游戏日都取自本次重放），因此崩溃重试
-                    // 不会漏掉首次点亮：任何真实写入都会让版本号失配、下一次重放必然完整回算。
-                    match dtnext_rules::refresh_sync(state, package, record.ts) {
-                        Ok(refresh) if !refresh.medals.finished_ids.is_empty() => {
-                            // 重放发生在物化/首个请求之前，没有稳定的响应边界；只回填状态并记日志，
-                            // 不在这里下发 medalFinish（否则崩溃重试会重复弹窗，且可能无人接收）。
-                            tracing::info!(
-                                seq = record.seq,
-                                uid = %record.uid,
-                                count = refresh.medals.finished_ids.len(),
-                                "replay syncData backfilled medals (no push)"
-                            );
-                        }
-                        Ok(_) => {}
-                        Err(err) => tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay refresh missions and medals failed"
-                        ),
-                    }
-                    if let Err(err) =
-                        dtnext_rules::tower_refresh_period(state, Some(package), record.ts)
-                    {
-                        tracing::warn!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            error = %err,
-                            "replay refresh tower reward period failed"
-                        );
-                    }
                 }
             }
             OP_RECAL_RUNE_BATTLE_START => {
@@ -2293,7 +2236,7 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         | OP_CHANGE_SECRETARY | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME
         | OP_USE_RENAME_CARD | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
         | OP_SET_ASSIST_CHAR_LIST | OP_SET_CARD_SHOW_MEDAL | OP_RECEIVE_SOCIAL_POINT
-        | OP_QUEST_BATTLE_START | OP_QUEST_BATTLE_FINISH => Retired,
+        | OP_QUEST_BATTLE_START | OP_QUEST_BATTLE_FINISH | OP_SYNC_DATA | persist::OP_MISSION_PERIOD_REFRESH => Retired,
         OP_GACHA_CHOOSE_POOL_UP => JsonVersion("gachaVersion", 2),
         OP_GACHA_FREE_CHAR => JsonVersion("gachaVersion", 4),
         OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED => JsonVersion("gachaVersion", advanced_gacha::VERSION),

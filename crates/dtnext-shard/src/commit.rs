@@ -35,13 +35,12 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> Result<T, ShardError>,
         before_publish: impl FnOnce(&mut Self, &mut PlayerState, T) -> ShardResult,
     ) -> ShardResult {
-        let prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(prepared, self.resources.package.clone());
+        let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.fork_request();
         let result = action(&mut staged, self.resources.package.as_deref())?;
         let reply = before_publish(self, &mut staged.player, result)?;
         // 响应可能消费了既有待发 delta，即使业务值未变也要提交其发送边界。
         let player = self.players.get_mut(uid).expect("player was prepared");
-        player.publish_state(staged.player);
+        player.publish_request(staged);
         Ok(reply)
     }
 

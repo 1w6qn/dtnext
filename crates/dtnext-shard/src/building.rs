@@ -99,28 +99,3 @@ pub(super) fn assist_favor_push(ids: impl IntoIterator<Item = i64>) -> Option<Ve
     })).collect();
     (!messages.is_empty()).then(|| serde_json::Value::Array(messages).to_string().into_bytes())
 }
-
-impl super::ShardWorker {
-    pub(super) fn refresh_building_push(
-        &mut self, uid: &str, ts: i64,
-    ) -> Result<Option<bytes::Bytes>, super::ShardError> {
-        if self.resources.package.is_none() {
-            return Ok(None);
-        }
-        let resources = self.resources.clone();
-        let reply = self.commit_user_request_checked(uid, ts, super::persist::OP_BUILDING_PUSH_REFRESH,
-            |player, package| {
-                let messages = match package {
-                    Some(package) => dtnext_rules::building_push::refresh(
-                        &mut player.player, package, ts, &resources.workshop_formulas,
-                    )?,
-                    None => Vec::new(),
-                };
-                Self::tower_bytes(if messages.is_empty() { Vec::new() } else {
-                    serde_json::to_vec(&messages).map_err(|e| super::ShardError::internal(e.to_string()))?
-                })
-            },
-        )?;
-        Ok((!reply.bytes.is_empty()).then_some(reply.bytes))
-    }
-}

@@ -469,20 +469,17 @@ impl ShardWorker {
     }
 
     /// 周期重置有独立 WAL，确保跨日后的第一个业务事件写入新桶且恢复顺序一致。
-    fn prepare_mission_period(&mut self, uid: &str, now: i64) -> Result<()> {
-        let Some(package) = self.resources.package.clone() else {
+    fn prepare_mission_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if self.resources.package.is_none() {
             return Ok(());
-        };
-        let player = self.player_mut(uid)?;
+        }
+        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         if !dtnext_rules::mission::mission_period_due(&mut player.player, now) {
             return Ok(());
         }
-        self.log_record(now, uid, persist::OP_MISSION_PERIOD_REFRESH, &[]);
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        dtnext_rules::mission::refresh_mission_period(&mut player.player, &package, now)?;
+        self.commit_current_mission_request(uid, now, persist::OP_MISSION_PERIOD_REFRESH, |_, _| {
+            Self::tower_bytes(Vec::new())
+        })?;
         Ok(())
     }
 
@@ -695,20 +692,6 @@ impl ShardWorker {
             Self::tower_bytes(Vec::new())
         })?;
         Ok(())
-    }
-
-    fn refresh_system_push(&mut self, uid: &str, ts: i64) -> Result<Option<Bytes>, ShardError> {
-        let resources = self.resources.clone();
-        let reply = self.commit_user_request_checked(uid, ts, persist::OP_SYSTEM_PUSH_REFRESH, |player, package| {
-            let messages = dtnext_rules::system_push::refresh(
-                &mut player.player, package, resources.crisis.as_deref(), resources.shop.as_deref(),
-                resources.system_marquee.as_ref(), ts,
-            )?;
-            Self::tower_bytes(if messages.is_empty() { Vec::new() } else {
-                serde_json::to_vec(&messages).map_err(|err| ShardError::internal(err.to_string()))?
-            })
-        })?;
-        Ok((!reply.bytes.is_empty()).then_some(reply.bytes))
     }
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。

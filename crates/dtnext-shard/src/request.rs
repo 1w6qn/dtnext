@@ -2542,313 +2542,109 @@ pub enum ShardRequest {
 }
 
 impl ShardRequest {
-    /// 普通玩家请求的业务时钟；无业务时间的请求不推进周期。
-    /// 穷尽匹配确保新增请求必须显式选择周期策略。
-    pub(super) fn mission_period_context(&self) -> Option<(&str, i64)> {
-        match self {
-            Self::SyncData { uid, ts: now, .. }
-            | Self::SyncStatus { uid, ts: now, .. }
-            | Self::SyncPushMessage { uid, ts: now, .. }
-            | Self::Building { uid, now, .. }
-            | Self::EditNameCard { uid, now, .. }
-            | Self::AssignChar { uid, now, .. }
-            | Self::BatchChangeWorkChar { uid, now, .. }
-            | Self::BatchRestChar { uid, now, .. }
-            | Self::UseOnePresetQueue { uid, now, .. }
-            | Self::AddPresetQueue { uid, now, .. }
-            | Self::DeletePresetQueue { uid, now, .. }
-            | Self::EditPresetQueue { uid, now, .. }
-            | Self::BuildRoom { uid, now, .. }
-            | Self::UpgradeRoom { uid, now, .. }
-            | Self::CompleteUpgradeRoom { uid, now, .. }
-            | Self::DegradeRoom { uid, now, .. }
-            | Self::ChangeBgm { uid, now, .. }
-            | Self::SetBuildingAssist { uid, now, .. }
-            | Self::BuyLabor { uid, now, .. }
-            | Self::SetPrivateDormOwner { uid, now, .. }
-            | Self::CleanRoomSlot { uid, now, .. }
-            | Self::UseItem { uid, now, .. }
-            | Self::WorkshopSynthesis { uid, now, .. }
-            | Self::Clue { uid, now, .. }
-            | Self::GainIntimacy { uid, now, .. }
-            | Self::GainAllIntimacy { uid, now, .. }
-            | Self::GainAssistIntimacy { uid, now, .. }
-            | Self::ConfirmPrivateDormIntimacy { uid, now, .. }
-            | Self::GetAssistReport { uid, now, .. }
-            | Self::UpgradeDiyLevel { uid, now, .. }
-            | Self::WorkshopDecomposition { uid, now, .. }
-            | Self::ChangePresetName { uid, now, .. }
-            | Self::SaveDiyPresetSolution { uid, now, .. }
-            | Self::ChangeDiySolution { uid, now, .. }
-            | Self::EditLockQueue { uid, now, .. }
-            | Self::UpgradeSpecialization { uid, now, .. }
-            | Self::CompleteUpgradeSpecialization { uid, now, .. }
-            | Self::SetPushFlag { uid, now, .. }
-            | Self::VisitBuilding { uid, now, .. }
-            | Self::SetAssistCharList { uid, now, .. }
-            | Self::SetCardShowMedal { uid, now, .. }
-            | Self::ReceiveSocialPoint { uid, now, .. }
-            | Self::ChangeSecretary { uid, now, .. }
-            | Self::ChangeAvatar { uid, now, .. }
-            | Self::ChangeResume { uid, now, .. }
-            | Self::BindNickName { uid, now, .. }
-            | Self::UseRenameCard { uid, now, .. }
-            | Self::BuyAp { uid, now, .. }
-            | Self::ExchangeDiamondShard { uid, now, .. }
-            | Self::UseItems { uid, now, .. }
-            | Self::ConfirmActivityMission { uid, now, .. }
-            | Self::DefaultActivityShopInfo { uid, now, .. }
-            | Self::DefaultActivityExchangeShop { uid, now, .. }
-            | Self::ClaimCollectionRewards { uid, now, .. }
-            | Self::MainlineBp { uid, now, .. }
-            | Self::FifthAnniv { uid, now, .. }
-            | Self::ConfirmMission { uid, now, .. }
-            | Self::ConfirmMissionList { uid, now, .. }
-            | Self::AutoConfirmMissions { uid, now, .. }
-            | Self::ConfirmMissionGroup { uid, now, .. }
-            | Self::ConfirmMultiGroupMissionList { uid, now, .. }
-            | Self::ExchangeMissionRewards { uid, now, .. }
-            | Self::SetDefaultSkill { uid, now, .. }
-            | Self::UpgradeSkill { uid, now, .. }
-            | Self::ChangeCharSkin { uid, now, .. }
-            | Self::ChangeCharTemplate { uid, now, .. }
-            | Self::ChangeSkinSpState { uid, now, .. }
-            | Self::BoostPotential { uid, now, .. }
-            | Self::SetCharVoiceLan { uid, now, .. }
-            | Self::BatchSetCharVoiceLan { uid, now, .. }
-            | Self::ChangeMarkStar { uid, now, .. }
-            | Self::UpgradeChar { uid, now, .. }
-            | Self::EvolveChar { uid, now, .. }
-            | Self::EvolveCharUseItem { uid, now, .. }
-            | Self::UpgradeCharLevelMaxUseItem { uid, now, .. }
-            | Self::UpgradeSpecializedSkillUseItem { uid, now, .. }
-            | Self::SetEquipment { uid, now, .. }
-            | Self::UnlockEquipment { uid, now, .. }
-            | Self::UpgradeEquipment { uid, now, .. }
-            | Self::SetHomeTheme { uid, now, .. }
-            | Self::SetBackground { uid, now, .. }
-            | Self::BindBirthday { uid, now, .. }
-            | Self::ConfirmShareMission { uid, now, .. }
-            | Self::SetFriendPrivate { uid, now, .. }
-            | Self::SetLowPower { uid, now, .. }
-            | Self::NpcAudioChangeLan { uid, now, .. }
-            | Self::CharRotationSetPresetRandom { uid, now, .. }
-            | Self::CharRotationSetCurrent { uid, now, .. }
-            | Self::CharRotationCreatePreset { uid, now, .. }
-            | Self::CharRotationDeletePreset { uid, now, .. }
-            | Self::CharRotationUpdatePreset { uid, now, .. }
-            | Self::MailGrantItems { uid, now, .. }
-            | Self::MailMeta { uid, now, .. }
-            | Self::MailList { uid, now, .. }
-            | Self::MailReceive { uid, now, .. }
-            | Self::MailReceiveAll { uid, now, .. }
-            | Self::MailRemoveAll { uid, now, .. }
-            | Self::SquadFormation { uid, now, .. }
-            | Self::ChangeSquadName { uid, now, .. }
-            | Self::UnlockStageFog { uid, now, .. }
-            | Self::UnlockHideStage { uid, now, .. }
-            | Self::EditStageSixStarTag { uid, now, .. }
-            | Self::ConfirmSixStarReward { uid, now, .. }
-            | Self::FinishStoryStage { uid, now, .. }
-            | Self::GetMainlineCache { uid, now, .. }
-            | Self::GetCowLevelReward { uid, now, .. }
-            | Self::GetMainlineRecordRewards { uid, now, .. }
-            | Self::Reslock { uid, now, .. }
-            | Self::MedalReward { uid, now, .. }
-            | Self::CheckIn { uid, now, .. }
-            | Self::UserRecvLongTermCheckInReward { uid, now, .. }
-            | Self::CgAddCollection { uid, now, .. }
-            | Self::CgRemoveCollection { uid, now, .. }
-            | Self::MainlineClueUnlock { uid, now, .. }
-            | Self::MainlineClueRead { uid, now, .. }
-            | Self::MainlineClueRewards { uid, now, .. }
-            | Self::UnlockSpecialOperatorNode { uid, now, .. }
-            | Self::PinSpecialOperator { uid, now, .. }
-            | Self::TeamCollectionReward { uid, now, .. }
-            | Self::StoryReviewMarkAcceKnown { uid, now, .. }
-            | Self::StoryReviewRead { uid, now, .. }
-            | Self::StoryReviewUnlock { uid, now, .. }
-            | Self::StoryReviewRewardGroup { uid, now, .. }
-            | Self::StoryReviewTrailReward { uid, now, .. }
-            | Self::FinishStory { uid, now, .. }
-            | Self::SpCharMissionReward { uid, now, .. }
-            | Self::AddonStoryUnlock { uid, now, .. }
-            | Self::RecruitSync { uid, now, .. }
-            | Self::RecruitCancel { uid, now, .. }
-            | Self::RecruitBuySlot { uid, now, .. }
-            | Self::RecruitNormal { uid, now, .. }
-            | Self::RecruitBoost { uid, now, .. }
-            | Self::RecruitFinish { uid, now, .. }
-            | Self::RecruitRefreshTags { uid, now, .. }
-            | Self::RetroUnlockBlock { uid, now, .. }
-            | Self::RetroTrailReward { uid, now, .. }
-            | Self::RetroPassReward { uid, now, .. }
-            | Self::CampaignBreakReward { uid, now, .. }
-            | Self::CampaignExMissionReward { uid, now, .. }
-            | Self::CampaignBattleSweep { uid, now, .. }
-            | Self::CampaignV2BattleStart { uid, now, .. }
-            | Self::CampaignV2BattleFinish { uid, now, .. }
-            | Self::QuestBattleStart { uid, now, .. }
-            | Self::QuestBattleContinue { uid, now, .. }
-            | Self::QuestBattleFinish { uid, now, .. }
-            | Self::CharBuildAddonBattleStart { uid, now, .. }
-            | Self::CharBuildAddonBattleFinish { uid, now, .. }
-            | Self::QuestSaveBattleReplay { uid, now, .. }
-            | Self::Act12Side { uid, now, .. }
-            | Self::Act24Side { uid, now, .. }
-            | Self::Arcade { uid, now, .. }
-            | Self::TeamQuest { uid, now, .. }
-            | Self::BossRush { uid, now, .. }
-            | Self::Act42D0 { uid, now, .. }
-            | Self::Act12D6 { uid, now, .. }
-            | Self::ActDp { uid, now, .. }
-            | Self::Halfidle { uid, now, .. }
-            | Self::Football { uid, now, .. }
-            | Self::Interlock { uid, now, .. }
-            | Self::Act9D0ReadNews { uid, now, .. }
-            | Self::Act13Side { uid, now, .. }
-            | Self::Act17Side { uid, now, .. }
-            | Self::Act21Side { uid, now, .. }
-            | Self::Act25Side { uid, now, .. }
-            | Self::Act45Side { uid, now, .. }
-            | Self::Act29Side { uid, now, .. }
-            | Self::Act20Side { uid, now, .. }
-            | Self::Act3D0 { uid, now, .. }
-            | Self::Act5D0ClaimReward { uid, now, .. }
-            | Self::StoryCollectionLegacy { uid, now, .. }
-            | Self::Act35Side { uid, now, .. }
-            | Self::Act36SideClaim { uid, now, .. }
-            | Self::Act38Side { uid, now, .. }
-            | Self::FireworkWorkshop { uid, now, .. }
-            | Self::Act42Side { uid, now, .. }
-            | Self::Act44Side { uid, now, .. }
-            | Self::Act27Side { uid, now, .. }
-            | Self::Act54Side { uid, now, .. }
-            | Self::ArkOdc { uid, now, .. }
-            | Self::Act55SideSettleGame { uid, now, .. }
-            | Self::Act46Side { uid, now, .. }
-            | Self::ActivityChainLogInReward { uid, now, .. }
-            | Self::ActivityChainLogInFinalRewards { uid, now, .. }
-            | Self::BackflowClaim { uid, now, .. }
-            | Self::BackflowNativeReward { uid, now, .. }
-            | Self::ActivityOpenServerCheckInReward { uid, now, .. }
-            | Self::ActivityCheckin { uid, now, .. }
-            | Self::InviteSwitchAccept { uid, now, .. }
-            | Self::TemplateTrapSetSquad { uid, now, .. }
-            | Self::PerformanceStoryStart { uid, now, .. }
-            | Self::AprilFoolCommand { uid, now, .. }
-            | Self::VecBreakSeasonRecord { uid, now, .. }
-            | Self::DepotVoucherGacha { uid, now, .. }
-            | Self::DepotUseCharVoucher { uid, now, .. }
-            | Self::DepotUseMaterialVoucher { uid, now, .. }
-            | Self::DepotUseFullPotential { uid, now, .. }
-            | Self::DepotUseOptionVoucher { uid, now, .. }
-            | Self::TowerCreateGame { uid, now, .. }
-            | Self::TowerInitGodCard { uid, now, .. }
-            | Self::TowerInitGame { uid, now, .. }
-            | Self::TowerInitCard { uid, now, .. }
-            | Self::TowerBattleStart { uid, now, .. }
-            | Self::TowerBattleFinish { uid, now, .. }
-            | Self::TowerRecruit { uid, now, .. }
-            | Self::TowerChooseSubGodCard { uid, now, .. }
-            | Self::TowerSettleGame { uid, now, .. }
-            | Self::TowerLayerReward { uid, now, .. }
-            | Self::TowerSeasonMissionAward { uid, now, .. }
-            | Self::TowerSweepGame { uid, now, .. }
-            | Self::ShopList { uid, now, .. }
-            | Self::ShopBuyGood { uid, now, .. }
-            | Self::ShopBuyCashGood { uid, now, .. }
-            | Self::ShopBuyFurniGood { uid, now, .. }
-            | Self::ShopBuyFurniGroup { uid, now, .. }
-            | Self::ShopBuySkinGood { uid, now, .. }
-            | Self::ShopBuyGachaSkinGood { uid, now, .. }
-            | Self::ShopBuyGpGood { uid, now, .. }
-            | Self::ShopBuyGpGoodWithTicket { uid, now, .. }
-            | Self::ShopDecomposePotential { uid, now, .. }
-            | Self::ShopUseVoucherSkin { uid, now, .. }
-            | Self::CrisisBattleStart { uid, now, .. }
-            | Self::CrisisChallengeReward { uid, now, .. }
-            | Self::CrisisBuyGoods { uid, now, .. }
-            | Self::CrisisUnlockMapRank { uid, now, .. }
-            | Self::CrisisUnlockRune { uid, now, .. }
-            | Self::CrisisV2BattleStart { uid, now, .. }
-            | Self::CrisisV2BattleFinish { uid, now, .. }
-            | Self::CrisisV2BuyGood { uid, now, .. }
-            | Self::CrisisV2ConfirmMissions { uid, now, .. }
-            | Self::GachaAdvanced { uid, now, .. }
-            | Self::GachaTenAdvanced { uid, now, .. }
-            | Self::GachaChoosePoolUp { uid, now, .. }
-            | Self::GachaFreeChar { uid, now, .. }
-            | Self::RecalRuneBattleStart { uid, now, .. }
-            | Self::RecalRuneBattleFinish { uid, now, .. }
-            | Self::RecalRuneSeasonReward { uid, now, .. }
-            | Self::TemplateShopGetGoodList { uid, now, .. }
-            | Self::TemplateShopBuyGood { uid, now, .. }
-            | Self::PayGetUnconfirmedOrderIdList { uid, now, .. }
-            | Self::PayCreateOrder { uid, now, .. }
-            | Self::PayConfirmOrder { uid, now, .. }
-            | Self::TrainingGroundBattleStart { uid, now, .. }
-            | Self::TrainingGroundBattleFinish { uid, now, .. }
-            | Self::VecBreakChangeBuff { uid, now, .. }
-            | Self::VecBreakSetDefend { uid, now, .. }
-            | Self::VecBreakDefendStart { uid, now, .. }
-            | Self::VecBreakDefendFinish { uid, now, .. }
-            | Self::VecBreakOffenseStart { uid, now, .. }
-            | Self::VecBreakOffenseFinish { uid, now, .. }
-            | Self::VecBreakOriginalStart { uid, now, .. }
-            | Self::VecBreakOriginalFinish { uid, now, .. }
-            | Self::SandboxV2 { uid, now, .. }
-            | Self::SandboxV3 { uid, now, .. }
-            | Self::Rlv2 { uid, now, .. } => Some((uid.as_str(), *now)),
-            Self::AutoChess { .. }
-            | Self::AutoChessVerify1 { .. }
-            | Self::EnemyDuelCommand { .. }
-            | Self::MultiplayV3 { .. }
-            | Self::Multiplay { .. }
-            | Self::MultiplayVerify2 { .. }
-            | Self::Arkhub { .. }
-            | Self::GalleryCommand { .. }
-            | Self::GalleryThumbnail { .. }
-            | Self::GetThumbnailUrl { .. }
-            | Self::SocialPlayerIds { .. }
-            | Self::ExternalPay { .. }
-            | Self::BuildingVisitSnapshot { .. }
-            | Self::SocialOutbox { .. }
-            | Self::SocialContext { .. }
-            | Self::SocialCommand { .. }
-            | Self::SocialProfile { .. }
-            | Self::SocialFriendLimit { .. }
-            | Self::MessageBoardSnapshot { .. }
-            | Self::LockChar { .. }
-            | Self::SellChar { .. }
-            | Self::QuestAssistContext { .. }
-            | Self::QuestCharProfessions { .. }
-            | Self::MedalSetCustomData { .. }
-            | Self::QuestGetBattleReplay { .. }
-            | Self::Act20SideExhibitionProfile { .. }
-            | Self::Act3D0GachaInfo { .. }
-            | Self::MailCollectionSnapshot { .. }
-            | Self::DepotVoucherDetail { .. }
-            | Self::DepotCharGachaInfo { .. }
-            | Self::DepotMaterialInfo { .. }
-            | Self::ShopPurchaseState { .. }
-            | Self::ShopCashPurchaseResult { .. }
-            | Self::ShopCheckForbidden { .. }
-            | Self::CrisisGetInfo { .. }
-            | Self::CrisisBattleFinish { .. }
-            | Self::CrisisGetGoodList { .. }
-            | Self::CrisisGetAllItems { .. }
-            | Self::CrisisV2GetInfo { .. }
-            | Self::CrisisV2GetSnapshot { .. }
-            | Self::CrisisV2GetGoodList { .. }
-            | Self::GachaPoolDetail { .. }
-            // 历史归档独立于普通任务、社交和跨日刷新；拒绝请求也不能推进这些状态。
-            | Self::Act5D1 { .. }
-            | Self::RuneArchiveBattleStart { .. }
-            | Self::RuneArchiveBattleFinish { .. }
-            | Self::CgGetCollection { .. }
-            | Self::Shutdown { .. } => None,
+    /// 普通业务先推进周期；领取端点将任务周期与领取结果一起提交。
+    pub(super) fn prepare_periods(self, worker: &mut ShardWorker) -> Option<Self> {
+        // 同一份端点清单同时提供业务时钟与失败回执，新增请求须显式选择周期策略。
+        macro_rules! prepare {
+            (timestamps [$($sync:ident),*]; timed [$($timed:ident),*]; skip [$($skip:ident),*]) => {{
+                let (uid, now) = match &self {
+                    $(Self::$sync { uid, ts, .. } => (uid, *ts),)*
+                    $(Self::$timed { uid, now, .. } => (uid, *now),)*
+                    $(Self::$skip { .. })|* => return Some(self),
+                };
+                let result = worker.prepare_social_period(uid, now).and_then(|()| match &self {
+                    Self::ConfirmMission { .. } | Self::ConfirmMissionList { .. }
+                    | Self::AutoConfirmMissions { .. } | Self::ConfirmMissionGroup { .. }
+                    | Self::ConfirmMultiGroupMissionList { .. } | Self::ExchangeMissionRewards { .. } => Ok(()),
+                    _ => worker.prepare_mission_period(uid, now),
+                });
+                if let Err(error) = result {
+                    match self {
+                        $(Self::$sync { reply, .. } |)* $(Self::$timed { reply, .. })|* => {
+                            let _ = reply.send(Err(error));
+                        }
+                        _ => unreachable!("request has a business clock"),
+                    }
+                    return None;
+                }
+            }};
         }
+
+        prepare! {
+            timestamps [SyncData, SyncStatus, SyncPushMessage];
+            timed [
+            Building, EditNameCard, AssignChar, BatchChangeWorkChar, BatchRestChar,
+            UseOnePresetQueue, AddPresetQueue, DeletePresetQueue, EditPresetQueue, BuildRoom,
+            UpgradeRoom, CompleteUpgradeRoom, DegradeRoom, ChangeBgm, SetBuildingAssist, BuyLabor,
+            SetPrivateDormOwner, CleanRoomSlot, UseItem, WorkshopSynthesis, Clue, GainIntimacy,
+            GainAllIntimacy, GainAssistIntimacy, ConfirmPrivateDormIntimacy, GetAssistReport,
+            UpgradeDiyLevel, WorkshopDecomposition, ChangePresetName, SaveDiyPresetSolution,
+            ChangeDiySolution, EditLockQueue, UpgradeSpecialization, CompleteUpgradeSpecialization,
+            SetPushFlag, VisitBuilding, SetAssistCharList, SetCardShowMedal, ReceiveSocialPoint,
+            ChangeSecretary, ChangeAvatar, ChangeResume, BindNickName, UseRenameCard, BuyAp,
+            ExchangeDiamondShard, UseItems, ConfirmActivityMission, DefaultActivityShopInfo,
+            DefaultActivityExchangeShop, ClaimCollectionRewards, MainlineBp, FifthAnniv,
+            ConfirmMission, ConfirmMissionList, AutoConfirmMissions, ConfirmMissionGroup,
+            ConfirmMultiGroupMissionList, ExchangeMissionRewards, SetDefaultSkill, UpgradeSkill,
+            ChangeCharSkin, ChangeCharTemplate, ChangeSkinSpState, BoostPotential, SetCharVoiceLan,
+            BatchSetCharVoiceLan, ChangeMarkStar, UpgradeChar, EvolveChar, EvolveCharUseItem,
+            UpgradeCharLevelMaxUseItem, UpgradeSpecializedSkillUseItem, SetEquipment,
+            UnlockEquipment, UpgradeEquipment, SetHomeTheme, SetBackground, BindBirthday,
+            ConfirmShareMission, SetFriendPrivate, SetLowPower, NpcAudioChangeLan,
+            CharRotationSetPresetRandom, CharRotationSetCurrent, CharRotationCreatePreset,
+            CharRotationDeletePreset, CharRotationUpdatePreset, MailGrantItems, MailMeta, MailList,
+            MailReceive, MailReceiveAll, MailRemoveAll, SquadFormation, ChangeSquadName,
+            UnlockStageFog, UnlockHideStage, EditStageSixStarTag, ConfirmSixStarReward,
+            FinishStoryStage, GetMainlineCache, GetCowLevelReward, GetMainlineRecordRewards, Reslock,
+            MedalReward, CheckIn, UserRecvLongTermCheckInReward, CgAddCollection, CgRemoveCollection,
+            MainlineClueUnlock, MainlineClueRead, MainlineClueRewards, UnlockSpecialOperatorNode,
+            PinSpecialOperator, TeamCollectionReward, StoryReviewMarkAcceKnown, StoryReviewRead,
+            StoryReviewUnlock, StoryReviewRewardGroup, StoryReviewTrailReward, FinishStory,
+            SpCharMissionReward, AddonStoryUnlock, RecruitSync, RecruitCancel, RecruitBuySlot,
+            RecruitNormal, RecruitBoost, RecruitFinish, RecruitRefreshTags, RetroUnlockBlock,
+            RetroTrailReward, RetroPassReward, CampaignBreakReward, CampaignExMissionReward,
+            CampaignBattleSweep, CampaignV2BattleStart, CampaignV2BattleFinish, QuestBattleStart,
+            QuestBattleContinue, QuestBattleFinish, CharBuildAddonBattleStart,
+            CharBuildAddonBattleFinish, QuestSaveBattleReplay, Act12Side, Act24Side, Arcade,
+            TeamQuest, BossRush, Act42D0, Act12D6, ActDp, Halfidle, Football, Interlock,
+            Act9D0ReadNews, Act13Side, Act17Side, Act21Side, Act25Side, Act45Side, Act29Side,
+            Act20Side, Act3D0, Act5D0ClaimReward, StoryCollectionLegacy, Act35Side, Act36SideClaim,
+            Act38Side, FireworkWorkshop, Act42Side, Act44Side, Act27Side, Act54Side, ArkOdc,
+            Act55SideSettleGame, Act46Side, ActivityChainLogInReward, ActivityChainLogInFinalRewards,
+            BackflowClaim, BackflowNativeReward, ActivityOpenServerCheckInReward, ActivityCheckin,
+            InviteSwitchAccept, TemplateTrapSetSquad, PerformanceStoryStart, AprilFoolCommand,
+            VecBreakSeasonRecord, DepotVoucherGacha, DepotUseCharVoucher, DepotUseMaterialVoucher,
+            DepotUseFullPotential, DepotUseOptionVoucher, TowerCreateGame, TowerInitGodCard,
+            TowerInitGame, TowerInitCard, TowerBattleStart, TowerBattleFinish, TowerRecruit,
+            TowerChooseSubGodCard, TowerSettleGame, TowerLayerReward, TowerSeasonMissionAward,
+            TowerSweepGame, ShopList, ShopBuyGood, ShopBuyCashGood, ShopBuyFurniGood,
+            ShopBuyFurniGroup, ShopBuySkinGood, ShopBuyGachaSkinGood, ShopBuyGpGood,
+            ShopBuyGpGoodWithTicket, ShopDecomposePotential, ShopUseVoucherSkin, CrisisBattleStart,
+            CrisisChallengeReward, CrisisBuyGoods, CrisisUnlockMapRank, CrisisUnlockRune,
+            CrisisV2BattleStart, CrisisV2BattleFinish, CrisisV2BuyGood, CrisisV2ConfirmMissions,
+            GachaAdvanced, GachaTenAdvanced, GachaChoosePoolUp, GachaFreeChar, RecalRuneBattleStart,
+            RecalRuneBattleFinish, RecalRuneSeasonReward, TemplateShopGetGoodList,
+            TemplateShopBuyGood, PayGetUnconfirmedOrderIdList, PayCreateOrder, PayConfirmOrder,
+            TrainingGroundBattleStart, TrainingGroundBattleFinish, VecBreakChangeBuff,
+            VecBreakSetDefend, VecBreakDefendStart, VecBreakDefendFinish, VecBreakOffenseStart,
+            VecBreakOffenseFinish, VecBreakOriginalStart, VecBreakOriginalFinish, SandboxV2,
+            SandboxV3, Rlv2
+            ];
+            skip [
+            AutoChess, AutoChessVerify1, EnemyDuelCommand, MultiplayV3, Multiplay, MultiplayVerify2,
+            Arkhub, GalleryCommand, GalleryThumbnail, GetThumbnailUrl, SocialPlayerIds, ExternalPay,
+            BuildingVisitSnapshot, SocialOutbox, SocialContext, SocialCommand, SocialProfile,
+            SocialFriendLimit, MessageBoardSnapshot, LockChar, SellChar, QuestAssistContext,
+            QuestCharProfessions, MedalSetCustomData, QuestGetBattleReplay,
+            Act20SideExhibitionProfile, Act3D0GachaInfo, MailCollectionSnapshot, DepotVoucherDetail,
+            DepotCharGachaInfo, DepotMaterialInfo, ShopPurchaseState, ShopCashPurchaseResult,
+            ShopCheckForbidden, CrisisGetInfo, CrisisBattleFinish, CrisisGetGoodList,
+            CrisisGetAllItems, CrisisV2GetInfo, CrisisV2GetSnapshot, CrisisV2GetGoodList,
+            GachaPoolDetail, Act5D1, RuneArchiveBattleStart, RuneArchiveBattleFinish,
+            CgGetCollection, Shutdown
+            ]
+        }
+        Some(self)
     }
 }
 

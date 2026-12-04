@@ -51,9 +51,9 @@ pub fn apply(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let vote_event = action == "receive"
-        && args.get("kind").and_then(Value::as_str) == Some(crate::act20side::VOTE_EVENT_KIND);
-    if matches!(action, "gift" | "visit" | "receive") && !vote_event {
+    let activity_event = action == "receive" && matches!(args["kind"].as_str(),
+        Some(crate::act20side::VOTE_EVENT_KIND | crate::multiplay_v3::LIKE_EVENT));
+    if matches!(action, "gift" | "visit" | "receive") && !activity_event {
         crate::social_credit::refresh_daily(state, package, now)?;
     }
     match action {
@@ -232,6 +232,9 @@ pub fn apply(
                         ts,
                         text(payload, "event")?,
                     )?;
+                }
+                crate::multiplay_v3::LIKE_EVENT => {
+                    crate::multiplay_v3::deliver_like(state, package, uid, now, ts, payload)?;
                 }
                 crate::act20side::VOTE_EVENT_KIND => {
                     crate::act20side::receive_exhibition_vote(

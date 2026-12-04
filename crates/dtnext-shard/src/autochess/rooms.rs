@@ -9,6 +9,7 @@ use dtnext_rules::autochess::{
     AutoChessData,
 };
 use rand::{rngs::OsRng, Rng, RngCore};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::*;
@@ -16,6 +17,21 @@ use super::*;
 const ROOM: &str = "room:";
 const PLAYER: &str = "player:";
 const MATCH: &str = "match:";
+const SINGLE_SWITCH: &str = "single-switch:";
+const SINGLE_SWITCH_RECEIPT: &[&str] = &["dnExt", "autochess", "lastSingleSwitch"];
+
+#[derive(Serialize, Deserialize)]
+struct SingleSwitch {
+    previous: Room,
+    receipt: u64,
+    now: i64,
+}
+
+#[derive(Default)]
+struct RoomChanges {
+    upserts: Vec<(String, Vec<u8>)>,
+    removals: Vec<String>,
+}
 
 pub(in crate::autochess) struct RoomReply {
     pub value: Value,
@@ -26,6 +42,7 @@ pub(crate) struct RoomJournal {
     store: dtnext_store::AuxStore,
     // Room state, membership, and the matching index are written in one database transaction.
     writer: Mutex<BTreeMap<String, (u8, i32)>>,
+    switches: Mutex<BTreeMap<String, SingleSwitch>>,
 }
 
 impl RoomJournal {
@@ -33,9 +50,14 @@ impl RoomJournal {
         std::fs::create_dir_all(log_dir)?;
         let store =
             dtnext_store::AuxStore::open(&log_dir.join("autochess-rooms.redb"), 8 * 1024 * 1024)?;
+        let mut switches = BTreeMap::new();
+        for (key, bytes) in store.aux_scan(SINGLE_SWITCH)? {
+            switches.insert(key[SINGLE_SWITCH.len()..].to_owned(), serde_json::from_slice(&bytes)?);
+        }
         Ok(Self {
             store,
             writer: Mutex::new(BTreeMap::new()),
+            switches: Mutex::new(switches),
         })
     }
 
@@ -115,11 +137,22 @@ impl RoomJournal {
     }
 
     fn write(&self, room: &Room, previous: &[String], now: i64) -> Result<(), ShardError> {
+        let mut changes = RoomChanges::default();
+        self.stage_room(&mut changes, room, previous, now)?;
+        self.commit(&changes)
+    }
+
+    fn commit(&self, changes: &RoomChanges) -> Result<(), ShardError> {
+        self.store.aux_apply_durable(&changes.upserts, &changes.removals).map_err(anyhow_to_shard)
+    }
+
+    fn stage_room(
+        &self, changes: &mut RoomChanges, room: &Room, previous: &[String], now: i64,
+    ) -> Result<(), ShardError> {
         let id = room.id();
         let room_key = format!("{ROOM}{id}");
         let match_key = format!("{MATCH}{}:{}:{id}", room.activity(), room.mode());
-        let mut upserts = Vec::new();
-        let mut removals = Vec::new();
+        let RoomChanges { upserts, removals } = changes;
         let removed = room.is_disbanded() || room.is_expired(now) || room.all_settled();
         if removed {
             removals.push(room_key);
@@ -152,9 +185,54 @@ impl RoomJournal {
                 }
             }
         }
-        self.store
-            .aux_apply_durable(&upserts, &removals)
-            .map_err(anyhow_to_shard)
+        Ok(())
+    }
+
+    fn switches(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, SingleSwitch>> {
+        self.switches.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub(super) fn switching_players(&self) -> Vec<String> {
+        self.switches().keys().cloned().collect()
+    }
+
+    pub(super) fn switching(&self, uid: &str) -> bool {
+        self.switches().contains_key(uid)
+    }
+
+    // 调用方持有房间写锁。旧单人队列和索引暂存为一条可恢复记录，暂存期间不能匹配或复用房号。
+    fn reserve_single_switch(
+        &self, uid: &str, previous: Room, receipt: u64, now: i64,
+    ) -> Result<(), ShardError> {
+        let id = previous.id();
+        let removals = [
+            format!("{ROOM}{id}"), format!("{PLAYER}{uid}"),
+            format!("{MATCH}{}:{}:{id}", previous.activity(), previous.mode()),
+        ];
+        let switch = SingleSwitch { previous, receipt, now };
+        let bytes = serde_json::to_vec(&switch).map_err(|error| ShardError::internal(error.to_string()))?;
+        self.store.aux_apply_durable(&[(format!("{SINGLE_SWITCH}{uid}"), bytes)], &removals)
+            .map_err(anyhow_to_shard)?;
+        self.switches().insert(uid.to_owned(), switch);
+        Ok(())
+    }
+
+    pub(super) fn finish_single_switch(&self, uid: &str, state: &mut PlayerState) -> Result<(), ShardError> {
+        let mut frames = self.lock()?;
+        let mut switches = self.switches();
+        let Some(switch) = switches.get(uid) else { return Ok(()); };
+        let room = &switch.previous;
+        let mut changes = RoomChanges::default();
+        let committed = state.get(SINGLE_SWITCH_RECEIPT)
+            .and_then(|value| value.as_u64()) == Some(switch.receipt);
+        if !committed {
+            self.stage_room(&mut changes, room, &[], switch.now)?;
+        }
+        changes.removals.push(format!("{SINGLE_SWITCH}{uid}"));
+        self.commit(&changes)?;
+        if committed { frames.remove(room.id()); }
+        switches.remove(uid);
+        Ok(())
     }
 
     fn active(&self, uid: &str, now: i64) -> Result<Option<Room>, ShardError> {
@@ -234,6 +312,7 @@ impl RoomJournal {
         now: i64,
         action: &str,
         args: &Value,
+        player_wal_usable: bool,
     ) -> Result<Option<RoomReply>, ShardError> {
         if !matches!(
             action,
@@ -251,17 +330,24 @@ impl RoomJournal {
         ) {
             return Ok(None);
         }
-        let mut frames = self.lock()?;
-        let mut room = self.active(uid, now)?;
-        if action == "socket" {
-            let server_id = string(args, "serverId");
-            room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);
-        }
         let activity = args
             .get("activityId")
             .or_else(|| args.get("actId"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        let mut frames = self.lock()?;
+        if action == "createTeam" && !player_wal_usable {
+            let active = self.member_room(uid)?.is_some_and(|room| !room.is_expired(now) && !room.is_disbanded());
+            if active || cooperative::multi_mode(data, package, activity, string(args, "modeId"), now) {
+                return Err(ShardError::unavailable("切换卫戍协议联合队伍需要可用的玩家日志"));
+            }
+            return Ok(None);
+        }
+        let mut room = self.active(uid, now)?;
+        if action == "socket" {
+            let server_id = string(args, "serverId");
+            room = room.filter(|room| room.id() == server_id || room.scene_id() == server_id);
+        }
         let mut settled = None;
         let value = match action {
             "settleLike" => {
@@ -299,17 +385,25 @@ impl RoomJournal {
                             state, package, data, uid, now, args,
                             self.new_room_identity(data.is_legacy())?, false,
                         )?;
+                        let team = replacement.team(uid)?;
                         old.cancel_queue(uid, now)?;
-                        self.write(&old, &old_members, now)?;
-                        self.write(&replacement, &[], now)?;
-                        return Ok(Some(reply(team_result(0, Some(replacement.team(uid)?)))));
+                        let mut changes = RoomChanges::default();
+                        self.stage_room(&mut changes, &old, &old_members, now)?;
+                        self.stage_room(&mut changes, &replacement, &[], now)?;
+                        self.commit(&changes)?;
+                        frames.remove(old.id());
+                        return Ok(Some(reply(team_result(0, Some(team)))));
                     }
                     let value = autochess::simulation::create_team(
                         state, package, data, uid, now, args, super::single_identity(),
                     )?;
                     if value["result"] == 0 {
-                        old.cancel_queue(uid, now)?;
-                        self.write(&old, &old_members, now)?;
+                        let receipt = state.get(SINGLE_SWITCH_RECEIPT).and_then(|value| value.as_u64())
+                            .unwrap_or_default().checked_add(1)
+                            .ok_or_else(|| ShardError::internal("卫戍协议队伍切换序号已用尽"))?;
+                        state.set_value(SINGLE_SWITCH_RECEIPT, json!(receipt))
+                            .map_err(anyhow_to_shard)?;
+                        self.reserve_single_switch(uid, old, receipt, now)?;
                     }
                     return Ok(Some(reply(value)));
                 }
@@ -547,7 +641,8 @@ impl RoomJournal {
             } else {
                 rng.gen_range(100_000..1_000_000).to_string()
             };
-            if self.read(&id)?.is_none() {
+            if !self.switches().values().any(|switch| switch.previous.id() == id)
+                && self.read(&id)?.is_none() {
                 return Ok(identity(id));
             }
         }

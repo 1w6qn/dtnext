@@ -326,23 +326,6 @@ impl ShardWorker {
         })
     }
 
-    pub(super) fn refresh_tower_push(
-        &mut self, uid: &str, now: i64,
-    ) -> Result<Option<Bytes>, ShardError> {
-        if self.resources.package.is_none() {
-            return Ok(None);
-        }
-        let reply = self.commit_user_request_checked(uid, now, OP_TOWER, |player, package| {
-            let before = dtnext_rules::tower::UnlockSnapshot::capture(&mut player.player);
-            dtnext_rules::tower_refresh_period(&mut player.player, package, now)?;
-            let messages = before.after(&mut player.player);
-            Self::tower_bytes(if messages.is_empty() { Vec::new() } else {
-                serde_json::to_vec(&messages).map_err(|err| ShardError::internal(err.to_string()))?
-            })
-        })?;
-        Ok((!reply.bytes.is_empty()).then_some(reply.bytes))
-    }
-
     fn tower_seed_for(&mut self, uid: &str, now: i64, tag: &str) -> u64 {
         let seq = match self.store.as_ref() {
             Some(store) => store.next_seq(),

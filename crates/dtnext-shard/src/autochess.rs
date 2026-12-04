@@ -44,6 +44,33 @@ fn assist_season<'a>(
 }
 
 impl ShardWorker {
+    fn finish_autochess_switch(&mut self, uid: &str, rooms: &rooms::RoomJournal) -> Result<(), ShardError> {
+        if rooms.switching(uid) {
+            // 失败的 WAL 末帧可能已完整落盘，须在重启校验后才能决定恢复旧队列还是确认切换。
+            if !self.store.as_ref().is_some_and(ShardStore::wal_usable) {
+                return Err(ShardError::unavailable("卫戍协议队伍切换等待玩家日志恢复"));
+            }
+            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+            rooms.finish_single_switch(uid, &mut player.player)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn recover_autochess_switches(&mut self, shards: usize) {
+        if !self.store.as_ref().is_some_and(ShardStore::wal_usable) {
+            return;
+        }
+        if let Some(rooms) = self.resources.autochess_rooms.clone() {
+            for uid in rooms.switching_players() {
+                if super::router::shard_id_for(&uid, shards) == self.shard_id {
+                    if let Err(error) = self.finish_autochess_switch(&uid, &rooms) {
+                        tracing::warn!(uid, ?error, "AutoChess queue switch recovery deferred");
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn autochess_season_claim(
         &mut self,
         uid: &str,
@@ -79,6 +106,9 @@ impl ShardWorker {
 
     pub(super) fn refresh_autochess(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let rooms = self.resources.autochess_rooms.clone();
+        if let Some(rooms) = &rooms {
+            self.finish_autochess_switch(uid, rooms)?;
+        }
         let catalogues = [self.resources.autochess.clone(), self.resources.autochess_season.clone()];
         for data in catalogues.into_iter().flatten() {
             let version = if data.is_legacy() { data.reward_version(now) } else { data.active_version(now) };
@@ -105,6 +135,9 @@ impl ShardWorker {
         action: &str,
         args: &Value,
     ) -> ShardResult {
+        if let Some(rooms) = self.resources.autochess_rooms.clone() {
+            self.finish_autochess_switch(uid, &rooms)?;
+        }
         let route_activity = args.get("activityId").or_else(|| args.get("actId")).and_then(Value::as_str);
         if action == "report" && args["uid"] == uid {
             return Err(RuleError::bad_request("只能举报本局其他同盟成员").into());
@@ -182,15 +215,18 @@ impl ShardWorker {
             .resources
             .autochess_rooms
             .clone()
-            .filter(|_| self.store.is_some());
+            .filter(|_| self.store.is_some() || action == "createTeam");
+        let wal_usable = self.store.as_ref().is_some_and(ShardStore::wal_usable);
         let battle_id = if action == "startGuideBattle" {
             format!("ac-{uid}-{now}-{:016x}", rand::rngs::OsRng.next_u64())
         } else {
             String::new()
         };
         let mut settled = None;
+        use dtnext_store::wal::AppendDurability;
+        let durability = if action == "createTeam" { AppendDurability::Sync } else { AppendDurability::Flush };
         let result =
-            self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
+            self.commit_user_partitions(uid, now, persist::OP_AUTOCHESS, Some(durability), |player, package| {
                 if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
                     let room = match (rooms.as_ref(), args["fromUid"].as_str()) {
@@ -215,7 +251,7 @@ impl ShardWorker {
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 let shared = if let Some(rooms) = rooms.as_ref() {
-                    rooms.command(&mut player.player, package, &data, uid, now, action, args)?
+                    rooms.command(&mut player.player, package, &data, uid, now, action, args, wal_usable)?
                 } else {
                     if matches!(
                         action,
@@ -468,6 +504,13 @@ impl ShardWorker {
                     |path| matches!(path, "autoChessSeasonUnlockMode" | "unlockAutoChessSkin"))?;
                 Self::tower_bytes(bytes)
             });
+        if action == "createTeam" {
+            if let Some(rooms) = &rooms {
+                if let Err(error) = self.finish_autochess_switch(uid, rooms) {
+                    tracing::warn!(uid, ?error, "AutoChess queue switch acknowledgement deferred");
+                }
+            }
+        }
         if result.is_ok() {
             if let (Some(rooms), Some(id)) = (rooms.as_ref(), settled.as_deref()) {
                 if let Err(error) = rooms.acknowledge(uid, id, now) {

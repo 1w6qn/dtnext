@@ -3,6 +3,7 @@ use dtnext_rules::{
     multiplay_v3::{self, Action},
 };
 use serde_json::Value;
+use dtnext_store::wal::AppendDurability;
 
 use super::{ShardError, ShardResult, ShardWorker, persist};
 
@@ -27,13 +28,21 @@ impl ShardWorker {
         action: Action,
         args: &Value,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY_V3, |player, package| {
+        let durability = if action == Action::SettleLike {
+            if !self.store.as_ref().is_some_and(super::ShardStore::wal_usable) {
+                return Err(ShardError::unavailable("促融共竞点赞需要可用的玩家日志"));
+            }
+            AppendDurability::Sync
+        } else {
+            AppendDurability::Flush
+        };
+        self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY_V3, Some(durability), |player, package| {
             let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;
             let mut response =
                 multiplay_v3::execute(&mut player.player, package, uid, now, action, args)?;
             if !matches!(
                 action,
-                Action::ReceiveLike | Action::InviteReceive | Action::RecordOutcome
+                Action::InviteReceive | Action::RecordOutcome
             ) {
                 let delta: Value =
                     serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))

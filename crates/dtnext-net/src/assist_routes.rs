@@ -9,18 +9,24 @@ use http::Response;
 use http_body_util::Full;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use tokio::sync::Mutex as AsyncMutex;
 
 type Reply = Response<Full<Bytes>>;
 
 #[derive(Default)]
-pub(crate) struct AssistRefresh(Mutex<BTreeMap<String, RefreshEntry>>);
+pub(crate) struct AssistRefresh(Mutex<BTreeMap<String, CachedRefresh>>);
 
 #[derive(Default)]
+struct CachedRefresh {
+    last_used: i64,
+    entry: Arc<AsyncMutex<RefreshEntry>>,
+}
+
+#[derive(Clone, Default)]
 struct RefreshEntry {
     rotation: usize,
     ticket_rotations: [usize; PLAYABLE_PROFESSIONS.len()],
-    last_used: i64,
     last_refresh: Option<i64>,
     consecutive: u32,
     allow_ask: i64,
@@ -29,16 +35,18 @@ struct RefreshEntry {
 }
 
 impl AssistRefresh {
-    fn with_entry<T>(&self, uid: &str, now: i64, f: impl FnOnce(&mut RefreshEntry) -> T) -> T {
+    fn entry(&self, uid: &str, now: i64) -> Arc<AsyncMutex<RefreshEntry>> {
         let mut cache = self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !cache.contains_key(uid) && cache.len() >= 8192 {
-            cache.retain(|_, entry| now.saturating_sub(entry.last_used) < 600);
+            cache.retain(|_, cached| Arc::strong_count(&cached.entry) > 1
+                || now.saturating_sub(cached.last_used) < 600);
             if cache.len() >= 8192 {
                 if let Some(oldest) = cache
                     .iter()
+                    .filter(|(_, cached)| Arc::strong_count(&cached.entry) == 1)
                     .min_by_key(|(_, entry)| entry.last_used)
                     .map(|(uid, _)| uid.clone())
                 {
@@ -46,47 +54,35 @@ impl AssistRefresh {
                 }
             }
         }
-        let entry = cache.entry(uid.to_string()).or_default();
-        entry.last_used = now;
-        f(entry)
+        let cached = cache.entry(uid.to_string()).or_default();
+        cached.last_used = now;
+        Arc::clone(&cached.entry)
     }
 
-    pub(super) fn next_ticket_page(&self, uid: &str, profession: &str, now: i64) -> Option<usize> {
-        let index = PLAYABLE_PROFESSIONS.iter().position(|name| *name == profession)?;
-        Some(self.with_entry(uid, now, |entry| {
-            let rotation = &mut entry.ticket_rotations[index];
-            let page = *rotation;
-            *rotation = page.wrapping_add(1);
-            page
-        }))
-    }
+}
 
-    fn view(&self, uid: &str, now: i64, ask: bool, battle: Option<String>) -> (usize, i64) {
-        self.with_entry(uid, now, |entry| {
-            if !entry.quest_seen {
-                entry.quest_seen = true;
-                entry.last_battle = battle.clone();
+impl RefreshEntry {
+    fn view(&mut self, now: i64, ask: bool, battle: Option<String>) -> (usize, i64) {
+        if !self.quest_seen {
+            self.quest_seen = true;
+            self.last_battle = battle.clone();
+        }
+        if self.last_battle != battle {
+            self.rotation = self.rotation.wrapping_add(1);
+            self.last_battle = battle;
+        }
+        if ask && now >= self.allow_ask {
+            if self.last_refresh.is_none_or(|last| now.saturating_sub(last) >= 600) {
+                self.consecutive = 0;
             }
-            if entry.last_battle != battle {
-                entry.rotation = entry.rotation.wrapping_add(1);
-                entry.last_battle = battle;
-            }
-            if ask && now >= entry.allow_ask {
-                if entry
-                    .last_refresh
-                    .is_none_or(|last| now.saturating_sub(last) >= 600)
-                {
-                    entry.consecutive = 0;
-                }
-                // 官方未公布具体阶梯；采用短冷却、连续刷新递增、十分钟重置。
-                let cooldown = (3_i64 << entry.consecutive.min(5)).min(60);
-                entry.consecutive = entry.consecutive.saturating_add(1);
-                entry.last_refresh = Some(now);
-                entry.allow_ask = now.saturating_add(cooldown);
-                entry.rotation = entry.rotation.wrapping_add(1);
-            }
-            (entry.rotation, entry.allow_ask.max(now))
-        })
+            // 官方未公布具体阶梯；采用短冷却、连续刷新递增、十分钟重置。
+            let cooldown = (3_i64 << self.consecutive.min(5)).min(60);
+            self.consecutive = self.consecutive.saturating_add(1);
+            self.last_refresh = Some(now);
+            self.allow_ask = now.saturating_add(cooldown);
+            self.rotation = self.rotation.wrapping_add(1);
+        }
+        (self.rotation, self.allow_ask.max(now))
     }
 }
 
@@ -94,8 +90,33 @@ const PLAYABLE_PROFESSIONS: [&str; 8] = [
     "PIONEER", "WARRIOR", "TANK", "SNIPER", "CASTER", "MEDIC", "SUPPORT", "SPECIAL",
 ];
 
-pub(super) fn playable_profession(profession: &str) -> bool {
-    PLAYABLE_PROFESSIONS.contains(&profession)
+pub(super) async fn ticket_list(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+    status: u16,
+    ticket_index: String,
+    profession: String,
+) -> Reply {
+    let Some(index) = PLAYABLE_PROFESSIONS.iter().position(|name| *name == profession) else {
+        return bad_request();
+    };
+    let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
+    let page = entry.ticket_rotations[index];
+    let assist_list = match providers(state, uid, page, true).await {
+        Ok(profiles) => profiles,
+        Err(reply) => return reply,
+    };
+    let out = send_to_shard(state, uid, |reply| ShardRequest::Rlv2 {
+        uid: uid.to_owned(),
+        now,
+        command: dtnext_shard::Rlv2Command::GetTicketAssistList { ticket_index, profession, assist_list },
+        reply,
+    }).await;
+    if matches!(out, Some(Ok(_))) {
+        entry.ticket_rotations[index] = page.wrapping_add(1);
+    }
+    shard_reply(out, status)
 }
 
 pub(super) async fn quest_list(
@@ -106,9 +127,10 @@ pub(super) async fn quest_list(
     squad_id: Option<String>,
     ask_refresh: bool,
 ) -> Result<Reply, std::convert::Infallible> {
-    if !playable_profession(profession) {
+    if !PLAYABLE_PROFESSIONS.contains(&profession) {
         return Ok(bad_request());
     }
+    let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
     let (excluded, last_battle): (BTreeSet<String>, Option<String>) =
         match send_to_shard(state, uid, |reply| ShardRequest::QuestAssistContext {
             uid: uid.to_string(),
@@ -123,9 +145,8 @@ pub(super) async fn quest_list(
             },
             out => return Ok(shard_reply(out, 200)),
         };
-    let (rotation, allow_ask) = state
-        .assist_refresh
-        .view(uid, now, ask_refresh, last_battle);
+    let mut candidate = entry.clone();
+    let (rotation, allow_ask) = candidate.view(now, ask_refresh, last_battle);
     let profiles = match providers(state, uid, rotation, false).await {
         Ok(profiles) => profiles,
         Err(out) => return Ok(out),
@@ -178,13 +199,15 @@ pub(super) async fn quest_list(
             list.push(profile);
         }
     }
-    Ok(json_ok(
+    let response = json_ok(
         dtnext_contract::response::quest_get_assist_list_body(
             &allow_ask.to_string().into_bytes(),
             &serde_json::to_vec(&normal).expect("JSON assist list"),
             &serde_json::to_vec(&stars).expect("JSON star assist list"),
         ),
-    ))
+    );
+    *entry = candidate;
+    Ok(response)
 }
 
 fn slots(profile: &Value) -> impl Iterator<Item = (usize, &str, &str)> {
@@ -208,7 +231,7 @@ struct Provider {
     pending: bool,
 }
 
-pub(super) async fn providers(
+async fn providers(
     state: &ServerState,
     uid: &str,
     rotation: usize,

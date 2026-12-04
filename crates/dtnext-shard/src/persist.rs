@@ -59,7 +59,7 @@ pub(super) fn apply_partitions(
 
 /// 加载期玩家字段修复：version=1 + 冻结分区 patch（含隐藏的原值备份）。
 pub const OP_SAVE_REPAIR: u16 = 271;
-/// WAL 操作码：syncData（重放 = 判新会话写 lastOnlineTs/pushFlags.status、跨天刷新任务与勋章，见 apply_record）。
+/// 账号同步响应中的分区结果随 OP_USER_COMMIT_V2 提交。
 pub const OP_SYNC_DATA: u16 = 1;
 /// WAL 操作码：useItem（payload = {itemId,instId,count}，ts=请求 now）。
 pub const OP_USE_ITEM: u16 = 2;
@@ -561,7 +561,7 @@ pub const OP_RLV2_DICE_CHOICE: u16 = 229;
 /// /rlv2/gameSettle（payload 空；消费 pending 里的 GAME_SETTLE，重放确定性来自已写入的 brief/record）。
 pub const OP_RLV2_GAME_SETTLE: u16 = 230;
 
-/// 玩家请求前的任务周期刷新（payload 空；只更新周期任务/点数与 lastRefreshTs，不改会话密钥）。
+/// 独立任务周期刷新，按 OP_USER_COMMIT_V2 提交实际变更的分区。
 pub const OP_MISSION_PERIOD_REFRESH: u16 = 231;
 
 /// /rlv2/shopAction（以及 2.7.91 的 buyGoods/leaveShop 别名；payload {buy,recycle,leave}）。
@@ -777,10 +777,8 @@ pub const OP_SANDBOX_V2: u16 = 374;
 pub const OP_SANDBOX_V3: u16 = 375;
 /// 灰蕈迷境的对局、进度和发奖由 OP_USER_COMMIT_V2 恢复已提交分区。
 pub const OP_ACT12D6: u16 = 376;
-/// 基建解锁和抽池通知观察点，使用 OP_USER_COMMIT_V2 分区提交。
-pub const OP_BUILDING_PUSH_REFRESH: u16 = 377;
-/// 通用解锁观察点，使用 OP_USER_COMMIT_V2 分区提交。
-pub const OP_SYSTEM_PUSH_REFRESH: u16 = 378;
+// 377、378 为已退役的独立基建与系统推送标识，保留编号。
+// 377、378 原为单独消费基建和系统推送的标签，已并入账号同步。
 /// 水月与深蓝之树地区委托。
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
 /// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。

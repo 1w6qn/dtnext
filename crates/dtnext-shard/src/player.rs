@@ -30,6 +30,7 @@ pub(super) struct PlayerWorker {
 }
 
 /// 全量 syncData 响应字节缓存：同 (ts, version) 直接复用，避免重复拼接与 gzip。
+#[derive(Clone)]
 struct BodyCache {
     ts: i64,
     version: u64,
@@ -38,6 +39,19 @@ struct BodyCache {
 }
 
 impl PlayerWorker {
+    pub(super) fn fork_request(&self) -> Self {
+        let mut candidate = Self::new(self.player.fork(), self.package.clone());
+        candidate.sent_server_notice = self.sent_server_notice;
+        candidate.cache = self.cache.clone();
+        candidate
+    }
+
+    pub(super) fn publish_request(&mut self, candidate: Self) {
+        self.publish_state(candidate.player);
+        self.sent_server_notice = candidate.sent_server_notice;
+        self.cache = candidate.cache.filter(|cache| cache.version == self.player.version());
+    }
+
     /// 接受已准备的状态；不重置 LRU。
     pub(super) fn publish_state(&mut self, prepared: PlayerState) {
         self.player = prepared;
