@@ -1,11 +1,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod backend;
+mod commands;
 mod pages;
+mod reports;
 mod service;
+mod tasks;
 
 use anyhow::{Context as _, Result, ensure};
-use backend::{Event, Job, Release};
+use backend::Release;
+use commands::Tool;
 use gpui::{
     App, AppContext, Application, Bounds, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, TitlebarOptions,
@@ -16,11 +20,13 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
 };
+use reports::preview;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::Ordering,
     time::Duration,
 };
+use tasks::{TaskCommand, Tasks, Update};
 
 const BG: u32 = 0x0d1523;
 const PANEL: u32 = 0x142136;
@@ -82,36 +88,6 @@ enum Field {
     Save,
     Plan,
 }
-#[derive(Clone, Copy)]
-enum ReportKind {
-    Solve,
-    Plan,
-    History,
-    HistoryCheck,
-    Inspection,
-    RoomList,
-    AssetAudit,
-    BuildTools,
-    BuildSolver,
-    SavePreview,
-    Mutation,
-}
-struct HistoryLaunch {
-    release: String,
-    activity: String,
-    slot: String,
-    day: String,
-    rewards: bool,
-    standalone: bool,
-    verified: Option<(i64, String)>,
-}
-
-struct Running {
-    job: Job,
-    path: PathBuf,
-    kind: ReportKind,
-}
-
 struct Desktop {
     repo: PathBuf,
     page: Page,
@@ -136,9 +112,7 @@ struct Desktop {
     history_rewards: bool,
     history_standalone: bool,
     history_starting_roster: bool,
-    history_launch: Option<HistoryLaunch>,
-    history_results: Vec<(String, String)>,
-    history_filter: String,
+    history: pages::history::HistoryPage,
     player_uid: Entity<InputState>,
     room_key: Entity<InputState>,
     room_cursor: Option<String>,
@@ -153,10 +127,7 @@ struct Desktop {
     save: Entity<InputState>,
     plan: Entity<InputState>,
     perfect: bool,
-    running: Option<Running>,
-    output_dir: Option<PathBuf>,
-    report: Vec<String>,
-    status: String,
+    tasks: Tasks,
 }
 
 fn launch_value(key: &str) -> String {
@@ -233,9 +204,7 @@ impl Desktop {
             history_rewards: false,
             history_standalone: false,
             history_starting_roster: false,
-            history_launch: None,
-            history_results: Vec::new(),
-            history_filter: String::new(),
+            history: Default::default(),
             player_uid: input(window, cx, "玩家 UID", empty.clone()),
             room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
             room_cursor: None,
@@ -255,10 +224,7 @@ impl Desktop {
             save: input(window, cx, "用于规划的只读存档 JSON", empty.clone()),
             plan: input(window, cx, "可选：规划配置 JSON", empty),
             perfect: false,
-            running: None,
-            output_dir: None,
-            report: Vec::new(),
-            status: String::new(),
+            tasks: Tasks::default(),
         };
         this.refresh_releases(cx);
         this
@@ -297,10 +263,10 @@ impl Desktop {
         self.field(field).read(cx).value().trim().to_owned()
     }
     fn refresh_releases(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() || self.service.is_some() {
+        if self.tasks.busy() || self.service.is_some() {
             return;
         }
-        self.history_results.clear();
+        self.history.results.clear();
         let old = self.releases.get(self.selected).map(|r| r.id.clone());
         match backend::local(&self.value(Field::ReleaseRoot, cx))
             .and_then(|p| backend::releases(&p))
@@ -312,7 +278,7 @@ impl Desktop {
                     .position(|r| Some(&r.id) == old.as_ref())
                     .unwrap_or(index.selected);
                 self.releases = index.all;
-                self.status = format!(
+                self.tasks.status = format!(
                     "发现 {} 个发布，跳过 {} 个无效发布。",
                     self.releases.len(),
                     index.rejected
@@ -321,7 +287,7 @@ impl Desktop {
             Err(e) => {
                 self.releases.clear();
                 self.selected = 0;
-                self.status = format!("{e:#}");
+                self.tasks.status = format!("{e:#}");
             }
         }
         cx.notify();
@@ -359,617 +325,86 @@ impl Desktop {
             .detach();
     }
     fn open_report(&self, cx: &App) {
-        if let Some(path) = &self.output_dir {
+        if let Some(path) = &self.tasks.directory {
             cx.reveal_path(path);
         }
     }
 
-    fn history_package(&self) -> Result<PathBuf> {
-        if let Some(p) = launch_path("PACKAGE")? {
-            ensure!(
-                p.join("manifest.json").is_file(),
-                "没有找到历史内容包 manifest.json"
-            );
-            return Ok(p);
-        }
-        Ok(self.release()?.package.clone())
-    }
-    fn history_server(&self) -> Result<PathBuf> {
-        let exe =
-            launch_path("SERVEREXE")?.unwrap_or_else(|| self.repo.join("target/debug/dtnext.exe"));
-        ensure!(exe.is_file(), "缺少 dtnext.exe，请先构建服务");
-        Ok(exe)
-    }
-    fn history_root(&self, standalone: bool) -> Result<PathBuf> {
-        Ok(launch_path("HISTORYROOT")?.unwrap_or_else(|| {
-            self.repo.join(if standalone {
-                "run/activity-history"
-            } else {
-                "run/native-gui/history"
-            })
-        }))
-    }
-    fn prepare(&self, kind: ReportKind, cx: &App) -> Result<(std::process::Command, PathBuf)> {
-        if matches!(kind, ReportKind::BuildTools | ReportKind::BuildSolver) {
-            ensure!(self.service.is_none(), "请先正常停服再构建");
-            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
-            cmd.args(["-NoLogo", "-NoProfile", "-File"])
-                .arg(path_text(&self.repo.join("scripts/gpui-maintenance.ps1")))
-                .args([
-                    "-Kind",
-                    if matches!(kind, ReportKind::BuildTools) {
-                        "tools"
-                    } else {
-                        "solver"
-                    },
-                ]);
-            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
-            backend::scratch_environment(&mut cmd, &scratch);
-            return Ok((cmd, backend::report_dir(&self.repo, "build")?));
-        }
-        let (mut cmd, stem) = match kind {
-            ReportKind::Inspection
-            | ReportKind::RoomList
-            | ReportKind::SavePreview
-            | ReportKind::Mutation => anyhow::bail!("诊断必须指定内部操作"),
-            ReportKind::Solve => (
-                backend::app_command(&self.repo, "target/release/battle-solver.exe")?,
-                "battle-solver",
-            ),
-            ReportKind::Plan => (
-                backend::app_command(&self.repo, "target/debug/dtnext-base-plan.exe")?,
-                "base-plan",
-            ),
-            ReportKind::BuildTools | ReportKind::BuildSolver => unreachable!(),
-            ReportKind::AssetAudit => (
-                backend::app_command(&self.repo, "target/debug/dtnext.exe")?,
-                "asset-audit",
-            ),
-            ReportKind::History | ReportKind::HistoryCheck => (
-                backend::command(&self.history_server()?, &self.repo),
-                "history",
-            ),
-        };
-        let safe_tmp = self.repo.join("tmp/temp");
-        std::fs::create_dir_all(&safe_tmp)?;
-        let safe_tmp = safe_tmp.canonicalize()?;
-        ensure!(safe_tmp.starts_with(&self.repo), "临时目录不在本仓库中。");
-        backend::scratch_environment(&mut cmd, &safe_tmp);
-        match kind {
-            ReportKind::Inspection
-            | ReportKind::RoomList
-            | ReportKind::SavePreview
-            | ReportKind::Mutation => unreachable!(),
-            ReportKind::Solve => {
-                let release = self.release()?;
-                let stage = self.value(Field::Stage, cx);
-                let roster = backend::local(&self.value(Field::Roster, cx))?;
-                let levels = backend::local(&self.value(Field::Levels, cx))?;
-                let worker = backend::local(&self.value(Field::Worker, cx))?;
-                let scratch = backend::local(&self.value(Field::Scratch, cx))?;
-                let budget = self
-                    .value(Field::Budget, cx)
-                    .parse()
-                    .context("候选上限须为 1–24 的整数")?;
-                let seed = self
-                    .value(Field::Seed, cx)
-                    .parse()
-                    .context("种子须为 32 位整数")?;
-                let solve = backend::Solve {
-                    stage: &stage,
-                    roster: &roster,
-                    levels: &levels,
-                    worker: &worker,
-                    scratch: &scratch,
-                    goal: if self.perfect { "perfect" } else { "clear" },
-                    budget,
-                    seed,
-                };
-                let _ = backend::solve_args(release, &solve, Path::new("native"))?;
-                let dir = backend::report_dir(&self.repo, stem)?;
-                cmd.args(backend::solve_args(release, &solve, &dir.join("native"))?);
-                backend::scratch_environment(&mut cmd, &scratch);
-                return Ok((cmd, dir));
-            }
-            ReportKind::Plan => {
-                let save = backend::local(&self.value(Field::Save, cx))?;
-                ensure!(save.is_file(), "请选择存档 JSON 文件");
-                cmd.arg("--save")
-                    .arg(save)
-                    .arg("--package")
-                    .arg(&self.release()?.package);
-                let plan = self.value(Field::Plan, cx);
-                if !plan.is_empty() {
-                    cmd.arg("--config").arg(backend::local(&plan)?);
-                }
-            }
-            ReportKind::History => {
-                cmd.arg("--package")
-                    .arg(self.history_package()?)
-                    .args(["--history-list", "--history-list-json"]);
-            }
-            ReportKind::BuildTools | ReportKind::BuildSolver => unreachable!(),
-            ReportKind::AssetAudit => {
-                let release = self.release()?;
-                let dir = backend::report_dir(&self.repo, stem)?;
-                let release_root = release
-                    .package
-                    .ancestors()
-                    .nth(4)
-                    .context("资源发布目录层级不完整")?;
-                let config = dir.join("audit.toml");
-                std::fs::write(
-                    &config,
-                    format!(
-                        "[resource_update]\nroot = {}\nrequired = true\non_start = false\n\n[asset_distribution]\nmode = \"current\"\nplatform = \"windows\"\nregion = \"cn\"\n",
-                        serde_json::to_string(&path_text(release_root))?
-                    ),
-                )?;
-                cmd.arg("--config").arg(path_text(&config)).args([
-                    "--resource-release",
-                    &release.id,
-                    "--check-asset-distribution",
-                    "--asset-conflicts",
-                ]);
-                let profile = self.value(Field::AssetProfile, cx);
-                if !profile.is_empty() {
-                    let profile = backend::local(&profile)?;
-                    ensure!(profile.is_file(), "请选择已有的分发 TOML");
-                    cmd.arg("--asset-profile").arg(path_text(&profile));
-                }
-                return Ok((cmd, dir));
-            }
-            ReportKind::HistoryCheck => {
-                let activity = self.value(Field::HistoryActivity, cx);
-                let slot = self.value(Field::HistorySlot, cx);
-                let day = self.value(Field::HistoryDay, cx);
-                ensure!(
-                    history_key(&activity) && history_key(&slot),
-                    "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
-                );
-                ensure!(
-                    day.is_empty() || !self.history_rewards,
-                    "指定日期与领奖期不能同时使用"
-                );
-                let saves = self.history_root(self.history_standalone)?;
-                let archive = launch_path("ASSETROOT")?
-                    .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history"));
-                cmd.arg("--package")
-                    .arg(path_text(&self.history_package()?))
-                    .args([
-                        "--history-activity",
-                        &activity,
-                        "--history-slot",
-                        &slot,
-                        "--history-assets",
-                        "windows",
-                        "--history-check",
-                        "--history-cache-only",
-                    ])
-                    .arg("--history-root")
-                    .arg(path_text(&saves))
-                    .arg("--history-asset-root")
-                    .arg(path_text(&archive));
-                if self.history_rewards {
-                    cmd.arg("--history-rewards");
-                } else if !day.is_empty() {
-                    let day: u32 = day.parse().context("活动日须为 1–366 的整数")?;
-                    ensure!((1..=366).contains(&day), "活动日须为 1–366 的整数");
-                    cmd.arg("--history-day").arg(day.to_string());
-                }
-            }
-        }
-        Ok((cmd, backend::report_dir(&self.repo, stem)?))
-    }
-
-    fn run(&mut self, kind: ReportKind, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+    fn run(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
             return;
         }
-        let (cmd, dir) = match self.prepare(kind, cx) {
-            Ok(task) => task,
+        let command = self.prepare_tool(tool, cx);
+        self.start_task(command, cx);
+    }
+
+    fn start_task(&mut self, prepared: Result<TaskCommand>, cx: &mut Context<Self>) {
+        let command = match prepared {
+            Ok(command) => command,
             Err(e) => {
-                self.status = format!("{e:#}");
+                self.tasks.status = format!("{e:#}");
                 cx.notify();
                 return;
             }
         };
-        if matches!(kind, ReportKind::HistoryCheck) {
-            self.history_launch = self.history_package().ok().map(|p| HistoryLaunch {
-                release: path_text(&p),
-                activity: self.value(Field::HistoryActivity, cx),
-                slot: self.value(Field::HistorySlot, cx),
-                day: self.value(Field::HistoryDay, cx),
-                rewards: self.history_rewards,
-                standalone: self.history_standalone,
-                verified: None,
-            });
+        if !self.tasks.try_start(command) {
+            return;
         }
-        self.start_command(cmd, dir, kind, cx);
-    }
-    fn start_command(
-        &mut self,
-        cmd: std::process::Command,
-        dir: PathBuf,
-        kind: ReportKind,
-        cx: &mut Context<Self>,
-    ) {
-        let path = dir.join(
-            if matches!(kind, ReportKind::BuildTools | ReportKind::BuildSolver) {
-                "build.stdout.log"
-            } else {
-                "report.json"
-            },
-        );
-        let job = backend::start(cmd, path.clone());
-        self.output_dir = Some(dir);
-        self.running = Some(Running { job, path, kind });
-        self.report.clear();
-        self.status = "正在运行。可以切换页面；任务继续执行。".into();
         cx.notify();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             loop {
                 executor.timer(Duration::from_millis(150)).await;
-                let Ok(busy) = this.update(cx, |this, cx| this.poll(cx)) else {
-                    break;
-                };
-                if !busy {
+                let busy = this.update(cx, |ui, cx| {
+                    match ui.tasks.poll() {
+                        Update::Pending => {}
+                        Update::Changed => cx.notify(),
+                        Update::Complete {
+                            output,
+                            path,
+                            status,
+                        } => {
+                            output.finish(ui, &path, status);
+                            cx.notify();
+                        }
+                    }
+                    ui.tasks.busy()
+                });
+                if !matches!(busy, Ok(true)) {
                     break;
                 }
             }
         })
         .detach();
     }
-    fn inspect(&mut self, kind: &'static str, key: Option<String>, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        let result = (|| -> Result<_> {
-            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
-            cmd.args(["-NoLogo", "-NoProfile", "-File"])
-                .arg(path_text(&self.repo.join("scripts/gpui-desktop-read.ps1")))
-                .args(["-Kind", kind]);
-            if let Some(key) = key {
-                if !history_key(&key) {
-                    anyhow::bail!("请输入有效的房间号或 UID");
-                }
-                cmd.args(["-Key", &key]);
-            }
-            if kind == "client" {
-                let path = self.value(Field::GameDir, cx);
-                if !path.is_empty() {
-                    cmd.arg("-GameDir").arg(path_text(&backend::local(&path)?));
-                }
-            } else {
-                let service = self
-                    .service
-                    .as_ref()
-                    .filter(|s| !s.stopping)
-                    .context("请先启动本窗口的本机服务")?;
-                cmd.arg("-ServiceId")
-                    .arg(service.id().to_string())
-                    .arg("-ManagePort")
-                    .arg(service.manage_port.to_string())
-                    .arg("-ServiceWork")
-                    .arg(path_text(&service.work));
-            }
-            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
-            backend::scratch_environment(&mut cmd, &scratch);
-            Ok((cmd, backend::report_dir(&self.repo, "inspect")?))
-        })();
-        match result {
-            Ok((cmd, dir)) => {
-                let report = if kind == "stronghold" {
-                    self.room_cursor = None;
-                    ReportKind::RoomList
-                } else {
-                    ReportKind::Inspection
-                };
-                self.start_command(cmd, dir, report, cx);
-            }
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
-    fn copy_old_profile(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() || self.service.is_some() {
-            return;
-        }
-        let result = (|| -> Result<_> {
-            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
-            cmd.args(["-NoLogo", "-NoProfile", "-File"])
-                .arg(path_text(&self.repo.join("scripts/gpui-profile-copy.ps1")))
-                .args(["-ReleaseId", &self.release()?.id]);
-            if self.maxed {
-                cmd.arg("-Maxed");
-            }
-            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
-            backend::scratch_environment(&mut cmd, &scratch);
-            Ok((cmd, backend::report_dir(&self.repo, "profile-copy")?))
-        })();
-        match result {
-            Ok((cmd, dir)) => self.start_command(cmd, dir, ReportKind::Mutation, cx),
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
-    fn enter_history(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        let result = (|| -> Result<_> {
-            let p = self.history_launch.take().context("请先检查该历史活动")?;
-            let package = self.history_package()?;
-            ensure!(
-                path_text(&package) == p.release
-                    && self.history_standalone == p.standalone
-                    && self.history_rewards == p.rewards
-                    && self.value(Field::HistoryActivity, cx) == p.activity
-                    && self.value(Field::HistorySlot, cx) == p.slot
-                    && self.value(Field::HistoryDay, cx) == p.day,
-                "活动、日期、槽位或所选发布已变化，请重新检查"
-            );
-            let (time, version) = p.verified.context("历史活动未通过检查")?;
-            let game = self.value(Field::GameDir, cx);
-            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
-            cmd.args(["-NoLogo", "-NoProfile", "-File"])
-                .arg(path_text(&self.repo.join("scripts/start-history.ps1")))
-                .args([
-                    "-EnterActivity",
-                    &p.activity,
-                    "-Slot",
-                    &p.slot,
-                    "-ExpectedResourceVersion",
-                    &version,
-                    "-ExpectedHistoryTime",
-                    &time.to_string(),
-                ])
-                .arg("-Package")
-                .arg(path_text(&package))
-                .arg("-ServerExe")
-                .arg(path_text(&self.history_server()?))
-                .arg("-HistoryRoot")
-                .arg(path_text(&self.history_root(p.standalone)?));
-            for (key, flag) in [
-                ("INSTALLSTATEPATH", "-InstallStatePath"),
-                ("ASSETROOT", "-AssetRoot"),
-                ("MAINWORKDIR", "-MainWorkDir"),
-            ] {
-                if let Some(path) = launch_path(key)? {
-                    cmd.arg(flag).arg(path_text(&path));
-                }
-            }
-            let seconds = launch_value("STARTUPTIMEOUTSECONDS");
-            if !seconds.is_empty() {
-                cmd.args(["-StartupTimeoutSeconds", &seconds]);
-            }
-            if !game.is_empty() {
-                cmd.arg("-GameDir").arg(path_text(&backend::local(&game)?));
-            }
-            if p.rewards {
-                cmd.arg("-Rewards");
-            } else if !p.day.is_empty() {
-                cmd.args(["-Day", &p.day]);
-            }
-            if self.history_starting_roster {
-                cmd.arg("-UseStartingRoster");
-            }
-            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
-            backend::scratch_environment(&mut cmd, &scratch);
-            Ok((cmd, backend::report_dir(&self.repo, "history-session")?))
-        })();
-        match result {
-            Ok((cmd, dir)) => self.start_command(cmd, dir, ReportKind::Mutation, cx),
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
-    fn client_action(&mut self, action: &'static str, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        let private = matches!(action, "private" | "configure-private");
-        let game = self.value(Field::GameDir, cx);
-        let result = (|| -> Result<_> {
-            let path = (!game.is_empty())
-                .then(|| backend::local(&game))
-                .transpose()?;
-            if private && self.service.is_none() {
-                self.local_service(cx);
-                if self.service.is_none() {
-                    anyhow::bail!("{}", self.service_status);
-                }
-            }
-            let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
-            cmd.args(["-NoLogo", "-NoProfile", "-File"])
-                .arg(path_text(&self.repo.join("scripts/gpui-client-action.ps1")))
-                .args(["-Action", action]);
-            if let Some(path) = path {
-                cmd.arg("-GameDir").arg(path_text(&path));
-            }
-            if private {
-                let s = self
-                    .service
-                    .as_ref()
-                    .filter(|s| !s.stopping)
-                    .context("服务尚未就绪")?;
-                let r = self.release()?;
-                cmd.args([
-                    "-ServiceId",
-                    &s.id().to_string(),
-                    "-Port",
-                    &s.game_port.to_string(),
-                    "-ClientVersion",
-                    &r.client,
-                    "-ResourceVersion",
-                    &r.assets,
-                    "-ServiceWork",
-                ])
-                .arg(path_text(&s.work));
-            }
-            if matches!(action, "enable-plugin" | "disable-plugin") {
-                let plugin = self.value(Field::PluginId, cx);
-                ensure!(history_key(&plugin), "请输入允许切换的内置插件 ID");
-                cmd.args(["-Plugin", &plugin]);
-            }
-            let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
-            backend::scratch_environment(&mut cmd, &scratch);
-            Ok((cmd, backend::report_dir(&self.repo, "client")?))
-        })();
-        match result {
-            Ok((cmd, dir)) => self.start_command(cmd, dir, ReportKind::Mutation, cx),
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
-    fn poll(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(task) = self.running.as_ref() else {
-            return false;
-        };
-        let mut final_result = None;
-        let mut dirty = false;
-        for _ in 0..32 {
-            match task.job.rx.try_recv() {
-                Ok(Event::Line(line)) => {
-                    if self.report.len() >= 80 {
-                        self.report.remove(0);
-                    }
-                    self.report.push(line);
-                    dirty = true;
-                }
-                Ok(event) => {
-                    final_result = Some(event);
-                    break;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    final_result = Some(Event::Finished(Err(anyhow::anyhow!("工具任务提前退出"))));
-                    break;
-                }
-            }
-        }
-        if let Some(event) = final_result {
-            let task = self.running.take().expect("task was polled");
-            self.status = match event {
-                Event::Cancelled => "已取消，已生成的文件保留。".into(),
-                Event::Finished(Err(e)) => format!("任务错误：{e:#}"),
-                Event::Finished(Ok(status))
-                    if matches!(task.kind, ReportKind::BuildTools | ReportKind::BuildSolver) =>
-                {
-                    if status.success() {
-                        "离线构建完成。".into()
-                    } else {
-                        format!("离线构建失败：{status}，详情见工具日志。")
-                    }
-                }
-                Event::Finished(Ok(status)) => {
-                    let result = backend::read_json(&task.path, 24 * 1024 * 1024);
-                    match result.and_then(|r| match task.kind {
-                        ReportKind::Solve => backend::solver_result(&r),
-                        ReportKind::HistoryCheck if status.success() => {
-                            let mut plan =
-                                self.history_launch.take().context("历史活动预览已失效")?;
-                            ensure!(
-                                r["activity"] == plan.activity && r["slot"] == plan.slot,
-                                "预览活动或槽位不匹配"
-                            );
-                            let time = r["time"].as_i64().context("缺少漫游时钟")?;
-                            let version =
-                                r["assets"]["resVersion"].as_str().context("缺少资源版本")?;
-                            ensure!(history_key(version), "漫游资源版本无效");
-                            plan.verified = Some((time, version.to_owned()));
-                            self.history_launch = Some(plan);
-                            Ok(preview(&r, 120))
-                        }
-                        ReportKind::SavePreview if status.success() => self.saves.finish_preview(&r),
-                        ReportKind::RoomList if status.success() => {
-                            self.room_cursor = r["nextCursor"]
-                                .as_str()
-                                .filter(|x| x.len() <= 80 && history_key(x))
-                                .map(str::to_owned);
-                            Ok(preview(&r, 120))
-                        }
-                        ReportKind::History if status.success() => {
-                            let rows = r["activities"].as_array().context("活动目录格式错误")?;
-                            self.history_results = rows
-                                .iter()
-                                .filter_map(|row| {
-                                    Some((
-                                        row["id"].as_str()?.to_owned(),
-                                        row["name"].as_str()?.to_owned(),
-                                    ))
-                                })
-                                .collect();
-                            Ok(vec![format!(
-                                "找到 {} 个已结束活动，可按名称或 ID 筛选。",
-                                self.history_results.len()
-                            )])
-                        }
-                        _ => Ok(preview(&r, 120)),
-                    }) {
-                        Ok(lines) => {
-                            self.report = lines;
-                            if matches!(task.kind, ReportKind::Solve) {
-                                "原生求解已结束。结果见下方。".into()
-                            } else if status.success() {
-                                "报告已生成。".into()
-                            } else {
-                                format!("工具退出：{status}")
-                            }
-                        }
-                        Err(e) => format!("工具退出 {status}，未得到可读报告：{e:#}"),
-                    }
-                }
-                Event::Line(_) => unreachable!(),
-            };
-            dirty = true;
-        }
-        if dirty {
-            cx.notify();
-        }
-        self.running.is_some()
-    }
 
     fn replay(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.tasks.busy() {
             return;
         }
         let result = backend::local(&self.value(Field::Replay, cx))
             .and_then(|p| backend::read_json(&p, 16 * 1024 * 1024))
             .and_then(|v| {
                 ensure!(v.is_object(), "请选择 Journal 或原生报告 JSON");
-                Ok(backend::solver_result(&v)
+                Ok(pages::solver::result(&v)
                     .ok()
                     .filter(|_| v["actions"].is_array())
                     .unwrap_or_else(|| preview(&v, 180)))
             });
         match result {
             Ok(lines) => {
-                self.report = lines;
-                self.status = "已读取回放；没有启动 Worker。".into();
+                self.tasks.lines = lines;
+                self.tasks.status = "已读取回放；没有启动 Worker。".into();
             }
             Err(e) => {
-                self.report.clear();
-                self.status = format!("{e:#}");
+                self.tasks.lines.clear();
+                self.tasks.status = format!("{e:#}");
             }
         }
         cx.notify();
     }
     fn local_service(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.tasks.busy() {
             return;
         }
         self.saves.invalidate_preview();
@@ -1026,7 +461,7 @@ impl Desktop {
                                     } else {
                                         format!("服务已退出：{state}。请查看服务日志。")
                                     };
-                                    ui.output_dir = service.log.parent().map(Path::to_owned);
+                                    ui.tasks.directory = service.log.parent().map(Path::to_owned);
                                     ui.service = None;
                                     ui.room_cursor = None;
                                     ui.saves.invalidate_preview();
@@ -1062,14 +497,6 @@ fn history_key(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
-fn preview(v: &serde_json::Value, count: usize) -> Vec<String> {
-    serde_json::to_string_pretty(v)
-        .unwrap_or_default()
-        .lines()
-        .take(count)
-        .map(str::to_owned)
-        .collect()
-}
 fn button(
     id: &'static str,
     title: impl Into<SharedString>,
@@ -1128,7 +555,7 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.running.is_some();
+        let busy = self.tasks.busy();
         let picked = self.releases.get(self.selected);
         let badge = picked
             .map(|r| format!("PC {}  /  {}", r.client, r.assets))
@@ -1240,9 +667,11 @@ impl Render for Desktop {
                             button("refresh", "刷新", true, !busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.refresh_releases(cx))),
                         )
-                        .child(button("history", "导出历史活动", false, !busy).on_click(
-                            cx.listener(|this, _, _, cx| this.run(ReportKind::History, cx)),
-                        )),
+                        .child(
+                            button("history", "导出历史活动", false, !busy).on_click(
+                                cx.listener(|this, _, _, cx| this.run(Tool::History, cx)),
+                            ),
+                        ),
                 );
                 view = view
                     .child(self.row(
@@ -1258,9 +687,7 @@ impl Render for Desktop {
                             false,
                             !busy && picked.is_some(),
                         )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.run(ReportKind::AssetAudit, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| this.run(Tool::AssetAudit, cx))),
                     );
                 for (i, r) in self.releases.iter().enumerate() {
                     view = view.child(
@@ -1277,9 +704,9 @@ impl Render for Desktop {
                                 &r.id[..8]
                             ))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.running.is_none() && this.service.is_none() {
+                                if !this.tasks.busy() && this.service.is_none() {
                                     if this.selected != i {
-                                        this.history_results.clear();
+                                        this.history.results.clear();
                                     }
                                     this.selected = i;
                                     cx.notify();
@@ -1353,16 +780,15 @@ impl Render for Desktop {
                             !busy,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if this.running.is_none() {
+                            if !this.tasks.busy() {
                                 this.perfect = !this.perfect;
                                 cx.notify();
                             }
                         })),
                     )
                     .child(
-                        button("solve", "开始求解", true, !busy).on_click(
-                            cx.listener(|this, _, _, cx| this.run(ReportKind::Solve, cx)),
-                        ),
+                        button("solve", "开始求解", true, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Solve, cx))),
                     ),
             ),
             Page::History => {
@@ -1370,10 +796,10 @@ impl Render for Desktop {
                     .child(self.row("名称或 ID", Field::HistorySearch, None, cx))
                     .child(div().flex().gap_2()
                         .child(button("history-load", "加载目录", true, !busy && self.history_package().is_ok())
-                            .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::History, cx))))
-                        .child(button("history-filter", "筛选", false, !self.history_results.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Tool::History, cx))))
+                        .child(button("history-filter", "筛选", false, !self.history.results.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.history_filter = this.value(Field::HistorySearch, cx).to_lowercase();
+                                this.history.filter = this.value(Field::HistorySearch, cx).to_lowercase();
                                 cx.notify();
                             }))))
                     .child(self.row("活动 ID", Field::HistoryActivity, None, cx))
@@ -1385,19 +811,19 @@ impl Render for Desktop {
                         .child(button("history-phase", if self.history_rewards { "时段：领奖期" } else { "时段：活动进行期" }, false, !busy)
                             .on_click(cx.listener(|this, _, _, cx| { this.history_rewards = !this.history_rewards; cx.notify(); })))
                         .child(button("history-check", "检查所选活动", true, !busy && self.history_package().is_ok())
-                            .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::HistoryCheck, cx)))))
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx)))))
                     .child(self.row("游戏安装目录", Field::GameDir, Some(("pick-history-game", true)), cx))
                     .child(div().flex().flex_wrap().gap_2()
                         .child(button("history-roster", if self.history_starting_roster { "新槽：初始阵容" } else { "新槽：沿用主档阵容" }, false, !busy)
                             .on_click(cx.listener(|this, _, _, cx| { this.history_starting_roster = !this.history_starting_roster; cx.notify(); })))
                         .child(button("history-enter", "进入已检查的历史活动", true,
-                                !busy && self.history_launch.as_ref().is_some_and(|p| p.verified.is_some()))
+                                !busy && self.history.launch.as_ref().is_some_and(|p| p.verified.is_some()))
                             .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx)))));
-                let matching = self.history_results.iter().filter(|(id, name)| {
-                    id.to_lowercase().contains(&self.history_filter)
-                        || name.to_lowercase().contains(&self.history_filter)
+                let matching = self.history.results.iter().filter(|(id, name)| {
+                    id.to_lowercase().contains(&self.history.filter)
+                        || name.to_lowercase().contains(&self.history.filter)
                 });
-                if !self.history_results.is_empty() {
+                if !self.history.results.is_empty() {
                     view = view.child(format!(
                         "匹配 {} 项，最多显示前 20 项。",
                         matching.clone().count()
@@ -1414,7 +840,7 @@ impl Render for Desktop {
                             .cursor_pointer()
                             .child(format!("{name} · {id}"))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.running.is_none() {
+                                if !this.tasks.busy() {
                                     this.history_activity.update(cx, |input, cx| {
                                         input.set_value(chosen.clone(), window, cx)
                                     });
@@ -1439,7 +865,7 @@ impl Render for Desktop {
                 .child(self.row("可选配置", Field::Plan, Some(("pick-plan", false)), cx))
                 .child(
                     button("plan", "运行规划", true, !busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.run(ReportKind::Plan, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))),
                 ),
             Page::Inspection => {
                 let can_query = !busy && self.service.as_ref().is_some_and(|s| !s.stopping);
@@ -1460,7 +886,7 @@ impl Render for Desktop {
                 .child(self.row("游戏目录", Field::GameDir, Some(("pick-game", true)), cx))
                 .child(
                     button("client-read", "检测客户端／桥／配置", true, !busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.inspect("client", None, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
                 )
                 .child(
                     div()
@@ -1540,9 +966,7 @@ impl Render for Desktop {
                             true,
                             !busy && self.service.is_none(),
                         )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.run(ReportKind::BuildTools, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| this.run(Tool::BuildTools, cx))),
                     )
                     .child(
                         button(
@@ -1551,9 +975,7 @@ impl Render for Desktop {
                             false,
                             !busy && self.service.is_none(),
                         )
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.run(ReportKind::BuildSolver, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| this.run(Tool::BuildSolver, cx))),
                     )
                     .child(button("reveal-lua", "插件源码目录", false, true).on_click(
                         cx.listener(|this, _, _, cx| {
@@ -1572,7 +994,7 @@ impl Render for Desktop {
                     |this, _, _, cx| {
                         match backend::local(&this.value(Field::GameDir, cx)) {
                             Ok(path) if path.is_dir() => cx.reveal_path(&path),
-                            _ => this.status = "请选择已存在的非 C 盘游戏目录。".into(),
+                            _ => this.tasks.status = "请选择已存在的非 C 盘游戏目录。".into(),
                         }
                         cx.notify();
                     },
@@ -1591,7 +1013,7 @@ impl Render for Desktop {
             ))
             .child(
                 button("client-detect", "检测客户端、桥和插件", false, !busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.inspect("client", None, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
             )
             .child(
                 div().flex().flex_wrap().gap_2().children(
@@ -1692,7 +1114,7 @@ impl Render for Desktop {
                     .child(main)
                     .child(
                         card("任务状态", "后台执行；原生通关与预算内未找到分别显示。")
-                            .child(div().child(self.status.clone()))
+                            .child(div().child(self.tasks.status.clone()))
                             .child(
                                 div()
                                     .flex()
@@ -1702,21 +1124,12 @@ impl Render for Desktop {
                                             "cancel",
                                             "取消本次任务",
                                             false,
-                                            self.running.as_ref().is_some_and(|r| {
-                                                !matches!(r.kind, ReportKind::Mutation)
-                                            }),
+                                            self.tasks.can_cancel(),
                                         )
                                         .on_click(
                                             cx.listener(|this, _, _, cx| {
-                                                if let Some(task) =
-                                                    this.running.as_ref().filter(|r| {
-                                                        !matches!(r.kind, ReportKind::Mutation)
-                                                    })
-                                                {
-                                                    task.job.cancel.store(true, Ordering::Relaxed);
-                                                    this.status = "正在取消…".into();
-                                                    cx.notify();
-                                                }
+                                                this.tasks.cancel();
+                                                cx.notify();
                                             }),
                                         ),
                                     )
@@ -1725,7 +1138,7 @@ impl Render for Desktop {
                                             "report-folder",
                                             "打开报告目录",
                                             false,
-                                            self.output_dir.is_some(),
+                                            self.tasks.directory.is_some(),
                                         )
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.open_report(cx)),
@@ -1733,7 +1146,8 @@ impl Render for Desktop {
                                     ),
                             )
                             .children(
-                                self.report
+                                self.tasks
+                                    .lines
                                     .iter()
                                     .cloned()
                                     .map(|line| div().text_sm().text_color(rgb(MUTED)).child(line)),
@@ -1825,7 +1239,7 @@ impl Smoke {
                     .update(cx, |input, cx| input.set_value(self.stage, window, cx));
                 ui.page = Page::Releases;
                 ui.refresh_releases(cx);
-                ui.run(ReportKind::AssetAudit, cx);
+                ui.run(Tool::AssetAudit, cx);
                 return;
             }
             if self.history {
@@ -1836,7 +1250,7 @@ impl Smoke {
                     .update(cx, |input, cx| input.set_value(self.stage, window, cx));
                 ui.page = Page::History;
                 ui.refresh_releases(cx);
-                ui.run(ReportKind::HistoryCheck, cx);
+                ui.run(Tool::HistoryCheck, cx);
                 return;
             }
             for (field, value) in [
@@ -1853,7 +1267,7 @@ impl Smoke {
             }
             ui.page = Page::Solve;
             ui.refresh_releases(cx);
-            ui.run(ReportKind::Solve, cx);
+            ui.run(Tool::Solve, cx);
         });
     }
 }
@@ -1902,13 +1316,7 @@ fn main() -> Result<()> {
                     let weak = desktop.downgrade();
                     window.on_window_should_close(cx, move |_, cx| {
                         weak.update(cx, |ui, cx| {
-                            if let Some(task) = &ui.running {
-                                if matches!(task.kind, ReportKind::Mutation) {
-                                    ui.status = "正在等待写操作回执；请等结果返回再关闭。".into();
-                                } else {
-                                    task.job.cancel.store(true, Ordering::Relaxed);
-                                    ui.status = "正在停止任务。结束后再关闭窗口。".into();
-                                }
+                            if ui.tasks.prevent_close() {
                                 cx.notify();
                                 return false;
                             }
@@ -1934,24 +1342,33 @@ fn main() -> Result<()> {
                         loop {
                             timer.timer(Duration::from_millis(150)).await;
                             let Ok(state) = last.update(cx, |ui, _| {
-                                if let Some(task) = &ui.running {
+                                if ui.tasks.busy() {
                                     if now.elapsed() > Duration::from_secs(180) {
-                                        task.job.cancel.store(true, Ordering::Relaxed);
+                                        ui.tasks.cancel();
                                     }
                                     return None;
                                 }
                                 let ok = if assets {
-                                    ui.status == "报告已生成。"
-                                        && ui.report.iter().any(|s| s.contains("\"resVersion\""))
+                                    ui.tasks.status == "报告已生成。"
+                                        && ui
+                                            .tasks
+                                            .lines
+                                            .iter()
+                                            .any(|s| s.contains("\"resVersion\""))
                                 } else if history {
-                                    ui.status == "报告已生成。"
-                                        && ui.report.iter().any(|s| s.contains("\"resVersion\""))
+                                    ui.tasks.status == "报告已生成。"
+                                        && ui
+                                            .tasks
+                                            .lines
+                                            .iter()
+                                            .any(|s| s.contains("\"resVersion\""))
                                 } else {
-                                    ui.report
+                                    ui.tasks
+                                        .lines
                                         .first()
                                         .is_some_and(|s| s.contains("原生独立回放已达标"))
                                 };
-                                Some((ok, ui.output_dir.clone(), ui.status.clone()))
+                                Some((ok, ui.tasks.directory.clone(), ui.tasks.status.clone()))
                             }) else {
                                 break;
                             };

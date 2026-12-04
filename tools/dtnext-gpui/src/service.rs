@@ -6,8 +6,13 @@ use std::{
     fs::{self, File},
     net::{Ipv4Addr, SocketAddrV4, TcpListener},
     path::{Path, PathBuf},
-    process::{Child, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
 };
+
+pub(crate) enum ManageScript {
+    Query,
+    Save,
+}
 
 pub struct LocalService {
     process: Child,
@@ -121,10 +126,9 @@ health_public = true
             readonly = !writable
         );
         fs::write(&config, text)?;
-        let mut command = backend::app_command(repo, "target/debug/dtnext.exe")?;
+        let mut command =
+            backend::app_command(repo, "target/debug/dtnext.exe", &["tmp", "gpui-build"])?;
         let output = File::create(&log)?;
-        let scratch = backend::subdirs(repo, &["tmp", "gpui-build"])?;
-        backend::scratch_environment(&mut command, &scratch);
         let process = command
             .current_dir(&work)
             .arg("--config")
@@ -148,6 +152,26 @@ health_public = true
             writable,
         })
     }
+    pub(crate) fn manage_command(
+        &self,
+        repo: &Path,
+        script: ManageScript,
+        kind: &str,
+    ) -> Result<Command> {
+        let name = match script {
+            ManageScript::Query => "gpui-manage-query.ps1",
+            ManageScript::Save => "gpui-save-action.ps1",
+        };
+        let mut cmd = backend::desktop_script(repo, name)?;
+        cmd.args(["-Kind", kind, "-ServiceId"])
+            .arg(self.id().to_string())
+            .arg("-ManagePort")
+            .arg(self.manage_port.to_string())
+            .arg("-ServiceWork")
+            .arg(crate::path_text(&self.work));
+        Ok(cmd)
+    }
+
     pub fn id(&self) -> u32 {
         self.process.id()
     }
@@ -252,22 +276,14 @@ mod tests {
             thread::sleep(Duration::from_millis(250));
         }
         let request = |server: &LocalService, kind: &str, key: Option<&str>, extra: &[&str]| {
-            let mut cmd = backend::command(Path::new("pwsh.exe"), &repo);
-            backend::scratch_environment(&mut cmd, &repo.join("tmp/gpui-build"));
-            cmd.args(["-NoLogo", "-NoProfile", "-File"])
-                .arg(crate::path_text(
-                    &repo.join("scripts/gpui-desktop-read.ps1"),
-                ))
-                .args([
-                    "-Kind",
-                    kind,
-                    "-ServiceId",
-                    &server.id().to_string(),
-                    "-ManagePort",
-                    &manage.to_string(),
-                ])
-                .arg("-ServiceWork")
-                .arg(crate::path_text(&server.work));
+            let script = if kind.starts_with("backup-") || kind.starts_with("import-") {
+                ManageScript::Save
+            } else {
+                ManageScript::Query
+            };
+            let mut cmd = server
+                .manage_command(&repo, script, kind)
+                .expect("prepare desktop query");
             if let Some(key) = key {
                 cmd.args(["-Key", key]);
             }
