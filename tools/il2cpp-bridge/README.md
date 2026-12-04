@@ -757,6 +757,7 @@ il2cpp-bridge plugin-config --check .\dtnext-plugins.json
 ```
 
 校验命令与桥加载配置使用同一套规则，只输出规范化的 JSON，不连接游戏或覆盖文件。
+在 Windows 仓库根目录可运行 `.\scripts\check-client-plugins.ps1`，它会先检查本机校验工具是否认识当前规范，避免旧构建误报配置损坏；默认不输出配置内容。
 已有 v1 字段无需改名；只在明确修改设置时保存。未纳入规范的本地 Lua 包仍自行管理其配置与状态。
 
 ### F8 界面规范
