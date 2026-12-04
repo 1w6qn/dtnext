@@ -75,11 +75,13 @@
 - 配置 `log_dir` 后，各分片在自身目录保存 WAL 和 `state.redb`。默认不配置日志目录，存储打开失败也可能降级为无持久化。以启动日志确认实际模式。
 - 玩家分片通过 `[storage].shard_database` 选择 `redb`（默认）或 `sqlite`。SQLite 使用独立的 `state.sqlite3`、WAL 模式、复合主键、缓存语句和原子批量事务；常规写用 `NORMAL`，邮件原子发放与快照使用 `FULL`，维护时增量回收空页。应用 WAL 不变。SQLite 分片打开失败会阻止启动；不能把含另一后端数据的旧目录直接切换。配置、社交、账号等独立库仍使用 redb。
 - redb 按 uid 和顶层分区保存基线，首次写全量，之后写持久化脏分区。分区和检查点持久化后才回收覆盖的 WAL。恢复时按分片检查点和玩家基线序号惰性重放日志尾部。不再导入 `snapshot.bin` 或 `cold.log`。启用的任一分片存在这些文件时，服务端在打开分片库前拒绝启动，不会删除源文件或降级为空档。升级前应保留原目录（含 WAL）的副本，并先在副本上完成转换和核对。见 [storage.rs](../crates/dtnext-shard/src/storage.rs) 和 [replay.rs](../crates/dtnext-shard/src/replay.rs)。
-- 升级前先备份数据，用旧版重放并确认各分片检查点。恢复时先排除分片检查点或玩家基线已覆盖的帧，再按操作号检查待重放载荷。基建时钟读取单字节版本，JSON 操作读取各自的版本字段。商店收据先校验所有操作，在同一候选状态上完成写入后才发布。见[恢复入口](../crates/dtnext-shard/src/replay.rs)、[基建重放](../crates/dtnext-shard/src/replay/building.rs)和[商店与危机合约收据](../crates/dtnext-shard/src/replay/shop.rs)。
+- 升级前先备份数据并确认各分片检查点。对能在原版本安全重放的待执行记录，先用原版本完成落盘。恢复时先排除分片检查点或玩家基线已覆盖的帧，再按操作号检查待重放载荷。基建时钟读取单字节版本，JSON 操作读取各自的版本字段。商店收据先校验所有操作，在同一候选状态上完成写入后才发布。见[恢复入口](../crates/dtnext-shard/src/replay.rs)、[基建重放](../crates/dtnext-shard/src/replay/building.rs)和[商店与危机合约收据](../crates/dtnext-shard/src/replay/shop.rs)。
 - 玩家仍有退役操作或旧载荷待重放时，该玩家的恢复会报错并保留原始日志。退役范围包括旧基建时钟、符文开战与结算、支付发货、资料及物品／团队兑奖、助战、名片勋章和信用领取操作，以及缺少当前标记的商店、凭证、任务编队、剧情回顾、别传、剿灭领奖和资源锁记录。寻访选 UP 使用 v2，普通寻访和公开招募使用 v3，限定赠送使用 v4。制造与贸易的计时请求、换装和设施升级使用 v3，私人宿舍归属和家具分解使用 v2。危机合约使用 v1 收据，任务与勋章使用 v2 记录。
 - 常规 WAL 追加使用 `flush`，整档导入在回包前使用 `sync_all`。`append` 记录失败告警，`append_checked` 将错误交给调用者。写入失败后关闭写入器，等待恢复。见 [日志文件与帧](../crates/dtnext-store/src/wal.rs)和[快照协调](../crates/dtnext-shard/src/storage.rs)，业务操作码仍由 [persist.rs](../crates/dtnext-shard/src/persist.rs) 定义。
 - 邮件领取把玩家分区、恢复序号与邮箱行写入同一 redb 事务，成功后发布候选态。独立发放附件走 `OP_GRANT_MAIL_ITEMS`。支付确认通过 `OP_PAY_CONFIRM` 记录发货结果，恢复时同时更新玩家状态与订单行。见 [mail.rs](../crates/dtnext-shard/src/mail.rs) 和 [pay.rs](../crates/dtnext-shard/src/pay.rs)。
 - 奇象巡展画像和二进制记录由所属分片事务保存。跨分片生物交换先预留双方并校验候选态，再写 `arkhub-exchanges.redb` 的提交决定。双方各自提交分区与幂等标记，启动或后续请求可补做已决定的交换。两条路径都要求状态库可用。见 [arkhub.rs](../crates/dtnext-shard/src/arkhub.rs) 和 [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs)。 画像上传后属于草稿，申请发布后进入待审；审核通过才允许陌生人查看、公开展示和新增收藏。审核打回会撤销既有下载链接，作者可查看审核状态；历史无审核字段的已公开作品仍视为通过。参见[画像审核配置](#奇象巡展画像审核)。
+
+普通关卡用分区结果一并恢复战斗回执、勋章和模组进度。开战和结算的 196、197 仅用作分区载荷中的操作号，恢复会拒绝仍待重放的旧顶层 196、197。剿灭和悖论模拟使用独立的战斗事件，随后用勋章增量补记本场计数。旧版普通关卡可能先写含计数的分区结果（op265），紧接着又写同一个计数增量（op210）。未被检查点覆盖的这对日志会以 `overlapping quest medal WAL` 报错。升级前可用仍在运行的旧进程落盘当前正确状态。如果只剩这对待重放记录，应保留日志并从可信存档恢复，旧版重放也会把计数多加一次。剿灭的突破奖励、委托领奖和扫荡在候选状态中结算，启用持久化时，分片在 WAL 追加成功后才发布。见[普通关卡结算](../crates/dtnext-shard/src/quest_battle.rs)和[恢复入口](../crates/dtnext-shard/src/replay.rs)。
 
 ## 9. 规则层
 
@@ -96,6 +98,8 @@
 客户端[响应适配](../crates/dtnext-shard/src/player/building.rs)按制造、贸易、设施、人员、加工、社交和专精划分，共用结算前的时间推进。
 
 `building_skills.rs` 负责技能解析、档位与作用域，效果在各设施规则中计算。资源点先汇总原始产出，再按无环依赖派生新点数并保留来源。信赖气泡模式启用后，进驻气泡每日 04:00 生成，副手和活动室气泡每日 04:00、16:00 生成。版本差异、字段投影和概率的证据边界见[基建技能审计](audit/building-skills-2026-11-22.md)和[版本定义](../crates/dtnext-rules/src/base/building_timeline/activation.rs)。源码见[技能解析](../crates/dtnext-rules/src/base/building_skills.rs)与[资源点](../crates/dtnext-rules/src/base/resource_points.rs)。
+
+基建资源点可以从已解析的在岗技能或存档收集，人员分组、原始产出和技能转化共用同一套计算。按 PC 2.7.91 的设施类型，工作成员统计排除宿舍、活动室、走廊和电梯。PRTS 将舱室、走廊及电梯间区分为三种区域，只有舱室可以建造功能设施。[资源点实现](../crates/dtnext-rules/src/base/resource_points.rs) · [PRTS 罗德岛基建 r440697](https://prts.wiki/w/罗德岛基建?oldid=440697)
 
 ### 常驻玩法
 
@@ -119,7 +123,7 @@ RL01 战斗开场通过 `BATTLE.unKeepBuff` 启用客户端原生效果。PC 2.7
 
 抽样使用去重的 14 份货架、23 场战斗和 24 次解读。货架的 87 件藏品按 `NORMAL`、`RARE`、`SUPER_RARE` 的 32/20/35 次观测分档。战斗按节点抽取思绪数量、构想和同组藏品选项，内容包内的合格藏品保留基础权重。解读先应用固定公式或分队配方覆盖，再按配方概率与对应候选档抽取，稀有奖励的 30 个藏品选项中有 12 件 `RARE`、18 件 `SUPER_RARE`。高级解读池缺独立样本，等权抽取相应稀有度的合格项。样本权重适用于上述记录范围，未取证的权重为服务端估计。[战斗奖励样本](research/rlv2-battle-reward-gen.md) · [货架与价格样本](research/rlv2-shop-data.md)
 
-PC 2.7.91 的古地树实配置三次 `pool_small_gift`。每次立即从未持有候选中等权发放一件，候选不足时发完剩余项。2025-01-20 国服四局的 619 份响应只有该藏品的图鉴记录。公开萨卡兹档案的池条目缺少成员和权重，当前将黑流树海 127 局、381 次发奖的 31 种观测成员中，能按同名和相同道具叙述唯一对照的 25 种迁入候选，效果仍读取 RL04 内容表。这是跨主题近似。[古地树实](https://prts.wiki/w/古地树实) · [萨卡兹档案](https://www.lubiao.wiki/data/archives/sarkaz.json) · [黑流树海档案](https://www.lubiao.wiki/data/archives/blackstream.json)
+萨卡兹的古地树实按内容包配置的次数，从未持有的候选中逐次等权发放。候选不足时发完剩余项，效果取本主题内容表。候选来源及其适用版本见[古地树实取证](research/lubiao-wiki.md#sarkaz-small-gift)。
 
 PC 2.7.71/2.7.91 的败北保护由战前 `battle.isFailProtect` 提示，触发后在原藏品实例写 `used`，两件保护独立按获得顺序使用。PC 2.7.91 的战斗符文枚举不读取 `used`，因此实相的持续战斗符文仍有效。区域终点、领袖战与决斗不进入保护分支。主动退出沿用原结算，现有客户端提示不足以核实其国服行为。符合条件的败北先恢复一点目标生命，再让战利品与节点后续事件正常收尾，待传送目的地由 WAL 重放恢复。已在断章时保留当前位置。拱门按内容表映射进入复兴断章，在温暖余韵收尾后回到原节点。终结的实相进入无终安息，三段消失事件后的命运所指排入 `ro4_b_9`，结算为无迹可寻。断章使用客户端的游标、区域奖励与图鉴藏品增量。2025-01-20 的官服证据包含普通断章进出，以及持拱门败于 `ro4_b_8` 时直接结算的反例。保护实际触发的过渡待办仍需正例回包确认。[拱门与呼救](https://prts.wiki/w/拱门与呼救) · [终结的实相](https://prts.wiki/w/终结的实相) · [萨卡兹区域说明](https://prts.wiki/w/无终奇语)
 

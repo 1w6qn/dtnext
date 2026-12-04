@@ -67,9 +67,15 @@
 
 新建黑流对局默认使用这套权重，建局 WAL 与本局状态记录抽取版本。旧对局和没有版本字段的建局 WAL 继续使用原池；后续结算重放按本局版本抽取，不读取进程默认值。活动其他主题不变。
 
+<a id="sarkaz-small-gift"></a>
+
+## 萨卡兹古地树实的候选池
+
+PC 2.7.91 的内容表为古地树实配置了三次 `pool_small_gift`。2025-01-20 的四局萨卡兹国服记录共 619 份响应，只观察到藏品图鉴记录。路标的萨卡兹档案也未列出该池的成员与权重。黑流树海本体样本覆盖 127 局、381 次发放和 31 种成员。其中 25 种能按名称和道具描述与萨卡兹唯一对应，服务端采用这 25 种作为等权候选，效果读取 RL04 内容表。这项跨主题近似仍缺同版本的直接发奖样本。[PRTS 古地树实](https://prts.wiki/w/古地树实) · [萨卡兹档案](https://www.lubiao.wiki/data/archives/sarkaz.json) · [黑流树海档案](https://www.lubiao.wiki/data/archives/blackstream.json)
+
 ## 使用授权与 DoctorateNext
 
 「申请授权」页允许个人分析、引用网站数据，公开发布时需注明路标档案馆。团队项目、程序或盈利项目使用数据应向 `contact@mail.lubiao.wiki` 发邮件申请，列明使用主体、范围、项目说明、传播形式及是否盈利。本次未查到通用的数据再分发许可或站点源码许可证。 [站方授权说明](https://www.lubiao.wiki/request) · [开发者与联络方式](https://www.lubiao.wiki/about)
 
 - 路标档案馆适合补查内容包未给出的问题，例如池成员候选、地图构造、节点分布及事件分支。在仓库中，黑流地图构造支撑了余径几何，2026-10-25 的发布汇总是黑流 `pools.json` 的成员基线，其中 `pool_small_gift` 的 31 种成员和 381 次观测来源于站方本体统计。需要核对 ID、效果或客户端契约时，回到对应版本的内容包、客户端 DTO、PRTS 与实包。 [集成战略调研](rlv2-meta-flow.md) · [仓库池数据](../../crates/dtnext-rules/src/rlv2/blackstream/relics/pools.json) · [黑流地图构造](https://www.lubiao.wiki/mechanisms/map-constructions/rogue_6) · [黑流藏品池](https://www.lubiao.wiki/pools/rogue_6)
-- 萨卡兹古地树实当前按名称和描述唯一对照，采用黑流本体 31 种观测成员中的 25 种作为等权候选，效果仍取 RL04 内容表。它是已记录的跨主题近似。缺失成员、未经观测的事件和小样本版本仍需同主题、同版本实测确认，显示频次只能用来估计该口径下的观测分布。卫戍协议也有同类范围限制，路标月报的「盟约」下半隐秘核心样本无法确认仓库所缺的 `V3_1` 边界。 [古地树实设计依据](../design.md) · [卫戍协议调研](stronghold-spec.md) · [卫戍实测](https://www.bilibili.com/video/BV1eLXXBqEgF/)
+- 观测频次适用于对应的主题和版本。卫戍协议月报的「盟约」下半隐秘核心样本仍无法确认仓库所缺的 `V3_1` 边界。[卫戍协议调研](stronghold-spec.md) · [卫戍实测](https://www.bilibili.com/video/BV1eLXXBqEgF/)
