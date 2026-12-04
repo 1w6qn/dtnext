@@ -212,14 +212,48 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 活动玩法和领奖分别遵守 `activity_table` 的开放期、奖励期。登录与签到由分片按北京时间 04:00 推进。活动进度、奖励与领取标记随玩家分区一同提交，全服计数和玩家状态落同一分片事务后再汇总。业务覆盖见[审计导航](audit/README.md)，活动勋章见[模板实现](research/activity-medal-implementation.md)。
 
+### 活动基础层（设计）
+
+「活动基类」采用普通数据类型与可选能力组合，不规定全活动共用的玩法状态，不用带大量空钩子的基类。首批覆盖 Side Story；签到、联机、跨玩家或全服计数继续由各自领域处理，只复用适合它们的时间窗等纯规则。
+
+| 层 | 职责 | 归属 |
+| --- | --- | --- |
+| 活动定义 | 识别活动家族与实际期次，读取内容包类型和开放／领奖窗口，按活动声明的策略选择期次 | `dtnext-rules::activities` |
+| 活动能力 | 按需接入关卡初始化、钱包、任务、商店、战报和推送；每项能力只交给原有的业务入口调用 | 现有通用模块及各期规则 |
+| 生命周期与提交 | 按既有入口和顺序初始化／刷新，以候选状态执行规则，检查式追加 WAL 成功后发布状态和响应 | `dtnext-shard` |
+| 协议 | 保持现有路由、请求校验、响应编码和推送字段；不把传输细节交给规则层 | `dtnext-net`、`dtnext-contract` 及分片响应适配 |
+
+**核心类型。** `ActivityKey { family, edition_id }` 区分玩法家族和实际期次；复刻 ID 不能被归并成首开 ID。 `ActivityContext` 借用内容包、当前期次和调用方显式传入的业务时间；规则不读系统时钟、不做 IO。 `ActivityWindow` 提供按操作判定的 `Play`、`Claim` 两类查询，时间按包中秒级值判定，两端包含。仅对原本要求完整配置的活动校验 `0 < start <= end <= reward_end`；只依赖部分字段的旧调用保留原来的缺字段判法，不用默认时间补齐。常驻是独立入口，按常驻开放时间、关卡资格和玩家解锁状态判定，不等同于活动结束。
+
+**期次与阶段。** 有显式活动 ID 的命令校验该 ID、玩法类型和入口资格，不改选其他期次。自动选择才由活动声明策略：如 `act38side` 按首开、复刻顺序取首个匹配，`act44side` 按开放时间、再按 ID 取最大匹配项。关卡的分区解锁、前置资格和复刻开放表不写入时间窗判定。战斗结算沿用开战凭证锁定的期次；过期后是否继续结算沿用该玩法已有规则，不靠当前期次回退。归档和清理不是默认操作：部分活动要保留历史状态，且关卡进度可能跨首开、复刻和常驻共用。
+
+**最小扩展接口。** 通常只需一个具体的定义值和已有规则函数，不必实现 trait。确需共用调度时，只为签名一致的刷新能力定义窄接口；其余能力接入自己的入口，不要求每期提供开战、结算或领奖方法。示意签名（非现有 API）：
+
+```rust
+trait ActivityRefresh {
+    type Output;
+
+    fn refresh(
+        &self,
+        state: &mut PlayerState,       // 分片候选状态
+        ctx: &ActivityContext<'_>,
+        cause: RefreshCause<'_>,       // 已有入口：登录、同步或特定战斗后
+    ) -> Result<Self::Output, RuleError>;
+}
+```
+
+`Output` 可为空，或返回有类型的解锁结果，由适配层决定是否生成通知。不集中注册每个动作，也不把登录刷新、同步拉推送和战斗前后刷新混成一个无序广播。相同业务时间重复刷新不应重复发奖或产生新解锁；推送保留原入口、先后顺序与消费方式。对需要随机数的动作，沿用既有可恢复的种子或保存实际结果，重放不重新抽取。玩家状态路径、钱包镜像、`dnExt`、响应字段和 WAL 操作号保持不变；失败不得提交部分状态或给客户端返回成功。
+
+**落地顺序。** 先演进已经存在的规则层 [Side Story 共用模块](../crates/dtnext-rules/src/activities/sidestory.rs) 和[分片刷新封装](../crates/dtnext-shard/src/sidestory.rs)，不新建 crate。先让 `act38side`、`act44side` 接入时间窗与选择策略，分别保留首个匹配和最新匹配；再用 `act55side` 核对同步、任务刷新与有序推送的特殊路径，最后逐步替换等价的活动入口。对比的基线包括首开与复刻、开闭边界、已有进度的常驻入口、跨关窗结算、重复刷新、持久化失败与重启回读；接入不以迁移旧档或改 wire/WAL 格式为前置条件。
+
+### 已实现的活动
+
 - 刻俄柏的灰蕈迷境（`ROGUELIKE`，国服 1.1.80 的 `act12d6`）按首开活动表区分冒险期、收藏品全开期和领奖期。冒险要求通关 3-8 与 RI-1，全开期只要求 3-8。外围保存蘑菇、蜜饼进度和 50 档领取记录。规则层以 `roguelike_table` 管理开局、招募进阶、节点、作战、分队与收藏品解锁及三个结局。客户端读取 `activity.ROGUELIKE.act12d6` 和 `roguelike`，分片将随机状态、作战凭证和回执写入 `dnExt`，和奖励分区一同检查式追加 WAL。正常结束后确认结算，活动结束时清除未结算的对局。楼层拓扑、随机池权重、战斗掉落和初始资源使用本服参数。收藏品全开期按结算时刻处理首次解锁奖励。旧客户端游玩需要当期客户端和资源。[规则](../crates/dtnext-rules/src/activities/act12d6.rs) · [历史活动表](https://github.com/Kengxxiao/ArknightsGameData/blob/d6ccbc84529755429fd58d75d6d82df76c974efb/zh_CN/gamedata/excel/activity_table.json) · [首开公告](https://ak.hypergryph.com/news/2020087452.html) · [PRTS 灰蕈迷境](https://prts.wiki/w/刻俄柏的灰蕈迷境)
 
 - `DEFAULT` 的专用活动数据对应 2019 年《骑兵与猎人》首开 `1stact`。通关 1-10 后开启活动，GT 与 EX 关随活动开放，HX 与突袭于第八天开放。关卡战报和任务向 `activity.DEFAULT.1stact.coin` 发放猎人金币，兑换扣费、奖励及限购与玩家分区一同提交。奖励期结束后保存余额和兑换记录。首开和复刻共用关卡进度，分别保存代币和兑换记录。现行包缺首开商店清单，物品和数量取 PRTS 首开记录，货号与槽位按清单顺序编排。三星代币按首开掉落表，二星沿用活动的折半规则。原版地图入口依赖同期客户端的分区配置与资源。 [规则](../crates/dtnext-rules/src/activities/default_activity.rs) · [首开公告](https://ak.hypergryph.com/news/2019054881.html) · [PRTS 首开记录 r431508](https://prts.wiki/index.php?title=骑兵与猎人&oldid=431508)
 - 现行包的另外四条 `DEFAULT` 基本信息保留历史活动标识。两期《卫戍协议：盟约》原属 `AUTOCHESS_SEASON`，《尖灭测试作战》原属 `TYPE_ACT38D1`，《沙中之火》原属 `SANDBOX`。 [盟约历史内容](https://github.com/Kengxxiao/ArknightsGameData/blob/86da4cfa3a4b958c3615fccf5afbc10b5c7f1bfb/zh_CN/gamedata/excel/activity_table.json) · [尖灭历史内容](https://github.com/Kengxxiao/ArknightsGameData/blob/e786d0db648b3eef55be18984ea908f27cbf646c/zh_CN/gamedata/excel/activity_table.json) · [沙中之火历史内容](https://github.com/Kengxxiao/ArknightsGameData/blob/7c3f2b5769414d488e7261890bcc49fbcc67e598/zh_CN/gamedata/excel/activity_table.json#L3-L5)
 
 - 初代危机合约（`TYPE_ACT5D1`）从显式配置的归档日选择作战轮换和商店期。规则层维护合约、分期最高分、任务、旧货币和库存，分片验证战报并原子提交活动进度和发货分区。[归档配置与数据依据](../data/rune/README.md)
-
-Side Story 的规则层共用活动表、通用关卡状态与可复用掉落处理；各期模块仍决定自己的开放窗口、活动状态结构和奖励规则。分片层复用检查式刷新提交和推送列表追加，不改变各期操作号、登录刷新顺序、增量路径或推送内容。
 
 - 别传模板 `TYPE_ACT9D0` 覆盖国服 PC 2.7.91 内容包的 61 期。关卡和首通状态跨首开、复刻及常驻沿用，限时区使用当期 `ZoneValidInfo`，战斗按开战时的期次结算。任务和货币分期保存。活动钱包镜像、信赖名单、新闻与迷你剿灭最高击杀数投影到 `activity.TYPE_ACT9D0`，兑换期结束后将活动节点移入 `dnExt`。复刻任务与商店按 `ReplicateList` 转换重复家具。四项已有专用玩法的活动见下表。
 - 首通代币与信赖名单按[逐期 PRTS 修订](../data/act9d0/sources.tsv)和内容包的关卡、道具及干员 ID 核对。常规三星代币按理智等量发放，骑兵与猎人复刻 GT-1 至 GT-6 为十倍。二星使用三星数量的一半并向下取整。内置货单覆盖部署目录缺失的 41 家，其余由部署目录和玛莉娅·临光内置货架提供。昨日海的商品与分组编号取客户端响应样本，其余补录货单按对应 PRTS 修订取售价、限购与数量，编号按货单顺序推定。
