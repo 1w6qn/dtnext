@@ -28,7 +28,7 @@
 | --- | --- |
 | 监听、只读、token、会话与 Origin | `crates/dtnext-core/src/config.rs` 的 `ManageConfig` |
 | API、会话、抓包展示与控制台 | `crates/dtnext-manage/src/` |
-| 连接分片读模型 | `crates/dtnext-bin/src/manage_backend.rs`；`dtnext-shard::ControlRouter` 统一 UID 路由 |
+| 连接分片读模型 | `crates/dtnext-bin/src/management/backend.rs`；`dtnext-shard::ControlRouter` 统一 UID 路由 |
 | 控制队列与玩家物化 | `crates/dtnext-shard/src/lib.rs` 的 `ControlRequest`、`handle_control` |
 | 游戏请求抓包环 | `crates/dtnext-net/src/capture.rs` |
 
@@ -36,8 +36,10 @@
 
 ## Windows 原生桌面控制台
 
+桌面入口只负责启动与参数分派；窗口外壳在 [window.rs](../tools/dtnext-gpui/src/window.rs)，各功能页在 [pages/](../tools/dtnext-gpui/src/pages/)，内部编排脚本在 [scripts/gpui/](../scripts/gpui/)。
+
 - GPUI 在独立的 MSVC 工作区构建，本机服务使用主工作区的 MinGW 产物。桌面启动命令与环境要求见[客户端接入](client-service-2026-11-16.md#从游戏外启动)。
-- 桌面任务统一管理子进程、输出、取消和关窗。各页接收对应的报告或构建日志。客户端检查、管理查询和存档操作各有脚本入口。见[桌面任务](../tools/dtnext-gpui/src/tasks.rs)、[客户端检查](../scripts/gpui-client-inspect.ps1)、[管理查询](../scripts/gpui-manage-query.ps1)和[存档操作](../scripts/gpui-save-action.ps1)。
+- 桌面任务统一管理子进程、输出、取消和关窗。各页接收对应的报告或构建日志。客户端检查、管理查询和存档操作各有脚本入口。见[桌面任务](../tools/dtnext-gpui/src/tasks.rs)、[客户端检查](../scripts/gpui/client-inspect.ps1)、[管理查询](../scripts/gpui/manage-query.ps1)和[存档操作](../scripts/gpui/save-action.ps1)。
 - 默认在回环端口 18443/18444 启动独立本机服务。默认只读；启用存档写入后，可按 UID 预览、创建、导入、备份和恢复。覆盖或恢复前会保留备份；确认时核对源文件或恢复摘要。运行中的游戏须先退出才能导入或恢复。
 - 新桌面档在 `run/native-gpui/service/<发布 ID>/normal` 或 `maxed`。旧桌面档保留原位；停服时可显式复制到空的 GPUI 档目录。不覆盖旧档、不覆盖已有 GPUI 档、不复制管理令牌。
 - 客户端页可检测已签名的 PC 游戏、查看桥和插件，或启动及配置官服/本机私服。私服只使用本窗口对应的回环服务和匹配版本。内置插件管理只修改已安装桥的配置，不替换 EXE 或 DLL。

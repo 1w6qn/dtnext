@@ -31,6 +31,12 @@
 - **操作手册按任务合并。** 跨组件的操作步骤放 `operations/`，仅属于某个工具的命令与参数放其工具目录。同一主题只维护一份正文，其余入口链接到相应章节。新手册用不带日期的小写连字符名；已被脚本或配置引用的稳定入口不因统一外观而改名。
 - **证据按用途留存。** `docs/data/` 说明数据格式和协议；[research/](research/) 记录某个机制的依据；[audit/](audit/) 记录检查的版本、日期和范围；[kb/](kb/) 收录知识库索引。一次性审计或实验在文件名注明日期 `YYYY-MM-DD`，被取代且需要追溯的整份材料放 `archive/`，不当作当前操作说明。
 
+## 常用代码定位
+
+- 活动：规则按 Side Story、限时事件、独立活动、签到回流及共用能力归入 [rules/activities](../crates/dtnext-rules/src/activities/)；分片和 HTTP 适配分别在 [shard/activities](../crates/dtnext-shard/src/activities/) 和 [net/server/activities](../crates/dtnext-net/src/server/activities/)。按活动 ID 搜索，不按客户端版本猜文件名。
+- 管理面：可序列化的[命令和回执](../crates/dtnext-core/src/operations/)与启动层的[管理装配](../crates/dtnext-bin/src/management/)分开；[插件签名与仓库协议](../crates/dtnext-core/src/plugins/)不混在管理命令中。
+- 桌面内部脚本放 [scripts/gpui](../scripts/gpui/)，保留根目录启动入口。压测请求配比位于 [config/bench](../config/bench/)，不混入正式服务配置。
+
 ## 历史资料
 
 - [《明日方舟》官方 PC 与 Android 客户端链接存档（2026-11-27）](archive/official-client-downloads-2026-11-27.md)
