@@ -45,12 +45,12 @@ impl ShardWorker {
         Ok(reply)
     }
 
-    fn append_optional_checked_json(
+    pub(super) fn append_optional_checked_json(
         &mut self,
         uid: &str,
         now: i64,
         op: u16,
-        payload: &serde_json::Value,
+        payload: &impl serde::Serialize,
     ) -> Result<(), ShardError> {
         let bytes =
             serde_json::to_vec(payload).map_err(|error| ShardError::internal(error.to_string()))?;
