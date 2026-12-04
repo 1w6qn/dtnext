@@ -70,19 +70,35 @@ fn replay_equipment(
         );
     }
 }
-/// 公开招募版本 3 从 WAL 读取抽取结果，准备态成功后才提交。
 fn replay_gacha_record(
     package: Option<&Arc<Package>>,
     gacha: Option<&dtnext_rules::GachaTables>,
     state: &mut PlayerState,
     record: &Record,
 ) {
-    let Some(payload) = record_payload(record) else {
-        return;
+    let Some(package) = package else { return };
+    let mut prepared = state.fork();
+    let result = if matches!(record.op, OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED) {
+        advanced_gacha::replay(&mut prepared, package, gacha, record)
+    } else {
+        let Some(payload) = record_payload(record) else { return };
+        replay_recruit_or_pool(&mut prepared, package, gacha, record, payload)
     };
-    let Some(package) = package else {
-        return;
-    };
+    match result {
+        Ok(()) => *state = prepared,
+        Err(error) => {
+            tracing::warn!(seq = record.seq, uid = %record.uid, op = record.op, %error, "replay gacha failed; state unchanged")
+        }
+    }
+}
+
+fn replay_recruit_or_pool(
+    prepared: &mut PlayerState,
+    package: &Package,
+    gacha: Option<&dtnext_rules::GachaTables>,
+    record: &Record,
+    payload: serde_json::Value,
+) -> Result<(), dtnext_rules::RuleError> {
     let slot = payload
         .get("slotId")
         .and_then(serde_json::Value::as_i64)
@@ -98,25 +114,11 @@ fn replay_gacha_record(
             .map(|items| items.iter().filter_map(serde_json::Value::as_i64).collect())
             .unwrap_or_default()
     };
-    let strings = |key: &str| -> Vec<String> {
-        payload
-            .get(key)
-            .and_then(serde_json::Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let tags = integers("tags");
-    let mut prepared = state.fork();
-    let result = match record.op {
-        OP_RECRUIT_SYNC => dtnext_rules::sync_normal_gacha(&mut prepared, record.ts).map(|_| ()),
+    match record.op {
+        OP_RECRUIT_SYNC => dtnext_rules::sync_normal_gacha(prepared, record.ts).map(|_| ()),
         OP_RECRUIT_CANCEL => dtnext_rules::cancel_normal_gacha(
-            &mut prepared,
+            prepared,
             package,
             record.ts,
             slot,
@@ -125,18 +127,13 @@ fn replay_gacha_record(
         )
         .map(|_| ()),
         OP_RECRUIT_BUY_SLOT => {
-            dtnext_rules::buy_recruit_slot(&mut prepared, package, slot, 0, Some(&tags)).map(|_| ())
+            dtnext_rules::buy_recruit_slot(prepared, package, slot, 0, Some(&tags)).map(|_| ())
         }
         OP_RECRUIT_NORMAL => {
-            let start = match serde_json::from_value::<dtnext_rules::recruit::RecruitStartRecord>(payload.clone()) {
-                Ok(start) => start,
-                Err(error) => {
-                    tracing::warn!(seq = record.seq, %error, "invalid normalGacha WAL payload");
-                    return;
-                }
-            };
+            let start = serde_json::from_value::<dtnext_rules::recruit::RecruitStartRecord>(payload.clone())
+                .map_err(|error| dtnext_rules::RuleError::bad_request(format!("invalid normalGacha WAL payload: {error}")))?;
             dtnext_rules::normal_gacha(
-                &mut prepared,
+                prepared,
                 package,
                 record.ts,
                 slot,
@@ -147,7 +144,7 @@ fn replay_gacha_record(
             ).map(|_| ())
         }
         OP_RECRUIT_BOOST => {
-            dtnext_rules::boost_normal_gacha(&mut prepared, record.ts, slot).map(|_| ())
+            dtnext_rules::boost_normal_gacha(prepared, record.ts, slot).map(|_| ())
         }
         OP_RECRUIT_FINISH => {
             let outcome = dtnext_rules::FinishRecord {
@@ -160,7 +157,7 @@ fn replay_gacha_record(
                 tags,
             };
             dtnext_rules::finish_normal_gacha(
-                &mut prepared,
+                prepared,
                 package,
                 record.ts,
                 slot,
@@ -170,15 +167,10 @@ fn replay_gacha_record(
             .map(|_| ())
         }
         OP_RECRUIT_REFRESH_TAGS => {
-            let outcome = match serde_json::from_value(payload) {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    tracing::warn!(seq = record.seq, %error, "invalid refreshTags WAL payload");
-                    return;
-                }
-            };
+            let outcome = serde_json::from_value(payload)
+                .map_err(|error| dtnext_rules::RuleError::bad_request(format!("invalid refreshTags WAL payload: {error}")))?;
             dtnext_rules::recruit::refresh_normal_tags_at(
-                &mut prepared,
+                prepared,
                 package,
                 slot,
                 record.ts,
@@ -187,65 +179,11 @@ fn replay_gacha_record(
             )
             .map(|_| ())
         }
-        OP_GACHA_ADVANCED => {
-            let pity = payload.get("pity").cloned().and_then(|value| {
-                serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok()
-            });
-            match pity {
-                Some(pity) => dtnext_rules::gacha::advanced_gacha_v3(
-                    &mut prepared,
-                    package,
-                    gacha,
-                    record.ts,
-                    pool,
-                    payload
-                        .get("useTkt")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or_default(),
-                    payload.get("itemId").and_then(serde_json::Value::as_str),
-                    Some(&strings("charIds")),
-                    Some(&pity),
-                    0,
-                )
-                .map(|_| ()),
-                None => Err(dtnext_rules::RuleError::bad_request(
-                    "v3 寻访日志缺少保底来源记录",
-                )),
-            }
-        }
-        OP_GACHA_TEN_ADVANCED => {
-            let pity = payload.get("pity").cloned().and_then(|value| {
-                serde_json::from_value::<dtnext_rules::gacha::GachaPityRecord>(value).ok()
-            });
-            match pity {
-                Some(pity) => dtnext_rules::gacha::ten_advanced_gacha_v3(
-                    &mut prepared,
-                    package,
-                    gacha,
-                    record.ts,
-                    pool,
-                    payload
-                        .get("useTkt")
-                        .and_then(serde_json::Value::as_i64)
-                        .unwrap_or_default(),
-                    &gacha_item_pairs(
-                        payload.get("itemList").unwrap_or(&serde_json::Value::Null),
-                    ),
-                    Some(&strings("charIds")),
-                    Some(&pity),
-                    0,
-                )
-                .map(|_| ()),
-                None => Err(dtnext_rules::RuleError::bad_request(
-                    "v3 寻访日志缺少保底来源记录",
-                )),
-            }
-        }
         OP_GACHA_CHOOSE_POOL_UP => {
             dtnext_rules::gacha::replay_pool_up(
                 gacha,
                 package,
-                &mut prepared,
+                prepared,
                 pool,
                 payload
                     .get("chooseChar")
@@ -256,17 +194,11 @@ fn replay_gacha_record(
         }
         OP_GACHA_FREE_CHAR => {
             dtnext_rules::gacha::claim_free_char_v4(
-                &mut prepared, package, gacha, record.ts, pool,
+                prepared, package, gacha, record.ts, pool,
             )
             .map(|_| ())
         }
         _ => unreachable!(),
-    };
-    match result {
-        Ok(()) => *state = prepared,
-        Err(error) => {
-            tracing::warn!(seq = record.seq, uid = %record.uid, op = record.op, %error, "replay gacha failed; state unchanged")
-        }
     }
 }
 
@@ -2364,7 +2296,8 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         | OP_QUEST_BATTLE_START | OP_QUEST_BATTLE_FINISH => Retired,
         OP_GACHA_CHOOSE_POOL_UP => JsonVersion("gachaVersion", 2),
         OP_GACHA_FREE_CHAR => JsonVersion("gachaVersion", 4),
-        OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED | OP_RECRUIT_SYNC | OP_RECRUIT_CANCEL
+        OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED => JsonVersion("gachaVersion", advanced_gacha::VERSION),
+        OP_RECRUIT_SYNC | OP_RECRUIT_CANCEL
         | OP_RECRUIT_BUY_SLOT | OP_RECRUIT_NORMAL | OP_RECRUIT_BOOST | OP_RECRUIT_FINISH
         | OP_RECRUIT_REFRESH_TAGS => JsonVersion("gachaVersion", 3),
         OP_RESLOCK => JsonVersion("reslockVersion", 2),

@@ -1,6 +1,7 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
 //! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
 
+mod advanced_gacha;
 mod act12side;
 mod act9d0;
 mod act24side;
@@ -4014,156 +4015,17 @@ impl ShardWorker {
             },
         )
     }
-    /// 单次抽卡的 charGet JSON（charInstId/charId/isNew/itemGet[/potent]）。
-    fn char_get_json(outcome: &dtnext_rules::CharGetOutcome) -> Result<Vec<u8>, ShardError> {
-        let items = PlayerWorker::granted_items_json(&outcome.items)?;
-        let item_get: serde_json::Value =
-            serde_json::from_slice(&items).unwrap_or(serde_json::Value::Null);
-        let mut map = serde_json::Map::new();
-        map.insert(
-            "charInstId".to_string(),
-            serde_json::json!(outcome.char_inst_id),
-        );
-        map.insert(
-            "charId".to_string(),
-            serde_json::Value::String(outcome.char_id.clone()),
-        );
-        map.insert("isNew".to_string(), serde_json::json!(outcome.is_new));
-        map.insert("itemGet".to_string(), item_get);
+    fn char_get_json(outcome: &dtnext_rules::CharGetOutcome) -> serde_json::Value {
+        let mut result = serde_json::json!({
+            "charId": outcome.char_id,
+            "charInstId": outcome.char_inst_id,
+            "isNew": outcome.is_new,
+            "itemGet": outcome.items,
+        });
         if let Some(potent) = &outcome.potent {
-            map.insert(
-                "potent".to_string(),
-                serde_json::json!({ "delta": potent.delta, "now": potent.now }),
-            );
+            result["potent"] = serde_json::json!({"delta": potent.delta, "now": potent.now});
         }
-        serde_json::to_vec(&serde_json::Value::Object(map))
-            .map_err(|err| ShardError::internal(err.to_string()))
-    }
-
-    /// 模块 #21：/gacha/advancedGacha（高级寻访单抽；WAL op=182）。
-    fn gacha_advanced(
-        &mut self,
-        uid: &str,
-        now: i64,
-        pool_id: &str,
-        use_tkt: i64,
-        item_id: Option<&str>,
-    ) -> ShardResult {
-        self.require_purchase_allowed(uid, pool_id, true)?;
-        let package = self.resources.package.clone();
-        let gacha = self.resources.gacha.clone();
-        self.commit_gacha_request(uid, now, OP_GACHA_ADVANCED, |staged, wal_payload| {
-            let package = package
-                .clone()
-                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
-            let gacha = gacha.clone();
-            let outcome = {
-                let player = &mut *staged;
-                dtnext_rules::gacha::advanced_gacha_v3(
-                    &mut player.player,
-                    &package,
-                    gacha.as_deref(),
-                    now,
-                    pool_id,
-                    use_tkt,
-                    item_id,
-                    None,
-                    None,
-                    rand::random::<u64>(),
-                )
-                .map_err(ShardError::from)?
-            };
-            let pity = outcome.pity;
-            let outcome = outcome.chars;
-            let char_id = outcome
-                .first()
-                .map(|item| item.char_id.clone())
-                .unwrap_or_default();
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "gachaVersion": 3,
-                "pity": pity,
-                "poolId": pool_id,
-                "useTkt": use_tkt,
-                "itemId": item_id,
-                "charIds": [char_id],
-            }))
-            .unwrap_or_default();
-            *wal_payload = Some(
-                serde_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
-            );
-            tracing::info!(pool = pool_id, char_id = %char_id, "advancedGacha");
-            let char_get = match outcome.first() {
-                Some(item) => Self::char_get_json(item)?,
-                None => return Err(ShardError::internal("寻访未返回干员")),
-            };
-            let player = &mut *staged;
-            let part = player.take_delta_part();
-            Self::tower_bytes(response::advanced_gacha_body(0, &char_get, part.as_bytes()))
-        })
-    }
-
-    /// 模块 #21：/gacha/tenAdvancedGacha（高级寻访十连；WAL op=183）。
-    fn gacha_ten_advanced(
-        &mut self,
-        uid: &str,
-        now: i64,
-        pool_id: &str,
-        use_tkt: i64,
-        item_list: &serde_json::Value,
-    ) -> ShardResult {
-        self.require_purchase_allowed(uid, pool_id, true)?;
-        let package = self.resources.package.clone();
-        let gacha = self.resources.gacha.clone();
-        self.commit_gacha_request(uid, now, OP_GACHA_TEN_ADVANCED, |staged, wal_payload| {
-            let package = package
-                .clone()
-                .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
-            let gacha = gacha.clone();
-            let pairs = gacha_item_pairs(item_list);
-            let outcome = {
-                let player = &mut *staged;
-                dtnext_rules::gacha::ten_advanced_gacha_v3(
-                    &mut player.player,
-                    &package,
-                    gacha.as_deref(),
-                    now,
-                    pool_id,
-                    use_tkt,
-                    &pairs,
-                    None,
-                    None,
-                    rand::random::<u64>(),
-                )
-                .map_err(ShardError::from)?
-            };
-            let pity = outcome.pity;
-            let outcome = outcome.chars;
-            let char_ids: Vec<String> = outcome.iter().map(|item| item.char_id.clone()).collect();
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "gachaVersion": 3,
-                "pity": pity,
-                "poolId": pool_id,
-                "useTkt": use_tkt,
-                "itemList": item_list,
-                "charIds": char_ids,
-            }))
-            .unwrap_or_default();
-            *wal_payload = Some(
-                serde_json::from_slice(&payload)
-                    .map_err(|error| ShardError::internal(error.to_string()))?,
-            );
-            tracing::info!(pool = pool_id, count = char_ids.len(), "tenAdvancedGacha");
-            let mut list = Vec::with_capacity(outcome.len());
-            for item in &outcome {
-                let bytes = Self::char_get_json(item)?;
-                list.push(serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null));
-            }
-            let body = serde_json::to_vec(&serde_json::Value::Array(list)).unwrap_or_default();
-            let player = &mut *staged;
-            let part = player.take_delta_part();
-            Self::tower_bytes(response::ten_advanced_gacha_body(0, &body, part.as_bytes()))
-        })
+        result
     }
 
     /// 模块 #21：/gacha/getPoolDetail（卡池详情；只读，不写 WAL）。
@@ -4268,9 +4130,7 @@ impl ShardWorker {
             let result = if outcome.is_some() { 0 } else { 1 };
             let items = match &outcome {
                 Some(get) => {
-                    let char_get: serde_json::Value =
-                        serde_json::from_slice(&Self::char_get_json(get)?)
-                            .map_err(|error| ShardError::internal(error.to_string()))?;
+                    let char_get = Self::char_get_json(get);
                     serde_json::to_vec(&serde_json::json!([{
                         "type": "CHAR", "id": get.char_id, "count": 1, "charGet": char_get,
                     }]))
@@ -5284,10 +5144,7 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?
                 {
-                    char_get.push(
-                        serde_json::from_slice(&Self::char_get_json(&outcome)?)
-                            .map_err(|error| ShardError::internal(error.to_string()))?,
-                    );
+                    char_get.push(Self::char_get_json(&outcome));
                 }
             }
             Ok((
@@ -6130,32 +5987,6 @@ impl ShardWorker {
         player.last_used = self.access_seq;
         player
     }
-}
-
-/// 十连道具消耗：接受 [{id,count}] 数组或 {id:count} 字典。
-fn gacha_item_pairs(value: &serde_json::Value) -> Vec<(String, i64)> {
-    let mut out = Vec::new();
-    match value {
-        serde_json::Value::Array(list) => {
-            for entry in list {
-                let count = entry
-                    .get("count")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                if let Some(id) = entry.get("id").and_then(serde_json::Value::as_str) {
-                    out.push((id.to_string(), count));
-                }
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (id, count) in map {
-                out.push((id.clone(), count.as_i64().unwrap_or(0)));
-            }
-        }
-        serde_json::Value::String(id) => out.push((id.clone(), 1)),
-        _ => {}
-    }
-    out
 }
 
 /// 手拼 `{...}` 的普通 delta 响应；`applied=false` 时前置 `"result":1`。
