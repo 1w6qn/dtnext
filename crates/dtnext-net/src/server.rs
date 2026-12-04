@@ -36,8 +36,8 @@ mod act20side_routes;
 #[path = "act21side_routes.rs"]
 mod act21side_routes;
 
-#[path = "act29side_routes.rs"]
-mod act29side_routes;
+#[path = "activity_side_routes.rs"]
+mod activity_side_routes;
 
 #[path = "act3d0_routes.rs"]
 mod act3d0_routes;
@@ -45,30 +45,11 @@ mod act3d0_routes;
 #[path = "story_collection_legacy_routes.rs"]
 mod story_collection_legacy_routes;
 
-#[path = "act35side_routes.rs"]
-mod act35side_routes;
-
 #[path = "act38side_routes.rs"]
 mod act38side_routes;
 
-#[path = "act42side_routes.rs"]
-mod act42side_routes;
-
-#[path = "act44side_routes.rs"]
-mod act44side_routes;
-#[path = "act45side_routes.rs"]
-mod act45side_routes;
-#[path = "act27side_routes.rs"]
-mod act27side_routes;
-
 #[path = "act46side_routes.rs"]
 mod act46side_routes;
-
-#[path = "act54side_routes.rs"]
-mod act54side_routes;
-
-#[path = "act25side_routes.rs"]
-mod act25side_routes;
 
 #[path = "activity_mission_routes.rs"]
 mod activity_mission_routes;
@@ -498,10 +479,8 @@ async fn handle_inner(
         | Handler::SiracusaMapTaskRingGainReward => {
             act21side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        Handler::Act29sideCommitMelody
-        | Handler::Act29sideStartMajorInvest
-        | Handler::Act29sideSyncthesize => {
-            act29side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        activity_side_routes::handlers!() => {
+            Ok(activity_side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await)
         }
         Handler::Act3d0SelectFaction
         | Handler::Act3d0GetGachaInfo
@@ -827,17 +806,6 @@ async fn handle_inner(
             )
             .await
         }
-        Handler::Act35sideCreate
-        | Handler::Act35sideToBuy
-        | Handler::Act35sideRefreshShop
-        | Handler::Act35sideBuyCard
-        | Handler::Act35sideBuySlot
-        | Handler::Act35sideToProcess
-        | Handler::Act35sideProcess
-        | Handler::Act35sideNextRound
-        | Handler::Act35sideSettle => {
-            act35side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
         Handler::Act36sideConfirmDexNavReward => {
             let Ok(req) = dtnext_contract::request::FoodHandbookClaimCollectRewardRequest::parse(&body) else {
                 return Ok(bad_request());
@@ -858,45 +826,12 @@ async fn handle_inner(
         | Handler::FireworkSavePlateSlots => {
             act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        Handler::Act42sideGetDailyRewards
-        | Handler::Act42sideGetDailyTrustedItem
-        | Handler::Act42sideAcceptTask
-        | Handler::Act42sideConfirmTask => {
-            act42side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act44sideStartGame
-        | Handler::Act44sideNextState
-        | Handler::Act44sideSelectChoice
-        | Handler::Act44sideUseInsight => {
-            act44side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act45sideConfirmChar | Handler::Act45sideConfirmMail => {
-            act45side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act27sideNextDay
-        | Handler::Act27sideSaleStart
-        | Handler::Act27sideInquirePurchase
-        | Handler::Act27sidePurchase
-        | Handler::Act27sideInquireSell
-        | Handler::Act27sideSell
-        | Handler::Act27sideSaleSettle => {
-            act27side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
         | Handler::Act46sideMining
         | Handler::Act46sideEndRound
         | Handler::Act46sideSettleGame => {
             act46side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act25sideDailyRefresh
-        | Handler::Act25sideFinishInvestigation
-        | Handler::Act25sideHarvest
-        | Handler::Act25sideInvestigate => {
-            act25side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act54sideReading | Handler::Act54sideGetFinalReward => {
-            act54side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act55sideSettleGame => {
             let Ok(req) = dtnext_contract::request::Act55SideSettleGameRequest::parse(&body) else {
