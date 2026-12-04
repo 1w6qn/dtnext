@@ -3,7 +3,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_contract::{Body, Handler};
 use dtnext_core::config::UserAccountsConfig;
-use dtnext_store::Store;
+use dtnext_store::AuxStore;
 use rand::{rngs::OsRng, Rng, RngCore};
 use ring::{digest, hmac, pbkdf2};
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ const PASSWORD_ROUNDS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 type Key = [u8; 32];
 
 pub(crate) struct Accounts {
-    db: Store,
+    db: AuxStore,
     inner: Mutex<Inner>,
     pepper: hmac::Key,
     agreement: u64,
@@ -299,7 +299,7 @@ impl Accounts {
         );
         let pepper = hmac::Key::new(hmac::HMAC_SHA256, pepper.as_bytes());
         let gateway = Gateway::open(cfg)?;
-        let db = Store::open(Path::new(&cfg.store_path), 8 * 1024 * 1024)?;
+        let db = AuxStore::open(Path::new(&cfg.store_path), 8 * 1024 * 1024)?;
         let marker = hmac::sign(&pepper, b"dtnext/accounts/pepper/v1");
         match db.aux_get("account/pepper/v1")? {
             Some(previous) => ensure!(

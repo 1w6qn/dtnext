@@ -4,18 +4,18 @@ use std::process::{Command, Stdio};
 
 use anyhow::{bail, Context, Result};
 use dtnext_core::config::{AssetDistributionConfig, AssetMode, AssetPlatform, AssetRegion, ResourceUpdateConfig};
-use dtnext_data::resources::{self, Release};
+use dtnext_data::resources::{self, OpenedRelease, Release};
 use dtnext_net::assets::Distribution;
 use serde_json::{json, Value};
 
 /// 校验磁盘/更新器工作会读取与哈希大量文件，不占用异步 reactor 线程。
-pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>) -> Result<Option<Release>> {
+pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>) -> Result<Option<OpenedRelease>> {
     if let Some(id) = pinned {
         let config = config.context("--resource-release requires [resource_update]")?;
         let root = PathBuf::from(&config.root);
         let id = id.to_owned();
         return tokio::task::spawn_blocking(move || {
-            let release = resources::load_release(&root, &id).context("verify pinned resource release")?;
+            let release = OpenedRelease::open(&root, &id).context("verify pinned resource release")?;
             tracing::info!(release = %id, "pinned resource release verified; startup updater skipped");
             Ok(Some(release))
         }).await.context("join pinned resource startup worker")?;
@@ -29,20 +29,20 @@ pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>
         .context("join resource startup worker")?
 }
 
-fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<Release>> {
+fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<OpenedRelease>> {
     let root = Path::new(&config.root);
     // 更新失败只能使用调用更新器之前已验证的版本，不能信任失败进程留下的新指针。
-    let previous = resources::load_current_if_present(root)?;
+    let previous = OpenedRelease::current_if_present(root)?;
     let release = if config.on_start {
         match run_updater(config) {
-            Ok(()) => resources::load_current_if_present(root)?,
+            Ok(()) => OpenedRelease::current_if_present(root)?,
             Err(error) if config.required => {
                 return Err(error).context("required resource update failed");
             }
             Err(error) => {
                 tracing::warn!(
                     error = %error,
-                    release = previous.as_ref().map(|release| release.id.as_str()),
+                    release = previous.as_ref().map(|opened| opened.release.id.as_str()),
                     "resource update failed; keeping previously verified resources"
                 );
                 previous
@@ -58,7 +58,7 @@ fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<Release>> {
         );
     }
     if let Some(release) = &release {
-        tracing::info!(release = %release.id, root = %root.display(), "resource release verified");
+        tracing::info!(release = %release.release.id, root = %root.display(), "resource release verified");
     } else {
         tracing::info!(root = %root.display(), "no resource release; using legacy package and config sources");
     }

@@ -7,7 +7,7 @@ use super::*;
 const PREFIX: &str = "exchange:";
 
 pub(crate) struct ExchangeJournal {
-    store: dtnext_store::Store,
+    store: dtnext_store::AuxStore,
     pending: Mutex<BTreeMap<String, Exchange>>,
 }
 
@@ -20,7 +20,7 @@ struct Exchange {
 
 impl ExchangeJournal {
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        let store = dtnext_store::Store::open(path, 1024 * 1024)?;
+        let store = dtnext_store::AuxStore::open(path, 1024 * 1024)?;
         let mut pending = BTreeMap::new();
         for (key, bytes) in store.aux_scan(PREFIX)? {
             let value: Value = serde_json::from_slice(&bytes)?;

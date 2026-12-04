@@ -154,9 +154,7 @@ fn validate_auth(cfg: &Config) -> anyhow::Result<dtnext_net::AuthMode> {
     Ok(mode)
 }
 
-fn load_package(dir: &Path, custom_content_path: Option<&Path>) -> anyhow::Result<dtnext_data::Package> {
-    let package = dtnext_data::Package::open(dir)
-        .with_context(|| format!("open package: {}", dir.display()))?;
+fn with_custom_content(package: dtnext_data::Package, custom_content_path: Option<&Path>) -> anyhow::Result<dtnext_data::Package> {
     match custom_content_path {
         Some(path) => package.with_custom_content(path)
             .with_context(|| format!("load custom content: {}", path.display())),
@@ -188,7 +186,7 @@ async fn main() -> anyhow::Result<()> {
         let dir = args.package.as_deref().context("--check-custom-content 需要 --package")?;
         let path = custom_content_path.as_deref()
             .context("--check-custom-content 需要 --custom-content 或 custom_content_path")?;
-        let package = load_package(Path::new(dir), Some(path))?;
+        let package = with_custom_content(dtnext_data::Package::open(dir)?, Some(path))?;
         let (hash, rows) = package.custom_content_summary().context("自定义内容未加载")?;
         println!("{}", serde_json::json!({
             "contentHash": package.content_hash,
@@ -280,7 +278,11 @@ async fn main() -> anyhow::Result<()> {
         }
         config
     });
-    let resource_release = resources::prepare(release_config.as_ref(), args.resource_release.as_deref()).await?;
+    let (resource_release, verified_package) =
+        match resources::prepare(release_config.as_ref(), args.resource_release.as_deref()).await? {
+            Some(opened) => (Some(opened.release), opened.package),
+            None => (None, None),
+        };
     let mut assets = cfg.asset_distribution.as_ref().map(|asset_config| {
         resources::distribution(asset_config, resource_release.as_ref()).map(Arc::new)
     }).transpose()?;
@@ -360,7 +362,12 @@ async fn main() -> anyhow::Result<()> {
     let package = match (&package_dir, history_package.clone()) {
         (_, Some(package)) => Some(package),
         (Some(dir), None) => {
-            let pkg = load_package(dir, custom_content_path.as_deref())?;
+            let base = match verified_package {
+                Some(package) => package,
+                None => dtnext_data::Package::open(dir)
+                    .with_context(|| format!("open package: {}", dir.display()))?,
+            };
+            let pkg = with_custom_content(base, custom_content_path.as_deref())?;
             let (classes, enums) = pkg.schema_stats();
             tracing::info!(
                 tables = pkg.table_count(),
@@ -387,14 +394,16 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .unwrap_or_else(|| "data/config.redb".to_string());
     let config_store = Arc::new(
-        dtnext_store::Store::open(
+        dtnext_store::ConfigStore::open(
             std::path::Path::new(&config_path),
             cfg.storage.config_cache_mib * 1024 * 1024,
         )
             .with_context(|| format!("open config store: {config_path}"))?,
     );
-    if let Some(history) = &history {
-        let time = history.time(&config_store)?;
+    let history_start = if let Some(history) = &history {
+        let package = history_package.as_deref().context("history package required")?;
+        let slot = history.prepare_slot(&config_store, args.history_roster.as_deref(), package)?;
+        let time = slot.time;
         if let dtnext_shard::PlayerSeed::Json(bytes) = &seed {
             let mut player = dtnext_state::PlayerState::from_save_json(bytes)?;
             let future = player.get_i64(&["status", "lastRefreshTs"]).is_some_and(|ts| ts > time);
@@ -406,63 +415,15 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!(%activity, version = %distribution.active, "historical assets ready");
             assets = Some(Arc::new(distribution));
         }
-        let package = history_package.as_deref().context("history package required")?;
-        if let Some(roster_seed) = activity_history::roster_seed(&config_store, args.history_roster.as_deref(), package, time)? {
+        if let Some(roster_seed) = slot.player_seed() {
             seed = roster_seed;
         }
         frozen = Some(time);
-    }
-    let shop_dir = cfg
-        .shop_path
-        .clone()
-        .unwrap_or_else(|| "data/shop".to_string());
-    let crisis_v1_source = cfg
-        .crisis_v1_path
-        .clone()
-        .unwrap_or_else(|| "data/crisis".to_string());
-    let crisis_v2_source = cfg
-        .crisis_v2_path
-        .clone()
-        .unwrap_or_else(|| "data/crisisV2".to_string());
-    let voucher_file = cfg
-        .voucher_path
-        .clone()
-        .unwrap_or_else(|| "data/depot/voucher.json".to_string());
-    let gacha_detail_file = cfg
-        .gacha_detail_path
-        .clone()
-        .unwrap_or_else(|| "data/gacha/gacha_detail_table.json".to_string());
-    let mut imported = 0usize;
-    imported += usize::from(dtnext_shard::import_switch_releases(
-        &config_store,
-        &cfg.system_content.switch_releases_path,
-    )?);
-    imported += config_store.config_import_dir(std::path::Path::new(&shop_dir), "shop/")?;
-    imported +=
-        config_store.config_import_dir(std::path::Path::new(&crisis_v1_source), "crisis/")?;
-    imported +=
-        config_store.config_import_dir(std::path::Path::new(&crisis_v2_source), "crisisV2/")?;
-    imported += usize::from(
-        config_store
-            .config_import_file(std::path::Path::new(&voucher_file), "depot/voucher.json")?,
-    );
-    imported += usize::from(config_store.config_import_file(
-        std::path::Path::new(&gacha_detail_file),
-        "gacha/gacha_detail_table.json",
-    )?);
-    imported += usize::from(dtnext_shard::import_system_marquee(
-        &config_store,
-        &cfg.system_content.marquee_path,
-    )?);
-    imported += usize::from(dtnext_shard::import_server_notice(
-        &config_store,
-        &cfg.system_content.notice_path,
-    )?);
-    if let Some(seed_file) = cfg.mail_seed_file.as_deref() {
-        imported += usize::from(
-            config_store.config_import_file(std::path::Path::new(seed_file), "mail/seed.json")?,
-        );
-    }
+        Some(slot)
+    } else {
+        None
+    };
+    let imported = dtnext_shard::import_startup_configs(&config_store, &cfg)?;
     if let Some(release) = &resource_release {
         let updated = config_store
             .config_apply_release(&release.id, &release.configs)
@@ -574,10 +535,9 @@ async fn main() -> anyhow::Result<()> {
         .with_survey_urls(&cfg.survey_urls)?
         .with_building_emoji_catalog(&cfg.building_emoji_catalog)?
         .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);
-    if let Some(dir) = history_dir {
-        let time = frozen.expect("validated history clock");
-        activity_history::save_clock(&config_store, time)?;
-        tracing::info!(activity = ?args.history_activity, frozen_time = time, work_dir = %dir.display(),
+    if let Some((dir, slot)) = history_dir.zip(history_start) {
+        slot.commit(&config_store)?;
+        tracing::info!(activity = ?args.history_activity, frozen_time = slot.time, work_dir = %dir.display(),
             address = %game_address, "history roam ready");
     }
     let clock = Clock::new(frozen);

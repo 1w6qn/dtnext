@@ -8,13 +8,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use dtnext_rules::social::SocialState;
-use dtnext_store::Store;
+use dtnext_store::AuxStore;
 
 /// 控制面库里存放整份社交状态的 aux 行。
 const SOCIAL_ROW: &str = "social:state";
 
 pub struct SocialStore {
-    store: Arc<Store>,
+    store: Arc<AuxStore>,
     inner: Mutex<SocialState>,
 }
 
@@ -22,7 +22,7 @@ impl SocialStore {
     /// 打开（或创建）社交状态库。库损坏属配置/磁盘问题，启动即失败而不是静默重置。
     pub fn open(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref();
-        let store = Store::open(path, 8 * 1024 * 1024)
+        let store = AuxStore::open(path, 8 * 1024 * 1024)
             .map_err(|err| std::io::Error::other(err.to_string()))?;
         let state = match store
             .aux_get(SOCIAL_ROW)
@@ -103,7 +103,7 @@ impl SocialStore {
     }
 }
 
-fn persist(store: &Store, state: &SocialState) -> std::io::Result<()> {
+fn persist(store: &AuxStore, state: &SocialState) -> std::io::Result<()> {
     let bytes = serde_json::to_vec(state)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
     store

@@ -1,11 +1,10 @@
 //! Login-time informational push. The release mark is build/distribution metadata, not a user identifier.
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
-use dtnext_store::Store;
+use dtnext_store::ConfigStore;
 use serde::Deserialize;
-use std::path::Path;
 
-const KEY: &str = "system/server-notice.json";
+pub(super) const KEY: &str = "system/server-notice.json";
 const PROJECT_NOTICE: &str = "DoctorateNext 为非营利社区项目，由项目维护者免费提供。购买前请核验来源，勿信冒充官方的收费服务。项目代码采用 GPL-3.0-or-later；第三方资源不在本项目授权范围内。";
 
 #[derive(Deserialize)]
@@ -45,21 +44,11 @@ fn parse(bytes: &[u8]) -> Result<Notice> {
     Ok(notice)
 }
 
-pub fn import_server_notice(store: &Store, path: &Path) -> Result<bool> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => return Err(err).context("读取登录公告配置"),
-    };
-    parse(&bytes).context("解析登录公告配置")?;
-    if store.config_get(KEY)?.as_deref() == Some(bytes.as_slice()) {
-        return Ok(false);
-    }
-    store.config_set(KEY, &bytes)?;
-    Ok(true)
+pub(super) fn validate(bytes: &[u8]) -> Result<()> {
+    parse(bytes).map(drop)
 }
 
-pub(super) fn load(store: Option<&Store>) -> Result<Bytes> {
+pub(super) fn load(store: Option<&ConfigStore>) -> Result<Bytes> {
     let saved = match store {
         Some(store) => store.config_get(KEY)?,
         None => None,

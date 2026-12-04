@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_core::Config;
 use dtnext_data::{Package, Record};
-use dtnext_store::Store;
+use dtnext_store::{ConfigStore, ConfigWrite};
+use std::sync::Arc;
 
 pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:18444";
 const CLOCK_KEY: &str = "history/frozen_time";
@@ -186,14 +187,24 @@ impl<'a> History<'a> {
         (self.activity.id, self.activity.start, time.min(self.activity.end))
     }
 
-    pub(crate) fn time(&self, store: &Store) -> Result<i64> {
-        self.resolve_clock(store.config_get(CLOCK_KEY)?).map(|(time, _)| time)
+    pub(crate) fn prepare_slot(
+        &self, store: &ConfigStore, path: Option<&Path>, package: &Package,
+    ) -> Result<SlotStart> {
+        let (time, saved_clock) = self.resolve_clock(store.config_get(CLOCK_KEY)?)?;
+        let seed = match path {
+            Some(path) => {
+                ensure!(saved_clock.is_none(), "不能给已有漫游存档重设初始阵容");
+                Some(prepare_roster(path, package, time)?)
+            }
+            None => store.config_get(SEED_KEY)?,
+        };
+        Ok(SlotStart { time, seed: seed.map(Arc::new) })
     }
 
     pub(crate) fn inspect(&self, package: &Package, root: &Path, slot: &str) -> Result<(i64, Option<i64>)> {
         let clock = self.slot_dir(package, root, slot)?.join("config.redb");
         let saved = if clock.try_exists()? {
-            Store::read_config_file(&clock, CLOCK_KEY).context("读取漫游时钟（检查该槽是否已在运行）")?
+            ConfigStore::read_config_file(&clock, CLOCK_KEY).context("读取漫游时钟（检查该槽是否已在运行）")?
         } else { None };
         self.resolve_clock(saved)
     }
@@ -214,30 +225,33 @@ impl<'a> History<'a> {
     }
 }
 
-pub(crate) fn has_saved_clock(store: &Store) -> Result<bool> {
-    Ok(store.config_get(CLOCK_KEY)?.is_some())
+pub(crate) struct SlotStart {
+    pub(crate) time: i64,
+    seed: Option<Arc<Vec<u8>>>,
 }
 
-pub(crate) fn roster_seed(store: &Store, path: Option<&Path>, package: &Package, time: i64)
-    -> Result<Option<dtnext_shard::PlayerSeed>>
-{
-    if let Some(bytes) = store.config_get(SEED_KEY)? {
-        ensure!(path.is_none(), "已有漫游初始阵容，不能重新覆盖");
-        return Ok(Some(dtnext_shard::PlayerSeed::Json(bytes.into())));
+impl SlotStart {
+    pub(crate) fn player_seed(&self) -> Option<dtnext_shard::PlayerSeed> {
+        self.seed.clone().map(dtnext_shard::PlayerSeed::Json)
     }
-    let Some(path) = path else { return Ok(None); };
-    ensure!(!has_saved_clock(store)?, "不能给已有漫游存档重设初始阵容");
+
+    pub(crate) fn commit(&self, store: &ConfigStore) -> Result<()> {
+        let clock = self.time.to_string();
+        let mut rows = vec![(CLOCK_KEY, ConfigWrite::Replace(clock.as_bytes()))];
+        if let Some(seed) = &self.seed {
+            rows.push((SEED_KEY, ConfigWrite::Replace(seed.as_slice())));
+        }
+        store.apply(rows)?;
+        Ok(())
+    }
+}
+
+fn prepare_roster(path: &Path, package: &Package, time: i64) -> Result<Vec<u8>> {
     ensure!(std::fs::metadata(path)?.len() <= 256 * 1024, "漫游阵容文件过大");
     let ids: std::collections::BTreeSet<String> = serde_json::from_slice(&std::fs::read(path)?)?;
     let mut player = dtnext_state::PlayerState::default_minimal();
     let imported = dtnext_rules::seed_history_roster(&mut player, package, time, ids.iter().map(String::as_str))
         .map_err(|error| anyhow::anyhow!("准备历史阵容：{error:?}"))?;
     tracing::info!(imported, missing = ids.len() - imported, "history roster prepared");
-    let bytes = player.to_bytes();
-    store.config_set(SEED_KEY, &bytes)?;
-    Ok(Some(dtnext_shard::PlayerSeed::Json(bytes.into())))
-}
-
-pub(crate) fn save_clock(store: &Store, time: i64) -> Result<()> {
-    store.config_set(CLOCK_KEY, time.to_string().as_bytes())
+    Ok(player.to_bytes())
 }
