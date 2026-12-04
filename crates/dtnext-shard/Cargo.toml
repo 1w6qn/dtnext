@@ -7,7 +7,6 @@ license.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 bytes = { workspace = true }
-crc32fast = { workspace = true }
 dtnext-contract = { path = "../dtnext-contract" }
 dtnext-core = { path = "../dtnext-core" }
 dtnext-data = { path = "../dtnext-data" }
