@@ -23,6 +23,8 @@ param(
     [string]$CustomContent
 )
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
+$gameRunningMessage = '游戏正在运行。请正常退出后重试；本脚本不会结束游戏进程。'
 $AuthMode = $AuthMode.ToLowerInvariant()
 $repo = Split-Path -Parent $PSScriptRoot
 $loader = Join-Path $repo 'tools/il2cpp-bridge/loader'
@@ -32,68 +34,22 @@ if (-not $BuildTargetDir) { $BuildTargetDir = Join-Path $repo 'target/client-ser
 if (-not $InstallStatePath) { $InstallStatePath = Join-Path $loader 'install.state.json' }
 $BuildTargetDir = [IO.Path]::GetFullPath($BuildTargetDir)
 
-function Assert-GameClosed {
-    if (Get-Process Arknights -ErrorAction SilentlyContinue) {
-        throw '游戏正在运行。请正常退出后重试；本脚本不会结束游戏进程。'
-    }
-}
-function Hash([string]$Path) {
-    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-function Write-Atomic([string]$Path, [string]$Text) {
-    $temp = $Path + '.' + $PID + '.tmp'
-    try {
-        [IO.File]::WriteAllText($temp, $Text, [Text.UTF8Encoding]::new($false))
-        if (Test-Path -LiteralPath $Path) {
-            for ($attempt = 0; ; $attempt++) {
-                try {
-                    [IO.File]::Replace($temp, $Path, [System.Management.Automation.Language.NullString]::Value)
-                    break
-                } catch [IO.IOException] {
-                    # These Windows errors leave both file names intact for another attempt.
-                    $hresult = $_.Exception.GetBaseException().HResult
-                    if (-not $IsWindows -or $attempt -ge 5 -or $hresult -notin @(0x80070020, 0x80070497)) { throw }
-                    Start-Sleep -Milliseconds 100
-                }
-            }
-        } else {
-            [IO.File]::Move($temp, $Path)
-        }
-    } finally {
-        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
-    }
-}
 function Toml-String([string]$Value) { ConvertTo-Json -InputObject $Value -Compress }
-function Assert-NoDeferredUpdate {
-    $path = Join-Path $loader 'dist/hgsdk-delivery.json'
-    if (Test-Path -LiteralPath $path) {
-        try { $pending = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable }
-        catch { throw '上一次 HGSDK 更新状态无法读取，请先核对该更新的结果。' }
-        if ($pending.status -notin @('installed', 'superseded')) {
-            throw ('上一次 HGSDK 更新尚未确认结束（' + $pending.status + '），请先完成或明确取消它。')
-        }
-    }
-    $updaters = @(Get-CimInstance Win32_Process | Where-Object {
-        $_.Name -in @('pwsh.exe', 'powershell.exe') -and
-        $_.CommandLine -like '*hgsdk-update-after-exit.*.ps1*'
-    })
-    if ($updaters.Count -gt 0) { throw '仍有延后更新任务运行；请等待其结束后重试。' }
-}
 function Listeners([int]$Value) {
     @(Get-NetTCPConnection -State Listen -LocalPort $Value -ErrorAction SilentlyContinue |
         Where-Object { $_.LocalAddress -in @('127.0.0.1', '0.0.0.0', '::', '::1') })
 }
 function Stage-Binary([string]$Source, [string]$Prefix, [string]$Suffix) {
     $Source = (Resolve-Path -LiteralPath $Source).Path
-    $sha = Hash $Source
+    $sha = Get-ClientFileHash $Source
     $dest = Join-Path $WorkDir ('bin/' + $Prefix + '.' + $sha.Substring(0, 12) + $Suffix)
     if (-not (Test-Path -LiteralPath $dest)) { Copy-Item -LiteralPath $Source -Destination $dest }
-    if ((Hash $dest) -ne $sha) { throw ('固定构建副本校验失败：' + $dest) }
+    if ((Get-ClientFileHash $dest) -ne $sha) { throw ('固定构建副本校验失败：' + $dest) }
     @{ path = $dest; sha256 = $sha }
 }
 
-Assert-GameClosed
-Assert-NoDeferredUpdate
+Assert-ClientGameClosed $gameRunningMessage
+Assert-ClientUpdateComplete $loader
 $InstallStatePath = (Resolve-Path -LiteralPath $InstallStatePath).Path
 $install = Get-Content -LiteralPath $InstallStatePath -Raw | ConvertFrom-Json -AsHashtable
 if (-not $GameDir) { $GameDir = $install.gameDir }
@@ -107,11 +63,11 @@ foreach ($path in @($gameExe, (Join-Path $GameDir 'il2cpp_bridge.dll'),
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ('缺少已安装的客户端桥文件：' + $path) }
 }
 if (-not $install.proxySha256 -or
-    (Hash (Join-Path $GameDir 'd3dcompiler_47.dll')) -ne $install.proxySha256) {
+    (Get-ClientFileHash (Join-Path $GameDir 'd3dcompiler_47.dll')) -ne $install.proxySha256) {
     throw '客户端代理 DLL 与安装记录不符，拒绝启动未确认的客户端。'
 }
 if (-not $install.originalSha256 -or
-    (Hash (Join-Path $GameDir 'd3dcompiler_47_orig.dll')) -ne $install.originalSha256) {
+    (Get-ClientFileHash (Join-Path $GameDir 'd3dcompiler_47_orig.dll')) -ne $install.originalSha256) {
     throw '客户端原始转发 DLL 与安装记录不符，拒绝启动未确认的客户端。'
 }
 if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
@@ -243,14 +199,14 @@ $state = [ordered]@{
 }
 function Save-State {
     $state.updatedAt = (Get-Date).ToString('o')
-    Write-Atomic $statePath ($state | ConvertTo-Json -Depth 8)
+    Write-ClientAtomicText $statePath ($state | ConvertTo-Json -Depth 8)
 }
 $pluginPath = Join-Path $GameDir 'dtnext-plugins.json'
 $appliedPluginHash = $null
 $configExisted = Test-Path -LiteralPath $pluginPath
 try {
-    Assert-GameClosed
-    Assert-NoDeferredUpdate
+    Assert-ClientGameClosed $gameRunningMessage
+    Assert-ClientUpdateComplete $loader
     $listening = @(
         Listeners $Port
         Listeners $ManagePort
@@ -268,7 +224,7 @@ try {
         $serverProcess = $owned
         $state.reusedServer = $true
     } else {
-        Write-Atomic $configPath $configText
+        Write-ClientAtomicText $configPath $configText
         $serverProcess = Start-Process -FilePath $server.path -WorkingDirectory $WorkDir -WindowStyle Hidden -ArgumentList @('--config', ('"' + $configPath + '"')) -RedirectStandardOutput $state.stdoutLog -RedirectStandardError $state.stderrLog -PassThru
         $state.reusedServer = $false
     }
@@ -297,8 +253,8 @@ try {
         Write-Output ('状态与日志：' + $statePath)
         return
     }
-    Assert-GameClosed
-    Assert-NoDeferredUpdate
+    Assert-ClientGameClosed $gameRunningMessage
+    Assert-ClientUpdateComplete $loader
     & (Join-Path $loader 'update-bridge.ps1') -GameDir $GameDir -BridgeDll $bridge.path -StatePath $InstallStatePath
     $state.status = 'service-ready'
     Save-State
@@ -310,12 +266,12 @@ try {
         throw '现有插件配置结构不兼容，原文件保留，未启动游戏。'
     }
     if ($configExisted) {
-        $beforeHash = Hash $pluginPath
+        $beforeHash = Get-ClientFileHash $pluginPath
         $state.configBackup = Join-Path $WorkDir ('backups/dtnext-plugins.' + $beforeHash + '.json')
         if (-not (Test-Path -LiteralPath $state.configBackup)) {
             Copy-Item -LiteralPath $pluginPath -Destination $state.configBackup
         }
-        if ((Hash $state.configBackup) -ne $beforeHash) { throw '原插件配置备份校验失败。' }
+        if ((Get-ClientFileHash $state.configBackup) -ne $beforeHash) { throw '原插件配置备份校验失败。' }
     }
     foreach ($id in @('local-service', 'network-monitor')) {
         if (-not $pluginConfig.plugins.Contains($id)) { $pluginConfig.plugins[$id] = @{} }
@@ -326,12 +282,12 @@ try {
     $pluginConfig.plugins['local-service'].historyResources = $false
     $pluginConfig.plugins['network-monitor'].enabled = $true
     $pluginConfig.plugins['network-monitor'].captureBodies = $false
-    Assert-GameClosed
-    Write-Atomic $pluginPath ($pluginConfig | ConvertTo-Json -Depth 32)
-    $appliedPluginHash = Hash $pluginPath
+    Assert-ClientGameClosed $gameRunningMessage
+    Write-ClientAtomicText $pluginPath ($pluginConfig | ConvertTo-Json -Depth 32)
+    $appliedPluginHash = Get-ClientFileHash $pluginPath
     $state.pluginConfigSha256 = $appliedPluginHash
     Save-State
-    Assert-GameClosed
+    Assert-ClientGameClosed $gameRunningMessage
     $serverProcess.Refresh()
     if ($serverProcess.HasExited) { throw '服务在启动游戏前退出，未启动游戏。' }
     $game = Start-Process -FilePath $gameExe -WorkingDirectory $GameDir -PassThru
@@ -344,10 +300,10 @@ try {
 } catch {
     $failure = $_
     # Restore only this invocation's exact write, and never touch a running client.
-    if ($appliedPluginHash -and -not (Get-Process Arknights -ErrorAction SilentlyContinue) -and
-        (Test-Path -LiteralPath $pluginPath) -and (Hash $pluginPath) -eq $appliedPluginHash) {
+    if ($appliedPluginHash -and -not (Test-ClientGameRunning) -and
+        (Test-Path -LiteralPath $pluginPath) -and (Get-ClientFileHash $pluginPath) -eq $appliedPluginHash) {
         if ($configExisted -and $state.configBackup) {
-            Write-Atomic $pluginPath ([IO.File]::ReadAllText($state.configBackup))
+            Write-ClientAtomicText $pluginPath ([IO.File]::ReadAllText($state.configBackup))
         } elseif (-not $configExisted) {
             Remove-Item -LiteralPath $pluginPath
         }

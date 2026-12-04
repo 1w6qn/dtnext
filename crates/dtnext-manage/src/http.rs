@@ -7,6 +7,8 @@
 //!
 //! 本模块通过 \`Backend\` 访问分片状态（由 dtnext-bin 注入控制通道）。
 
+mod capture;
+
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
@@ -27,10 +29,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 use crate::auth;
-use crate::backend::{
-    Backend, BackendError, CaptureEntry, CaptureIngest, CaptureQuery, SaveImportError,
-    SaveImportMode, ShardStat,
-};
+use crate::backend::{Backend, BackendError, SaveImportError, SaveImportMode, ShardStat};
 use crate::session::{rand_hex, Role, Session};
 use crate::ManageContext;
 
@@ -211,6 +210,9 @@ async fn route<B: Backend>(
     }
 
     match segs.as_slice() {
+        [resource, path @ ..] if resource == "capture" => {
+            capture::route(state, &headers, &method, path, &query, &body, rid).await
+        }
         [one] => match one.as_str() {
             "health" => {
                 only_get(&method)?;
@@ -235,10 +237,6 @@ async fn route<B: Backend>(
             "config" => {
                 only_get(&method)?;
                 config(state, &headers, rid).await
-            }
-            "capture" => {
-                only_get(&method)?;
-                capture_list(state, &headers, &query, rid).await
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
@@ -266,22 +264,6 @@ async fn route<B: Backend>(
             ("session", "logout") => {
                 only_post(&method)?;
                 session_logout(state, &headers, rid).await
-            }
-            ("capture", "clear") => {
-                only_post(&method)?;
-                capture_clear(state, &headers, rid).await
-            }
-            ("capture", "export") => {
-                only_get(&method)?;
-                capture_export(state, &headers, rid).await
-            }
-            ("capture", "ingest") => {
-                only_post(&method)?;
-                capture_ingest(state, &headers, &body, rid).await
-            }
-            ("capture", seq) => {
-                only_get(&method)?;
-                capture_detail(state, &headers, seq, rid).await
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
@@ -805,200 +787,6 @@ async fn config<B: Backend>(
 }
 
 // ---------------------------------------------------------------------------
-// 服务端抓包（控制台「抓包」页）
-// ---------------------------------------------------------------------------
-
-const DEFAULT_CAPTURE_LIMIT: usize = 100;
-const MAX_CAPTURE_LIMIT: usize = 200;
-/// 单次外部上报的条数上限（一次 POST 最多写这么多条进环）。
-const MAX_INGEST_ITEMS: usize = 200;
-
-fn capture_query(query: &str) -> Result<CaptureQuery, ApiError> {
-    let limit = match query_param(query, "limit") {
-        Some(raw) if !raw.trim().is_empty() => raw
-            .trim()
-            .parse::<usize>()
-            .map_err(|_| ApiError::invalid_param("limit 必须是正整数"))?
-            .clamp(1, MAX_CAPTURE_LIMIT),
-        _ => DEFAULT_CAPTURE_LIMIT,
-    };
-    let offset = match query_param(query, "offset") {
-        Some(raw) if !raw.trim().is_empty() => raw
-            .trim()
-            .parse::<usize>()
-            .map_err(|_| ApiError::invalid_param("offset 必须是非负整数"))?,
-        _ => 0,
-    };
-    let method = query_param(query, "method").filter(|value| !value.trim().is_empty());
-    let text = query_param(query, "text").filter(|value| !value.trim().is_empty());
-    let status_class = match query_param(query, "status") {
-        Some(raw) if !raw.trim().is_empty() => {
-            let raw = raw.trim();
-            let digit = raw.strip_suffix("xx").unwrap_or(raw);
-            let class: u16 = digit
-                .parse()
-                .map_err(|_| ApiError::invalid_param("status 必须是 2xx/4xx/5xx 或 2/4/5"))?;
-            if !(1..=5).contains(&class) {
-                return Err(ApiError::invalid_param("status 类别必须在 1..=5"));
-            }
-            Some(class)
-        }
-        _ => None,
-    };
-    let since_seq = match query_param(query, "since") {
-        Some(raw) if !raw.trim().is_empty() => Some(
-            raw.trim()
-                .parse::<u64>()
-                .map_err(|_| ApiError::invalid_param("since 必须是正整数序号"))?,
-        ),
-        _ => None,
-    };
-    Ok(CaptureQuery {
-        limit,
-        offset,
-        method,
-        text,
-        status_class,
-        since_seq,
-        source: query_param(query, "source").filter(|value| !value.trim().is_empty()),
-    })
-}
-
-/// 列表项：不带 body（避免一次拖走整环的正文）。
-fn capture_json(entry: &CaptureEntry) -> Value {
-    json!({
-        "seq": entry.seq,
-        "source": entry.source,
-        "atMs": entry.at_ms,
-        "method": entry.method,
-        "path": entry.path,
-        "query": entry.query,
-        "status": entry.status,
-        "durationMs": entry.duration_ms,
-        "uid": entry.uid,
-        "userAgent": entry.user_agent,
-        "reqBytes": entry.req_bytes,
-        "respBytes": entry.resp_bytes,
-        "reqTruncated": entry.req_truncated,
-        "respTruncated": entry.resp_truncated,
-        "note": entry.note,
-    })
-}
-
-fn capture_detail_json(entry: &CaptureEntry) -> Value {
-    let mut value = capture_json(entry);
-    if let Value::Object(map) = &mut value {
-        map.insert("reqBody".to_string(), json!(entry.req_body));
-        map.insert("respBody".to_string(), json!(entry.resp_body));
-    }
-    value
-}
-
-async fn capture_list<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    query: &str,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    let filter = capture_query(query)?;
-    let (items, stats) = timed(state.ctx.backend.capture_list(filter)).await?;
-    Ok(json_ok(
-        rid,
-        json!({
-            "items": items.iter().map(capture_json).collect::<Vec<_>>(),
-            "stats": {
-                "capacity": stats.capacity,
-                "stored": stats.stored,
-                "dropped": stats.dropped,
-                "lastSeq": stats.last_seq,
-            },
-        }),
-    ))
-}
-
-async fn capture_detail<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    seq: &str,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    let seq: u64 = seq
-        .parse()
-        .map_err(|_| ApiError::invalid_param("序号必须是正整数"))?;
-    match timed(state.ctx.backend.capture_get(seq)).await? {
-        Some(entry) => Ok(json_ok(rid, json!({ "item": capture_detail_json(&entry) }))),
-        None => Err(ApiError::not_found("该序号已不在抓包环中")),
-    }
-}
-
-async fn capture_export<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    require_read(state, headers)?;
-    // 导出走同一环：最多 MAX_CAPTURE_LIMIT 条，含未脱敏之外的 body（body 已脱敏）。
-    let query = CaptureQuery {
-        limit: MAX_CAPTURE_LIMIT,
-        ..Default::default()
-    };
-    let (items, stats) = timed(state.ctx.backend.capture_list(query)).await?;
-    Ok(json_ok(
-        rid,
-        json!({
-            "exportedAtMs": now_ms(),
-            "stats": {
-                "capacity": stats.capacity,
-                "stored": stats.stored,
-                "dropped": stats.dropped,
-                "lastSeq": stats.last_seq,
-            },
-            "items": items.iter().map(capture_detail_json).collect::<Vec<_>>(),
-        }),
-    ))
-}
-
-async fn capture_clear<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    // 抓包环是内存调试缓冲，不是游戏状态：只读模式下也允许清空（与 logout 同理）。
-    let caller = require_read(state, headers)?;
-    verify_csrf(&caller, headers)?;
-    let cleared = timed(state.ctx.backend.capture_clear()).await?;
-    Ok(json_ok(rid, json!({ "cleared": cleared })))
-}
-
-/// 外部抓包上报（官方客户端进程内的代理把解密后的 HTTP 投递到这里）。
-///
-/// 与 `capture/clear` 同类：抓包环是内存调试缓冲，只读模式下也允许写入；
-/// Bearer 客户端免 CSRF，浏览器会话仍需 `X-CSRF-Token`。
-async fn capture_ingest<B: Backend>(
-    state: &State<B>,
-    headers: &HeaderMap,
-    body: &Bytes,
-    rid: &str,
-) -> Result<Response<Full<Bytes>>, ApiError> {
-    let caller = require_read(state, headers)?;
-    verify_csrf(&caller, headers)?;
-    let batch: CaptureIngest = serde_json::from_slice(body)
-        .map_err(|_| ApiError::invalid_param("抓包上报体不是合法 JSON"))?;
-    if batch.items.is_empty() {
-        return Err(ApiError::invalid_param("items 不能为空"));
-    }
-    if batch.items.len() > MAX_INGEST_ITEMS {
-        return Err(ApiError::invalid_param(format!(
-            "单次上报最多 {MAX_INGEST_ITEMS} 条"
-        )));
-    }
-    let accepted = timed(state.ctx.backend.capture_ingest(batch)).await?;
-    Ok(json_ok(rid, json!({ "accepted": accepted })))
-}
-
-// ---------------------------------------------------------------------------
 // 会话（ticket → Cookie）
 // ---------------------------------------------------------------------------
 
@@ -1242,6 +1030,10 @@ fn console<B: Backend>(
         ),
         "/console/static/player-mail.js" => (
             include_str!("../static/player-mail.js"),
+            "text/javascript; charset=utf-8",
+        ),
+        "/console/static/capture.js" => (
+            include_str!("../static/capture.js"),
             "text/javascript; charset=utf-8",
         ),
         "/console/static/console.js" => (

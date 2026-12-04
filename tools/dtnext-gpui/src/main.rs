@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod backend;
+mod pages;
 mod service;
 
 use anyhow::{Context as _, Result, ensure};
@@ -92,41 +93,9 @@ enum ReportKind {
     AssetAudit,
     BuildTools,
     BuildSolver,
-    BackupPreview,
-    ImportPreview,
+    SavePreview,
     Mutation,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BackupAction {
-    Create,
-    Restore,
-    Delete,
-}
-struct BackupPlan {
-    action: BackupAction,
-    owner: u32,
-    uid: String,
-    id: String,
-    guard: Option<String>,
-    approved: bool,
-}
-impl BackupAction {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Create => "创建备份",
-            Self::Restore => "恢复备份（先备份当前档）",
-            Self::Delete => "仅删除备份，不删除存档",
-        }
-    }
-    fn kind(self) -> &'static str {
-        match self {
-            Self::Create => "backup-create",
-            Self::Restore => "backup-restore",
-            Self::Delete => "backup-delete",
-        }
-    }
-}
-
 struct HistoryLaunch {
     release: String,
     activity: String,
@@ -135,14 +104,6 @@ struct HistoryLaunch {
     rewards: bool,
     standalone: bool,
     verified: Option<(i64, String)>,
-}
-
-struct ImportPlan {
-    owner: u32,
-    uid: String,
-    file: PathBuf,
-    hash: Option<String>,
-    existed: bool,
 }
 
 struct Running {
@@ -160,10 +121,7 @@ struct Desktop {
     service_status: String,
     maxed: bool,
     allow_save_writes: bool,
-    backup_id: Entity<InputState>,
-    backup_plan: Option<BackupPlan>,
-    import_file: Entity<InputState>,
-    import_plan: Option<ImportPlan>,
+    saves: pages::saves::SavesPage,
     game_port: Entity<InputState>,
     manage_port: Entity<InputState>,
     regulation: Entity<InputState>,
@@ -240,10 +198,7 @@ impl Desktop {
             service_status: "未启动".into(),
             maxed: launch_value("MAXED") == "1",
             allow_save_writes: false,
-            backup_id: input(window, cx, "32 位备份 ID", empty.clone()),
-            backup_plan: None,
-            import_file: input(window, cx, "选择非 C 盘的存档 JSON", empty.clone()),
-            import_plan: None,
+            saves: pages::saves::SavesPage::new(window, cx),
             game_port: input(
                 window,
                 cx,
@@ -323,8 +278,8 @@ impl Desktop {
             Field::HistorySlot => &self.history_slot,
             Field::HistoryDay => &self.history_day,
             Field::PlayerUid => &self.player_uid,
-            Field::BackupId => &self.backup_id,
-            Field::ImportFile => &self.import_file,
+            Field::BackupId => &self.saves.backup_id,
+            Field::ImportFile => &self.saves.import_file,
             Field::RoomKey => &self.room_key,
             Field::Stage => &self.stage,
             Field::Roster => &self.roster,
@@ -455,8 +410,7 @@ impl Desktop {
         let (mut cmd, stem) = match kind {
             ReportKind::Inspection
             | ReportKind::RoomList
-            | ReportKind::BackupPreview
-            | ReportKind::ImportPreview
+            | ReportKind::SavePreview
             | ReportKind::Mutation => anyhow::bail!("诊断必须指定内部操作"),
             ReportKind::Solve => (
                 backend::app_command(&self.repo, "target/release/battle-solver.exe")?,
@@ -484,8 +438,7 @@ impl Desktop {
         match kind {
             ReportKind::Inspection
             | ReportKind::RoomList
-            | ReportKind::BackupPreview
-            | ReportKind::ImportPreview
+            | ReportKind::SavePreview
             | ReportKind::Mutation => unreachable!(),
             ReportKind::Solve => {
                 let release = self.release()?;
@@ -722,138 +675,6 @@ impl Desktop {
         }
     }
 
-    fn backup_command(
-        &self,
-        kind: &str,
-        uid: &str,
-        id: &str,
-        guard: Option<&str>,
-    ) -> Result<(std::process::Command, PathBuf)> {
-        ensure!(uid.len() <= 64 && history_key(uid), "请输入有效的目标 UID");
-        let service = self
-            .service
-            .as_ref()
-            .filter(|s| !s.stopping)
-            .context("请先启动本窗口的本机服务")?;
-        ensure!(
-            kind == "backups" || service.writable,
-            "该服务为只读，请停服后显式启用存档管理"
-        );
-        let mut cmd = backend::command(Path::new("pwsh.exe"), &self.repo);
-        cmd.args(["-NoLogo", "-NoProfile", "-File"])
-            .arg(path_text(&self.repo.join("scripts/gpui-desktop-read.ps1")))
-            .args([
-                "-Kind",
-                kind,
-                "-Key",
-                uid,
-                "-ServiceId",
-                &service.id().to_string(),
-                "-ManagePort",
-                &service.manage_port.to_string(),
-                "-ServiceWork",
-            ])
-            .arg(path_text(&service.work));
-        if !id.is_empty() {
-            cmd.args(["-BackupId", id]);
-        }
-        if let Some(guard) = guard {
-            ensure!(hex_token(guard, 64), "恢复预览无效");
-            cmd.args(["-Guard", guard]);
-        }
-        let scratch = backend::subdirs(&self.repo, &["tmp", "gpui-build"])?;
-        backend::scratch_environment(&mut cmd, &scratch);
-        Ok((cmd, backend::report_dir(&self.repo, "backups")?))
-    }
-
-    fn preview_backup(&mut self, action: Option<BackupAction>, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        self.backup_plan = None;
-        self.import_plan = None;
-        let uid = self.value(Field::PlayerUid, cx);
-        let id = if matches!(action, Some(BackupAction::Restore | BackupAction::Delete)) {
-            self.value(Field::BackupId, cx)
-        } else {
-            String::new()
-        };
-        let result = (|| -> Result<_> {
-            if matches!(action, Some(BackupAction::Restore | BackupAction::Delete)) {
-                ensure!(hex_token(&id, 32), "请输入备份列表里的 32 位备份 ID");
-            }
-            let owner = self
-                .service
-                .as_ref()
-                .filter(|s| !s.stopping)
-                .context("请先启动本窗口的本机服务")?;
-            ensure!(action.is_none() || owner.writable, "该服务为只读");
-            let kind = if action == Some(BackupAction::Restore) {
-                "backup-preview"
-            } else {
-                "backups"
-            };
-            let task = self.backup_command(kind, &uid, &id, None)?;
-            let plan = action.map(|action| BackupPlan {
-                action,
-                owner: owner.id(),
-                uid,
-                id,
-                guard: None,
-                approved: false,
-            });
-            Ok((task, plan))
-        })();
-        match result {
-            Ok(((cmd, dir), plan)) => {
-                let kind = if plan.is_some() {
-                    ReportKind::BackupPreview
-                } else {
-                    ReportKind::Inspection
-                };
-                self.backup_plan = plan;
-                self.start_command(cmd, dir, kind, cx);
-            }
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
-    fn commit_backup(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        let result = (|| -> Result<_> {
-            let plan = self.backup_plan.take().context("请先预览并核对备份操作")?;
-            ensure!(
-                plan.approved
-                    && self
-                        .service
-                        .as_ref()
-                        .is_some_and(|s| !s.stopping && s.writable && s.id() == plan.owner)
-                    && self.value(Field::PlayerUid, cx) == plan.uid
-                    && (plan.action == BackupAction::Create
-                        || self.value(Field::BackupId, cx) == plan.id),
-                "目标或服务已变化，请重新预览"
-            );
-            self.backup_command(
-                plan.action.kind(),
-                &plan.uid,
-                &plan.id,
-                plan.guard.as_deref(),
-            )
-        })();
-        match result {
-            Ok((cmd, dir)) => self.start_command(cmd, dir, ReportKind::Mutation, cx),
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
     fn copy_old_profile(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() || self.service.is_some() {
             return;
@@ -1014,78 +835,6 @@ impl Desktop {
         }
     }
 
-    fn import_save(&mut self, commit: bool, cx: &mut Context<Self>) {
-        if self.running.is_some() {
-            return;
-        }
-        self.backup_plan = None;
-        let prior = self.import_plan.take();
-        let result = (|| -> Result<_> {
-            let uid = self.value(Field::PlayerUid, cx);
-            let file = backend::local(&self.value(Field::ImportFile, cx))?;
-            ensure!(file.is_file(), "请选择已有存档 JSON");
-            let owner = self
-                .service
-                .as_ref()
-                .filter(|s| !s.stopping && s.writable)
-                .context("请先启用存档管理并启动本机服务")?
-                .id();
-            let plan = if commit {
-                let prior = prior.context("请先预览导入")?;
-                ensure!(
-                    prior.owner == owner
-                        && prior.uid == uid
-                        && prior.file == file
-                        && prior.hash.is_some(),
-                    "源文件、UID 或服务已变化，请重新预览"
-                );
-                prior
-            } else {
-                ImportPlan {
-                    owner,
-                    uid,
-                    file,
-                    hash: None,
-                    existed: false,
-                }
-            };
-            let kind = if !commit {
-                "import-preview"
-            } else if plan.existed {
-                "import-replace"
-            } else {
-                "import-create"
-            };
-            let (mut cmd, dir) = self.backup_command(kind, &plan.uid, "", None)?;
-            cmd.arg("-SaveFile").arg(path_text(&plan.file));
-            if let Some(hash) = &plan.hash {
-                cmd.args(["-SourceHash", hash]);
-            }
-            Ok((cmd, dir, plan))
-        })();
-        match result {
-            Ok((cmd, dir, plan)) => {
-                if !commit {
-                    self.import_plan = Some(plan);
-                }
-                self.start_command(
-                    cmd,
-                    dir,
-                    if commit {
-                        ReportKind::Mutation
-                    } else {
-                        ReportKind::ImportPreview
-                    },
-                    cx,
-                );
-            }
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
-    }
-
     fn poll(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(task) = self.running.as_ref() else {
             return false;
@@ -1145,67 +894,7 @@ impl Desktop {
                             self.history_launch = Some(plan);
                             Ok(preview(&r, 120))
                         }
-                        ReportKind::ImportPreview if status.success() => {
-                            let mut plan = self.import_plan.take().context("预览状态已失效")?;
-                            ensure!(
-                                r["uid"] == plan.uid && r["applied"] == false,
-                                "导入预览目标不匹配"
-                            );
-                            plan.hash = Some(
-                                r["sourceHash"]
-                                    .as_str()
-                                    .filter(|x| hex_token(x, 64))
-                                    .context("缺少源存档摘要")?
-                                    .to_owned(),
-                            );
-                            plan.existed = r["existed"].as_bool().context("缺少目标状态")?;
-                            self.import_plan = Some(plan);
-                            Ok(preview(&r, 120))
-                        }
-                        ReportKind::BackupPreview if status.success() => {
-                            let mut plan = self.backup_plan.take().context("预览状态已失效")?;
-                            match plan.action {
-                                BackupAction::Create => {
-                                    let entries =
-                                        r["entries"].as_array().context("备份清单不完整")?;
-                                    ensure!(
-                                        (entries.len() as u64) < r["limit"].as_u64().unwrap_or(0),
-                                        "备份位已满"
-                                    );
-                                    let id = r["nextId"]
-                                        .as_str()
-                                        .filter(|id| hex_token(id, 32))
-                                        .context("未生成备份 ID")?;
-                                    plan.id = id.to_owned();
-                                }
-                                BackupAction::Restore => {
-                                    ensure!(
-                                        r["canRestore"] == true
-                                            && r["uid"] == plan.uid
-                                            && r["backup"]["id"] == plan.id,
-                                        "当前档与备份相同、备份位不足或目标不匹配"
-                                    );
-                                    plan.guard = Some(
-                                        r["guard"]
-                                            .as_str()
-                                            .filter(|x| hex_token(x, 64))
-                                            .context("缺少恢复校验")?
-                                            .to_owned(),
-                                    );
-                                }
-                                BackupAction::Delete => {
-                                    ensure!(
-                                        r["entries"].as_array().is_some_and(|rows| rows
-                                            .iter()
-                                            .any(|b| b["id"] == plan.id)),
-                                        "备份不存在"
-                                    );
-                                }
-                            }
-                            plan.approved = true;
-                            self.backup_plan = Some(plan);
-                            Ok(preview(&r, 120))
-                        }
+                        ReportKind::SavePreview if status.success() => self.saves.finish_preview(&r),
                         ReportKind::RoomList if status.success() => {
                             self.room_cursor = r["nextCursor"]
                                 .as_str()
@@ -1283,8 +972,7 @@ impl Desktop {
         if self.running.is_some() {
             return;
         }
-        self.backup_plan = None;
-        self.import_plan = None;
+        self.saves.invalidate_preview();
         if let Some(service) = &mut self.service {
             service.stop();
             self.service_status = "正在正常停服并保存快照…".into();
@@ -1341,8 +1029,7 @@ impl Desktop {
                                     ui.output_dir = service.log.parent().map(Path::to_owned);
                                     ui.service = None;
                                     ui.room_cursor = None;
-                                    ui.backup_plan = None;
-                                    ui.import_plan = None;
+                                    ui.saves.invalidate_preview();
                                     cx.notify();
                                     false
                                 }
@@ -1368,12 +1055,6 @@ impl Desktop {
     }
 }
 
-fn hex_token(value: &str, n: usize) -> bool {
-    value.len() == n
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
 fn history_key(value: &str) -> bool {
     (1..=96).contains(&value.len())
         && value
@@ -1897,76 +1578,7 @@ impl Render for Desktop {
                     },
                 )),
             ),
-            Page::Backups => {
-                let ready = !busy && self.service.as_ref().is_some_and(|s| !s.stopping);
-                let writable = ready && self.service.as_ref().is_some_and(|s| s.writable);
-                let pending = self.backup_plan.as_ref().filter(|p| p.approved);
-                let import = self.import_plan.as_ref().filter(|p| p.hash.is_some());
-                let import_review = import
-                    .map(|p| {
-                        format!(
-                            "UID {}：{} · {}",
-                            p.uid,
-                            if p.existed {
-                                "先备份，再覆盖存档"
-                            } else {
-                                "创建新存档"
-                            },
-                            p.file.file_name().unwrap_or_default().to_string_lossy()
-                        )
-                    })
-                    .unwrap_or_else(|| "导入时请选择已有 JSON，预览后再确认。".into());
-                let review = pending
-                    .map(|p| format!("确认 UID {} · {} · {}", p.uid, p.action.label(), p.id))
-                    .unwrap_or_else(|| "先预览，再确认；恢复前会保留救援备份。".into());
-                card(
-                    "存档备份",
-                    "仅作用于此窗口启动的本机服务。写入需在启动前显式开启；导入和恢复前须退出游戏。",
-                )
-                .child(self.row("玩家 UID", Field::PlayerUid, None, cx))
-                .child(self.row("备份 ID", Field::BackupId, None, cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            button("backup-list", "列出备份", true, ready).on_click(
-                                cx.listener(|this, _, _, cx| this.preview_backup(None, cx)),
-                            ),
-                        )
-                        .children(
-                            [
-                                ("backup-new", "预览创建", BackupAction::Create),
-                                ("backup-recover", "预览恢复", BackupAction::Restore),
-                                ("backup-delete", "预览删除", BackupAction::Delete),
-                            ]
-                            .into_iter()
-                            .map(|(key, label, action)| {
-                                button(key, label, false, writable).on_click(cx.listener(
-                                    move |this, _, _, cx| this.preview_backup(Some(action), cx),
-                                ))
-                            }),
-                        ),
-                )
-                .child(div().text_color(rgb(MUTED)).child(review))
-                .child(
-                    button(
-                        "backup-confirm",
-                        "确认执行上述备份操作",
-                        true,
-                        writable && pending.is_some(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.commit_backup(cx))),
-                )
-                .child(self.row("导入源文件", Field::ImportFile, Some(("pick-import", false)), cx))
-                .child(div().text_color(rgb(MUTED)).child(import_review))
-                .child(div().flex().flex_wrap().gap_2()
-                    .child(button("save-import-preview", "预览导入 JSON", false, writable)
-                        .on_click(cx.listener(|this, _, _, cx| this.import_save(false, cx))))
-                    .child(button("save-import-commit", "确认按预览导入", true, writable && import.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.import_save(true, cx)))))
-            }
+            Page::Backups => self.render_saves(cx),
             Page::Client => card(
                 "客户端",
                 "只切换已有配置，不替换 DLL。私服模式要求签名与版本校验；请先正常退出游戏。",
