@@ -1,7 +1,7 @@
 //! 交易队列、出货、换配方与进度推进。
 
 use super::PlayerWorker;
-use crate::building_report::{advance_delivery_missions, assist_report_add_trading, assist_report_gold};
+use dtnext_rules::building_report::{advance_delivery_missions, assist_report_add_trading, assist_report_gold};
 use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;

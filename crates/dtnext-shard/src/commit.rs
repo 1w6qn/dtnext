@@ -21,7 +21,7 @@ fn initialize_current_building_skill_scope(
             package: resources.package.as_deref(),
         },
         now,
-        persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
+        dtnext_rules::building_timeline::CURRENT_VERSION,
     )
     .map(|_| ())
     .map_err(anyhow_to_shard)

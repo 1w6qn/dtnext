@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::building::{self, BuildingTickResources};
-use super::persist::BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE;
+use dtnext_rules::building_timeline::CURRENT_VERSION;
 
 mod orundum;
 pub use orundum::OrundumPlan;
@@ -312,7 +312,7 @@ impl Model<'_> {
             state,
             self.tick,
             ts,
-            BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
+            CURRENT_VERSION,
         )?;
         Ok(())
     }
@@ -1541,7 +1541,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         &mut state,
         tick,
         start,
-        BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE,
+        CURRENT_VERSION,
     )?;
     let opening_drones = drone_balance(&mut state);
     let budget = if options.drain_natural_drones {
