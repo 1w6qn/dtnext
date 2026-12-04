@@ -8,8 +8,7 @@ use tokio::net::TcpListener;
 mod activity_history;
 mod listeners;
 mod version_test_account;
-mod manage_backend;
-mod manage_catalog;
+mod management;
 mod resources;
 
 fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<'_>, time: i64)
@@ -517,7 +516,7 @@ async fn main() -> anyhow::Result<()> {
         cfg.capture.capacity,
         cfg.capture.max_body_bytes,
     );
-    let backend = manage_backend::RouterBackend::new(&router, capture.clone());
+    let backend = management::backend::RouterBackend::new(&router, capture.clone());
     let listeners = listeners::GameListeners::bind(game_address.ip(), &cfg).await?;
     let state = dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
@@ -580,7 +579,7 @@ async fn main() -> anyhow::Result<()> {
                     ctx.lua_console_game_port = Some(game_address.port());
                 }
                 if let Some(package) = manage_package.as_deref() {
-                    ctx.catalog = manage_catalog::from_package(package);
+                    ctx.catalog = management::catalog::from_package(package);
                 }
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let spawn = std::thread::Builder::new()

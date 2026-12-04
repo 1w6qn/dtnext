@@ -1,5 +1,5 @@
 //! Signed metadata for the explicitly managed Lua plugin repository.
-use crate::plugin_catalog::{self as signing, require, Result};
+use super::catalog::{self as signing, require, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
