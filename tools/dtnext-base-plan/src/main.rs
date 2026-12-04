@@ -99,7 +99,9 @@ fn main() -> Result<()> {
     let report = if args.compare.is_empty() {
         let mut options = load_options(args.config.as_deref())?;
         args.apply_overrides(&mut options);
-        planner::solve(&state, &package, options)?
+        planner::solve(&state, &package, options, true)?
+            .details
+            .expect("requested a full plan")
     } else {
         comparison::run(
             &args,

@@ -79,9 +79,12 @@ impl WeeklyVisits {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Shift {
+    #[serde(rename = "from")]
     pub start: i64,
+    #[serde(rename = "through")]
     pub end: i64,
     pub visit_at_start: bool,
     pub visit_at_end: bool,
