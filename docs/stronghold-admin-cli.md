@@ -1,6 +1,6 @@
 # 卫戍协议管理员 CLI
 
-构建：`cargo build -p dtnext-bin --bin dtnext --bin dtnext-admin`。服务端要启用管理监听，并加载卫戍协议配置和房间库。CLI 默认连 `127.0.0.1:8444`，从 `run/admin-token` 读取现有 token；自定义用 `--addr`、`--token-file`。只接受回环 IP，远程部署可用本地转发，不会把 token 发送到外网。不要把 token 作为命令行参数。
+构建：`cargo build -p dtnext-bin -p dtnext-manage --bin dtnext --bin dtnext-admin`。服务端要启用管理监听，并加载卫戍协议配置和房间库。CLI 默认连 `127.0.0.1:8444`，从 `run/admin-token` 读取现有 token；自定义用 `--addr`、`--token-file`。只接受回环 IP，远程部署可用本地转发，不会把 token 发送到外网。不要把 token 作为命令行参数。
 
 ~~~powershell
 dtnext-admin stronghold rooms --limit 20
