@@ -18,7 +18,7 @@ JSON 按 **主题 ID → 层号（键用字符串）→ 覆盖字段** 组织。
 | `vertical_edge_percent` | `0` 到 `100`。调节同列相邻节点之间双向锁路的概率。适用于 `rogue_1` 第 2–5 层以及 `rogue_2` / `rogue_3` 全部层；保留原本允许纵向边的列和层尾限制。 |
 | `node_weight_multipliers` | 节点名称到整数倍率 `1` 到 `100` 的映射，未填写的节点倍率为 `1`。只修改当前随机候选池的相对权重，例如 `{"incident": 3, "battle_elite": 2}`；不能增添新候选、关闭节点或改变固定节点。主题的距离条件、数量上限与必现规则继续生效。 |
 
-节点名称使用小写下划线，例如 `battle_normal`、`battle_elite`、`incident`、`treasure`、`rest`、`battle_shop`。具体候选以 [地图生成模块](../../crates/dtnext-rules/src/rlv2_map.rs)及其子模块 中的 `column_weights`、`ANY4` 和 `ROGUE6_*_TYPES` / `ROGUE6_F1_*` 为准，不在对应层随机池内的节点会被拒绝。`rogue_5` 没有可覆盖的随机节点池；`rogue_6` 仅调随机节点权重，不改固定网格，也不补齐现有网格移动和层推进限制。
+节点名称使用小写下划线，例如 `battle_normal`、`battle_elite`、`incident`、`treasure`、`rest`、`battle_shop`。具体候选以 [地图生成模块](../../crates/dtnext-rules/src/rlv2/map.rs)及其子模块 中的 `column_weights`、`ANY4` 和 `ROGUE6_*_TYPES` / `ROGUE6_F1_*` 为准，不在对应层随机池内的节点会被拒绝。`rogue_5` 没有可覆盖的随机节点池；`rogue_6` 仅调随机节点权重，不改固定网格，也不补齐现有网格移动和层推进限制。
 
 配置只影响**重启后新建的对局**。建局时把该主题配置快照写入 `dnExt.rlv2.run.mapConfigV1` 与建局 WAL；后续进层从该快照取配置，不读取当前文件。已有对局和不带配置的旧建局记录继续使用内置规则。自定义迷雾层的真实节点落在 `dnExt.rlv2.truth`，客户端仍走既有迷雾投影。关卡仍从内容包选取，未增加客户端字段或改动 HTTP 契约。
 

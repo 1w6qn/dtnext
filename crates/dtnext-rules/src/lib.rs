@@ -9,7 +9,6 @@ pub mod ext;
 mod random;
 pub mod reset;
 pub mod rlv2;
-pub use rlv2::{map as rlv2_map, pools as rlv2_pools, settle as rlv2_settle};
 pub mod save_repair;
 pub mod mail;
 pub mod social;
