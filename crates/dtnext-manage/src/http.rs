@@ -1024,6 +1024,10 @@ fn console<B: Backend>(
             include_str!("../static/modules.js"),
             "text/javascript; charset=utf-8",
         ),
+        "/console/static/players.js" => (
+            include_str!("../static/players.js"),
+            "text/javascript; charset=utf-8",
+        ),
         "/console/static/player-backup.js" => (
             include_str!("../static/player-backup.js"),
             "text/javascript; charset=utf-8",

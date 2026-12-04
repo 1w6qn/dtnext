@@ -1,6 +1,6 @@
 "use strict";
 
-const backups = {uid: null, revision: 0, busy: false, pending: new Map(), entries: []};
+const backups = {revision: 0, busy: false, pending: new Map(), entries: []};
 
 function backupPath(uid) {
   return "/players/" + encodeURIComponent(uid) + "/backups";
@@ -13,7 +13,7 @@ function backupWrite(uid, data) {
 }
 
 function syncBackupControls() {
-  const writable = state.readonly === false && backups.uid !== null;
+  const writable = playerPage.writable && playerPage.selection.uid !== null;
   $("backupForm").hidden = !writable;
   $("backupCreate").disabled = backups.busy;
   for (const button of $("backupRows").querySelectorAll("button")) {
@@ -23,7 +23,6 @@ function syncBackupControls() {
 }
 
 function closeBackups() {
-  backups.uid = null;
   backups.revision++;
   backups.entries = [];
   $("playerBackups").hidden = true;
@@ -32,9 +31,9 @@ function closeBackups() {
   setText("backupStatus", "");
 }
 
-function openBackups(uid) {
+function openBackups() {
   closeBackups();
-  backups.uid = uid;
+  const {uid} = playerPage.selection;
   $("playerBackups").hidden = false;
   $("backupLabel").value = backups.pending.get(uid)?.label ?? "";
   syncBackupControls();
@@ -51,11 +50,14 @@ function backupButton(action, label, id) {
 }
 
 async function loadBackups() {
-  if (!backups.uid) return;
+  const visit = playerPage.visit;
+  const {uid} = playerPage.selection;
+  if (!visit || !uid) return;
   const revision = ++backups.revision;
+  const current = () => visit === playerPage.visit && revision === backups.revision;
   try {
-    const result = await request(backupPath(backups.uid));
-    if (revision !== backups.revision) return;
+    const result = await request(backupPath(uid));
+    if (!current()) return;
     backups.entries = result.entries;
     const rows = result.entries.map((entry) => {
       const row = document.createElement("tr");
@@ -71,7 +73,7 @@ async function loadBackups() {
     setText("backupStatus", result.entries.length + " / " + result.limit + " 个备份位。恢复需要一个空位留作自动备份。");
     syncBackupControls();
   } catch (error) {
-    if (revision !== backups.revision || error.name === "AbortError") return;
+    if (!current() || error.name === "AbortError") return;
     if (error.auth) handle(error);
     else setText("backupStatus", error.message);
   }
@@ -81,20 +83,17 @@ function backupId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function stillOnBackup(uid) {
-  return state.page === "players" && uid === backups.uid && state.readonly === false;
-}
-
 async function runBackup(work) {
-  const uid = backups.uid;
-  if (!uid || !stillOnBackup(uid) || backups.busy) return;
+  const selection = playerPage.selection;
+  const {uid} = selection;
+  if (!uid || !playerPage.canWrite(selection) || backups.busy) return;
   backups.busy = true;
   syncBackupControls();
   try {
-    await work(uid);
+    await work(selection);
   } catch (error) {
     handle(error);
-    if (uid === backups.uid) loadBackups();
+    if (uid === playerPage.selection.uid) loadBackups();
   } finally {
     backups.busy = false;
     syncBackupControls();
@@ -105,7 +104,8 @@ function bindBackups() {
   $("backupRefresh").addEventListener("click", loadBackups);
   $("backupForm").addEventListener("submit", (event) => {
     event.preventDefault();
-    runBackup(async (uid) => {
+    runBackup(async (selection) => {
+      const {uid} = selection;
       const label = $("backupLabel").value.trim();
       let create = backups.pending.get(uid);
       if (create && create.label !== label) {
@@ -119,7 +119,7 @@ function bindBackups() {
         const result = await backupWrite(uid, create);
         backups.pending.delete(uid);
         toast(result.alreadyCreated ? "已确认备份存在" : "已创建备份");
-        if (uid === backups.uid) {
+        if (uid === playerPage.selection.uid) {
           $("backupForm").reset();
           loadBackups();
         }
@@ -134,18 +134,19 @@ function bindBackups() {
     if (!button || button.disabled) return;
     const entry = backups.entries.find((item) => item.id === button.dataset.id);
     if (!entry) return;
-    runBackup(async (uid) => {
+    runBackup(async (selection) => {
+      const {uid} = selection;
       if (button.dataset.action === "delete") {
         const approved = await confirmAction("删除备份", "UID：" + uid + "\n备份：" + (entry.label || "手动备份") +
           "\n创建时间：" + catalogTime(entry.createdAt) + "\n只删除这份备份，不改变当前存档。", "删除备份", true);
-        if (!approved || !stillOnBackup(uid)) return;
+        if (!approved || !playerPage.canWrite(selection)) return;
         await backupWrite(uid, {action:"delete", id:entry.id});
         toast("备份已删除");
-        if (uid === backups.uid) loadBackups();
+        if (uid === playerPage.selection.uid) loadBackups();
         return;
       }
       const preview = await backupWrite(uid, {action:"preview", id:entry.id});
-      if (!stillOnBackup(uid)) return;
+      if (!playerPage.canWrite(selection)) return;
       if (preview.equal || !preview.canRestore) {
         toast(preview.equal ? "当前存档和这份备份一致" : "请先腾出一个备份位", !preview.equal);
         return;
@@ -155,10 +156,10 @@ function bindBackups() {
       const summary = "UID：" + preview.uid + "\n备份：" + (preview.backup.label || "手动备份") +
         " · " + catalogTime(preview.backup.createdAt) + "\n" + partitions +
         "\n请先退出客户端。恢复会自动保留当前存档，不会回退邮件、社交或支付记录。";
-      if (!await confirmAction("恢复玩家存档", summary, "恢复存档", true) || !stillOnBackup(uid)) return;
+      if (!await confirmAction("恢复玩家存档", summary, "恢复存档", true) || !playerPage.canWrite(selection)) return;
       const result = await backupWrite(uid, {action:"restore", id:entry.id, guard:preview.guard});
       toast(result.applied ? "存档已恢复，已保留恢复前备份" : "无需恢复");
-      if (uid === backups.uid) await openPlayer(uid, false);
+      await playerPage.refresh(uid);
     });
   });
 }

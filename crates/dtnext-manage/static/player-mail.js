@@ -1,14 +1,15 @@
 "use strict";
 
-const mailView = {revision: 0, offset: 0, next: 0, uid: null, busy: false, pending: new Map()};
+const mailView = {revision: 0, offset: 0, next: 0, busy: false, pending: new Map()};
 
 function mailPath(uid, action) {
   return "/players/" + encodeURIComponent(uid) + "/mails/" + action;
 }
 
 function syncMailCompose() {
-  const pending = state.uid && mailView.pending.has(state.uid);
-  $("mailCompose").hidden = state.readonly !== false || !state.uid;
+  const {uid} = playerPage.selection;
+  const pending = uid && mailView.pending.has(uid);
+  $("mailCompose").hidden = !playerPage.writable || !uid;
   $("mailForm").hidden = Boolean(pending);
   $("mailRetry").hidden = !pending;
   $("mailRetryBtn").disabled = mailView.busy;
@@ -17,7 +18,6 @@ function syncMailCompose() {
 
 function closeOperatorMail() {
   mailView.revision++;
-  mailView.uid = null;
   $("operatorMail").hidden = true;
   $("mailCompose").open = false;
   $("mailForm").reset();
@@ -26,9 +26,8 @@ function closeOperatorMail() {
   $("mailPrev").disabled = $("mailNext").disabled = true;
 }
 
-function openOperatorMail(uid) {
+function openOperatorMail() {
   closeOperatorMail();
-  mailView.uid = uid;
   mailView.offset = 0;
   $("operatorMail").hidden = false;
   syncMailCompose();
@@ -36,15 +35,18 @@ function openOperatorMail(uid) {
 }
 
 async function loadOperatorMail() {
-  const {uid, offset} = mailView;
-  if (!uid) return;
+  const visit = playerPage.visit;
+  const {uid} = playerPage.selection;
+  const {offset} = mailView;
+  if (!visit || !uid) return;
   const revision = ++mailView.revision;
+  const current = () => visit === playerPage.visit && revision === mailView.revision;
   $("mailRows").replaceChildren();
   $("mailPrev").disabled = $("mailNext").disabled = true;
   setText("mailStatus", "正在读取邮箱…");
   try {
     const data = await request(mailPath(uid, "inbox?offset=" + offset));
-    if (revision !== mailView.revision) return;
+    if (!current()) return;
     const nodes = data.entries.map((entry) => {
       const details = document.createElement("details");
       const summary = document.createElement("summary");
@@ -66,7 +68,7 @@ async function loadOperatorMail() {
     $("mailPrev").disabled = offset === 0;
     $("mailNext").disabled = offset + data.limit >= data.total;
   } catch (error) {
-    if (revision !== mailView.revision || error.name === "AbortError") return;
+    if (!current() || error.name === "AbortError") return;
     if (error.auth) handle(error);
     else setText("mailStatus", error.message);
   }
@@ -81,7 +83,7 @@ async function sendOperatorMail(uid, pending) {
     const receipt = await request(mailPath(uid, "send"), mailOptions(pending));
     mailView.pending.delete(uid);
     toast((receipt.alreadySent ? "已确认此前发送" : "邮件已发送") + " · #" + receipt.id);
-    if (uid === mailView.uid) {
+    if (uid === playerPage.selection.uid) {
       $("mailForm").reset();
       mailView.offset = 0;
       loadOperatorMail();
@@ -96,8 +98,9 @@ async function sendOperatorMail(uid, pending) {
 
 async function previewOperatorMail(event) {
   event.preventDefault();
-  const {uid} = mailView;
-  if (!uid || mailView.busy || state.readonly !== false || mailView.pending.has(uid)) return;
+  const selection = playerPage.selection;
+  const {uid} = selection;
+  if (!uid || mailView.busy || !playerPage.canWrite(selection) || mailView.pending.has(uid)) return;
   const items = [];
   for (const line of $("mailItems").value.split("\n").map(line => line.trim()).filter(Boolean)) {
     const fields = line.split(/\s+/);
@@ -112,12 +115,12 @@ async function previewOperatorMail(event) {
   syncMailCompose();
   try {
     const preview = await request(mailPath(uid, "preview"), mailOptions({draft}));
-    if (uid !== mailView.uid || state.page !== "players" || state.readonly !== false) return;
+    if (!playerPage.canWrite(selection)) return;
     const normalized = preview.draft;
     const attachments = normalized.items.map(item => (item.name || item.id) + " [" + item.id + "] × " + item.count).join("、");
     const summary = "目标 UID：" + normalized.uid + "\n标题：" + normalized.subject + "\n有效期：" + normalized.expireDays + " 天" +
       "\n附件：" + (attachments || "无") + "\n正文：" + (normalized.content || "无");
-    if (!await confirmAction("确认发送定向邮件", summary, "发送邮件", false) || mailView.uid !== uid || state.page !== "players" || state.readonly !== false) return;
+    if (!await confirmAction("确认发送定向邮件", summary, "发送邮件", false) || !playerPage.canWrite(selection)) return;
     const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
     const pending = {draft, key, digest:preview.digest};
     mailView.pending.set(uid, pending);
@@ -142,9 +145,10 @@ function bindOperatorMail() {
   });
   $("mailForm").addEventListener("submit", previewOperatorMail);
   $("mailRetryBtn").addEventListener("click", async () => {
-    const {uid} = mailView;
+    const selection = playerPage.selection;
+    const {uid} = selection;
     const pending = mailView.pending.get(uid);
-    if (!pending || mailView.busy || state.readonly !== false) return;
+    if (!pending || mailView.busy || !playerPage.canWrite(selection)) return;
     mailView.busy = true;
     syncMailCompose();
     try { await sendOperatorMail(uid, pending); }

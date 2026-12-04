@@ -7,11 +7,6 @@ const state = {
   requests: new AbortController(),
   overviewTimer: 0,
   overviewLoading: false,
-  playerRequest: 0,
-  partitionRequest: 0,
-  uid: null,
-  readonly: null,
-  luaGrant: 0,
 };
 const pages = Array.from(document.querySelectorAll("[data-page]"));
 const numberFormat = new Intl.NumberFormat("zh-CN");
@@ -61,7 +56,7 @@ function handle(error) {
 }
 
 function showLogin(message = "") {
-  clearLuaGrant();
+  playerPage.reset();
   state.requests.abort();
   clearInterval(state.overviewTimer);
   capturePage.setActive(false);
@@ -134,16 +129,8 @@ async function logout() {
 function resetWorkspace() {
   resetModules();
   state.page = null;
-  closePlayer();
+  playerPage.reset();
   capturePage.reset();
-  $("searchForm").reset();
-  $("saveImportForm").reset();
-  $("saveImportForm").hidden = true;
-  $("saveImportReadonly").hidden = true;
-  $("saveImportStatus").hidden = true;
-  setImportOpen(false);
-  setText("playerCount", "");
-  $("playerRows").replaceChildren(rowMessage(2, "输入 UID 以查找玩家"));
   for (const id of ["cardPlayers", "cardShards", "cardStore", "cardSessions", "cardVersion", "uptime", "readonlyText"]) {
     setText(id, "—");
   }
@@ -168,6 +155,7 @@ function showPage(focus = false) {
   }
   setText("currentPage", active.textContent);
   document.title = active.textContent + " · DoctorateNext";
+  playerPage.setActive(page === "players");
   capturePage.setActive(page === "capture");
   if (page === "catalog") loadCatalog();
   if (page === "system") loadSystem();
@@ -214,11 +202,7 @@ function renderOverview(overview) {
   $("cardStore").className = overview.storeDegraded ? "warn" : "ok";
   setText("uptime", formatUptime(overview.uptimeSec));
   setText("readonlyText", overview.readonly ? "只读" : "可写");
-  state.readonly = overview.readonly;
-  syncMailCompose();
-  syncBackupControls();
-  $("saveImportForm").hidden = overview.readonly;
-  $("saveImportReadonly").hidden = !overview.readonly;
+  playerPage.setReadonly(overview.readonly);
   setText("shardCount", "共 " + numberFormat.format(overview.shardCount) + " 个分片");
   setHealth(overview.storeDegraded ? "存储降级" : "存储正常", overview.storeDegraded ? "err" : "ok");
   setText("overviewUpdated", "更新于 " + timeFormat.format(Date.now()) + " · 每 10 秒刷新");
@@ -300,198 +284,6 @@ function selectRow(id, key, selected) {
   return previous;
 }
 
-async function searchPlayers(event) {
-  event.preventDefault();
-  const button = $("searchBtn");
-  if (button.disabled) return;
-  const query = new URLSearchParams({ q: $("qInput").value.trim(), limit: "50" });
-  closePlayer();
-  setText("playerCount", "");
-  $("playerRows").replaceChildren(rowMessage(2, "正在搜索…"));
-  button.disabled = true;
-  try {
-    const result = await request("/players?" + query);
-    const rows = result.items.map((player) => {
-      const tr = document.createElement("tr");
-      tr.dataset.uid = player.uid;
-      tr.append(actionCell(player.uid, "detailPanel"), cell(player.shard, "number"));
-      return tr;
-    });
-    const empty = result.truncated ? "当前样本中没有匹配的玩家" : "没有匹配的玩家";
-    $("playerRows").replaceChildren(...(rows.length ? rows : [rowMessage(2, empty)]));
-    setText("playerCount", result.truncated
-      ? "显示 " + rows.length + " 条 · 搜索范围受限"
-      : "共 " + numberFormat.format(result.total) + " 条");
-  } catch (error) {
-    if (!error.auth && error.name !== "AbortError") {
-      $("playerRows").replaceChildren(rowMessage(2, "搜索失败，请重试"));
-    }
-    handle(error);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function closePlayer(focus = false) {
-  const previous = selectRow("playerRows", "uid", null);
-  state.playerRequest += 1;
-  state.partitionRequest += 1;
-  state.uid = null;
-  $("detailPanel").hidden = true;
-  closeOperatorMail();
-  closeBackups();
-  clearLuaGrant();
-  if (focus) (previous || $("qInput")).focus();
-}
-
-async function openPlayer(uid, focus = true) {
-  const selection = ++state.playerRequest;
-  try {
-    const player = await request("/players/" + encodeURIComponent(uid));
-    if (selection !== state.playerRequest) return;
-    state.uid = player.uid;
-    state.partitionRequest += 1;
-    $("saveImportUid").value = player.uid;
-    $("detailPanel").hidden = false;
-    clearLuaGrant();
-    checkLuaGrant(player.uid);
-    setText("detailUid", player.uid);
-    setText("detailShard", player.shard);
-    setText("detailVersion", player.version);
-    setText("partitionMeta", "");
-    setText("partitionView", "选择分区以查看内容");
-    const partitions = player.partitions || [];
-    renderPartitions(partitions);
-    $("buildingFastForward").hidden = state.readonly !== false || !partitions.includes("building");
-    setText("buildingFastForwardStatus", "");
-    $("buildingFastForwardButton").disabled = false;
-    openBackups(player.uid);
-    openOperatorMail(player.uid);
-    selectRow("playerRows", "uid", player.uid);
-    if (focus && state.page === "players") $("playerDetailTitle").focus();
-  } catch (error) {
-    handle(error);
-  }
-}
-
-const partitionGroups = [
-  ["账号与社交", ["status", "social", "nameCard", "avatar", "setting", "birthday"]],
-  ["干员与物资", ["troop", "inventory", "consumable", "gacha", "skin", "shop"]],
-  ["基建", ["building", "diyPreset"]],
-  ["关卡与进度", ["dungeon", "story", "mission", "medal", "activity", "rlv2", "sandbox", "campaign", "tower"]],
-  ["邮件与通知", ["mail", "mailbox", "pushFlags"]],
-];
-const groupByPartition = new Map(partitionGroups.flatMap(([label, keys]) => keys.map((key) => [key, label])));
-
-function renderPartitions(partitions) {
-  const entries = [...partitionGroups.map(([name]) => name), "其他分区"].flatMap((name) => {
-    const keys = partitions.filter((key) => (groupByPartition.get(key) || "其他分区") === name);
-    if (!keys.length) return [];
-    const heading = document.createElement("li");
-    heading.className = "partition-group muted";
-    heading.textContent = name;
-    return [heading, ...keys.map(partitionButton)];
-  });
-  if (!entries.length) {
-    const li = document.createElement("li");
-    li.className = "muted";
-    li.textContent = "暂无分区";
-    entries.push(li);
-  }
-  $("partitionList").replaceChildren(...entries);
-}
-
-function partitionButton(key) {
-  const li = document.createElement("li");
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = key;
-  button.dataset.key = key;
-  button.setAttribute("aria-pressed", "false");
-  li.append(button);
-  return li;
-}
-
-async function loadPartition(button) {
-  const selection = ++state.partitionRequest;
-  const key = button.dataset.key;
-  for (const item of $("partitionList").querySelectorAll("button")) {
-    item.setAttribute("aria-pressed", String(item === button));
-  }
-  setText("partitionMeta", key);
-  setText("partitionView", "正在读取分区…");
-  try {
-    const path = "/players/" + encodeURIComponent(state.uid) + "/partitions/" + encodeURIComponent(key);
-    const data = await request(path);
-    if (selection !== state.partitionRequest) return;
-    setText("partitionView", data.json == null ? (data.textPreview || "（空内容）") : JSON.stringify(data.json, null, 2));
-    setText("partitionMeta", key + " · " + formatBytes(data.rawLen));
-  } catch (error) {
-    if (selection === state.partitionRequest && !error.auth && error.name !== "AbortError") {
-      setText("partitionView", error.message);
-    } else {
-      handle(error);
-    }
-  }
-}
-
-async function fastForwardBuilding(event) {
-  event.preventDefault();
-  const uid = state.uid;
-  const selection = state.playerRequest;
-  const deltaTime = $("buildingDelta").valueAsNumber;
-  const button = $("buildingFastForwardButton");
-  const isCurrent = () => state.uid === uid && state.playerRequest === selection;
-  if (!uid || button.disabled || state.readonly !== false || !Number.isInteger(deltaTime) ||
-      deltaTime < 1 || deltaTime > 86400) return;
-  button.disabled = true;
-  const path = "/players/" + encodeURIComponent(uid) + "/building/fast-forward";
-  const send = (body) => request(path, {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
-  });
-  let submitted = false;
-  try {
-    setText("buildingFastForwardStatus", "正在读取快进序号…");
-    const preview = await send({deltaTime});
-    if (!isCurrent()) return;
-    if (preview.uid !== uid || preview.applied !== false || !Number.isSafeInteger(preview.serial)) {
-      throw new Error("未收到有效的快进预览");
-    }
-    const confirmed = await confirmAction("基建快进",
-      "将 UID " + uid + " 的基建推进 " + numberFormat.format(deltaTime) + " 秒。此操作会保存进度，不修改其他玩法时钟。",
-      "确认快进", false);
-    if (!isCurrent()) return;
-    if (!confirmed) {
-      setText("buildingFastForwardStatus", "已取消");
-      return;
-    }
-    submitted = true;
-    const result = await send({deltaTime, expectedSerial: preview.serial});
-    if (!isCurrent()) return;
-    if (result.uid !== uid || result.applied !== true || result.serial !== preview.serial + 1) {
-      throw new Error("未收到有效的快进回执");
-    }
-    setText("buildingFastForwardStatus", "已快进 " + numberFormat.format(deltaTime) + " 秒，重新进入基建可刷新。");
-    const partition = $("partitionList").querySelector('button[data-key="building"]');
-    if (partition?.getAttribute("aria-pressed") === "true") void loadPartition(partition);
-  } catch (error) {
-    if (!isCurrent()) return;
-    if (error.auth) handle(error);
-    else if (error.name !== "AbortError") {
-      setText("buildingFastForwardStatus", submitted
-        ? "未确认快进结果。请先查看基建进度，不要立即重复提交。"
-        : error.message);
-    }
-  } finally {
-    if (isCurrent()) button.disabled = false;
-  }
-}
-
-function setImportOpen(open) {
-  $("saveImportToggle").setAttribute("aria-expanded", String(open));
-  $("saveImportPanel").hidden = !open;
-}
-
 function confirmAction(title, message, label, danger) {
   const dialog = $("confirmDialog");
   if (dialog.open) return Promise.resolve(false);
@@ -506,50 +298,6 @@ function confirmAction(title, message, label, danger) {
   });
 }
 
-function importStatus(message, error = false) {
-  const status = $("saveImportStatus");
-  status.classList.toggle("error", error);
-  status.textContent = message;
-  status.hidden = false;
-}
-
-async function importSave(event) {
-  event.preventDefault();
-  const uid = $("saveImportUid").value.trim();
-  const file = $("saveImportFile").files[0];
-  const button = $("saveImportBtn");
-  if (!uid || !file || button.disabled) return;
-  if (!state.csrf) {
-    importStatus("请重新登录管理控制台后再导入。", true);
-    return;
-  }
-  button.disabled = true;
-  importStatus("正在读取预览…");
-  try {
-    const path = "/players/" + encodeURIComponent(uid) + "/import-save?mode=";
-    const options = { method: "POST", headers: { "Content-Type": "application/json" }, body: file };
-    const preview = await request(path + "preview", options);
-    const action = preview.existed ? "覆盖存档" : "创建存档";
-    const source = [preview.nickname, preview.sourceUid && ("官服 UID " + preview.sourceUid),
-      preview.level != null && ("Lv." + preview.level)].filter(Boolean).join(" · ");
-    const message = "目标私服 UID " + preview.uid + "\n来源 " + (source || file.name);
-    if (state.page !== "players" || !await confirmAction("确认" + action, message, action, preview.existed)) {
-      importStatus("已取消导入。");
-      return;
-    }
-    importStatus("正在导入…");
-    await request(path + (preview.existed ? "replace" : "create"), options);
-    $("saveImportFile").value = "";
-    importStatus("已导入到私服 UID " + uid + "。请重新登录游戏以加载存档。");
-    if (state.uid === uid) await openPlayer(uid, false);
-  } catch (error) {
-    if (error.auth || error.name === "AbortError") handle(error);
-    else importStatus(error.message || "导入失败", true);
-  } finally {
-    button.disabled = false;
-  }
-}
-
 $("themeBtn").addEventListener("click", () => {
   const dark = document.documentElement.dataset.theme !== "dark";
   localStorage.setItem("dtnext-admin-theme", dark ? "dark" : "light");
@@ -562,67 +310,8 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
 });
 window.addEventListener("hashchange", () => showPage(true));
 $("loginForm").addEventListener("submit", login);
-function clearLuaGrant() {
-  state.luaGrant++;
-  $("luaGrantPanel").hidden = $("luaGrantCode").hidden = true;
-  $("luaGrantCode").value = "";
-  $("luaGrantBtn").disabled = false;
-  setText("luaGrantStatus", "");
-}
-
-async function checkLuaGrant(uid) {
-  if (state.readonly !== false) return;
-  const marker = state.luaGrant;
-  try {
-    const config = await request("/config");
-    if (marker === state.luaGrant && uid === state.uid) $("luaGrantPanel").hidden = !config.luaConsoleWrite;
-  } catch (error) {
-    if (marker === state.luaGrant) handle(error);
-  }
-}
-
-$("luaGrantBtn").addEventListener("click", async () => {
-  const uid = state.uid, marker = state.luaGrant;
-  if (!uid || $("luaGrantPanel").hidden || $("luaGrantBtn").disabled) return;
-  $("luaGrantBtn").disabled = true;
-  try {
-    const result = await request("/players/" + encodeURIComponent(uid) + "/lua-console-grant", {method:"POST"});
-    if (marker !== state.luaGrant) return;
-    $("luaGrantCode").value = result.grantToken;
-    $("luaGrantCode").hidden = false;
-    $("luaGrantCode").focus();
-    $("luaGrantCode").select();
-    setText("luaGrantStatus", "仅限该 UID 调整一次龙门币，5 分钟内有效。请勿公开授权码。");
-    setTimeout(() => {
-      if (marker !== state.luaGrant || $("luaGrantCode").value !== result.grantToken) return;
-      $("luaGrantCode").value = "";
-      $("luaGrantCode").hidden = true;
-      setText("luaGrantStatus", "授权码已过期。");
-    }, result.expiresIn * 1000);
-  } catch (error) {
-    if (marker === state.luaGrant) handle(error);
-  } finally {
-    if (marker === state.luaGrant) $("luaGrantBtn").disabled = false;
-  }
-});
 $("logoutBtn").addEventListener("click", logout);
 $("refreshBtn").addEventListener("click", () => refreshOverview(true));
-$("searchForm").addEventListener("submit", searchPlayers);
-$("saveImportToggle").addEventListener("click", () => {
-  setImportOpen($("saveImportPanel").hidden);
-  if (!$("saveImportPanel").hidden && !$("saveImportForm").hidden) $("saveImportUid").focus();
-});
-$("saveImportForm").addEventListener("submit", importSave);
-$("playerRows").addEventListener("click", (event) => {
-  const row = event.target.closest("tr[data-uid]");
-  if (row) openPlayer(row.dataset.uid);
-});
-$("closePlayerBtn").addEventListener("click", () => closePlayer(true));
-$("buildingFastForward").addEventListener("submit", fastForwardBuilding);
-$("partitionList").addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-key]");
-  if (button && state.uid) loadPartition(button);
-});
 async function boot() {
   try {
     const overview = await request("/overview");
@@ -634,7 +323,6 @@ async function boot() {
   }
 }
 bindModules();
-bindOperatorMail();
-bindBackups();
+playerPage.bind(() => Boolean(state.csrf));
 capturePage.bind();
 boot();
