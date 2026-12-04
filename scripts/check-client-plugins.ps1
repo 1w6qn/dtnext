@@ -4,7 +4,7 @@ param([string]$GameDir)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'lib/DesktopClient.ps1')
+. (Join-Path $PSScriptRoot 'lib/desktop/client.ps1')
 
 $dir = if ($GameDir) {
     Get-DesktopArknightsDirectory $GameDir

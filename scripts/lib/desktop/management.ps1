@@ -1,8 +1,8 @@
 #requires -Version 7.0
-. (Join-Path $PSScriptRoot 'DesktopGui.ps1')
+. (Join-Path $PSScriptRoot 'runtime-checks.ps1')
 
 function Open-DesktopManageSession([string]$ServiceWork, [int]$ManagePort, [int]$ServiceId) {
-    $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
     $profiles = Join-Path $repo 'run/native-gpui/service'
     $work = [IO.Path]::GetFullPath($ServiceWork)
     if ($ManagePort -notin 1024..65535 -or $ServiceId -le 0 -or

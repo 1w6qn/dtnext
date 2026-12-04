@@ -28,7 +28,7 @@ impl Desktop {
 
     fn build_command(&self, kind: &str) -> Result<TaskCommand> {
         ensure!(self.service.is_none(), "请先正常停服再构建");
-        let mut cmd = backend::desktop_script(&self.repo, "gpui-maintenance.ps1")?;
+        let mut cmd = backend::desktop_script(&self.repo, "gpui/maintenance.ps1")?;
         cmd.args(["-Kind", kind]);
         Ok(TaskCommand::build(
             cmd,
@@ -142,7 +142,7 @@ impl Desktop {
             return;
         }
         let result = (|| -> Result<_> {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui-profile-copy.ps1")?;
+            let mut cmd = backend::desktop_script(&self.repo, "gpui/profile-copy.ps1")?;
             cmd.args(["-ReleaseId", &self.release()?.id]);
             if self.maxed {
                 cmd.arg("-Maxed");
@@ -171,7 +171,7 @@ impl Desktop {
                     anyhow::bail!("{}", self.service_status);
                 }
             }
-            let mut cmd = backend::desktop_script(&self.repo, "gpui-client-action.ps1")?;
+            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-action.ps1")?;
             cmd.args(["-Action", action]);
             if let Some(path) = path {
                 cmd.arg("-GameDir").arg(path_text(&path));

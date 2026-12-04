@@ -8,9 +8,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'lib/DesktopClient.ps1')
-. (Join-Path $PSScriptRoot 'lib/DesktopGui.ps1')
+$scriptsRoot = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent $scriptsRoot
+. (Join-Path $scriptsRoot 'lib/desktop/client.ps1')
+. (Join-Path $scriptsRoot 'lib/desktop/runtime-checks.ps1')
 $install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
 $dir = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-DesktopArknights $install).Path }
 if (-not $dir) { throw '未唯一识别到签名通过的非 C 盘国服游戏，请选择目录。' }
@@ -69,5 +70,5 @@ if ($isPrivate) { $argsForStart.Port=$Port; $argsForStart.WorkDir=$ServiceWork }
 else { $argsForStart.WorkDir=Join-Path $repo 'run/native-gpui/client-switch' }
 if ($configure) { $argsForStart.ConfigureOnly=$true }
 elseif ($isPrivate) { $argsForStart.UseRunningService=$true }
-$notes = @(& (Join-Path $PSScriptRoot 'start-client.ps1') @argsForStart)
+$notes = @(& (Join-Path $scriptsRoot 'start-client.ps1') @argsForStart)
 @{action=$Action; gameLaunchRequested=(-not $configure); messages=$notes} | ConvertTo-Json -Depth 5

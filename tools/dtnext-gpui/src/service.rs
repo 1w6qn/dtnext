@@ -159,8 +159,8 @@ health_public = true
         kind: &str,
     ) -> Result<Command> {
         let name = match script {
-            ManageScript::Query => "gpui-manage-query.ps1",
-            ManageScript::Save => "gpui-save-action.ps1",
+            ManageScript::Query => "gpui/manage-query.ps1",
+            ManageScript::Save => "gpui/save-action.ps1",
         };
         let mut cmd = backend::desktop_script(repo, name)?;
         cmd.args(["-Kind", kind, "-ServiceId"])

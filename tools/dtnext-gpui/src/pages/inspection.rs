@@ -1,3 +1,5 @@
+mod view;
+
 use crate::{
     Desktop, Field, backend, history_key, path_text,
     reports::{Report, preview},
@@ -14,7 +16,7 @@ impl Desktop {
             return;
         }
         let result = (|| {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui-client-inspect.ps1")?;
+            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-inspect.ps1")?;
             let path = self.value(Field::GameDir, cx);
             if !path.is_empty() {
                 cmd.arg("-GameDir").arg(path_text(&backend::local(&path)?));

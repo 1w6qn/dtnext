@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$repo = Split-Path -Parent $PSScriptRoot
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $IsWindows -or $repo -notmatch '^[D-Zd-z]:[\\/]') { throw '仅支持非 C 盘 Windows 仓库。' }
 $legacy = Join-Path $repo 'run/native-gui'
 $next = Join-Path $repo 'run/native-gpui/service'
