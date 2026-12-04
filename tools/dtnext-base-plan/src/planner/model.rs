@@ -19,6 +19,7 @@ impl<'a> Model<'a> {
         tick: BuildingTickResources<'a>,
         state: &mut PlayerState,
         starting_bars: i64,
+        with_details: bool,
     ) -> Result<Self> {
         let formulas = tick.formulas;
         let exp_items: BTreeMap<String, i64> = formulas
@@ -215,6 +216,7 @@ impl<'a> Model<'a> {
             boost_beam: options.boost_beam,
             drain_natural_drones: options.drain_natural_drones,
             options,
+            with_details,
             exp_items,
         })
     }

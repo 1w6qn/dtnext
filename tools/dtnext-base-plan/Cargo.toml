@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-rules = { path = "../../crates/dtnext-rules" }

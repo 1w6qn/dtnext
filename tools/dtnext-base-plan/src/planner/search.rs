@@ -1,7 +1,10 @@
 //! 按访问班次扩展并筛选排班候选，原排班同时作为比较基线。
 
 use anyhow::{bail, ensure, Result};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeSet, HashSet},
+    rc::Rc,
+};
 
 use super::{orundum, Model, Node, Options, Shift};
 
@@ -128,17 +131,12 @@ pub(super) fn run(
             candidates.retain(meets_targets);
         }
         candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, end == finish)));
-        let mut seen = BTreeSet::new();
+        let mut seen = HashSet::new();
         candidates.retain(|node| {
             seen.insert(
                 node.steps
                     .iter()
-                    .map(|step| {
-                        (
-                            step["actionsAtStart"].to_string(),
-                            step["operationsAtEnd"].to_string(),
-                        )
-                    })
+                    .map(|step| Rc::clone(&step.actions))
                     .collect::<Vec<_>>(),
             )
         });

@@ -1,6 +1,9 @@
 //! 固定布局的基建收益规划，只在存档副本上调用现行规则。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use anyhow::{Result, bail, ensure};
 use dtnext_data::Package;
@@ -15,6 +18,9 @@ mod boost;
 mod model;
 mod orundum;
 pub use orundum::OrundumPlan;
+mod report;
+pub(crate) use report::SolvedPlan;
+use report::{ShiftActions, ShiftDetail, Step};
 mod schedule;
 mod search;
 use schedule::Shift;
@@ -183,6 +189,7 @@ struct Model<'a> {
     boost_beam: usize,
     drain_natural_drones: bool,
     options: &'a Options,
+    with_details: bool,
     exp_items: BTreeMap<String, i64>,
 }
 
@@ -197,7 +204,7 @@ struct Node {
     changes: usize,
     drones: i64,
     recovered: i64,
-    steps: Vec<Value>,
+    steps: Vec<Rc<Step>>,
 }
 
 impl Node {
@@ -215,17 +222,6 @@ impl Node {
             recovered: self.recovered,
             steps: self.steps.clone(),
         }
-    }
-
-    fn json(&self, hours: i64) -> Value {
-        json!({
-            "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
-            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
-            "netOrundum": self.orundum, "orundumMaterialsSpent": self.orundum_materials_spent,
-            "endGoldBars": self.bars, "ordersDelivered": self.orders,
-            "decisionActions": self.changes, "dronesSpent": self.drones,
-            "naturalDronesRecovered": self.recovered, "shifts": self.steps
-        })
     }
 }
 
@@ -686,8 +682,8 @@ impl Model<'_> {
         let Shift {
             start,
             end,
-            visit_at_start,
             visit_at_end,
+            ..
         } = shift;
         debug_assert!(shift.can_plan() || (actions.is_empty() && orundum_active.is_none()));
         let manage_orundum = enforce_production && self.options.orundum.is_some();
@@ -835,7 +831,6 @@ impl Model<'_> {
             (Vec::new(), Vec::new(), 0, 0)
         };
         next.drones += used;
-        let drones_left = drone_balance(state);
         let delta = state
             .get_i64(&["status", "gold"])
             .unwrap_or_default()
@@ -849,13 +844,13 @@ impl Model<'_> {
             .into_iter()
             .filter_map(|(id, before)| {
                 let spent = before.saturating_sub(state.inventory_count(id));
-                (spent > 0).then_some((id, spent))
+                (spent > 0).then(|| (id.to_owned(), spent))
             })
             .collect();
-        for (&id, &spent) in &orundum_materials_spent {
+        for (id, &spent) in &orundum_materials_spent {
             let total = next
                 .orundum_materials_spent
-                .entry(id.to_owned())
+                .entry(id.clone())
                 .or_default();
             *total = total.saturating_add(spent);
             if self
@@ -874,12 +869,27 @@ impl Model<'_> {
         }
         next.orders += deliveries.len();
         next.changes += applied.len();
-        next.steps.push(
-            json!({"from": start, "through": end, "visitAtStart": visit_at_start, "visitAtEnd": visit_at_end, "netLmd": delta, "netExp": exp_delta, "netOrundum": orundum_delta, "goldBars": next.bars,
-            "staffRoomsChanged": staff_rooms_changed, "orundumDrones": orundum_drones,
-            "orundumMaterialsSpent": orundum_materials_spent, "actionsAtStart": applied, "operationsAtEnd": end_ops, "deliverAtEnd": deliveries, "dronesSpent": used,
-            "naturalDronesRecovered": recovered, "dronesLeft": drones_left}),
-        );
+        let details = self.with_details.then(|| ShiftDetail {
+            net_lmd: delta,
+            net_exp: exp_delta,
+            net_orundum: orundum_delta,
+            gold_bars: next.bars,
+            orundum_drones,
+            orundum_materials_spent,
+            deliver_at_end: deliveries,
+            drones_spent: used,
+            natural_drones_recovered: recovered,
+            drones_left: drone_balance(state),
+        });
+        next.steps.push(Rc::new(Step {
+            shift,
+            staff_rooms_changed,
+            actions: Rc::new(ShiftActions {
+                actions_at_start: applied,
+                operations_at_end: end_ops,
+            }),
+            details,
+        }));
         Ok(Some(next))
     }
 }
@@ -1005,7 +1015,12 @@ impl Options {
 }
 
 /// 在存档的副本上沿线上业务时钟评估排班。
-pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Result<Value> {
+pub(crate) fn solve(
+    snapshot: &PlayerState,
+    package: &Package,
+    options: Options,
+    with_details: bool,
+) -> Result<SolvedPlan> {
     options.validate()?;
     let mut state = snapshot.fork();
     ensure!(
@@ -1066,7 +1081,8 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
     }
     let plan_drones = drone_balance(&mut state);
     let starting_bars = state.inventory_count(GOLD_BAR).max(0);
-    let model = Model::from_building(package, &options, tick, &mut state, starting_bars)?;
+    let model =
+        Model::from_building(package, &options, tick, &mut state, starting_bars, with_details)?;
     let baseline = Node {
         state,
         lmd: 0,
@@ -1082,7 +1098,7 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
     };
     let search::SearchResult { baseline, best, evaluated } =
         search::run(&model, baseline, shifts, finish, budget)?;
-    Ok(json!({
+    let details = with_details.then(|| json!({
         "method": "bounded_beam_real_rules", "provenOptimal": false,
         "startTs": start, "endTs": finish, "shiftHours": options.shift_hours,
         "contentHash": package.content_hash,
@@ -1097,5 +1113,12 @@ pub fn solve(snapshot: &PlayerState, package: &Package, options: Options) -> Res
         "improvementExp": best.exp.saturating_sub(baseline.exp),
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
         "experienceFormulaId": model.exp_formula, "configuration": &options
-    }))
+    }));
+    Ok(SolvedPlan {
+        start,
+        end: finish,
+        configuration: options,
+        summary: best.metrics(),
+        details,
+    })
 }

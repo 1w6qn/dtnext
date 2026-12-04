@@ -1,0 +1,134 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::{Node, Options, Shift};
+
+pub(crate) struct SolvedPlan {
+    pub start: i64,
+    pub end: i64,
+    pub configuration: Options,
+    pub summary: Metrics,
+    pub details: Option<Value>,
+}
+
+#[derive(Hash, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ShiftActions {
+    pub actions_at_start: Vec<Value>,
+    pub operations_at_end: Vec<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Step {
+    #[serde(flatten)]
+    pub shift: Shift,
+    pub staff_rooms_changed: usize,
+    #[serde(flatten)]
+    pub actions: Rc<ShiftActions>,
+    #[serde(flatten)]
+    pub details: Option<ShiftDetail>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ShiftDetail {
+    pub net_lmd: i64,
+    pub net_exp: i64,
+    pub net_orundum: i64,
+    pub gold_bars: i64,
+    pub orundum_drones: i64,
+    pub orundum_materials_spent: BTreeMap<String, i64>,
+    pub deliver_at_end: Vec<Value>,
+    pub drones_spent: i64,
+    pub natural_drones_recovered: i64,
+    pub drones_left: i64,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Metrics {
+    net_lmd: i64,
+    net_exp: i64,
+    net_orundum: i64,
+    end_gold_bars: i64,
+    drones_spent: i64,
+    settlement_visits: i64,
+    visits_with_actions: i64,
+    staff_room_changes: i64,
+    orundum_materials_spent: BTreeMap<String, i64>,
+}
+
+impl Node {
+    pub(super) fn metrics(&self) -> Metrics {
+        let mut visits = BTreeSet::new();
+        let mut settlement_visits = 0;
+        let mut staff_room_changes = 0;
+        for step in &self.steps {
+            if !step.actions.actions_at_start.is_empty() {
+                visits.insert(step.shift.start);
+            }
+            if !step.actions.operations_at_end.is_empty() {
+                visits.insert(step.shift.end);
+            }
+            settlement_visits += i64::from(step.shift.visit_at_end);
+            staff_room_changes += step.staff_rooms_changed as i64;
+        }
+        Metrics {
+            net_lmd: self.lmd,
+            net_exp: self.exp,
+            net_orundum: self.orundum,
+            end_gold_bars: self.bars,
+            drones_spent: self.drones,
+            settlement_visits,
+            visits_with_actions: visits.len() as i64,
+            staff_room_changes,
+            orundum_materials_spent: self.orundum_materials_spent.clone(),
+        }
+    }
+
+    pub(super) fn json(&self, hours: i64) -> Value {
+        json!({
+            "netLmd": self.lmd, "lmdPerDay": self.lmd as f64 * 24.0 / hours as f64,
+            "netExp": self.exp, "expPerDay": self.exp as f64 * 24.0 / hours as f64,
+            "netOrundum": self.orundum, "orundumMaterialsSpent": self.orundum_materials_spent,
+            "endGoldBars": self.bars, "ordersDelivered": self.orders,
+            "decisionActions": self.changes, "dronesSpent": self.drones,
+            "naturalDronesRecovered": self.recovered, "shifts": self.steps
+        })
+    }
+}
+
+impl Metrics {
+    pub(crate) fn minus(&self, reference: &Self) -> Self {
+        let totals = &self.orundum_materials_spent;
+        let baseline = &reference.orundum_materials_spent;
+        let materials: BTreeSet<_> = totals.keys().chain(baseline.keys()).collect();
+        Self {
+            net_lmd: self.net_lmd.saturating_sub(reference.net_lmd),
+            net_exp: self.net_exp.saturating_sub(reference.net_exp),
+            net_orundum: self.net_orundum.saturating_sub(reference.net_orundum),
+            end_gold_bars: self.end_gold_bars.saturating_sub(reference.end_gold_bars),
+            drones_spent: self.drones_spent.saturating_sub(reference.drones_spent),
+            settlement_visits: self.settlement_visits.saturating_sub(reference.settlement_visits),
+            visits_with_actions: self.visits_with_actions.saturating_sub(reference.visits_with_actions),
+            staff_room_changes: self.staff_room_changes.saturating_sub(reference.staff_room_changes),
+            orundum_materials_spent: materials
+                .into_iter()
+                .filter_map(|id| {
+                    let delta = totals
+                        .get(id)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_sub(baseline.get(id).copied().unwrap_or(0));
+                    (delta != 0).then(|| (id.clone(), delta))
+                })
+                .collect(),
+        }
+    }
+}
