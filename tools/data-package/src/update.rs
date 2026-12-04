@@ -638,13 +638,8 @@ fn validate_bundle_bytes(bytes: &[u8], bundle: &Value) -> Result<()> {
 }
 
 fn check_complete_package(package: &Path) -> Result<()> {
-    let manifest: Value = serde_json::from_slice(&fs::read(package.join("manifest.json"))?)?;
-    let names: BTreeSet<_> = manifest["tables"]
-        .as_array()
-        .context("package tables")?
-        .iter()
-        .filter_map(|t| t["name"].as_str())
-        .collect();
+    let manifest = dtnext_data::manifest::PackageManifest::load(package)?;
+    let names: BTreeSet<_> = manifest.tables.iter().map(|table| table.name.as_str()).collect();
     let missing: Vec<_> = super::TABLE_NAMES
         .iter()
         .filter(|n| !names.contains(**n))
@@ -686,20 +681,20 @@ fn reuse_excel(
 
 fn check_indexes(package: &Path, schemas: &Path) -> Result<()> {
     let schemas = super::indexer::load_schemas(schemas)?;
-    let manifest: Value = serde_json::from_slice(&fs::read(package.join("manifest.json"))?)?;
-    for table in manifest["tables"].as_array().context("package tables")? {
-        if table["decode"] != "fbo" {
+    let manifest = dtnext_data::manifest::PackageManifest::load(package)?;
+    for table in &manifest.tables {
+        if table.encoding() != "fbo" {
             continue;
         }
-        let name = table["name"].as_str().context("table name")?;
+        let name = table.name.as_str();
         let schema = schemas
             .get(name)
             .with_context(|| format!("missing schema for {name}"))?;
-        let bytes = fs::read(package.join(table["file"].as_str().context("table file")?))?;
+        let bytes = fs::read(package.join(&table.file))?;
         super::indexer::build_containers(&bytes, schema)
             .with_context(|| format!("invalid indexes for {name}"))?;
     }
-    if manifest["index_container_count"].as_u64().unwrap_or(0) == 0 {
+    if manifest.index_container_count.unwrap_or(0) == 0 {
         bail!("no package indexes generated");
     }
     Ok(())

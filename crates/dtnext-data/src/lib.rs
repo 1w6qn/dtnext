@@ -10,7 +10,9 @@ use anyhow::{bail, ensure, Context, Result};
 use memmap2::Mmap;
 
 mod custom_content;
+pub mod fbo;
 pub mod index;
+pub mod manifest;
 pub mod record;
 pub mod schema;
 pub mod resources;
@@ -66,34 +68,15 @@ impl Package {
 
     fn load(dir: &Path, selected: Option<&[&str]>) -> Result<Self> {
         let root = dir.to_path_buf();
-        let manifest_path = root.join("manifest.json");
-        let text = std::fs::read_to_string(&manifest_path)
-            .with_context(|| format!("read manifest {}", manifest_path.display()))?;
-        let json: serde_json::Value = serde_json::from_str(&text).context("parse manifest json")?;
-        let content_hash = json
-            .get("content_hash")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let tables_json = json
-            .get("tables")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| anyhow::anyhow!("manifest has no tables"))?;
-
+        let manifest = manifest::PackageManifest::load(&root)?;
+        let schema_path = root.join(manifest.schema_file());
         let mut tables = HashMap::new();
-        for table in tables_json {
-            let name = table.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if name.is_empty() || selected.is_some_and(|wanted| !wanted.contains(&name)) {
+        for table in manifest.tables {
+            if table.name.is_empty() || selected.is_some_and(|wanted| !wanted.contains(&table.name.as_str())) {
                 continue;
             }
-            let name = name.to_owned();
-            let decode = table
-                .get("decode")
-                .and_then(|v| v.as_str())
-                .unwrap_or("fbo")
-                .to_string();
-            let rel = table.get("file").and_then(|v| v.as_str()).unwrap_or("");
-            let path = root.join(rel);
+            let decode = table.encoding().to_owned();
+            let path = root.join(table.file);
             let (fbo, json_bytes) = if decode == "fbo" {
                 let file = std::fs::File::open(&path)
                     .with_context(|| format!("open {}", path.display()))?;
@@ -109,49 +92,33 @@ impl Package {
 
             let mut indexes = HashMap::new();
             let mut containers = HashMap::new();
-            if let Some(arr) = table.get("indexes").and_then(|v| v.as_array()) {
-                for idx in arr {
-                    let field = idx
-                        .get("field")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let file = idx.get("file").and_then(|v| v.as_str()).unwrap_or("");
-                    if field.is_empty() || file.is_empty() {
-                        continue;
-                    }
-                    let key_kind = idx
-                        .get("key_kind")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("utf8")
-                        .to_string();
-                    let value_type = idx
-                        .get("value_type")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let class = value_type.find("clz_").map(|i| value_type[i..].to_string());
-                    let fpath = root.join(file);
-                    let index = Index::open(&fpath)
-                        .with_context(|| format!("open index {}", fpath.display()))?;
-                    containers.insert(
-                        field.clone(),
-                        ContainerMeta {
-                            key_kind,
-                            value_type,
-                            class,
-                        },
-                    );
-                    indexes.insert(field, index);
+            for idx in table.indexes.unwrap_or_default() {
+                if idx.field.is_empty() || idx.file.is_empty() {
+                    continue;
                 }
+                let value_type = idx.value_type;
+                let class = value_type.find("clz_").map(|i| value_type[i..].to_string());
+                let fpath = root.join(idx.file);
+                let index = Index::open(&fpath)
+                    .with_context(|| format!("open index {}", fpath.display()))?;
+                containers.insert(
+                    idx.field.clone(),
+                    ContainerMeta {
+                        key_kind: idx.key_kind.unwrap_or_else(|| "utf8".to_owned()),
+                        value_type,
+                        class,
+                    },
+                );
+                indexes.insert(idx.field, index);
             }
 
+            let name = table.name;
             tables.insert(
                 name.clone(),
                 Table {
                     name,
                     decode,
-                    fbo: fbo,
+                    fbo,
                     json: json_bytes,
                     indexes,
                     containers,
@@ -159,13 +126,6 @@ impl Package {
             );
         }
 
-        // 运行期 schema（类字段表 + 枚举名表）；旧内容包可能没有，缺失时降级为空表
-        let schema_file = json
-            .get("schema")
-            .and_then(|v| v.get("file"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("schema.json");
-        let schema_path = root.join(schema_file);
         let mut schema = if schema_path.is_file() {
             Schema::load(&schema_path)?
         } else {
@@ -177,7 +137,7 @@ impl Package {
         }
         Ok(Package {
             root,
-            content_hash,
+            content_hash: manifest.content_hash,
             tables,
             schema,
             custom_content: None,

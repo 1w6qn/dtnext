@@ -1,7 +1,4 @@
-//! data-package (M0): unpack official .dat -> UnityFS -> SerializedFile -> TextAsset.
-//!
-//! M0 只做「提取 + 清点 + 落盘」：验证 Rust 侧能解出官方 bundle 里的 TextAsset（表载荷）。
-//! 索引 sidecar / manifest / mmap 访问器在后续步骤接入。
+//! 从资源包提取数据表，构建、索引、校验和发布内容包。
 
 mod custom_content;
 mod indexer;
@@ -14,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use dtnext_data::manifest::{PackageIndex, PackageManifest, PackageTable};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -381,29 +379,6 @@ fn scan(input: &Path, hot_update: Option<&Path>, limit_bundles: Option<usize>) -
     Ok(())
 }
 
-#[derive(Serialize)]
-struct PackageTable {
-    name: String,
-    raw_name: String,
-    source_dat: String,
-    cid: u64,
-    decode: String,
-    payload_bytes: usize,
-    payload_sha256: String,
-    file: String,
-}
-
-#[derive(Serialize)]
-struct PackageManifest {
-    tool: String,
-    version: String,
-    hot_update: String,
-    content_hash: String,
-    expected_tables: usize,
-    table_count: usize,
-    tables: Vec<PackageTable>,
-}
-
 fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
     let hot = load_hot_update(hot_update)?;
     let dats = collect_dat_files(input)?;
@@ -508,13 +483,14 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
         pending.push((table.to_string(), ext.to_string(), bytes));
         written.push(PackageTable {
             name: table.to_string(),
-            raw_name: best.raw_name,
-            source_dat: best.dat,
-            cid: best.cid,
-            decode: decode.to_string(),
-            payload_bytes,
-            payload_sha256,
+            raw_name: Some(best.raw_name),
+            source_dat: Some(best.dat),
+            cid: Some(best.cid),
+            decode: Some(decode.to_owned()),
+            payload_bytes: Some(payload_bytes),
+            payload_sha256: Some(payload_sha256),
             file: format!("tables/{table}.{ext}"),
+            ..Default::default()
         });
     }
 
@@ -526,20 +502,21 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
     }
 
     let manifest = PackageManifest {
-        tool: "data-package".to_string(),
-        version: "0.1.0-m0".to_string(),
-        hot_update: hot_update
+        tool: Some("data-package".to_owned()),
+        version: Some("0.1.0-m0".to_owned()),
+        hot_update: Some(hot_update
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default(),
+            .unwrap_or_default()),
         content_hash: content_hash.clone(),
-        expected_tables: TABLE_NAMES.len(),
-        table_count: written.len(),
+        expected_tables: Some(TABLE_NAMES.len()),
+        table_count: Some(written.len()),
         tables: written,
+        ..Default::default()
     };
-    fs::write(
-        pkg_dir.join("manifest.json"),
-        serde_json::to_vec_pretty(&manifest)?,
+    update::write_atomic(
+        &pkg_dir.join("manifest.json"),
+        &serde_json::to_vec_pretty(&manifest)?,
     )?;
 
     let missing: Vec<&str> = TABLE_NAMES
@@ -549,7 +526,7 @@ fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()> {
         .collect();
     eprintln!(
         "built: tables={}/{} bundles_scanned={} skipped_not_in_hot_update={} content_hash={}",
-        manifest.table_count,
+        manifest.tables.len(),
         TABLE_NAMES.len(),
         scanned,
         skipped_old,
@@ -596,23 +573,7 @@ fn dat_md5(dat: &Path) -> Option<String> {
 }
 
 fn validate_fbo(bytes: &[u8]) -> Result<()> {
-    if bytes.len() < 12 {
-        bail!("fbo too small: {}", bytes.len());
-    }
-    let root = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
-    if root < 4 || root + 4 > bytes.len() {
-        bail!("fbo root offset out of range: {root}");
-    }
-    let soff = i32::from_le_bytes(bytes[root..root + 4].try_into().unwrap());
-    let vt = (root as i64 - soff as i64) as usize;
-    if vt + 4 > bytes.len() {
-        bail!("fbo vtable out of range");
-    }
-    let vt_size = u16::from_le_bytes(bytes[vt..vt + 2].try_into().unwrap()) as usize;
-    let obj_size = u16::from_le_bytes(bytes[vt + 2..vt + 4].try_into().unwrap()) as usize;
-    if vt_size < 4 || vt + vt_size > bytes.len() || obj_size < 4 || root + obj_size > bytes.len() {
-        bail!("fbo vtable/object size invalid");
-    }
+    dtnext_data::fbo::root_table(bytes).context("invalid FBO root or vtable")?;
     Ok(())
 }
 
@@ -789,10 +750,7 @@ fn extract(input: &Path, output: &Path, limit_bundles: Option<usize>) -> Result<
 }
 
 fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
-    let manifest_path = package.join("manifest.json");
-    let text = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("read manifest {}", manifest_path.display()))?;
-    let mut json: serde_json::Value = serde_json::from_str(&text).context("parse manifest json")?;
+    let mut manifest = PackageManifest::load(package)?;
     let schemas = indexer::load_schemas(schemas_dir)?;
     fs::create_dir_all(package.join("index"))?;
 
@@ -801,26 +759,13 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
     let mut entries_total = 0usize;
     let mut skipped = 0usize;
 
-    let tables = json
-        .get_mut("tables")
-        .and_then(|v| v.as_array_mut())
-        .ok_or_else(|| anyhow::anyhow!("manifest has no tables"))?;
-    for table in tables.iter_mut() {
-        let name = table
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let decode = table
-            .get("decode")
-            .and_then(|v| v.as_str())
-            .unwrap_or("fbo")
-            .to_string();
-        if decode != "fbo" {
+    for table in &mut manifest.tables {
+        let name = &table.name;
+        if table.encoding() != "fbo" {
             skipped += 1;
             continue;
         }
-        let schema = match schemas.get(&name) {
+        let schema = match schemas.get(name) {
             Some(s) => s,
             None => {
                 eprintln!("{name}: no schema, skipped");
@@ -828,12 +773,7 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
                 continue;
             }
         };
-        let rel = table
-            .get("file")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let fbo = fs::read(package.join(&rel)).with_context(|| format!("read {name} fbo"))?;
+        let fbo = fs::read(package.join(&table.file)).with_context(|| format!("read {name} fbo"))?;
         let containers = match indexer::build_containers(&fbo, schema) {
             Ok(c) => c,
             Err(err) => {
@@ -842,7 +782,7 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
                 continue;
             }
         };
-        let mut idx_meta: Vec<serde_json::Value> = Vec::new();
+        let mut indexes = Vec::new();
         for container in &containers {
             if container.keys.is_empty() {
                 continue;
@@ -851,18 +791,21 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
             let count = indexer::write_index(container, fbo.len(), &package.join(&file))?;
             containers_total += 1;
             entries_total += count;
-            idx_meta.push(serde_json::json!({
-                "field": container.field,
-                "key_kind": container.key_kind,
-                "value_type": container.value_type,
-                "count": count,
-                "file": file,
-            }));
+            let extra = table.indexes.iter_mut().flatten()
+                .find(|previous| previous.field == container.field)
+                .map(|previous| std::mem::take(&mut previous.extra))
+                .unwrap_or_default();
+            indexes.push(PackageIndex {
+                field: container.field.clone(),
+                key_kind: Some(container.key_kind.to_owned()),
+                value_type: container.value_type.clone(),
+                count: Some(count),
+                file,
+                extra,
+            });
         }
-        if !idx_meta.is_empty() {
-            if let Some(obj) = table.as_object_mut() {
-                obj.insert("indexes".to_string(), serde_json::Value::Array(idx_meta));
-            }
+        if !indexes.is_empty() {
+            table.indexes = Some(indexes);
             tables_indexed += 1;
         }
     }
@@ -871,22 +814,16 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
     let schema_file = "schema.json";
     let (classes, enums) = indexer::write_schema_json(&schemas, &package.join(schema_file))?;
 
-    if let Some(obj) = json.as_object_mut() {
-        obj.insert(
-            "index_container_count".into(),
-            serde_json::json!(containers_total),
-        );
-        obj.insert("index_entry_count".into(), serde_json::json!(entries_total));
-        obj.insert(
-            "schema".into(),
-            serde_json::json!({
-                "file": schema_file,
-                "classes": classes,
-                "enums": enums,
-            }),
-        );
-    }
-    fs::write(&manifest_path, serde_json::to_vec_pretty(&json)?)?;
+    manifest.index_container_count = Some(containers_total);
+    manifest.index_entry_count = Some(entries_total);
+    let schema = manifest.schema.get_or_insert_with(Default::default);
+    schema.file = Some(schema_file.to_owned());
+    schema.classes = Some(classes);
+    schema.enums = Some(enums);
+    // 发布以文件字节计算哈希，索引清单沿用有序键输出。
+    let mut indexed = serde_json::to_value(&manifest)?;
+    indexed.sort_all_objects();
+    update::write_atomic(&package.join("manifest.json"), &serde_json::to_vec_pretty(&indexed)?)?;
     eprintln!(
         "indexed: tables={} containers={} entries={} skipped={} schema_classes={} schema_enums={}",
         tables_indexed, containers_total, entries_total, skipped, classes, enums
@@ -895,43 +832,21 @@ fn index_package(package: &Path, schemas_dir: &Path) -> Result<()> {
 }
 
 fn verify(package: &Path) -> Result<()> {
-    let manifest_path = package.join("manifest.json");
-    let text = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("read manifest {}", manifest_path.display()))?;
-    let json: serde_json::Value = serde_json::from_str(&text).context("parse manifest json")?;
-    let tables = json
-        .get("tables")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| anyhow::anyhow!("manifest has no tables"))?;
-    let expected = json
-        .get("expected_tables")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize;
-
+    let manifest = PackageManifest::load(package)?;
+    let expected = manifest.expected_tables.unwrap_or(0);
     let mut ok = 0usize;
     let mut bad = 0usize;
     let mut index_ok = 0usize;
-    for table in tables {
-        let name = table
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("<unnamed>");
-        let rel = match table.get("file").and_then(|v| v.as_str()) {
-            Some(v) => v,
-            None => {
-                eprintln!("{name}: missing file field");
-                bad += 1;
-                continue;
-            }
-        };
-        let want_sha = table
-            .get("payload_sha256")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let decode = table
-            .get("decode")
-            .and_then(|v| v.as_str())
-            .unwrap_or("fbo");
+    for table in &manifest.tables {
+        let name = &table.name;
+        let rel = &table.file;
+        if rel.is_empty() {
+            eprintln!("{name}: missing file field");
+            bad += 1;
+            continue;
+        }
+        let want_sha = table.payload_sha256.as_deref().unwrap_or("");
+        let decode = table.encoding();
         let path = package.join(rel);
         let bytes = match fs::read(&path) {
             Ok(b) => b,
@@ -960,11 +875,11 @@ fn verify(package: &Path) -> Result<()> {
             bad += 1;
             continue;
         }
-        if let Some(indexes) = table.get("indexes").and_then(|v| v.as_array()) {
+        if let Some(indexes) = &table.indexes {
             let mut index_failed = false;
             for idx in indexes {
-                let rel = idx.get("file").and_then(|v| v.as_str()).unwrap_or("");
-                let want_count = idx.get("count").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let rel = &idx.file;
+                let want_count = idx.count.unwrap_or(0);
                 match fs::read(package.join(rel)) {
                     Ok(index_bytes) => match dtnext_data::index::validate_index(&index_bytes) {
                         Ok((count, _kind)) => {
@@ -994,12 +909,12 @@ fn verify(package: &Path) -> Result<()> {
         ok += 1;
     }
 
-    let missing = expected.saturating_sub(tables.len());
+    let missing = expected.saturating_sub(manifest.tables.len());
     eprintln!(
         "verify: tables_ok={} tables_bad={} tables_present={} expected={} missing={} indexes_ok={}",
         ok,
         bad,
-        tables.len(),
+        manifest.tables.len(),
         expected,
         missing,
         index_ok
