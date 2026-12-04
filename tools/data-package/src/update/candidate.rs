@@ -91,7 +91,7 @@ fn stage_package(
         if !reused {
             let bundle_dir = update.cache.join("bundles");
             let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
-            crate::build(&bundle_dir, &hot_path, stage)?;
+            crate::package::build(&bundle_dir, &hot_path, stage)?;
             let mut packages: Vec<_> =
                 fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
             if packages.len() != 1 {
@@ -99,8 +99,8 @@ fn stage_package(
             }
             let package = packages.remove(0).path();
             check_complete_package(&package)?;
-            crate::index_package(&package, &schemas)?.require_complete()?;
-            crate::verify(&package)?;
+            crate::package::index_package(&package, &schemas)?.require_complete()?;
+            crate::package::verify(&package)?;
             dtnext_data::Package::open(&package)?;
             manifest.package = Some(format!(
                 "pkg/{}",
@@ -119,7 +119,7 @@ fn stage_package(
         fs::write(stage.join("excel-input.json"), inputs)?;
     } else if let Some(package) = &cfg.package {
         let source = relative(base, package).canonicalize()?;
-        crate::verify(&source)?;
+        crate::package::verify(&source)?;
         check_complete_package(&source)?;
         let pkg = dtnext_data::Package::open(&source)?;
         let rel = format!("pkg/{}", pkg.content_hash);

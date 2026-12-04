@@ -402,7 +402,7 @@ fn validate_bundle_bytes(bytes: &[u8], bundle: &Value) -> Result<()> {
 fn check_complete_package(package: &Path) -> Result<()> {
     let manifest = dtnext_data::manifest::PackageManifest::load(package)?;
     let names: BTreeSet<_> = manifest.tables.iter().map(|table| table.name.as_str()).collect();
-    let missing: Vec<_> = super::TABLE_NAMES
+    let missing: Vec<_> = crate::tables::TABLE_NAMES
         .iter()
         .filter(|n| !names.contains(**n))
         .collect();
