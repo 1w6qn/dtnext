@@ -2,29 +2,15 @@ use bytes::Bytes;
 use dtnext_rules::mainline_bp::{self, Claim};
 
 use super::{
-    MainlineBpClaim, ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist,
+    MainlineBpClaim, ShardError, ShardReply, ShardResult, ShardWorker, persist,
     response,
 };
 
 impl ShardWorker {
     pub(super) fn refresh_mainline_bp(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        if !mainline_bp::needs_refresh(&mut player.player, &package, now) {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_MAINLINE_BP, |player, package| {
-            if let Some(package) = package {
-                mainline_bp::refresh(&mut player.player, package, now)?;
-            }
-            Ok(ShardReply {
-                bytes: Bytes::new(),
-                gzip: false,
-            })
-        })?;
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_MAINLINE_BP, mainline_bp::needs_refresh, mainline_bp::refresh,
+        )
     }
 
     pub(super) fn claim_mainline_bp(

@@ -12,18 +12,10 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT45SIDE, |player, package| {
-            if let Some(package) = package {
-                act45side::refresh(&mut player.player, package, now)?;
-                dtnext_rules::mission::refresh_act45side_missions(
-                    &mut player.player,
-                    package,
-                    now,
-                )?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT45SIDE, |state, package, now| {
+            act45side::refresh(state, package, now)?;
+            dtnext_rules::mission::refresh_act45side_missions(state, package, now)
+        })
     }
 
     pub(super) fn act45side_command(

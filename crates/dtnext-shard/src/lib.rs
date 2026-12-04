@@ -73,7 +73,7 @@ mod router;
 mod rune;
 mod runtime;
 mod save_import;
-mod sidestory;
+mod activity_refresh;
 mod sync;
 mod shop_wal;
 mod stage_fog;
@@ -572,17 +572,14 @@ impl ShardWorker {
     }
 
     fn refresh_story_collections(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        if self.resources.package.as_deref().is_some_and(|package| {
+        if !self.resources.package.as_deref().is_some_and(|package| {
             dtnext_rules::story_collection::has_open_rewards(package, now)
         }) {
-            self.commit_user_request_checked(uid, now, persist::OP_STORY_COLLECTION, |player, package| {
-                if let Some(package) = package {
-                    dtnext_rules::story_collection::refresh(&mut player.player, package, now)?;
-                }
-                Self::tower_bytes(Vec::new())
-            })?;
+            return Ok(());
         }
-        Ok(())
+        self.commit_activity_refresh(
+            uid, now, persist::OP_STORY_COLLECTION, dtnext_rules::story_collection::refresh,
+        )
     }
 
     fn refresh_backflow(&mut self, uid: &str, now: i64, login: bool) -> Result<(), ShardError> {
@@ -640,13 +637,7 @@ impl ShardWorker {
     }
 
     fn refresh_mainss(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_MAINSS, |player, package| {
-            if let Some(package) = package {
-                dtnext_rules::mainss::refresh(&mut player.player, package, now)?;
-            }
-            Ok(ShardReply { bytes: Bytes::new(), gzip: false })
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_MAINSS, dtnext_rules::mainss::refresh)
     }
 
     fn refresh_act32side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -655,29 +646,18 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT32SIDE, |player, package| {
-            if let Some(package) = package {
-                dtnext_rules::act32side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT32SIDE, dtnext_rules::act32side::refresh)
     }
 
     fn refresh_act5d0(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if dtnext_rules::act5d0::edition_at(&package, now, true).is_some()
-            || dtnext_rules::act5d0::retro_open(state)
-        {
-            self.commit_user_request_checked(uid, now, persist::OP_ACT5D0, |player, _| {
-                dtnext_rules::act5d0::refresh(&mut player.player, &package, now)?;
-                Self::tower_bytes(Vec::new())
-            })?;
-        }
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_ACT5D0,
+            |state, package, now| {
+                dtnext_rules::act5d0::edition_at(package, now, true).is_some()
+                    || dtnext_rules::act5d0::retro_open(state)
+            },
+            dtnext_rules::act5d0::refresh,
+        )
     }
 
     fn refresh_wolumonde(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -686,13 +666,7 @@ impl ShardWorker {
         }) {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_WOLUMONDE_REFRESH, |player, package| {
-            if let Some(package) = package {
-                dtnext_rules::mission::refresh_wolumonde(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_WOLUMONDE_REFRESH, dtnext_rules::mission::refresh_wolumonde)
     }
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
@@ -2044,13 +2018,7 @@ impl ShardWorker {
     }
 
     fn refresh_act19side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT19SIDE, |player, package| {
-            if let Some(package) = package {
-                dtnext_rules::act19side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT19SIDE, dtnext_rules::act19side::refresh)
     }
 
     /// 模块 #8：/quest/editStageSixStarTag（词条保存；WAL op=275）。

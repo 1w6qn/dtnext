@@ -8,13 +8,7 @@ impl ShardWorker {
         if self.resources.package.is_none() || !multiplay::reward_window_open(now) {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY, |player, package| {
-            if let Some(package) = package {
-                multiplay::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY, multiplay::refresh)
     }
 
     pub(super) fn multiplay_command(

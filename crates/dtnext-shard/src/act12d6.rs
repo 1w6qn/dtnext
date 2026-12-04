@@ -7,13 +7,7 @@ use super::{
 
 impl ShardWorker {
     pub(super) fn refresh_act12d6(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT12D6, |player, package| {
-            if let Some(package) = package {
-                act12d6::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT12D6, act12d6::refresh)
     }
 
     pub(super) fn act12d6_command(

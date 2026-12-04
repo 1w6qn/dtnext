@@ -4,31 +4,13 @@ use super::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_act9d0(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        if !act9d0::needs_refresh(
-            &mut self.player_mut(uid).map_err(super::anyhow_to_shard)?.player,
-            &package,
-            now,
-        ) {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT9D0, |player, _| {
-            act9d0::refresh(&mut player.player, &package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_ACT9D0, act9d0::needs_refresh, act9d0::refresh,
+        )
     }
 
     pub(super) fn refresh_act13d5(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT13D5, |player, package| {
-            if let Some(package) = package {
-                act13d5::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT13D5, act13d5::refresh)
     }
 
     pub(super) fn act9d0_read_news(

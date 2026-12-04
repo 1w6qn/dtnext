@@ -62,11 +62,7 @@ impl ShardWorker {
         if !float_parade::has_active(&package, now) {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_FLOAT_PARADE, |player, _| {
-            float_parade::refresh(&mut player.player, &package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_FLOAT_PARADE, float_parade::refresh)
     }
 
     pub(super) fn checkin_totals(&self, activity_id: &str) -> Option<Counters> {

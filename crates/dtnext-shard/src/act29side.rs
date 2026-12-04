@@ -5,7 +5,7 @@ use super::{persist, response, Act29SideCommand, ShardError, ShardResult, ShardW
 
 impl ShardWorker {
     pub(super) fn refresh_act29side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_sidestory(uid, now, persist::OP_ACT29SIDE, act29side::refresh)
+        self.commit_activity_refresh(uid, now, persist::OP_ACT29SIDE, act29side::refresh)
     }
 
     pub(super) fn act29side_command(

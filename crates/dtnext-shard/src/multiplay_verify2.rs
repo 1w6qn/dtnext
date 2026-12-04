@@ -17,18 +17,7 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_MULTIPLAY_VERIFY2,
-            |player, package| {
-                if let Some(package) = package {
-                    multiplay_verify2::refresh(&mut player.player, package, now)?;
-                }
-                Self::tower_bytes(Vec::new())
-            },
-        )?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_MULTIPLAY_VERIFY2, multiplay_verify2::refresh)
     }
 
     pub(super) fn multiplay_verify2_command(

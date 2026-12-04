@@ -14,13 +14,7 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT3D0, |player, package| {
-            if let Some(package) = package {
-                act3d0::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT3D0, act3d0::refresh)
     }
 
     pub(super) fn act3d0_gacha_info(

@@ -19,18 +19,7 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(
-            uid,
-            now,
-            persist::OP_AUTOCHESS_VERIFY1,
-            |player, package| {
-                if let Some(package) = package {
-                    autochess_verify1::refresh(&mut player.player, package, now)?;
-                }
-                Self::tower_bytes(Vec::new())
-            },
-        )?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_AUTOCHESS_VERIFY1, autochess_verify1::refresh)
     }
 
     pub(super) fn autochess_verify1_command(

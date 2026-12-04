@@ -7,13 +7,7 @@ use super::{
 
 impl ShardWorker {
     pub(super) fn refresh_football(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT_FOOTBALL, |player, package| {
-            if let Some(package) = package {
-                football::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ACT_FOOTBALL, football::refresh)
     }
 
     pub(super) fn football_command(

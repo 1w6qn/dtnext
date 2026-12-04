@@ -5,7 +5,7 @@ use dtnext_rules::act46side::{self, Action, Outcome};
 
 impl ShardWorker {
     pub(super) fn refresh_act46side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.refresh_sidestory(uid, now, persist::OP_ACT46SIDE, |state, package, now| {
+        self.commit_activity_refresh(uid, now, persist::OP_ACT46SIDE, |state, package, now| {
             act46side::refresh(state, package, now, None)
         })
     }

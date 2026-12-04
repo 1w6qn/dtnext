@@ -5,13 +5,7 @@ use super::{persist, response, ArkOdcCommand, ShardError, ShardResult, ShardWork
 
 impl ShardWorker {
     pub(super) fn refresh_arkodc(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ARKODC, |player, package| {
-            if let Some(package) = package {
-                arkodc::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.commit_activity_refresh(uid, now, persist::OP_ARKODC, arkodc::refresh)
     }
 
     pub(super) fn arkodc_command(

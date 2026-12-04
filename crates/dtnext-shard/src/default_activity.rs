@@ -4,21 +4,17 @@ use super::{ShardError, ShardResult, ShardWorker, anyhow_to_shard, persist, resp
 
 impl ShardWorker {
     pub(super) fn refresh_default_activity(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        let Some(package) = self.resources.package.clone() else {
-            return Ok(());
-        };
-        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
-        if !default_activity::needs_refresh(state, &package, now)
-            && !(default_activity::rewarding(&package, now) && default_activity::entered(state))
-        {
-            return Ok(());
-        }
-        self.commit_user_request_checked(uid, now, persist::OP_DEFAULT_ACTIVITY, |player, _| {
-            default_activity::refresh(&mut player.player, &package, now)?;
-            mission::refresh_default_activity_missions(&mut player.player, &package, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_activity_if_needed(
+            uid, now, persist::OP_DEFAULT_ACTIVITY,
+            |state, package, now| {
+                default_activity::needs_refresh(state, package, now)
+                    || (default_activity::rewarding(package, now) && default_activity::entered(state))
+            },
+            |state, package, now| {
+                default_activity::refresh(state, package, now)?;
+                mission::refresh_default_activity_missions(state, package, now)
+            },
+        )
     }
 
     pub(super) fn default_activity_shop_info(
