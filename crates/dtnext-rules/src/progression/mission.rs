@@ -87,14 +87,11 @@ pub use default_activity::refresh as refresh_default_activity_missions;
 pub(crate) use default_activity::record_battle as record_default_activity_battle;
 pub(crate) use act24side::{record_act24side_battle, refresh_act24side_missions};
 pub(crate) use act27side::{record_act27side_battle, refresh_act27side_missions, Act27sideBattle};
-pub use act11d0::{
-    refresh_wolumonde, restore_wolumonde_progress,
-};
+pub use act11d0::refresh_wolumonde;
 pub(crate) use act19side::{record_act19side_battle, refresh_act19side_missions};
 pub(crate) use act20side::{
     record_act20side, record_act20side_battle, refresh_act20side, Act20sideBattle, Act20sideEvent,
 };
-pub use act20side::restore_act20side_progress;
 pub(crate) use act21side::{record_siracusano_battle, SiracusanoBattle};
 pub use act21side::refresh_siracusano;
 pub(crate) use act25side::record_lone_trail_battle;

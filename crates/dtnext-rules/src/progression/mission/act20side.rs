@@ -252,22 +252,21 @@ fn update_on_event(
     group: &GroupDef,
     meta: &MissionDef,
     advance: Advance,
-) -> Result<Option<(i64, i64)>, RuleError> {
+) -> Result<(), RuleError> {
     if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
         || !conditions_met(state, pkg, meta)
         || !group.mission_ids.contains(&meta.id)
         || !group_unlocked(state, group)
     {
-        return Ok(None);
+        return Ok(());
     }
     let target = target(meta);
     let prior = prior_value(state, meta);
     let value = advance.apply(prior);
-    if target > 0 && value > prior && write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?
-    {
-        return Ok(Some((target, value)));
+    if target > 0 && value > prior {
+        write_node(state, meta, MISSION_STATE_ACTIVE, target, value)?;
     }
-    Ok(None)
+    Ok(())
 }
 
 pub(crate) fn record_act20side_battle(
@@ -275,43 +274,21 @@ pub(crate) fn record_act20side_battle(
     pkg: &Package,
     started_at: i64,
     battle: &Act20sideBattle<'_>,
-) -> Result<Vec<(String, i64, i64)>, RuleError> {
+) -> Result<(), RuleError> {
     if !stage_belongs(battle.stage_id) {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let Some(id) = active_id(pkg, started_at) else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     let Some(group) = activity_group(pkg, id) else {
-        return Ok(Vec::new());
+        return Ok(());
     };
-    let mut advances = Vec::new();
     for meta in definitions(pkg, id) {
         let Some(advance) = battle_advance(&meta, battle) else {
             continue;
         };
-        if let Some((target, value)) = update_on_event(state, pkg, &group, &meta, advance)? {
-            advances.push((meta.id, target, value));
-        }
-    }
-    Ok(advances)
-}
-
-pub fn restore_act20side_progress(
-    state: &mut PlayerState,
-    advances: &[(String, i64, i64)],
-) -> Result<(), RuleError> {
-    for (id, target, value) in advances {
-        if *target <= 0 || state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED {
-            continue;
-        }
-        let meta = MissionDef {
-            id: id.clone(),
-            ty: ACTIVITY_MISSION_TYPE.to_owned(),
-            ..Default::default()
-        };
-        let value = (*value).max(prior_value(state, &meta));
-        write_node(state, &meta, MISSION_STATE_ACTIVE, *target, value)?;
+        update_on_event(state, pkg, &group, &meta, advance)?;
     }
     Ok(())
 }

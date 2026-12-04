@@ -210,11 +210,9 @@ pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
         parts.keys().all(|key| PARTITIONS.contains(&key.as_str())),
         "invalid rune archive partition"
     );
-    let mut prepared = state.fork();
-    for (key, value) in parts {
-        anyhow::ensure!(value.is_object(), "invalid rune archive partition shape");
-        prepared.set_value(&[key], value.clone())?;
-    }
-    *state = prepared;
-    Ok(())
+    anyhow::ensure!(
+        parts.values().all(Value::is_object),
+        "invalid rune archive partition shape"
+    );
+    persist::apply_partitions(state, parts)
 }

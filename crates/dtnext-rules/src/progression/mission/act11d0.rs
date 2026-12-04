@@ -201,14 +201,13 @@ pub(crate) fn record_wolumonde_battle(
     pkg: &Package,
     started_at: i64,
     battle: &WolumondeBattle<'_>,
-) -> Result<Vec<(String, i64, i64)>, RuleError> {
+) -> Result<(), RuleError> {
     let Some(id) = active_id(pkg, started_at) else {
-        return Ok(Vec::new());
+        return Ok(());
     };
     if !unlocked(state) {
-        return Ok(Vec::new());
+        return Ok(());
     }
-    let mut advances = Vec::new();
     for meta in definitions(pkg, id) {
         if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED {
             continue;
@@ -230,21 +229,7 @@ pub(crate) fn record_wolumonde_battle(
                 .unwrap_or(0),
         );
         let value = prior.saturating_add(amount).min(target);
-        if write_progress(state, &meta.id, MISSION_STATE_ACTIVE, target, value)? {
-            advances.push((meta.id, target, value));
-        }
-    }
-    Ok(advances)
-}
-
-pub fn restore_wolumonde_progress(
-    state: &mut PlayerState,
-    advances: &[(String, i64, i64)],
-) -> Result<(), RuleError> {
-    for (id, target, value) in advances {
-        if *target > 0 && state_of(state, ACTIVITY_MISSION_TYPE, id) != MISSION_STATE_CLAIMED {
-            write_progress(state, id, MISSION_STATE_ACTIVE, *target, *value)?;
-        }
+        write_progress(state, &meta.id, MISSION_STATE_ACTIVE, target, value)?;
     }
     Ok(())
 }

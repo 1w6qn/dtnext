@@ -70,29 +70,10 @@ pub(crate) fn record_win(
     stars: i64,
     stats: &Value,
     squad: &Value,
-) -> Result<Vec<String>, RuleError> {
-    let own_squad = crate::battle::squad_char_stats(state, squad);
-    let mut matches = Vec::new();
-    super::on_win(state, package, now, stage_id, stars, |id, params| {
-        if daily_matches(params, stage_id, stars, stats, &own_squad) {
-            matches.push(id.to_owned());
-            return true;
-        }
-        false
-    })?;
-    Ok(matches)
-}
-
-pub(crate) fn replay_win(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage_id: &str,
-    stars: i64,
-    matches: &[String],
 ) -> Result<(), RuleError> {
-    super::on_win(state, package, now, stage_id, stars, |id, _| {
-        matches.iter().any(|matched| matched == id)
+    let own_squad = crate::battle::squad_char_stats(state, squad);
+    super::on_win(state, package, now, stage_id, stars, |params| {
+        daily_matches(params, stage_id, stars, stats, &own_squad)
     })
 }
 

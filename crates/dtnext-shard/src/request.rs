@@ -1468,7 +1468,7 @@ pub enum ShardRequest {
         data: Option<String>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 通用战斗内核：/quest/battleStart（WAL op=196）。
+    /// 普通关卡开战（分区提交 operation=196）。
     QuestBattleStart {
         uid: String,
         now: i64,
@@ -1494,7 +1494,7 @@ pub enum ShardRequest {
         battle_data: Option<serde_json::Value>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 通用战斗内核：/quest/battleFinish（WAL op=197）。
+    /// 普通关卡结算（分区提交 operation=197）。
     QuestBattleFinish {
         uid: String,
         now: i64,

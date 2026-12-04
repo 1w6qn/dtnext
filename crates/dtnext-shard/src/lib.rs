@@ -60,6 +60,7 @@ mod operator_backup;
 mod operator_building;
 mod operator_gold;
 mod pay;
+mod quest_battle;
 pub use pay::ExternalPayCommand;
 mod replay;
 mod request;
@@ -4519,49 +4520,15 @@ impl ShardWorker {
             )
             .map_err(ShardError::from)?;
             let mut social_patch = serde_json::Map::new();
-            if outcome.applied
-                && outcome.complete_state >= 2
-                && outcome.assist_friend
-                && !outcome.is_practice
-                && !outcome.is_replay
-            {
-                if let (Some(package), Some(battle_id)) = (
-                    package.as_deref(),
-                    pending
-                        .as_ref()
-                        .and_then(|value| value.get("battleId"))
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|value| !value.is_empty()),
-                ) {
-                    let provider = pending
-                        .as_ref()
-                        .filter(|value| {
-                            value
-                                .get("providerIsFriend")
-                                .and_then(serde_json::Value::as_bool)
-                                == Some(true)
-                        })
-                        .and_then(|value| value.get("providerUid"))
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|value| !value.is_empty() && *value != uid);
-                    dtnext_rules::social_events::apply(
-                        &mut prepared,
-                        package,
-                        uid,
-                        now,
-                        "assist",
-                        &serde_json::json!({"event": battle_id, "target": provider}),
-                    )
-                    .map_err(ShardError::from)?;
-                    let paths: [(&str, &[&str]); 3] = [
-                        ("credit", &["dnExt", "socialCredit"]),
-                        ("outbox", &["dnExt", "socialOutbox"]),
-                        ("yesterdayReward", &["social", "yesterdayReward"]),
-                    ];
-                    for (key, path) in paths {
-                        if let Some(value) = prepared.get(path) {
-                            social_patch.insert(key.to_string(), value);
-                        }
+            if social::record_battle_assist(&mut prepared, package.as_deref(), uid, now, pending.as_ref(), &outcome)? {
+                let paths: [(&str, &[&str]); 3] = [
+                    ("credit", &["dnExt", "socialCredit"]),
+                    ("outbox", &["dnExt", "socialOutbox"]),
+                    ("yesterdayReward", &["social", "yesterdayReward"]),
+                ];
+                for (key, path) in paths {
+                    if let Some(value) = prepared.get(path) {
+                        social_patch.insert(key.to_string(), value);
                     }
                 }
             }
@@ -4690,894 +4657,6 @@ impl ShardWorker {
             b"[]",
             0,
             0,
-            None,
-            part.as_bytes(),
-        ))
-    }
-
-    /// /quest/battleStart 成功后提交开战凭证和已扣除的费用。
-    fn quest_battle_start(
-        &mut self,
-        uid: &str,
-        now: i64,
-        stage_id: Option<&str>,
-        start_ts: Option<i64>,
-        use_practice_ticket: bool,
-        squad: &serde_json::Value,
-        assist_friend: Option<&str>,
-        provider_uid: Option<&str>,
-        provider_is_friend: bool,
-        native_assist: Option<&NativeQuestAssist>,
-        is_replay: bool,
-        is_retro: bool,
-        six_star_tags: Option<&[String]>,
-        act24_id: Option<&str>,
-        auto_deploy: Option<dtnext_rules::battle::continuous::AutoDeploy>,
-    ) -> ShardResult {
-        let package = self.resources.package.clone();
-        let battle_id = training_battle_id(now, uid);
-        let stage = stage_id.unwrap_or("").trim();
-        let start_ts = start_ts.filter(|ts| *ts > 0);
-        let start_key = (auto_deploy.is_none() && act24_id.is_none()).then(|| serde_json::json!([
-            start_ts, stage, use_practice_ticket, squad, assist_friend, provider_uid,
-            is_replay, is_retro, six_star_tags,
-        ]));
-        let stale_assist = native_assist.is_some_and(|assist| assist.stale);
-        if act24_id.is_none() {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let login_time = dtnext_rules::tower::login_time_of(&mut player.player);
-            if let Some(pending) = dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"])
-                .filter(|pending| pending["entry"].as_str() == Some("quest")
-                    && pending.pointer("/act24side/activityId").is_none()
-                    && pending["loginTime"].as_i64() == Some(login_time))
-            {
-                let settled = pending["settled"].as_i64() == Some(1);
-                let same_start = start_key.as_ref().is_some_and(|key| pending.get("startKey") == Some(key))
-                    && match pending["startAssistKey"].as_str() {
-                        Some(key) => native_assist.is_some_and(|assist| assist.request_key == key),
-                        // Pre-upgrade receipts can never authorize bypassing live validation.
-                        None => !stale_assist,
-                    };
-                if !settled && same_start {
-                    let outcome: dtnext_rules::StandardBattleStartOutcome = serde_json::from_value(pending["startOutcome"].clone())
-                        .map_err(|err| ShardError::internal(err.to_string()))?;
-                    let delta = pending["startDelta"].as_str().filter(|delta| {
-                        serde_json::from_str::<serde_json::Value>(delta).is_ok_and(|body| {
-                            quest_cached_delta_current(&mut player.player, &body["playerDataDelta"])
-                        })
-                    });
-                    return self.quest_battle_start_receipt(uid, &outcome, false, delta);
-                }
-                if !stale_assist && (!settled || (same_start && start_ts.is_some())) {
-                    let rejected = dtnext_rules::StandardBattleStartOutcome { result: 1, ..Default::default() };
-                    return self.quest_battle_start_receipt(uid, &rejected, false, None);
-                }
-            }
-        }
-        if stale_assist {
-            return Err(RuleError::bad_request("助战已失效，请刷新助战列表").into());
-        }
-        let (outcome, mut prepared) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let mut prepared = player.player.fork();
-            if let Some(id) = act24_id {
-                let package = package
-                    .as_deref()
-                    .ok_or_else(|| ShardError::unavailable("狩猎活动内容包不可用"))?;
-                dtnext_rules::act24side::check_battle_start(
-                    &mut prepared, package, now, id, stage, is_replay,
-                )?;
-            } else if dtnext_rules::act24side::is_stage(stage) {
-                return Err(RuleError::bad_request("请使用狩猎活动战斗入口").into());
-            }
-            let options = dtnext_rules::BattleStartOptions {
-                use_practice_ticket,
-                assist_friend,
-                is_replay,
-                is_retro,
-            };
-            let outcome = if let Some(mode) = auto_deploy {
-                dtnext_rules::battle::continuous::start(
-                    &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id, mode,
-                )?
-            } else {
-                dtnext_rules::standard_battle_start(
-                    &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id,
-                )?
-            };
-            if outcome.result == 0 {
-                if let (Some(id), Some(package)) = (act24_id, package.as_deref()) {
-                    dtnext_rules::act24side::prepare_battle(
-                        &mut prepared, package, id, &outcome.stage_id, is_replay,
-                    )?;
-                }
-                dtnext_rules::ext::ext_set(
-                    &mut prepared,
-                    &["battle", "pendingBattle", "entry"],
-                    serde_json::json!("quest"),
-                )
-                .map_err(ShardError::from)?;
-                if let Some(provider) =
-                    provider_uid.filter(|value| !value.is_empty() && *value != uid)
-                {
-                    dtnext_rules::ext::ext_set(
-                        &mut prepared,
-                        &["battle", "pendingBattle", "providerUid"],
-                        serde_json::json!(provider),
-                    )
-                    .map_err(ShardError::from)?;
-                    dtnext_rules::ext::ext_set(
-                        &mut prepared,
-                        &["battle", "pendingBattle", "providerIsFriend"],
-                        serde_json::json!(provider_is_friend),
-                    )
-                    .map_err(ShardError::from)?;
-                }
-                if let Some(tags) = six_star_tags {
-                    dtnext_rules::ext::ext_set(
-                        &mut prepared,
-                        &["battle", "pendingBattle", "sixStarTags"],
-                        serde_json::json!(tags),
-                    )
-                    .map_err(ShardError::from)?;
-                }
-            }
-            (outcome, prepared)
-        };
-        if outcome.result == 0 {
-            if let Some(key) = start_key {
-                let delta = prepared.fork().take_delta_json();
-                for (name, value) in [
-                    ("startKey", key),
-                    ("startOutcome", serde_json::json!(&outcome)),
-                    ("startDelta", serde_json::json!(delta)),
-                ] {
-                    dtnext_rules::ext::ext_set(&mut prepared, &["battle", "pendingBattle", name], value)?;
-                }
-                if let Some(assist) = native_assist {
-                    dtnext_rules::ext::ext_set(
-                        &mut prepared,
-                        &["battle", "pendingBattle", "startAssistKey"],
-                        serde_json::json!(&assist.request_key),
-                    )?;
-                }
-            }
-            if auto_deploy.is_some() {
-                self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
-            } else if act24_id.is_some() {
-                self.append_activity_battle(uid, now, persist::OP_ACT24SIDE, &mut prepared)?;
-            } else if dtnext_rules::interlock::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_INTERLOCK, &mut prepared)?;
-            } else if dtnext_rules::act12side::is_stage(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT12SIDE, &mut prepared)?;
-            } else if dtnext_rules::act19side::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT19SIDE, &mut prepared)?;
-            } else if dtnext_rules::act25side::content::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT25SIDE, &mut prepared)?;
-            } else if dtnext_rules::act32side::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT32SIDE, &mut prepared)?;
-            } else if !is_retro && package.as_deref().is_some_and(|package| {
-                dtnext_rules::default_activity::stage_open(package, &outcome.stage_id, now) == Some(true)
-            }) {
-                self.append_activity_battle(uid, now, persist::OP_DEFAULT_ACTIVITY, &mut prepared)?;
-            } else if package.as_deref().is_some_and(|package| {
-                dtnext_rules::act9d0::stage_belongs(package, &outcome.stage_id)
-            }) {
-                self.append_activity_battle(uid, now, persist::OP_ACT9D0, &mut prepared)?;
-            } else if dtnext_rules::act42side::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT42SIDE, &mut prepared)?;
-            } else if dtnext_rules::act44side::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT44SIDE, &mut prepared)?;
-            } else if dtnext_rules::act45side::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT45SIDE, &mut prepared)?;
-            } else if dtnext_rules::arkodc::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ARKODC, &mut prepared)?;
-            } else if dtnext_rules::act55side::stage_belongs(&outcome.stage_id) {
-                self.append_activity_battle(uid, now, persist::OP_ACT55SIDE, &mut prepared)?;
-            } else if package.as_deref().is_some_and(|package| {
-                dtnext_rules::mainss::is_stage(package, &outcome.stage_id)
-            }) {
-                self.append_activity_battle(uid, now, persist::OP_MAINSS, &mut prepared)?;
-            } else {
-                self.append_activity_battle(uid, now, OP_QUEST_BATTLE_START, &mut prepared)?;
-            }
-            let player = self.players.get_mut(uid).expect("prepared battle player");
-            player.publish_state(prepared);
-        }
-        tracing::info!(stage_id = stage, result = outcome.result, "quest battleStart");
-        self.quest_battle_start_receipt(uid, &outcome, act24_id.is_some(), None)
-    }
-
-    fn quest_battle_start_receipt(
-        &mut self,
-        uid: &str,
-        outcome: &dtnext_rules::StandardBattleStartOutcome,
-        act24: bool,
-        cached_delta: Option<&str>,
-    ) -> ShardResult {
-        let part = self.quest_continuous_delta(uid, cached_delta);
-        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-        if act24 {
-            return Self::tower_bytes(response::act24side_battle_start_body(
-                outcome.result,
-                &battle_id,
-                outcome.ap_fail_return,
-                outcome.is_ap_protect != 0,
-                outcome.in_ap_protect_period,
-                outcome.notify_power_score_not_enough_if_failed,
-                part.as_bytes(),
-            ));
-        }
-        Self::tower_bytes(response::quest_battle_start_body(
-            outcome.result,
-            &battle_id,
-            outcome.ap_fail_return,
-            outcome.is_ap_protect,
-            outcome.in_ap_protect_period,
-            outcome.notify_power_score_not_enough_if_failed,
-            part.as_bytes(),
-        ))
-    }
-
-    fn append_activity_battle(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        prepared: &mut dtnext_state::PlayerState,
-    ) -> Result<(), ShardError> {
-        let current = &mut self
-            .players
-            .get_mut(uid)
-            .expect("prepared battle player")
-            .player;
-        let partitions = persist::changed_partitions(current, prepared);
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "operation": operation,
-            "partitions": partitions,
-        }))
-        .map_err(|error| ShardError::internal(error.to_string()))?;
-        self.store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-            .append_checked(now, uid, persist::OP_USER_COMMIT_V2, &payload)
-            .map_err(anyhow_to_shard)?;
-        Ok(())
-    }
-
-    /// 单场与连续代理共用战斗结算，续战在同一次提交里开启下一场。
-    fn quest_battle_finish(
-        &mut self,
-        uid: &str,
-        now: i64,
-        data: Option<&str>,
-        act24_id: Option<&str>,
-        battle_data: Option<&serde_json::Value>,
-        lone_trail_entry: bool,
-        continuing: bool,
-    ) -> ShardResult {
-        use dtnext_rules::battle::continuous::{self, Submission};
-
-        let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
-            return if continuing {
-                self.quest_continue_reply(uid, "", 0, None)
-            } else {
-                self.quest_battle_finish_shell(uid, 1, act24_id.is_some())
-            };
-        };
-        use sha2::{Digest, Sha256};
-
-        let receipt_key = (!continuing && act24_id.is_none()).then(|| {
-            format!("{:x}", Sha256::digest(data.as_bytes()))
-        });
-        if let Some(key) = &receipt_key {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            if let Some(cached) = dtnext_rules::ext::ext_get(
-                &mut player.player, &["battle", "pendingBattle", "finishReceipt"],
-            ).filter(|cached| cached["key"].as_str() == Some(key.as_str())
-                && cached["loneTrail"].as_bool() == Some(lone_trail_entry))
-            {
-                let reply = cached["body"].as_str()
-                    .ok_or_else(|| ShardError::internal("战斗结算回执无效"))?;
-                let mut body: serde_json::Value = serde_json::from_str(reply)
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
-                if quest_cached_delta_current(&mut player.player, &body["playerDataDelta"]) {
-                    return Self::tower_bytes(reply.as_bytes().to_vec());
-                }
-                // 奖励回执仍有效，绝对值增量不再覆盖更新的本地状态。
-                body["playerDataDelta"] = serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
-                return Self::tower_bytes(serde_json::to_vec(&body)
-                    .map_err(|error| ShardError::internal(error.to_string()))?);
-            }
-        }
-        let wrong_entry = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"])
-                .is_some_and(|pending| {
-                    pending
-                        .get("entry")
-                        .and_then(serde_json::Value::as_str)
-                        .is_some_and(|entry| entry != "quest")
-                        || (continuing && pending.get("multipleTimes").is_some())
-                        || pending
-                            .pointer("/act24side/activityId")
-                            .and_then(serde_json::Value::as_str)
-                            != act24_id
-                        || pending
-                            .get("stageId")
-                            .and_then(serde_json::Value::as_str)
-                            .is_some_and(|stage| stage.starts_with("mem_"))
-                        || (lone_trail_entry && !pending.get("stageId")
-                            .and_then(serde_json::Value::as_str)
-                            .is_some_and(dtnext_rules::act25side::content::stage_belongs))
-                })
-        };
-        if wrong_entry {
-            return if continuing {
-                self.quest_continue_reply(uid, "", 0, None)
-            } else {
-                self.quest_battle_finish_shell(uid, 1, act24_id.is_some())
-            };
-        }
-        let submission = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            continuous::submission(&mut player.player, data, continuing)?
-        };
-        let round = match submission {
-            Submission::Standard => None,
-            Submission::Current(round) => Some(round),
-            Submission::RetryContinue(receipt, delta) => {
-                return self.quest_continue_reply(uid, &receipt.battle_id, receipt.ap_fail_return, delta.as_deref());
-            }
-            Submission::RetryFinish(outcome, delta) => {
-                return self.quest_finish_receipt(uid, &outcome, None, delta.as_deref());
-            }
-            Submission::Rejected if continuing => return self.quest_continue_reply(uid, "", 0, None),
-            Submission::Rejected => return self.quest_battle_finish_shell(uid, 1, act24_id.is_some()),
-        };
-        let was_continuous = round.is_some();
-        let next_battle_id = continuing.then(|| training_battle_id(now, uid));
-        let resources = self.resources.clone();
-        let package = resources.package.clone();
-        let persist_team_quest_unlock = self.store.is_some();
-        let (
-            mut outcome,
-            mut prepared,
-            checkin_counter,
-            volcano,
-            volcano_unlocks,
-            outer_open,
-            entry_operation,
-            continued,
-            default_activity_finished,
-            was_multiple,
-        ) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let mut prepared = player.player.fork();
-            let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let mut outcome = dtnext_rules::battle::battle_finish_with_patterns(
-                &mut prepared, package.as_deref(), now, data, battle_data,
-                resources.stage_drop_patterns.as_ref(),
-            )?;
-            let default_activity_finished = outcome.stage_id.as_deref().is_some_and(|stage| {
-                let started_at = pending.as_ref()
-                    .and_then(|row| row["ts"].as_i64())
-                    .unwrap_or(now);
-                package.as_deref().is_some_and(|package| {
-                    dtnext_rules::default_activity::stage_open(package, stage, started_at) == Some(true)
-                })
-            });
-            let mut entry_operation = None;
-            if let Some(package) = package.as_deref().filter(|_| {
-                outcome.applied && !outcome.is_practice && outcome.complete_state >= 2
-            }) {
-                let stage = outcome.stage_id.as_deref();
-                if stage == Some(dtnext_rules::default_activity::MAIN_ENTRY)
-                    && dtnext_rules::default_activity::rewarding(package, now)
-                {
-                    entry_operation = Some(persist::OP_DEFAULT_ACTIVITY);
-                }
-                if stage == Some(dtnext_rules::boss_rush::MAIN_ENTRY) {
-                    let version = prepared.version();
-                    outcome.unlock_stages.extend(dtnext_rules::boss_rush::refresh(
-                        &mut prepared, package, now,
-                    )?);
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_BOSS_RUSH);
-                    }
-                }
-                if stage == Some(dtnext_rules::act_dp::MAIN_ENTRY) {
-                    let version = prepared.version();
-                    outcome.unlock_stages.extend(dtnext_rules::act_dp::refresh(
-                        &mut prepared, package, now,
-                    )?);
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_ACT_DP);
-                    }
-                }
-                if stage == Some(dtnext_rules::football::MAIN_ENTRY) {
-                    let version = prepared.version();
-                    outcome.unlock_stages.extend(dtnext_rules::football::refresh(
-                        &mut prepared, package, now,
-                    )?);
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_ACT_FOOTBALL);
-                    }
-                }
-                if stage == Some(dtnext_rules::halfidle::MAIN_ENTRY) {
-                    let version = prepared.version();
-                    outcome.unlock_stages.extend(dtnext_rules::halfidle::refresh(
-                        &mut prepared, package, now,
-                    )?);
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_HALFIDLE);
-                    }
-                }
-                if stage == Some(dtnext_rules::act42d0::MAIN_ENTRY) {
-                    let version = prepared.version();
-                    dtnext_rules::act42d0::refresh(&mut prepared, package, now)?;
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_ACT42D0);
-                    }
-                }
-                if matches!(stage, Some("main_03-08" | "act12d0_01")) {
-                    let version = prepared.version();
-                    dtnext_rules::act12d6::refresh(&mut prepared, package, now)?;
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_ACT12D6);
-                    }
-                }
-                if stage == Some(dtnext_rules::team_quest::MAIN_ENTRY) {
-                    let version = prepared.version();
-                    team_quest::refresh_player(&mut prepared, &resources, uid, now)?;
-                    if persist_team_quest_unlock && prepared.version() != version {
-                        entry_operation = Some(persist::OP_TEAM_QUEST);
-                    }
-                }
-                if stage == Some(dtnext_rules::interlock::MAIN_ENTRY)
-                    && dtnext_rules::interlock::needs_refresh(&mut prepared, package, now)
-                {
-                    let version = prepared.version();
-                    dtnext_rules::interlock::refresh(&mut prepared, package, now)?;
-                    if prepared.version() != version {
-                        entry_operation = Some(persist::OP_INTERLOCK);
-                    }
-                }
-            }
-            let volcano = outcome.stage_id.as_deref().is_some_and(|stage| {
-                dtnext_rules::act27side::stage_belongs(stage)
-                    || (stage == dtnext_rules::act27side::MAIN_ENTRY
-                        && package.as_deref().and_then(|package| {
-                            dtnext_rules::act27side::reward_edition(package, now)
-                        }).is_some())
-            });
-            let volcano_unlocks = match (package.as_deref(), outcome.stage_id.as_deref()) {
-                (Some(package), Some(stage)) if volcano && outcome.applied
-                    && !outcome.is_practice && outcome.complete_state >= 2 =>
-                {
-                    dtnext_rules::act27side::refresh(&mut prepared, package, now, Some(stage))?
-                }
-                _ => Vec::new(),
-            };
-            let outer_open = match (package.as_deref(), outcome.stage_id.as_deref()) {
-                (Some(package), Some(stage))
-                    if (stage == dtnext_rules::act46side::MAIN_ENTRY
-                        || dtnext_rules::act46side::stage_belongs(stage))
-                        && outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 =>
-                {
-                    dtnext_rules::act46side::refresh(&mut prepared, package, now, Some(stage))?
-                }
-                _ => None,
-            };
-            let checkin_counter = match (package.as_deref(), outcome.stage_id.as_deref()) {
-                (Some(package), Some(stage_id))
-                    if outcome.applied && !outcome.is_practice && outcome.complete_times_delta > 0 =>
-                {
-                    dtnext_rules::activity_checkin::all_player::record_stage_clear(
-                        &mut prepared,
-                        package,
-                        now,
-                        stage_id,
-                        outcome.assist_friend && !outcome.is_replay,
-                    )
-                    .map_err(ShardError::from)?
-                }
-                _ => None,
-            };
-            if outcome.applied
-                && outcome.complete_state >= 2
-                && outcome.assist_friend
-                && !outcome.is_practice
-                && !outcome.is_replay
-            {
-                if let (Some(package), Some(battle_id)) = (
-                    package.as_deref(),
-                    pending
-                        .as_ref()
-                        .and_then(|value| value.get("battleId"))
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|value| !value.is_empty()),
-                ) {
-                    let provider = pending
-                        .as_ref()
-                        .filter(|value| {
-                            value
-                                .get("providerIsFriend")
-                                .and_then(serde_json::Value::as_bool)
-                                == Some(true)
-                        })
-                        .and_then(|value| value.get("providerUid"))
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|value| !value.is_empty() && *value != uid);
-                    dtnext_rules::social_events::apply(
-                        &mut prepared,
-                        package,
-                        uid,
-                        now,
-                        "assist",
-                        &serde_json::json!({"event": battle_id, "target": provider}),
-                    )
-                    .map_err(ShardError::from)?;
-                }
-            }
-            let continued = match (round, package.as_deref()) {
-                (Some(round), Some(package)) if outcome.applied => Some(continuous::advance(
-                    round,
-                    &mut prepared,
-                    package,
-                    now,
-                    &mut outcome,
-                    next_battle_id.as_deref().unwrap_or(""),
-                )?),
-                _ => None,
-            };
-            if continued.is_some() {
-                continuous::remember_delta(&mut prepared)?;
-            }
-            (
-                outcome,
-                prepared,
-                checkin_counter,
-                volcano,
-                volcano_unlocks,
-                outer_open,
-                entry_operation,
-                continued,
-                default_activity_finished,
-                pending.as_ref().is_some_and(|row| row.get("multipleTimes").is_some()),
-            )
-        };
-        let activity_notices = if outcome.applied && !continuing {
-            dtnext_rules::system_push::take_activity(&mut prepared, |path| {
-                path.starts_with("act1halfidle")
-                    || path.starts_with("siracusaMap")
-                    || path.starts_with("mainlineClue")
-                    || matches!(path, "exploreUnlock" | "exploreUnlockNewStage"
-                        | "act24sideUnlockHuntInfoBook" | "act29sideUnlockToken"
-                        | "unlockCarFactory")
-            })?
-        } else {
-            Vec::new()
-        };
-        let stage_id = outcome.stage_id.as_deref();
-        let activity_operation = if was_continuous || was_multiple {
-            Some(OP_QUEST_BATTLE_FINISH)
-        } else if act24_id.is_some() {
-            Some(persist::OP_ACT24SIDE)
-        } else if default_activity_finished {
-            Some(persist::OP_DEFAULT_ACTIVITY)
-        } else if stage_id.is_some_and(dtnext_rules::interlock::stage_belongs) {
-            Some(persist::OP_INTERLOCK)
-        } else if outcome.act36side_entered || stage_id.is_some_and(dtnext_rules::act36side::is_stage)
-        {
-            Some(persist::OP_ACT36SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act12side::is_stage) {
-            Some(persist::OP_ACT12SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act5d0::stage_belongs)
-            || (stage_id == Some(dtnext_rules::act5d0::MAIN_ENTRY)
-                && !outcome.is_practice
-                && outcome.complete_state >= 2
-                && package.as_deref().is_some_and(|package| {
-                    dtnext_rules::act5d0::edition_at(package, now, true).is_some()
-                }))
-        {
-            Some(persist::OP_ACT5D0)
-        } else if stage_id.is_some_and(|stage| {
-            dtnext_rules::act19side::stage_belongs(stage)
-                || (stage == dtnext_rules::act19side::MAIN_ENTRY
-                    && !outcome.is_practice
-                    && outcome.complete_state >= 2
-                    && package.as_deref().is_some_and(|package| dtnext_rules::act19side::has_activity(package, now)))
-        }) {
-            Some(persist::OP_ACT19SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act25side::content::stage_belongs) {
-            Some(persist::OP_ACT25SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act29side::stage_belongs) {
-            Some(persist::OP_ACT29SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act32side::stage_belongs)
-            || (stage_id == Some(dtnext_rules::act32side::MAIN_ENTRY)
-                && !outcome.is_practice && outcome.complete_state >= 2
-                && package.as_deref().is_some_and(|package| dtnext_rules::act32side::rewarding(package, now)))
-        {
-            Some(persist::OP_ACT32SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act38side::stage_belongs)
-            || stage_id == Some(dtnext_rules::act38side::MAIN_ENTRY)
-        {
-            Some(persist::OP_ACT38SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act42side::stage_belongs) {
-            Some(persist::OP_ACT42SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act44side::stage_belongs) {
-            Some(persist::OP_ACT44SIDE)
-        } else if outer_open.is_some() || stage_id.is_some_and(dtnext_rules::act46side::stage_belongs) {
-            Some(persist::OP_ACT46SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::act45side::stage_belongs)
-            || (stage_id == Some(dtnext_rules::act45side::MAIN_ENTRY)
-                && outcome.complete_state >= 2
-                && !outcome.is_practice
-                && package.as_deref().is_some_and(|package| dtnext_rules::act45side::active(package, now, true)))
-        {
-            Some(persist::OP_ACT45SIDE)
-        } else if outcome.tarot.changed || stage_id.is_some_and(dtnext_rules::act54side::stage_belongs) {
-            Some(persist::OP_ACT54SIDE)
-        } else if stage_id.is_some_and(dtnext_rules::arkodc::stage_belongs)
-            || (stage_id == Some(dtnext_rules::arkodc::MAIN_STAGE)
-                && !outcome.is_practice && outcome.complete_state >= 2
-                && package.as_deref().is_some_and(|package| dtnext_rules::arkodc::rewarding(package, now)))
-        {
-            Some(persist::OP_ARKODC)
-        } else if stage_id.is_some_and(dtnext_rules::act55side::stage_belongs) {
-            Some(persist::OP_ACT55SIDE)
-        } else if stage_id.is_some_and(|stage| package.as_deref().is_some_and(|package| {
-            dtnext_rules::act9d0::stage_belongs(package, stage)
-                || (!outcome.is_practice && outcome.complete_state >= 2
-                    && dtnext_rules::act9d0::entry_clear(package, stage, now))
-        })) {
-            Some(persist::OP_ACT9D0)
-        } else if outcome.fifth_anniv_settled {
-            Some(persist::OP_FIFTH_ANNIV)
-        } else if outcome.year5_settled || stage_id.is_some_and(dtnext_rules::act21side::stage_belongs) {
-            Some(OP_QUEST_BATTLE_FINISH)
-        } else if volcano {
-            Some(persist::OP_ACT27SIDE)
-        } else if outcome.story_collection || stage_id.is_some_and(|stage| {
-            package.as_deref().is_some_and(|package| {
-                dtnext_rules::story_collection::stage_belongs(package, stage)
-            })
-        }) {
-            Some(persist::OP_STORY_COLLECTION)
-        } else if let Some(operation) = entry_operation {
-            Some(operation)
-        } else if outcome.mainss && self.store.is_some() {
-            Some(persist::OP_MAINSS)
-        } else if outcome.mainline_bp && self.store.is_some() {
-            Some(persist::OP_MAINLINE_BP)
-        } else if outcome.main_buff {
-            Some(persist::OP_MAIN_BUFF)
-        } else if !activity_notices.is_empty() {
-            Some(OP_QUEST_BATTLE_FINISH)
-        } else {
-            None
-        };
-        let wolumonde = stage_id.is_some_and(dtnext_rules::act11d0::stage_belongs);
-        if let Some(key) = receipt_key.filter(|_| outcome.applied && !was_continuous) {
-            let delta = prepared.fork().take_delta_fields(&[]);
-            let body = Self::quest_finish_receipt_bytes(&outcome, None, &delta)?;
-            let body = String::from_utf8(body)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-            dtnext_rules::ext::ext_set(
-                &mut prepared, &["battle", "pendingBattle", "finishReceipt"],
-                serde_json::json!({ "key": key, "body": body, "loneTrail": lone_trail_entry }),
-            )?;
-        }
-        if let Some(counter) = checkin_counter {
-            self.commit_checkin_counter(
-                uid,
-                &mut prepared,
-                dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
-                counter,
-                1,
-            )?;
-        } else if outcome.applied {
-            let operation = activity_operation.unwrap_or(OP_QUEST_BATTLE_FINISH);
-            self.append_activity_battle(uid, now, operation, &mut prepared)?;
-        }
-        if checkin_counter.is_some() || outcome.applied {
-            let player = self.players.get_mut(uid).expect("prepared battle player");
-            player.publish_state(prepared);
-            if checkin_counter.is_none() && activity_operation.is_none() {
-                if !wolumonde {
-                    self.log_battle_medals(
-                        now,
-                        uid,
-                        &outcome.medals,
-                        &outcome.medal_counters,
-                        &outcome.medal_vals,
-                    );
-                }
-                self.log_equip_missions(now, uid, &outcome.equip_missions);
-            }
-        }
-        if outcome.applied && !outcome.is_practice && outcome.complete_state >= 2 {
-            if outcome.stage_id.as_deref() == Some(dtnext_rules::act24side::MAIN_ENTRY) {
-                if let Err(error) = self.refresh_act24side(uid, now) {
-                    tracing::warn!(uid, ?error, "refresh monster hunt activity after quest battle failed");
-                }
-            }
-            if outcome.stage_id.as_deref() == Some(dtnext_rules::arcade::MAIN_ENTRY) {
-                if let Err(error) = self.refresh_arcade(uid, now) {
-                    tracing::warn!(uid, ?error, "refresh arcade after quest battle failed");
-                }
-            }
-        }
-        if continuing {
-            return match continued {
-                Some(receipt) => self.quest_continue_reply(uid, &receipt.battle_id, receipt.ap_fail_return, None),
-                None => self.quest_continue_reply(uid, "", 0, None),
-            };
-        }
-        tracing::info!(
-            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
-            applied = outcome.applied,
-            result = outcome.result,
-            complete_state = outcome.complete_state,
-            "quest battleFinish"
-        );
-        let push_message = act46side::with_outer_open_push(
-            Self::equipment_mission_push(&outcome.equip_missions),
-            outer_open.as_deref(),
-        )?;
-        let push_message =
-            act35side::with_unlock_push(push_message, outcome.carving_unlock.as_deref())?;
-        let push_message = act55side::with_unlock_push(push_message, &outcome.newspaper_unlocks)?;
-        let push_message = act27side::with_unlock_push(push_message, volcano_unlocks)?;
-        let push_message = act38side::with_unlock_push(push_message, &outcome.firework_unlocks)?;
-        let push_message =
-            act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
-        let mut activity_push = activity_notices;
-        activity_push.extend(std::mem::take(&mut outcome.tarot.push));
-        activity_push.extend(std::mem::take(&mut outcome.lone_trail_push));
-        activity_push.extend(std::mem::take(&mut outcome.gunsmith_push));
-        activity_push.extend(std::mem::take(&mut outcome.act45side_push));
-        activity_push.extend(outcome.arkodc_push.take());
-        activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({
-            "path": "templateTrapUnlock",
-            "payload": {"domainId": dtnext_rules::act32side::ID, "trapId": &trap.id, "isFirst": trap.is_first},
-        })));
-        activity_push.extend(outcome.snow_trap_unlocks.iter().map(|trap| serde_json::json!({
-            "path": "templateTrapUnlock",
-            "payload": {"domainId": dtnext_rules::act46side::TRAP_DOMAIN, "trapId": &trap.id, "isFirst": trap.is_first},
-        })));
-        let push_message = act54side::with_push(push_message, activity_push)?;
-        let push_message =
-            act29side::with_unlock_push(push_message, outcome.tuning_unlock.as_deref())?;
-        let push_message = act36side::with_unlock_push(push_message, &outcome.act36side_unlock)?;
-        if let Some(id) = act24_id {
-            let part = self.tower_part(uid);
-            let push_message =
-                act24side::with_unlock_push(push_message, id, &outcome.act24side.unlocked_tools)?;
-            let regular = Self::granted_items_json(&outcome.act24side.regular)?;
-            let first = Self::granted_items_json(&outcome.act24side.first)?;
-            let meal = Self::granted_items_json(&outcome.act24side.meal)?;
-            let ticket_refund = outcome.item_return.as_ref()
-                .map(|item| serde_json::to_vec(&[item.to_json()]))
-                .transpose()
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-            return Self::tower_bytes(response::act24side_battle_finish_body(
-                outcome.result,
-                outcome.ap_fail_return,
-                ticket_refund.as_deref(),
-                &serde_json::to_vec(&outcome.exp_scale).unwrap_or_default(),
-                &serde_json::to_vec(&outcome.gold_scale).unwrap_or_default(),
-                &Self::granted_items_json(&outcome.rewards)?,
-                &Self::granted_items_json(&outcome.first_rewards)?,
-                &serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default(),
-                &Self::granted_items_json(&outcome.unusual_rewards)?,
-                &Self::granted_items_json(&outcome.additional_rewards)?,
-                &Self::granted_items_json(&outcome.furniture_rewards)?,
-                b"[]",
-                false,
-                b"[]",
-                push_message.as_deref(),
-                &regular,
-                &first,
-                &meal,
-                part.as_bytes(),
-            ));
-        }
-        self.quest_finish_receipt(uid, &outcome, push_message.as_deref(), None)
-    }
-
-    fn quest_continuous_delta(&mut self, uid: &str, cached: Option<&str>) -> String {
-        cached.and_then(player::delta_part)
-            .unwrap_or_else(|| self.tower_part(uid))
-    }
-
-    fn quest_continue_reply(
-        &mut self,
-        uid: &str,
-        battle_id: &str,
-        ap_fail_return: i64,
-        cached_delta: Option<&str>,
-    ) -> ShardResult {
-        let part = self.quest_continuous_delta(uid, cached_delta);
-        let id = serde_json::to_vec(battle_id)
-            .map_err(|error| ShardError::internal(error.to_string()))?;
-        Self::tower_bytes(response::quest_battle_continue_body(
-            i64::from(!battle_id.is_empty()),
-            &id,
-            ap_fail_return,
-            part.as_bytes(),
-        ))
-    }
-
-    fn quest_finish_receipt(
-        &mut self,
-        uid: &str,
-        outcome: &dtnext_rules::StandardBattleFinishOutcome,
-        push_message: Option<&[u8]>,
-        cached_delta: Option<&str>,
-    ) -> ShardResult {
-        let part = self.quest_continuous_delta(uid, cached_delta);
-        Self::tower_bytes(Self::quest_finish_receipt_bytes(outcome, push_message, &part)?)
-    }
-
-    fn quest_finish_receipt_bytes(
-        outcome: &dtnext_rules::StandardBattleFinishOutcome,
-        push_message: Option<&[u8]>,
-        part: &str,
-    ) -> Result<Vec<u8>, ShardError> {
-        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
-        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
-        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default();
-        let ticket_refund = outcome.item_return.as_ref()
-            .map(|item| serde_json::to_vec(&[item.to_json()]))
-            .transpose()
-            .map_err(|error| ShardError::internal(error.to_string()))?;
-        Ok(response::quest_battle_finish_body(
-            outcome.result,
-            outcome.ap_fail_return,
-            ticket_refund.as_deref(),
-            &exp_scale,
-            &gold_scale,
-            &Self::granted_items_json(&outcome.rewards)?,
-            &Self::granted_items_json(&outcome.first_rewards)?,
-            &unlock_stages,
-            &Self::granted_items_json(&outcome.unusual_rewards)?,
-            &Self::granted_items_json(&outcome.additional_rewards)?,
-            &Self::granted_items_json(&outcome.furniture_rewards)?,
-            b"[]",
-            false,
-            b"[]",
-            push_message,
-            part.as_bytes(),
-        ))
-    }
-
-    /// /quest/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
-    fn quest_battle_finish_shell(&mut self, uid: &str, result: i64, act24: bool) -> ShardResult {
-        let part = self.tower_part(uid);
-        if act24 {
-            return Self::tower_bytes(response::act24side_battle_finish_body(
-                result, 0, None, b"0", b"0", b"[]", b"[]", b"[]", b"[]", b"[]", b"[]", b"[]",
-                false, b"[]", None, b"[]", b"[]", b"[]", part.as_bytes(),
-            ));
-        }
-        Self::tower_bytes(response::quest_battle_finish_body(
-            result,
-            0,
-            None,
-            b"0",
-            b"0",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            b"[]",
-            false,
-            b"[]",
             None,
             part.as_bytes(),
         ))
@@ -6450,7 +5529,6 @@ impl ShardWorker {
             },
         )
     }
-    /// 模块 #14：/campaignV2/getBreakReward（先写 WAL，再按档位发放突破奖励；WAL op=119）。
     fn campaign_break_reward(
         &mut self,
         uid: &str,
@@ -6458,79 +5536,44 @@ impl ShardWorker {
         stage_id: &str,
         index_list: &[i64],
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭奖励请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::break_reward(&mut player.player, &package, now, stage_id, index_list)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "stageId": stage_id,
-            "indexList": index_list,
-            "campaignVersion": 2,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_CAMPAIGN_BREAK_REWARD, &payload);
-        tracing::info!(
-            stage_id,
-            fee_add = outcome.fee_add,
-            items = outcome.items.len(),
-            all_claimed = outcome.all_claimed,
-            "getBreakReward"
-        );
-        let items = Self::granted_items_json(&outcome.items)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::get_break_reward_body(
-                outcome.fee_add,
-                &items,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
-    }
-
-    /// 模块 #14：/campaignV2/getExMissionReward（先写 WAL，再领委托任务奖励；WAL op=120）。
-    fn campaign_ex_mission_reward(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭委托请求"))?;
-        let fee_add = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::ex_mission_reward(&mut player.player, &package, now, mission_id)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(
-            &serde_json::json!({ "missionId": mission_id, "campaignVersion": 2 }),
+        self.commit_campaign_request(
+            uid,
+            now,
+            OP_CAMPAIGN_BREAK_REWARD,
+            serde_json::json!({ "stageId": stage_id, "indexList": index_list, "campaignVersion": 2 }),
+            "内容包未加载，无法处理剿灭奖励请求",
+            |player, package| {
+                let outcome = dtnext_rules::break_reward(
+                    &mut player.player, package, now, stage_id, index_list,
+                )?;
+                let items = Self::granted_items_json(&outcome.items)?;
+                let part = player.take_delta_part();
+                tracing::info!(
+                    stage_id, fee_add = outcome.fee_add, items = outcome.items.len(),
+                    all_claimed = outcome.all_claimed, "getBreakReward"
+                );
+                let body = response::get_break_reward_body(outcome.fee_add, &items, part.as_bytes());
+                Ok((true, body))
+            },
         )
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_CAMPAIGN_EX_MISSION_REWARD, &payload);
-        tracing::info!(mission_id, fee_add, "getExMissionReward");
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::get_ex_mission_reward_body(
-                fee_add,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
     }
 
-    /// 模块 #14：/campaignV2/battleSweep（先写 WAL，再消耗代理指挥卡与理智结算合成玉；WAL op=121）。
+    fn campaign_ex_mission_reward(&mut self, uid: &str, now: i64, mission_id: &str) -> ShardResult {
+        self.commit_campaign_request(
+            uid,
+            now,
+            OP_CAMPAIGN_EX_MISSION_REWARD,
+            serde_json::json!({ "missionId": mission_id, "campaignVersion": 2 }),
+            "内容包未加载，无法处理剿灭委托请求",
+            |player, package| {
+                let fee_add = dtnext_rules::ex_mission_reward(&mut player.player, package, now, mission_id)?;
+                let part = player.take_delta_part();
+                tracing::info!(mission_id, fee_add, "getExMissionReward");
+                Ok((true, response::get_ex_mission_reward_body(fee_add, part.as_bytes())))
+            },
+        )
+    }
+
     fn campaign_battle_sweep(
         &mut self,
         uid: &str,
@@ -6539,67 +5582,33 @@ impl ShardWorker {
         item_id: &str,
         inst_id: Option<i64>,
     ) -> ShardResult {
-        let package = self
-            .resources
-            .package
-            .clone()
-            .ok_or_else(|| ShardError::internal("内容包未加载，无法处理剿灭扫荡请求"))?;
-        let outcome = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::battle_sweep(
-                &mut player.player,
-                &package,
-                now,
-                stage_id,
-                item_id,
-                inst_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "stageId": stage_id,
-            "itemId": item_id,
-            "instId": inst_id,
-            "campaignVersion": 2,
-        }))
-        .unwrap_or_default();
-        if outcome.result == 0 {
-            self.log_record(now, uid, OP_CAMPAIGN_BATTLE_SWEEP, &payload);
-        }
-        tracing::info!(
-            stage_id,
-            item_id,
-            result = outcome.result,
-            before = outcome.current_fee_before,
-            after = outcome.current_fee_after,
-            "battleSweep"
-        );
-        let diamonds = Self::granted_items_json(&outcome.diamond_rewards)?;
-        let rewards = Self::granted_items_json(&outcome.rewards)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::battle_sweep_body(
-                outcome.result,
-                outcome.ap_return,
-                &rewards,
-                b"[]",
-                b"[]",
-                b"[]",
-                b"[]",
-                &diamonds,
-                outcome.current_fee_before,
-                outcome.current_fee_after,
-                b"[]",
-                b"[]",
-                b"[]",
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        self.commit_campaign_request(
+            uid,
+            now,
+            OP_CAMPAIGN_BATTLE_SWEEP,
+            serde_json::json!({
+                "stageId": stage_id, "itemId": item_id, "instId": inst_id, "campaignVersion": 2,
+            }),
+            "内容包未加载，无法处理剿灭扫荡请求",
+            |player, package| {
+                let outcome = dtnext_rules::battle_sweep(
+                    &mut player.player, package, now, stage_id, item_id, inst_id,
+                )?;
+                let diamonds = Self::granted_items_json(&outcome.diamond_rewards)?;
+                let rewards = Self::granted_items_json(&outcome.rewards)?;
+                let part = player.take_delta_part();
+                tracing::info!(
+                    stage_id, item_id, result = outcome.result,
+                    before = outcome.current_fee_before, after = outcome.current_fee_after, "battleSweep"
+                );
+                let body = response::battle_sweep_body(
+                    outcome.result, outcome.ap_return, &rewards, b"[]", b"[]", b"[]", b"[]",
+                    &diamonds, outcome.current_fee_before, outcome.current_fee_after,
+                    b"[]", b"[]", b"[]", part.as_bytes(),
+                );
+                Ok((outcome.result == 0, body))
+            },
+        )
     }
 
     /// 模块 #11：/charBuild/getSpCharMissionReward（先写 WAL，再发异格任务奖励；WAL op=108）。
@@ -7192,42 +6201,6 @@ fn random_battle_id() -> String {
             0, 0, bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
         ]),
     )
-}
-
-// 战斗重试可以返回原奖励；只有仍吻合当前存档的绝对值补丁才能重发。
-fn quest_cached_delta_current(state: &mut dtnext_state::PlayerState, delta: &serde_json::Value) -> bool {
-    use serde_json::Value;
-
-    fn matches_patch<'a>(
-        state: &mut dtnext_state::PlayerState,
-        path: &mut Vec<&'a str>,
-        patch: &'a Value,
-        deleted: bool,
-    ) -> bool {
-        if let Some(map) = patch.as_object() {
-            return map.iter().all(|(key, value)| {
-                path.push(key);
-                let ok = matches_patch(state, path, value, deleted);
-                path.pop();
-                ok
-            });
-        }
-        if deleted {
-            return patch.as_array().is_some_and(|keys| keys.iter().all(|key| {
-                let Some(key) = key.as_str() else { return false; };
-                path.push(key);
-                let absent = state.get(path).is_none();
-                path.pop();
-                absent
-            }));
-        }
-        !path.is_empty() && state.get(path).as_ref() == Some(patch)
-    }
-
-    let mut path = Vec::new();
-    delta["modified"].is_object() && delta["deleted"].is_object()
-        && matches_patch(state, &mut path, &delta["modified"], false)
-        && matches_patch(state, &mut path, &delta["deleted"], true)
 }
 
 /// 生成 UUID v4 形状的战斗号（32 hex；无 uuid crate，now/uid/进程内序号混洗）。

@@ -287,7 +287,7 @@ pub(crate) fn on_win(
     now: i64,
     stage_id: &str,
     stars: i64,
-    mut daily_match: impl FnMut(&str, &[String]) -> bool,
+    daily_match: impl Fn(&[String]) -> bool,
 ) -> Result<(), RuleError> {
     let Some(id) = playing_id(package, now) else {
         return Ok(());
@@ -301,7 +301,7 @@ pub(crate) fn on_win(
             continue;
         }
         if let Some(definition) = activity.daily.get(&mission.mission_id) {
-            if daily_match(&mission.mission_id, &definition.params) {
+            if daily_match(&definition.params) {
                 progress.value = progress.target;
             }
         }

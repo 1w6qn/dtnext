@@ -2,6 +2,32 @@
 
 use super::*;
 
+pub(super) fn record_battle_assist(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    uid: &str,
+    now: i64,
+    pending: Option<&serde_json::Value>,
+    outcome: &dtnext_rules::StandardBattleFinishOutcome,
+) -> Result<bool, ShardError> {
+    if !outcome.applied || outcome.complete_state < 2 || !outcome.assist_friend
+        || outcome.is_practice || outcome.is_replay
+    {
+        return Ok(false);
+    }
+    let (Some(package), Some(pending)) = (package, pending) else { return Ok(false); };
+    let Some(battle_id) = pending["battleId"].as_str().filter(|id| !id.is_empty()) else {
+        return Ok(false);
+    };
+    let provider = pending["providerUid"].as_str().filter(|provider| {
+        pending["providerIsFriend"].as_bool() == Some(true) && !provider.is_empty() && *provider != uid
+    });
+    dtnext_rules::social_events::apply(
+        state, package, uid, now, "assist", &serde_json::json!({ "event": battle_id, "target": provider }),
+    )?;
+    Ok(true)
+}
+
 impl ShardWorker {
     pub(super) fn prepare_social_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         if self.resources.package.is_none() {

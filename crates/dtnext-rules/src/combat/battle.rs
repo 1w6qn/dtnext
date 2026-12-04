@@ -246,7 +246,6 @@ pub struct StandardBattleFinishOutcome {
     pub furniture_rewards: Vec<GrantedItem>,
     pub rewards: Vec<GrantedItem>,
     pub favor_gain: i64,
-    pub obsidian_favor_bonus: Vec<i64>,
     pub mainline_bp: bool,
     pub main_buff: bool,
     pub mainss: bool,
@@ -284,12 +283,8 @@ pub struct StandardBattleFinishOutcome {
     pub lone_trail_push: Vec<Value>,
     pub act45side_push: Vec<Value>,
     pub arkodc_push: Option<Value>,
-    /// 活动关卡胜利时的每日事务命中；空列表仍要重放长期事务和信赖加成。
-    pub act13side_daily_matches: Option<Vec<String>>,
     pub tuning_unlock: Option<String>,
-    pub wolumonde_missions: Vec<(String, i64, i64)>,
     pub deepsea: Option<crate::act17side::BattleFacts>,
-    pub act20side_missions: Vec<(String, i64, i64)>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
@@ -330,7 +325,6 @@ pub struct FinishReplay<'a> {
     /// None preserves pre-audit WAL economics; Some pins the start-time campaign kind.
     pub campaign_kind: Option<i64>,
     pub ap_fail_return: i64,
-    pub obsidian_ticket_refund: i64,
     pub exp_gain: i64,
     pub gold_gain: i64,
     pub first_clear: bool,
@@ -344,7 +338,6 @@ pub struct FinishReplay<'a> {
     pub additional_rewards: &'a [RewardBundle],
     pub furniture_rewards: &'a [RewardBundle],
     pub favor_gain: i64,
-    pub obsidian_favor_bonus: &'a [i64],
     pub squad: &'a Value,
     pub kills: i64,
     pub enemies: &'a [String],
@@ -357,8 +350,6 @@ pub struct FinishReplay<'a> {
     pub is_replay: bool,
     /// 战报是否标记手动接管代理（任务事件重放用）。
     pub auto_replay_cancelled: bool,
-    /// 已匹配的事务 ID，只在真实的长夜临光活动胜利时记录。
-    pub act13side_daily_matches: Option<&'a [String]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1936,7 +1927,6 @@ pub fn battle_start_replay(
     squad: &Value,
     assist_friend: Option<&str>,
     is_replay: bool,
-    obsidian_entry: Option<ObsidianBattleEntry>,
 ) -> Result<(), RuleError> {
     apply_start(
         state,
@@ -1952,7 +1942,7 @@ pub fn battle_start_replay(
             ts: now,
             assist_friend,
             is_replay,
-            obsidian_entry,
+            obsidian_entry: None,
             escort_task: None,
         },
         ap_charged,
@@ -2436,7 +2426,7 @@ fn battle_finish_checked(
     if act20side::stage_belongs(&stage.stage_id) && act20side::active_id(package, started_at).is_some() {
         let (_, extra_info, _) = battle_stats_payload(&report);
         let accessories: Vec<String> = serde_json::from_value(pending["cartParts"].clone()).unwrap_or_default();
-        outcome.act20side_missions = crate::mission::record_act20side_battle(
+        crate::mission::record_act20side_battle(
             state, package, started_at,
             &crate::mission::Act20sideBattle {
                 stage_id: &stage.stage_id, stars: complete_state, kills, clears: i64::from(complete_state >= 2),
@@ -2770,15 +2760,15 @@ fn battle_finish_checked(
             outcome.act45side_push = crate::act45side::refresh(state, package, now)?;
         }
     }
-    if outcome.complete_times_delta > 0
+    let act13side_victory = outcome.complete_times_delta > 0
         && stage.stage_id.starts_with("act13side_")
         && crate::act13side::playing(package, now)
         && pending
             .get("entry")
             .and_then(Value::as_str)
-            .is_none_or(|entry| entry == "quest")
-    {
-        outcome.act13side_daily_matches = Some(crate::act13side::battle::record_win(
+            .is_none_or(|entry| entry == "quest");
+    if act13side_victory {
+        crate::act13side::battle::record_win(
             state,
             package,
             now,
@@ -2786,7 +2776,7 @@ fn battle_finish_checked(
             victory_state,
             &report["battleData"]["stats"],
             &squad,
-        )?);
+        )?;
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
@@ -3050,18 +3040,18 @@ fn battle_finish_checked(
         _ => 0,
     }.saturating_mul(runs);
     if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
-    if let Some(entry) = obsidian_entry {
-        if outcome.favor_gain > 0 {
-            outcome.obsidian_favor_bonus = squad_inst_ids(&squad)
-                .into_iter()
-                .filter(|inst| {
-                    state
-                        .get_str(&["troop", "chars", &inst.to_string(), "charId"])
-                        .is_some_and(|id| obsidian::favor_boost(package, entry.edition, started_at, &id))
-                })
-                .collect();
-        }
-    }
+    let obsidian_favor_bonus: Vec<_> = if let Some(entry) = obsidian_entry.filter(|_| outcome.favor_gain > 0) {
+        squad_inst_ids(&squad)
+            .into_iter()
+            .filter(|inst| {
+                state
+                    .get_str(&["troop", "chars", &inst.to_string(), "charId"])
+                    .is_some_and(|id| obsidian::favor_boost(package, entry.edition, started_at, &id))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let casimir_boost = crate::act13d5::battle_favor(Some(package), started_at, &stage.stage_id);
     let collection_boost = if !campaign_entry && crate::story_collection::entered(state) {
         crate::story_collection::battle_favor(Some(package), started_at, &stage.stage_id)
@@ -3080,7 +3070,7 @@ fn battle_finish_checked(
         volcano::FAVOR.as_slice()
     } else if activity_battle.is_some() {
         crate::act12side::FAVOR.as_slice()
-    } else if outcome.act13side_daily_matches.is_some() {
+    } else if act13side_victory {
         crate::act13side::FAVOR_CHARS
     } else if !year5_favor.is_empty() {
         year5_favor
@@ -3109,7 +3099,7 @@ fn battle_finish_checked(
         outcome.mainss |= !mainss_favored.is_empty();
         apply_battle_favor(
             state, Some(package), started_at, &stage.stage_id, &squad, outcome.favor_gain,
-            &outcome.obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
+            &obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
             main_buff.as_ref(),
             mainss_favored,
         );
@@ -3279,7 +3269,7 @@ fn battle_finish_checked(
     crate::mission::record_informant_battle(state, package, started_at, &stage.stage_id, victory_state)?;
     crate::mission::record_firework_battle(state, package, started_at, &stage.stage_id, victory_state)?;
     if crate::act11d0::stage_belongs(&stage.stage_id) {
-        outcome.wolumonde_missions = crate::mission::record_wolumonde_battle(
+        crate::mission::record_wolumonde_battle(
             state,
             package,
             started_at,
@@ -3458,7 +3448,7 @@ pub fn battle_finish_replay(
                 now,
                 replay.stage_id,
                 replay.complete_times_delta,
-                entry.ticket_cost.saturating_sub(replay.obsidian_ticket_refund),
+                entry.ticket_cost,
             )?;
         }
         if replay.complete_state >= 2 || replay.campaign_kind.is_some() {
@@ -3484,16 +3474,6 @@ pub fn battle_finish_replay(
                 crate::act21side::on_public_stage_clear(state, package, replay.stage_id, started_at)?;
                 act32side::refresh(state, package, now)?;
             }
-        }
-        if let Some(matches) = replay.act13side_daily_matches {
-            crate::act13side::battle::replay_win(
-                state,
-                package,
-                now,
-                replay.stage_id,
-                replay.complete_state,
-                matches,
-            )?;
         }
         if !replay.campaign {
             let selected = six_star_selected_tags(state, &pending, replay.stage_id);
@@ -3534,20 +3514,7 @@ pub fn battle_finish_replay(
             grant_rewards(state, package, now, bundles)?;
         }
     }
-    if replay.obsidian_ticket_refund > 0 {
-        if let Some(entry) = ext_get(state, &["battle", PENDING_BATTLE])
-            .as_ref()
-            .and_then(pending_obsidian)
-        {
-            obsidian::refund_tickets(state, &entry, replay.obsidian_ticket_refund)?;
-        }
-    }
-    let casimir_boost = crate::act13d5::battle_favor(package, now, replay.stage_id);
-    let boosted_chars = if replay.act13side_daily_matches.is_some() {
-        crate::act13side::FAVOR_CHARS
-    } else {
-        casimir_boost.as_slice()
-    };
+    let boosted_chars = crate::act13d5::battle_favor(package, now, replay.stage_id);
     let deepsea = ext_get(state, &["battle", PENDING_BATTLE, "deepSea"]);
     let deepsea_group = deepsea.as_ref().and_then(|facts| facts.get("group")).and_then(Value::as_str);
     if let Some(group) = deepsea_group {
@@ -3555,7 +3522,7 @@ pub fn battle_finish_replay(
     } else {
         apply_battle_favor(
             state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-            replay.obsidian_favor_bonus, boosted_chars, None, None, &[],
+            &[], &boosted_chars, None, None, &[],
         );
     }
     if let Some(addon) = replay.addon {
@@ -3722,15 +3689,6 @@ pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
         .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage_id])
         .filter(|replay| !replay.trim().is_empty())
         .unwrap_or_default()
-}
-
-/// WAL 重放：不查凭证，直接按已记录的 stageId 写回放。
-pub fn save_battle_replay_replay(
-    state: &mut PlayerState,
-    stage_id: &str,
-    replay: &str,
-) -> Result<(), RuleError> {
-    write_replay(state, stage_id, replay)
 }
 
 fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result<(), RuleError> {

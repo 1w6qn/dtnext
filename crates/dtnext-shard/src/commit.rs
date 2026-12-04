@@ -295,6 +295,33 @@ impl ShardWorker {
         })
     }
 
+    pub(super) fn commit_campaign_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        payload: serde_json::Value,
+        missing_package: &'static str,
+        action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, Vec<u8>), ShardError>,
+    ) -> ShardResult {
+        let package = self
+            .resources
+            .package
+            .clone()
+            .ok_or_else(|| ShardError::internal(missing_package))?;
+        self.commit_staged_request(
+            uid,
+            |staged, _| action(staged, &package),
+            |worker, _, (record, body)| {
+                let reply = Self::tower_bytes(body)?;
+                if record {
+                    worker.append_optional_checked_json(uid, now, op, &payload)?;
+                }
+                Ok(reply)
+            },
+        )
+    }
+
     pub(super) fn commit_prepared_request(
         &mut self,
         uid: &str,
