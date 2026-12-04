@@ -486,6 +486,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-base-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dtnext-data",
+ "dtnext-rules",
+ "dtnext-state",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dtnext-bench"
 version = "0.1.0"
 dependencies = [

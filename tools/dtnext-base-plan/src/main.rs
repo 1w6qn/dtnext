@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Parser;
 use dtnext_data::Package;
-use dtnext_shard::base_plan::{self, Options};
+use crate::planner::Options;
 use dtnext_state::PlayerState;
 
-#[path = "dtnext-base-plan/comparison.rs"]
 mod comparison;
+mod planner;
 
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
@@ -99,7 +99,7 @@ fn main() -> Result<()> {
     let report = if args.compare.is_empty() {
         let mut options = load_options(args.config.as_deref())?;
         args.apply_overrides(&mut options);
-        base_plan::solve(&state, &package, options)?
+        planner::solve(&state, &package, options)?
     } else {
         comparison::run(
             &args,
