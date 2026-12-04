@@ -4,8 +4,8 @@ from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 
+from lab_client import environment
 from train import digest, write_once
 
 COMMIT = "6f63c14e27b847ef74b53b00fe51fc322b3cd7ff"
@@ -29,41 +29,14 @@ def source_receipts(directory):
 
 @contextmanager
 def connect(binary, package, directory):
-    args = [str(binary.resolve()), "--package", str(package.resolve()),
-            "--wave-dir", str(directory.resolve())]
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8", bufsize=1) as process:
-        try:
-            def call(op, **args):
-                line = json.dumps({"op": op, **args})
-                if len(line.encode("utf-8")) > 4096:
-                    raise ValueError("wave request exceeds the environment limit")
-                process.stdin.write(line + "\n")
-                process.stdin.flush()
-                reply = process.stdout.readline()
-                if not reply:
-                    raise RuntimeError(f"environment closed (exit={process.poll()})")
-                value = json.loads(reply)
-                if not value["ok"]:
-                    raise RuntimeError(value["error"])
-                return value["value"]
-
-            spec = call("describe")
-            if (spec["schema"] != "dtnext-stronghold-wave-replay-v1"
-                    or spec["expectedSourceCommit"] != COMMIT
-                    or spec["spawnCounts"] != [6, 15, 22]
-                    or spec["requiresBattleOutcomes"] is not True
-                    or spec["battleSimulated"] is not False):
-                raise RuntimeError("unexpected wave replay specification")
-            yield call, spec
-        finally:
-            if not process.stdin.closed:
-                process.stdin.close()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+    with environment(binary, package, directory) as (call, spec):
+        if (spec["schema"] != "dtnext-stronghold-wave-replay-v1"
+                or spec["expectedSourceCommit"] != COMMIT
+                or spec["spawnCounts"] != [6, 15, 22]
+                or spec["requiresBattleOutcomes"] is not True
+                or spec["battleSimulated"] is not False):
+            raise RuntimeError("unexpected wave replay specification")
+        yield call, spec
 
 
 def enter_battle(call, state):

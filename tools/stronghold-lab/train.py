@@ -5,9 +5,10 @@ import json
 import math
 import random
 import statistics
-import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+
+from lab_client import environment
 
 SCHEMA = "dtnext-stronghold-prep-v1"
 MODEL = "linear-q-v1"
@@ -31,33 +32,10 @@ def digest(path):
 
 @contextmanager
 def connect(binary, package):
-    with subprocess.Popen([str(binary.resolve()), "--package", str(package.resolve())],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                          encoding="utf-8", bufsize=1) as process:
-        try:
-            def call(op, **args):
-                process.stdin.write(json.dumps({"op": op, **args}) + "\n")
-                process.stdin.flush()
-                reply = process.stdout.readline()
-                if not reply:
-                    raise RuntimeError(f"environment closed (exit={process.poll()})")
-                response = json.loads(reply)
-                if not response["ok"]:
-                    raise RuntimeError(response["error"])
-                return response["value"]
-
-            spec = call("describe")
-            if spec["schema"] != SCHEMA or spec["battleSimulated"] is not False:
-                raise RuntimeError("unsupported environment contract")
-            yield call, spec
-        finally:
-            if not process.stdin.closed:
-                process.stdin.close()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+    with environment(binary, package) as (call, spec):
+        if spec["schema"] != SCHEMA or spec["battleSimulated"] is not False:
+            raise RuntimeError("unsupported environment contract")
+        yield call, spec
 
 
 def features(state, action):

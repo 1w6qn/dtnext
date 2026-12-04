@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from act3_runtime import HERE, verified_inputs, verified_upstream, RUNTIME_SCHEMA
 from bootstrap import WORK, VERSIONS, digest
 from compile_act3 import compile_catalogue, encode
+from immutable_artifacts import publish_directory, write_report
 
 
 POLICY = 'experimental-guarded-any'
@@ -95,20 +96,6 @@ def validate_plans(payload, roster, shared):
     return payload['counts']
 
 
-def write_immutable(destination, payloads):
-    if destination.exists():
-        if {p.name for p in destination.iterdir()} != set(payloads):
-            raise RuntimeError('Existing trigger output file set drifted')
-        for name, contents in payloads.items():
-            if (destination / name).read_bytes() != contents:
-                raise RuntimeError(f'Existing trigger output drifted: {name}')
-    else:
-        destination.mkdir(parents=True)
-        for name, contents in payloads.items():
-            with (destination / name).open('xb') as stream:
-                stream.write(contents)
-
-
 def request_for(paths):
     return {'schema': 'doctoratenext.act3-roster-request.v1',
             'activity': VERSIONS['target']['activity'], 'version': VERSIONS['target']['version'],
@@ -153,10 +140,10 @@ def compile_triggers(native_defaults=False):
     manifest = {'schema': BUILD_SCHEMA, 'triggerId': trigger_id, 'provenance': provenance,
                 'files': files, 'counts': counts, 'policy': POLICY, **{flag: False for flag in FALSE_FLAGS}}
     destination = WORK / 'data/act3/triggers' / trigger_id
-    write_immutable(destination, {'trigger-plans.json': raw, 'manifest.json': encode(manifest)})
+    publish_directory(destination, {'trigger-plans.json': raw, 'manifest.json': encode(manifest)})
     report = {'triggerId': trigger_id, 'directory': str(destination), 'manifest': str(destination / 'manifest.json'),
               'counts': counts, 'policy': POLICY, **{flag: False for flag in FALSE_FLAGS}}
-    (WORK / 'reports/act3-triggers.json').write_bytes(encode(report))
+    write_report(WORK / 'reports/act3-triggers.json', encode(report))
     return report
 
 
