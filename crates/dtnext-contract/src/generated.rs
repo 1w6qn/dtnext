@@ -7,6 +7,8 @@
 //! results manifest schema_version = 1 (1 business results)
 //! client scan: 23170 files / 24518 classes / 136 paths unmatched
 
+#[cfg(feature = "routes")]
+mod routes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Method {
     Get,
@@ -2493,9 +2495,14 @@ pub fn find_by_service(service: &str) -> Option<&'static Endpoint> {
 pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {
     ENDPOINTS.iter().filter(|e| e.implemented)
 }
+}
+
+#[cfg(feature = "routes")]
+pub use routes::*;
 
 /// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。
 /// implemented 表示该路径已被端点表实现（不是 planned）。
+#[cfg(feature = "catalog")]
 pub mod surface {
     /// 客户端常量与路径的对应方式。
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3224,6 +3231,7 @@ pub mod surface {
 }
 
 /// 客户端路径 -> 请求/响应类映射（contracts/type-map.json 生成）。
+#[cfg(feature = "catalog")]
 pub mod types {
     use crate::EnvelopeKind;
 

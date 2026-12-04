@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+routes = []
+catalog = ["routes"]
+
 [dependencies]
 serde_json = { workspace = true }
