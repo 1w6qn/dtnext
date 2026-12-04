@@ -56,3 +56,5 @@
 入场时原存档已有 `consumable.ap_supply_lt_120[""]={count:1}`，没有 `ts`。新版避免继续产生此类记录，但未猜测这条历史实例的领取来源／期限，也未删除或重发这份资产。旧 WAL 恢复仍保持旧形状，不能将“兼容历史恢复”表述成“已迁移全部历史脏数据”。原客户端最后读取为 `hot_update`、8443 连接 `ready=true/synced=false`，尚未重新返回大厅；不能把本轮两个隔离副本的 `home/synced` 验收冒称为原环境登录成功。原客户端状态见 `original-runtime-restored.json`。
 
 证据目录：`run/client-service/mission-medal-2026-11-17/`。入口为 `verification.json`、`evidence-manifest.json`、`package-evidence.json`、`partial-failure-evidence.json`、各批请求／原生模型、原始 WAL、两次恢复全分区快照及 `mission-rules/review.md`。
+
+2026 年 11 月的勋章事件计数记录见[第 101 切片](../archive/2026-11-04-m2-building-sync.md#medal-counters)和[当期审计](../archive/route-audit-2026-11.md#medal-counters)。

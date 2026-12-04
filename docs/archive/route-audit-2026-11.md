@@ -1,8 +1,8 @@
 # 路由语义审计：历史批次汇总
 
-> 2026-11-17：`/mission` 6 条与 `/medal` 2 条已完成本轮原生模型、数字实例发奖、失败原子性及新旧 WAL 闭环复核；见 [当前专题报告](mission-medal-2026-11-17.md)。下文阶段记录继续保留历史判据与当时缺口。
+> 2026-11-17：`/mission` 6 条与 `/medal` 2 条已完成本轮原生模型、数字实例发奖、失败原子性及新旧 WAL 闭环复核；见 [当前专题报告](../audit/mission-medal-2026-11-17.md)。下文阶段记录继续保留历史判据与当时缺口。
 
-> 本批次核对了当时已实现的 333 条路由，不能据此判断后续新增或变更的路由。当前实现见[端点契约](../../contracts/endpoints.json)，行为依据及各专题入口见[审计导航](README.md)。
+> 本批次核对了当时已实现的 333 条路由，不能据此判断后续新增或变更的路由。当前实现见[端点契约](../../contracts/endpoints.json)，行为依据及各专题入口见[审计导航](../audit/README.md)。
 
 ## 一、总体结论
 
@@ -229,7 +229,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 修 bug：加工站实时与重放都绕过 rules 包装 → 切片九十六的 WorkshopSynthesis 事件此前从未派发；已在 shard 两处补齐。
 - 仍未做：GainTeamChar（缺势力全员收集/team power 数据）、Rlv2SettleGame*（rlv2 未实现）。
 - 验证：A 20 项 + WAL 重启 B 6 项（pending_records=64、stderr 0）+ 专精二次结算 C 3 项全绿；契约 310/309；全仓 build 0 warning。
-
+<a id="medal-counters"></a>
 ## 四之十八、第一百零一切片已修（勋章事件计数器：招募 / 制造 / 加工族 / 家具主题 / 活动代币）
 
 - 勋章侧最后 34 枚「事件累计」类模板（`RecruitCount` 12、`BuildingManufactureProductTimes` 5、`BuildingRecycleProductCount` 4、
@@ -324,7 +324,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ## 四之二十五、第一百零八切片已修（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）
 
-- 审计面：`mission` 6 条 + `medal` 2 条此前属「未覆盖」，本轮逐条核对（详见 [mission.md](mission.md)）。
+- 审计面：`mission` 6 条 + `medal` 2 条此前属「未覆盖」，本轮逐条核对（详见 [mission.md](../audit/mission.md)）。
 - **BUG** `/mission/confirmMultiGroupMissionList`：官服抓包（参考实现 `mission-batch.ts:46-58` 注释记录的 R-1786877191677-0085）客户端传 `missionIds`，我们的契约只解析 `missionGroupIds`
   → 批量领取整批静默空转。修法：请求体拆 `mission_ids`(missionIds) + `mission_group_ids`(missionGroupIds, compat)，net/shard/WAL 重放全部透传；
   语义改为「先逐条确认任务、再逐组确认组」，响应 `items` 只含任务奖励（组奖励只进 delta）。
@@ -340,7 +340,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ## 四之二十六、第一百零九切片已修（任务播种与周期刷新语义：SPECIAL_OPERATOR / 特勤周任务 / DAILY 换组 / WEEKLY 全量）
 
-- 审计面：第一百零八切片遗留 #1「任务不做登录播种」（见 [mission.md](mission.md) 细节 4）。判定计数不变——mission 面 8 条此前已全 OK，本轮补的是参考实现里登录必做的**实现缺口**。
+- 审计面：第一百零八切片遗留 #1「任务不做登录播种」（见 [mission.md](../audit/mission.md) 细节 4）。判定计数不变——mission 面 8 条此前已全 OK，本轮补的是参考实现里登录必做的**实现缺口**。
 - 参考语义（DoctorateTs `mission/logic.ts` init/dailyRefresh/weeklyRefresh、`user/status.ts` refreshTime）：init 幂等补 `SPECIAL_OPERATOR`（`NodeUnlockMissionData` 60 条，`state=1`/`progress=[]`）
   与 `SPECIAL_OPERATOR_WEEKLY`（`SoCharMissionGroupInfo` 当期组，gate 为 `ConstData.WeeklyTaskBoardUnlock` 关卡已通关）；dailyRefresh 删旧组、按当期组整桶重建（链头 `state=2`）；
   weeklyRefresh 播种全部 `type=WEEKLY` 并整体重建特勤周任务桶，同时清点数与里程碑标记；驱动锚是 `status.lastRefreshTs`（04:00 边界）。
@@ -356,7 +356,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 ## 四之二十七、第一百一十切片（勋章模板回算：危机合约族 81 枚）
 
 - 审计面：mission 6 + medal 2 的判定**不变**（仍 **145/82/24/10/14 = 275**，未覆盖 35）；本切片补的是勋章引擎的**模板覆盖**，属实现缺口而非路由判定变更。
-  详见 [mission.md](mission.md) 细节 5。
+  详见 [mission.md](../audit/mission.md) 细节 5。
 - 现状：`crates/dtnext-rules/src/progression/medal_progress.rs` 原覆盖 23 个 `template`；内容包 1679 枚勋章共 175 个标签，未覆盖里最大的一族是危机合约——
   `CrisisV2NodeSome` 25 / `CrisisTaskSome` 24 / `CrisisV2DimScoreTotal` 15 / `CrisisUnlockPermRuneSome` 12 / `CrisisV2DimScoreSome` 5（81 枚进度恒 0）。
 - 口径（参考 DoctorateTs `medal/handlers/crisis.ts`、`crisis/crisis-v2.ts`、`crisis/crisis-v2-score.ts`、`crisis/crisis-v1-claims.ts:136-160`，官服存档对拍校准）：
@@ -370,7 +370,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 ## 四之二十八、第一百一十一切片（勋章单场战斗统计族 7 个模板 89 枚）
 
 - 审计面：mission 6 + medal 2 的判定**不变**（仍 **145/82/24/10/14 = 275**，未覆盖 35）；本切片补的是勋章引擎的**模板覆盖与结算记账**，属实现缺口而非路由判定变更。
-  详见 [mission.md](mission.md) 细节 6。
+  详见 [mission.md](../audit/mission.md) 细节 6。
 - 现状：`medal_progress.rs` 在第一百一十切片后覆盖 28 个 `template`；内容包 1679 枚勋章里数量最多的未覆盖族是单场战斗统计——
   `PassStageKilled` 14 / `PassStageKilledLess` 4 / `PassStageWithSimpleCountMore` 17 / `PassStageWithSimpleCountLess` 15 /
   `PassStageWithSimpleTokenCountMore` 16 / `PassStageWithSimpleTokenCountLess` 21 / `PassStageWithSimpleTokenCountMax` 2（89 枚，官服存档已达成 51），进度此前恒 0。
@@ -389,7 +389,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ## 四之二十九、第一百一十二切片（社交 wire：getFriendAndRequestSendList / getFriendList alias）
 
-- 审计面：session #30 `/social/getFriendAndRequestSendList` DEV→OK、#31 `/social/getFriendList` 仍 WEAK（alias 部分已修）；session 由 `25/29/2/0/2` 变为 **27/28/1/0/2**，总览合计仍 **145/82/24/10/14 = 275**。详见 [session.md](session.md)。
+- 审计面：session #30 `/social/getFriendAndRequestSendList` DEV→OK、#31 `/social/getFriendList` 仍 WEAK（alias 部分已修）；session 由 `25/29/2/0/2` 变为 **27/28/1/0/2**，总览合计仍 **145/82/24/10/14 = 275**。详见 [session.md](../audit/session.md)。
 - 判据：客户端 `GetFriendAndRequestSendListResponse` 不继承 `PlayerDeltaResponse`（只有 `friendsList:[{uid,friendAlias}]` + `requestSendIdList`）、请求类零字段；未改动的 `contracts/type-map.json` 本就如此声明 ⇒ 原实现多塞 `friends/friendAlias/resultIdList` + 完整 profile + delta 是硬错。
 - 修法：`server.rs` 该路由改为 plain envelope、严格两键、`requestSendIdList` 取 `SocialState::sent_request_targets`（非好友且目标收件箱仍有我，ts 升序去重）；`getFriendList` 的 `friendAlias` 按请求 `idList` 顺序逐项取、`resultIdList` 回显。`contracts` 清空请求体、envelope 改 plain、type_source 改 client；`contract-gen` 放宽非 delta envelope 的 delta 个数（0..1）并把布局校验改比 wire 名。
 - 验证：独立探针 39 项 + QA 复核 69 项全绿；延迟 p50 0.80 / p95 1.39ms；契约 310/348/309/348、build 0 warning。
@@ -532,7 +532,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ## 四之四十五、第一百二十八切片（storyreview 播种与解锁链语义对齐）
 
-- 审计面：未覆盖族 `storyreview` 5 条（现补 [storyreview.md](storyreview.md)，判定 2 OK / 3 WEAK）；此前 `readStory` 对未入档条目只回空、不落档，`UnlockStoryGroup` 类 21 枚勋章没有进度源。
+- 审计面：未覆盖族 `storyreview` 5 条（现补 [storyreview.md](../audit/storyreview.md)，判定 2 OK / 3 WEAK）；此前 `readStory` 对未入档条目只回空、不落档，`UnlockStoryGroup` 类 21 枚勋章没有进度源。
 - 证据：真实官服档 58 组 / 906 条；`finishStoryStage` 的 `story_table.storyId` 与 `StoryReviews.InfoUnlockDatas[].StoryId` **零重叠**（通关不能当播种入口）；官方 `uts` 成对同秒=通关时按关写入；`USE_ITEM`（132 条）只能碎片解锁；`CharStoryUnlock` 源是 `troop.addon.story.fts`，与 storyreview 无关。
 - 修法：`package_story_group` 按内容包 `InfoUnlockDatas` 反查组；`read_story` 未命中且有配置时补建最小组并幂等追加 `{id,uts,rc:1}`（`USE_ITEM` 拒绝播种）；`unlock_story_by_coin` 组缺失时补建；不做登录期回算/按关反补。WAL op102–106 先写后处理、重放用 `record.ts` 保 `uts`。
 - 验证：`tmp/slice-storyreview/probe.mjs` **22 断言全绿**（真实档 58 组 906 条逐字节不变、播种幂等、`USE_ITEM` 门控、碎片补组后 `medal_hidden_13mini_01` 0/6→1/6、`STAGE_CLEAR` 反例、SIGKILL 重放不双写）。
@@ -540,7 +540,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ## 四之四十六、第一百二十九切片（charBuild 24 条路由审计 + 5 处条件链修复）
 
-- 审计面：`charBuild` 24 条（新增 [charbuild.md](charbuild.md)），判定 **OK 14 / WEAK 5 / BUG 5（全修） / DEV 0 / MISSING 0**——24 条均有真实实现，5 个 BUG 都是「条件链可绕过/跳过中间消耗」。
+- 审计面：`charBuild` 24 条（新增 [charbuild.md](../audit/charbuild.md)），判定 **OK 14 / WEAK 5 / BUG 5（全修） / DEV 0 / MISSING 0**——24 条均有真实实现，5 个 BUG 都是「条件链可绕过/跳过中间消耗」。
 - 修复：① `addonStage` 悖论模拟门控（`mem_` 只能走 addon 入口，且持有干员 + `AWAKE` 阶段/等级 + `StageGetTime`，堵 316 关直开白嫖首通）；② `evolveChar` 逐阶（E0 直跳 E2 只付精二材料）；③ `completeUpgradeSpecialization` 校验训练室在训实例 `state==2` 且技能一致（堵零材料专精）；④ `changeCharTemplate` 校验 `char_patch_table.UnlockConds`（阿米娅 `main_08-16`/`main_14-20`）；⑤ `upgradeCharLevelMaxUseItem` 满级先拒、不扣券。
 - 验证：`tmp/slice-charbuild/probe.mjs` **34 断言全绿**（真实档 `troop.chars`/`building.rooms` 逐字节不变、跳阶/模板/专精/持有/AWAKE/直开门控正反例、SIGKILL WAL 重放）。
 - WEAK 未修：`addonStage` 传非 `mem_` 关退化为普通开战（无害）；`setCharVoiceLan`/`batchSetCharVoiceLan`/skinSp 缺枚举与持有校验（需改 shard 签名，P2）；`upgradeChar` 满级仍耗经验卡。
@@ -570,7 +570,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 结论：P0 已由四之四十九落地；P1 需事件族 10 模板 / 18 枚（复用战报管线，补 `totalHeal` 透传与累计键）；P2 4 模板 / 6 枚（口径与落盘件）；P3 46 模板 / 81 枚无数据源，不造桩。
 ## 四之五十一、第一百三十三切片（misc 族 9 路由审计：reslock / admin / templateTrap / performanceStory / survey）
 
-- 审计面：本批剩余 9 条路由的判定见 [misc.md](misc.md)：**OK 4 / WEAK 5 / DEV 0 / BUG 0 / MISSING 0**，0 代码改动。
+- 审计面：本批剩余 9 条路由的判定见 [misc.md](../audit/misc.md)：**OK 4 / WEAK 5 / DEV 0 / BUG 0 / MISSING 0**，0 代码改动。
 - reslock 4（新增面）：`lockInventory`/`unlockInventory` OK（资格 578 件与客户端 `canReslock` 同源、归零保留与官服库存惯例一致、SIGKILL WAL 重放全绿）；`lockConsumable`/`unlockConsumable` WEAK（官方 reslock 容器无样本，ts 复制/缺失实例重建语义未取证）。
 - 复核 5（battle.md 已判）：`templateTrap`/`performanceStory` OK、`survey`/`admin/cheat`/`admin/getVersion` WEAK，维持原判。
 - 验证：`tmp/slice-misc/probe.mjs` **87 断言全绿**（A 22 / B 17 / C 15 / D 12 / E 9 / F 8 / G 4）。
@@ -623,7 +623,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 ## 四之五十八、本轮附带调研（未改代码）：`CrisisTempClearSome` 12 枚判定「不做」
 
-- 结论：忠实实现不可行，且无法从现有端点事件回算。证据见 [mission.md](mission.md) 细节 20：内容包 12 枚只有 `unlockParam=[赛季, "rg1..rg13", "10"]`、无任务条件；官服档 `temporary.challenge.taskList` 只保留最后一天 `dailyTask_N`（rts 与 pointList["8"] 逐秒相等）、12 枚 `fts` 全 -1；2.7.71 客户端已无 V1 协议/UI 入口；Lua/参考实现均无权威实现（DoctorateTs 把 `permanent.normalTask` 当每日任务属错误建模）。
+- 结论：忠实实现不可行，且无法从现有端点事件回算。证据见 [mission.md](../audit/mission.md) 细节 20：内容包 12 枚只有 `unlockParam=[赛季, "rg1..rg13", "10"]`、无任务条件；官服档 `temporary.challenge.taskList` 只保留最后一天 `dailyTask_N`（rts 与 pointList["8"] 逐秒相等）、12 枚 `fts` 全 -1；2.7.71 客户端已无 V1 协议/UI 入口；Lua/参考实现均无权威实现（DoctorateTs 把 `permanent.normalTask` 当每日任务属错误建模）。
 - 处理：维持跳过；已导入官服档的既有 `val` 由 `fts>0` 冻结，不会回退。
 
 ## 四之五十九、第一百四十切片（抽卡井参数复核 + 联动 120 井账本，economy D4/D5）
@@ -699,7 +699,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 验证：探针 **54 断言全绿**——真实档 1190 枚零差异、官方真实抓包 `1002.json` 勋章分区逐字节不变且 `medal_sandbox_1_09` 保持已达成、险途 99999/6 天分界、`hunt_dungeon_1=7` 不亮 / `random_dungeon_1=3` 亮、兽栏 `animal_7` 亮而清单外 `animal_99` 不计、任务前缀不亮而精确 id 亮、Sbv3 line/pending 亮、装饰建筑 2/3 分界；release 54/0、build 0 warning、contract 310/348/309/348。
 - 覆盖：引擎模板 100 → **101**、覆盖 1530 → **1531 枚（91.2%）**、未支持 149 → **148 枚 / 73 模板**；剩余 Sbv3 4 枚（3 模板）只能事件驱动。
 - 教训：真实档 `fts>0` 冻结会完全隐藏错误口径，必须用「带真进度的官方抓包 + 参考存档删条目重算」才能暴露；审计文档的语义描述必须与代码同步。
-
+<a id="crisis-missions"></a>
 ## 四之六十八、第一百四十九切片（危机 V2 confirmMissions 重复发币修复，BUG-1）
 
 - 审计面：battle 面 `/crisisV2/confirmMissions`（第一百四十六切片取证发现 BUG-1，判定仍为 OK）。
@@ -707,7 +707,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 修法：`crates/dtnext-rules/src/game_modes/crisis.rs::v2_confirm_missions`（+7/−2）——`CRISIS_V2_COIN_TYPE` bundle 只累加 `coin`、不进 `others`；响应组装保持单条聚合币（多笔币合成一条 600）；`store_crisis_v2` 改 `claimed` 门控（无节点迁移不写回、不产生 delta）。`shard/lib.rs`、WAL 格式、契约均未改。
 - 验证：`tmp/s149/probe.mjs` **106 断言全绿**（F 30 / N 11 / M 23 / O 28 / K 14；Lead 独立 fresh 复跑 106/0）——单币响应 300 且 `shop.coin` +300、`inventory` 无假币、响应 == 状态增量、状态差异恰 5 路径、二次调用幂等；两笔 300 聚合单条 600；真实档空调用 `rewards=[]`/delta 空/逐字节零差异；`getInfo`/`getSnapshot`/`getGoodList`/`buyGood` 回归；kill -9 WAL 重放不双发；PERF syncData p50 31.8ms / p95 33.2ms。
 - 判定计数不变（battle 38/26/4/1/7）；教训：同一份奖励「记档」与「发放」必须二选一，两个通道都写就是双发；「无变化」的写回也要门控，否则 `ensure_*` 的缺省键会伪造 delta。
-## 四之六十九、第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES）
+## 四之六十九、第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES） <a id="shop-monthly"></a>
 
 - 审计面：economy 面「B1 限购/购买记录永不重置」——`/shop/buyLowGood`、`/shop/buyHighGood`、`/shop/buyClassicGood`、`/shop/buyExtraGood`、`/shop/buyEPGSGood`、`/shop/buyRepGood` 6 行判定重审。
 - 权威依据（PRTS 采购中心/凭证交易所原文）：LS 每月 1 日 4:00 清空购买记录并重置库存；HS 的寻访/中坚凭证、加急许可、模组数据块每月 1 日 4:00 刷新；CLASSIC 的中坚凭证每月 4:00 清除；ES 的模组数据块每月月初重置 4 次；EPGS 无限库存（`avail=-1`）；REP 按活动批次。
@@ -717,7 +717,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 计数：economy `30/19/7/8/2` → **32/22/7/3/2**；总览合计 **308 = 175/93/18/9/13**（BUG−5、WEAK+3、OK+2）。
 - 验证：`tmp/s150/probe.mjs` 241 断言全绿（真实档同月首同步逐字节不变、跨月按官方重置、04:00 前后 1s 边界、回拨 no-op、kill -9 重放不翻倍）。
 - 未验证/取舍：首次见存档的月份反推是启发式（`curShopId` 长期不活跃的导入档可能落后 → 误清 ES 当月记录的边缘风险）；HS 合同/信物/T4 精确刷新依赖卡池数据（未接）；ES 信物与 REP 批次无批次表不做。
-## 四之七十、性能优化轮（building/sync 结算与编码快路径）
+## 四之七十、性能优化轮（building/sync 结算与编码快路径） <a id="building-sync"></a>
 
 - 性质：非审计切片（无路由判定变化），只记录「性能优化如何验证不改变语义」的方法，审计计数不变：**308 = 175/93/18/9/13**。
 - 动机与剖面：`/building/sync` 每玩家每秒下发完整 building（body 192,103B / gzip 29,502B），服务端约 956µs/请求（tick 310 + encode 357 + gzip 289）；热点是 `accrue_trading`（131µs，整对象克隆/重建）与 JSON 编码。
@@ -743,8 +743,8 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 性质：非审计切片（无路由判定变化），审计计数不变 **308 = 175/93/18/9/13**；但首次把对拍面从 medal 扩到**全部 60 个存档分区**，并修掉两处会在首同步产生不可逆数据删除/口径错误的实现。
 - 方法：官服存档（`tmp/off/8c3d577f-774f-4116-9d21-75e2281b122c/syncData.json`，971,594B / 60 分区 / 抓取 2026-11-11T17:52:58Z）作 `seed_save`，`frozen_time`=抓取时刻，跑 `/account/syncData` 后逐分区 deep-diff（`tmp/s152/probe.mjs`，配置必须用 `--config` 传入否则会静默用默认 shards/auth_mode）。
 - 结果：修复前 60 分区中 55 个**逐字节一致**（mission/building/troop/inventory 等），仅 5 个分区 55 条差异：medal 1（JoinGameDays 时间）、pushFlags 1、status 2（时间）、shop 47（HS.info 31 被清）、tower 4。修复后**总差异 4 条纯时间驱动**，shop/tower 与官服逐字节一致，二次同步幂等。
-- 根因 A（shop 首同步清档）：`refresh_monthly_shop` 用 `shop.LS.curShopId` 反推存档月份（`N=(year-2019)*12+month-4`），官服 `lggShdShopnumber90` 被判跨月 ⇒ 清 HS.info 31 条。调研 [shop-monthly-rotation-notes.md](docs/research/shop-monthly-rotation-notes.md) 用官方 `getLowGoodList` 抓包（2026-11-08 返回 `number91`、`shopEndTime=2026-12-01 03:59:59+08`）+ 参考实现 `DoctoratePy/server/shop.py:216-320` 证明编号只在列表请求时生成、syncData 不推进，90 是「落后一期」。修法：删反推、首见存档只记基线不清档；轮转移到 `shop_list`（Low/High/Classic/Extra）与购买端点。
-- 根因 B（tower period）：`items` 官方=本周期已入库累计数（`DoctoratePy/server/tower.py:122/507-523`、客户端 `ZoneHomeClimbTowerToDoModel`、PRTS），旧实现当剩余额度并预置 60/24；`cur` 0 基且锚点=赛季内第一个 16 日 04:00 边界（官服 season_12 cur=2、season_1/7 mid-cycle 档 cur=1）；无编队不预建 `outer.squad`。实现改为 `take=min(pending, limit-used)`/`used+=take`/周期 `items={}`/锚点 cur/不写 squad（[tower-period-semantics.md](docs/research/tower-period-semantics.md)）。
+- 根因 A（shop 首同步清档）：`refresh_monthly_shop` 用 `shop.LS.curShopId` 反推存档月份（`N=(year-2019)*12+month-4`），官服 `lggShdShopnumber90` 被判跨月 ⇒ 清 HS.info 31 条。调研 [shop-monthly-rotation-notes.md](../research/shop-monthly-rotation-notes.md) 用官方 `getLowGoodList` 抓包（2026-11-08 返回 `number91`、`shopEndTime=2026-12-01 03:59:59+08`）+ 参考实现 `DoctoratePy/server/shop.py:216-320` 证明编号只在列表请求时生成、syncData 不推进，90 是「落后一期」。修法：删反推、首见存档只记基线不清档；轮转移到 `shop_list`（Low/High/Classic/Extra）与购买端点。
+- 根因 B（tower period）：`items` 官方=本周期已入库累计数（`DoctoratePy/server/tower.py:122/507-523`、客户端 `ZoneHomeClimbTowerToDoModel`、PRTS），旧实现当剩余额度并预置 60/24；`cur` 0 基且锚点=赛季内第一个 16 日 04:00 边界（官服 season_12 cur=2、season_1/7 mid-cycle 档 cur=1）；无编队不预建 `outer.squad`。实现改为 `take=min(pending, limit-used)`/`used+=take`/周期 `items={}`/锚点 cur/不写 squad（[tower-period-semantics.md](../research/tower-period-semantics.md)）。
 - 附带修正：信用商店首见存档按 `shop.SOCIAL.curShopId=SOCIALYYYYMMDD` 判同日，不再无条件清 `SOCIAL.info`；HS/CLASSIC 月度重置从「整块清数组」改为「只归零当月 progress key（`12*(year-2019)-5+month`）」，常驻皮肤结构项与旧 key 保留。
 - 验证：`tmp/s152/verify.mjs` 40 断言（首同步逐字节、跨月列表轮转与首次列表 delta 形状、当月 AAA90 归零/旧 AAA17·OLD1 保留、syncData 只读、真实档 1.json 保留 LS 14/HS 34/ES 22/CLASSIC 8、kill -9 重启、轮转后 SIGKILL 由 WAL op=212 重放补回）+ `tmp/s152/verify-tower.mjs` 18 断言（period 逐字节、跨期清空、扫荡累计封顶、满额零发放、squad 不预建）；build 0 warning、contract 310/348/309/348。
 - 残留（记 WEAK）：HS 寻访/加急/模组数据块的 `info.count` 归零缺商品级数据；CLASSIC 中坚凭证 ladder 无当月编号规律；tower 旧档「剩余额度」形状的 `items` 会被读成已入库满额（至多等到下一奖励周期）；赛季结束后 termTs/cur 无官服样本。
@@ -998,7 +998,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 - 判定：rlv2 仍 12 条 3 OK / 9 WEAK（迷雾/vision 从 WEAK 转为已实现，细节 13）；无 DEV/BUG/MISSING。
 - 验证：`tmp/s184/probe.mjs` 71/0（真实档零差异、连续两场战斗打通、masked 不泄露真实 type/stage、vision 3→2、未访问列 re-hide、grade15 vision=2、旧档无 truth 400 禁猜且不写 WAL、导入官方档事件从 e_16 起、kill -9 两次重放 map/truth/vision 逐字节一致）；回归 s183 66/0、s182 94/0、s181 37/0、s179 90/0、s180 verify 21212/0；干净 worktree（HEAD+本切片）build all-targets/release EXIT 0。
 - 遗留 WEAK：`vision_limitation_up`、`zone_s_*` 特区、请求 `stageId` 不信任、旧档无 truth 只能 400（R25-R27）。
-
+<a id="rlv2-recruit"></a>
 ## 四之一百零三、第一百八十四切片：rlv2 招募链三端点
 
 - 性质：实现切片（**新增 3 条端点**，rlv2 12→15 条；契约 322→325 endpoints、318→321 covered）。
@@ -1038,7 +1038,7 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 - 性质：规则口径修正切片（不新增端点、契约不变 327/348/322/348）。
 - 实现：`rlv2.rs` `build_shop_content`——`priceCount=ceil(origCost×ratio)`（原 floor 半价，r3 半价店 boss 藏品 1 成本被算成 0）；半价店集合按主题（r3 `default_shop`/`zone_6_shop`、r4 `zone_6_shop`、r2 不按店半价而是每件 `rd∈{0.4,1,1.5}`）；`_retainDiscount` 与实付分离（r2 写 rd、r3/r4 恒 1 由 `displayPriceChg` 表达）；r4 新增 `recycleGoods`（f_1..N、fragment 池、`priceCount=origCost∈{1,2}`、count=1）与 `bank.withdrawLimit=20`；r1/r5/r6 无抓包沿用旧口径标 WEAK。
-- 判定：rlv2 行数不变（无新路由）；细节见 [rlv2.md](rlv2.md) 附十与 R20。
+- 判定：rlv2 行数不变（无新路由）；细节见 [rlv2.md](../audit/rlv2.md) 附十与 R20。
 - 验证：122 份商店快照离线复算 r2 141 条 3 违例（均为 0 元特殊快照）/r3 371 条 0 违例/r4 417 条 0 违例；`tmp/s188/probe.mjs` **224 断言 / 0 FAIL**（真实档 syncData 两次逐字节一致、r2/r3/r4 各店 goods 逐件核对、r3 半价店 boss 藏品 1→1 证明 ceil、r4 recycle/withdrawLimit 全核对）；Lead 在 settle+shop 合并树复跑 224/0、回归 s182 94/0。
 - 遗留 WEAK：r4 goods 仍 5 件（抓包 9/10 且含 FRAGMENT）、recycle 售价 1/2 无包内来源、r2 rd 触发规则未知、r1/r5/r6 无抓包、baseCost 例外未做。
 
@@ -1046,11 +1046,11 @@ BUG=会造成可见错误结果（多发/少发/永久不可用）；MISSING=整
 
 **未覆盖（按实现路径去重）：0 条 —— implemented 327 条全部已审。**
 
-`/rlv2` 16 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计、`diceChoice` 由第一百八十六切片实现并审计、`gameSettle` 由第一百八十五切片阶段2 实现并审计（合计 3 OK / 14 WEAK，[rlv2.md](rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
-`reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](battle.md) 第八节「其它」逐行判定重复，[misc.md](misc.md) 复核维持原判，不重复计数。
+`/rlv2` 16 条：开局链 4 条由第一百七十四切片补审、`finishEvent` 由第一百七十五切片实现并审计、`confirmPredict` 由第一百七十六切片实现并审计、`moveAndBattleStart`/`battleFinish` 由第一百七十七切片实现并审计、`chooseBattleReward`/`finishBattleReward` 由第一百七十八切片实现并审计、`moveTo` 由第一百八十一、`selectChoice` 由第一百八十二、招募链 3 条（`activeRecruitTicket`/`recruitChar`/`closeRecruitTicket`）由第一百八十四切片实现并审计、`diceChoice` 由第一百八十六切片实现并审计、`gameSettle` 由第一百八十五切片阶段2 实现并审计（合计 3 OK / 14 WEAK，[rlv2.md](../audit/rlv2.md)）；`/char/changeMarkStar` 与 `/retro/{unlockRetroBlock,getRetroTrailReward,getRetroPassReward}` 由同切片续补审（2 OK / 2 WEAK，[gapaudit.md](../audit/gapaudit.md)），其中回溯轨迹奖励的 M1（UNI_COLLECTION / PLAYER_AVATAR 奖励落点错误）已修并验证。
+`reslock` 4 条由第一百三十三切片补审（2 OK / 2 WEAK，[misc.md](../audit/misc.md)）；`admin` 2、`templateTrap` 1、`performanceStory` 1、`survey` 1 与 [battle.md](../audit/battle.md) 第八节「其它」逐行判定重复，[misc.md](../audit/misc.md) 复核维持原判，不重复计数。
 `storyreview` 5 条由切片128 覆盖（2 OK / 3 WEAK）；`charBuild` 24 条由切片129 覆盖（14 OK / 5 WEAK / 5 BUG，修后按 19 OK / 5 WEAK 计）；`mission` 6 与 `medal` 2 由第一百零八切片覆盖。
 
-`finishEvent` 已在第一百七十五切片实现（planned→implemented），纳入 [rlv2.md](rlv2.md) 审计（WEAK，缺 `record`/`module`/`innerMission` 节）。
+`finishEvent` 已在第一百七十五切片实现（planned→implemented），纳入 [rlv2.md](../audit/rlv2.md) 审计（WEAK，缺 `record`/`module`/`innerMission` 节）。
 
 剩余动作：**retro 初始化 seeding 缺失**（fresh 账号无 `user.retro`，unlock 恒 result=1、trail/pass 恒空；内容包已给 `InitRetroCoin=2`/`RetroCoinPerWeek=3`）建议另立切片；reslock consumable 的 ts 语义待官服样本；契约元数据缺口已在第一百七十四切片修复（`contracts/type-overrides.json` 34 条 overrides + 重生成）。
 ## 四之一百零八、第二百切片：基建招募位联动计算

@@ -5622,7 +5622,7 @@ CompleteBreakReward 各 1）。切片九十六~九十九接的是「经济/基�
    DiyComfort 永远不达成；验证时把方案里的 other/carpet 复制一份抬高舒适度比改阈值更可靠。
 5. **专精结算需要材料与 E2**：`upgradeSpecialization` 会校验 `LevelUpCost` 与 `UnlockCond.Phase`，材料不足
    （CannotAfford）或精英阶段不够（NeedElite）都拿不到事件；连续两次结算还要换一名待领取干员（TrainerBusy/NoTrainee）。
-
+<a id="medal-counters"></a>
 ## 第一百零一切片：勋章事件计数器（招募 / 制造 / 加工族 / 家具主题 / 活动代币）
 
 勋章表里还有 34 枚「事件累计」类勋章从不推进，官方 playerData 没有对应累计字段，因此本切片在服务端专用分区自建计数器，
@@ -6757,7 +6757,7 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **同名不同域要显式区分**：`hunt_dungeon_1`（狩猎陌域）与 `random_dungeon_1`（百变陌域）在同一个 `difficultyLvMax` 字典里，混算就会误点亮。
   4. **前置数据缺失要 fail-closed**：`Sbv3DeployBuilding` 参数 kind 不是 `DECORATION` 直接返回 None、不建条目，比「猜一个计数」安全。
   5. **审计文档与代码必须同轮同步**：`mission.md` 的旧口径描述会诱导下一轮照着错的口径修，修正切片就该顺手改文档（本轮细节 23 补修正说明、细节 24/25 重写）。
-
+<a id="crisis-missions"></a>
 ## 第一百四十九切片（危机 V2 confirmMissions 重复发币修复）
 
 - 范围：`crates/dtnext-rules/src/crisis.rs`（+7/−2）；探针 `tmp/s149/probe.mjs` 106 断言。
@@ -6768,7 +6768,7 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **`ensure_*` 补缺省键会让「无操作」产生 delta**：写回前先问「这次真的改了什么」，没有迁移就不写，真实档空调用才能逐字节零差异。
   4. **重放复用同一函数是最好的修复红利**：不改 WAL 格式、不改 shard 接线，kill -9 重放的 `shop.coin` 自动不翻倍；改重放臂才是需要额外验证的高危路径。
   5. **取证切片发现的问题必须当轮闭环**：146 只记录不修（保持取证零产品改动），149 立刻修复并回归，避免「已知坏点清单」长期挂着。
-
+<a id="shop-monthly"></a>
 ## 第一百五十切片（商店凭证区月度轮转：LS/HS/CLASSIC/ES + 真实档首同步不再误清购买历史）
 
 - 范围：只改 `crates/dtnext-rules/src/shop_buy.rs`（+96/−9）；探针 `tmp/s150/probe.mjs` 241 断言；shard/WAL/契约/内容包零改动。
@@ -6781,7 +6781,7 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   3. **清除必须按数据形状限定范围**：ES 只删 `ES_xShdShopMonth*` 条目而不是整个 `shop.ES.info`（Perm/Temp/批次商品的不定期轮换没有周期，全清会把不该清的信物记录也清掉）。
   4. **审计结论要区分「数据源缺失」与「实现偷懒」**：EPGS 的「永不重置」旧判 BUG，实际官方是无限库存（`avail=-1`），前提就不成立；B1 里只有 LS/HS/CLASSIC/ES 四处是真缺实现。
   5. **时钟回拨要显式 no-op**：月键晚于当前月时不清档、等时间追平，否则测试/回放里一次时钟抖动就能清空玩家购买记录。
-
+<a id="building-sync"></a>
 ## 性能优化轮（building/sync 结算与编码快路径，2026-11，响应逐字节等价）
 
 - 范围：`crates/dtnext-rules/src/trading.rs`、`crates/dtnext-state/src/{lib.rs,slots.rs}`（+264/−69）；不上新端点、不改契约、不新增依赖。
@@ -7039,7 +7039,7 @@ WAL payload 已含 `apCharged`，保护期 `apCharged=0` 重放结果一致，�
   4. **vision 是账本不是显示值**：rogue_3 的 key 边扣的就是 `module.vision`，照搬「扣 consumable」会误报钥匙不足；初值来自分队 immediate_reward，难度再 -1。
   5. **旧档降级要 fail-closed**：无 shadow 的中途档，masked 战斗目标宁可 400「缺少关卡信息」也不猜；猜错会开出错误关卡，比报错难查。
   6. **探针的选点假设会随语义变化失效**：s179 的 pickBattleNode 原来按 type 直接挑战斗节点，迷雾后新层入口只允许第一列，必须更新为「入口列 + 已揭示列」；回归失败要先分辨「产品回归」还是「探针假设过期」。
-
+<a id="rlv2-recruit"></a>
 ## 第一百八十四切片：rlv2 招募链 —— 枚举序号 vs 位掩码、字符串 key vs 数字 instId
 
 1. **同名不同编码**：券的 `ProfessionList` 是 `ProfessionID` 序号（0..），角色表 `Profession` 是 `ProfessionCategory` 位掩码（`1<<id`）；直接相等比较会让票池串职业（坦克票拿到 42 个狙击、术师票 0 候选），必须按位掩码匹配。

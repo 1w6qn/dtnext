@@ -6,7 +6,7 @@
 
 ## 目的
 
-把仓库里**当时已经实现**的全部路由（333 条，见[当期汇总](../../../audit/summary.md)；335 行判定，含跨模块重复判定）逐族核对语义，找出
+把仓库里**当时已经实现**的全部路由（333 条，见[当期汇总](../../route-audit-2026-11.md)；335 行判定，含跨模块重复判定）逐族核对语义，找出
 「与官服行为不一致 / 参考实现简化后照抄 / 数值或条件和游戏数据不符」的地方，产出可执行的修复清单。
 
 ## 逐域实机复核（2026-11-16）
@@ -108,7 +108,7 @@
 
 按路径去重覆盖 implemented 333 条：`/rlv2` 17 条（开局链 4 条 + `finishEvent` + `confirmPredict` + `moveAndBattleStart` + `battleFinish` + `chooseBattleReward` + `finishBattleReward` + `moveTo` + `selectChoice` + `activeRecruitTicket`/`recruitChar`/`closeRecruitTicket` + `diceChoice` + `gameSettle`）+ 2026-11-16 新增的 `shopBattleStart`/`readEndingChange`/`setPinned`/`chooseInitialExploreTool`/`confirmZoneReward`/`rerollNode` 与 `/char/changeMarkStar` + `/retro/` 3 条由第一百七十四/一百七十五/一百七十六/一百七十七/一百七十八切片补审，无未覆盖路由。
 
-跨族根因、修复优先级与未覆盖率见 [summary.md](../../../audit/summary.md)。
+跨族根因、修复优先级与未覆盖率见 [summary.md](../../route-audit-2026-11.md)。
 
 ## 纪律
 

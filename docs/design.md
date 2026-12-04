@@ -33,10 +33,13 @@
 | 按 uid 投递、执行玩家命令 | [router.rs](../crates/dtnext-shard/src/router.rs)、[request.rs](../crates/dtnext-shard/src/request.rs)、[runtime.rs](../crates/dtnext-shard/src/runtime.rs) |
 | 业务规则、玩家状态模型、数据库与 WAL | `dtnext-rules`、`dtnext-state`、`dtnext-store` |
 | 只读内容包、协议契约 | `dtnext-data`、`dtnext-contract` |
+| 社交与邮件 | [社交规则](../crates/dtnext-rules/src/social.rs)、[邮件规则](../crates/dtnext-rules/src/mail.rs)，玩家命令由 `dtnext-shard` 执行 |
+| 管理 HTTP 与 Web 控制台 | [dtnext-manage](../crates/dtnext-manage)，通过分片控制通道访问玩家 |
+| 内容打包、契约生成、基准与本机启动 | [tools](../tools)、[scripts](../scripts) |
 
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。数据库和日志负责字节持久化；分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
-离线[基建规划 CLI](../tools/dtnext-base-plan)独立构建，只依赖内容包、玩家内存状态和规则层，不链接分片、网络或数据库。实时基建、WAL 重放和规划器共同使用规则层时间推进。
+离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层，不链接分片、网络或数据库。实时基建、WAL 重放和规划器共同使用规则层时间推进。
 
 [卫戍协议离线休整期工具](../tools/stronghold-lab)单独构建，由自身的 Cargo 特性启用实验入口，不从正式服务包开启实验规则。
 
@@ -46,10 +49,10 @@
 
 ## 3. 请求生命周期
 
-1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。
+1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。基建同步、制造、贸易与回收的[路由](../crates/dtnext-net/src/building_routes.rs)共用 [BuildingCommand](../crates/dtnext-shard/src/request/building.rs)，业务时间与回复通道随请求送达一次。
 2. 分片按需恢复玩家。写操作先完成校验，再扣费、发奖或推进状态。
 3. 准备态流程依次执行 `fork → 规则与响应 → WAL → 发布候选状态`。检查式追加失败时不发布候选状态。旧分支仍存在先记日志的流程，失败处理由各提交入口决定。见 [commit.rs](../crates/dtnext-shard/src/commit.rs)。
-4. 分片返回响应并消费本次客户端 delta，持久化脏位留给快照。见 [player/](../crates/dtnext-shard/src/player)。
+4. 账号全量同步与在线同步按各自入口调用[共享刷新阶段](../crates/dtnext-shard/src/sync.rs)。分片装配响应时由状态层消费本次客户端增量，持久化脏位留给快照。见[玩家响应](../crates/dtnext-shard/src/player)。
 
 ## 4. 玩家状态与 JSON 投影
 
@@ -57,7 +60,7 @@
 
 ## 5. 协议与契约生成
 
-在 `contracts/` 更新端点声明，通过 `tools/contract-gen` 生成 `dtnext-contract/src/generated.rs`，并同步更新分发、规则及写操作的恢复分支。见[协议文档](data/03-protocol.md)。
+在 `contracts/endpoints/` 的对应领域文件更新声明，新增领域文件登记在 `contracts/endpoints.json`。`tools/contract-gen` 对合并后的端点校验并生成 `dtnext-contract/src/generated.rs`。端点变更也需更新分发、规则及写操作的恢复分支。见[协议文档](data/03-protocol.md)。
 
 ## 6. 内容包与资源发布
 
@@ -72,7 +75,8 @@
 - 配置 `log_dir` 后，各分片在自身目录保存 WAL 和 `state.redb`。默认不配置日志目录，存储打开失败也可能降级为无持久化。以启动日志确认实际模式。
 - 玩家分片通过 `[storage].shard_database` 选择 `redb`（默认）或 `sqlite`。SQLite 使用独立的 `state.sqlite3`、WAL 模式、复合主键、缓存语句和原子批量事务；常规写用 `NORMAL`，邮件原子发放与快照使用 `FULL`，维护时增量回收空页。应用 WAL 不变。SQLite 分片打开失败会阻止启动；不能把含另一后端数据的旧目录直接切换。配置、社交、账号等独立库仍使用 redb。
 - redb 按 uid 和顶层分区保存基线，首次写全量，之后写持久化脏分区。分区和检查点持久化后才回收覆盖的 WAL。恢复时按分片检查点和玩家基线序号惰性重放日志尾部。不再导入 `snapshot.bin` 或 `cold.log`。启用的任一分片存在这些文件时，服务端在打开分片库前拒绝启动，不会删除源文件或降级为空档。升级前应保留原目录（含 WAL）的副本，并先在副本上完成转换和核对。见 [storage.rs](../crates/dtnext-shard/src/storage.rs) 和 [replay.rs](../crates/dtnext-shard/src/replay.rs)。
-- 升级前先备份数据，用旧版重放并确认各分片检查点。新版拒绝仍待执行的退役操作或旧载荷，不删除这些记录，也不以新规则重算。已被分片检查点或玩家基线覆盖的帧不会阻塞。退役判定集中在 [replay.rs](../crates/dtnext-shard/src/replay.rs)：包括旧基建时钟、旧符文开战与结算、旧支付发货、旧资料及物品／团队兑奖日志，以及无新版标记的商店、凭证、任务编队、剧情回顾、别传、剿灭领奖和资源锁记录。旧助战、名片勋章和信用领取操作号同样已退役。寻访只重放当前写入的版本：选 UP 为 v2，普通寻访和公开招募为 v3，限定赠送为 v4。制造与贸易的计时请求、换装和设施升级只重放 v3，私人宿舍归属和家具分解只重放 v2。危机合约使用 v1 收据，任务与勋章使用 v2 记录。
+- 升级前先备份数据，用旧版重放并确认各分片检查点。恢复时先排除分片检查点或玩家基线已覆盖的帧，再按操作号检查待重放载荷。基建时钟读取单字节版本，JSON 操作读取各自的版本字段。商店收据先校验所有操作，在同一候选状态上完成写入后才发布。见[恢复入口](../crates/dtnext-shard/src/replay.rs)、[基建重放](../crates/dtnext-shard/src/replay/building.rs)和[商店与危机合约收据](../crates/dtnext-shard/src/replay/shop.rs)。
+- 玩家仍有退役操作或旧载荷待重放时，该玩家的恢复会报错并保留原始日志。退役范围包括旧基建时钟、符文开战与结算、支付发货、资料及物品／团队兑奖、助战、名片勋章和信用领取操作，以及缺少当前标记的商店、凭证、任务编队、剧情回顾、别传、剿灭领奖和资源锁记录。寻访选 UP 使用 v2，普通寻访和公开招募使用 v3，限定赠送使用 v4。制造与贸易的计时请求、换装和设施升级使用 v3，私人宿舍归属和家具分解使用 v2。危机合约使用 v1 收据，任务与勋章使用 v2 记录。
 - 常规 WAL 追加使用 `flush`，整档导入在回包前使用 `sync_all`。`append` 记录失败告警，`append_checked` 将错误交给调用者。写入失败后关闭写入器，等待恢复。见 [日志文件与帧](../crates/dtnext-store/src/wal.rs)和[快照协调](../crates/dtnext-shard/src/storage.rs)，业务操作码仍由 [persist.rs](../crates/dtnext-shard/src/persist.rs) 定义。
 - 邮件领取把玩家分区、恢复序号与邮箱行写入同一 redb 事务，成功后发布候选态。独立发放附件走 `OP_GRANT_MAIL_ITEMS`。支付确认通过 `OP_PAY_CONFIRM` 记录发货结果，恢复时同时更新玩家状态与订单行。见 [mail.rs](../crates/dtnext-shard/src/mail.rs) 和 [pay.rs](../crates/dtnext-shard/src/pay.rs)。
 - 奇象巡展画像和二进制记录由所属分片事务保存。跨分片生物交换先预留双方并校验候选态，再写 `arkhub-exchanges.redb` 的提交决定。双方各自提交分区与幂等标记，启动或后续请求可补做已决定的交换。两条路径都要求状态库可用。见 [arkhub.rs](../crates/dtnext-shard/src/arkhub.rs) 和 [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs)。 画像上传后属于草稿，申请发布后进入待审；审核通过才允许陌生人查看、公开展示和新增收藏。审核打回会撤销既有下载链接，作者可查看审核状态；历史无审核字段的已公开作品仍视为通过。参见[画像审核配置](#奇象巡展画像审核)。
@@ -82,6 +86,8 @@
 规则源码按领域分组：`activities` 放限时活动及其专属状态，`multiplayer` 放多人玩法与协作规则，`game_modes` 放危机合约、演算等独立模式。常驻规则分为 `base`（基建）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）、`account`（玩家、干员及社交）。集成战略继续沿用 `rlv2` 的主题目录，共用基础模块留在 crate 根。目录负责组织实现；`lib.rs` 保留原公开路径，分片、重放与外部调用无需改用新路径。
 
 规则层不做 IO、不直接读取系统时钟，影响结果的遍历保持确定顺序。新增写操作使用未占用 WAL op，并维护实时与恢复路径。
+
+普通关卡结算、剧情通关和恢复共用[关卡进度](../crates/dtnext-rules/src/combat/stage_progress.rs)中的开放条件与解锁链。战斗勋章的计数、授予和恢复归入[战斗勋章](../crates/dtnext-rules/src/progression/medal_progress/battle.rs)。
 
 ### 基建
 

@@ -34,39 +34,14 @@
 
 ## 游戏外启动入口
 
-`scripts/start-client.ps1` 继续保留；该脚本要求正常退出 Arknights 后运行，
-发现游戏运行会拒绝修改配置，不结束游戏或现有服务。
-
-```powershell
-# 切回官服并启动客户端，不需要种子存档、内容包或 Rust 工具链
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
-
-# 切到本机 DoctorateNext，完成服务就绪检查后启动客户端
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private
-
-# 只保存模式，随后从原游戏入口启动；此命令不启动私服服务
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -Port 8443 -ConfigureOnly
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official -ConfigureOnly
-```
-
-省略 `Mode` 时默认为 `Private`。游戏目录默认取桥的 `loader/install.state.json`；
-自定义 `-GameDir` 时同时传入对应的 `-InstallStatePath`。
-`-WorkDir` 默认为 `run/client-service`，保存配置备份和本次离线切换的 `switch.state.json`。
+从命令行启动、保存下次连接模式以及选择种子和端口的步骤见[客户端接入](client-service-2026-11-16.md#从游戏外启动)。切换配置使用的游戏目录默认取自桥的 `loader/install.state.json`，自定义 `-GameDir` 时需提供对应的 `-InstallStatePath`。配置备份和本次切换状态保存在 `<WorkDir>/backups` 与 `<WorkDir>/switch.state.json`。
 
 官服模式将 `dtnext-plugins.json` 中的 `local-service.enabled` 设为 `false`，
 保留本机端口、其它插件、快捷键及未知配置项；原生登录和网络路由在新进程中正常初始化。
 配置不存在或已是官服模式时，不重写配置。此模式不构建、不启动或停止私服服务，
 不修改官方 SDK 缓存、登录令牌或协议同意状态。
 
-私服模式复用 [原接入流程](client-service-2026-11-16.md)，保留 `-Port`、`-ManagePort`、
-`-SeedSave`、`-Package`、`-BuildTargetDir`、`-ServerExe`、`-BridgeDll`、`-BridgeExe`、
-`-SkipBuild` 和 `-StartupTimeoutSeconds` 参数。私服仍使用本地测试身份与独立存档，
-不导入官服登录态。`-ConfigureOnly` 只写启用状态和本机端口，不代表服务已就绪。
-只用于构建和启动私服的参数不能与官服模式或 `-ConfigureOnly` 混用。
-
-模式持久化在游戏目录的插件配置中。正常游戏启动沿用该模式；
-显式运行原 `start-client-service.ps1` 会重新启用私服模式。
-游戏运行时使用上述面板入口；游戏外脚本的退出检查保持不变。
+私服使用独立的本地测试身份和存档。游戏的插件配置保存上次选择的模式。构建和服务启动参数只适用于启动私服的请求。
 
 写入前验证 JSON 结构、桥代理与原始转发 DLL 的安装哈希，并按原文件完整哈希备份到
 `<WorkDir>/backups/dtnext-plugins.<sha256>.json`。发现未完成的 HGSDK 更新、
