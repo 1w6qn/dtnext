@@ -1,0 +1,52 @@
+#requires -Version 7.0
+. (Join-Path $PSScriptRoot 'DesktopGui.ps1')
+
+function Open-DesktopManageSession([string]$ServiceWork, [int]$ManagePort, [int]$ServiceId) {
+    $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $profiles = Join-Path $repo 'run/native-gpui/service'
+    $work = [IO.Path]::GetFullPath($ServiceWork)
+    if ($ManagePort -notin 1024..65535 -or $ServiceId -le 0 -or
+        -not $work.StartsWith($profiles + '\',[StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-DesktopListener $ManagePort $ServiceId)) {
+        throw '本窗口启动的服务尚未就绪，不会查询其他实例。'
+    }
+    $tokenPath = Join-Path $work 'state/admin-token'
+    if ((Get-Item -LiteralPath $tokenPath).Length -gt 4KB) { throw '管理凭据格式不正确。' }
+    $token = [IO.File]::ReadAllText($tokenPath).Trim()
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    try {
+        $client.BaseAddress = [Uri]"http://127.0.0.1:$ManagePort/admin/v1/"
+        $client.Timeout = [TimeSpan]::FromSeconds(3)
+        $client.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+        return [pscustomobject]@{ Client=$client; Port=$ManagePort; ProcessId=$ServiceId }
+    } catch {
+        $client.Dispose()
+        throw
+    }
+}
+
+function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Payload, [byte[]]$SaveBytes) {
+    if (-not (Test-DesktopListener $Session.Port $Session.ProcessId)) { throw '本窗口的服务已停止。' }
+    $verb = if ($null -ne $Payload -or $null -ne $SaveBytes) { 'POST' } else { 'GET' }
+    $request = [Net.Http.HttpRequestMessage]::new($verb, $Route)
+    try {
+        if ($null -ne $Payload) {
+            $json = ConvertTo-Json -InputObject $Payload -Compress
+            $request.Content = [Net.Http.StringContent]::new($json,[Text.Encoding]::UTF8,'application/json')
+        } elseif ($null -ne $SaveBytes) {
+            $request.Content = [Net.Http.ByteArrayContent]::new($SaveBytes)
+            $request.Content.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::new('application/json')
+        }
+        $response = $Session.Client.Send($request)
+        try {
+            if (-not $response.IsSuccessStatusCode) { throw "管理查询失败：HTTP $([int]$response.StatusCode)" }
+            if (-not (Test-DesktopListener $Session.Port $Session.ProcessId)) { throw '请求期间服务已停止。' }
+            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+            if ($body.ok -ne $true) { throw '管理查询没有返回有效结果。' }
+            return ,$body.data
+        } finally { $response.Dispose() }
+    } finally { $request.Dispose() }
+}

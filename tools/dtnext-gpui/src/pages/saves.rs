@@ -1,7 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Div, Entity, ParentElement, Styled, Window, div, rgb};
@@ -9,8 +6,10 @@ use gpui_component::input::InputState;
 use serde_json::Value;
 
 use crate::{
-    Desktop, Field, MUTED, ReportKind, backend, button, card, history_key, input, path_text,
-    preview, service::LocalService,
+    Desktop, Field, MUTED, backend, button, card, history_key, input, path_text,
+    reports::{Report, preview},
+    service::{LocalService, ManageScript},
+    tasks::TaskCommand,
 };
 
 pub(crate) struct SavesPage {
@@ -71,61 +70,47 @@ struct ImportPlan {
     existed: bool,
 }
 
-struct SaveJob {
-    command: Command,
-    directory: PathBuf,
-    report: ReportKind,
+enum SaveRequest {
+    List(Report),
+    Preview(&'static str),
+    Mutation(&'static str),
 }
 
-impl SaveJob {
-    fn new(
-        repo: &Path,
-        service: &LocalService,
-        uid: &str,
-        kind: &str,
-        report: ReportKind,
-    ) -> Result<Self> {
+impl SaveRequest {
+    fn command(self, repo: &Path, service: &LocalService, uid: &str) -> Result<TaskCommand> {
         ensure!(uid.len() <= 64 && history_key(uid), "请输入有效的目标 UID");
         ensure!(
-            kind == "backups" || service.writable,
+            matches!(self, Self::List(_)) || service.writable,
             "该服务为只读，请停服后显式启用存档管理"
         );
-        let mut cmd = backend::command(Path::new("pwsh.exe"), repo);
-        cmd.args(["-NoLogo", "-NoProfile", "-File"])
-            .arg(path_text(&repo.join("scripts/gpui-desktop-read.ps1")))
-            .args([
-                "-Kind",
-                kind,
-                "-Key",
-                uid,
-                "-ServiceId",
-                &service.id().to_string(),
-                "-ManagePort",
-                &service.manage_port.to_string(),
-                "-ServiceWork",
-            ])
-            .arg(path_text(&service.work));
-        let scratch = backend::subdirs(repo, &["tmp", "gpui-build"])?;
-        backend::scratch_environment(&mut cmd, &scratch);
-        Ok(Self {
-            command: cmd,
-            directory: backend::report_dir(repo, "backups")?,
-            report,
+        let (script, kind) = match self {
+            Self::List(_) => (ManageScript::Query, "backups"),
+            Self::Preview(kind) | Self::Mutation(kind) => (ManageScript::Save, kind),
+        };
+        let mut cmd = service.manage_command(repo, script, kind)?;
+        cmd.args(["-Key", uid]);
+        let dir = backend::report_dir(repo, "backups")?;
+        Ok(match self {
+            Self::List(report) => TaskCommand::json(cmd, dir, report),
+            Self::Preview(_) => {
+                TaskCommand::json(cmd, dir, Report::OnSuccess(Desktop::apply_save_preview))
+            }
+            Self::Mutation(_) => TaskCommand::mutation(cmd, dir),
         })
     }
 }
 
 impl BackupPlan {
-    fn job(&self, repo: &Path, service: &LocalService, confirm: bool) -> Result<SaveJob> {
-        let (kind, report) = if confirm {
-            (self.action.kind(), ReportKind::Mutation)
+    fn job(&self, repo: &Path, service: &LocalService, confirm: bool) -> Result<TaskCommand> {
+        let request = if confirm {
+            SaveRequest::Mutation(self.action.kind())
         } else if self.action == BackupAction::Restore {
-            ("backup-preview", ReportKind::SavePreview)
+            SaveRequest::Preview("backup-preview")
         } else {
-            ("backups", ReportKind::SavePreview)
+            SaveRequest::List(Report::OnSuccess(Desktop::apply_save_preview))
         };
-        let mut job = SaveJob::new(repo, service, &self.uid, kind, report)?;
-        if !self.id.is_empty() {
+        let mut job = request.command(repo, service, &self.uid)?;
+        if confirm || self.action == BackupAction::Restore {
             job.command.args(["-BackupId", &self.id]);
         }
         if let Some(guard) = &self.guard {
@@ -177,15 +162,15 @@ impl BackupPlan {
 }
 
 impl ImportPlan {
-    fn job(&self, repo: &Path, service: &LocalService, confirm: bool) -> Result<SaveJob> {
-        let (kind, report) = if !confirm {
-            ("import-preview", ReportKind::SavePreview)
+    fn job(&self, repo: &Path, service: &LocalService, confirm: bool) -> Result<TaskCommand> {
+        let request = if !confirm {
+            SaveRequest::Preview("import-preview")
         } else if self.existed {
-            ("import-replace", ReportKind::Mutation)
+            SaveRequest::Mutation("import-replace")
         } else {
-            ("import-create", ReportKind::Mutation)
+            SaveRequest::Mutation("import-create")
         };
-        let mut job = SaveJob::new(repo, service, &self.uid, kind, report)?;
+        let mut job = request.command(repo, service, &self.uid)?;
         job.command.arg("-SaveFile").arg(path_text(&self.file));
         if let Some(hash) = &self.hash {
             job.command.args(["-SourceHash", hash]);
@@ -223,7 +208,7 @@ impl SavesPage {
         self.pending = None;
     }
 
-    pub(crate) fn finish_preview(&mut self, result: &Value) -> Result<Vec<String>> {
+    fn finish_preview(&mut self, result: &Value) -> Result<Vec<String>> {
         let mut pending = self.pending.take().context("预览状态已失效")?;
         match &mut pending {
             Pending::Backup(plan) => plan.finish_preview(result)?,
@@ -240,13 +225,13 @@ impl SavesPage {
         service: Option<&LocalService>,
         uid: String,
         cx: &App,
-    ) -> Result<SaveJob> {
+    ) -> Result<TaskCommand> {
         let prior = self.pending.take();
         let active = service.filter(|s| !s.stopping);
         match action {
             Action::List => {
                 let service = active.context("请先启动本窗口的本机服务")?;
-                SaveJob::new(repo, service, &uid, "backups", ReportKind::Inspection)
+                SaveRequest::List(Report::Preview).command(repo, service, &uid)
             }
             Action::PreviewBackup(action) => {
                 let id = if action == BackupAction::Create {
@@ -325,25 +310,23 @@ impl SavesPage {
 }
 
 impl Desktop {
+    fn apply_save_preview(&mut self, result: &Value) -> Result<Vec<String>> {
+        self.saves.finish_preview(result)
+    }
+
     fn save_action(&mut self, action: Action, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.tasks.busy() {
             return;
         }
         let uid = self.value(Field::PlayerUid, cx);
-        match self
+        let command = self
             .saves
-            .prepare(action, &self.repo, self.service.as_ref(), uid, cx)
-        {
-            Ok(job) => self.start_command(job.command, job.directory, job.report, cx),
-            Err(e) => {
-                self.status = format!("{e:#}");
-                cx.notify();
-            }
-        }
+            .prepare(action, &self.repo, self.service.as_ref(), uid, cx);
+        self.start_task(command, cx);
     }
 
     pub(crate) fn render_saves(&self, cx: &mut Context<Self>) -> Div {
-        let ready = self.running.is_none() && self.service.as_ref().is_some_and(|s| !s.stopping);
+        let ready = !self.tasks.busy() && self.service.as_ref().is_some_and(|s| !s.stopping);
         let writable = ready && self.service.as_ref().is_some_and(|s| s.writable);
         let (pending, import) = match &self.saves.pending {
             Some(Pending::Backup(plan)) if plan.approved => (Some(plan), None),

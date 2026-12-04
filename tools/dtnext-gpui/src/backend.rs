@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -7,16 +7,10 @@ use std::os::windows::process::CommandExt;
 use std::{
     ffi::OsString,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::Read,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone, Debug)]
@@ -156,10 +150,13 @@ pub fn command(program: &Path, cwd: &Path) -> Command {
     cmd
 }
 
-pub fn app_command(repo: &Path, tool: &str) -> Result<Command> {
+pub fn app_command(repo: &Path, tool: &str, scratch: &[&str]) -> Result<Command> {
     let exe = repo.join(tool);
     ensure!(exe.is_file(), "缺少 {}，请先构建对应工具。", exe.display());
-    Ok(command(&exe, repo))
+    let mut cmd = command(&exe, repo);
+    let scratch = subdirs(repo, scratch)?;
+    scratch_environment(&mut cmd, &scratch);
+    Ok(cmd)
 }
 
 pub fn subdirs(repo: &Path, parts: &[&str]) -> Result<PathBuf> {
@@ -267,187 +264,11 @@ pub fn scratch_environment(cmd: &mut Command, dir: &Path) {
         .env("PYTHONUTF8", "1");
 }
 
-pub enum Event {
-    Line(String),
-    Finished(Result<ExitStatus>),
-    Cancelled,
-}
-pub struct Job {
-    pub rx: mpsc::Receiver<Event>,
-    pub cancel: Arc<AtomicBool>,
-    supervisor: Option<thread::JoinHandle<()>>,
-}
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-        if let Some(task) = self.supervisor.take() {
-            let _ = task.join();
-        }
-    }
-}
-
-pub fn start(mut cmd: Command, stdout_file: PathBuf) -> Job {
-    let (tx, rx) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = cancel.clone();
-    let supervisor = thread::spawn(move || {
-        let result = (|| -> Result<_> {
-            let stdout = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&stdout_file)?;
-            let mut stderr_file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(stdout_file.with_file_name("tool.log"))?;
-            let mut process = cmd
-                .stdin(Stdio::null())
-                .stdout(stdout)
-                .stderr(Stdio::piped())
-                .spawn()?;
-            let stderr = process.stderr.take().context("日志管道不可用")?;
-            let logger = tx.clone();
-            let drain = thread::spawn(move || {
-                for raw in BufReader::new(stderr)
-                    .split(b'\n')
-                    .map_while(std::result::Result::ok)
-                {
-                    use std::io::Write as _;
-                    let _ = stderr_file
-                        .write_all(&raw)
-                        .and_then(|_| stderr_file.write_all(b"\n"));
-                    let msg = String::from_utf8_lossy(&raw);
-                    if logger
-                        .send(Event::Line(msg.trim_end().chars().take(1800).collect()))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            });
-            let status = loop {
-                if let Some(status) = process.try_wait()? {
-                    break Some(status);
-                }
-                if worker_cancel.load(Ordering::Relaxed) {
-                    #[cfg(windows)]
-                    {
-                        let taskkill = PathBuf::from(
-                            std::env::var_os("SystemRoot").context("SystemRoot 缺失")?,
-                        )
-                        .join("System32/taskkill.exe");
-                        let success = command(&taskkill, Path::new("."))
-                            .args(["/pid", &process.id().to_string(), "/t", "/f"])
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .status()?
-                            .success();
-                        if !success && process.try_wait()?.is_none() {
-                            bail!("无法取消求解进程");
-                        }
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        process.kill()?;
-                    }
-                    process.wait()?;
-                    break None;
-                }
-                thread::sleep(Duration::from_millis(120));
-            };
-            let _ = drain.join();
-            Ok(status)
-        })();
-        let _ = tx.send(match result {
-            Ok(Some(status)) => Event::Finished(Ok(status)),
-            Ok(None) => Event::Cancelled,
-            Err(e) => Event::Finished(Err(e)),
-        });
-    });
-    Job {
-        rx,
-        cancel,
-        supervisor: Some(supervisor),
-    }
-}
-
-fn string<'a>(item: &'a Value, key: &str) -> &'a str {
-    item[key].as_str().unwrap_or("—")
-}
-pub fn solver_result(report: &Value) -> Result<Vec<String>> {
-    ensure!(report["stageId"].is_string(), "求解器没有返回关卡结果");
-    let native = &report["native"];
-    let title = match string(report, "status") {
-        "verified" if native["strictReplayed"] == true && native["status"] == "verified" => {
-            "原生独立回放已达标"
-        }
-        "not-found" => "候选预算内未达标（不代表无解）",
-        _ => "未能验证，不计为战败",
-    };
-    let mut out = vec![format!(
-        "{} {} · {title}",
-        string(report, "code"),
-        string(report, "stageName")
-    )];
-    if native["gameResult"].is_number() {
-        out.push(format!(
-            "星级 {} · 生命 {}/{} · 漏敌 {}",
-            native["battleRank"],
-            native["remainingLife"],
-            native["maxLife"],
-            native["missedEnemies"]
-        ));
-    }
-    if let Some(err) = native["error"].as_str() {
-        out.push(err.chars().take(900).collect());
-    }
-    if let Some(squad) = report["squad"].as_array() {
-        out.push("编队".into());
-        for entry in squad {
-            out.push(format!(
-                "{} · {}",
-                string(entry, "name"),
-                string(entry, "skillName")
-            ));
-        }
-    }
-    if let Some(actions) = report["actions"].as_array() {
-        out.push("操作时间线 · 秒 · 格子从左下角起算".into());
-        for a in actions.iter().take(1024) {
-            let name = a["name"].as_str().unwrap_or_else(|| string(a, "charId"));
-            let action = match string(a, "type") {
-                "deploy" => format!(
-                    "部署 {name} ({}, {}) {}",
-                    a["row"],
-                    a["col"],
-                    string(a, "facing")
-                ),
-                "skill" => format!("开技 {name} {}", string(a, "skillName")),
-                "retreat" => format!("撤退 {name}"),
-                typ => format!("{typ} {name}"),
-            };
-            out.push(format!(
-                "{:8.3}  {action}",
-                a["at"].as_f64().unwrap_or_default()
-            ));
-        }
-    }
-    Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn result_never_confuses_native_error_with_defeat() {
-        let v = serde_json::json!({"stageId":"test","status":"unverified","native":{"error":"missing scene"}});
-        let rows = solver_result(&v).unwrap();
-        assert!(rows[0].contains("不计为战败"));
-        assert_eq!(rows[1], "missing scene");
-    }
-    #[test]
-    fn unconfirmed_solution_is_not_marked_verified() {
-        let v = serde_json::json!({"stageId":"test","status":"verified","native":{"status":"verified"}});
-        assert!(solver_result(&v).unwrap()[0].contains("未能验证"));
-    }
+pub(crate) fn desktop_script(repo: &Path, script: &str) -> Result<Command> {
+    let mut cmd = command(Path::new("pwsh.exe"), repo);
+    cmd.args(["-NoLogo", "-NoProfile", "-File"])
+        .arg(crate::path_text(&repo.join("scripts").join(script)));
+    let scratch = subdirs(repo, &["tmp", "gpui-build"])?;
+    scratch_environment(&mut cmd, &scratch);
+    Ok(cmd)
 }
