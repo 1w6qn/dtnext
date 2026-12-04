@@ -1,0 +1,221 @@
+//! 从内容包和开场存档建立可用配方、房间、候选干员与产出模型。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Result};
+use dtnext_data::Package;
+use dtnext_rules::{self as rules, building_timeline::BuildingTickResources};
+use dtnext_state::PlayerState;
+
+use super::{
+    current_formula, free_formula, ids, level, orundum, Model, Objective, Options, Production,
+    ProductionMode, Room, RoomProduction, GOLD_BAR,
+};
+
+impl<'a> Model<'a> {
+    pub(super) fn from_building(
+        package: &'a Package,
+        options: &'a Options,
+        tick: BuildingTickResources<'a>,
+        state: &mut PlayerState,
+        starting_bars: i64,
+    ) -> Result<Self> {
+        let formulas = tick.formulas;
+        let exp_items: BTreeMap<String, i64> = formulas
+            .values()
+            .filter_map(|f| {
+                let value = package
+                    .record("item_table", "ExpItems", &f.item_id)?
+                    .i64("GainExp")?;
+                (value > 0).then(|| (f.item_id.clone(), value))
+            })
+            .collect();
+        let unlocked: BTreeMap<_, _> = formulas
+            .values()
+            .filter(|f| {
+                free_formula(f)
+                    && f.cost_point > 0
+                    && f.count > 0
+                    && rules::formula_unlock::requirements_satisfied(
+                        state,
+                        &f.require_rooms,
+                        &f.require_stages,
+                    )
+            })
+            .map(|f| (f.formula_id.as_str(), f))
+            .collect();
+        let gold_formula = unlocked
+            .values()
+            .find(|f| f.item_id == GOLD_BAR)
+            .map(|f| f.formula_id.clone())
+            .ok_or_else(|| anyhow::anyhow!("no unlocked free gold bar formula"))?;
+        let exp_formula = unlocked
+            .values()
+            .filter(|f| exp_items.contains_key(&f.item_id))
+            .max_by(|a, b| {
+                let ratio = |f: &rules::ManufactFormula, cost| {
+                    i128::from(exp_items[&f.item_id]) * i128::from(f.count) * i128::from(cost)
+                };
+                ratio(a, b.cost_point)
+                    .cmp(&ratio(b, a.cost_point))
+                    .then_with(|| b.formula_id.cmp(&a.formula_id))
+            })
+            .map(|f| f.formula_id.clone());
+        let implicit_auto = Production::Mode(ProductionMode::Auto);
+        let default_production = options.default_production.as_ref().or_else(|| {
+            (options.objective != Objective::Lmd || options.min_exp > 0).then_some(&implicit_auto)
+        });
+        let slots = state
+            .get(&["building", "roomSlots"])
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let mut rooms = Vec::new();
+        let mut locked = BTreeSet::new();
+        for (id, slot) in slots {
+            let kind = slot["roomId"].as_str().unwrap_or_default();
+            let capacity = rules::room_capacity(package, kind, level(&slot)).unwrap_or(0);
+            if slot["state"].as_i64() == Some(2)
+                && (1..=12).contains(&capacity)
+                && matches!(kind, "MANUFACTURE" | "TRADING" | "CONTROL" | "DORMITORY")
+                && ids(&slot).len() <= capacity as usize
+            {
+                let mut production = RoomProduction::default();
+                if kind == "MANUFACTURE"
+                    && options
+                        .orundum
+                        .as_ref()
+                        .is_none_or(|o| o.manufacture_slot != id)
+                {
+                    let policy = options.room_production.get(&id).or(default_production);
+                    let get_exp = || {
+                        exp_formula.clone().ok_or_else(|| {
+                            anyhow::anyhow!("no unlocked experience formula for {id}")
+                        })
+                    };
+                    production.enabled = policy.is_some();
+                    match policy {
+                        None => {
+                            production.options.push(gold_formula.clone());
+                            if let Some(original) = current_formula(state, &id).filter(|f| {
+                                f != &gold_formula && formulas.get(f).is_some_and(free_formula)
+                            }) {
+                                production.options.push(original);
+                            }
+                        }
+                        Some(Production::Mode(ProductionMode::Keep)) => (),
+                        Some(Production::Mode(ProductionMode::Gold)) => {
+                            production.mandatory = Some(gold_formula.clone())
+                        }
+                        Some(Production::Mode(ProductionMode::Experience)) => {
+                            production.mandatory = Some(get_exp()?)
+                        }
+                        Some(Production::Mode(ProductionMode::Auto)) => {
+                            production.options.push(gold_formula.clone());
+                            if let Some(exp) = exp_formula.clone() {
+                                if options.objective == Objective::Experience {
+                                    production.options.insert(0, exp);
+                                } else {
+                                    production.options.push(exp);
+                                }
+                            }
+                        }
+                        Some(Production::Formula(f)) => {
+                            ensure!(
+                                unlocked.contains_key(f.formula.as_str()),
+                                "room {id}: formula {} is unknown, locked, or costs materials",
+                                f.formula
+                            );
+                            production.mandatory = Some(f.formula.clone());
+                        }
+                    }
+                }
+                let auto_assignment = options.change_staff && !options.locked_rooms.contains(&id);
+                if !auto_assignment {
+                    locked.extend(ids(&slot).into_iter().filter(|&id| id > 0));
+                }
+                rooms.push(Room {
+                    id,
+                    kind: kind.to_owned(),
+                    seats: capacity as usize,
+                    production,
+                    auto_assignment,
+                });
+            } else {
+                locked.extend(ids(&slot).into_iter().filter(|&id| id > 0));
+            }
+        }
+        for id in options.room_production.keys() {
+            ensure!(
+                rooms.iter().any(|r| r.kind == "MANUFACTURE" && &r.id == id),
+                "unknown or ineligible manufacturing room: {id}"
+            );
+        }
+        for id in &options.locked_rooms {
+            ensure!(
+                state.contains(&["building", "roomSlots", id]),
+                "unknown locked room: {id}"
+            );
+        }
+        if let Some(plan) = &options.orundum {
+            orundum::validate(plan, options, &rooms, formulas, state, tick.trading)?;
+        }
+        rooms.sort_by(|a, b| a.id.cmp(&b.id));
+        ensure!(
+            rooms.iter().any(|r| r.kind == "TRADING")
+                && rooms.iter().any(|r| r.kind == "MANUFACTURE"),
+            "no eligible finished trade/manufacturing rooms"
+        );
+        let mut shortlist = BTreeMap::<String, Vec<(i64, usize)>>::new();
+        for key in state
+            .object_keys(&["building", "chars"])
+            .unwrap_or_default()
+        {
+            let Ok(id) = key.parse::<i64>() else { continue };
+            if locked.contains(&id) || id <= 0 {
+                continue;
+            }
+            let Some(op) = state.get(&["troop", "chars", &key]) else {
+                continue;
+            };
+            let Some(char_id) = op["charId"].as_str() else {
+                continue;
+            };
+            for kind in ["MANUFACTURE", "TRADING", "CONTROL", "DORMITORY"] {
+                let skills = rules::building_skills::active_buffs(
+                    package,
+                    char_id,
+                    level(&op),
+                    op["evolvePhase"].as_i64().unwrap_or_default(),
+                    kind,
+                    false,
+                )
+                .len();
+                shortlist.entry(kind.into()).or_default().push((id, skills));
+            }
+        }
+        let reserve = options.gold_reserve.unwrap_or(starting_bars);
+        ensure!(
+            (0..=starting_bars).contains(&reserve),
+            "gold-reserve must be between 0 and opening gold"
+        );
+        ensure!(
+            options.drain_natural_drones || (0..=2000).contains(&options.max_drones),
+            "max-drones must be 0..=2000"
+        );
+        Ok(Self {
+            package,
+            formulas: formulas.iter().map(|(id, f)| (id.clone(), f)).collect(),
+            tick,
+            rooms,
+            shortlist,
+            gold_formula,
+            exp_formula,
+            reserve,
+            input_capacity: rules::manufact_input_capacity(package),
+            boost_beam: options.boost_beam,
+            drain_natural_drones: options.drain_natural_drones,
+            options,
+            exp_items,
+        })
+    }
+}
