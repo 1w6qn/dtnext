@@ -6,7 +6,8 @@
 
 | 文件 | 维护内容 |
 | --- | --- |
-| `contracts/endpoints.json` | 方法、路径、请求／响应类型、信封、鉴权、handler、body 与 response_layout |
+| [端点索引](../../contracts/endpoints.json) | 按业务域列出参与生成的清单，文件路径相对于索引 |
+| [各域端点](../../contracts/endpoints/) | 每个文件是端点数组，包含方法、路径、请求／响应类型、信封、鉴权、handler、body 与 response_layout |
 | `contracts/service-codes.json` | 客户端服务码与路径证据 |
 | `contracts/type-map.json` | 客户端路径与类型映射 |
 | `contracts/type-overrides.json` | 有人工证据的类型映射覆盖 |
@@ -17,7 +18,7 @@
 
 ## 生成链
 
-`scripts/contract.ps1` 调用 `tools/contract-gen`，读取清单后输出 `crates/dtnext-contract/src/generated.rs`。手写解析共用逻辑在 `body.rs`，响应拼装共用逻辑在 `encode.rs`。
+`scripts/contract.ps1` 调用 `tools/contract-gen`，合并所有域的端点后，统一检查方法与路径的唯一性、校验客户端类型并排序，输出 `crates/dtnext-contract/src/generated.rs`。手写解析共用逻辑在 `body.rs`，响应拼装共用逻辑在 `encode.rs`。
 
 ```powershell
 pwsh -NoProfile -File scripts/contract.ps1

@@ -1,0 +1,4430 @@
+[
+  {
+    "service": "sandboxPerm/changeTopic",
+    "path": "/sandboxPerm/changeTopic",
+    "method": "POST",
+    "request": "SandboxPermChangeTopicRequest",
+    "response": "SandboxPermChangeTopicResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-change-topic",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/pinTopic",
+    "path": "/sandboxPerm/pinTopic",
+    "method": "POST",
+    "request": "SandboxPermPinTopicRequest",
+    "response": "SandboxPermPinTopicResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-pin-topic",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/alchemy",
+    "path": "/sandboxPerm/sandboxV2/alchemy",
+    "method": "POST",
+    "request": "SandboxV2AlchemyRequest",
+    "response": "SandboxV2AlchemyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "recipe_id",
+          "wire": [
+            "recipeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-alchemy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "item",
+          "wire": "item",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/baseUpgrade",
+    "path": "/sandboxPerm/sandboxV2/baseUpgrade",
+    "method": "POST",
+    "request": "SandboxV2BasementUpgradeRequest",
+    "response": "SandboxV2BasementUpgradeResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-base-upgrade",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/battleFinish",
+    "path": "/sandboxPerm/sandboxV2/battleFinish",
+    "method": "POST",
+    "request": "SandboxV2BattleFinishRequest",
+    "response": "SandboxV2BattleFinishResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "sandbox_v2_data",
+          "wire": [
+            "sandboxV2Data"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "data",
+          "wire": [
+            "data"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "battle_data",
+          "wire": [
+            "battleData"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-battle-finish",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "success",
+          "wire": "success",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "is_enemy_rush",
+          "wire": "isEnemyRush",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "enemy_rush_count",
+          "wire": "enemyRushCount",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "rewards",
+          "wire": "rewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "random_rewards",
+          "wire": "randomRewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "cost_items",
+          "wire": "costItems",
+          "kind": "optional-json",
+          "source": "compat"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/battleStart",
+    "path": "/sandboxPerm/sandboxV2/battleStart",
+    "method": "POST",
+    "request": "SandboxV2BattleStartRequest",
+    "response": "SandboxV2BattleStartResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "node_id",
+          "wire": [
+            "nodeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "squad_idx",
+          "wire": [
+            "squadIdx"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-battle-start",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "battle_id",
+          "wire": "battleId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "is_enemy_rush",
+          "wire": "isEnemyRush",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "extra_runes",
+          "wire": "extraRunes",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "lure_insect",
+          "wire": "lureInsect",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "shiny_animals",
+          "wire": "shinyAnimals",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "shiny_uni_enemy",
+          "wire": "shinyUniEnemy",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/build",
+    "path": "/sandboxPerm/sandboxV2/build",
+    "method": "POST",
+    "request": "SandboxV2CraftRequest",
+    "response": "SandboxV2CraftResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "auto_squad",
+          "wire": [
+            "autoSquad"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-build",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "item",
+          "wire": "item",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "to_squad",
+          "wire": "toSquad",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/cook",
+    "path": "/sandboxPerm/sandboxV2/cook",
+    "method": "POST",
+    "request": "SandboxV2CookFoodRequest",
+    "response": "SandboxV2CookFoodResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "main",
+          "wire": [
+            "main"
+          ],
+          "ty": "string-list",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "sub",
+          "wire": [
+            "sub"
+          ],
+          "ty": "string-list",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-cook",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "inst_id",
+          "wire": "instId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "food",
+          "wire": "food",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "new_book",
+          "wire": "newBook",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/createGame",
+    "path": "/sandboxPerm/sandboxV2/createGame",
+    "method": "POST",
+    "request": "SandboxV2CreateGameRequest",
+    "response": "SandboxV2CreateGameResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-create-game",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/discardAp",
+    "path": "/sandboxPerm/sandboxV2/discardAp",
+    "method": "POST",
+    "request": "SandboxV2DiscardApRequest",
+    "response": "SandboxV2DiscardApResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-discard-ap",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/eatFood",
+    "path": "/sandboxPerm/sandboxV2/eatFood",
+    "method": "POST",
+    "request": "SandboxV2DineRequest",
+    "response": "SandboxV2DineResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "food_inst_id",
+          "wire": [
+            "foodInstId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-eat-food",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/enterChallenge",
+    "path": "/sandboxPerm/sandboxV2/enterChallenge",
+    "method": "POST",
+    "request": "SandboxV2StartChallengeRequest",
+    "response": "SandboxV2StartChallengeResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-enter-challenge",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/eventChoice",
+    "path": "/sandboxPerm/sandboxV2/eventChoice",
+    "method": "POST",
+    "request": "SandboxV2EventChoiceRequest",
+    "response": "SandboxV2EventChoiceResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "node_id",
+          "wire": [
+            "nodeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "event_id",
+          "wire": [
+            "eventId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "choice_id",
+          "wire": [
+            "choiceId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-event-choice",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "success",
+          "wire": "success",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "finish",
+          "wire": "finish",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/exitChallenge",
+    "path": "/sandboxPerm/sandboxV2/exitChallenge",
+    "method": "POST",
+    "request": "SandboxV2ChallengeExitRequest",
+    "response": "SandboxV2ChallengeExitResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-exit-challenge",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/extract",
+    "path": "/sandboxPerm/sandboxV2/extract",
+    "method": "POST",
+    "request": "SandboxV2CookDrinkRequest",
+    "response": "SandboxV2CookDrinkResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "material",
+          "wire": [
+            "material"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "food",
+          "wire": [
+            "food"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-extract",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "item",
+          "wire": "item",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/getChallengeReward",
+    "path": "/sandboxPerm/sandboxV2/getChallengeReward",
+    "method": "POST",
+    "request": "SandboxV2GetChallengeRewardRequest",
+    "response": "SandboxV2GetChallengeRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "reward_ids",
+          "wire": [
+            "rewardIds"
+          ],
+          "ty": "string-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-get-challenge-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/guideLoad",
+    "path": "/sandboxPerm/sandboxV2/guideLoad",
+    "method": "POST",
+    "request": "SandboxV2GuideLoadRequest",
+    "response": "SandboxV2GuideLoadResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-guide-load",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/homeBuildSave",
+    "path": "/sandboxPerm/sandboxV2/homeBuildSave",
+    "method": "POST",
+    "request": "SandboxV2ConstructOperationRequest",
+    "response": "SandboxV2ConstructOperationResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "node_id",
+          "wire": [
+            "nodeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "operation",
+          "wire": [
+            "operation"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "catched_animals",
+          "wire": [
+            "catchedAnimals"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-home-build-save",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/load",
+    "path": "/sandboxPerm/sandboxV2/load",
+    "method": "POST",
+    "request": "SandboxV2ReadArchiveRequest",
+    "response": "SandboxV2ReadArchiveResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "day",
+          "wire": [
+            "day"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-load",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/monthBattleFinish",
+    "path": "/sandboxPerm/sandboxV2/monthBattleFinish",
+    "method": "POST",
+    "request": "SandboxV2BattleFinishRequest",
+    "response": "SandboxV2MonthBattleFinishResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "sandbox_v2_data",
+          "wire": [
+            "sandboxV2Data"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "data",
+          "wire": [
+            "data"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "battle_data",
+          "wire": [
+            "battleData"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-month-battle-finish",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "success",
+          "wire": "success",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "enemy_rush_count",
+          "wire": "enemyRushCount",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "first_pass",
+          "wire": "firstPass",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/monthBattleStart",
+    "path": "/sandboxPerm/sandboxV2/monthBattleStart",
+    "method": "POST",
+    "request": "SandboxV2MonthBattleStartRequest",
+    "response": "SandboxV2MonthBattleStartResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "squad_idx",
+          "wire": [
+            "squadIdx"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "month_rush_id",
+          "wire": [
+            "monthRushId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-month-battle-start",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "battle_id",
+          "wire": "battleId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "extra_runes",
+          "wire": "extraRunes",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/nextDay",
+    "path": "/sandboxPerm/sandboxV2/nextDay",
+    "method": "POST",
+    "request": "SandboxV2NextDayRequest",
+    "response": "SandboxV2NextDayResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-next-day",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/racing/battleFinish",
+    "path": "/sandboxPerm/sandboxV2/racing/battleFinish",
+    "method": "POST",
+    "request": "SandboxV2RacingBattleFinishRequest",
+    "response": "SandboxV2RacingBattleFinishResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "racing_data",
+          "wire": [
+            "racingData"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "data",
+          "wire": [
+            "data"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "battle_data",
+          "wire": [
+            "battleData"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-racing-battle-finish",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "give_up",
+          "wire": "giveUp",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "my_racer",
+          "wire": "myRacer",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "my_medal_id",
+          "wire": "myMedalId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "rank_list",
+          "wire": "rankList",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "is_new_best",
+          "wire": "isNewBest",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "best_time",
+          "wire": "bestTime",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "rewards",
+          "wire": "rewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/racing/battleStart",
+    "path": "/sandboxPerm/sandboxV2/racing/battleStart",
+    "method": "POST",
+    "request": "SandboxV2RacingBattleStartRequest",
+    "response": "SandboxV2RacingBattleStartResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "node_id",
+          "wire": [
+            "nodeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-racing-battle-start",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "battle_id",
+          "wire": "battleId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "my_racer",
+          "wire": "myRacer",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "racers",
+          "wire": "racers",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "extra_runes",
+          "wire": "extraRunes",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/racing/learnTalent",
+    "path": "/sandboxPerm/sandboxV2/racing/learnTalent",
+    "method": "POST",
+    "request": "SandboxV2RacingLearnTalentRequest",
+    "response": "SandboxV2RacingLearnTalentResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-racing-learn-talent",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "inst_id",
+          "wire": "instId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "talent",
+          "wire": "talent",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/racing/register",
+    "path": "/sandboxPerm/sandboxV2/racing/register",
+    "method": "POST",
+    "request": "SandboxV2RacingRegisterRequest",
+    "response": "SandboxV2RacingRegisterResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-racing-register",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "name",
+          "wire": "name",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/racing/release",
+    "path": "/sandboxPerm/sandboxV2/racing/release",
+    "method": "POST",
+    "request": "SandboxV2RacingReleaseRequest",
+    "response": "SandboxV2RacingReleaseResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_ids",
+          "wire": [
+            "instIds"
+          ],
+          "ty": "string-list",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "tmp",
+          "wire": [
+            "tmp"
+          ],
+          "ty": "bool",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-racing-release",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/racing/saveMark",
+    "path": "/sandboxPerm/sandboxV2/racing/saveMark",
+    "method": "POST",
+    "request": "SandboxV2RacingSaveMarkRequest",
+    "response": "SandboxV2RacingSaveMarkResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "inst_id",
+          "wire": [
+            "instId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "mark",
+          "wire": [
+            "mark"
+          ],
+          "ty": "bool",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-racing-save-mark",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "inst_id",
+          "wire": "instId",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "mark",
+          "wire": "mark",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/removeSupply",
+    "path": "/sandboxPerm/sandboxV2/removeSupply",
+    "method": "POST",
+    "request": "SandboxV2RemoveSupplyRequest",
+    "response": "SandboxV2RemoveSupplyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-remove-supply",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/riftClose",
+    "path": "/sandboxPerm/sandboxV2/riftClose",
+    "method": "POST",
+    "request": "SandboxV2RiftCloseRequest",
+    "response": "SandboxV2RiftCloseResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-rift-close",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/riftCreate",
+    "path": "/sandboxPerm/sandboxV2/riftCreate",
+    "method": "POST",
+    "request": "SandboxV2RiftCreateRequest",
+    "response": "SandboxV2RiftCreateResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-rift-create",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/riftSetDifficulty",
+    "path": "/sandboxPerm/sandboxV2/riftSetDifficulty",
+    "method": "POST",
+    "request": "SandboxV2RiftSetDifficultyRequest",
+    "response": "SandboxV2RiftSetDifficultyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "difficulty",
+          "wire": [
+            "difficulty"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-rift-set-difficulty",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/riftSetTeam",
+    "path": "/sandboxPerm/sandboxV2/riftSetTeam",
+    "method": "POST",
+    "request": "SandboxV2RiftSetTeamRequest",
+    "response": "SandboxV2RiftSetTeamResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "team",
+          "wire": [
+            "team"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-rift-set-team",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/riftSettle",
+    "path": "/sandboxPerm/sandboxV2/riftSettle",
+    "method": "POST",
+    "request": "SandboxV2RiftSettleRequest",
+    "response": "SandboxV2RiftSettleResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-rift-settle",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/setSquad",
+    "path": "/sandboxPerm/sandboxV2/setSquad",
+    "method": "POST",
+    "request": "SandboxV2SetSquadRequest",
+    "response": "SandboxV2SetSquadResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "slots",
+          "wire": [
+            "slots"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "tools",
+          "wire": [
+            "tools"
+          ],
+          "ty": "string-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-set-squad",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/setSupply",
+    "path": "/sandboxPerm/sandboxV2/setSupply",
+    "method": "POST",
+    "request": "SandboxV2SetSupplyRequest",
+    "response": "SandboxV2SetSupplyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_list",
+          "wire": [
+            "charList"
+          ],
+          "ty": "i64-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-set-supply",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/settleChallenge",
+    "path": "/sandboxPerm/sandboxV2/settleChallenge",
+    "method": "POST",
+    "request": "SandboxV2ChallengeSettleRequest",
+    "response": "SandboxV2ChallengeSettleResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-settle-challenge",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/settleDay",
+    "path": "/sandboxPerm/sandboxV2/settleDay",
+    "method": "POST",
+    "request": "SandboxV2SettleDayRequest",
+    "response": "SandboxV2SettleDayResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-settle-day",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/settleGame",
+    "path": "/sandboxPerm/sandboxV2/settleGame",
+    "method": "POST",
+    "request": "SandboxV2SettleGameRequest",
+    "response": "SandboxV2SettleGameResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-settle-game",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/shopBuy",
+    "path": "/sandboxPerm/sandboxV2/shopBuy",
+    "method": "POST",
+    "request": "SandboxV2ShopBuyRequest",
+    "response": "SandboxV2ShopBuyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-shop-buy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "item",
+          "wire": "item",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/startMission",
+    "path": "/sandboxPerm/sandboxV2/startMission",
+    "method": "POST",
+    "request": "SandboxV2ExpeditionRequest",
+    "response": "SandboxV2ExpeditionResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "node_id",
+          "wire": [
+            "nodeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "event_id",
+          "wire": [
+            "eventId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "choice_id",
+          "wire": [
+            "choiceId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_list",
+          "wire": [
+            "charList"
+          ],
+          "ty": "i64-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-start-mission",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "finish",
+          "wire": "finish",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/switchMode",
+    "path": "/sandboxPerm/sandboxV2/switchMode",
+    "method": "POST",
+    "request": "SandboxV2ExploreModeRequest",
+    "response": "PlayerDeltaResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "mode",
+          "wire": [
+            "mode"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-switch-mode",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/toLoad",
+    "path": "/sandboxPerm/sandboxV2/toLoad",
+    "method": "POST",
+    "request": "SandboxV2LoadArchiveRequest",
+    "response": "SandboxV2LoadArchiveResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-to-load",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV2/unlockTech",
+    "path": "/sandboxPerm/sandboxV2/unlockTech",
+    "method": "POST",
+    "request": "SandboxV2ScienceUnlockRequest",
+    "response": "SandboxV2ScienceUnlockResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "tech_id",
+          "wire": [
+            "techId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v2-unlock-tech",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/battleFinish",
+    "path": "/sandboxPerm/sandboxV3/battleFinish",
+    "method": "POST",
+    "request": "SandboxV3BattleFinishRequest",
+    "response": "SandboxV3BattleFinishResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "sandbox_v3_data",
+          "wire": [
+            "sandboxV3Data"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "data",
+          "wire": [
+            "data"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "battle_data",
+          "wire": [
+            "battleData"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-battle-finish",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "i64",
+          "source": "client"
+        },
+        {
+          "name": "ap_fail_return",
+          "wire": "apFailReturn",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "item_return",
+          "wire": "itemReturn",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "rewards",
+          "wire": "rewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "unusual_rewards",
+          "wire": "unusualRewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "override_rewards",
+          "wire": "overrideRewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "additional_rewards",
+          "wire": "additionalRewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "diamond_material_rewards",
+          "wire": "diamondMaterialRewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "furniture_rewards",
+          "wire": "furnitureRewards",
+          "kind": "optional-json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/battleStart",
+    "path": "/sandboxPerm/sandboxV3/battleStart",
+    "method": "POST",
+    "request": "SandboxV3BattleStartRequest",
+    "response": "SandboxV3BattleStartResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-battle-start",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "i64",
+          "source": "client"
+        },
+        {
+          "name": "battle_id",
+          "wire": "battleId",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "battle_shop_id",
+          "wire": "battleShopId",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/changeDefend",
+    "path": "/sandboxPerm/sandboxV3/changeDefend",
+    "method": "POST",
+    "request": "SandboxV3ChangeDefendRequest",
+    "response": "SandboxV3ChangeDefendResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "zone_id",
+          "wire": [
+            "zoneId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "operate",
+          "wire": [
+            "operate"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "chars",
+          "wire": [
+            "chars"
+          ],
+          "ty": "i64-list",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-change-defend",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/chooseBand",
+    "path": "/sandboxPerm/sandboxV3/chooseBand",
+    "method": "POST",
+    "request": "SandboxV3ChooseBandRequest",
+    "response": "SandboxV3ChooseBandResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "band_id",
+          "wire": [
+            "bandId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-choose-band",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/createGame",
+    "path": "/sandboxPerm/sandboxV3/createGame",
+    "method": "POST",
+    "request": "SandboxV3CreateGameRequest",
+    "response": "SandboxV3CreateGameResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "node_id",
+          "wire": [
+            "nodeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "difficulty_id",
+          "wire": [
+            "difficultyId"
+          ],
+          "ty": "string-or-null",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-create-game",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/dailyRecruit",
+    "path": "/sandboxPerm/sandboxV3/dailyRecruit",
+    "method": "POST",
+    "request": "SandboxV3DayPassRecruitRequest",
+    "response": "SandboxV3DayPassRecruitResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "own_char",
+          "wire": [
+            "ownChar"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "third_char",
+          "wire": [
+            "thirdChar"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-daily-recruit",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/eatFood",
+    "path": "/sandboxPerm/sandboxV3/eatFood",
+    "method": "POST",
+    "request": "SandboxV3EatFoodRequest",
+    "response": "SandboxV3EatFoodResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "cookbook",
+          "wire": [
+            "cookbook"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "sub",
+          "wire": [
+            "sub"
+          ],
+          "ty": "string-list",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-eat-food",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/eventChoice",
+    "path": "/sandboxPerm/sandboxV3/eventChoice",
+    "method": "POST",
+    "request": "SandboxV3EventChoiceRequest",
+    "response": "SandboxV3EventChoiceResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "choice_id",
+          "wire": [
+            "choiceId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_list",
+          "wire": [
+            "charList"
+          ],
+          "ty": "i64-list",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-event-choice",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "finish",
+          "wire": "finish",
+          "kind": "bool",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/getDailyRecruitList",
+    "path": "/sandboxPerm/sandboxV3/getDailyRecruitList",
+    "method": "POST",
+    "request": "SandboxV3GetDayPassRecruitListRequest",
+    "response": "SandboxV3GetDayPassRecruitListResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "refresh",
+          "wire": [
+            "refresh"
+          ],
+          "ty": "bool",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-get-daily-recruit-list",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "sub_profession_list",
+          "wire": "subProfessionList",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "temp_char_list",
+          "wire": "tempCharList",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "rookie_char_list",
+          "wire": "rookieCharList",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/giveUpGame",
+    "path": "/sandboxPerm/sandboxV3/giveUpGame",
+    "method": "POST",
+    "request": "SandboxV3GiveUpGameRequest",
+    "response": "SandboxV3GiveUpGameResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-give-up-game",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/homeEnter",
+    "path": "/sandboxPerm/sandboxV3/homeEnter",
+    "method": "POST",
+    "request": "SandboxV3EnterBaseRequest",
+    "response": "SandboxV3EnterBaseResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-home-enter",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/homeSave",
+    "path": "/sandboxPerm/sandboxV3/homeSave",
+    "method": "POST",
+    "request": "SandboxV3BuildOut",
+    "response": "SandboxV3BuildSaveResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "operation",
+          "wire": [
+            "operation"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "catched_animals",
+          "wire": [
+            "catchedAnimals"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "derived_item",
+          "wire": [
+            "derivedItem"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "place_score",
+          "wire": [
+            "placeScore"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "npc_output",
+          "wire": [
+            "npcOutput"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-home-save",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/homeShopBuy",
+    "path": "/sandboxPerm/sandboxV3/homeShopBuy",
+    "method": "POST",
+    "request": "SandboxV3BaseShopBuyRequest",
+    "response": "SandboxV3BaseShopBuyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "good_id",
+          "wire": [
+            "goodId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-home-shop-buy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/homeShopSell",
+    "path": "/sandboxPerm/sandboxV3/homeShopSell",
+    "method": "POST",
+    "request": "SandboxV3BaseShopSellRequest",
+    "response": "SandboxV3BaseShopSellResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-home-shop-sell",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/homeUpgrade",
+    "path": "/sandboxPerm/sandboxV3/homeUpgrade",
+    "method": "POST",
+    "request": "SandboxV3HomeUpgradeRequest",
+    "response": "SandboxV3HomeUpgradeResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-home-upgrade",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/initRecruit",
+    "path": "/sandboxPerm/sandboxV3/initRecruit",
+    "method": "POST",
+    "request": "SandboxV3InitRecruitRequest",
+    "response": "SandboxV3InitRecruitResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "own_chars",
+          "wire": [
+            "ownChars"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "assist_friend",
+          "wire": [
+            "assistFriend"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-init-recruit",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/nextDay",
+    "path": "/sandboxPerm/sandboxV3/nextDay",
+    "method": "POST",
+    "request": "SandboxV3NextDayRequest",
+    "response": "SandboxV3NextDayResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-next-day",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/productionHarvest",
+    "path": "/sandboxPerm/sandboxV3/productionHarvest",
+    "method": "POST",
+    "request": "SandboxV3HarvestRequest",
+    "response": "SandboxV3HarvestResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-production-harvest",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/productionRefresh",
+    "path": "/sandboxPerm/sandboxV3/productionRefresh",
+    "method": "POST",
+    "request": "SandboxV3RefreshHarvestRequest",
+    "response": "SandboxV3RefreshHarvestResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-production-refresh",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/settleGame",
+    "path": "/sandboxPerm/sandboxV3/settleGame",
+    "method": "POST",
+    "request": "SandboxV3SettleGameRequest",
+    "response": "SandboxV3SettleGameResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-settle-game",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "score",
+          "wire": "score",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "reward",
+          "wire": "reward",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "detail",
+          "wire": "detail",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/shopBuy",
+    "path": "/sandboxPerm/sandboxV3/shopBuy",
+    "method": "POST",
+    "request": "SandboxV3ShopBuyRequest",
+    "response": "SandboxV3ShopBuyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-shop-buy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/shopBuyRecruit",
+    "path": "/sandboxPerm/sandboxV3/shopBuyRecruit",
+    "method": "POST",
+    "request": "SandboxV3ShopBuyRecruitRequest",
+    "response": "SandboxV3ShopBuyRecruitResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-shop-buy-recruit",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/shopRefresh",
+    "path": "/sandboxPerm/sandboxV3/shopRefresh",
+    "method": "POST",
+    "request": "SandboxV3ShopRefreshRequest",
+    "response": "SandboxV3ShopRefreshResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-shop-refresh",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/shopSell",
+    "path": "/sandboxPerm/sandboxV3/shopSell",
+    "method": "POST",
+    "request": "SandboxV3ShopSellRequest",
+    "response": "SandboxV3ShopSellResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "item_id",
+          "wire": [
+            "itemId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "count",
+          "wire": [
+            "count"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-shop-sell",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "items",
+          "wire": "items",
+          "kind": "json",
+          "source": "client"
+        },
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/switchMode",
+    "path": "/sandboxPerm/sandboxV3/switchMode",
+    "method": "POST",
+    "request": "SandboxV3SwitchModeRequest",
+    "response": "SandboxV3SwitchModeResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "mode_id",
+          "wire": [
+            "modeId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-switch-mode",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "sandboxPerm/sandboxV3/unlockTech",
+    "path": "/sandboxPerm/sandboxV3/unlockTech",
+    "method": "POST",
+    "request": "SandboxV3UnlockTechRequest",
+    "response": "SandboxV3UnlockTechResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-decompiled",
+    "type_source": "client",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "topic_id",
+          "wire": [
+            "topicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "tech_id",
+          "wire": [
+            "techId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "sandbox-v3-unlock-tech",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "player_data_delta",
+          "wire": "playerDataDelta",
+          "kind": "delta",
+          "source": "client"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  }
+]

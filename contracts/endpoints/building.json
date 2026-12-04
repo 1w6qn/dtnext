@@ -1,0 +1,2844 @@
+[
+  {
+    "service": "building/accelerateOrder",
+    "path": "/building/accelerateOrder",
+    "method": "POST",
+    "request": "BuildingTradingLaborAccelRequest",
+    "response": "BuildingTradingLaborAccelResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "order_id",
+          "wire": [
+            "orderId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "cost",
+          "wire": [
+            "cost"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "accelerate-order",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/accelerateSolution",
+    "path": "/building/accelerateSolution",
+    "method": "POST",
+    "request": "BuildingManufactLaborAccelRequest",
+    "response": "BuildingManufactLaborAccelResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "cost",
+          "wire": [
+            "cost"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "accelerate-solution",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/addPresetQueue",
+    "path": "/building/addPresetQueue",
+    "method": "POST",
+    "request": "BuildingAddPresetQueueRequest",
+    "response": "BuildingAddPresetQueueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId",
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "char_inst_ids",
+          "wire": [
+            "charInstIdList",
+            "charInstIds"
+          ],
+          "ty": "i64-list",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "add-preset-queue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/assignChar",
+    "path": "/building/assignChar",
+    "method": "POST",
+    "request": "BuildingAssignCharRequest",
+    "response": "BuildingAssignCharResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "char_inst_ids",
+          "wire": [
+            "charInstIdList"
+          ],
+          "ty": "i64-list",
+          "required": true
+        }
+      ]
+    },
+    "handler": "assign-char",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/batchChangeWorkChar",
+    "path": "/building/batchChangeWorkChar",
+    "method": "POST",
+    "request": "BuildingBatchChangeWorkCharRequest",
+    "response": "BuildingBatchChangeWorkCharResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId",
+            "slotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "char_inst_ids",
+          "wire": [
+            "charInstIdList",
+            "charInstIds",
+            "list"
+          ],
+          "ty": "i64-list",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "batch-change-work-char",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/batchRestChar",
+    "path": "/building/batchRestChar",
+    "method": "POST",
+    "request": "BuildingBatchChangeRestCharRequest",
+    "response": "BuildingBatchChangeRestCharResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "char_inst_ids",
+          "wire": [
+            "charInstIdList",
+            "charInstIds",
+            "list"
+          ],
+          "ty": "i64-list",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "batch-rest-char",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/boostRecycleRoom",
+    "path": "/building/boostRecycleRoom",
+    "method": "POST",
+    "request": "BuildingBoostRecycleRequest",
+    "response": "BuildingBoostRecycleResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "boost-recycle-room",
+    "auth": true,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "cost_item_list",
+          "wire": [
+            "costItemList"
+          ],
+          "ty": "json",
+          "required": true
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/buildRoom",
+    "path": "/building/buildRoom",
+    "method": "POST",
+    "request": "BuildingBuildRoomRequest",
+    "response": "BuildingBuildRoomResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "room_id",
+          "wire": [
+            "roomId"
+          ],
+          "ty": "string",
+          "required": true
+        }
+      ]
+    },
+    "handler": "build-room",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/buyLabor",
+    "path": "/building/buyLabor",
+    "method": "POST",
+    "request": "BuildingBuyLaborRequest",
+    "response": "BuildingBuyLaborResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "buy_count",
+          "wire": [
+            "buyCount"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "cost_ap",
+          "wire": [
+            "costAp"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "ts",
+          "wire": [
+            "ts"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "buy-labor",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/changeBGM",
+    "path": "/building/changeBGM",
+    "method": "POST",
+    "request": "BuildingChangeBGMRequest",
+    "response": "BuildingChangeBGMResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "music_id",
+          "wire": [
+            "musicId"
+          ],
+          "ty": "string",
+          "required": true,
+          "check": {
+            "non_empty": true,
+            "len_max": 128
+          }
+        }
+      ]
+    },
+    "handler": "change-bgm",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/changeDiySolution",
+    "path": "/building/changeDiySolution",
+    "method": "POST",
+    "request": "BuildingDIYChangeDIYSolutionRequest",
+    "response": "BuildingDIYChangeDIYSolutionResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "solution",
+          "wire": [
+            "solution"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "change-diy-solution",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/changeManufactureSolution",
+    "path": "/building/changeManufactureSolution",
+    "method": "POST",
+    "request": "BuildingChangeManufactRequest",
+    "response": "BuildingChangeManufactResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "target_formula_id",
+          "wire": [
+            "targetFormulaId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "solution_count",
+          "wire": [
+            "solutionCount"
+          ],
+          "ty": "i64",
+          "required": true
+        }
+      ]
+    },
+    "handler": "change-manufacture-solution",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "change",
+          "kind": "bool"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/changePresetName",
+    "path": "/building/changePresetName",
+    "method": "POST",
+    "request": "BuildingDIYRenamePresetSolutionRequest",
+    "response": "BuildingDIYRenamePresetSolutionResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "solution_id",
+          "wire": [
+            "solutionId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "name",
+          "wire": [
+            "name"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId",
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "preset_name",
+          "wire": [
+            "presetName"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "change-preset-name",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/changeSaleSolution",
+    "path": "/building/changeSaleSolution",
+    "method": "POST",
+    "request": "BuildingChangeShopRequest",
+    "response": "BuildingChangeShopResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "stock_index",
+          "wire": [
+            "stockIndex"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "target_formula_id",
+          "wire": [
+            "targetFormulaId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "solution_count",
+          "wire": [
+            "solutionCount"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "change-sale-solution",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/changeStrategy",
+    "path": "/building/changeStrategy",
+    "method": "POST",
+    "request": "BuildingTradingChangeStrategyRequest",
+    "response": "BuildingTradingChangeStrategyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "strategy",
+          "wire": [
+            "strategy"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "change-strategy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/cleanRoomSlot",
+    "path": "/building/cleanRoomSlot",
+    "method": "POST",
+    "request": "BuildingCleanRoomRequest",
+    "response": "BuildingCleanRoomResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "clean-room-slot",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/completeUpgradeRoom",
+    "path": "/building/completeUpgradeRoom",
+    "method": "POST",
+    "request": "BuildingUpgradeCompleteRoomRequest",
+    "response": "BuildingUpgradeCompleteRoomResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "target_level",
+          "wire": [
+            "targetLevel"
+          ],
+          "ty": "i64",
+          "required": true
+        }
+      ]
+    },
+    "handler": "complete-upgrade-room",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/completeUpgradeSpecialization",
+    "path": "/building/completeUpgradeSpecialization",
+    "method": "POST",
+    "request": "CompleteUpgradeSpecializationRequest",
+    "response": "CompleteUpgradeSpecializationResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "complete-upgrade-specialization",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/confirmMessageBoardReward",
+    "path": "/building/confirmMessageBoardReward",
+    "method": "POST",
+    "request": "BuildingPayloadConfirmMessageBoardRewardRequest",
+    "response": "BuildingPayloadConfirmMessageBoardRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "confirm-message-board-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "reward",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/confirmPrivateDormIntimacy",
+    "path": "/building/confirmPrivateDormIntimacy",
+    "method": "POST",
+    "request": "BuildingPayloadConfirmPrivateDormIntimacyRequest",
+    "response": "BuildingPayloadConfirmPrivateDormIntimacyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "confirm-private-dorm-intimacy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/degradeRoom",
+    "path": "/building/degradeRoom",
+    "method": "POST",
+    "request": "BuildingDegradeRoomRequest",
+    "response": "BuildingDegradeRoomResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "target_level",
+          "wire": [
+            "targetLevel"
+          ],
+          "ty": "i64",
+          "required": false
+        }
+      ]
+    },
+    "handler": "degrade-room",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "payback",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/deleteOrder",
+    "path": "/building/deleteOrder",
+    "method": "POST",
+    "request": "BuildingTradingDeleteOrderRequest",
+    "response": "BuildingTradingDeleteOrderResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "order_id",
+          "wire": [
+            "orderId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "delete-order",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/deleteOwnClue",
+    "path": "/building/deleteOwnClue",
+    "method": "POST",
+    "request": "BuildingMeetingClueDeleteOwnClueRequest",
+    "response": "BuildingMeetingClueDeleteOwnClueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "clue_id",
+          "wire": [
+            "clueId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "delete-own-clue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/deletePresetQueue",
+    "path": "/building/deletePresetQueue",
+    "method": "POST",
+    "request": "BuildingDeletePresetQueueRequest",
+    "response": "BuildingDeletePresetQueueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId",
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "delete-preset-queue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/deleteReceiveClue",
+    "path": "/building/deleteReceiveClue",
+    "method": "POST",
+    "request": "BuildingMeetingClueDeleteReceiveClueRequest",
+    "response": "BuildingMeetingClueDeleteReceiveClueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "clue_id",
+          "wire": [
+            "clueId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "delete-receive-clue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/deliveryBatchOrder",
+    "path": "/building/deliveryBatchOrder",
+    "method": "POST",
+    "request": "BuildingDeliveryBatchOrderRequest",
+    "response": "BuildingDeliveryBatchOrderResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_list",
+          "wire": [
+            "slotList"
+          ],
+          "ty": "string-list",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "delivery-batch-order",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "delivered",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/deliveryOrder",
+    "path": "/building/deliveryOrder",
+    "method": "POST",
+    "request": "BuildingTradingDeliveryRequest",
+    "response": "BuildingTradingDeliveryResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "order_id",
+          "wire": [
+            "orderId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "delivery-order",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/editLockQueue",
+    "path": "/building/editLockQueue",
+    "method": "POST",
+    "request": "BuildingSaveDormLockRequest",
+    "response": "BuildingSaveDormLockResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "lock_pos",
+          "wire": [
+            "lockPos"
+          ],
+          "ty": "json",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId",
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "locked",
+          "wire": [
+            "locked"
+          ],
+          "ty": "bool",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "edit-lock-queue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/editPresetQueue",
+    "path": "/building/editPresetQueue",
+    "method": "POST",
+    "request": "BuildingEditPresetQueueRequest",
+    "response": "BuildingEditPresetQueueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId",
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "queue",
+          "wire": [
+            "queue",
+            "charInstIdList"
+          ],
+          "ty": "i64-list",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "edit-preset-queue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/gainAllIntimacy",
+    "path": "/building/gainAllIntimacy",
+    "method": "POST",
+    "request": "BuildingGainAllIntimacyRequest",
+    "response": "BuildingGainAllIntimacyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "gain-all-intimacy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "normal",
+          "kind": "i64"
+        },
+        {
+          "name": "assist",
+          "kind": "i64"
+        },
+        {
+          "name": "private_related",
+          "wire": "privateRelated",
+          "kind": "i64",
+          "source": "compat"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/gainAssistIntimacy",
+    "path": "/building/gainAssistIntimacy",
+    "method": "POST",
+    "request": "CharBuildIncAssistIntimacyRequest",
+    "response": "CharBuildIncAssistIntimacyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "gain-assist-intimacy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json",
+          "source": "compat"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/gainIntimacy",
+    "path": "/building/gainIntimacy",
+    "method": "POST",
+    "request": "CharBuildIncIntimacyRequest",
+    "response": "CharBuildIncIntimacyResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "gain-intimacy",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getAssistReport",
+    "path": "/building/getAssistReport",
+    "method": "POST",
+    "request": "BuildingGetAssistReportRequest",
+    "response": "BuildingGetAssistReportResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-assist-report",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "reports",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getClueBox",
+    "path": "/building/getClueBox",
+    "method": "POST",
+    "request": "BuildingGetClueBoxRequest",
+    "response": "BuildingGetClueBoxResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-clue-box",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "clue_box",
+          "wire": "box",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getClueFriendList",
+    "path": "/building/getClueFriendList",
+    "method": "POST",
+    "request": "BuildingGetClueFriendListRequest",
+    "response": "BuildingGetClueFriendListResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-clue-friend-list",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "result",
+          "wire": "result",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getDailyClue",
+    "path": "/building/getDailyClue",
+    "method": "POST",
+    "request": "BuildingMeetingClueGetDailyClueRequest",
+    "response": "BuildingMeetingClueGetDailyClueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-daily-clue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getInfoShareReward",
+    "path": "/building/getInfoShareReward",
+    "method": "POST",
+    "request": "BuildingMeetingClueGetInfoShareRewardRequest",
+    "response": "BuildingMeetingClueGetInfoShareRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-info-share-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "list",
+          "wire": "list",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getInfoShareVisitorsNum",
+    "path": "/building/getInfoShareVisitorsNum",
+    "method": "POST",
+    "request": "BuildingGetInfoShareVisitorsNumRequest",
+    "response": "BuildingGetInfoShareVisitorsNumResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-info-share-visitors-num",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "num",
+          "wire": "num",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getMeetingroomReward",
+    "path": "/building/getMeetingroomReward",
+    "method": "POST",
+    "request": "BuildingGetMeetingroomRewardRequest",
+    "response": "BuildingGetMeetingroomRewardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-meetingroom-reward",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "rewards",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getMessageBoardContent",
+    "path": "/building/getMessageBoardContent",
+    "method": "POST",
+    "request": "BuildingPayloadGetMessageBoardContentRequest",
+    "response": "BuildingPayloadGetMessageBoardContentResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "uid",
+          "wire": [
+            "uid"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "friend_id",
+          "wire": [
+            "friendId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "get-message-board-content",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "this_week_visitors",
+          "wire": "thisWeekVisitors",
+          "kind": "json"
+        },
+        {
+          "name": "last_week_visitors",
+          "wire": "lastWeekVisitors",
+          "kind": "json"
+        },
+        {
+          "name": "today_visit",
+          "wire": "todayVisit",
+          "kind": "i64"
+        },
+        {
+          "name": "weekly_visit",
+          "wire": "weeklyVisit",
+          "kind": "i64"
+        },
+        {
+          "name": "last_week_visit",
+          "wire": "lastWeekVisit",
+          "kind": "i64"
+        },
+        {
+          "name": "last_week_sp_reward",
+          "wire": "lastWeekSpReward",
+          "kind": "i64"
+        },
+        {
+          "name": "last_show_ts",
+          "wire": "lastShowTs",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getOthersMessageBoardContent",
+    "path": "/building/getOthersMessageBoardContent",
+    "method": "POST",
+    "request": "BuildingPayloadGetOthersMessageBoardContentRequest",
+    "response": "BuildingPayloadGetOthersMessageBoardContentResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "uid",
+          "wire": [
+            "uid"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "friend_id",
+          "wire": [
+            "friendId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "get-others-message-board-content",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "this_week_visitors",
+          "wire": "thisWeekVisitors",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getRecentVisitors",
+    "path": "/building/getRecentVisitors",
+    "method": "POST",
+    "request": "BuildingGetRecentVisitorsRequest",
+    "response": "BuildingGetRecentVisitorsResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "get-recent-visitors",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "visitors",
+          "wire": "visitors",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/getThumbnailUrl",
+    "path": "/building/getThumbnailUrl",
+    "method": "POST",
+    "request": "BuildingGetThumbnailUrlRequest",
+    "response": "BuildingGetThumbnailUrlResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "solution_ids",
+          "wire": [
+            "solutionId"
+          ],
+          "ty": "i64-list",
+          "required": false
+        }
+      ]
+    },
+    "handler": "get-thumbnail-url",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "url",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/putClueToTheBoard",
+    "path": "/building/putClueToTheBoard",
+    "method": "POST",
+    "request": "BuildingMeetingCluePutClueToTheBoardRequest",
+    "response": "BuildingMeetingCluePutClueToTheBoardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "clue_id",
+          "wire": [
+            "clueId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "put-clue-to-the-board",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/putClueToTheBoardAuto",
+    "path": "/building/putClueToTheBoardAuto",
+    "method": "POST",
+    "request": "BuildingMeetingClueAutoEquipCluesRequest",
+    "response": "BuildingMeetingClueAutoEquipCluesResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "put-clue-to-the-board-auto",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/receiveClueToStock",
+    "path": "/building/receiveClueToStock",
+    "method": "POST",
+    "request": "BuildingMeetingClueReceiveClueToStockRequest",
+    "response": "BuildingMeetingClueReceiveClueToStockResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "clues",
+          "wire": [
+            "clues"
+          ],
+          "ty": "string-list",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "receive-clue-to-stock",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/saveDiyPresetSolution",
+    "path": "/building/saveDiyPresetSolution",
+    "method": "POST",
+    "request": "BuildingDIYSavePresetSolutionRequest",
+    "response": "BuildingDIYSavePresetSolutionResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "solution_id",
+          "wire": [
+            "solutionId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "room_type",
+          "wire": [
+            "roomType"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "name",
+          "wire": [
+            "name"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "thumbnail",
+          "wire": [
+            "thumbnail"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "solution",
+          "wire": [
+            "solution"
+          ],
+          "ty": "json",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "save-diy-preset-solution",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/sendClue",
+    "path": "/building/sendClue",
+    "method": "POST",
+    "request": "BuildingMeetingClueAutoSendClueRequest",
+    "response": "BuildingMeetingClueAutoSendClueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "friend_id",
+          "wire": [
+            "friendId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "clue_id",
+          "wire": [
+            "clueId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        },
+        {
+          "name": "id",
+          "wire": [
+            "id"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "send-clue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/sendClueAuto",
+    "path": "/building/sendClueAuto",
+    "method": "POST",
+    "request": "BuildingMeetingClueSendClueAutoRequest",
+    "response": "BuildingMeetingClueSendClueAutoResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "send-clue-auto",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/sendEmoji",
+    "path": "/building/sendEmoji",
+    "method": "POST",
+    "request": "BuildingSendEmojiRequest",
+    "response": "BuildingSendEmojiResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "friend_id",
+          "wire": [
+            "friendId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "emoji",
+          "wire": [
+            "emoji"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "send-emoji",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "next_ts",
+          "wire": "nextTs",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/setBuildingAssist",
+    "path": "/building/setBuildingAssist",
+    "method": "POST",
+    "request": "BuildingSetAssistRequest",
+    "response": "BuildingSetAssistResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_type",
+          "wire": [
+            "type"
+          ],
+          "ty": "i64",
+          "required": true
+        },
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": true
+        }
+      ]
+    },
+    "handler": "set-building-assist",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/setPrivateDormOwner",
+    "path": "/building/setPrivateDormOwner",
+    "method": "POST",
+    "request": "BuildingPayloadSetPrivateDormOwnerRequest",
+    "response": "BuildingPayloadSetPrivateDormOwnerResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "char_ins_id",
+          "wire": [
+            "charInsId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "compat"
+        }
+      ]
+    },
+    "handler": "set-private-dorm-owner",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/settleManufacture",
+    "path": "/building/settleManufacture",
+    "method": "POST",
+    "request": "BuildingSettleManufactRequest",
+    "response": "BuildingSettleManufactResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "nullable-object",
+      "fields": [
+        {
+          "name": "room_slot_ids",
+          "wire": [
+            "roomSlotIdList"
+          ],
+          "ty": "string-list",
+          "required": false
+        },
+        {
+          "name": "supplement",
+          "wire": [
+            "supplement"
+          ],
+          "ty": "i64",
+          "required": false
+        }
+      ]
+    },
+    "handler": "settle-manufacture",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "supplement",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/settleRecycleRoom",
+    "path": "/building/settleRecycleRoom",
+    "method": "POST",
+    "request": "BuildingSettleRecycleRequest",
+    "response": "BuildingSettleRecycleResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "handler": "settle-recycle-room",
+    "auth": true,
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id_list",
+          "wire": [
+            "roomSlotIdList"
+          ],
+          "ty": "string-list",
+          "required": true
+        }
+      ]
+    },
+    "response_layout": {
+      "fields": [
+        {
+          "name": "rewards",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/settleSale",
+    "path": "/building/settleSale",
+    "method": "POST",
+    "request": "BuildingSettleSaleRequest",
+    "response": "BuildingSettleSaleResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id_list",
+          "wire": [
+            "roomSlotIdList"
+          ],
+          "ty": "string-list",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "settle-sale",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/startInfoShare",
+    "path": "/building/startInfoShare",
+    "method": "POST",
+    "request": "BuildingMeetingClueStartInfoShareRequest",
+    "response": "BuildingMeetingClueStartInfoShareResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "start-info-share",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/sync",
+    "path": "/building/sync",
+    "method": "POST",
+    "request": "BuildingSyncRequest",
+    "response": "BuildingSyncResponse",
+    "envelope": "delta",
+    "priority": 0,
+    "status": 200,
+    "state": "implemented",
+    "source": "traffic-top",
+    "handler": "building-sync",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "ts",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/takeClueFromBoard",
+    "path": "/building/takeClueFromBoard",
+    "method": "POST",
+    "request": "BuildingMeetingClueTakeClueFromBoardRequest",
+    "response": "BuildingMeetingClueTakeClueFromBoardResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "ty",
+          "wire": [
+            "type"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "take-clue-from-board",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/upgradeDiyLevel",
+    "path": "/building/upgradeDiyLevel",
+    "method": "POST",
+    "request": "BuildingUpgradeDiyLevelRequest",
+    "response": "BuildingUpgradeDiyLevelResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": []
+    },
+    "handler": "upgrade-diy-level",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/upgradeRoom",
+    "path": "/building/upgradeRoom",
+    "method": "POST",
+    "request": "BuildingUpgradeRoomRequest",
+    "response": "BuildingUpgradeRoomResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "room_slot_id",
+          "wire": [
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "target_level",
+          "wire": [
+            "targetLevel"
+          ],
+          "ty": "i64",
+          "required": true
+        }
+      ]
+    },
+    "handler": "upgrade-room",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/upgradeSpecialization",
+    "path": "/building/upgradeSpecialization",
+    "method": "POST",
+    "request": "UpgradeSpecializationRequest",
+    "response": "UpgradeSpecializationResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "char_inst_id",
+          "wire": [
+            "charInstId"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "skill_index",
+          "wire": [
+            "skillIndex"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "target_level",
+          "wire": [
+            "targetLevel"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "upgrade-specialization",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/useOnePresetQueue",
+    "path": "/building/useOnePresetQueue",
+    "method": "POST",
+    "request": "BuildingUsePresetQueueRequest",
+    "response": "BuildingUsePresetQueueResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "slot_id",
+          "wire": [
+            "slotId",
+            "roomSlotId"
+          ],
+          "ty": "string",
+          "required": false,
+          "source": "client"
+        },
+        {
+          "name": "index",
+          "wire": [
+            "index"
+          ],
+          "ty": "i64",
+          "required": false,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "use-one-preset-queue",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/visitBuilding",
+    "path": "/building/visitBuilding",
+    "method": "POST",
+    "request": "BuildingVisitBuildingRequest",
+    "response": "BuildingVisitBuildingResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "type_source": "internal",
+    "body": {
+      "mode": "optional-object",
+      "fields": [
+        {
+          "name": "friend_id",
+          "wire": [
+            "friendId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "visit-building",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "snapshot",
+          "wire": "snapshot",
+          "kind": "json"
+        },
+        {
+          "name": "visitor_list",
+          "wire": "visitorList",
+          "kind": "json"
+        },
+        {
+          "name": "rewards",
+          "wire": "rewards",
+          "kind": "json"
+        },
+        {
+          "name": "notice",
+          "wire": "notice",
+          "kind": "i64"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/workshopDecomposition",
+    "path": "/building/workshopDecomposition",
+    "method": "POST",
+    "request": "BuildingWorkshopDecompositionRequest",
+    "response": "BuildingWorkshopDecompositionResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 202,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "furni_id",
+          "wire": [
+            "furniId"
+          ],
+          "ty": "string",
+          "required": true,
+          "source": "client"
+        },
+        {
+          "name": "times",
+          "wire": [
+            "times"
+          ],
+          "ty": "i64",
+          "required": true,
+          "source": "client"
+        }
+      ]
+    },
+    "handler": "workshop-decomposition",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  },
+  {
+    "service": "building/workshopSynthesis",
+    "path": "/building/workshopSynthesis",
+    "method": "POST",
+    "request": "BuildingWorkshopSynthesisRequest",
+    "response": "BuildingWorkshopSynthesisResponse",
+    "envelope": "delta",
+    "priority": 1,
+    "status": 200,
+    "state": "implemented",
+    "source": "client-observed",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "formula_id",
+          "wire": [
+            "formulaId"
+          ],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "times",
+          "wire": [
+            "times"
+          ],
+          "ty": "i64",
+          "required": true
+        }
+      ]
+    },
+    "handler": "workshop-synthesis",
+    "auth": true,
+    "response_layout": {
+      "fields": [
+        {
+          "name": "results",
+          "kind": "json"
+        },
+        {
+          "name": "playerDataDelta",
+          "kind": "delta"
+        }
+      ]
+    }
+  }
+]
