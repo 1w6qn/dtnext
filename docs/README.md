@@ -9,6 +9,7 @@
 | 修改玩家状态或落库 | [玩家状态](data/02-player-state.md) | [存档样本](data/02b-save-shape.md)、[持久化设计](design.md#8-持久化日志即事实) |
 | 维护端点与请求／响应 | [协议](data/03-protocol.md) | `contracts/`、`contract-gen` |
 | 改管理 API 或控制台 | [管理面约束](gui-design.md) | `crates/dtnext-manage`、`crates/dtnext-bin/src/manage_backend.rs` |
+| 配置离线基建排班、比较产出 | [基建规划使用手册](../tools/dtnext-base-plan/usage.md) | `config/base-plan.*.example.json` |
 | 查游戏业务依据和缺口 | [审计导航](audit/README.md) | [PRTS Wiki](https://prts.wiki/)、对应域的报告及 [research/](research/) 专题 |
 | 查机制、公式或活动规则 | [PRTS 机制知识库](kb/index.md) | [同步与检索](kb/README.md) |
 | 查集成战略与卫戍协议的社群实测 | [路标档案馆调研](research/lubiao-wiki.md) | 藏品池、地图构造与出怪预览 |

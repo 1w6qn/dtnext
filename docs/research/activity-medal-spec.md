@@ -181,7 +181,7 @@
 ### 4.2 官方 Lua 脚本与推送口径（【读码】+【文档】）
 
 - `D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua`（约 180 行）只实现 `JoinGameDays` 一类计数，注释自认"40+ 模板只搬了 1 个"，且**无奖励组不推 medalFinish**；它是本项目的自有移植，不是官方语义来源。
-- 仓库既有审计 `docs/audit/summary.md:415` 记录：`Medal.PushCompleted` 注释写明 `medalFinish` 只写在 `rewardMedal` 里、`rewardMedal` 只被 `onMedalComplete` 在勋章**有 `medalRewardGroup`** 时调用 ⇒ **无奖励组的章完成时不推**；金本 syncData 的 `pushMessage` 只有 `serverNotice`。
+- 仓库既有审计 `docs/archive/route-audit-2026-11.md:415` 记录：`Medal.PushCompleted` 注释写明 `medalFinish` 只写在 `rewardMedal` 里、`rewardMedal` 只被 `onMedalComplete` 在勋章**有 `medalRewardGroup`** 时调用 ⇒ **无奖励组的章完成时不推**；金本 syncData 的 `pushMessage` 只有 `serverNotice`。
 - 内容包 1679 枚中 `MedalRewardGroup` 非空仅 2 枚（`medal_player_recruitcount_03/_05`），这 80 枚全为空 ⇒ 本机制无推送。
 
 ### 4.3 其它参考实现（【统计】grep）
@@ -210,7 +210,7 @@
 
 - `crates/dtnext-rules/src/progression/medal_progress.rs:13` 文档即"无 Template 的集齐章按 PreMedalIdList 结算"；判定在 `refresh_medals:1337-1463`，第二轮空模板结算在 `:1448-1462`（前置全 done → `ensure_medal_entry` + 写 `fts` + 记 updated/finished）；`note_finished:1328-1336` 只对 `has_reward_group` 建推送列表（`MedalDef.has_reward_group:1305`），80 枚全无奖励组 → 不推。
 - `crates/dtnext-shard/src/lib.rs:4568-4602`：每次 `/account/syncData` 调 `refresh_medals`（`:4589`），首次点亮且带奖励组的章随响应 push（`:4590-4593`）；`:11368-11379` 战斗重放路径只回填、不推（注释说明避免重复弹窗）。
-- 问题：第二轮是**每轮刷新都跑**，因此纯真实存档首次登录就会补建 `medal_stage_complete_02`。`docs/perf/2026-11-04-m2-building-sync.md:5353` 实测记录："种子 A（纯真实存档）| 16 处变化 = 既有 15 处补发 + 集齐章 `medal_stage_complete_02` 补建；补建条目全部已达成；二次/三次同步无 medal 增量"。
+- 问题：第二轮是**每轮刷新都跑**，因此纯真实存档首次登录就会补建 `medal_stage_complete_02`。`docs/archive/2026-11-04-m2-building-sync.md:5353` 实测记录："种子 A（纯真实存档）| 16 处变化 = 既有 15 处补发 + 集齐章 `medal_stage_complete_02` 补建；补建条目全部已达成；二次/三次同步无 medal 增量"。
 - 结论：本仓库比官服多 1 枚（在 `stage_complete_02` 前置已全达成的账号上）。如果目标是"与官服存档逐枚一致"，需要把第二轮收紧为**仅当本轮第一轮有前置章新达成时才结算**（类似 TS 参考实现的 `onMedalComplete` 事件驱动口径）；若目标是"补偿内容更新导致的缺失"，则保留现状但需在产品层接受与官服差异。
 - 推送时机差异已在 `docs/audit/mission.md:146` 记录（官服在完成事件瞬间推、本仓在下次 syncData 回算补推），与该章判定无关，但同属"事件驱动 vs 回算驱动"的口径差异。
 
@@ -246,8 +246,8 @@
 | 客户端推送消费 | `.../Torappu.UI/MedalPushMsgPayload.cs:11`、`MedalToastTrigger.cs:76` | 推送形状与 toast |
 | TS 参考实现 | `D:/develop/DoctorateTs/app/game/modules/medal/medal.ts:157-222` | 事件驱动的集齐章结算 |
 | 官方 Lua（自有移植） | `D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua` | 只 JoinGameDays、非官方语义 |
-| 推送口径审计 | `D:/develop/DoctorateNext/docs/audit/summary.md:415` | medalFinish 只对有奖励组的章 |
+| 推送口径审计 | `D:/develop/DoctorateNext/docs/archive/route-audit-2026-11.md:415` | medalFinish 只对有奖励组的章 |
 | 本仓判定实现 | `crates/dtnext-rules/src/progression/medal_progress.rs:1276-1296,1305,1328-1336,1337-1463` | 集齐章判定与推送口径 |
 | 本仓接线 | `crates/dtnext-shard/src/lib.rs:4568-4602,11368-11379` | syncData 回算/重放 |
-| 回算实测 | `docs/perf/2026-11-04-m2-building-sync.md:5353` | 种子 A 补建 stage_complete_02 |
+| 回算实测 | `docs/archive/2026-11-04-m2-building-sync.md:5353` | 种子 A 补建 stage_complete_02 |
 | 推送时机差异 | `docs/audit/mission.md:146` | 官服事件瞬间 vs 本仓回算 |

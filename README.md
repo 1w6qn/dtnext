@@ -40,38 +40,13 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 [战斗求解器](tools/battle-solver/README.md)按玩家实际练度搜索编队、部署和技能时机，支持 H8-4 原生验证与冻结测评集。
 
-## Windows 桌面启动
+## Windows 桌面与 PC 客户端
 
-双击 `start-gui.cmd` 打开 [原生桌面控制台](docs/gui-design.md#windows-原生桌面控制台)，统一启动私服与客户端、切换资源发布、查看日志及只读管理。
-
-## PC 客户端接入
-
-游戏内按 **F8** 打开插件面板，选择“官服／私服切换”，点击对应服务器按钮即可清理旧会话并回到资源更新阶段；私服服务须事先启动。切换不需要退出游戏进程。
-
-也可在游戏关闭时，通过统一启动入口选择官服／私服：
-
-```powershell
-# 官服：恢复原生登录与游戏服务地址
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
-# 私服：构建、启动本机服务并接入（需要内容包与种子存档）
-pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private
-```
-
-Windows 下也可双击仓库根目录的 `start-private.cmd` 执行私服构建与启动；额外参数会转交给 `start-client.ps1`。
-
-追加 `-ConfigureOnly` 可只保存连接模式，随后手动启动游戏；私服服务须另行就绪。模式会保存在客户端插件配置中，后续普通启动沿用该模式。原 `start-client-service.ps1` 仍作为私服启动入口保留，存档与日志隔离在 `run/client-service`。参数、备份与验证边界见[切换说明](docs/client-server-switching.md)；私服前置条件见[客户端接入说明](docs/client-service-2026-11-16.md)。
+桌面控制台可以启动本机服务、选存档、查日志和进入历史活动。安装条件、启动命令及官服切换步骤见[客户端接入](docs/client-service-2026-11-16.md#从游戏外启动)。游戏内的 F8 切换面板见[切换说明](docs/client-server-switching.md#游戏内切换)。
 
 ## 代码导航
 
-| 位置 | 职责 |
-| --- | --- |
-| `crates/dtnext-bin`、`dtnext-core`、`dtnext-net` | 启动、配置、HTTP 与鉴权 |
-| `crates/dtnext-shard`、`dtnext-state`、`dtnext-store` | 分片、玩家状态、WAL 与快照 |
-| `crates/dtnext-rules`、`dtnext-data` | 游戏规则与内容包查询 |
-| `crates/dtnext-contract`、`contracts/` | 协议契约、清单与生成代码 |
-| `crates/dtnext-social`、`dtnext-mail`、`dtnext-manage` | 社交、邮件与管理面 |
-| `tools/dtnext-bench`、`scripts/` | 压测、构建与本机操作 |
-| `tools/` | 数据打包、契约生成、APK 与客户端工具 |
+服务端 crate、分片与存储、管理面和离线工具按职责列在[分层架构](docs/design.md#2-分层架构)。
 
 ## 开发与文档
 

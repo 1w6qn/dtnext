@@ -4,7 +4,9 @@
 
 ## 从游戏外启动
 
-先正常退出游戏，在仓库根目录使用 PowerShell 7。客户端须已安装对应运行时桥与代理，并准备好内容包和种子存档：
+桌面操作从仓库根目录的 [start-gui.cmd](../start-gui.cmd) 进入。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `pwsh -NoProfile -File scripts/start-gpui.ps1 -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
+
+通过命令行启动时先正常退出游戏，在仓库根目录使用 PowerShell 7。PC 客户端需要匹配的运行时桥与代理。指定内容包和种子存档后启动私服，也可双击 [start-private.cmd](../start-private.cmd) 将参数交给同一脚本。
 
 ```powershell
 pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"
@@ -26,7 +28,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.
 pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 ```
 
-`-ConfigureOnly` 只保存模式，随后手动启动游戏；它不构建或启动私服。脚本方式要求游戏关闭，不能用它代替运行中的面板切换。
+`-ConfigureOnly` 只保存下次启动使用的模式。例如 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -Port 8443 -ConfigureOnly` 会保存私服端口，服务需要另行启动。游戏正在运行时请使用 F8 面板。
 
 ## 常用参数
 
@@ -53,7 +55,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 
 ## 漫游历史活动
 
-Windows 已有匹配客户端、运行时桥和新构建的 `dtnext.exe` 时，双击根目录的 `start-history.cmd`（或运行 `pwsh -NoProfile -STA -File scripts/start-client.ps1 -Mode History`）。搜索活动并双击进入，原版和复刻按各自的期次 ID 与日期分开。自动模式用新槽首日或该槽上次停留的时间，也可指定作战日或领奖期。进入前可点「检查就绪」。启动器默认从已发布内容包取活动目录；找不到期次时可用 `-Package <目录>` 打开另一内容包。
+Windows 已有匹配客户端、运行时桥和 `dtnext.exe` 时，可从 GPUI 的「历史活动」页进入。直接打开历史页可运行 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode History`。搜索活动并双击进入，原版和复刻按各自的期次 ID 与日期分开。自动模式用新槽首日或该槽上次停留的时间，也可指定作战日或领奖期。进入前可点「检查就绪」。启动器默认从已发布内容包取活动目录；找不到期次时可用 `-Package <目录>` 打开另一内容包。
 
 「检查就绪」核对存档时钟与历史清单，可从归档记录对应的原 CDN 恢复并校验缺失清单。进入时固定检查通过的期次、时间、资源版本，并检查已安装 PC 游戏版本。未知布局、版本不匹配或归档缺失时不会改客户端。游戏需要的 bundle 在请求时加载；清单存在不保证撤档的 bundle 仍能取得。启动器不会自动更新、降级或绕过客户端校验。
 

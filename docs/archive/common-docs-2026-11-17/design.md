@@ -923,7 +923,7 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 第四切片被动结算：充能恢复（LaborRecoverTime/buffSpeed、封顶 maxValue）、312 干员心情 AP（elapsed×changeScale、
 > clamp 8,640,000、基线无条件推进）、48 人信赖（写 troop.chars/charGroup，不封顶）；常数取 `building_data` 根记录。
 > 500 玩家混合负载（冻结时钟缓存命中口径）实测 buildingSync 17,867 rps / p99 2.51ms、syncData 29,782 rps / p99 2.88ms、
-> 总 59,558 rps（见 docs/perf/2026-11-04-m2-building-sync.md）。
+> 总 59,558 rps（见 docs/archive/2026-11-04-m2-building-sync.md）。
 > 实时时钟口径（每秒被动结算 + 缓存每秒失效）下，单玩家每秒 building/sync 的 CPU 成本：第四十五切片消除 tick 深拷贝后
 > tick 约 1.5ms；第四十八切片把信赖（约 930 次 String 分配/哈希）改成 `PlayerState::contains` 逐人查键、并把 delta 从
 > 「分区编码 → DeltaNode → 整段 JSON String → delta_part 再拷 → body 再拷」改成单遍装配（delta 0.6-1.3ms → 0.3-0.6ms），
@@ -1588,7 +1588,7 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 >
 > 验证 39 项断言全绿：A 官服存档（81 枚）done 全对拍 0 差异 / 0 缺失 / 0 虚构 / 0 回退，已达成 `val` 逐字节不变、二次同步稳定；
 > B 合成档 present 12 / absent 10（610 ≥ 600 通过、620 未达、4/7 条词条通过、`pack` 2/8 部分不算）与超额进度保留，kill -9 重启后逐字节稳定；C 删 `crisis`/`crisisV2` 分区后 81 枚不建条目；
-> syncData p50 23.31 / p95 26.48ms。本轮是引擎模板覆盖扩展，路由判定计数不变（参 [summary.md](../../../audit/summary.md) 四之二十七）。
+> syncData p50 23.31 / p95 26.48ms。本轮是引擎模板覆盖扩展，路由判定计数不变（参 [summary.md](../route-audit-2026-11.md) 四之二十七）。
 > **第一百一十一切片（勋章单场战斗统计族 7 个模板 89 枚：结算时记账）**
 >
 > 第一百一十切片把「能从存档回算」的模板清到 28 个，剩下数量最多的整族是依赖**单场战斗过程**的统计章：
@@ -1615,7 +1615,7 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 验证 435 项断言全绿：A 击杀 1 次即点亮且 `val=[]`、0 击杀不点亮、同 `battleId` 重复结算被拒；B 门槛不足/换关不点亮；
 > C-H 六族阈值两侧边界与 counterType 写错；I 已达成章 `fts` 不被覆盖；J kill -9 重启后三枚章 `fts` 逐值不变（只能来自 op 210 重放）；
 > L 官服存档 51 枚已达成与全部条目逐字节不变；四次运行 stderr 均 0 字节；battleStart p50 2.03 / p95 2.47ms、battleFinish 3.97 / 6.29ms。
-> 本轮是引擎覆盖扩展，路由判定计数不变（参 [summary.md](../../../audit/summary.md) 四之二十八）。
+> 本轮是引擎覆盖扩展，路由判定计数不变（参 [summary.md](../route-audit-2026-11.md) 四之二十八）。
 > **第一百一十七切片（累计型战斗统计勋章：`TotalSimpleTokenCount` 27 + `PassStageKilledTotal` 5）**
 >
 > 累计型与单场统计的关键差别是「进度跨场累加、目标是活动期总量」，因此不能靠同步回算得出：必须在战斗结算时把增量记账。记账键 = `模板|活动|统计键`（同活动同统计键的多枚章共享一个累计量），值放 `dnExt.medal.counters.<key>`，刷新时按「存档基线 + 计数器」与目标位比较。
@@ -2101,7 +2101,7 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > ② mailCollection 的「字段名错」经客户端 `MailCollectionGetListResponse` 的 `[JsonProperty]` 复核为**假阳性**：wire 键就是 `collections`/`extra`；真实缺口是 per-player 解锁状态（存档无字段、无写入端点、`MailArchiveItemData` 无解锁条件），保留 DEV 但改判因由，本轮 0 代码改动。
 >
 > 验证 70 项断言全绿（真实存档 853→988、二买 result:1、SIGKILL 后仍 result:1、ap=0 连买 7 次后阈值拦截、864+135=999 恰好允许、diamond=0 双 400）；buyAp p50 0.58 / p95 1.22ms。
-> 计数：session #4 WEAK→OK、#47 DEV 保留（因由更新）；session `25/29/2/0/2` → **27/28/1/0/2**，总览合计仍 275（参 [summary.md](../../../audit/summary.md) 四之三十）。
+> 计数：session #4 WEAK→OK、#47 DEV 保留（因由更新）；session `25/29/2/0/2` → **27/28/1/0/2**，总览合计仍 275（参 [summary.md](../route-audit-2026-11.md) 四之三十）。
 > **第一百一十二切片（社交 wire：getFriendAndRequestSendList 响应契约 + getFriendList alias 对齐）**
 >
 > 审计 session #30（DEV）与 #31（WEAK）都来自同一类错误：手拼 JSON 而不是照客户端类。
@@ -2112,7 +2112,7 @@ redb `aux` 行 `social:state` 存整份状态 `players[uid] = {friends[{uid,alia
 > 契约层清空该路由请求体、envelope 改 plain、`type_source` 改 client；`contract-gen` 相应放宽非 delta envelope 的 delta 个数上限（0..1，兼容现网 4 个本就声明 playerDataDelta 的 plain 端点），布局校验由 Rust 参数名改比 wire 名。
 >
 > 验证 39 + 69 项断言全绿（反序/子集/非好友/重复冷却/接受拒绝申请/坏 body 400/friendsList 恰两键）；getFriendList p50 0.80 / p95 1.39ms、另一条 0.54 / 0.92ms。
-> 计数：session #30 DEV→OK、#31 WEAK 保留（alias 已修、`FriendData` 字段仍缺）（参 [summary.md](../../../audit/summary.md) 四之二十九）。
+> 计数：session #30 DEV→OK、#31 WEAK 保留（alias 已修、`FriendData` 字段仍缺）（参 [summary.md](../route-audit-2026-11.md) 四之二十九）。
 > **第一百零八切片（mission / medal 路由语义：confirmMultiGroup 双字段、活动任务兜底、勋章推送）**
 >
 > mission 6 条与 medal 2 条此前属「未覆盖路由」，本轮逐条核对（审计见 `docs/audit/mission.md`）。三条硬缺口：
