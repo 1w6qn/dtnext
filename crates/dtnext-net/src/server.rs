@@ -18,112 +18,54 @@ use crate::state::ServerState;
 
 const CRISIS_V1_PERMANENT_STAGE_TYPE: i64 = 1;
 
-#[path = "act12side_routes.rs"]
-mod act12side_routes;
+mod activities {
+    pub(super) mod act3d0;
+    pub(super) mod act12d6;
+    pub(super) mod act12side;
+    pub(super) mod act13side;
+    pub(super) mod act17side;
+    pub(super) mod act20side;
+    pub(super) mod act21side;
+    pub(super) mod act24side;
+    pub(super) mod act38side;
+    pub(super) mod act42d0;
+    pub(super) mod act46side;
+    pub(super) mod act_dp;
+    pub(super) mod arcade;
+    pub(super) mod arkodc;
+    pub(super) mod fifth_anniv;
+    pub(super) mod halfidle;
+    pub(super) mod mainline_bp;
+    pub(super) mod missions;
+    pub(super) mod side;
+    pub(super) mod story_collection_legacy;
+}
 
-#[path = "act24side_routes.rs"]
-mod act24side_routes;
+mod game_modes {
+    pub(super) mod boss_rush;
+    pub(super) mod rlv2;
+    pub(super) mod sandbox_v2;
+    pub(super) mod sandbox_v3;
+}
 
-#[path = "act13side_routes.rs"]
-mod act13side_routes;
+mod multiplayer {
+    pub(super) mod autochess;
+    pub(super) mod autochess_verify1;
+    pub(super) mod enemy_duel;
+    pub(super) mod football;
+    pub(super) mod interlock;
+    pub(super) mod invite;
+    pub(super) mod multiplay;
+    pub(super) mod multiplay_v3;
+    pub(super) mod multiplay_verify2;
+    pub(super) mod team_quest;
+}
 
-#[path = "act17side_routes.rs"]
-mod act17side_routes;
-
-#[path = "act20side_routes.rs"]
-mod act20side_routes;
-
-#[path = "act21side_routes.rs"]
-mod act21side_routes;
-
-#[path = "activity_side_routes.rs"]
-mod activity_side_routes;
-
-#[path = "act3d0_routes.rs"]
-mod act3d0_routes;
-
-#[path = "story_collection_legacy_routes.rs"]
-mod story_collection_legacy_routes;
-
-#[path = "act38side_routes.rs"]
-mod act38side_routes;
-
-#[path = "act46side_routes.rs"]
-mod act46side_routes;
-
-#[path = "activity_mission_routes.rs"]
-mod activity_mission_routes;
-
-#[path = "arcade_routes.rs"]
-mod arcade_routes;
-
-#[path = "act_dp_routes.rs"]
-mod act_dp_routes;
-
-#[path = "act12d6_routes.rs"]
-mod act12d6_routes;
-
-#[path = "act42d0_routes.rs"]
-mod act42d0_routes;
-
-#[path = "team_quest_routes.rs"]
-mod team_quest_routes;
-#[path = "invite_routes.rs"]
-mod invite_routes;
-
-#[path = "boss_rush_routes.rs"]
-mod boss_rush_routes;
-
-#[path = "football_routes.rs"]
-mod football_routes;
-#[path = "halfidle_routes.rs"]
-mod halfidle_routes;
-
-#[path = "interlock_routes.rs"]
-mod interlock_routes;
-
-#[path = "mainline_bp_routes.rs"]
-mod mainline_bp_routes;
-#[path = "fifth_anniv_routes.rs"]
-mod fifth_anniv_routes;
-
-#[path = "arkodc_routes.rs"]
-mod arkodc_routes;
-
-#[path = "external_pay/mod.rs"]
+pub(crate) mod assist;
+mod building;
 pub(crate) mod external_pay;
-
-#[path = "social_routes.rs"]
-mod social_routes;
-
-#[path = "assist_routes.rs"]
-pub(crate) mod assist_routes;
-
-#[path = "shop_routes.rs"]
-mod shop_routes;
-
-#[path = "autochess_routes.rs"]
-mod autochess_routes;
-#[path = "autochess_verify1_routes.rs"]
-mod autochess_verify1_routes;
-#[path = "enemy_duel_routes.rs"]
-mod enemy_duel_routes;
-#[path = "multiplay_routes.rs"]
-mod multiplay_routes;
-#[path = "multiplay_v3_routes.rs"]
-mod multiplay_v3_routes;
-#[path = "multiplay_verify2_routes.rs"]
-mod multiplay_verify2_routes;
-
-#[path = "building_routes.rs"]
-mod building_routes;
-
-#[path = "rlv2_routes.rs"]
-mod rlv2_routes;
-#[path = "sandbox_v2_routes.rs"]
-mod sandbox_v2_routes;
-#[path = "sandbox_v3_routes.rs"]
-mod sandbox_v3_routes;
+mod shop;
+mod social;
 
 /// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
 pub async fn serve(
@@ -340,7 +282,7 @@ async fn handle_inner(
     } else if path.starts_with("/gallery/") {
         Some(crate::gallery::BODY_LIMIT)
     } else if multiplay_log {
-        Some(multiplay_routes::UPLOAD_BODY_LIMIT)
+        Some(multiplayer::multiplay::UPLOAD_BODY_LIMIT)
     } else {
         None
     };
@@ -436,7 +378,7 @@ async fn handle_inner(
         | Handler::Act24sideEat
         | Handler::Act24sideGetHuntCollectRewards
         | Handler::Act24sideSetTool => {
-            act24side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act24side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act13sideClearFlag
         | Handler::Act13sideDailyMissionAccept
@@ -446,7 +388,7 @@ async fn handle_inner(
         | Handler::Act13sideDailyMissionReplace
         | Handler::Act13sideLongMissionCommit
         | Handler::Act13sideLongMissionCommitBatch => {
-            act13side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act13side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::DeepSeaPlace
         | Handler::DeepSeaNode
@@ -457,7 +399,7 @@ async fn handle_inner(
         | Handler::DeepSeaChoice
         | Handler::DeepSeaEvent
         | Handler::DeepSeaBranch => {
-            act17side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act17side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act20sideBattleCar
         | Handler::Act20sideExhibitionCar
@@ -469,7 +411,7 @@ async fn handle_inner(
         | Handler::Act20sideCompetitionFinish
         | Handler::Act20sideRetroCompetitionStart
         | Handler::Act20sideRetroCompetitionFinish => {
-            act20side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act20side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::SiracusaMapAvgItemCardGain
         | Handler::SiracusaMapAvgOptionSelect
@@ -477,16 +419,16 @@ async fn handle_inner(
         | Handler::SiracusaMapCardSelect
         | Handler::SiracusaMapOperaCommentLike
         | Handler::SiracusaMapTaskRingGainReward => {
-            act21side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act21side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        activity_side_routes::handlers!() => {
-            Ok(activity_side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await)
+        activities::side::handlers!() => {
+            Ok(activities::side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await)
         }
         Handler::Act3d0SelectFaction
         | Handler::Act3d0GetGachaInfo
         | Handler::Act3d0GetMilestoneReward
         | Handler::Act3d0Gacha => {
-            act3d0_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act3d0::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act5d0GetReward => {
             let Ok(req) = dtnext_contract::request::Act5D0MileStoneRequest::parse(&body) else {
@@ -563,7 +505,7 @@ async fn handle_inner(
         Handler::StoryCollectionLegacyGetReward
         | Handler::StoryCollectionLegacyUnlockStory
         | Handler::StoryCollectionLegacyFinishStory => {
-            story_collection_legacy_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
+            activities::story_collection_legacy::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
                 .await
         }
         Handler::ArkOdcBattleStart
@@ -571,7 +513,7 @@ async fn handle_inner(
         | Handler::ArkOdcSavePosition
         | Handler::ArkOdcTriggerInteraction
         | Handler::ArkOdcRestart => {
-            arkodc_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::arkodc::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::EnemyDuelSingleBattleStart
         | Handler::EnemyDuelSingleBattleFinish
@@ -581,7 +523,7 @@ async fn handle_inner(
         | Handler::EnemyDuelJoinTeam
         | Handler::EnemyDuelMultiBattleStart
         | Handler::EnemyDuelMultiBattleFinish => {
-            enemy_duel_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+            multiplayer::enemy_duel::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::MultiplayCopySquad
         | Handler::MultiplaySquadFormation
@@ -595,7 +537,7 @@ async fn handle_inner(
         | Handler::MultiplayBattleFinish
         | Handler::MultiplayGetForbiddenStatus
         | Handler::MultiplayUploadClientLog => {
-            multiplay_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+            multiplayer::multiplay::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::MultiplayVerify2GetInfo
         | Handler::MultiplayVerify2SetSquads
@@ -608,7 +550,7 @@ async fn handle_inner(
         | Handler::MultiplayVerify2GuideBattleStart
         | Handler::MultiplayVerify2GuideBattleFinish
         | Handler::MultiplayVerify2Report => {
-            multiplay_verify2_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+            multiplayer::multiplay_verify2::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::MultiplayV3GetInfo
         | Handler::MultiplayV3SetSquads
@@ -627,7 +569,7 @@ async fn handle_inner(
         | Handler::MultiplayV3GuideBattleFinish
         | Handler::MultiplayV3Report
         | Handler::MultiplayV3SettleLike => {
-            multiplay_v3_routes::dispatch(handler, &state, &uid, &body, clock, host).await
+            multiplayer::multiplay_v3::dispatch(handler, &state, &uid, &body, clock, host).await
         }
         Handler::AutoChessSyncInfo
         | Handler::AutoChessSeasonSyncInfo
@@ -656,7 +598,7 @@ async fn handle_inner(
         | Handler::AutoChessChooseSkin
         | Handler::AutoChessChooseSkinVoice => {
             let legacy_season = endpoint.path.starts_with("/activity/autochessSeason/");
-            autochess_routes::dispatch(handler, &state, &uid, &body, clock, host, legacy_season)
+            multiplayer::autochess::dispatch(handler, &state, &uid, &body, clock, host, legacy_season)
                 .await
         }
         Handler::AutoChessVerify1BattleStart
@@ -680,7 +622,7 @@ async fn handle_inner(
         | Handler::AutoChessVerify1UseSpell
         | Handler::AutoChessVerify1RoundBattleStart
         | Handler::AutoChessVerify1RoundBattleFinish => {
-            autochess_verify1_routes::dispatch(handler, &state, &uid, &body, clock).await
+            multiplayer::autochess_verify1::dispatch(handler, &state, &uid, &body, clock).await
         }
         Handler::SandboxV2ChangeTopic
         | Handler::SandboxV2PinTopic
@@ -726,7 +668,7 @@ async fn handle_inner(
         | Handler::SandboxV2SwitchMode
         | Handler::SandboxV2ToLoad
         | Handler::SandboxV2UnlockTech => {
-            sandbox_v2_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            game_modes::sandbox_v2::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::SandboxV3BattleFinish
         | Handler::SandboxV3BattleStart
@@ -754,7 +696,7 @@ async fn handle_inner(
         | Handler::SandboxV3ShopSell
         | Handler::SandboxV3SwitchMode
         | Handler::SandboxV3UnlockTech => {
-            sandbox_v3_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            game_modes::sandbox_v3::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ArkhubEnterHall
         | Handler::ArkhubSyncInfo
@@ -794,9 +736,9 @@ async fn handle_inner(
         | Handler::GetNameCardWithStatus
         | Handler::BusinessCardGetOtherPlayerNameCard
         | Handler::QuestGetAssistList => {
-            social_routes::dispatch(
+            social::dispatch(
                 handler,
-                social_routes::Context {
+                social::Context {
                     endpoint,
                     state,
                     uid,
@@ -824,14 +766,14 @@ async fn handle_inner(
         | Handler::Act38sideUseHint
         | Handler::FireworkChangeAnimal
         | Handler::FireworkSavePlateSlots => {
-            act38side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act38side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
         | Handler::Act46sideMining
         | Handler::Act46sideEndRound
         | Handler::Act46sideSettleGame => {
-            act46side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act46side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act55sideSettleGame => {
             let Ok(req) = dtnext_contract::request::Act55SideSettleGameRequest::parse(&body) else {
@@ -911,9 +853,9 @@ async fn handle_inner(
             | Handler::Rlv2GridZoneMoveAndBattleStart
             | Handler::Rlv2GridZoneEmptyStep
             | Handler::Rlv2GridZoneReadStepZero => {
-            rlv2_routes::dispatch(
+            game_modes::rlv2::dispatch(
                 handler,
-                rlv2_routes::Context {
+                game_modes::rlv2::Context {
                     state: &state,
                     uid: &uid,
                     body: &body,
@@ -951,7 +893,7 @@ async fn handle_inner(
         ).await),
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
-            social_routes::social_reconcile(&state, &uid, ts).await;
+            social::social_reconcile(&state, &uid, ts).await;
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
                 uid: uid_for_shard,
@@ -964,7 +906,7 @@ async fn handle_inner(
         }
         Handler::SyncStatus => {
             let ts = clock.server_time_seconds();
-            social_routes::social_reconcile(&state, &uid, ts).await;
+            social::social_reconcile(&state, &uid, ts).await;
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
                 uid: uid_for_shard,
@@ -976,7 +918,7 @@ async fn handle_inner(
         }
         Handler::SyncPushMessage => {
             let ts = clock.server_time_seconds();
-            social_routes::social_reconcile(&state, &uid, ts).await;
+            social::social_reconcile(&state, &uid, ts).await;
             let uid_for_shard = uid.clone();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
                 uid: uid_for_shard,
@@ -999,9 +941,9 @@ async fn handle_inner(
         | Handler::ChangeStrategy
         | Handler::ChangeSaleSolution
         | Handler::DeleteOrder => {
-            building_routes::dispatch(
+            building::dispatch(
                 handler,
-                building_routes::Context { state: &state, uid: &uid, body: &body, clock, status: endpoint.status, accept_gzip },
+                building::Context { state: &state, uid: &uid, body: &body, clock, status: endpoint.status, accept_gzip },
             ).await
         }
         Handler::BuildRoom => {
@@ -2616,7 +2558,7 @@ async fn handle_inner(
                 req.stage_id.as_str(),
                 "act12side_s01" | "act12side_s02" | "act12side_s03" | "act12side_s04"
             ) {
-                return act12side_routes::send_command(
+                return activities::act12side::send_command(
                     &state,
                     &uid,
                     clock,
@@ -3308,7 +3250,7 @@ async fn handle_inner(
         | Handler::TeamQuestConfirmMissionList
         | Handler::TeamQuestJoinTeam
         | Handler::TeamQuestLeaveTeam => {
-            team_quest_routes::dispatch(
+            multiplayer::team_quest::dispatch(
                 handler,
                 &state,
                 &uid,
@@ -3318,10 +3260,10 @@ async fn handle_inner(
             )
             .await
         }
-        Handler::InviteRefreshList => Ok(invite_routes::refresh(&state, &uid, &body, clock, endpoint.status).await),
-        Handler::InviteSend => Ok(invite_routes::send(&state, &uid, &body, clock, endpoint.status).await),
-        Handler::InviteProcess => Ok(invite_routes::process(&state, &uid, &body, clock, endpoint.status).await),
-        Handler::InviteSwitchAccept => Ok(invite_routes::switch_accept(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteRefreshList => Ok(multiplayer::invite::refresh(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteSend => Ok(multiplayer::invite::send(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteProcess => Ok(multiplayer::invite::process(&state, &uid, &body, clock, endpoint.status).await),
+        Handler::InviteSwitchAccept => Ok(multiplayer::invite::switch_accept(&state, &uid, &body, clock, endpoint.status).await),
         Handler::TemplateTrapSetTrapSquad => {
             let Some(req) = dtnext_contract::request::SetTemplateTrapRequest::parse(&body).ok()
             else {
@@ -3446,9 +3388,9 @@ async fn handle_inner(
         | Handler::ShopDecomposePotentialItem
         | Handler::ShopDecomposeClassicPotentialItem
         | Handler::ShopUseVoucherSkin => {
-            shop_routes::dispatch(
+            shop::dispatch(
                 handler,
-                shop_routes::Context {
+                shop::Context {
                     state: &state,
                     uid: &uid,
                     body: &body,
@@ -4117,7 +4059,7 @@ async fn handle_inner(
             })
             .await;
             if matches!(&out, Some(Ok(_)))
-                && social_routes::social_drain(&state, &uid, now)
+                && social::social_drain(&state, &uid, now)
                     .await
                     .is_err()
             {
@@ -4235,16 +4177,16 @@ async fn handle_inner(
         Handler::ActivityTryGetCharmFirstReward
         | Handler::ActivityRecycleCharms
         | Handler::CharmSetSquad => {
-            act12side_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act12side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityArcadeBattleStart
         | Handler::ActivityArcadeBattleFinish
         | Handler::ActivityRewardMilestone
         | Handler::ActivityRewardAllMilestone => {
-            arcade_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::arcade::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActDpBattleStart | Handler::ActDpBattleFinish => {
-            act_dp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act_dp::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act12d6CreateGame
         | Handler::Act12d6GiveUpGame
@@ -4265,20 +4207,20 @@ async fn handle_inner(
         | Handler::Act12d6UpgradeChar
         | Handler::Act12d6BattleStart
         | Handler::Act12d6BattleEnd => {
-            act12d6_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act12d6::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act42d0BattleStart
         | Handler::Act42d0BattleFinish
         | Handler::Act42d0ChallengeStart
         | Handler::Act42d0ChallengeFinish
         | Handler::Act42d0RecvMilestone => {
-            act42d0_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::act42d0::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::BossRushBattleStart
         | Handler::BossRushBattleFinish
         | Handler::BossRushRelicSelect
         | Handler::BossRushRelicUpgrade => {
-            boss_rush_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            game_modes::boss_rush::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::InterlockMilestone
         | Handler::InterlockMilestoneBatch
@@ -4289,12 +4231,12 @@ async fn handle_inner(
         | Handler::InterlockBattleFinish
         | Handler::InterlockFinalBattleStart
         | Handler::InterlockFinalBattleFinish => {
-            interlock_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            multiplayer::interlock::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::MainlineBpRewardMilestone
         | Handler::MainlineBpRewardAll
         | Handler::MainlineBpRewardInf => {
-            mainline_bp_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::mainline_bp::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::HalfidleBattleStart
         | Handler::HalfidleBattleFinish
@@ -4308,7 +4250,7 @@ async fn handle_inner(
         | Handler::HalfidleEvolveChar
         | Handler::HalfidleReplaceRate
         | Handler::HalfidleSetAssistChar => {
-            halfidle_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::halfidle::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::FifthAnnivArchiveEnter
         | Handler::FifthAnnivArchiveClaim
@@ -4320,10 +4262,10 @@ async fn handle_inner(
         | Handler::FifthAnnivExplorePass
         | Handler::FifthAnnivExploreSettle
         | Handler::FifthAnnivExploreGiveUp => {
-            fifth_anniv_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            activities::fifth_anniv::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::ActivityFootballBattleStart | Handler::ActivityFootballBattleFinish => {
-            football_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+            multiplayer::football::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::RuneBattleStart => {
             let Ok(request) = dtnext_contract::request::RuneStartBattleRequest::parse(&body) else {
@@ -4367,7 +4309,7 @@ async fn handle_inner(
             if let Some(provider) = provider_uid.as_ref() {
                 if provider == &uid { return Ok(bad_request()); }
                 if let Err(response) =
-                    social_routes::social_profiles(&state, std::slice::from_ref(provider)).await
+                    social::social_profiles(&state, std::slice::from_ref(provider)).await
                 {
                     return Ok(response);
                 }
@@ -4407,7 +4349,7 @@ async fn handle_inner(
             })
             .await;
             if matches!(&out, Some(Ok(_)))
-                && social_routes::social_drain(&state, &uid, now)
+                && social::social_drain(&state, &uid, now)
                     .await
                     .is_err()
             {
@@ -5124,11 +5066,11 @@ async fn handle_inner(
         Handler::ActivityConfirmMission
         | Handler::ActivityConfirmMissionGroup
         | Handler::ActivityConfirmMissionList => {
-            activity_mission_routes::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
+            activities::missions::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
                 .await
         }
         Handler::ActivityGetCollectionReward => {
-            activity_mission_routes::claim_collection_rewards(
+            activities::missions::claim_collection_rewards(
                 &state,
                 &uid,
                 &body,
@@ -5863,7 +5805,7 @@ async fn resolve_battle_assist(
             if provider == uid {
                 return Err(bad_request());
             }
-            social_routes::social_profiles(state, std::slice::from_ref(provider)).await?;
+            social::social_profiles(state, std::slice::from_ref(provider)).await?;
         }
         start_battle_assist(friend)
     };
@@ -5923,7 +5865,7 @@ async fn load_assist_snapshot(
     state: &ServerState,
     identity: &NativeAssistIdentity<'_>,
 ) -> Result<serde_json::Value, Response<Full<Bytes>>> {
-    let profiles = social_routes::social_profiles(state, &[identity.uid.to_owned()]).await?;
+    let profiles = social::social_profiles(state, &[identity.uid.to_owned()]).await?;
     let profile = profiles.first().ok_or_else(service_unavailable)?;
     let profile: serde_json::Value = serde_json::from_slice(profile).map_err(|_| service_unavailable())?;
     profile["assistCharList"]
@@ -5968,7 +5910,7 @@ async fn resolve_tower_assists(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let providers: Vec<_> = identities.iter().map(|(uid, _, _)| (*uid).to_owned()).collect();
-    let profiles = social_routes::social_profiles(state, &providers).await?;
+    let profiles = social::social_profiles(state, &providers).await?;
     identities
         .into_iter()
         .zip(profiles)

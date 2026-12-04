@@ -40,7 +40,7 @@ pub struct ServerState {
     pub(crate) accounts: Option<Arc<crate::user_accounts::Accounts>>,
     router: ShardRouter,
     social: SocialStore,
-    pub(crate) assist_refresh: crate::server::assist_routes::AssistRefresh,
+    pub(crate) assist_refresh: crate::server::assist::AssistRefresh,
     capture: Arc<Capture>,
     pub(crate) external_pay: Option<crate::server::external_pay::Gateway>,
     survey_urls: std::collections::BTreeMap<String, url::Url>,

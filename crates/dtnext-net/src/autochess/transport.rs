@@ -23,13 +23,10 @@ use super::{
         self, message_id as wire, BattleRequest, BattleStepAction, BattleStepOperation, Frame,
         Heartbeat, JoinRequest,
     },
+    native_capture::Capture,
     projection::{self, number, string, BattleProjection},
     team_protocol::{TeamNotification, TeamRequest},
 };
-
-#[path = "native_capture.rs"]
-mod native_capture;
-use native_capture::Capture;
 
 const MAX_CONNECTIONS: usize = 512;
 const MAX_PAYLOAD: usize = 64 * 1024;
