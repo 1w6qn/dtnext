@@ -3,10 +3,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-#[path = "sqlite.rs"]
-mod sqlite;
-
-use super::{decode_seq, Store};
+use super::{sqlite::Sqlite, Store};
 
 pub type PlayerSnapshot = (u64, Vec<(String, Vec<u8>)>);
 pub const SQLITE_SHARD_FILE: &str = "state.sqlite3";
@@ -15,7 +12,7 @@ pub struct PlayerStore(Backend);
 
 enum Backend {
     Redb(Store),
-    Sqlite(sqlite::Sqlite),
+    Sqlite(Sqlite),
 }
 
 macro_rules! operations {
@@ -48,7 +45,7 @@ impl PlayerStore {
     }
 
     pub fn sqlite(path: &Path, cache: usize) -> Result<Self> {
-        Ok(Self(Backend::Sqlite(sqlite::Sqlite::open(path, cache)?)))
+        Ok(Self(Backend::Sqlite(Sqlite::open(path, cache)?)))
     }
 
     pub fn compact(&mut self) -> Result<bool> {
