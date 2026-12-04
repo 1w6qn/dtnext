@@ -194,7 +194,7 @@ pub struct Solve<'a> {
     pub budget: u16,
     pub seed: i32,
 }
-pub fn solve_args(r: &Release, s: &Solve, out: &Path) -> Result<Vec<OsString>> {
+pub fn solve_args(r: &Release, s: &Solve) -> Result<Vec<OsString>> {
     ensure!(
         !s.stage.is_empty()
             && s.stage.len() <= 120
@@ -247,12 +247,10 @@ pub fn solve_args(r: &Release, s: &Solve, out: &Path) -> Result<Vec<OsString>> {
         ("--seed", seed),
         ("--max-evaluations", budget.clone()),
         ("--native-candidates", budget),
-        ("--native-output", crate::path_text(out)),
     ] {
         args.push(name.into());
         args.push(value.into());
     }
-    args.push("--json".into());
     Ok(args)
 }
 

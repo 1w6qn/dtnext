@@ -1,7 +1,6 @@
 use crate::{Desktop, Field, backend, history_key, path_text, reports::Report, tasks::TaskCommand};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context};
-use std::path::Path;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
@@ -38,11 +37,6 @@ impl Desktop {
     }
 
     fn solve_command(&self, cx: &App) -> Result<TaskCommand> {
-        let mut cmd = backend::app_command(
-            &self.repo,
-            "target/release/battle-solver.exe",
-            &["tmp", "temp"],
-        )?;
         let release = self.release()?;
         let stage = self.value(Field::Stage, cx);
         let roster = backend::local(&self.value(Field::Roster, cx))?;
@@ -67,9 +61,17 @@ impl Desktop {
             budget,
             seed,
         };
-        let _ = backend::solve_args(release, &solve, Path::new("native"))?;
+        let args = backend::solve_args(release, &solve)?;
+        let mut cmd = backend::app_command(
+            &self.repo,
+            "target/release/battle-solver.exe",
+            &["tmp", "temp"],
+        )?;
         let dir = backend::report_dir(&self.repo, "battle-solver")?;
-        cmd.args(backend::solve_args(release, &solve, &dir.join("native"))?);
+        cmd.args(args)
+            .arg("--native-output")
+            .arg(path_text(&dir.join("native")))
+            .arg("--json");
         backend::scratch_environment(&mut cmd, &scratch);
         Ok(TaskCommand::json(cmd, dir, Report::Solver))
     }
@@ -98,15 +100,23 @@ impl Desktop {
     }
 
     fn asset_audit_command(&self, cx: &App) -> Result<TaskCommand> {
-        let mut cmd =
-            backend::app_command(&self.repo, "target/debug/dtnext.exe", &["tmp", "temp"])?;
         let release = self.release()?;
-        let dir = backend::report_dir(&self.repo, "asset-audit")?;
         let release_root = release
             .package
             .ancestors()
             .nth(4)
             .context("资源发布目录层级不完整")?;
+        let profile = self.value(Field::AssetProfile, cx);
+        let profile = if profile.is_empty() {
+            None
+        } else {
+            let path = backend::local(&profile)?;
+            ensure!(path.is_file(), "请选择已有的分发 TOML");
+            Some(path)
+        };
+        let mut cmd =
+            backend::app_command(&self.repo, "target/debug/dtnext.exe", &["tmp", "temp"])?;
+        let dir = backend::report_dir(&self.repo, "asset-audit")?;
         let config = dir.join("audit.toml");
         std::fs::write(
             &config,
@@ -121,10 +131,7 @@ impl Desktop {
             "--check-asset-distribution",
             "--asset-conflicts",
         ]);
-        let profile = self.value(Field::AssetProfile, cx);
-        if !profile.is_empty() {
-            let profile = backend::local(&profile)?;
-            ensure!(profile.is_file(), "请选择已有的分发 TOML");
+        if let Some(profile) = profile {
             cmd.arg("--asset-profile").arg(path_text(&profile));
         }
         Ok(TaskCommand::json(cmd, dir, Report::Preview))
