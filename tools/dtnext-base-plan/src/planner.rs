@@ -9,14 +9,13 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::building::{self, BuildingTickResources};
-use dtnext_rules::building_timeline::CURRENT_VERSION;
+use dtnext_rules::building_timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
 
 mod orundum;
 pub use orundum::OrundumPlan;
 mod schedule;
 use schedule::Shift;
-pub use schedule::{VisitInterval, VisitSchedule, Weekday, WeeklyVisits};
+use schedule::VisitSchedule;
 
 const GOLD_BAR: &str = "3003";
 const LMD: &str = "4001";

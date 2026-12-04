@@ -16,7 +16,7 @@ Remove-Item Env:RUSTC,Env:RUSTC_WRAPPER,Env:RUSTC_WORKSPACE_WRAPPER,Env:CARGO_BU
 Push-Location -LiteralPath $repo
 try {
     switch ($Kind) {
-        'tools' { & cargo build --offline --locked -p dtnext-bin --bin dtnext --bin dtnext-base-plan }
+        'tools' { & cargo build --offline --locked -p dtnext-bin -p dtnext-base-plan --bin dtnext --bin dtnext-base-plan }
         'solver' { & cargo build --offline --locked --release -p battle-solver }
     }
     exit $LASTEXITCODE

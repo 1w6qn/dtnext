@@ -36,6 +36,8 @@
 
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。数据库和日志负责字节持久化；分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
+离线[基建规划 CLI](../tools/dtnext-base-plan)独立构建，只依赖内容包、玩家内存状态和规则层，不链接分片、网络或数据库。实时基建、WAL 重放和规划器共同使用规则层时间推进。
+
 分片在各自的 OS 线程内打开状态库和 WAL。网络与管理投递走有界通道，共用 UID 分片选择。内容包、基建配方、家具索引和邮件种子等只读数据在启动分片前加载，实时请求和重放共享资源。见 [resources.rs](../crates/dtnext-shard/src/resources.rs)。
 
 ## 3. 请求生命周期

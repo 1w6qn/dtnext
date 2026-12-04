@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use dtnext_data::Package;
-use dtnext_shard::base_plan;
+use crate::planner;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -147,7 +147,7 @@ pub(super) fn run(
             // 共用基准起点和时长，不把三个日历跑成三个不同的业务窗口。
             options.start = reference_options.start;
             options.hours = reference_options.hours;
-            base_plan::solve(state, package, options)
+            planner::solve(state, package, options)
         };
         match build().and_then(|plan| {
             let metrics = Metrics::from_plan(&plan)?;
