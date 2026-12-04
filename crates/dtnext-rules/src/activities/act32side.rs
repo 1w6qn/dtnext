@@ -1,8 +1,9 @@
+use crate::activities::sidestory::{self, ActivityPeriod, stage_cleared as cleared};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::activities::sidestory::stage_cleared as cleared;
+
 use crate::template_trap::{trap_count, valid_template_squad};
 use crate::{RewardBundle, RuleError};
 
@@ -33,16 +34,16 @@ pub fn stage_belongs(stage: &str) -> bool {
     stage.starts_with("act32side_")
 }
 
-fn in_window(package: &Package, now: i64, end_field: &str) -> bool {
-    crate::activities::sidestory::in_window(package, ID, now, end_field)
+fn in_window(package: &Package, now: i64, period: ActivityPeriod) -> bool {
+    sidestory::in_window(package, ID, now, period)
 }
 
 pub fn playing(package: &Package, now: i64) -> bool {
-    in_window(package, now, "EndTime")
+    in_window(package, now, ActivityPeriod::Play)
 }
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
-    in_window(package, now, "RewardEndTime")
+    in_window(package, now, ActivityPeriod::Claim)
 }
 
 pub fn unlocked(state: &mut PlayerState) -> bool {

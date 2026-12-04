@@ -7,6 +7,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use super::sidestory::{self, ActivityPeriod, row_in_window, stage_cleared};
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
 
@@ -74,13 +75,6 @@ pub(crate) fn custom_edition(id: &str) -> bool {
         )
 }
 
-fn within(row: Record<'_>, start_field: &str, end_field: &str, now: i64) -> bool {
-    matches!(
-        (row.i64(start_field), row.i64(end_field)),
-        (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now)
-    )
-}
-
 fn news_config(detail: Record<'_>) -> BTreeMap<&str, &str> {
     dictionary(detail, "NewsServerInfoList")
         .chain(dictionary(detail, "NewsInfoList"))
@@ -99,7 +93,7 @@ pub(crate) fn refresh_news(
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
     for (news, stage) in news_config(detail) {
-        if stage.is_empty() || cleared(state, stage) {
+        if stage.is_empty() || stage_cleared(state, stage) {
             saved.entry(news).or_insert(json!(0));
         }
     }
@@ -126,7 +120,7 @@ pub fn read_news(
         let Some(&stage) = news.get(news_id.as_str()) else {
             return Err(RuleError::bad_request("未知新闻"));
         };
-        if !stage.is_empty() && !cleared(state, stage) {
+        if !stage.is_empty() && !stage_cleared(state, stage) {
             return Err(RuleError::bad_request("新闻尚未解锁"));
         }
     }
@@ -170,11 +164,11 @@ pub(crate) fn read_count(state: &mut PlayerState, package: &Package, id: &str) -
 }
 
 pub(crate) fn playing(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|row| within(row, "StartTime", "EndTime", now))
+    basic(package, id).is_some_and(|row| ActivityPeriod::Play.contains(row, now))
 }
 
 pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|row| within(row, "StartTime", "RewardEndTime", now))
+    basic(package, id).is_some_and(|row| ActivityPeriod::Claim.contains(row, now))
 }
 
 pub(crate) fn active_ids(
@@ -192,14 +186,7 @@ pub(crate) fn active_ids(
 }
 
 pub(crate) fn entered(state: &mut PlayerState, _package: &Package, _id: &str) -> bool {
-    cleared(state, MAIN_ENTRY)
-}
-
-fn cleared(state: &mut PlayerState, stage_id: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage_id, "state"])
-        .unwrap_or_default()
-        >= 2
+    stage_cleared(state, MAIN_ENTRY)
 }
 
 fn token_family(record: Record<'_>) -> Option<&str> {
@@ -232,11 +219,11 @@ pub(crate) fn edition_for_stage<'a>(
             dictionary(*detail, "ZoneDescList").any(|(key, _)| key == zone)
                 && package
                     .record("zone_table", "ZoneValidInfo", &zone)
-                    .is_some_and(|row| within(row, "StartTs", "EndTs", now))
+                    .is_some_and(|row| row_in_window(row, "StartTs", "EndTs", now))
                 && (*id != native
                     || package
                         .record("stage_table", "StageValidInfo", stage)
-                        .is_none_or(|row| within(row, "StartTs", "EndTs", now)))
+                        .is_none_or(|row| row_in_window(row, "StartTs", "EndTs", now)))
         })
         .max_by_key(|(id, _)| basic(package, id).and_then(|row| row.i64("StartTime")))
         .map(|(id, _)| id)
@@ -577,12 +564,9 @@ fn seed_stage(
     id: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    if let Some((stage, _)) = battle::resolve_player_stage_at(state, package, id, now) {
-        if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-            battle::write_stage_entry(state, id, &battle::default_stage_state(id))?;
-        }
-    }
-    Ok(())
+    sidestory::seed_resolved_stage(state, id, |state| {
+        battle::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
+    })
 }
 
 pub(crate) fn on_clear(

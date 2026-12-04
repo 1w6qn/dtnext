@@ -52,8 +52,8 @@ fn ordered_rows(list: List<'_>) -> Option<Vec<Record<'_>>> {
 }
 
 pub fn active(package: &Package, now: i64, reward_period: bool) -> bool {
-    let end_field = if reward_period { "RewardEndTime" } else { "EndTime" };
-    crate::activities::sidestory::in_window(package, ID, now, end_field)
+    use crate::activities::sidestory::{self, ActivityPeriod};
+    sidestory::in_window(package, ID, now, ActivityPeriod::from_rewards(reward_period))
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
