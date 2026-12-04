@@ -683,6 +683,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-stronghold-env"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dtnext-data",
+ "dtnext-rules",
+ "serde_json",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
