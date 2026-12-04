@@ -41,7 +41,8 @@ if (-not (Test-Path $Exe)) { throw "server exe not found: $Exe" }
 if (-not (Test-Path $BenchExe)) { throw "bench exe not found: $BenchExe" }
 if (-not (Test-Path $Mix)) { throw "mix spec not found: $Mix" }
 if (-not (Test-Path $SeedSave)) { throw "seed save not found: $SeedSave" }
-if (-not $RealTime) { New-Item -ItemType Directory -Force -Path $LogDir | Out-Null }
+$mixRequests = @((Get-Content -Raw -Encoding UTF8 -LiteralPath $Mix | ConvertFrom-Json).requests)
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 Get-ChildItem $LogDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue | Out-Null
 
 $configPath = "tmp/bench-multi.toml"
@@ -86,56 +87,54 @@ try {
     if (-not $ready) { throw "server not ready within 20s" }
     Write-Output "> server is ready"
 
-    $benchArgs = @("--mix", $Mix, "--base-url", "http://127.0.0.1:$Port", "--uid-count", $Players, "--uid-prefix", "p", "--secret", "1", "--warmup", $Warmup, "--duration", $Duration, "--connections", $Connections)
+    $reportPath = Join-Path $LogDir 'bench.json'
+    $benchArgs = @("--mix", $Mix, "--json-out", $reportPath, "--base-url", "http://127.0.0.1:$Port", "--uid-count", $Players, "--uid-prefix", "p", "--secret", "1", "--warmup", $Warmup, "--duration", $Duration, "--connections", $Connections)
     if ($Rate -gt 0) { $benchArgs += @("--rate", $Rate) }
     $benchOut = & (Join-Path $root $BenchExe) @benchArgs 2>&1
+    $benchExit = $LASTEXITCODE
     $benchText = ($benchOut | Out-String)
     Write-Output "--- bench ---"
     Write-Output $benchText.TrimEnd()
 
-    $failMatch = [regex]::Match($benchText, "ok=(\d+) failed=(\d+)")
-    if (-not $failMatch.Success) { throw "could not parse bench summary" }
-    $failed = [int64]$failMatch.Groups[2].Value
+    if ($benchExit -ne 0) { throw "bench exited with code $benchExit" }
+    $measurement = (Get-Content -Raw -Encoding UTF8 -LiteralPath $reportPath | ConvertFrom-Json).measurement
+    if ($null -eq $measurement.failed -or $measurement.operations.Count -ne $mixRequests.Count) {
+        throw "incomplete measurement in $reportPath"
+    }
+    $failed = [int64]$measurement.failed
     if ($failed -ne 0) { throw "load test had $failed failed requests" }
 
-    $dataMatch = [regex]::Match($benchText, "(?m)^syncData\s+ok=(\d+)\s+rps=(\d+)\s+p50=\s*(\d+)us p90=\s*(\d+)us p99=\s*(\d+)us")
-    $dataP99 = $null
-    if ($dataMatch.Success) {
-        $dataOk = [int64]$dataMatch.Groups[1].Value
-        $dataP99 = [int64]$dataMatch.Groups[5].Value
-        $dataMs = [math]::Round($dataP99 / 1000.0, 2)
-        Write-Output "> syncData: ok=$dataOk p99=$($dataP99)us ($($dataMs)ms)"
-        if (-not $RealTime -and $dataOk -lt $Players) { throw "only $dataOk syncData responses for $Players players" }
-        if (-not $RealTime -and $dataP99 -gt ($ThresholdMs * 1000)) {
-            throw "syncData p99 $($dataMs)ms exceeds threshold $($ThresholdMs)ms"
+    $parts = @()
+    for ($i = 0; $i -lt $mixRequests.Count; $i++) {
+        $expected = $mixRequests[$i]
+        $op = $measurement.operations[$i]
+        if ($op.name -cne $expected.name) { throw "missing measurement for $($expected.name)" }
+        if ($op.ok -lt 1 -or $null -eq $op.p99Us) { throw "no measured samples for $($op.name)" }
+        if ($op.name -ceq 'syncData') {
+            $limit = $ThresholdMs
+            if (-not $RealTime -and $op.ok -lt $Players) {
+                throw "only $($op.ok) syncData responses for $Players players"
+            }
+        } elseif ($op.name -ceq 'buildingSync') {
+            $limit = $BuildingThresholdMs
+        } else {
+            continue
         }
+        $ms = ([int64]$op.p99Us / 1000.0).ToString('0.00')
+        Write-Output "> $($op.name): ok=$($op.ok) p99=$($op.p99Us)us (${ms}ms)"
+        $part = "$($op.name) p99=${ms}ms"
+        if (-not $RealTime) {
+            if ($op.p99Us -gt ($limit * 1000)) { throw "$part exceeds threshold ${limit}ms" }
+            $part += " <= ${limit}ms"
+        }
+        $parts += $part
     }
 
-    # /building/sync (second hottest M2 endpoint): 190KB identity + cached gzip.
-    $buildingMatch = [regex]::Match($benchText, "(?m)^buildingSync\s+ok=(\d+)\s+rps=(\d+)\s+p50=\s*(\d+)us p90=\s*(\d+)us p99=\s*(\d+)us")
-    $buildingP99 = $null
-    if ($buildingMatch.Success) {
-        $buildingOk = [int64]$buildingMatch.Groups[1].Value
-        $buildingP99 = [int64]$buildingMatch.Groups[5].Value
-        $buildingMs = [math]::Round($buildingP99 / 1000.0, 2)
-        Write-Output "> buildingSync: ok=$buildingOk p99=$($buildingP99)us ($($buildingMs)ms)"
-        if ($buildingOk -lt 1) { throw "no buildingSync responses recorded" }
-        if (-not $RealTime -and $buildingP99 -gt ($BuildingThresholdMs * 1000)) {
-            throw "buildingSync p99 $($buildingMs)ms exceeds threshold $($BuildingThresholdMs)ms"
-        }
-    }
-
+    $summary = (@("$Players players") + $parts + @("failed=0")) -join ', '
     if ($RealTime) {
-        $parts = @()
-        if ($dataP99) { $parts += "syncData p99=$(($dataP99 / 1000.0).ToString('0.00'))ms" }
-        if ($buildingP99) { $parts += "buildingSync p99=$(($buildingP99 / 1000.0).ToString('0.00'))ms" }
-        Write-Output "BENCH-MULTI INFO (real-time, not gated): $Players players, $($parts -join ', '), failed=0"
+        Write-Output "BENCH-MULTI INFO (real-time, not gated): $summary"
     } else {
-        $summary = "BENCH-MULTI OK: $Players players"
-        if ($dataP99) { $summary += ", syncData p99=$(($dataP99 / 1000.0).ToString('0.00'))ms <= $($ThresholdMs)ms" }
-        if ($buildingP99) { $summary += ", buildingSync p99=$(($buildingP99 / 1000.0).ToString('0.00'))ms <= $($BuildingThresholdMs)ms" }
-        $summary += ", failed=0"
-        Write-Output $summary
+        Write-Output "BENCH-MULTI OK: $summary"
     }
 } finally {
     if ($proc -and -not $proc.HasExited) {
