@@ -7,7 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::Entry;
+use dtnext_data::CustomContentEntry;
 
 const MAX_LEVEL_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_STORY_BYTES: u64 = 2 * 1024 * 1024;
@@ -70,7 +70,7 @@ struct Collector {
     total_bytes: u64,
 }
 
-pub(super) fn collect(project: &Path, records: &[Entry]) -> Result<Vec<Asset>> {
+pub(super) fn collect(project: &Path, records: &[CustomContentEntry]) -> Result<Vec<Asset>> {
     let project = project
         .canonicalize()
         .with_context(|| format!("打开自定义内容项目 {}", project.display()))?;
@@ -108,7 +108,7 @@ pub(super) fn collect(project: &Path, records: &[Entry]) -> Result<Vec<Asset>> {
 }
 
 impl Collector {
-    fn add_record(&mut self, record: &Entry) -> Result<()> {
+    fn add_record(&mut self, record: &CustomContentEntry) -> Result<()> {
         match (record.table.as_str(), record.container.as_str()) {
             ("stage_table", "Stages") if record.fields["IsStoryOnly"] != true => {
                 let id = record.fields["LevelId"]

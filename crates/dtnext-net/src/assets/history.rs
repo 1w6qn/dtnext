@@ -25,27 +25,30 @@ struct Entry {
     timestamp: i64,
 }
 
-fn csv(line: &str) -> Option<Vec<String>> {
-    let mut columns = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' if quoted && chars.peek() == Some(&'"') => {
-                chars.next();
-                current.push('"');
+fn csv_rows(text: &str) -> impl Iterator<Item = Vec<String>> + '_ {
+    let mut chars = text.chars().peekable();
+    std::iter::from_fn(move || {
+        chars.peek()?;
+        let mut columns = Vec::new();
+        let mut current = String::new();
+        let mut quoted = false;
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' if quoted && chars.next_if_eq(&'"').is_some() => current.push('"'),
+                '"' if quoted || current.is_empty() => quoted = !quoted,
+                ',' if !quoted => columns.push(std::mem::take(&mut current)),
+                '\r' | '\n' if !quoted => {
+                    if ch == '\r' {
+                        chars.next_if_eq(&'\n');
+                    }
+                    break;
+                }
+                _ => current.push(ch),
             }
-            '"' => quoted = !quoted,
-            ',' if !quoted => columns.push(std::mem::take(&mut current)),
-            _ => current.push(ch),
         }
-    }
-    if quoted {
-        return None;
-    }
-    columns.push(current);
-    Some(columns)
+        columns.push(current);
+        (!quoted).then_some(columns)
+    })
 }
 
 fn leap(year: i64) -> bool {
@@ -53,17 +56,18 @@ fn leap(year: i64) -> bool {
 }
 
 fn build_time(version: &str) -> Option<i64> {
-    let fields: Vec<_> = version.split(['-', '_']).collect();
-    if fields.len() != 7
-        || fields[..6]
+    let (date, hash) = version.rsplit_once(['-', '_'])?;
+    let fields: Vec<_> = date.split('-').collect();
+    if fields.len() != 6
+        || fields
             .iter()
             .any(|n| n.len() != 2 || !n.bytes().all(|c| c.is_ascii_digit()))
-        || !(6..=8).contains(&fields[6].len())
-        || !fields[6].bytes().all(|b| b.is_ascii_hexdigit())
+        || !(6..=8).contains(&hash.len())
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return None;
     }
-    let nums: Vec<i64> = fields[..6]
+    let nums: Vec<i64> = fields
         .iter()
         .map(|p| p.parse().ok())
         .collect::<Option<_>>()?;
@@ -112,11 +116,8 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
         )
     })?;
     let text = std::str::from_utf8(&bytes)?.trim_start_matches('\u{feff}');
-    let mut rows = text.lines();
-    let header = rows
-        .next()
-        .and_then(csv)
-        .context("invalid history CSV header")?;
+    let mut rows = csv_rows(text);
+    let header = rows.next().context("invalid history CSV header")?;
     let locate = |name: &str| {
         header
             .iter()
@@ -133,8 +134,7 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
         locate("sha256")?,
     );
     let mut out = Vec::new();
-    for line in rows {
-        let Some(values) = csv(line) else { continue };
+    for values in rows {
         let get = |i| values.get(i).map(String::as_str).unwrap_or_default();
         if get(region) != "CN" || get(platform) != selection.platform.as_str() {
             continue;
@@ -162,6 +162,7 @@ fn entries(selection: &Selection<'_>, platform_root: &Path) -> Result<Vec<Entry>
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
             || !index::valid_client_version(client)
+            || !client.contains('.')
             || hash.len() != 64
             || !hash.bytes().all(|b| b.is_ascii_hexdigit())
         {
@@ -227,15 +228,13 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
     for entry in versions {
         let dir = platform_root.join("CN").join(&entry.version);
         let path = dir.join("hot_update_list.json");
-        let local = matches!(index::read_small(&path), Ok(ref raw) if entry.verify(raw).is_ok());
-        if cache_only && !local {
+        let cached = index::read_small(&path).ok().filter(|raw| entry.verify(raw).is_ok());
+        let local = cached.is_some();
+        let raw = if let Some(raw) = cached {
+            raw
+        } else if cache_only {
             mismatches.push(format!("{}: 本地清单缺失或校验失败（离线检查）", entry.version));
             continue;
-        }
-        let raw = if local {
-            let raw = index::read_small(&path)?;
-            entry.verify(&raw)?;
-            raw
         } else {
             let root = index::asset_url(
                 cdn,
@@ -271,27 +270,24 @@ async fn select(selection: Selection<'_>, serve: bool, cache_only: bool) -> Resu
                 }
             }
         };
-        let json: serde_json::Value = serde_json::from_slice(&raw)?;
+        let manifest = index::Manifest::parse(&entry.version, raw)?;
         ensure!(
-            json["manifestVersion"].as_str() == Some(entry.manifest_version.as_str()),
+            manifest.manifest_version() == Some(entry.manifest_version.as_str()),
             "{}: manifestVersion differs from the archive",
             entry.version
         );
-        if !json["abInfos"].as_array().is_some_and(|rows| {
-            rows.iter().any(|asset| {
-                asset["name"]
-                    .as_str()
-                    .is_some_and(|name| activity_present(name, selection.activity))
-            })
+        if !manifest.bundles().iter().any(|asset| {
+            asset["name"].as_str().is_some_and(|name| activity_present(name, selection.activity))
         }) {
             mismatches.push(format!("{}: 清单中没有活动资源标识", entry.version));
             continue;
         }
+        let raw = manifest.bytes().clone();
         let distribution = index::indexed_history(
             selection.platform,
             &entry.version,
             &entry.client,
-            raw.clone(),
+            manifest,
             &dir,
             client,
             serve,

@@ -20,28 +20,28 @@ const ZONE: (&str, &str) = ("zone_table", "Zones");
 const STORY: (&str, &str) = ("story_table", "Stories");
 const REVIEW: (&str, &str) = ("story_review_table", "StoryReviews");
 
-type Rows = BTreeMap<String, Value>;
+type Rows = BTreeMap<String, usize>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     version: u32,
     base_content_hash: String,
-    records: Vec<Entry>,
+    records: Vec<CustomContentEntry>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    table: String,
-    container: String,
-    id: String,
-    fields: Value,
+pub struct CustomContentEntry {
+    pub table: String,
+    pub container: String,
+    pub id: String,
+    pub fields: Value,
 }
 
-pub(super) struct CustomContent {
+pub struct CustomContent {
     hash: String,
-    count: usize,
+    records: Vec<CustomContentEntry>,
     tables: BTreeMap<String, BTreeMap<String, Rows>>,
 }
 
@@ -65,19 +65,29 @@ impl CustomContent {
             package.content_hash,
         );
         ensure!(!manifest.records.is_empty(), "自定义内容没有记录");
-        let mut content = Self {
-            hash: sha256(bytes),
-            count: manifest.records.len(),
-            tables: BTreeMap::new(),
-        };
-        for entry in manifest.records {
-            let label = format!("{}.{}[{}]", entry.table, entry.container, entry.id);
-            content.insert(package, entry).with_context(|| label)?;
+        let mut tables = BTreeMap::<String, BTreeMap<String, Rows>>::new();
+        for (index, entry) in manifest.records.iter().enumerate() {
+            let label = || format!("{}.{}[{}]", entry.table, entry.container, entry.id);
+            Self::validate_entry(package, entry).with_context(label)?;
+            let rows = tables
+                .entry(entry.table.clone())
+                .or_default()
+                .entry(entry.container.clone())
+                .or_default();
+            ensure!(
+                rows.insert(entry.id.clone(), index).is_none(),
+                "{}: 自定义记录 ID 重复",
+                label()
+            );
         }
-        Ok(content)
+        Ok(Self {
+            hash: sha256(bytes),
+            records: manifest.records,
+            tables,
+        })
     }
 
-    fn insert(&mut self, package: &Package, entry: Entry) -> Result<()> {
+    fn validate_entry(package: &Package, entry: &CustomContentEntry) -> Result<()> {
         let identity = match (entry.table.as_str(), entry.container.as_str()) {
             CHARACTER => None,
             SKILL => Some("SkillId"),
@@ -125,23 +135,21 @@ impl CustomContent {
                 "{field} 必须与记录 ID 一致"
             );
         }
-        let rows = self
-            .tables
-            .entry(entry.table)
-            .or_default()
-            .entry(entry.container)
-            .or_default();
-        match rows.entry(entry.id) {
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                slot.insert(entry.fields);
-                Ok(())
-            }
-            std::collections::btree_map::Entry::Occupied(_) => bail!("自定义记录 ID 重复"),
-        }
+        Ok(())
     }
 
-    pub(super) fn summary(&self) -> (&str, usize) {
-        (&self.hash, self.count)
+    pub fn sha256(&self) -> &str {
+        &self.hash
+    }
+
+    /// 已校验的记录，保持原清单顺序。
+    pub fn records(&self) -> &[CustomContentEntry] {
+        &self.records
+    }
+
+    pub(super) fn fields(&self, table: &str, container: &str, key: &str) -> Option<&Value> {
+        let index = *self.rows(table, container)?.get(key)?;
+        Some(&self.records[index].fields)
     }
 
     pub(super) fn rows(&self, table: &str, container: &str) -> Option<&Rows> {
@@ -246,11 +254,12 @@ impl CustomContent {
     }
 }
 
-pub(super) fn read(path: &Path) -> Result<Vec<u8>> {
+pub fn read_custom_content_bytes(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take((CUSTOM_CONTENT_MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= CUSTOM_CONTENT_MAX_BYTES, "自定义内容超过 8 MiB");
     Ok(bytes)
 }
 

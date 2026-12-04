@@ -48,6 +48,39 @@ struct Snapshot {
     by_name: BTreeMap<String, usize>,
 }
 
+pub(super) struct Manifest {
+    bytes: Bytes,
+    json: Value,
+}
+
+impl Manifest {
+    pub(super) fn parse(version: &str, bytes: Vec<u8>) -> Result<Self> {
+        let json: Value =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?;
+        ensure!(
+            json["versionId"].as_str() == Some(version),
+            "manifest versionId differs from {version}"
+        );
+        ensure!(
+            json["abInfos"].as_array().is_some_and(|rows| !rows.is_empty()),
+            "empty or missing abInfos"
+        );
+        Ok(Self { bytes: Bytes::from(bytes), json })
+    }
+
+    pub(super) fn manifest_version(&self) -> Option<&str> {
+        self.json["manifestVersion"].as_str()
+    }
+
+    pub(super) fn bytes(&self) -> &Bytes {
+        &self.bytes
+    }
+
+    pub(super) fn bundles(&self) -> &[Value] {
+        self.json["abInfos"].as_array().expect("validated manifest bundles")
+    }
+}
+
 pub(super) fn read_small(path: &Path) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     fs::File::open(path)
@@ -147,12 +180,13 @@ fn snapshot(
             .into_owned()
     });
     let bytes = read_small(Path::new(&file))?;
-    decode_snapshot(version, bytes, spec).with_context(|| format!("parse {file}"))
+    Manifest::parse(version, bytes)
+        .and_then(|manifest| decode_snapshot(version, manifest, spec))
+        .with_context(|| format!("parse {file}"))
 }
 
-fn decode_snapshot(version: &str, bytes: Vec<u8>, spec: &AssetSnapshot) -> Result<Snapshot> {
-    let json: Value = serde_json::from_slice(&bytes)?;
-    ensure!(json["versionId"].as_str() == Some(version), "manifest versionId differs from {version}");
+fn decode_snapshot(version: &str, manifest: Manifest, spec: &AssetSnapshot) -> Result<Snapshot> {
+    let json = &manifest.json;
     let upstream: Arc<str> = Arc::from(version);
     let local: Option<Arc<Path>> = spec
         .asset_dir
@@ -167,12 +201,8 @@ fn decode_snapshot(version: &str, bytes: Vec<u8>, spec: &AssetSnapshot) -> Resul
         })
         .transpose()?;
     let mut files = BTreeMap::new();
-    let entries = json["abInfos"]
-        .as_array()
-        .filter(|a| !a.is_empty())
-        .context("empty or missing abInfos")?;
     let mut by_name = BTreeMap::new();
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, entry) in manifest.bundles().iter().enumerate() {
         let name = add_file(&mut files, entry, &upstream, &local, false, None)
             .with_context(|| format!("{version}: abInfos[{index}] {:?}", entry["name"]))?;
         ensure!(
@@ -201,10 +231,10 @@ fn decode_snapshot(version: &str, bytes: Vec<u8>, spec: &AssetSnapshot) -> Resul
     }
     Ok(Snapshot {
         original: Release {
-            bytes: Bytes::from(bytes),
+            bytes: manifest.bytes,
             files,
         },
-        json,
+        json: manifest.json,
         by_name,
     })
 }
@@ -674,10 +704,10 @@ pub(super) fn asset_url(cdn: &str, platform: &str, version: &str, file: &str) ->
 
 pub(super) fn indexed_history(
     platform: AssetPlatform, version: &str, client_version: &str,
-    raw: Vec<u8>, dir: &Path, client: reqwest::Client, serve: bool,
+    manifest: Manifest, dir: &Path, client: reqwest::Client, serve: bool,
 ) -> Result<Distribution> {
     validate_version(version)?;
-    let snapshot = decode_snapshot(version, raw, &AssetSnapshot::default())?;
+    let snapshot = decode_snapshot(version, manifest, &AssetSnapshot::default())?;
     Ok(Distribution {
         platform: platform.as_str(),
         releases: BTreeMap::from([(version.to_owned(), snapshot.original)]),

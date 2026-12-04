@@ -20,7 +20,9 @@ pub mod shop_schedule;
 pub use index::Index;
 pub use record::{List, Record};
 pub use schema::{Kind, Schema};
-pub use custom_content::CUSTOM_CONTENT_MAX_BYTES;
+pub use custom_content::{
+    read_custom_content_bytes, CustomContent, CustomContentEntry, CUSTOM_CONTENT_MAX_BYTES,
+};
 
 /// 一个内容包（pkg/<content_hash>/）。
 pub struct Package {
@@ -147,7 +149,7 @@ impl Package {
     /// 给当前基础包添加启动时读取的自定义记录。
     pub fn with_custom_content(self, path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let bytes = custom_content::read(path)
+        let bytes = read_custom_content_bytes(path)
             .with_context(|| format!("读取自定义内容 {}", path.display()))?;
         self.with_custom_content_bytes(&bytes)
             .with_context(|| format!("加载自定义内容 {}", path.display()))
@@ -167,7 +169,14 @@ impl Package {
     }
 
     pub fn custom_content_summary(&self) -> Option<(&str, usize)> {
-        self.custom_content.as_ref().map(|content| content.summary())
+        self.custom_content
+            .as_ref()
+            .map(|content| (content.sha256(), content.records().len()))
+    }
+
+    /// 释放基础包并取出已完成表间引用校验的自定义内容。
+    pub fn into_custom_content(self) -> Option<CustomContent> {
+        self.custom_content
     }
 
     pub fn table(&self, name: &str) -> Option<&Table> {
@@ -181,8 +190,7 @@ impl Package {
     /// 按 (表, 容器字段, 主键) 取一条只读记录视图（零拷贝、按字段名取值）。
     pub fn record(&self, table: &str, field: &str, key: &str) -> Option<Record<'_>> {
         let custom = self.custom_content.as_ref()
-            .and_then(|content| content.rows(table, field))
-            .and_then(|rows| rows.get(key));
+            .and_then(|content| content.fields(table, field, key));
         let table = self.table(table)?;
         if table.decode != "fbo" {
             return None;

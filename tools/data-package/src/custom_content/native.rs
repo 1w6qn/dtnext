@@ -1,10 +1,10 @@
 use std::fmt::Write;
 
-use super::Entry;
+use dtnext_data::CustomContentEntry;
 
 pub(super) const PAGE_SIZE: usize = 128;
 
-pub(super) fn probe(records: &[Entry]) -> String {
+pub(super) fn probe(records: &[CustomContentEntry]) -> String {
     assert!(records.len() <= PAGE_SIZE);
     let mut script = String::from("local records = {\n");
     for entry in records {
