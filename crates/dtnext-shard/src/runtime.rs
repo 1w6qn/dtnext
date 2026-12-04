@@ -4,6 +4,7 @@ use super::*;
 use crate::resources::{ShardResources, ShardSettings};
 use dtnext_rules::vec_break::BattleMode;
 
+mod building;
 mod rlv2;
 
 pub(super) fn run_shard(
@@ -99,43 +100,8 @@ pub(super) fn run_shard(
                 let out = worker.sync_push_message(&uid, ts);
                 let _ = reply.send(out);
             }
-            ShardRequest::BuildingSync {
-                uid,
-                ts,
-                accept_gzip,
-                reply,
-            } => {
-                let out = worker.building_sync(&uid, ts, accept_gzip);
-                let _ = reply.send(out);
-            }
-            ShardRequest::SettleManufacture {
-                uid,
-                now,
-                room_slot_ids,
-                supplement,
-                reply,
-            } => {
-                let out = worker.settle_manufacture(&uid, now, &room_slot_ids, supplement);
-                let _ = reply.send(out);
-            }
-            ShardRequest::SettleRecycleRoom {
-                uid,
-                now,
-                room_slot_ids,
-                reply,
-            } => {
-                let out = worker.settle_recycle_room(&uid, now, &room_slot_ids);
-                let _ = reply.send(out);
-            }
-            ShardRequest::BoostRecycleRoom {
-                uid,
-                now,
-                room_slot_id,
-                costs,
-                reply,
-            } => {
-                let out = worker.boost_recycle_room(&uid, now, &room_slot_id, &costs);
-                let _ = reply.send(out);
+            ShardRequest::Building { uid, now, command, reply } => {
+                let _ = reply.send(building::dispatch(&mut worker, &uid, now, command));
             }
             ShardRequest::AssignChar {
                 uid,
@@ -212,23 +178,6 @@ pub(super) fn run_shard(
             } => {
                 let out =
                     worker.edit_preset_queue(&uid, now, &room_slot_id, index, queue.as_deref());
-                let _ = reply.send(out);
-            }
-            ShardRequest::ChangeManufactureSolution {
-                uid,
-                now,
-                room_slot_id,
-                target_formula_id,
-                solution_count,
-                reply,
-            } => {
-                let out = worker.change_manufacture_solution(
-                    &uid,
-                    now,
-                    &room_slot_id,
-                    &target_formula_id,
-                    solution_count,
-                );
                 let _ = reply.send(out);
             }
             ShardRequest::BuildRoom {
@@ -340,45 +289,6 @@ pub(super) fn run_shard(
                 let out = worker.workshop_synthesis(&uid, now, &formula_id, times);
                 let _ = reply.send(out);
             }
-            ShardRequest::SettleSale {
-                uid,
-                now,
-                room_slot_ids,
-                reply,
-            } => {
-                let out = worker.settle_sale(&uid, now, &room_slot_ids);
-                let _ = reply.send(out);
-            }
-            ShardRequest::DeliveryOrder {
-                uid,
-                now,
-                slot_id,
-                order_id,
-                reply,
-            } => {
-                let out = worker.delivery_order(&uid, now, &slot_id, order_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::DeliveryBatchOrder {
-                uid,
-                now,
-                slot_list,
-                reply,
-            } => {
-                let out = worker.delivery_batch_order(&uid, now, &slot_list);
-                let _ = reply.send(out);
-            }
-            ShardRequest::AccelerateOrder {
-                uid,
-                now,
-                slot_id,
-                order_id,
-                cost,
-                reply,
-            } => {
-                let out = worker.accelerate_order(&uid, now, &slot_id, order_id, cost);
-                let _ = reply.send(out);
-            }
             ShardRequest::Clue {
                 uid,
                 now,
@@ -429,43 +339,6 @@ pub(super) fn run_shard(
             }
             ShardRequest::UpgradeDiyLevel { uid, now, reply } => {
                 let out = worker.upgrade_diy_level(&uid, now);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ChangeStrategy {
-                uid,
-                now,
-                slot_id,
-                strategy,
-                reply,
-            } => {
-                let out = worker.change_strategy(&uid, now, &slot_id, &strategy);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ChangeSaleSolution {
-                uid,
-                now,
-                slot_id,
-                strategy,
-                stock_limit,
-                reply,
-            } => {
-                let out = worker.change_sale_solution(
-                    &uid,
-                    now,
-                    &slot_id,
-                    strategy.as_deref(),
-                    stock_limit,
-                );
-                let _ = reply.send(out);
-            }
-            ShardRequest::DeleteOrder {
-                uid,
-                now,
-                slot_id,
-                order_id,
-                reply,
-            } => {
-                let out = worker.delete_order(&uid, now, &slot_id, order_id);
                 let _ = reply.send(out);
             }
             ShardRequest::WorkshopDecomposition {
@@ -522,16 +395,6 @@ pub(super) fn run_shard(
                     slot_id.as_deref(),
                     locked,
                 );
-                let _ = reply.send(out);
-            }
-            ShardRequest::AccelerateSolution {
-                uid,
-                now,
-                slot_id,
-                cost,
-                reply,
-            } => {
-                let out = worker.accelerate_solution(&uid, now, &slot_id, cost);
                 let _ = reply.send(out);
             }
             ShardRequest::UpgradeSpecialization {

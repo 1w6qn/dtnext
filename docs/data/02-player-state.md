@@ -1,6 +1,6 @@
 # 玩家状态：分区、delta 与持久化
 
-当前实现以 `crates/dtnext-state/src/lib.rs` 和 `slots.rs` 为准。历史存档字段表与内存估算见[旧清单](../archive/common-docs-2026-11-17/data/02-player-state.md)，具体样本见 [02b-save-shape](02b-save-shape.md)。
+分区与槽树由 `dtnext-state` 管理，客户端增量由 [delta.rs](../../crates/dtnext-state/src/delta.rs) 编码并消费。历史存档字段表与内存估算见[旧清单](../archive/common-docs-2026-11-17/data/02-player-state.md)，具体样本见 [02b-save-shape](02b-save-shape.md)。
 
 ## 表示与归属
 
@@ -18,7 +18,8 @@
 | 导入种子或存档 | `from_save_json`、`from_save_shared` |
 | 准备一次候选状态 | `fork` |
 | 输出客户端全量 | `user_bytes` |
-| 消费本次客户端变化 | `take_delta_json`、`take_delta_json_with_forced` |
+| 消费本次客户端变化 | `take_delta_json` 输出完整增量，`take_delta_fields` 为已有响应提供字段并支持指定必发路径 |
+| 同步基建 | `write_building_delta_fields` 直接向响应写入完整 `building`、`event.building` 和待发变化，同时返回该增量能否缓存 |
 | 清客户端脏位 | `clear_dirty` |
 | 提取落库数据 | `take_persist_partitions`、`take_full_partitions` |
 | 删除字段 | `remove_value`、`remove_value_with_delta`，按是否需要客户端删除投影选择 |
@@ -29,7 +30,7 @@
 
 客户端 delta 描述本次响应的变化，输出后会消费；持久化脏位描述尚需写入状态库的分区。两者分别维护，`clear_dirty` 或发送响应不能替代落库。
 
-通常只标记改动路径；整分区确实被替换时才使用整分区标记。读写后的客户端投影与落库由各自路径处理。
+基建同步和普通响应共用删除投影。同一父路径的删除键在 `deleted` 中合为数组。响应夹带一次性删除或其他分区的增量时，分片只向本次请求发送这份响应。
 
 ## 隐藏分区 dnExt
 

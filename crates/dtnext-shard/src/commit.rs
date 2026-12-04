@@ -27,19 +27,6 @@ fn initialize_current_building_skill_scope(
     .map_err(anyhow_to_shard)
 }
 
-fn is_stationed_instance(player: &mut PlayerState, target: i64) -> bool {
-    player
-        .object_keys(&["building", "roomSlots"])
-        .unwrap_or_default()
-        .iter()
-        .any(|slot| {
-            player
-                .get(&["building", "roomSlots", slot, "charInstIds"])
-                .and_then(|ids| ids.as_array().cloned())
-                .is_some_and(|ids| ids.iter().any(|id| id.as_i64() == Some(target)))
-        })
-}
-
 impl ShardWorker {
     pub(super) fn commit_staged_request<T>(
         &mut self,
@@ -108,7 +95,7 @@ impl ShardWorker {
             uid,
             move |staged, package| {
                 let original = staged.player.fork();
-                let stationed = is_stationed_instance(&mut staged.player, char_inst_id);
+                let stationed = building::is_stationed_instance(&mut staged.player, char_inst_id);
                 let before_scope = staged.player.version();
                 if stationed && package.is_some() {
                     initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
@@ -420,7 +407,7 @@ impl ShardWorker {
             uid,
             move |staged, package| {
                 let should_initialize =
-                    scope_inst.is_none_or(|inst| is_stationed_instance(&mut staged.player, inst));
+                    scope_inst.is_none_or(|inst| building::is_stationed_instance(&mut staged.player, inst));
                 let original = staged.player.fork();
                 let before_scope = staged.player.version();
                 if should_initialize && package.is_some() {

@@ -6,6 +6,22 @@ use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::char_growth::with_building_growth;
+use dtnext_state::PlayerState;
+
+pub(crate) fn apply_char_template(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    char_inst_id: i64,
+    template_id: &str,
+) -> Result<bool, dtnext_rules::RuleError> {
+    let outcome = dtnext_rules::change_char_template(state, package, char_inst_id, template_id)?;
+    if outcome.changed {
+        if let (Some(package), Some(clock)) = (package, dtnext_rules::accrue::building_clock(state)) {
+            dtnext_rules::recompute_char_scales_at(state, Some(package), clock)?;
+        }
+    }
+    Ok(outcome.changed)
+}
 
 impl PlayerWorker {
     /// 模块 #5：/charBuild/setDefaultSkill 的规则处理（默认技能 / -1 清空）。
@@ -84,26 +100,11 @@ impl PlayerWorker {
         template_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::change_char_template(
-            &mut self.player,
-            package,
-            char_inst_id,
-            template_id,
-        )
-        .map_err(ShardError::from)?;
-        if outcome.changed {
-            if let (Some(package), Some(now)) = (
-                package,
-                dtnext_rules::accrue::building_clock(&mut self.player),
-            ) {
-                dtnext_rules::recompute_char_scales_at(&mut self.player, Some(package), now)
-                    .map_err(ShardError::from)?;
-            }
-        }
+        let changed = apply_char_template(&mut self.player, package, char_inst_id, template_id)?;
         tracing::info!(
             char_inst_id,
             template = %template_id,
-            changed = outcome.changed,
+            changed,
             "changeCharTemplate"
         );
         let part = self.take_delta_part();

@@ -4,10 +4,11 @@
 
 use super::*;
 pub use dtnext_rules::act12side::Action as Act12SideCommand;
-use dtnext_rules::grant::RewardBundle;
 use dtnext_rules::vec_break::Version as VecBreakVersion;
 
+mod building;
 mod rlv2;
+pub use building::{parse_recycle_cost_items, BuildingCommand};
 pub use rlv2::{Rlv2Command, Rlv2SarkazCommand};
 
 pub struct NativeQuestAssist {
@@ -45,21 +46,6 @@ pub enum Act24SideCommand {
         data: Option<String>,
         battle_data: Option<serde_json::Value>,
     },
-}
-
-/// 解码 RECYCLE 加速的 ItemBundle 列表；任一条目畸形时拒绝整批。
-pub fn parse_recycle_cost_items(value: &serde_json::Value) -> Option<Vec<RewardBundle>> {
-    value
-        .as_array()?
-        .iter()
-        .map(|item| {
-            Some(RewardBundle::new(
-                item.get("id")?.as_str()?,
-                item.get("count")?.as_i64()?,
-                item.get("type")?.as_str()?,
-            ))
-        })
-        .collect()
 }
 
 /// 邮件附件入账条目（reactor → shard；与 rules::RewardBundle 同形）。
@@ -346,32 +332,10 @@ pub enum ShardRequest {
         ts: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #2：基建同步（时间线 tick + 完整 building + 独立字节缓存）。
-    BuildingSync {
-        uid: String,
-        ts: i64,
-        accept_gzip: bool,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：制造站结算（产出换物品、扣材料/金币、免费配方补货）。
-    SettleManufacture {
+    Building {
         uid: String,
         now: i64,
-        room_slot_ids: Vec<String>,
-        supplement: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    SettleRecycleRoom {
-        uid: String,
-        now: i64,
-        room_slot_ids: Vec<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    BoostRecycleRoom {
-        uid: String,
-        now: i64,
-        room_slot_id: String,
-        costs: Vec<RewardBundle>,
+        command: BuildingCommand,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：房间交互（干员派驻/换班；WAL op=5）。
@@ -428,15 +392,6 @@ pub enum ShardRequest {
         room_slot_id: String,
         index: Option<i64>,
         queue: Option<Vec<i64>>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：更换制造方案（先结算已产出再切配方；WAL op=7）。
-    ChangeManufactureSolution {
-        uid: String,
-        now: i64,
-        room_slot_id: String,
-        target_formula_id: String,
-        solution_count: i64,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：建造房间（成本/解锁/电力校验 + 建造计时；WAL op=8）。
@@ -526,37 +481,6 @@ pub enum ShardRequest {
         times: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #2：贸易站结算（结算每个房间的全部库存订单；WAL op=23）。
-    SettleSale {
-        uid: String,
-        now: i64,
-        room_slot_ids: Vec<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：交付单笔贸易订单（按 instId，缺省队首；WAL op=24）。
-    DeliveryOrder {
-        uid: String,
-        now: i64,
-        slot_id: String,
-        order_id: Option<i64>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：批量交付贸易订单（每个房间全部库存；WAL op=25）。
-    DeliveryBatchOrder {
-        uid: String,
-        now: i64,
-        slot_list: Vec<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：无人机加速贸易订单（消耗 labor 后立即结算；WAL op=26）。
-    AccelerateOrder {
-        uid: String,
-        now: i64,
-        slot_id: String,
-        order_id: Option<i64>,
-        cost: Option<i64>,
-        reply: oneshot::Sender<ShardResult>,
-    },
     /// 模块 #2：会客室/线索（11 个端点共用；WAL op=27，payload 带 op + 参数）。
     Clue {
         uid: String,
@@ -610,31 +534,6 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #2：/building/changeStrategy（WAL op=33）。
-    ChangeStrategy {
-        uid: String,
-        now: i64,
-        slot_id: String,
-        strategy: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：/building/changeSaleSolution（WAL op=34）。
-    ChangeSaleSolution {
-        uid: String,
-        now: i64,
-        slot_id: String,
-        strategy: Option<String>,
-        stock_limit: Option<i64>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：/building/deleteOrder（WAL op=35）。
-    DeleteOrder {
-        uid: String,
-        now: i64,
-        slot_id: String,
-        order_id: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
     /// 模块 #2：/building/workshopDecomposition（家具分解；WAL op=36）。
     WorkshopDecomposition {
         uid: String,
@@ -673,14 +572,6 @@ pub enum ShardRequest {
         lock_pos: Option<serde_json::Value>,
         slot_id: Option<String>,
         locked: Option<bool>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #2：/building/accelerateSolution（WAL op=41）。
-    AccelerateSolution {
-        uid: String,
-        now: i64,
-        slot_id: String,
-        cost: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 模块 #2：/building/upgradeSpecialization（WAL op=42）。
@@ -2654,11 +2545,8 @@ impl ShardRequest {
             Self::SyncData { uid, ts: now, .. }
             | Self::SyncStatus { uid, ts: now, .. }
             | Self::SyncPushMessage { uid, ts: now, .. }
-            | Self::BuildingSync { uid, ts: now, .. }
+            | Self::Building { uid, now, .. }
             | Self::EditNameCard { uid, now, .. }
-            | Self::SettleManufacture { uid, now, .. }
-            | Self::SettleRecycleRoom { uid, now, .. }
-            | Self::BoostRecycleRoom { uid, now, .. }
             | Self::AssignChar { uid, now, .. }
             | Self::BatchChangeWorkChar { uid, now, .. }
             | Self::BatchRestChar { uid, now, .. }
@@ -2666,7 +2554,6 @@ impl ShardRequest {
             | Self::AddPresetQueue { uid, now, .. }
             | Self::DeletePresetQueue { uid, now, .. }
             | Self::EditPresetQueue { uid, now, .. }
-            | Self::ChangeManufactureSolution { uid, now, .. }
             | Self::BuildRoom { uid, now, .. }
             | Self::UpgradeRoom { uid, now, .. }
             | Self::CompleteUpgradeRoom { uid, now, .. }
@@ -2678,10 +2565,6 @@ impl ShardRequest {
             | Self::CleanRoomSlot { uid, now, .. }
             | Self::UseItem { uid, now, .. }
             | Self::WorkshopSynthesis { uid, now, .. }
-            | Self::SettleSale { uid, now, .. }
-            | Self::DeliveryOrder { uid, now, .. }
-            | Self::DeliveryBatchOrder { uid, now, .. }
-            | Self::AccelerateOrder { uid, now, .. }
             | Self::Clue { uid, now, .. }
             | Self::GainIntimacy { uid, now, .. }
             | Self::GainAllIntimacy { uid, now, .. }
@@ -2689,15 +2572,11 @@ impl ShardRequest {
             | Self::ConfirmPrivateDormIntimacy { uid, now, .. }
             | Self::GetAssistReport { uid, now, .. }
             | Self::UpgradeDiyLevel { uid, now, .. }
-            | Self::ChangeStrategy { uid, now, .. }
-            | Self::ChangeSaleSolution { uid, now, .. }
-            | Self::DeleteOrder { uid, now, .. }
             | Self::WorkshopDecomposition { uid, now, .. }
             | Self::ChangePresetName { uid, now, .. }
             | Self::SaveDiyPresetSolution { uid, now, .. }
             | Self::ChangeDiySolution { uid, now, .. }
             | Self::EditLockQueue { uid, now, .. }
-            | Self::AccelerateSolution { uid, now, .. }
             | Self::UpgradeSpecialization { uid, now, .. }
             | Self::CompleteUpgradeSpecialization { uid, now, .. }
             | Self::SetPushFlag { uid, now, .. }

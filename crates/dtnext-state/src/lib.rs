@@ -13,6 +13,7 @@
 //! 尚未做的事：52 个分区的完整生成式结构体（docs/design.md §5.4-5.6），当前只把
 //! 端点真正读写到的标量类型化（整型叶子），数组/嵌套自由形态仍以原始字节透传。
 
+mod delta;
 mod slots;
 
 use std::collections::HashMap;
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-use slots::{encode_key_json, split_top_object, DeltaNode, Obj, SplitData, Val};
+use slots::{encode_key_json, split_top_object, Obj, SplitData, Val};
 
 /// 分区未修改时的数据来源。
 #[derive(Clone)]
@@ -367,126 +368,6 @@ impl PlayerState {
         self.user_bytes().to_vec()
     }
 
-    /// 增量 {"playerDataDelta":{"modified":{分区:嵌套补丁},"deleted":{}}}。
-    ///
-    /// 只包含脏路径的当前值（旧实现 patchesToObject 同形状），而不是整个分区；
-    /// 分区被整体替换时（whole）才下发完整分区。无脏分区返回 None，读取即清空。
-    pub fn take_delta_json(&mut self) -> Option<String> {
-        self.take_delta_json_with_forced(&[])
-    }
-
-    /// 生成增量；forced 中的路径即使未标脏也强制下发当前值。
-    ///
-    /// forced 元素为完整路径：单元素 = 整分区（下发完整分区字节），
-    /// 多元素 = 分区内路径。用于 building/sync 这类"响应恒带某些字段"的端点
-    /// （modified.building 与 modified.event.building 必须每次都出现）。
-    /// 读取即清空脏标记；无脏分区且 forced 为空时返回 None。
-    pub fn take_delta_json_with_forced(&mut self, forced: &[&[&str]]) -> Option<String> {
-        let dirty = self.parts.iter().any(|part| part.dirty);
-        let deleted_paths = std::mem::take(&mut self.deleted);
-        if !dirty && forced.is_empty() && deleted_paths.is_empty() {
-            return None;
-        }
-        let mut node = DeltaNode::default();
-        for i in 0..self.parts.len() {
-            if !self.parts[i].dirty || self.parts[i].key == EXT_PARTITION {
-                continue;
-            }
-            let part = &mut self.parts[i];
-            if part.whole {
-                node.insert(&[part.key.clone()], part.encoded());
-                continue;
-            }
-            let key = part.key.clone();
-            let paths = std::mem::take(&mut part.paths);
-            let Ok(tree) = part.tree_ref() else {
-                continue;
-            };
-            for segments in &paths {
-                let Some(bytes) = tree.value_bytes(segments) else {
-                    continue;
-                };
-                let mut path = Vec::with_capacity(segments.len() + 1);
-                path.push(key.clone());
-                path.extend(segments.iter().cloned());
-                node.insert(&path, bytes);
-            }
-        }
-        // forced 路径：先收集字节再插入，避免与 parts 的可变借用重叠。
-        let mut extra: Vec<(Vec<String>, Vec<u8>)> = Vec::with_capacity(forced.len());
-        for path in forced {
-            let Some((head, rest)) = path.split_first() else {
-                continue;
-            };
-            let Some(&idx) = self.index.get(*head) else {
-                continue;
-            };
-            let part = &mut self.parts[idx];
-            let mut full = Vec::with_capacity(rest.len() + 1);
-            full.push(part.key.clone());
-            if rest.is_empty() {
-                extra.push((full, part.encoded()));
-                continue;
-            }
-            let rest_owned: Vec<String> = rest.iter().map(|seg| (*seg).to_string()).collect();
-            let Ok(tree) = part.tree_ref() else {
-                continue;
-            };
-            let Some(bytes) = tree.value_bytes(&rest_owned) else {
-                continue;
-            };
-            full.extend(rest_owned);
-            extra.push((full, bytes));
-        }
-        for (path, bytes) in extra {
-            node.insert(&path, bytes);
-        }
-        // 官方删除投影：路径对到父对象，叶子数组列出要删除的兄弟键，例如
-        // {"rlv2":{"current":{"player":{"zoneReward":["RELIC"]}}}}。
-        let mut grouped: Vec<(Vec<String>, Vec<String>)> = Vec::new();
-        for path in deleted_paths {
-            let Some((leaf, parent)) = path.split_last() else {
-                continue;
-            };
-            if parent.is_empty() {
-                continue;
-            }
-            match grouped.iter_mut().find(|(keys, _)| keys == parent) {
-                Some((_, leaves)) => leaves.push(leaf.clone()),
-                None => grouped.push((parent.to_vec(), vec![leaf.clone()])),
-            }
-        }
-        let mut deleted_node = DeltaNode::default();
-        for (parent, leaves) in grouped {
-            let Ok(bytes) = serde_json::to_vec(&leaves) else {
-                continue;
-            };
-            deleted_node.insert(&parent, bytes);
-        }
-        for part in &mut self.parts {
-            part.dirty = false;
-            part.whole = false;
-            part.paths.clear();
-        }
-        let mut out = Vec::with_capacity(64);
-        out.extend_from_slice(b"{\"playerDataDelta\":{\"modified\":");
-        node.encode(&mut out);
-        out.extend_from_slice(b",\"deleted\":");
-        deleted_node.encode(&mut out);
-        out.extend_from_slice(b"}}");
-        Some(String::from_utf8(out).expect("delta is utf8"))
-    }
-
-    /// 全量响应后清脏（全量状态已覆盖客户端视图）。
-    pub fn clear_dirty(&mut self) {
-        for part in &mut self.parts {
-            part.dirty = false;
-            part.whole = false;
-            part.paths.clear();
-        }
-        self.deleted.clear();
-    }
-
     /// 仍以原始/共享字节保存的分区数（诊断与内存预算用）。
     pub fn raw_partitions(&self) -> usize {
         self.parts.iter().filter(|part| part.raw.is_some()).count()
@@ -643,59 +524,6 @@ impl PlayerState {
         let mut keys: Vec<String> = obj.keys().map(str::to_string).collect();
         keys.sort();
         Some(keys)
-    }
-
-    /// 指定分区已标脏的叶子路径（None = 分区不存在）。
-    pub fn dirty_paths(&self, key: &str) -> Option<Vec<Vec<String>>> {
-        let idx = *self.index.get(key)?;
-        Some(self.parts[idx].paths.clone())
-    }
-
-    /// 指定分区是否被整体替换（delta 需要下发完整分区）。
-    pub fn partition_is_whole(&self, key: &str) -> bool {
-        match self.index.get(key) {
-            Some(&idx) => self.parts[idx].whole,
-            None => false,
-        }
-    }
-
-    /// 追加除 exclude 之外的脏路径（顶层条目，不含外层花括号）。
-    ///
-    /// 被排除以外的分区若被整体替换（whole）返回 None，调用方退回通用路径。
-    /// 成功时清空被写入分区的脏标记（被排除分区保持原样）。
-    pub fn append_other_dirty_entries(
-        &mut self,
-        exclude: &[&str],
-        out: &mut Vec<u8>,
-    ) -> Option<()> {
-        let mut node = DeltaNode::default();
-        let mut wrote = false;
-        for part in &mut self.parts {
-            if !part.dirty || exclude.contains(&part.key.as_str()) {
-                continue;
-            }
-            if part.whole {
-                return None;
-            }
-            let key = part.key.clone();
-            let paths = std::mem::take(&mut part.paths);
-            let tree = part.tree_ref().ok()?;
-            for segments in &paths {
-                let Some(bytes) = tree.value_bytes(segments) else {
-                    continue;
-                };
-                let mut path = Vec::with_capacity(segments.len() + 1);
-                path.push(key.clone());
-                path.extend(segments.iter().cloned());
-                node.insert(&path, bytes);
-                wrote = true;
-            }
-            part.dirty = false;
-        }
-        if wrote {
-            node.encode_entries(out);
-        }
-        Some(())
     }
 
     /// 把指定分区的完整 JSON 字节追加到 out（未改时直拷原始/共享字节）；

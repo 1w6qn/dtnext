@@ -6,10 +6,11 @@ mod operators;
 mod progression;
 mod sync;
 
+pub(super) use operators::apply_char_template;
+
 use crate::ShardError;
 use anyhow::Result;
 use bytes::Bytes;
-use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use std::sync::Arc;
@@ -76,28 +77,12 @@ impl PlayerWorker {
         serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
     }
 
-    /// 取出 delta 的 **内层**（去掉 `{"playerDataDelta":{` 与结尾 `}}`），供契约生成的
-    /// `response::*_body`（`Part::Delta`）重新拼信封；无脏分区时给空增量。
     pub(super) fn take_delta_part(&mut self) -> String {
-        match self.player.take_delta_json() {
-            Some(json) => delta_part(&json).unwrap_or_else(|| {
-                tracing::warn!("unexpected delta shape; falling back to empty delta");
-                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
-            }),
-            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
-        }
+        self.player.take_delta_fields(&[])
     }
 
-    /// 同 `take_delta_part`，但把 forced 路径一起强制下发（即使是未标脏的整节）。
-    /// 官方 gameSettle 响应必须带 current 全量与 outer.<theme> 五节。
     pub(super) fn take_delta_part_with_forced(&mut self, forced: &[&[&str]]) -> String {
-        match self.player.take_delta_json_with_forced(forced) {
-            Some(json) => delta_part(&json).unwrap_or_else(|| {
-                tracing::warn!("unexpected forced delta shape; falling back to empty delta");
-                String::from_utf8_lossy(EMPTY_DELTA).into_owned()
-            }),
-            None => String::from_utf8_lossy(EMPTY_DELTA).into_owned(),
-        }
+        self.player.take_delta_fields(forced)
     }
 }
 

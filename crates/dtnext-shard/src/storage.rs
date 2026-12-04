@@ -366,7 +366,7 @@ impl ShardStore {
         context: &replay::Context<'_>,
         uid: &str,
     ) -> Result<PlayerState> {
-        let package = context.package;
+        let package = context.package();
         let loaded = self
             .db
             .load_player(uid)

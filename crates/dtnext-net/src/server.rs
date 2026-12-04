@@ -132,6 +132,9 @@ mod multiplay_v3_routes;
 #[path = "multiplay_verify2_routes.rs"]
 mod multiplay_verify2_routes;
 
+#[path = "building_routes.rs"]
+mod building_routes;
+
 #[path = "rlv2_routes.rs"]
 mod rlv2_routes;
 #[path = "sandbox_v2_routes.rs"]
@@ -979,8 +982,8 @@ async fn handle_inner(
                 },
             )
             .await
-        }        Handler::Login => {
-            // body 描述与字段提取来自契约（contracts/endpoints.json 的 body 段）。
+        }
+        Handler::Login => {
             let token = dtnext_contract::request::LoginRequest::parse(&body)
                 .ok()
                 .and_then(|req| req.token)
@@ -1043,71 +1046,23 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::BuildingSync => {
-            let ts = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuildingSync {
-                uid: uid_for_shard,
-                ts,
-                accept_gzip,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::SettleManufacture => {
-            let Some(req) =
-                dtnext_contract::request::BuildingSettleManufactRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleManufacture {
-                uid: uid_for_shard,
-                now,
-                room_slot_ids: req.room_slot_ids.unwrap_or_default(),
-                supplement: req.supplement.unwrap_or(0),
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::SettleRecycleRoom => {
-            let Ok(req) = dtnext_contract::request::BuildingSettleRecycleRequest::parse(&body)
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleRecycleRoom {
-                uid: uid_for_shard,
-                now,
-                room_slot_ids: req.room_slot_id_list,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::BoostRecycleRoom => {
-            let Ok(req) = dtnext_contract::request::BuildingBoostRecycleRequest::parse(&body)
-            else {
-                return Ok(bad_request());
-            };
-            let Some(costs) = dtnext_shard::parse_recycle_cost_items(&req.cost_item_list) else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BoostRecycleRoom {
-                uid: uid_for_shard,
-                now,
-                room_slot_id: req.room_slot_id,
-                costs,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
+        Handler::BuildingSync
+        | Handler::SettleManufacture
+        | Handler::ChangeManufactureSolution
+        | Handler::AccelerateSolution
+        | Handler::SettleRecycleRoom
+        | Handler::BoostRecycleRoom
+        | Handler::SettleSale
+        | Handler::DeliveryOrder
+        | Handler::DeliveryBatchOrder
+        | Handler::AccelerateOrder
+        | Handler::ChangeStrategy
+        | Handler::ChangeSaleSolution
+        | Handler::DeleteOrder => {
+            building_routes::dispatch(
+                handler,
+                building_routes::Context { state: &state, uid: &uid, body: &body, clock, status: endpoint.status, accept_gzip },
+            ).await
         }
         Handler::BuildRoom => {
             let Some(req) = dtnext_contract::request::BuildingBuildRoomRequest::parse(&body).ok()
@@ -1259,76 +1214,6 @@ async fn handle_inner(
                 uid: uid_for_shard,
                 now,
                 room_slot_id: req.room_slot_id,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::SettleSale => {
-            let Some(req) = dtnext_contract::request::BuildingSettleSaleRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SettleSale {
-                uid: uid_for_shard,
-                now,
-                room_slot_ids: req.room_slot_id_list.unwrap_or_default(),
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::DeliveryOrder => {
-            let Some(req) =
-                dtnext_contract::request::BuildingTradingDeliveryRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeliveryOrder {
-                uid: uid_for_shard,
-                now,
-                slot_id: req.slot_id,
-                order_id: req.order_id,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::DeliveryBatchOrder => {
-            let Some(req) =
-                dtnext_contract::request::BuildingDeliveryBatchOrderRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeliveryBatchOrder {
-                uid: uid_for_shard,
-                now,
-                slot_list: req.slot_list,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::AccelerateOrder => {
-            let Some(req) =
-                dtnext_contract::request::BuildingTradingLaborAccelRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AccelerateOrder {
-                uid: uid_for_shard,
-                now,
-                slot_id: req.slot_id,
-                order_id: req.order_id,
-                cost: req.cost,
                 reply,
             })
             .await;
@@ -1629,60 +1514,6 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ChangeStrategy => {
-            let Some(req) =
-                dtnext_contract::request::BuildingTradingChangeStrategyRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeStrategy {
-                uid: uid_for_shard,
-                now,
-                slot_id: req.slot_id,
-                strategy: req.strategy,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ChangeSaleSolution => {
-            let Some(req) = dtnext_contract::request::BuildingChangeShopRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeSaleSolution {
-                uid: uid_for_shard,
-                now,
-                slot_id: req.room_slot_id,
-                strategy: req.target_formula_id,
-                stock_limit: req.solution_count,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::DeleteOrder => {
-            let Some(req) =
-                dtnext_contract::request::BuildingTradingDeleteOrderRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeleteOrder {
-                uid: uid_for_shard,
-                now,
-                slot_id: req.slot_id,
-                order_id: req.order_id,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
         Handler::WorkshopDecomposition => {
             let Some(req) =
                 dtnext_contract::request::BuildingWorkshopDecompositionRequest::parse(&body).ok()
@@ -1783,24 +1614,6 @@ async fn handle_inner(
                 lock_pos,
                 slot_id: req.slot_id,
                 locked: req.locked,
-                reply,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::AccelerateSolution => {
-            let Some(req) =
-                dtnext_contract::request::BuildingManufactLaborAccelRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AccelerateSolution {
-                uid: uid_for_shard,
-                now,
-                slot_id: req.slot_id,
-                cost: req.cost,
                 reply,
             })
             .await;
@@ -2056,28 +1869,6 @@ async fn handle_inner(
             })
             .await;
             // 参考实现 200 + delta（routes.ts:569）。
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ChangeManufactureSolution => {
-            let Some(req) =
-                dtnext_contract::request::BuildingChangeManufactRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::ChangeManufactureSolution {
-                    uid: uid_for_shard,
-                    now,
-                    room_slot_id: req.room_slot_id,
-                    target_formula_id: req.target_formula_id,
-                    solution_count: req.solution_count,
-                    reply,
-                }
-            })
-            .await;
-            // 参考实现用 200 + {change, ...delta}。
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UseItem => {
