@@ -8,6 +8,7 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::activities::sidestory::stage_cleared as cleared;
 use crate::ext::{ext_get, ext_set};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::GrantedItem;
@@ -160,13 +161,6 @@ where
 
 fn saved_path(edition: &str) -> [&str; 3] {
     ["activity", KIND, edition]
-}
-
-fn cleared(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
 }
 
 fn limit_reached(progress: &Progress, data: &Investigation) -> bool {

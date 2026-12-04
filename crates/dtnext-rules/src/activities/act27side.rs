@@ -96,10 +96,7 @@ fn mark_announced(state: &mut PlayerState, id: &str, key: &str) -> Result<bool, 
 }
 
 pub(crate) fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
-        >= 2
+    crate::activities::sidestory::stage_cleared(state, stage)
 }
 
 fn supply_json() -> Value {

@@ -6,6 +6,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::sidestory::stage_cleared as stage_clear;
 use crate::RuleError;
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
 
@@ -51,19 +52,7 @@ pub enum Command {
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    let end_field = if reward_period {
-        "RewardEndTime"
-    } else {
-        "EndTime"
-    };
-    [RERUN, ORIGINAL].into_iter().find(|id| {
-        package
-            .record("activity_table", "BasicInfo", id)
-            .is_some_and(|row| {
-                matches!((row.i64("StartTime"), row.i64(end_field)),
-                (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
-            })
-    })
+    crate::activities::sidestory::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
 }
 
 pub fn stage_belongs(id: &str) -> bool {
@@ -90,13 +79,6 @@ fn context(state: &mut PlayerState, package: &Package, now: i64) -> Option<&'sta
     }
     edition_at(package, now, true)
         .or_else(|| (retro_available(package, now) && retro_unlocked(state)).then_some(RETRO))
-}
-
-fn stage_clear(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
 }
 
 fn ensure(state: &mut PlayerState, path: &[&str], default: Value) -> Result<(), RuleError> {

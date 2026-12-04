@@ -10,6 +10,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::sidestory::stage_state;
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{RewardBundle, grant_rewards, grant_rewards_with_chars};
@@ -101,12 +102,6 @@ fn archive_open(state: &mut PlayerState, package: &Package, now: i64) -> bool {
         && state
             .get(&["retro", "block", ARCHIVE_ID, "open"])
             .is_some_and(|open| open.as_bool() == Some(true) || open.as_i64() == Some(1))
-}
-
-fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
 }
 
 fn owned(state: &mut PlayerState, id: &str) -> i64 {

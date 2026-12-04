@@ -14,13 +14,7 @@ const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 
 pub(crate) fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    [ORIGINAL, RERUN].into_iter().find(|&id| {
-        let end_field = if rewards { "RewardEndTime" } else { "EndTime" };
-        package.record(TABLE, "BasicInfo", id).is_some_and(|row| {
-            matches!((row.i64("StartTime"), row.i64(end_field)),
-                (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
-        })
-    })
+    crate::activities::sidestory::edition_at(package, now, rewards, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {

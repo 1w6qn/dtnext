@@ -2,6 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::sidestory::stage_cleared as cleared;
 use crate::template_trap::{trap_count, valid_template_squad};
 use crate::{RewardBundle, RuleError};
 
@@ -33,10 +34,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 fn in_window(package: &Package, now: i64, end_field: &str) -> bool {
-    package.record(TABLE, "BasicInfo", ID).is_some_and(|info| {
-        matches!((info.i64("StartTime"), info.i64(end_field)),
-            (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
-    })
+    crate::activities::sidestory::in_window(package, ID, now, end_field)
 }
 
 pub fn playing(package: &Package, now: i64) -> bool {
@@ -45,13 +43,6 @@ pub fn playing(package: &Package, now: i64) -> bool {
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
     in_window(package, now, "RewardEndTime")
-}
-
-fn cleared(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
 }
 
 pub fn unlocked(state: &mut PlayerState) -> bool {

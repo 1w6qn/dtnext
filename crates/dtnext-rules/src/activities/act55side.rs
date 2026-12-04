@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
+use crate::activities::sidestory::stage_cleared as passed;
 use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::battle::{self, COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
+use crate::battle::{COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER};
 use crate::grant::grant_rewards_with_chars;
 
 use content::{ACTIVITY_TYPE as TYPE, Activity, Paper};
@@ -129,25 +130,13 @@ fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for id in ["act55side_st01", "act55side_ex01", "act55side_s01"] {
-        let path = ["dungeon", "stages", id];
-        if !state.contains(&path)
-            && stage_open(package, id, now)
-            && battle::resolve_stage_at(package, id, now).is_some_and(|stage| {
-                battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
-            })
-        {
-            state.set_value(&path, battle::default_stage_state(id))?;
-        }
-    }
-    Ok(())
-}
-
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or(0)
-        >= 2
+    crate::activities::sidestory::seed_stage_entries(
+        state,
+        package,
+        now,
+        ["act55side_st01", "act55side_ex01", "act55side_s01"],
+        |_, id| stage_open(package, id, now),
+    )
 }
 
 fn refresh_activity(

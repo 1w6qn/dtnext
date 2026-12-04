@@ -4,6 +4,7 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::sidestory::stage_cleared as passed;
 use crate::battle::{
     self, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
 };
@@ -51,17 +52,8 @@ fn ordered_rows(list: List<'_>) -> Option<Vec<Record<'_>>> {
 }
 
 pub fn active(package: &Package, now: i64, reward_period: bool) -> bool {
-    package
-        .record(ACTIVITY_TABLE, "BasicInfo", ID)
-        .is_some_and(|row| {
-            let end_key = if reward_period {
-                "RewardEndTime"
-            } else {
-                "EndTime"
-            };
-            matches!((row.i64("StartTime"), row.i64(end_key)), (Some(start), Some(end))
-            if start > 0 && (start..=end).contains(&now))
-        })
+    let end_field = if reward_period { "RewardEndTime" } else { "EndTime" };
+    crate::activities::sidestory::in_window(package, ID, now, end_field)
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
@@ -76,13 +68,6 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
                 matches!((row.i64("StartTs"), row.i64("EndTs")), (Some(start), Some(end))
                 if (start..=end).contains(&now))
             })
-}
-
-fn passed(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
-        >= 2
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {

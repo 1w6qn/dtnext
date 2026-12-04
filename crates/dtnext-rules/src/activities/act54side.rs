@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
+use crate::activities::sidestory::stage_cleared as cleared;
 use crate::activities::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -197,13 +198,6 @@ fn config(package: &Package) -> Option<Activity<'_>> {
         spreads,
         final_reward,
     })
-}
-
-fn cleared(state: &mut PlayerState, stage: &str) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", stage, "state"])
-        .unwrap_or_default()
-        >= 2
 }
 
 fn load(saved: Option<&Value>) -> Result<Progress, RuleError> {

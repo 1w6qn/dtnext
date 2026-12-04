@@ -76,14 +76,9 @@ pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Stri
 fn schedule(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
     let info = package.record(TABLE, "BasicInfo", id)?;
     let activity_type = package.enum_name("enum__Torappu_ActivityType", info.i64("Type")?)?;
-    let start = info.i64("StartTime")?;
-    let end = info.i64("EndTime")?;
-    let reward_end = info.i64("RewardEndTime")?;
+    let (start, end, reward_end) = crate::activities::sidestory::validated_times(info)?;
     (activity_type == ACTIVITY_TYPE
-        && info.str("Id") == Some(id)
-        && start > 0
-        && start <= end
-        && end <= reward_end)
+        && info.str("Id") == Some(id))
         .then_some((start, end, reward_end))
 }
 

@@ -68,16 +68,11 @@ struct Schedule {
 fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let basic = package.record(TABLE, "BasicInfo", id)?;
     let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
+    let (start, end, _) = crate::activities::sidestory::validated_times(basic)?;
     // PC 2.7.71 的 Act29sideEntryTuningViewModel 在超过 EndTime 时关闭玩法入口。
     // 复刻的 act29sre_invest 跨日追踪也在 EndTime 截止。
     (activity_type == TYPE
-        && basic.str("Id") == Some(id)
-        && start > 0
-        && start <= end
-        && end <= reward_end)
+        && basic.str("Id") == Some(id))
         .then_some(Schedule { start, end })
 }
 

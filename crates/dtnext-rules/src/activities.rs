@@ -37,4 +37,5 @@ pub mod arkodc;
 pub mod default_activity;
 pub mod halfidle;
 pub mod open_server;
+mod sidestory;
 pub mod template_trap;
