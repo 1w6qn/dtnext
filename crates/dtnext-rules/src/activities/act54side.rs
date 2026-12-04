@@ -130,13 +130,7 @@ fn records(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
 
 fn config(package: &Package) -> Option<Activity<'_>> {
     let basic = package.record(TABLE, "BasicInfo", ID)?;
-    let row = package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")?
-        .table("Activity")?
-        .list("TypeAct54SideData")?;
-    let row = records(row)
-        .find(|entry| entry.str("Key") == Some(ID))?
-        .table("Value")?;
+    let row = crate::activities::tables::first_detail(package, "TypeAct54SideData", ID)?;
     let constants = row.table("ConstData")?;
     let entry = constants.str("DivinationUnlockStageId")?;
     let drop_zone = package

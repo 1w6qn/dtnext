@@ -8,7 +8,6 @@ use crate::grant::RewardBundle;
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT55SIDE";
 const ACTIVITY_TYPE_ID: i64 = 69;
 pub(super) const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Activity {
     pub id: String,
@@ -34,17 +33,14 @@ pub(super) struct Paper {
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let basic = basic_info(package, id)
         .ok_or_else(|| RuleError::bad_request("未知的战时新闻委员会活动"))?;
-    let detail = entries(package)
-        .and_then(|list| rows(list).find_map(|(key, value)| (key == id).then_some(value)))
+    let detail = editions(package)
+        .find_map(|(key, value)| (key == id).then_some(value))
         .ok_or_else(|| invalid_content(id))?;
     read_activity(package, id, basic, detail).ok_or_else(|| invalid_content(id))
 }
 
 pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, RuleError> {
-    let Some(list) = entries(package) else {
-        return Ok(None);
-    };
-    rows(list)
+    editions(package)
         .filter_map(|(id, detail)| {
             let basic = basic_info(package, id)?;
             let (start, end) = window(basic)?;
@@ -59,11 +55,8 @@ pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, Ru
         .transpose()
 }
 
-fn entries(package: &Package) -> Option<List<'_>> {
-    package
-        .root_record(TABLE, CLASS)?
-        .table("Activity")?
-        .list("TypeAct55SideData")
+fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
+    crate::activities::tables::detail_entries(package, "TypeAct55SideData")
 }
 
 pub(super) fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {

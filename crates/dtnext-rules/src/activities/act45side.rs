@@ -17,8 +17,6 @@ pub const MAIN_ENTRY: &str = "main_01-10";
 pub(crate) const SHOP_ID: &str = "shop_act45side";
 pub(crate) const COIN: &str = "act45side_token_puzzlepieces";
 const TYPE: &str = "TYPE_ACT45SIDE";
-const ACTIVITY_TABLE: &str = "activity_table";
-const ROOT: &str = "clz_Torappu_ActivityTable";
 const COIN_PATH: [&str; 4] = ["activity", TYPE, ID, "coin"];
 const SHOP_COIN_PATH: [&str; 3] = ["tshop", SHOP_ID, "coin"];
 const PLATFORM_PATH: [&str; 4] = ["activity", TYPE, ID, "platformUnlock"];
@@ -33,14 +31,7 @@ pub enum Action {
 }
 
 fn detail(package: &Package) -> Option<Record<'_>> {
-    let activity = package
-        .root_record(ACTIVITY_TABLE, ROOT)?
-        .table("Activity")?;
-    let rows = activity.list("TypeAct45SideData")?;
-    (0..rows.len())
-        .filter_map(|index| rows.table(index))
-        .find(|row| row.str("Key") == Some(ID))?
-        .table("Value")
+    crate::activities::tables::first_detail(package, "TypeAct45SideData", ID)
 }
 
 fn ordered_rows(list: List<'_>) -> Option<Vec<Record<'_>>> {

@@ -117,14 +117,7 @@ pub(crate) fn token_id(id: &str) -> Option<&'static str> {
 }
 
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let list = package
-        .root_record("activity_table", "clz_Torappu_ActivityTable")?
-        .table("Activity")?
-        .list("TypeAct5d0Data")?;
-    (0..list.len())
-        .filter_map(|index| list.table(index))
-        .find(|entry| entry.str("Key") == Some(id))?
-        .table("Value")
+    crate::activities::tables::first_detail(package, "TypeAct5d0Data", id)
 }
 
 fn init_points(state: &mut PlayerState, id: &str, token: &str) -> Result<(), RuleError> {

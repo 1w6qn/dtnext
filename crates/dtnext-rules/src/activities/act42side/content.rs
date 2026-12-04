@@ -68,17 +68,8 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule = schedule(package, id)
         .filter(|_| [ORIGINAL, RERUN].contains(&id))
         .ok_or_else(|| RuleError::bad_request("未知的制铳师之夜活动"))?;
-    package
-        .root_record(TABLE, "clz_Torappu_ActivityTable")
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("TypeAct42SideData"))
-        .and_then(|list| {
-            tables(list).flatten().find_map(|entry| {
-                (entry.str("Key") == Some(id))
-                    .then(|| entry.table("Value"))
-                    .flatten()
-            })
-        })
+    crate::activities::tables::detail_entries(package, "TypeAct42SideData")
+        .find_map(|(key, row)| (key == id).then_some(row))
         .and_then(|row| read(package, schedule, row))
         .ok_or_else(|| RuleError::internal(format!("制铳师之夜内容配置无效：{id}")))
 }

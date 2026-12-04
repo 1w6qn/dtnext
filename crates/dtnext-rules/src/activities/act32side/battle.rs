@@ -39,14 +39,7 @@ pub(super) fn seed_stage_entries(
 }
 
 fn detail(package: &Package) -> Option<Record<'_>> {
-    let rows = package
-        .root_record("activity_table", "clz_Torappu_ActivityTable")?
-        .table("Activity")?
-        .list("TypeAct9d0Data")?;
-    (0..rows.len())
-        .filter_map(|index| rows.table(index))
-        .find(|row| row.str("Key") == Some(ID))?
-        .table("Value")
+    crate::activities::tables::first_detail(package, "TypeAct9d0Data", ID)
 }
 
 pub(crate) fn adjust_drops(

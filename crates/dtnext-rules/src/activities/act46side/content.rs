@@ -4,8 +4,6 @@ use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT46SIDE";
-const ACTIVITY_TABLE: &str = "activity_table";
-const ACTIVITY_CLASS: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Activity {
     pub id: String,
@@ -40,13 +38,7 @@ pub(super) struct Stage {
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let basic = basic_info(package, id)
         .ok_or_else(|| RuleError::bad_request(format!("unknown Act46Side activity: {id}")))?;
-    let detail = details(package)
-        .and_then(|list| {
-            (0..list.len())
-                .filter_map(|index| list.table(index))
-                .find(|entry| entry.str("Key") == Some(id))
-        })
-        .and_then(|entry| entry.table("Value"))
+    let detail = crate::activities::tables::first_detail(package, "TypeAct46SideData", id)
         .ok_or_else(|| invalid_content(id))?;
     read_activity(package, id, basic, detail).ok_or_else(|| invalid_content(id))
 }
@@ -56,16 +48,7 @@ pub(super) fn times(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
 }
 
 fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let basic = package.record(ACTIVITY_TABLE, "BasicInfo", id)?;
-    let name = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
-    (name == ACTIVITY_TYPE && basic.str("Id") == Some(id)).then_some(basic)
-}
-
-fn details(package: &Package) -> Option<List<'_>> {
-    package
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
-        .table("Activity")?
-        .list("TypeAct46SideData")
+    crate::activities::tables::verified_basic(package, id, ACTIVITY_TYPE)
 }
 
 fn read_activity(

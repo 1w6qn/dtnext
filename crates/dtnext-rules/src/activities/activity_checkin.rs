@@ -75,9 +75,7 @@ fn dict_int_entry<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Recor
 }
 
 fn detail<'a>(package: &'a Package, field: &str, key: &str) -> Option<Record<'a>> {
-    let root = package.root_record(TABLE, ROOT_CLASS)?;
-    let activity = root.table("Activity")?;
-    dict_value(activity, field, key)
+    crate::activities::tables::first_detail(package, field, key)
 }
 
 fn activity_type(package: &Package, activity_id: &str) -> Result<String, RuleError> {

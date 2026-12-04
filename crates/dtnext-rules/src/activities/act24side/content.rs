@@ -13,7 +13,6 @@ pub(super) const RERUN: &str = "act24sre";
 pub(super) const IDS: [&str; 3] = [RERUN, ORIGINAL, COLLAB_SEQUEL];
 
 const TABLE: &str = "activity_table";
-const ROOT: &str = "clz_Torappu_ActivityTable";
 const ITEM_TYPE: &str = "enum__Torappu_ItemType";
 
 #[derive(Clone, Copy)]
@@ -148,14 +147,7 @@ fn read_hunt_entries(row: Record<'_>) -> Option<BTreeMap<&str, &str>> {
 }
 
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let entries = package
-        .root_record(TABLE, ROOT)?
-        .table("Activity")?
-        .list("TypeAct24SideData")?;
-    rows(entries)
-        .flatten()
-        .find(|entry| entry.str("Key") == Some(id))?
-        .table("Value")
+    crate::activities::tables::first_detail(package, "TypeAct24SideData", id)
 }
 
 fn read_activity<'a>(

@@ -5,6 +5,7 @@ use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::sidestory::ActivityPeriod;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::grant_rewards;
 use crate::{GrantedItem, RewardBundle, RuleError};
@@ -37,20 +38,16 @@ fn basic(package: &Package) -> Option<Record<'_>> {
         .then_some(record)
 }
 
-fn in_window(package: &Package, end_field: &str, now: i64) -> bool {
-    basic(package).is_some_and(|row| {
-        row.i64("StartTime")
-            .zip(row.i64(end_field))
-            .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
-    })
+fn in_window(package: &Package, period: ActivityPeriod, now: i64) -> bool {
+    basic(package).is_some_and(|row| period.contains(row, now))
 }
 
 pub fn playing(package: &Package, now: i64) -> bool {
-    in_window(package, "EndTime", now)
+    in_window(package, ActivityPeriod::Play, now)
 }
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
-    in_window(package, "RewardEndTime", now)
+    in_window(package, ActivityPeriod::Claim, now)
 }
 
 pub fn entered(state: &mut PlayerState) -> bool {
@@ -218,11 +215,8 @@ struct ShopGood {
 }
 
 fn configured_goods(package: &Package) -> Option<Vec<ShopGood>> {
-    let activity = package
-        .root_record("activity_table", "clz_Torappu_ActivityTable")?
-        .table("Activity")?;
-    let (_, detail) =
-        crate::act9d0::dictionary(activity, "DefaultActivityData").find(|(id, _)| *id == ID)?;
+    let (_, detail) = crate::activities::tables::detail_entries(package, "DefaultActivityData")
+        .find(|(id, _)| *id == ID)?;
     let list = detail.list("ShopList")?;
     if list.is_empty() {
         return None;

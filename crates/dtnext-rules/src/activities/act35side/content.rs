@@ -6,8 +6,6 @@ use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(super) const ACTIVITY_TYPE: &str = "TYPE_ACT35SIDE";
-const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Activity {
     pub id: String,
@@ -100,30 +98,18 @@ pub(super) fn active(package: &Package, now: i64) -> Result<Option<Activity>, Ru
 }
 
 fn schedule(package: &Package, id: &str) -> Option<Schedule> {
-    let basic = package.record(TABLE, "BasicInfo", id)?;
-    let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
+    let basic = crate::activities::tables::verified_basic(package, id, ACTIVITY_TYPE)?;
     let (start, end, reward_end) = crate::activities::sidestory::validated_times(basic)?;
-    (activity_type == ACTIVITY_TYPE
-        && basic.str("Id") == Some(id))
-        .then_some(Schedule {
-            start,
-            end,
-            reward_end,
-            is_replicate: basic.bool("IsReplicate").unwrap_or_default(),
-        })
+    Some(Schedule {
+        start,
+        end,
+        reward_end,
+        is_replicate: basic.bool("IsReplicate").unwrap_or_default(),
+    })
 }
 
 fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    package
-        .root_record(TABLE, CLASS)
-        .and_then(|root| root.table("Activity"))
-        .and_then(|activity| activity.list("TypeAct35SideData"))
-        .into_iter()
-        .flat_map(rows)
-        .filter_map(|entry| {
-            let entry = entry?;
-            Some((entry.str("Key")?, entry.table("Value")?))
-        })
+    crate::activities::tables::detail_entries(package, "TypeAct35SideData")
 }
 
 pub(super) fn passed_courses(

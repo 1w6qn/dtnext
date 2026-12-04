@@ -1,5 +1,8 @@
 use dtnext_data::{List, Package, Record};
 
+use crate::activities::sidestory::ActivityPeriod;
+pub(super) use crate::activities::tables::dictionary as dict;
+
 use super::{ORIGINAL, PERMANENT, RERUN, TYPE};
 
 const ACTIVITY: &str = "activity_table";
@@ -18,17 +21,6 @@ pub(super) fn car_constants(package: &Package) -> Option<Record<'_>> {
 
 pub(super) fn strings(list: List<'_>) -> impl Iterator<Item = &str> {
     (0..list.len()).filter_map(move |index| list.str(index))
-}
-
-pub(super) fn dict<'a>(
-    record: Record<'a>,
-    field: &str,
-) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    record.list(field).into_iter().flat_map(|list| {
-        (0..list.len())
-            .filter_map(move |i| list.table(i))
-            .filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
-    })
 }
 
 pub(super) fn equipment(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
@@ -55,14 +47,8 @@ pub(super) fn edition_row<'a>(package: &'a Package, id: &str) -> Option<Record<'
 }
 
 pub(super) fn edition_open(package: &Package, id: &str, now: i64, rewards: bool) -> bool {
-    let Some(row) = edition_row(package, id) else {
-        return false;
-    };
-    let end = if rewards { "RewardEndTime" } else { "EndTime" };
-    matches!(
-        (row.i64("StartTime"), row.i64(end)),
-        (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now)
-    )
+    let period = ActivityPeriod::from_rewards(rewards);
+    edition_row(package, id).is_some_and(|row| period.contains(row, now))
 }
 
 pub(super) fn retro_open(package: &Package, now: i64) -> bool {
@@ -73,8 +59,8 @@ pub(super) fn retro_open(package: &Package, now: i64) -> bool {
 }
 
 pub(super) fn residents<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let activity = activity_root(package)?.table("Activity")?;
-    dict(activity, "TypeAct20SideData").find_map(|(key, record)| (key == id).then_some(record))
+    crate::activities::tables::detail_entries(package, "TypeAct20SideData")
+        .find_map(|(key, row)| (key == id).then_some(row))
 }
 
 pub(super) fn random_part(part: &Record<'_>) -> bool {

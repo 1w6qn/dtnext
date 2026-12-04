@@ -11,7 +11,6 @@ pub(super) const MAIN_ENTRY: &str = "main_01-10";
 pub(super) const CHARMS: &str = "charm_table";
 pub(super) const CHARM_LIST: &str = "CharmList";
 const TABLE: &str = "activity_table";
-const CLASS: &str = "clz_Torappu_ActivityTable";
 
 pub(super) struct Window<'a> {
     pub start: i64,
@@ -36,14 +35,7 @@ pub(super) fn window<'a>(package: &'a Package, id: &str) -> Option<Window<'a>> {
 }
 
 pub(super) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
-    let rows = package
-        .root_record(TABLE, CLASS)?
-        .table("Activity")?
-        .list("TypeAct12SideData")?;
-    (0..rows.len())
-        .filter_map(|index| rows.table(index))
-        .find(|row| row.str("Key") == Some(id))?
-        .table("Value")
+    crate::activities::tables::first_detail(package, "TypeAct12SideData", id)
 }
 
 pub(super) fn constants<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
