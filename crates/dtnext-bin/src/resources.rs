@@ -32,10 +32,10 @@ pub async fn prepare(config: Option<&ResourceUpdateConfig>, pinned: Option<&str>
 fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<Release>> {
     let root = Path::new(&config.root);
     // 更新失败只能使用调用更新器之前已验证的版本，不能信任失败进程留下的新指针。
-    let previous = load_if_present(root)?;
+    let previous = resources::load_current_if_present(root)?;
     let release = if config.on_start {
         match run_updater(config) {
-            Ok(()) => load_if_present(root)?,
+            Ok(()) => resources::load_current_if_present(root)?,
             Err(error) if config.required => {
                 return Err(error).context("required resource update failed");
             }
@@ -63,18 +63,6 @@ fn prepare_blocking(config: &ResourceUpdateConfig) -> Result<Option<Release>> {
         tracing::info!(root = %root.display(), "no resource release; using legacy package and config sources");
     }
     Ok(release)
-}
-
-fn load_if_present(root: &Path) -> Result<Option<Release>> {
-    let current = root.join("current.json");
-    match std::fs::symlink_metadata(&current) {
-        Ok(_) => dtnext_data::resources::load_current(root)
-            .map(Some)
-            .with_context(|| format!("verify resource release from {}", current.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error)
-            .with_context(|| format!("inspect resource current pointer {}", current.display())),
-    }
 }
 
 fn updater_path(config: &ResourceUpdateConfig) -> Result<PathBuf> {

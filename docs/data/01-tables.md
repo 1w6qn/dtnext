@@ -33,6 +33,10 @@ data/pkg/<content_hash>/
 
 `schema.json` 与索引由索引步骤补充，不应仅凭目录存在就推断字段查询可用。工具会报告缺表，`build` 并非缺表即失败；需要判断某项能力时，看它实际依赖的表与索引。
 
+清单的 `tables` 记录每张表的来源、解码方式、文件路径和载荷 SHA-256。构建器按表名排序，将每张表的 `表名:解码方式:载荷哈希` 加换行后依次输入 SHA-256，十六进制结果即目录名 `content_hash`。索引步骤向同一清单补充 schema 和容器信息。资源更新器另用 `release.json` 文件字节的 SHA-256 作为资源发布 ID。[构建实现](../../tools/data-package/src/main.rs) · [资源发布](../resource-updates.md)
+
+每个可索引容器对应一份 DPI1 文件，同一张表可以有多个容器。32 字节小端头之后依次是记录偏移表、键偏移表和键字节池。两张偏移表各含 `count` 个 `u32`。清单记录生成的容器和文件，运行期通过表名与容器名选择索引。[DPI1 编解码](../../crates/dtnext-data/src/index/format.rs)
+
 卫戍协议共享与赛季结构可从匹配版本的 C# 类型声明补全 `activity_table` schema，再运行上述索引命令。脚本保留其他机制已有的 schema，覆盖 AutoChess 可达类型、嵌套版本字典和相关枚举。
 
 ```powershell
