@@ -26,9 +26,6 @@ pub const CHARACTER_TABLE: &str = "character_table";
 pub const CHARACTERS_CONTAINER: &str = "Characters";
 pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 
-/// 每日刷新边界：官方 04:00（UTC+8）→ epoch UTC 20:00，即 now + 4h 的 UTC 日界。
-pub const DAILY_REFRESH_OFFSET_SECS: i64 = 4 * 3600;
-
 fn current_group(package: &Package, now: i64) -> Option<(String, Record<'_>)> {
     let keys = package.keys(CHECKIN_TABLE, CHECKIN_GROUPS)?;
     for key in keys {
@@ -134,9 +131,7 @@ fn prepare_day(
     let legacy_marker = map.remove("checkInRefreshDay");
     let legacy_day = legacy_marker.as_ref().and_then(Value::as_i64);
     let stored_day = ext_get_i64(state, &["checkIn", "refreshDay"]).or(legacy_day);
-    let day = now
-        .saturating_add(DAILY_REFRESH_OFFSET_SECS)
-        .div_euclid(86400);
+    let day = crate::reset::game_day_key(now);
     if stored_day.is_some_and(|stored| stored > day) {
         return Err(RuleError::bad_request("签到时间早于已记录的游戏日"));
     }

@@ -29,7 +29,7 @@ pub(crate) fn queue(
     Ok(())
 }
 pub(crate) fn prune_board_receipts(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
-    let current_day = crate::social_credit::day_index(now);
+    let current_day = crate::reset::game_day_key(now);
     if ext_get(state,&["meetingBoard","receiptPruneDay"]).and_then(|v| v.as_i64()) != Some(current_day) {
         if let Some(Value::Object(mut receipts)) = ext_get(state,&["socialReceipts"]) {
             receipts.retain(|id,logged| {

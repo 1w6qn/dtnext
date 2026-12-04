@@ -23,9 +23,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::building_skills::{active_buffs_with_slot_selection, ActiveBuff};
-use crate::mood::{
-    read_building_ap, MAX_AP, MOOD_AP_PER_POINT,
-};
+use crate::mood::{read_building_ap, MAX_AP, MOOD_AP_PER_POINT};
+use crate::room_speed::room_slots_of;
 use crate::RuleError;
 
 const LOCAL_DORM_POINTS: &[&str] = &["building", "localDormPointsSince"];
@@ -41,7 +40,6 @@ pub fn enable_facility_level_scope(state: &mut PlayerState, now: i64) -> Result<
     }
     Ok(())
 }
-
 
 pub fn local_dorm_points_enabled(state: &mut PlayerState) -> bool {
     crate::ext::ext_get_i64(state, LOCAL_DORM_POINTS).is_some()
@@ -164,66 +162,6 @@ fn control_faction_term(description: &str) -> Option<String> {
     }
 }
 
-/// 控制中枢在岗干员里，每个「中枢内每有」术语的命中人数（按术语名单的名字匹配）。
-///
-/// 官方术语表（`gamedata_const.TermDescriptionDict`）给出名单；只在控制中枢成员的技能描述
-/// 真的含该句式时才解析名单（省掉热路径上逐干员读角色表）。
-fn control_factions(
-    state: &mut PlayerState,
-    package: &Package,
-    control_members: &[i64],
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    if control_members.is_empty() {
-        return out;
-    }
-    let mut terms: Vec<String> = Vec::new();
-    for inst in control_members {
-        for buff in active.get(inst).map(Vec::as_slice).unwrap_or(&[]) {
-            if !buff.description.contains("中枢内每有") {
-                continue;
-            }
-            if let Some(term) = control_faction_term(&buff.description) {
-                if !terms.contains(&term) {
-                    terms.push(term);
-                }
-            }
-        }
-    }
-    if terms.is_empty() {
-        return out;
-    }
-    let names: Vec<Option<String>> = control_members
-        .iter()
-        .map(|inst| {
-            let key = inst.to_string();
-            state
-                .get_str(&["troop", "chars", key.as_str(), "charId"])
-                .and_then(|char_id| {
-                    package
-                        .record("character_table", "Characters", &char_id)
-                        .and_then(|record| record.str("Name").map(str::to_string))
-                })
-        })
-        .collect();
-    for term in terms {
-        let members = crate::room_speed::term_member_names(package, &term);
-        if members.is_empty() {
-            continue;
-        }
-        let count = names
-            .iter()
-            .filter(|name| {
-                name.as_deref()
-                    .is_some_and(|name| members.iter().any(|member| member == name))
-            })
-            .count() as i64;
-        out.insert(term, count);
-    }
-    out
-}
-
 /// `每有 N 名<$cc.g.X>` 资源点技能里的派系术语；控制中枢专用句式由 control_faction_term 处理。
 fn external_faction_term(description: &str) -> Option<String> {
     if description.contains("中枢内每有") || description.contains("宿舍和活动室以外") {
@@ -241,57 +179,6 @@ fn external_faction_term(description: &str) -> Option<String> {
     }
 }
 
-/// 非控制中枢在岗干员里的派系术语命中人数。
-fn external_factions(
-    state: &mut PlayerState,
-    package: &Package,
-    members: &[i64],
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-) -> HashMap<String, i64> {
-    let mut terms = Vec::new();
-    for buffs in active.values() {
-        for buff in buffs {
-            if let Some(term) = external_faction_term(&buff.description) {
-                if !terms.contains(&term) {
-                    terms.push(term);
-                }
-            }
-        }
-    }
-    if terms.is_empty() || members.is_empty() {
-        return HashMap::new();
-    }
-    let names: Vec<Option<String>> = members
-        .iter()
-        .map(|inst| {
-            let key = inst.to_string();
-            state
-                .get_str(&["troop", "chars", key.as_str(), "charId"])
-                .and_then(|char_id| {
-                    package
-                        .record("character_table", "Characters", &char_id)
-                        .and_then(|record| record.str("Name").map(str::to_string))
-                })
-        })
-        .collect();
-    terms
-        .into_iter()
-        .filter_map(|term| {
-            let term_members = crate::room_speed::term_member_names(package, &term);
-            if term_members.is_empty() {
-                return None;
-            }
-            let count = names
-                .iter()
-                .filter(|name| {
-                    name.as_deref()
-                        .is_some_and(|name| term_members.iter().any(|member| member == name))
-                })
-                .count() as i64;
-            Some((term, count))
-        })
-        .collect()
-}
 /// 「宿舍和活动室以外的设施」技能里的术语（`每个<$cc.g.sui>` → `cc.g.sui`）。
 fn work_facility_term(description: &str) -> Option<String> {
     let pos = description.find("宿舍和活动室以外")?;
@@ -306,64 +193,43 @@ fn work_facility_term(description: &str) -> Option<String> {
     }
 }
 
-/// 宿舍/活动室以外工作设施里，每个「宿舍和活动室以外」术语的命中人数（按术语名单名字匹配）。
-fn work_tag_counts(
+/// 只为激活技能提到的术语查名单及成员名称。
+fn term_counts(
     state: &mut PlayerState,
     package: &Package,
-    active: &HashMap<i64, Vec<ActiveBuff>>,
-    work_members: &[i64],
+    members: &[i64],
+    terms: impl Iterator<Item = String>,
 ) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    if work_members.is_empty() {
-        return out;
+    if members.is_empty() {
+        return HashMap::new();
     }
-    let mut terms: Vec<String> = Vec::new();
-    for buffs in active.values() {
-        for buff in buffs {
-            if !buff.description.contains("宿舍和活动室以外") {
-                continue;
-            }
-            if let Some(term) = work_facility_term(&buff.description) {
-                if !terms.contains(&term) {
-                    terms.push(term);
-                }
-            }
-        }
-    }
+    let terms: BTreeSet<_> = terms.collect();
     if terms.is_empty() {
-        return out;
+        return HashMap::new();
     }
-    let names: Vec<Option<String>> = work_members
+    let names: Vec<_> = members
         .iter()
-        .map(|inst| {
-            let key = inst.to_string();
-            state
-                .get_str(&["troop", "chars", key.as_str(), "charId"])
-                .and_then(|char_id| {
-                    package
-                        .record("character_table", "Characters", &char_id)
-                        .and_then(|record| record.str("Name").map(str::to_string))
-                })
+        .filter_map(|inst| {
+            let id = state.get_str(&["troop", "chars", &inst.to_string(), "charId"])?;
+            package.record("character_table", "Characters", &id)?.str("Name")
         })
         .collect();
-    for term in terms {
-        let members = crate::room_speed::term_member_names(package, &term);
-        if members.is_empty() {
-            continue;
-        }
-        let count = names
-            .iter()
-            .filter(|name| {
-                name.as_deref()
-                    .is_some_and(|name| members.iter().any(|member| member == name))
-            })
-            .count() as i64;
-        out.insert(term, count);
-    }
-    out
+    terms
+        .into_iter()
+        .filter_map(|term| {
+            let roster = crate::room_speed::term_member_names(package, &term);
+            if roster.is_empty() {
+                return None;
+            }
+            let count = names
+                .iter()
+                .filter(|&&name| roster.iter().any(|member| member == name))
+                .count();
+            Some((term, count as i64))
+        })
+        .collect()
 }
 
-/// 由 (槽位, 房间类型, 等级, 在岗实例) 与已解析技能汇总产出口径（含控制中枢派系计数）。
 fn ctx_from_active(
     state: &mut PlayerState,
     slots: &[(String, String, i64, Vec<i64>)],
@@ -371,39 +237,67 @@ fn ctx_from_active(
     package: Option<&Package>,
 ) -> ResourcePointCtx {
     let mut ctx = ctx_from_slots(slots, facility_level_scope_enabled(state));
-    if let Some(package) = package {
-        let mut members: Vec<i64> = Vec::new();
-        for (_, room_type, _, list) in slots {
-            if room_type == "CONTROL" {
-                members.extend(list.iter().copied());
-            }
+    let Some(package) = package else {
+        return ctx;
+    };
+    let mut control = Vec::new();
+    let mut external = Vec::new();
+    let mut work = Vec::new();
+    for (_, room, _, occupants) in slots {
+        if matches!(room.as_str(), "PRIVATE" | "CORRIDOR" | "ELEVATOR") {
+            continue;
         }
-        ctx.control_factions = control_factions(state, package, &members, active);
-        let mut external_members: Vec<i64> = Vec::new();
-        for (_, room_type, _, list) in slots {
-            if room_type != "CONTROL"
-                && room_type != "PRIVATE"
-                && room_type != "CORRIDOR"
-                && room_type != "ELEVATOR"
-            {
-                external_members.extend(list.iter().copied().filter(|inst| *inst > 0));
-            }
+        let members = occupants.iter().copied().filter(|inst| *inst > 0);
+        if room == "CONTROL" {
+            control.extend(members.clone());
+        } else {
+            external.extend(members.clone());
         }
-        ctx.external_factions = external_factions(state, package, &external_members, active);
-        let mut work_members: Vec<i64> = Vec::new();
-        for (_, room_type, _, list) in slots {
-            if room_type == "DORMITORY"
-                || room_type == "PRIVATE"
-                || room_type == "CORRIDOR"
-                || room_type == "ELEVATOR"
-            {
-                continue;
-            }
-            work_members.extend(list.iter().copied().filter(|inst| *inst > 0));
+        if room != "DORMITORY" {
+            work.extend(members);
         }
-        ctx.work_tag_counts = work_tag_counts(state, package, active, &work_members);
     }
+    let control_terms = control
+        .iter()
+        .filter_map(|inst| active.get(inst))
+        .flatten()
+        .filter_map(|buff| control_faction_term(&buff.description));
+    let all_buffs = || active.values().flatten();
+    ctx.control_factions = term_counts(state, package, &control, control_terms);
+    ctx.external_factions = term_counts(
+        state, package, &external,
+        all_buffs().filter_map(|buff| external_faction_term(&buff.description)),
+    );
+    ctx.work_tag_counts = term_counts(
+        state, package, &work,
+        all_buffs().filter_map(|buff| work_facility_term(&buff.description)),
+    );
     ctx
+}
+
+fn for_each_producer(
+    state: &mut PlayerState,
+    slots: &[(String, String, i64, Vec<i64>)],
+    active: &HashMap<i64, Vec<ActiveBuff>>,
+    package: Option<&Package>,
+    mut visit: impl FnMut(&str, &str, &[ActiveBuff], HashMap<String, i64>),
+) {
+    let ctx = ctx_from_active(state, slots, active, package);
+    let local = local_dorm_points_enabled(state);
+    for (slot, room, level, members) in slots {
+        let dorm = (local && room == "DORMITORY").then_some(DormRoom {
+            level: *level,
+            occupants: members.len() as i64,
+        });
+        for inst in members {
+            let Some(buffs) = active.get(inst) else {
+                continue;
+            };
+            let ap = read_building_ap(state, &inst.to_string()).unwrap_or(MAX_AP as f64);
+            let points = produce_for_room(buffs, &ctx, Some(ap), dorm);
+            visit(slot, room, buffs, points);
+        }
+    }
 }
 
 /// 热路径版本：复用已扫好的槽位与已解析激活技能，汇总全部在岗干员产出（含转化）。
@@ -413,124 +307,19 @@ pub fn resource_pool_from_active(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> Result<HashMap<String, i64>, RuleError> {
-    let ctx = ctx_from_active(state, slots, active, package);
-    let local = local_dorm_points_enabled(state);
-    let mut pool: HashMap<String, i64> = HashMap::new();
+    let mut pool = HashMap::new();
     let mut rules = Vec::new();
-    for (_, room_type, level, members) in slots {
-        let dorm = (local && room_type == "DORMITORY").then_some(DormRoom {
-            level: *level,
-            occupants: members.len() as i64,
-        });
-        for inst in members {
-            let Some(buffs) = active.get(inst) else {
-                continue;
-            };
-            let key = inst.to_string();
-            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-            for (tag, value) in produce_for_room(buffs, &ctx, Some(ap), dorm) {
-                *pool.entry(tag).or_insert(0) += value;
-            }
-            rules.extend(transformation_rules(buffs));
+    for_each_producer(state, slots, active, package, |_, _, buffs, points| {
+        for (tag, value) in points {
+            *pool.entry(tag).or_insert(0) += value;
         }
-    }
+        rules.extend(transformation_rules(buffs));
+    });
     apply_rules(&mut pool, &rules)?;
     pool.retain(|_, value| *value > 0);
     Ok(pool)
 }
 
-/// 该玩家在岗干员的一条资源池输入。
-#[derive(Debug, Clone)]
-pub struct StationedChar {
-    pub inst_id: i64,
-    pub room_slot: String,
-    pub room_type: String,
-    pub char_id: String,
-    pub level: i64,
-    pub evolve_phase: i64,
-    pub ap: f64,
-    dorm: Option<DormRoom>,
-}
-
-/// 扫一次 `roomSlots` 得到在岗干员与三个计数口径。
-pub fn stationed_chars(state: &mut PlayerState) -> (Vec<StationedChar>, ResourcePointCtx) {
-    let mut chars = Vec::new();
-    let mut ctx = ResourcePointCtx::default();
-    let exclude_private_facility_level = facility_level_scope_enabled(state);
-    let Some(slot_ids) = state.object_keys(&["building", "roomSlots"]) else {
-        return (chars, ctx);
-    };
-    for slot_id in slot_ids {
-        let room_type = state
-            .get_str(&["building", "roomSlots", &slot_id, "roomId"])
-            .unwrap_or_default();
-        if room_type.is_empty() {
-            continue;
-        }
-        let level = state
-            .get_i64(&["building", "roomSlots", &slot_id, "level"])
-            .unwrap_or(1);
-        if room_type != "CORRIDOR"
-            && room_type != "ELEVATOR"
-            && (!exclude_private_facility_level || room_type != "PRIVATE")
-        {
-            ctx.facility_level_sum += level;
-        }
-        if room_type == "HIRE" {
-            ctx.extra_recruit_slots = ctx.extra_recruit_slots.max(level.max(0));
-        }
-        let Some(members) = state.get(&["building", "roomSlots", &slot_id, "charInstIds"]) else {
-            continue;
-        };
-        let Some(list) = members.as_array() else {
-            continue;
-        };
-        let dorm = (room_type == "DORMITORY").then(|| DormRoom {
-            level,
-            occupants: list
-                .iter()
-                .filter_map(|value| value.as_i64())
-                .filter(|id| *id > 0)
-                .count() as i64,
-        });
-        let mut dorm_members = 0i64;
-        for inst in list.iter().filter_map(|value| value.as_i64()) {
-            if inst <= 0 {
-                continue;
-            }
-            if room_type == "DORMITORY" {
-                dorm_members += 1;
-            }
-            let key = inst.to_string();
-            let Some(char_id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
-                continue;
-            };
-            let char_level = state
-                .get_i64(&["troop", "chars", &key, "level"])
-                .unwrap_or(1);
-            let evolve_phase = state
-                .get_i64(&["troop", "chars", &key, "evolvePhase"])
-                .unwrap_or(0);
-            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-            chars.push(StationedChar {
-                inst_id: inst,
-                room_slot: slot_id.clone(),
-                room_type: room_type.clone(),
-                char_id,
-                level: char_level,
-                evolve_phase,
-                ap,
-                dorm,
-            });
-        }
-        if dorm_members > 0 {
-            // 官方 dormLevelSum 口径：只统计有干员的宿舍等级（真实存档 3 间 L5 = 15）。
-            ctx.dorm_occupants += dorm_members;
-            ctx.dorm_level_sum += level;
-        }
-    }
-    (chars, ctx)
-}
 /// 解析出的富文本数值：值与是否带 `%`。
 #[derive(Debug, Clone, Copy)]
 struct TagNumber {
@@ -1155,69 +944,44 @@ fn apply_rules(pool: &mut HashMap<String, i64>, rules: &[ResourceConversion]) ->
     Ok(())
 }
 
-/// 基建内全部在岗干员产出的资源点汇总（含转化）。
+fn active_from_state(
+    state: &mut PlayerState,
+    package: &Package,
+    slots: &[(String, String, i64, Vec<i64>)],
+) -> HashMap<i64, Vec<ActiveBuff>> {
+    let highest_per_slot = crate::accrue::building_clock(state).is_some();
+    let mut active = HashMap::new();
+    for (_, room, _, members) in slots {
+        for inst in members {
+            let key = inst.to_string();
+            let Some(id) = state.get_str(&["troop", "chars", &key, "charId"]) else {
+                continue;
+            };
+            let level = state.get_i64(&["troop", "chars", &key, "level"]).unwrap_or(1);
+            let phase = state.get_i64(&["troop", "chars", &key, "evolvePhase"]).unwrap_or(0);
+            let dispersed = highest_per_slot
+                && room != "DORMITORY"
+                && read_building_ap(state, &key).unwrap_or(MAX_AP as f64) <= 0.0;
+            let buffs = active_buffs_with_slot_selection(
+                package, &id, level, phase, room, dispersed, highest_per_slot,
+            );
+            active.insert(*inst, buffs);
+        }
+    }
+    active
+}
+
+/// 从玩家状态读取槽位与激活技能后，沿用在岗快照的全局池计算。
 pub fn resource_pool_from_state(
     state: &mut PlayerState,
     package: &Package,
 ) -> Result<HashMap<String, i64>, RuleError> {
-    let (chars, mut ctx) = stationed_chars(state);
-    let local = local_dorm_points_enabled(state);
-    let mut by_inst: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
-    for ch in &chars {
-        by_inst.insert(
-            ch.inst_id,
-            active_buffs_with_slot_selection(
-                package,
-                &ch.char_id,
-                ch.level,
-                ch.evolve_phase,
-                &ch.room_type,
-                highest_per_slot && ch.ap <= 0.0 && ch.room_type != "DORMITORY",
-                highest_per_slot,
-            ),
-        );
-    }
-    let control_members: Vec<i64> = chars
-        .iter()
-        .filter(|ch| ch.room_type == "CONTROL")
-        .map(|ch| ch.inst_id)
-        .collect();
-    ctx.control_factions = control_factions(state, package, &control_members, &by_inst);
-    let external_members: Vec<i64> = chars
-        .iter()
-        .filter(|ch| {
-            ch.room_type != "CONTROL"
-                && ch.room_type != "PRIVATE"
-                && ch.room_type != "CORRIDOR"
-                && ch.room_type != "ELEVATOR"
-        })
-        .map(|ch| ch.inst_id)
-        .collect();
-    ctx.external_factions = external_factions(state, package, &external_members, &by_inst);
-    let work_members: Vec<i64> = chars
-        .iter()
-        .filter(|ch| ch.room_type != "DORMITORY" && ch.room_type != "PRIVATE")
-        .map(|ch| ch.inst_id)
-        .collect();
-    ctx.work_tag_counts = work_tag_counts(state, package, &by_inst, &work_members);
-    let mut pool: HashMap<String, i64> = HashMap::new();
-    let mut rules = Vec::new();
-    for ch in &chars {
-        let Some(buffs) = by_inst.get(&ch.inst_id) else {
-            continue;
-        };
-        for (tag, value) in produce_for_room(buffs, &ctx, Some(ch.ap), ch.dorm.filter(|_| local)) {
-            *pool.entry(tag).or_insert(0) += value;
-        }
-        rules.extend(transformation_rules(buffs));
-    }
-    apply_rules(&mut pool, &rules)?;
-    pool.retain(|_, value| *value > 0);
-    Ok(pool)
+    let slots = room_slots_of(state);
+    let active = active_from_state(state, package, &slots);
+    resource_pool_from_active(state, &slots, &active, Some(package))
 }
 
-/// 把一组技能的转化规则套到已有资源池上（供测试与房间投影复用）。
+/// 将技能中的转化关系应用到给定资源池。
 pub fn apply_transformations(
     pool: &mut HashMap<String, i64>,
     buffs: &[ActiveBuff],
@@ -1239,32 +1003,15 @@ pub fn write_from_active(
     active: &HashMap<i64, Vec<ActiveBuff>>,
     package: Option<&Package>,
 ) -> Result<usize, RuleError> {
-    let ctx = ctx_from_active(state, slots, active, package);
-    let local = local_dorm_points_enabled(state);
     let mut produced: HashMap<(String, String), HashMap<String, i64>> = HashMap::new();
-    for (slot_id, room_type, level, members) in slots {
-        let dorm = (local && room_type == "DORMITORY").then_some(DormRoom {
-            level: *level,
-            occupants: members.len() as i64,
-        });
-        for inst in members {
-            let Some(buffs) = active.get(inst) else {
-                continue;
-            };
-            let key = inst.to_string();
-            let ap = read_building_ap(state, &key).unwrap_or(MAX_AP as f64);
-            let out = produce_for_room(buffs, &ctx, Some(ap), dorm);
-            if out.is_empty() {
-                continue;
-            }
-            let room = produced
-                .entry((room_type.clone(), slot_id.clone()))
-                .or_default();
-            for (tag, value) in out {
-                *room.entry(tag).or_insert(0) += value;
+    for_each_producer(state, slots, active, package, |slot, room, _, points| {
+        if !points.is_empty() {
+            let totals = produced.entry((room.to_owned(), slot.to_owned())).or_default();
+            for (tag, value) in points {
+                *totals.entry(tag).or_insert(0) += value;
             }
         }
-    }
+    });
     let mut changed = 0usize;
     for (slot_id, room_type, _, _) in slots {
         let base = |state: &mut PlayerState| -> bool {
@@ -1353,30 +1100,7 @@ pub fn apply_resource_point_projection(
     let Some(package) = package else {
         return Ok(0);
     };
-    let (chars, _ctx) = stationed_chars(state);
-    let mut by_slot: HashMap<(String, String, i64), Vec<i64>> = HashMap::new();
-    let mut active: HashMap<i64, Vec<ActiveBuff>> = HashMap::new();
-    let highest_per_slot = crate::accrue::building_clock(state).is_some();
-    for ch in &chars {
-        let buffs = active_buffs_with_slot_selection(
-            package,
-            &ch.char_id,
-            ch.level,
-            ch.evolve_phase,
-            &ch.room_type,
-            false,
-            highest_per_slot,
-        );
-        by_slot
-            .entry((ch.room_slot.clone(), ch.room_type.clone(), ch.level))
-            .or_default()
-            .push(ch.inst_id);
-        active.insert(ch.inst_id, buffs);
-    }
-    let mut slots: Vec<(String, String, i64, Vec<i64>)> = by_slot
-        .into_iter()
-        .map(|((slot, room, level), members)| (slot, room, level, members))
-        .collect();
-    slots.sort_by(|left, right| left.0.cmp(&right.0));
+    let slots = room_slots_of(state);
+    let active = active_from_state(state, package, &slots);
     write_from_active(state, &slots, &active, Some(package))
 }

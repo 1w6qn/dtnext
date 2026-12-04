@@ -1,5 +1,5 @@
 //! /user 个人资料与经济规则（changeSecretary / changeAvatar / changeResume / bindNickName /
-//! useRenameCard / buyAp / exchangeDiamondShard / useItems）。
+//! useRenameCard / buyAp / exchangeDiamondShard）。
 //!
 //! PC 契约、内容包与玩家拥有记录共同校验：
 //! - changeSecretary：实例不存在时 no-op；存在时复用轮换预设的皮肤归属与解锁校验；
@@ -12,8 +12,7 @@
 //!   购买不得使理智超过 ApBuyThreshold（999，溢出则 result:1）→ 扣 ApBuyCost 颗至纯源石 → 发放
 //!   OneDiamondAp 点理智（AP_GAMEPLAY，可超过 maxAp，与参考实现同口径）；
 //! - exchangeDiamondShard：余额不足回业务 result（不写存档），否则扣源石并按
-//!   gamedata_const.DiamondToShdRate 发碎片；
-//! - useItems：在同一隔离副本顺序执行，累计校验重复物品和发奖，任一失败整批不提交。
+//!   gamedata_const.DiamondToShdRate 发碎片。
 //!
 //! 本模块只做规则与状态写入，不碰网络/时间；响应增量由分片层编码。
 
@@ -21,7 +20,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::item::{grant_ap, GrantedItem, UseItemRequest};
+use crate::item::{grant_ap, UseItemRequest};
 use crate::RuleError;
 
 
@@ -315,67 +314,6 @@ pub fn exchange_diamond_shard(
     state.set_i64(&["status", "androidDiamond"], diamond - count)?;
     state.set_i64(&["status", "diamondShard"], added)?;
     Ok(DiamondShardOutcome::Ok { shard: added })
-}
-
-/// 一条批量使用物品命令。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UseItemCommand {
-    pub item_id: String,
-    pub inst_id: Option<String>,
-    pub count: i64,
-}
-
-/// 解析 useItems 请求体里的 items 数组；非法结构返回 None（调用方转 400）。
-pub fn parse_use_item_commands(items: &Value) -> Option<Vec<UseItemCommand>> {
-    let array = items.as_array()?;
-    let mut out = Vec::with_capacity(array.len());
-    for entry in array {
-        let item_id = entry.get("itemId")?.as_str()?.to_string();
-        let count = entry.get("cnt")?.as_i64()?;
-        if count <= 0 || count > i64::from(i32::MAX) {
-            return None;
-        }
-        let inst_id = match entry.get("instId") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(text)) => Some(text.parse::<i32>().ok()?.to_string()),
-            Some(Value::Number(number)) => Some(i32::try_from(number.as_i64()?).ok()?.to_string()),
-            _ => return None,
-        };
-        out.push(UseItemCommand {
-            item_id,
-            inst_id,
-            count,
-        });
-    }
-    Some(out)
-}
-
-/// useItems 的结果（回执里的 items 为所有礼包/理智产出之和）。
-#[derive(Debug, Clone, Default)]
-pub struct UseItemsOutcome {
-    pub items: Vec<GrantedItem>,
-}
-
-/// 批量使用物品：先整体校验（存在性/配置/余额），再逐项执行，避免部分生效。
-pub fn use_items(
-    package: &Package,
-    state: &mut PlayerState,
-    now: i64,
-    commands: &[UseItemCommand],
-) -> Result<UseItemsOutcome, RuleError> {
-    let mut prepared = state.fork();
-    let mut outcome = UseItemsOutcome::default();
-    for command in commands {
-        let request = UseItemRequest {
-            item_id: command.item_id.clone(),
-            inst_id: command.inst_id.clone(),
-            count: command.count,
-        };
-        let used = crate::item::apply_use_item(package, &mut prepared, now, &request)?;
-        outcome.items.extend(used.items);
-    }
-    *state = prepared;
-    Ok(outcome)
 }
 
 /// 读 gamedata_const 的整数常量（缺包/缺字段 → None）。

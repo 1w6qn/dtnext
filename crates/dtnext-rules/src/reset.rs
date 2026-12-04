@@ -1,10 +1,17 @@
-//! 基建重置/事件边界（04:00 与 16:00，UTC+8）。
-//!
-//! 客户端用 event.building 调度下一次 /building/sync；参考实现见
-//! DoctorateTs app/game/modules/building/logic/accrue.ts:442（_nextDailyBoundary）。
+//! 国服游戏日与基建事件边界（UTC+8）。
 
 /// 游戏重置边界时区：UTC+8（客户端 04:00 / 16:00 基建重置）。
 pub const GAME_RESET_UTC_OFFSET_SECONDS: i64 = 8 * 3600;
+const GAME_DAY_OFFSET: i64 = GAME_RESET_UTC_OFFSET_SECONDS - 4 * 3600;
+
+/// 本地 04:00 起算的游戏日序号。
+pub fn game_day_key(ts: i64) -> i64 {
+    ts.saturating_add(GAME_DAY_OFFSET).div_euclid(86_400)
+}
+
+pub(crate) fn game_day_start_from_key(day: i64) -> i64 {
+    day.saturating_mul(86_400).saturating_sub(GAME_DAY_OFFSET)
+}
 
 /// 最近的 04:00 / 16:00（UTC+8）基建重置边界，含边界本身。
 ///
@@ -27,15 +34,7 @@ pub fn latest_daily_boundary(ts: i64) -> i64 {
 ///
 /// 04:00 刷新进驻信赖；16:00 只刷新副手/活动室信赖。
 pub fn latest_game_day_start(ts: i64) -> i64 {
-    let local = ts.saturating_add(GAME_RESET_UTC_OFFSET_SECONDS);
-    let day = local.div_euclid(86_400);
-    let secs = local.rem_euclid(86_400);
-    let target_local = if secs >= 4 * 3600 {
-        day * 86_400 + 4 * 3600
-    } else {
-        (day - 1) * 86_400 + 4 * 3600
-    };
-    target_local.saturating_sub(GAME_RESET_UTC_OFFSET_SECONDS)
+    game_day_start_from_key(game_day_key(ts))
 }
 
 /// 下一个 04:00 / 16:00（UTC+8）基建重置边界。

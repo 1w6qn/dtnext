@@ -8,7 +8,7 @@ impl ShardWorker {
             return Ok(());
         }
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let day = dtnext_rules::social_credit::day_index(now);
+        let day = dtnext_rules::reset::game_day_key(now);
         if player
             .player
             .get_i64(&["dnExt", "socialCredit", "day"])

@@ -2,7 +2,8 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, day_key};
+use super::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE};
+use crate::reset::{game_day_key, game_day_start_from_key};
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{GrantOutcome, RewardBundle, grant_rewards_with_chars};
@@ -54,7 +55,7 @@ pub(crate) fn available_data<'a>(
             .get_i64(&["dungeon", "stages", UNLOCK_STAGE, "state"])
             .unwrap_or(0)
             < 2
-        || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > day_key(now))
+        || ext_get_i64(state, REFRESH_DAY).is_some_and(|previous| previous > game_day_key(now))
     {
         return None;
     }
@@ -197,7 +198,7 @@ fn full_open_remaining(
         .get_i64(&["openServer", "fullOpen", "startTs"])
         .filter(|ts| *ts > 0)
     {
-        day_key(start)
+        game_day_key(start)
             .saturating_add(duration)
             .saturating_sub(day)
             .clamp(0, duration)
@@ -217,9 +218,7 @@ fn full_open_remaining(
         if remaining == 0 {
             break;
         }
-        let start = elapsed
-            .saturating_mul(86_400)
-            .saturating_sub(super::DAILY_REFRESH_OFFSET_SECS);
+        let start = game_day_start_from_key(elapsed);
         if !force_open_at(force_open, start) {
             remaining -= 1;
         }
@@ -235,7 +234,7 @@ fn refresh_full_open(
     if state.get_i64(FULL_OPEN_REMAIN) == Some(0) && ext_get_i64(state, FULL_OPEN_DAY).is_some() {
         return Ok(());
     }
-    let day = day_key(now);
+    let day = game_day_key(now);
     let periods = force_open_periods(package, None);
     if let Some(remain) = full_open_remaining(state, package, day, &periods) {
         let today = remain > 0 && !force_open_at(&periods, now);
@@ -257,7 +256,7 @@ pub(crate) fn resource_zone_available(
     let Some(days) = config.list("DaysOfWeek") else {
         return true;
     };
-    let day = day_key(now);
+    let day = game_day_key(now);
     let weekday = (day + 3).rem_euclid(7) + 1;
     if (0..days.len()).any(|index| days.i64(index) == Some(weekday))
         || force_open_at(&force_open_periods(package, Some(zone)), now)
@@ -281,7 +280,7 @@ pub(crate) fn resource_zone_available(
             .is_some_and(|today| super::slot_value(today) == 1)
             && state
                 .get_i64(&["status", "lastRefreshTs"])
-                .is_some_and(|last| last > 0 && day_key(last) == day)
+                .is_some_and(|last| last > 0 && game_day_key(last) == day)
     })
 }
 
@@ -291,7 +290,7 @@ fn refresh(
     now: i64,
     data: Record<'_>,
 ) -> Result<(), RuleError> {
-    let day = day_key(now);
+    let day = game_day_key(now);
     let previous = ext_get_i64(state, REFRESH_DAY);
     initialize(state, data)?;
     if previous != Some(day) {

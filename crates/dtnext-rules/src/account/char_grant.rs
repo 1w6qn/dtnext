@@ -15,7 +15,8 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::char_growth::{char_equips, reconcile_equips, reconcile_skills};
+use crate::char_growth::{reconcile_equips, reconcile_skills};
+use crate::equip::catalog::char_equips;
 use crate::char_ops::{
     char_i64, char_id_of, char_key, char_object, set_char_value, CHARACTER_TABLE, CHARS_CONTAINER,
 };
@@ -118,17 +119,18 @@ fn create_char(
     )?;
     changed |= set_char_value(state, char_inst_id, "skills", Value::Array(Vec::new()))?;
     // 模组占位：E0 全部 hide=1 / locked=1 / level=1（与官服存档同形，精二后由 reconcile 打开）。
+    let infos = char_equips(package, char_id);
     let mut equip = serde_json::Map::new();
-    for info in char_equips(package, char_id) {
+    for info in &infos {
         equip.insert(
-            info.uid.clone(),
+            info.id.clone(),
             json!({ "hide": 1, "locked": 1, "level": 1 }),
         );
     }
     changed |= set_char_value(state, char_inst_id, "equip", Value::Object(equip))?;
     changed |= set_char_value(state, char_inst_id, "currentEquip", Value::Null)?;
     changed |= reconcile_skills(state, package, char_inst_id, char_id)?;
-    changed |= reconcile_equips(state, package, char_inst_id, char_id)?;
+    changed |= reconcile_equips(state, char_inst_id, char_id, &infos)?;
     Ok(changed)
 }
 

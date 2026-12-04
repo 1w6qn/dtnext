@@ -6,6 +6,7 @@ use crate::{
     RuleError,
     ext::{ext_get, ext_set},
 };
+use crate::reset::game_day_key;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
@@ -38,11 +39,8 @@ struct Visitor {
 
 type History = BTreeMap<i64, Week>;
 
-fn day(ts: i64) -> i64 {
-    crate::social_credit::day_index(ts)
-}
 pub(crate) fn week(ts: i64) -> i64 {
-    day(ts).saturating_add(3).div_euclid(7)
+    game_day_key(ts).saturating_add(3).div_euclid(7)
 }
 fn load(state: &mut PlayerState) -> History {
     ext_get(state, HISTORY)
@@ -129,7 +127,7 @@ pub(crate) fn visit(
     history.retain(|w, _| *w >= week(now).saturating_sub(1) && *w <= week(now));
     let current = history.entry(week(ts)).or_default();
     current.total = current.total.saturating_add(1);
-    let daily = current.days.entry(day(ts)).or_default();
+    let daily = current.days.entry(game_day_key(ts)).or_default();
     *daily = daily.saturating_add(1);
     let cfg = load_meeting_board_constants(pkg);
     if cfg.visitor_bonus > 0
@@ -137,7 +135,7 @@ pub(crate) fn visit(
             .saturating_mul(cfg.visitor_bonus)
             < cfg.visitor_bonus_limit
     {
-        let credited = current.credit_visits.entry(day(ts)).or_default();
+        let credited = current.credit_visits.entry(game_day_key(ts)).or_default();
         if !credited.iter().any(|who| who == uid) {
             credited.push(uid.to_string());
         }
@@ -220,7 +218,8 @@ pub(crate) fn decorate(
         board.last_week_visit = previous.map_or(0, |w| w.total);
     }
     if let Some(current) = current {
-        board.today_visit = current.days.get(&day(now)).copied().unwrap_or(0);
+        let today = game_day_key(now);
+        board.today_visit = current.days.get(&today).copied().unwrap_or(0);
         board.this_week = current
             .visitors
             .iter()
@@ -231,7 +230,7 @@ pub(crate) fn decorate(
                 data["emoji"] = json!(v.emoji);
                 data["recentVisited"] = ext_get(state, &["socialRelations", "lastVisits", &v.uid])
                     .and_then(|ts| ts.as_i64())
-                    .is_some_and(|ts| day(ts) == day(now))
+                    .is_some_and(|ts| game_day_key(ts) == today)
                     .into();
                 data
             })

@@ -147,7 +147,7 @@ pub(super) fn refresh_daily(
     now: i64,
 ) -> Result<(), RuleError> {
     let id = season.id.as_str();
-    let day = crate::open_server::day_key(now);
+    let day = crate::reset::game_day_key(now);
     let path = ["dnExt", "multiplayV3", id, "dailyDay"];
     match state.get_i64(&path) {
         Some(previous) if previous >= day => return Ok(()),

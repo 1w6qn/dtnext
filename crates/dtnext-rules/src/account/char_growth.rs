@@ -20,6 +20,7 @@ use crate::char_ops::{
     char_i64, char_id_of, char_object, costs_affordable, pay_costs, set_char_value, CharCostItem,
     CHARACTER_TABLE, CHARS_CONTAINER, ITEM_TYPE_ENUM,
 };
+use crate::equip::catalog::{char_equips, EquipInfo};
 use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
@@ -30,9 +31,6 @@ pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
 pub const ITEM_TABLE: &str = "item_table";
 pub const ITEMS_CONTAINER: &str = "Items";
 pub const EXP_ITEMS_CONTAINER: &str = "ExpItems";
-/// uniequip_table 的表名与模组容器（精英化后校正模组占位）。
-pub const UNIEQUIP_TABLE: &str = "uniequip_table";
-pub const EQUIP_DICT_CONTAINER: &str = "EquipDict";
 /// 龙门币物品 id 与类型名。
 pub const GOLD_ITEM: &str = "4001";
 pub const GOLD_TYPE: &str = "GOLD";
@@ -319,48 +317,13 @@ pub(crate) fn reconcile_skills(
     Ok(changed)
 }
 
-/// 单个模组的占位校正信息。
-pub(crate) struct EquipInfo {
-    pub(crate) uid: String,
-    pub(crate) show_phase: i64,
-    pub(crate) free_unlock: bool,
-}
-
-/// 干员模组列表（扫描 uniequip_table.EquipDict 按 CharId 归属；顺序按索引键序，确定性）。
-pub(crate) fn char_equips(package: &Package, char_id: &str) -> Vec<EquipInfo> {
-    let Some(keys) = package.keys(UNIEQUIP_TABLE, EQUIP_DICT_CONTAINER) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for uid in keys {
-        let Some(record) = package.record(UNIEQUIP_TABLE, EQUIP_DICT_CONTAINER, &uid) else {
-            continue;
-        };
-        if record.str("CharId") != Some(char_id) {
-            continue;
-        }
-        let show_phase = record
-            .i64("ShowEvolvePhase")
-            .map(|value| value.max(0))
-            .unwrap_or(2);
-        let free_unlock = record.i64("UnlockEvolvePhase").unwrap_or(0) <= 0
-            && record.i64("UnlockLevel").unwrap_or(0) <= 0;
-        out.push(EquipInfo {
-            uid,
-            show_phase,
-            free_unlock,
-        });
-    }
-    out
-}
-
 /// 按官服线校正模组占位：补齐缺失条目、按 ShowEvolvePhase 校正 hide、精二且无条件解锁的置
 /// locked=0，并在精二后把 currentEquip 指向首个已解锁模组。阿米娅整条跳过（模组挂在异格模板下）。
 pub(crate) fn reconcile_equips(
     state: &mut PlayerState,
-    package: &Package,
     char_inst_id: i64,
     char_id: &str,
+    infos: &[EquipInfo<'_>],
 ) -> Result<bool, RuleError> {
     if char_id == "char_002_amiya" {
         return Ok(false);
@@ -369,7 +332,6 @@ pub(crate) fn reconcile_equips(
         return Ok(false);
     };
     let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
-    let infos = char_equips(package, char_id);
     if infos.is_empty() {
         return Ok(false);
     }
@@ -379,20 +341,20 @@ pub(crate) fn reconcile_equips(
         .cloned()
         .unwrap_or_default();
     let mut changed = false;
-    for info in &infos {
+    for info in infos {
         let entry = equip
-            .entry(info.uid.clone())
+            .entry(info.id.clone())
             .or_insert_with(|| json!({ "hide": 1, "locked": 1, "level": 1 }));
         if !entry.is_object() {
             *entry = json!({ "hide": 1, "locked": 1, "level": 1 });
         }
-        let target_hide = if evolve >= info.show_phase { 0 } else { 1 };
+        let target_hide = if evolve >= info.show_phase.max(0) { 0 } else { 1 };
         if entry.get("hide").and_then(Value::as_i64) != Some(target_hide) {
             entry["hide"] = json!(target_hide);
             changed = true;
         }
         let locked = entry.get("locked").and_then(Value::as_i64).unwrap_or(1);
-        if locked != 0 && evolve >= info.show_phase && info.free_unlock {
+        if locked != 0 && evolve >= info.show_phase.max(0) && info.free_unlock() {
             entry["locked"] = json!(0);
             changed = true;
         }
@@ -649,7 +611,7 @@ pub fn evolve_char(
         set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     }
     reconcile_skills(state, package, char_inst_id, &char_id)?;
-    reconcile_equips(state, package, char_inst_id, &char_id)?;
+    reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
     // 任务事件：干员精英化（EvolveChar）。
     crate::mission::on_evolve_char(state, package, dest_evolve_phase)?;
     crate::mission::on_collection_char_training(state, package, now, gold, 0)?;
@@ -764,7 +726,7 @@ pub fn evolve_char_use_item(
     set_char_value(state, char_inst_id, "exp", json!(0))?;
     set_char_value(state, char_inst_id, "skin", json!(format!("{char_id}#2")))?;
     reconcile_skills(state, package, char_inst_id, &char_id)?;
-    reconcile_equips(state, package, char_inst_id, &char_id)?;
+    reconcile_equips(state, char_inst_id, &char_id, &char_equips(package, &char_id))?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Evolve { previous: phase })?;
     Ok(GrowthOutcome::done(char_inst_id))
 }

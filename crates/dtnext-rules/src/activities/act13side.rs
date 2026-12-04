@@ -9,7 +9,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::activity_checkin::game_day_key;
+use crate::reset::game_day_key;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::mission::{MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED};
 use crate::RuleError;

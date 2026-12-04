@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::RuleError;
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::{grant_activity_potential, grant_rewards_with_chars};
-use crate::open_server::day_key;
+use crate::reset::game_day_key;
 
 use answers::Answer;
 use content::{Activity, FAVOR, InvestigationKind, TYPE};
@@ -173,7 +173,7 @@ fn refresh_board(
             state.set_value(&path, default)?;
         }
     }
-    let day = day_key(now);
+    let day = game_day_key(now);
     let previous = ext_get_i64(state, &[EXT, id, "day"]);
     if previous.is_some_and(|previous| previous >= day) {
         return Ok(());
@@ -214,7 +214,7 @@ fn refresh_board(
             .zip(chosen.iter().map(|id| npc(id)))
             .collect();
         state.set_value(&["activity", TYPE, id, "dailyNPC"], json!({"slot": slots}))?;
-        let earned = day - previous.unwrap_or(day - 1).max(day_key(activity.start) - 1);
+        let earned = day - previous.unwrap_or(day - 1).max(game_day_key(activity.start) - 1);
         add_token(state, id, earned)?;
         if earned > 0 {
             crate::system_push::enqueue(state, "act29sideUnlockToken", json!({"actId":id}))?;

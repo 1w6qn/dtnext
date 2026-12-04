@@ -11,7 +11,11 @@
 //! 模组解锁任务的战斗进度推进（参考实现的 `EquipmentMissionManager.onBattleWin`）不在本模块：
 //! 这里只按存档已有 `equipment.missions[missionId].value/target` 判断任务是否完成，未完成一律拒绝。
 
+pub(crate) mod catalog;
+
 use std::collections::BTreeMap;
+
+use catalog::EquipInfo;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -23,8 +27,6 @@ use crate::char_ops::{
 };
 use crate::RuleError;
 
-const UNIEQUIP_TABLE: &str = "uniequip_table";
-const EQUIP_DICT_CONTAINER: &str = "EquipDict";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 const CHAR_PATCH_TABLE: &str = "char_patch_table";
 
@@ -60,14 +62,8 @@ impl EquipOutcome {
 }
 
 /// 一件内容包里的模组配置（只保留端点用到的字段）。
-#[derive(Debug, Clone)]
-struct EquipDef {
-    #[allow(dead_code)]
-    equip_id: String,
-    char_id: String,
-    template_id: Option<String>,
-    unlock_phase: i64,
-    unlock_level: i64,
+struct EquipDef<'a> {
+    info: EquipInfo<'a>,
     missions: Vec<String>,
     favors: BTreeMap<i64, i64>,
     costs: BTreeMap<i64, Vec<CharCostItem>>,
@@ -75,9 +71,8 @@ struct EquipDef {
 }
 
 /// 从 `uniequip_table.EquipDict` 读一个模组配置；记录缺失 / 缺 `CharId` 返回 None。
-fn load_equip(package: &Package, equip_id: &str) -> Option<EquipDef> {
-    let record = package.record(UNIEQUIP_TABLE, EQUIP_DICT_CONTAINER, equip_id)?;
-    let char_id = record.str("CharId")?.to_string();
+fn load_equip<'a>(package: &'a Package, equip_id: &str) -> Option<EquipDef<'a>> {
+    let (info, record) = catalog::lookup(package, equip_id)?;
     let mut missions = Vec::new();
     if let Some(list) = record.list("MissionList") {
         for index in 0..list.len() {
@@ -145,14 +140,7 @@ fn load_equip(package: &Package, equip_id: &str) -> Option<EquipDef> {
     }
     let max_level = costs.keys().copied().max().unwrap_or(1).max(1);
     Some(EquipDef {
-        equip_id: equip_id.to_string(),
-        char_id,
-        template_id: record
-            .str("TmplId")
-            .filter(|id| !id.is_empty())
-            .map(str::to_string),
-        unlock_phase: record.i64("UnlockEvolvePhase").unwrap_or(0),
-        unlock_level: record.i64("UnlockLevel").unwrap_or(0),
+        info,
         missions,
         favors,
         costs,
@@ -161,7 +149,7 @@ fn load_equip(package: &Package, equip_id: &str) -> Option<EquipDef> {
 }
 
 /// 解锁 / 升级条件：精英化阶段、等级、以及该档位要求的信赖点（`UnlockFavors` 缺省 = 不要求）。
-fn condition_ok(def: &EquipDef, char: &Map<String, Value>, level: i64) -> bool {
+fn condition_ok(def: &EquipDef<'_>, char: &Map<String, Value>, level: i64) -> bool {
     let phase = char_i64(char, "evolvePhase").unwrap_or(0);
     let char_level = char_i64(char, "level").unwrap_or(0);
     // 被动信赖按小数点数累计；读取为整数会把合法的非整数信赖误判为 0。
@@ -170,7 +158,7 @@ fn condition_ok(def: &EquipDef, char: &Map<String, Value>, level: i64) -> bool {
         .and_then(Value::as_f64)
         .filter(|value| value.is_finite())
         .unwrap_or(0.0);
-    if phase < def.unlock_phase || char_level < def.unlock_level {
+    if phase < def.info.unlock_phase || char_level < def.info.unlock_level {
         return false;
     }
     def.favors
@@ -205,20 +193,19 @@ struct Target {
 fn resolve_target(
     state: &mut PlayerState,
     package: &Package,
-    def: &EquipDef,
+    info: &EquipInfo<'_>,
     char: &Map<String, Value>,
     template_id: Option<&str>,
 ) -> Option<Target> {
     let char_id = char_id_of(char)?;
-    if def.char_id != char_id {
+    if info.char_id != char_id {
         return None;
     }
     // 请求未指定形态时仍表示基础形态，不隐式切到 currentTmpl。
     let template = template_id
         .filter(|id| !id.is_empty())
         .unwrap_or(char_id.as_str());
-    let equip_template = def.template_id.as_deref().unwrap_or(def.char_id.as_str());
-    if template != equip_template {
+    if template != info.template_id {
         return None;
     }
     let stored_template = char
@@ -332,7 +319,7 @@ fn put_equip_entry(node: &mut Map<String, Value>, equip_id: &str, entry: Map<Str
 }
 
 /// 合并多档材料（按 id + 类型聚合）。
-fn merge_level_costs(def: &EquipDef, from_level: i64, target_level: i64) -> Vec<CharCostItem> {
+fn merge_level_costs(def: &EquipDef<'_>, from_level: i64, target_level: i64) -> Vec<CharCostItem> {
     let mut merged: Vec<CharCostItem> = Vec::new();
     for level in (from_level + 1)..=target_level {
         let Some(costs) = def.costs.get(&level) else {
@@ -369,13 +356,13 @@ pub fn unlock_equipment(
     let Some(def) = load_equip(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, &def.char_id) {
+    if crate::special_operator::is_special_operator(package, def.info.char_id) {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    let Some(target) = resolve_target(state, package, &def, &char, template_id) else {
+    let Some(target) = resolve_target(state, package, &def.info, &char, template_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
     if !condition_ok(&def, &char, 1) {
@@ -424,13 +411,13 @@ pub fn upgrade_equipment(
     let Some(def) = load_equip(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    if crate::special_operator::is_special_operator(package, &def.char_id) {
+    if crate::special_operator::is_special_operator(package, def.info.char_id) {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    let Some(target) = resolve_target(state, package, &def, &char, template_id) else {
+    let Some(target) = resolve_target(state, package, &def.info, &char, template_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
     let mut node = target.node.clone();
@@ -475,13 +462,13 @@ pub fn set_equipment(
     if equip_id.is_empty() {
         return Ok(EquipOutcome::empty(char_inst_id));
     }
-    let Some(def) = load_equip(package, equip_id) else {
+    let Some((info, _)) = catalog::lookup(package, equip_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
-    let Some(target) = resolve_target(state, package, &def, &char, template_id) else {
+    let Some(target) = resolve_target(state, package, &info, &char, template_id) else {
         return Ok(EquipOutcome::empty(char_inst_id));
     };
     let mut node = target.node.clone();

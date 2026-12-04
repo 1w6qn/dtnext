@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::item::{current_ap, grant_ap};
-use crate::open_server::day_key;
+use crate::reset::game_day_key;
 use crate::RuleError;
 
 use content::{Activity, IDS, RERUN, TYPE};
@@ -121,7 +121,7 @@ fn initialize(
     if activity.meal_day_limit == 0 {
         return Ok(());
     }
-    let day = day_key(now);
+    let day = game_day_key(now);
     let day_path = ["dnExt", EXT, id, "mealDay"];
     match state.get_i64(&day_path) {
         Some(previous) if day > previous => {

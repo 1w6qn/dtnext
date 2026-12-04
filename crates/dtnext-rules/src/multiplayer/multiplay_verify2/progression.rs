@@ -20,7 +20,7 @@ const DAILY: [&str; 4] = [ROOT[0], ROOT[1], ROOT[2], "dailyMission"];
 
 pub(super) fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     let key = [EXT, "dailyDay"];
-    let day = crate::open_server::day_key(now);
+    let day = crate::reset::game_day_key(now);
     match ext::ext_get_i64(state, &key) {
         Some(last) if last >= day => return Ok(()),
         Some(_) => {

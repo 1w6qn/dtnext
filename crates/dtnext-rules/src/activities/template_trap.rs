@@ -1,6 +1,6 @@
 //! 陷阱队写档。活动规则决定领域开放时间及可编入的陷阱。
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -19,6 +19,42 @@ fn rejected() -> TrapSquadOutcome {
         applied: false,
         changed: false,
     }
+}
+
+pub(crate) fn trap_count(node: &Value, id: &str) -> i64 {
+    node.get("traps")
+        .and_then(|traps| traps.get(id))
+        .and_then(|trap| trap.get("count"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn valid_template_squad(
+    state: &mut PlayerState,
+    config: Record<'_>,
+    domain: &[&str],
+    squad: &[String],
+) -> bool {
+    let Some(consts) = config.table("TrapConstData") else {
+        return false;
+    };
+    let Some(maximum) = consts.i64("TrapMaximum").and_then(|value| usize::try_from(value).ok())
+    else {
+        return false;
+    };
+    if squad.len() > maximum || (squad.is_empty() && consts.bool("MustSelectTrap") == Some(true)) {
+        return false;
+    }
+    let (Some(traps), Some(owned)) = (config.list("TemplateTraps"), state.get(domain)) else {
+        return false;
+    };
+    squad.iter().enumerate().all(|(index, id)| {
+        !squad[..index].contains(id)
+            && trap_count(&owned, id) > 0
+            && (0..traps.len())
+                .filter_map(|i| traps.table(i))
+                .any(|row| row.str("Key") == Some(id))
+    })
 }
 
 pub fn submit_trap_squad(

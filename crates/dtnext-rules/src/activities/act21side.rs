@@ -258,7 +258,7 @@ fn sync_map(
             .record("activity_table", "BasicInfo", ORIGINAL)
             .and_then(|row| row.i64("StartTime"))
             .ok_or_else(|| RuleError::internal("缺少叙拉古人首开时间"))?;
-        let days = crate::open_server::day_key(now) - crate::open_server::day_key(start) + 1;
+        let days = crate::reset::game_day_key(now) - crate::reset::game_day_key(start) + 1;
         days.saturating_mul(data.opera_daily_num).clamp(0, maximum)
     } else {
         maximum
