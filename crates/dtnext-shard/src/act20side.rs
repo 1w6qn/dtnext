@@ -7,13 +7,7 @@ use super::{
 
 impl ShardWorker {
     pub(super) fn refresh_act20side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT20SIDE, |player, package| {
-            if let Some(package) = package {
-                act20side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT20SIDE, act20side::refresh)
     }
 
     pub(super) fn act20side_command(

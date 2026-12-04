@@ -1,5 +1,5 @@
 use dtnext_rules::act44side::{self, Action};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{persist, response, Act44SideCommand, ShardError, ShardResult, ShardWorker};
 
@@ -59,14 +59,8 @@ pub(super) fn with_unlock_push(
     let Some(act_id) = activity_id else {
         return Ok(push);
     };
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(|error| ShardError::internal(error.to_string()))?
-        .unwrap_or_default();
-    messages.push(json!({"path": "act44sideOuterOpen", "payload": {"actId": act_id}}));
-    serde_json::to_vec(&messages)
-        .map(Some)
-        .map_err(|error| ShardError::internal(error.to_string()))
+    crate::activity_push::append_encoded(
+        push,
+        [json!({"path": "act44sideOuterOpen", "payload": {"actId": act_id}})],
+    )
 }

@@ -45,14 +45,9 @@ pub(super) fn with_unlock_push(
     if !unlocks.outer && unlocks.papers.is_empty() {
         return Ok(push);
     }
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(json_error)?
-        .unwrap_or_default();
+    let mut messages = Vec::new();
     append_unlock_messages(&mut messages, unlocks);
-    serde_json::to_vec(&messages).map(Some).map_err(json_error)
+    crate::activity_push::append_encoded(push, messages)
 }
 
 pub(super) fn append_unlock_messages(messages: &mut Vec<Value>, unlocks: &Unlocks) {

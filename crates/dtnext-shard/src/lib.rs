@@ -73,6 +73,7 @@ mod router;
 mod rune;
 mod runtime;
 mod save_import;
+mod sidestory;
 mod sync;
 mod shop_wal;
 mod stage_fog;

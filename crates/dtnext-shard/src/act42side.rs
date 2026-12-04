@@ -4,13 +4,7 @@ use super::{Act42SideCommand, ShardError, ShardResult, ShardWorker, persist, res
 
 impl ShardWorker {
     pub(super) fn refresh_act42side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT42SIDE, |player, package| {
-            if let Some(package) = package {
-                act42side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT42SIDE, act42side::refresh)
     }
 
     pub(super) fn act42side_command(
@@ -53,7 +47,7 @@ impl ShardWorker {
                     response::act42side_accept_task_body(delta.as_bytes())
                 }
                 Act42SideCommand::ConfirmTask { .. } => {
-                    let push = super::act54side::with_push(None, out.push)?;
+                    let push = crate::activity_push::append_encoded(None, out.push)?;
                     response::act42side_confirm_task_body(
                         &rewards,
                         push.as_deref(),

@@ -1,5 +1,5 @@
 use dtnext_rules::act38side::{self, workshop, Action, Outcome, Unlocks};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{
     persist, response, Act38SideCommand, FireworkWorkshopCommand, ShardError, ShardResult,
@@ -106,12 +106,7 @@ pub(super) fn with_unlock_push(
     if !unlocks.workshop && unlocks.plates.is_empty() && unlocks.animals.is_empty() {
         return Ok(push);
     }
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(json_error)?
-        .unwrap_or_default();
+    let mut messages = Vec::new();
     if unlocks.workshop {
         messages.push(json!({"path": "fireworkUnlock", "payload": {}}));
     }
@@ -121,7 +116,7 @@ pub(super) fn with_unlock_push(
     for animal in &unlocks.animals {
         messages.push(json!({"path": "fireworkAnimalUnlock", "payload": {"animalId": animal}}));
     }
-    serde_json::to_vec(&messages).map(Some).map_err(json_error)
+    crate::activity_push::append_encoded(push, messages)
 }
 
 fn json_error(error: serde_json::Error) -> ShardError {

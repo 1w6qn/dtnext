@@ -1,5 +1,4 @@
 use dtnext_rules::act27side::{self, Action};
-use serde_json::Value;
 
 use super::{persist, response, ShardError, ShardResult, ShardWorker};
 
@@ -14,13 +13,9 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT27SIDE, |player, package| {
-            if let Some(package) = package {
-                act27side::refresh(&mut player.player, package, now, None)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT27SIDE, |state, package, now| {
+            act27side::refresh(state, package, now, None)
+        })
     }
 
     pub(super) fn act27side_command(
@@ -57,23 +52,6 @@ impl ShardWorker {
             Self::tower_bytes(body)
         })
     }
-}
-
-pub(super) fn with_unlock_push(
-    push: Option<Vec<u8>>,
-    unlocks: Vec<Value>,
-) -> Result<Option<Vec<u8>>, ShardError> {
-    if unlocks.is_empty() {
-        return Ok(push);
-    }
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(json_error)?
-        .unwrap_or_default();
-    messages.extend(unlocks);
-    serde_json::to_vec(&messages).map(Some).map_err(json_error)
 }
 
 fn json_error(error: serde_json::Error) -> ShardError {

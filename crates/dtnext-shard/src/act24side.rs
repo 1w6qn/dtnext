@@ -1,5 +1,5 @@
 use dtnext_rules::act24side;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{persist, response, Act24SideCommand, ShardError, ShardResult, ShardWorker};
 
@@ -11,32 +11,17 @@ pub(super) fn with_unlock_push(
     if tools.is_empty() {
         return Ok(push);
     }
-    let mut messages: Vec<Value> = push
-        .as_deref()
-        .map(serde_json::from_slice)
-        .transpose()
-        .map_err(|error| ShardError::internal(error.to_string()))?
-        .unwrap_or_default();
-    messages.extend(tools.iter().map(|tool| {
+    crate::activity_push::append_encoded(push, tools.iter().map(|tool| {
         json!({
             "path": "act24sideUnlockTool",
             "payload": {"activityId": id, "toolId": tool},
         })
-    }));
-    serde_json::to_vec(&messages)
-        .map(Some)
-        .map_err(|error| ShardError::internal(error.to_string()))
+    }))
 }
 
 impl ShardWorker {
     pub(super) fn refresh_act24side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT24SIDE, |player, package| {
-            if let Some(package) = package {
-                act24side::refresh(&mut player.player, package, now)?;
-            }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+        self.refresh_sidestory(uid, now, persist::OP_ACT24SIDE, act24side::refresh)
     }
 
     pub(super) fn act24side_command(
