@@ -1,14 +1,14 @@
 # DoctorateNext 配置入口
 
-从仓库根目录启动。日常可直接使用 [本机开发样例](../config/dtnext.toml)；长期自用请复制为 `config/dtnext.local.toml` 后编辑。该文件会被 Git 忽略，实际启动时要显式传入 `--config`。密钥、管理 token 和真实账号凭据请通过专用文件或环境变量提供，不写进样例。
+从仓库根目录启动。日常可直接使用 [本机开发配置](../config/dtnext.toml)；长期自用请复制为 `config/dtnext.local.toml` 后编辑。该文件会被 Git 忽略，实际启动时要显式传入 `--config`。密钥、管理 token 和真实账号凭据请通过专用文件或环境变量提供，不写进样例。
 
 | 配置 | 谁读取 | 相对路径基准 |
 | --- | --- | --- |
-| [dtnext.toml](../config/dtnext.toml) | `dtnext --config`；省略参数使用程序内置默认，不自动读取样例 | 服务进程工作目录 |
-| [自备生产配置](production.md) | 自管账号配置；按部署要求编写并完成[部署检查](production.md) | 服务进程工作目录 |
+| [dtnext.toml](../config/dtnext.toml) | `dtnext --config`；省略参数使用程序内置默认，不自动读取该文件 | 服务进程工作目录 |
+| [自备生产配置](operations/production.md) | 自管账号配置；按部署要求编写并完成[部署检查](operations/production.md) | 服务进程工作目录 |
 | [resources.toml](../config/resources.toml) | `data-package update / prepare`，也由主配置的 `[resource_update].config` 指定 | 更新器 TOML 所在目录 |
 | 自备资源分发配置 | `dtnext --asset-profile`；覆盖整段 `[asset_distribution]`，不是新主配置 | 服务进程工作目录 |
-| [外部支付配置](external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
+| [外部支付配置](operations/external-pay.md) | 配置片段，按需合并进主配置；不单独加载 | 服务进程工作目录 |
 | PC 启动器生成的 `dtnext.client.toml` | `scripts/start-client-service.ps1` 生成并加载；从脚本参数调整，不手改生成物 | 启动器所选工作目录 |
 | 客户端的 `dtnext-plugins.json` | IL2CPP 桥；和服务端 TOML 独立 | 见[客户端接入](client-service-2026-11-16.md)与[桥文档](../tools/il2cpp-bridge/README.md) |
 
@@ -42,7 +42,7 @@
 | 版本测试账号 | `version_test_account_dir` 默认不启用。指定测试专用绝对目录，仅允许回环 `single`；详见[资源发布](resource-updates.md#版本测试账号)。 |
 | 玩家与仓库 | `log_dir` 未设则不持久化玩家分片；`seed_save` 仅用于新玩家。 `config_path` 默认 `data/config.redb`；`social_path` 默认 `data/social.redb`。 `mail_path` 和 `pay_orders_path` 是一次性旧数据迁移源，默认 `data/mails.json` 和 `data/pay/orders.json`；`mail_seed_file` 可选邮件种子。 |
 | 分片与时钟 | `shards` 默认 0，自动取可用并行度；`max_players_per_shard` 默认 512，运行时最少 1；`max_hot_players_per_shard` 默认 0，不限热缓存；`snapshot_interval_ms` 默认 60000，0 仅关闭周期快照。 `frozen_time` 以 Unix 秒冻结业务时钟，正常服省略。 |
-| 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `custom_content_path` 按需加载[自定义内容](data/01-tables.md#自定义内容)，要求有基础内容包，并与版本测试账号互斥。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 `rlv2_map_path` 与 `rlv2_pool_path` 的示例在 `config/`。 `specialization_time_zero` 默认 false，只建议联调使用。 |
+| 内容与玩法 | `package` 指向独立内容包；启用 `[resource_update]` 后优先用发布里的包。 `custom_content_path` 按需加载[自定义内容](data/01-tables.md#自定义内容)，要求有基础内容包，并与版本测试账号互斥。 `stage_drop_patterns_path`、`rlv2_map_path`、`rlv2_pool_path`、`autochess_season_path` 为按需加载的 JSON。 集成战略的[地图与随机池配置](operations/rlv2.md)列出这两种覆盖文件的结构与取值。 `specialization_time_zero` 默认 false，只建议联调使用。 |
 | 默认静态源 | `shop_path` → `data/shop`；`voucher_path` → `data/depot/voucher.json`；`gacha_detail_path` → `data/gacha/gacha_detail_table.json`； `crisis_v1_path`／`crisis_v2_path` → `data/crisis`／`data/crisisV2`。商店等配置首次导入后以库内值为准，新的资源发布只覆盖发布列出的键。 |
 | 危机合约 | `crisis_v1_season`、`crisis_v2_season` 默认 `cc1`；`crisis_v2_start_ts` 可给归档赛期另设起始 Unix 秒；`rune_archive_day` 选初代归档日（1–14 作战，15–21 只开放商店）。 |
 | 联机 | `arkhub_listen`、`autochess_listen`、`enemy_duel_listen`、`multiplay_listen`、`multiplay_v3_listen` 可单独设 TCP 地址；省略时使用游戏监听 IP，端口按各网关规则分配。`arkhub_host`、`autochess_host`、`enemy_duel_host`、`multiplay_host`、`multiplay_v3_host` 可指定返回给客户端的主机名；否则取请求 Host。 `autochess_hidden_boss` 为选用的隐藏首领配置。 |
@@ -64,7 +64,7 @@
 | `[asset_distribution]` | 给客户端分发当前、历史或补丁资源；默认关闭。分发与业务内容包独立，详见 [平台和 profile](resource-updates.md#客户端资源分发与历史配置)。 |
 | `[plugin_delivery]` | 指向预先签名的公告或插件仓库：`public_key`、`catalog`、`repository`，详见[桥文档](../tools/il2cpp-bridge/README.md)。 |
 | `[user_accounts]` | `managed` 时必需，同时设置 `log_dir`；配置项、环境变量和短信/实名网关约束见 [账号模式](data/user-accounts.md)。 |
-| `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](external-pay.md)。 |
+| `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](operations/external-pay.md)。 |
 
 启用 SQLite 时，把 `log_dir = "run/sqlite-shards"` 放在 TOML 的顶层，在已有或新建的 `[storage]` 下设置 `shard_database = "sqlite"`。新目录会创建 `shard-<id>/state.sqlite3`；已有 redb、SQLite 或恢复日志不完整的目录不会被静默当空档打开。不要直接复用另一后端的分片目录。变更只影响玩家分片及同库邮件等辅助行，账号、社交、配置等独立库仍用 redb。备份时先停服，再完整复制分片目录（含应用 WAL 和任何 SQLite sidecar）；不要只复制运行中的 `state.sqlite3`。
 

@@ -4,7 +4,7 @@
 
 ## 当前客户端 `/autoChessPerm/` HTTP 路由
 
-各行的完整请求字段、响应布局、请求/响应类型和 Rust 行号见 CSV；这张表列出决定界面行为的字段。代码锚点的 C# 方法来自 PC 2.7.91 的本机元数据，注明「候选」的尚未确认原生调用或结果消费。CSV 的 `native_pc_2_7_91_literal_references` 来自与此次实测相同版本的程序：670 条契约路径能在原生字面量找到，668 条还能定位到引用的客户端方法。方法可能只是构造路径或注册服务，不等于已观察到点击和渲染。共同服务端入口为 [autochess_routes.rs](../../crates/dtnext-net/src/autochess_routes.rs)，活动状态在 [season.rs](../../crates/dtnext-rules/src/autochess/season.rs)，对局状态在 [simulation.rs](../../crates/dtnext-rules/src/multiplayer/autochess/simulation.rs)。
+各行的完整请求字段、响应布局、请求/响应类型和 Rust 行号见 CSV；这张表列出决定界面行为的字段。代码锚点的 C# 方法来自 PC 2.7.91 的本机元数据，注明「候选」的尚未确认原生调用或结果消费。CSV 的 `native_pc_2_7_91_literal_references` 来自与此次实测相同版本的程序：670 条契约路径能在原生字面量找到，668 条还能定位到引用的客户端方法。方法可能只是构造路径或注册服务，不等于已观察到点击和渲染。共同服务端入口为 [autochess.rs](../../crates/dtnext-net/src/server/multiplayer/autochess.rs)，活动状态在 [season.rs](../../crates/dtnext-rules/src/multiplayer/autochess/season.rs)，对局状态在 [simulation.rs](../../crates/dtnext-rules/src/multiplayer/autochess/simulation.rs)。
 
 | 后缀 | 原生触发 / 前提 | 主要输入 → 输出及 UI | 证据 / 客户端代码 |
 |---|---|---|---|
