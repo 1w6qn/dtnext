@@ -237,10 +237,7 @@ pub(super) fn convert_rewards(
     let Some(package) = package else {
         return Ok(());
     };
-    let Some(entries) = package
-        .record("replicate_table", "Replications", "act13sre")
-        .and_then(|row| row.list("ReplicateList"))
-    else {
+    let Some(entries) = super::replication_entries(package, "act13sre") else {
         return Ok(());
     };
     let mut converted = Vec::new();
@@ -248,18 +245,10 @@ pub(super) fn convert_rewards(
         .iter_mut()
         .filter(|reward| reward.item_type == "FURN")
     {
-        let Some(row) = (0..entries.len())
-            .filter_map(|index| entries.table(index))
-            .find(|row| {
-                row.table("Item").and_then(|item| item.str("Id")) == Some(reward.id.as_str())
-            })
-        else {
+        let Some((row, item)) = super::matching_replication_items(entries, &reward.id).next() else {
             continue;
         };
-        let cap = row
-            .table("Item")
-            .and_then(|item| item.i64("Count"))
-            .unwrap_or(0);
+        let cap = item.i64("Count").unwrap_or(0);
         if cap <= 0 {
             continue;
         }

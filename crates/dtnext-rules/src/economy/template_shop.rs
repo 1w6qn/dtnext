@@ -37,7 +37,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use dtnext_data::Package;
+use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
@@ -935,17 +935,9 @@ impl TemplateShopTables {
 
         let package =
             package.ok_or_else(|| RuleError::internal("多索雷斯复刻家具兑换需要内容包"))?;
-        let entries = package
-            .record("replicate_table", "Replications", "act12sre")
-            .and_then(|replication| replication.list("ReplicateList"))
+        let entries = replication_entries(package, "act12sre")
             .ok_or_else(|| RuleError::internal("多索雷斯复刻兑换配置缺失"))?;
-        let rule = (0..entries.len())
-            .filter_map(|index| entries.table(index))
-            .find_map(|row| {
-                let item = row.table("Item")?;
-                (item.str("Id") == Some(furniture.id.as_str())).then_some((item, row))
-            });
-        let Some((item, row)) = rule else {
+        let Some((row, item)) = matching_replication_items(entries, &furniture.id).next() else {
             return Ok(None);
         };
         // 兑换表的家具数量是可转换上限，每件单独使用表中对应的情报凭证数量。
@@ -971,6 +963,42 @@ impl TemplateShopTables {
         Ok(Some((converted, tokens)))
     }
 
+}
+
+fn replication_entries<'a>(package: &'a Package, edition: &str) -> Option<List<'a>> {
+    package
+        .record("replicate_table", "Replications", edition)?
+        .list("ReplicateList")
+}
+
+fn matching_replication_items<'a: 'id, 'id>(
+    entries: List<'a>,
+    item_id: &'id str,
+) -> impl Iterator<Item = (Record<'a>, Record<'a>)> + 'id {
+    (0..entries.len()).filter_map(move |index| {
+        let row = entries.table(index)?;
+        let item = row.table("Item")?;
+        (item.str("Id") == Some(item_id)).then_some((row, item))
+    })
+}
+
+// These two shops skip incomplete exchange rows, rather than rejecting the purchase.
+fn positive_replication_exchange(
+    package: &Package,
+    edition: &str,
+    item_id: &str,
+) -> Option<(i64, i64)> {
+    matching_replication_items(replication_entries(package, edition)?, item_id).find_map(
+        |(row, item)| {
+            let currency = row.table("ReplicateTokenItem")?;
+            if currency.str("Id") != Some("REP_COIN") {
+                return None;
+            }
+            let limit = item.i64("Count").filter(|count| *count > 0)?;
+            let value = currency.i64("Count").filter(|count| *count > 0)?;
+            Some((limit, value))
+        },
+    )
 }
 
 /// 在全部 shopGroup 中定位商品与其所在分组（返回 分组 id、分组、商品）。

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
+use crate::activities::milestone::Milestone;
 use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
 use crate::RuleError;
@@ -50,12 +51,6 @@ pub(super) struct Launch<'a> {
     pub start: i64,
     pub stage: Option<&'a str>,
     goods: [&'a str; 3],
-}
-
-pub(super) struct Milestone {
-    pub id: String,
-    pub points: i64,
-    pub reward: RewardBundle,
 }
 
 impl<'a> MarketData<'a> {

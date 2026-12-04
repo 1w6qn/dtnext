@@ -177,27 +177,9 @@ pub(crate) fn rerun_rewards(
     }
     .unwrap_or_default()
     .max(0);
-    let Some(entries) = package
-        .record("replicate_table", "Replications", "act7sre")
-        .and_then(|row| row.list("ReplicateList"))
+    let Some((limit, unit_value)) =
+        super::positive_replication_exchange(package, "act7sre", &reward.id)
     else {
-        return vec![reward];
-    };
-    let exchange = (0..entries.len()).find_map(|index| {
-        let row = entries.table(index)?;
-        let item = row.table("Item")?;
-        if item.str("Id") != Some(reward.id.as_str()) {
-            return None;
-        }
-        let currency = row.table("ReplicateTokenItem")?;
-        if currency.str("Id") != Some("REP_COIN") {
-            return None;
-        }
-        let limit = item.i64("Count").filter(|count| *count > 0)?;
-        let unit_value = currency.i64("Count").filter(|count| *count > 0)?;
-        Some((limit, unit_value))
-    });
-    let Some((limit, unit_value)) = exchange else {
         return vec![reward];
     };
     let retained = reward.count.min(limit.saturating_sub(owned).max(0));

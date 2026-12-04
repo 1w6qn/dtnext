@@ -121,20 +121,8 @@ pub(super) fn confirm_missions(
     id: &str,
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
-    let mut out = MissionOutcome::default();
     if edition_at(pkg, now, true) != Some(id) || !entered(state) {
-        return Ok(out);
+        return Ok(MissionOutcome::default());
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
-        return Ok(out);
-    };
-    let mut one = [String::new()];
-    let ids = activity_claim_ids(id, claim, &group, &mut one);
-    let mut seen = HashSet::new();
-    for id in ids.iter().filter(|id| seen.insert(*id)) {
-        if let Some(meta) = missions.iter().find(|meta| &meta.id == id) {
-            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
-        }
-    }
-    Ok(out)
+    confirm_activity_group(state, pkg, now, id, claim)
 }

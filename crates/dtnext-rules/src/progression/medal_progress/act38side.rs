@@ -1,7 +1,7 @@
 use dtnext_data::Package;
 use serde_json::Value;
 
-use super::{stat_number, ACTIVITY_BASIC_INFO, ACTIVITY_TABLE};
+use super::{edition_params as params_for_edition, stat_number};
 use crate::act38side::{ORIGINAL, RERUN};
 
 pub(super) const SHOP: &str = "medal_activity_38side_03";
@@ -16,17 +16,13 @@ pub(super) fn is_medal(id: &str) -> bool {
 pub(super) fn edition_params(pkg: &Package, edition: &str, id: &str, params: &mut [String]) {
     match (edition, id, params) {
         (ORIGINAL, "medal_activity_38side_02", [_, deadline, ..]) => {
-            if let Some(end) = pkg
-                .record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, ORIGINAL)
-                .and_then(|row| row.i64("RewardEndTime"))
-            {
-                *deadline = end.to_string();
+            if let Some(end) = params_for_edition::reward_deadline(pkg, ORIGINAL) {
+                *deadline = end;
             }
         }
         (ORIGINAL, SHOP, [activity, item, target, ..]) => {
-            *activity = ORIGINAL.to_owned();
-            *item = "act38side_token_ticket".to_owned();
-            *target = ORIGINAL_SPEND.to_string();
+            [*activity, *item, *target] =
+                params_for_edition::coin_cost(ORIGINAL, "act38side_token_ticket", ORIGINAL_SPEND);
         }
         (RERUN, SHOP, [activity, ..]) => *activity = RERUN.to_owned(),
         (ORIGINAL, "medal_activity_38side_05", [missions, ..]) => {

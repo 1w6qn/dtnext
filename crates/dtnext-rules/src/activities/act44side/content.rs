@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
+use crate::activities::sidestory::{self, ActivityPeriod, ActivityWindow};
+use crate::activities::milestone::Milestone;
 use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
 use crate::RuleError;
@@ -38,29 +40,20 @@ pub(super) struct Choice {
     pub patience: i64,
 }
 
-pub(super) struct Milestone {
-    pub id: String,
-    pub points: i64,
-    pub reward: RewardBundle,
-}
-
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule =
-        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的相谈室·御影活动"))?;
+        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的相谈室·御影活动"))?.bounds();
     detail(package, id)
         .and_then(|row| read_activity(package, schedule, row))
         .ok_or_else(|| RuleError::bad_request(format!("相谈室·御影活动配置无效：{id}")))
 }
 
 pub(super) fn active_id(package: &Package, now: i64, reward_period: bool) -> Option<&str> {
-    details(package)
-        .filter_map(|(id, _)| {
-            let (start, end, reward_end) = schedule(package, id)?;
-            let until = if reward_period { reward_end } else { end };
-            (start..=until).contains(&now).then_some((start, id))
-        })
-        .max()
-        .map(|(_, id)| id)
+    sidestory::latest_edition_at(
+        details(package).filter_map(|(id, _)| Some((id, schedule(package, id)?))),
+        ActivityPeriod::from_rewards(reward_period),
+        now,
+    )
 }
 
 pub(super) fn is_activity(package: &Package, id: &str) -> bool {
@@ -73,13 +66,13 @@ pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Stri
     Some((id, item_type.to_owned()))
 }
 
-fn schedule(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
+fn schedule(package: &Package, id: &str) -> Option<ActivityWindow> {
     let info = package.record(TABLE, "BasicInfo", id)?;
     let activity_type = package.enum_name("enum__Torappu_ActivityType", info.i64("Type")?)?;
-    let (start, end, reward_end) = crate::activities::sidestory::validated_times(info)?;
+    let window = ActivityWindow::read(info)?;
     (activity_type == ACTIVITY_TYPE
         && info.str("Id") == Some(id))
-        .then_some((start, end, reward_end))
+        .then_some(window)
 }
 
 fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {

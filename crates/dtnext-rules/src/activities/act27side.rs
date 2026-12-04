@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::reset::game_day_key;
 use crate::RuleError;
+use super::milestone;
 
 use content::MarketData;
 use market::{Market, Phase};
@@ -398,7 +399,7 @@ pub fn claim(
     }
     let points = points(state, id);
     let path = ["activity", TYPE, id, "milestone", "got"];
-    let mut claimed = state
+    let claimed = state
         .get(&path)
         .filter(|value| !value.is_null())
         .map(serde_json::from_value::<Vec<String>>)
@@ -406,34 +407,26 @@ pub fn claim(
         .map_err(|error| RuleError::internal(format!("风情街营业领奖记录无效：{error}")))?
         .unwrap_or_default();
     let milestones = content::milestones(package, id)?;
-    if milestone_id.is_some_and(|id| {
-        !milestones
-            .iter()
-            .any(|row| row.id == id && row.points <= points)
-    }) {
+    if !milestone::request_reachable(&milestones, milestone_id, points) {
         return Err(RuleError::bad_request("营业奖励档位不存在或消费券不足"));
     }
-    let mut milestone_list = Vec::new();
-    let mut rewards = Vec::new();
-    for row in milestones {
-        if row.points > points
-            || claimed.contains(&row.id)
-            || milestone_id.is_some_and(|id| id != row.id)
-        {
-            continue;
-        }
-        if id == RERUN && row.reward.item_type == "FURN" {
-            rewards.extend(event::convert_furniture(state, package, &row.reward)?);
-        } else {
-            rewards.push(row.reward);
-        }
-        milestone_list.push(row.id);
-    }
-    let items = grant_rewards_with_chars(state, package, now, &rewards)?.reward_items;
-    if !milestone_list.is_empty() {
-        claimed.extend(milestone_list.iter().cloned());
-        state.set_value(&path, json!(claimed))?;
-    }
+    let (milestone_list, items) = milestone::grant_reached(
+        state,
+        package,
+        now,
+        &path,
+        claimed,
+        milestones,
+        milestone_id,
+        points,
+        |state, reward| {
+            if id == RERUN && reward.item_type == "FURN" {
+                event::convert_furniture(state, package, reward)
+            } else {
+                Ok(vec![reward.clone()])
+            }
+        },
+    )?;
     Ok(Claim {
         milestone_list,
         items,

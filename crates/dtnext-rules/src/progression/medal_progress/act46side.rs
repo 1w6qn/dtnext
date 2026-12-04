@@ -1,5 +1,6 @@
 use dtnext_data::Package;
 
+use super::edition_params;
 use crate::act46side::{ORIGINAL, RERUN};
 
 pub(super) const SHOP: &str = "medal_activity_46side_03";
@@ -17,17 +18,13 @@ pub(super) fn is_battle_stat(activity: &str, stat: &str) -> bool {
 pub(super) fn original_params(package: &Package, id: &str, params: &mut [String]) {
     match (id, params) {
         ("medal_activity_46side_02", [_, deadline]) => {
-            if let Some(end) = package
-                .record("activity_table", "BasicInfo", ORIGINAL)
-                .and_then(|record| record.i64("RewardEndTime"))
-            {
-                *deadline = end.to_string();
+            if let Some(end) = edition_params::reward_deadline(package, ORIGINAL) {
+                *deadline = end;
             }
         }
         (SHOP, [activity, coin, target]) => {
-            *activity = ORIGINAL.to_owned();
-            *coin = "act46side_token_detector".to_owned();
-            *target = ORIGINAL_SPEND.to_string();
+            [*activity, *coin, *target] =
+                edition_params::coin_cost(ORIGINAL, "act46side_token_detector", ORIGINAL_SPEND);
         }
         ("medal_activity_46side_04", [missions, _]) => {
             *missions = missions.replace("46sreActivity_", "46sideActivity_");
