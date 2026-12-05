@@ -76,6 +76,9 @@ struct Args {
     /// 原生 worker 目录。可多次指定已准备好所选场景的独立副本并行搜索
     #[arg(long, value_name = "WORKER_DIR")]
     verify_with: Vec<PathBuf>,
+    /// 要求使用已配置的外部原生复验器，不允许回退到内置启动脚本
+    #[arg(long, requires = "verify_with")]
+    external_native_verify: bool,
     /// 优先降低单关原生耗时，在 Windows 为该 worker 请求高性能调度
     #[arg(long, requires = "verify_with")]
     low_latency: bool,
@@ -251,12 +254,36 @@ fn lightweight_report(
     ))
 }
 
+fn external_verifier() -> Result<Option<(PathBuf, PathBuf)>> {
+    let node = std::env::var_os("DTNEXT_NATIVE_VERIFY_NODE");
+    let script = std::env::var_os("DTNEXT_NATIVE_VERIFY_SCRIPT");
+    match (node, script) {
+        (None, None) => Ok(None),
+        (Some(node), Some(script)) => {
+            let node = PathBuf::from(node);
+            let script = PathBuf::from(script);
+            ensure!(
+                node.is_absolute() && node.is_file() && script.is_absolute() && script.is_file(),
+                "原生复验 Node 与脚本必须是现有文件的绝对路径"
+            );
+            Ok(Some((node, script)))
+        }
+        _ => anyhow::bail!("原生复验 Node 与脚本必须同时设置"),
+    }
+}
+
 fn verify(worker: &Path, directory: &Path, candidate: &Value, low_latency: bool) -> Result<Value> {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("verify_native.py");
-    let mut command = Command::new("python");
+    let mut command = if let Some((node, script)) = external_verifier()? {
+        let mut child = Command::new(node);
+        child.arg(script);
+        child
+    } else {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("verify_native.py");
+        let mut child = Command::new("python");
+        child.arg("-B").arg(script);
+        child
+    };
     command
-        .arg("-B")
-        .arg(script)
         .arg("--worker")
         .arg(worker)
         .arg("--output")
@@ -398,6 +425,9 @@ fn exporter() -> Command {
 fn run(args: Args) -> Result<ExitCode> {
     let start = Instant::now();
     let exact_native = !args.verify_with.is_empty() || args.draft_index.is_some();
+    if args.external_native_verify {
+        ensure!(external_verifier()?.is_some(), "尚未配置外部原生复验器");
+    }
     let pkg = input::package(
         args.package.as_deref(),
         args.custom_content.as_deref(),
@@ -438,7 +468,9 @@ fn run(args: Args) -> Result<ExitCode> {
     let save = input::read_roster(&args.roster)?;
     let roster = roster::load_roster(&pkg, &save)?;
     let mut deferred = None;
+    // 外部复验器使用原生结果全程搜索，不经过轻量模拟筛选。
     let try_fixed_plan = !args.verify_with.is_empty()
+        && external_verifier()?.is_none()
         && args.native_candidates > 1
         && args.continue_from.is_none()
         && info.matrix.is_none();
