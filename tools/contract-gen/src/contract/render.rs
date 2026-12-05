@@ -104,11 +104,11 @@ impl Contracts {
         out.push_str("pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {\n");
         out.push_str("    ENDPOINTS\n        .binary_search_by(|e| e.path.cmp(path))\n        .ok()\n        .map(|i| &ENDPOINTS[i])\n");
         out.push_str("}\n\n");
-        out.push_str("/// 按 method + path 精确查找（同路径的 GET/POST 端点靠 method 区分；线性扫描，端点表很小）。\n");
+        out.push_str("/// 按 method + path 精确查找（契约按 path、method 排序；二分后验证精确匹配）。\n");
         out.push_str(
             "pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {\n",
         );
-        out.push_str("    ENDPOINTS.iter().find(|e| e.method == method && e.path == path)\n");
+        out.push_str("    let i = ENDPOINTS.partition_point(|e| (e.path, e.method) < (path, method));\n    ENDPOINTS.get(i).filter(|e| e.path == path && e.method == method)\n");
         out.push_str("}\n\n");
         out.push_str("/// 按服务码查找（允许 service 不带前导 /）。\n");
         out.push_str("pub fn find_by_service(service: &str) -> Option<&'static Endpoint> {\n");

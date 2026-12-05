@@ -509,7 +509,33 @@ impl PlayerState {
 
     /// 读一个路径上的字符串字段。
     pub fn get_str(&mut self, path: &[&str]) -> Option<String> {
-        self.get(path)?.as_str().map(str::to_string)
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let value = self.parts[idx].tree_ref().ok()?.get_at(rest)?;
+        Some(value.string_value()?.into_owned())
+    }
+
+    /// 按存档键序查找子对象的字符串字段。只读取指定列，首个返回 Some 的成员胜出。
+    pub fn find_map_str_field<T>(
+        &mut self,
+        path: &[&str],
+        field: &str,
+        mut select: impl FnMut(&str, &str) -> Option<T>,
+    ) -> Option<T> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let root = self.parts[idx].tree_ref().ok()?;
+        let rows = if rest.is_empty() {
+            root
+        } else {
+            let Val::Obj(rows) = root.get_at(rest)? else { return None };
+            rows
+        };
+        rows.entries().find_map(|(key, value)| {
+            let Val::Obj(row) = value else { return None };
+            let text = row.get(field)?.string_value()?;
+            select(key, &text)
+        })
     }
 
     /// 对象路径下的键名列表（返回排序后的键；避免为取键名克隆整棵子树）。

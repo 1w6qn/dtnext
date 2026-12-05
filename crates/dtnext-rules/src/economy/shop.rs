@@ -14,6 +14,7 @@
 //!   （取证见 `tmp/s161/NOTES.md`），并用内容包 `shop_client_table.ShopGPDataDict` 做目录校验、
 //!   按组/商品时间窗和等级过滤；`condtionTriggerGroup` 沿用客户端拼写，回归资格另按玩家权益校验。
 
+use std::collections::HashMap;
 use std::path::Path;
 
 pub use dtnext_data::shop_schedule::ShopListKind;
@@ -241,16 +242,11 @@ impl ShopTables {
                 out
             }
             ShopListKind::High | ShopListKind::Classic => {
-                let mut out = if kind == ShopListKind::High {
-                    self.high.clone()
-                } else {
-                    self.classic.clone()
-                };
+                // Keep upcoming goods, but don't clone expired rows simply to discard them.
+                let mut out = copy_good_list(self.table(kind), |rows| {
+                    rows.iter().filter(|row| !good_window_ended(row, now)).cloned().collect()
+                });
                 ensure_array(&mut out, "goodList");
-                // Keep upcoming goods visible, but never send stale countdowns to the PC client.
-                if let Some(goods) = out.get_mut("goodList").and_then(Value::as_array_mut) {
-                    goods.retain(|good| !good_window_ended(good, now));
-                }
                 if !out
                     .as_object()
                     .is_some_and(|map| map.get("progressGoodList").is_some_and(Value::is_object))
@@ -297,8 +293,7 @@ impl ShopTables {
                 out
             }
             ShopListKind::Skin => {
-                let mut out = self.skin.clone();
-                filter_skin_goods(&mut out, package);
+                let mut out = copy_good_list(&self.skin, |rows| skin_goods(rows, package, false));
                 let voucher = crate::shop_buy::review_skin_voucher_detail(package, self, now);
                 let mut blindboxes = Vec::new();
                 if let Some(rows) = self.skin.get("gachaGoodList").and_then(Value::as_array) {
@@ -353,13 +348,15 @@ impl ShopTables {
                 }
             }
             ShopListKind::VoucherSkin => {
-                let mut out = self.skin.clone();
-                if self.generator(kind) == ShopGenerator::VoucherSkins {
-                    filter_voucher_skin_goods(&mut out, package);
-                } else {
-                    filter_skin_goods(&mut out, package);
-                }
-                json!({ "goodList": out.get("goodList").cloned().unwrap_or_else(|| json!([])) })
+                // This response only carries goodList; do not clone the rest of the skin catalogue.
+                let goods = match self.skin.get("goodList") {
+                    Some(Value::Array(rows)) => Value::Array(skin_goods(
+                        rows, package, self.generator(kind) == ShopGenerator::VoucherSkins,
+                    )),
+                    Some(other) => other.clone(),
+                    None => Value::Array(Vec::new()),
+                };
+                Value::Object(Map::from_iter([("goodList".to_owned(), goods)]))
             }
         };
         self.apply_list_window(kind, &mut out, now);
@@ -423,32 +420,20 @@ impl ShopTables {
             let group_open = out
                 .get(group_key)
                 .is_some_and(|group| gp_window_open(group, now));
-            let mut kept: Vec<(String, Value)> = Vec::new();
-            if group_open {
-                if let Some(packages) = out
-                    .get(group_key)
-                    .and_then(|group| group.get("packages"))
-                    .and_then(Value::as_object)
-                {
-                    for (good_id, pack) in packages {
-                        if !self.gp_pack_sellable(package, state, now, good_id, pack, sub) {
-                            continue;
-                        }
-                        if let Some(pack_group) = pack.get("groupId").and_then(Value::as_str) {
-                            if !group_id.is_empty() && pack_group != group_id {
-                                continue;
-                            }
-                        }
-                        kept.push((good_id.clone(), pack.clone()));
-                    }
-                }
-            }
-            let mut packages = Map::new();
-            for (good_id, pack) in kept {
-                packages.insert(good_id, pack);
-            }
             if let Some(group) = out.get_mut(group_key).and_then(Value::as_object_mut) {
-                group.insert("packages".to_string(), Value::Object(packages));
+                let Some(packages) = group.get_mut("packages").and_then(Value::as_object_mut) else {
+                    group.insert("packages".to_owned(), Value::Object(Map::new()));
+                    continue;
+                };
+                if group_open {
+                    packages.retain(|good_id, pack| {
+                        self.gp_pack_sellable(package, state, now, good_id, pack, sub)
+                            && pack.get("groupId").and_then(Value::as_str)
+                                .is_none_or(|id| group_id.is_empty() || id == group_id)
+                    });
+                } else {
+                    packages.clear();
+                }
             }
         }
         for key in ["monthlySub", "levelGP", "oneTimeGP"] {
@@ -457,19 +442,14 @@ impl ShopTables {
                 "levelGP" => "level",
                 _ => "oneTime",
             };
-            let mut retained: Vec<Value> = Vec::new();
-            if let Some(packages) = out.get(key).and_then(Value::as_array) {
-                for pack in packages {
-                    let good_id = pack
-                        .get("goodId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if self.gp_pack_sellable(package, state, now, good_id, pack, sub) {
-                        retained.push(pack.clone());
-                    }
-                }
+            if let Some(packages) = out.get_mut(key).and_then(Value::as_array_mut) {
+                packages.retain(|pack| {
+                    let id = pack.get("goodId").and_then(Value::as_str).unwrap_or_default();
+                    self.gp_pack_sellable(package, state, now, id, pack, sub)
+                });
+            } else {
+                set_field(&mut out, key, Value::Array(Vec::new()));
             }
-            set_field(&mut out, key, Value::Array(retained));
         }
         set_field(&mut out, "chooseGroup", json!([]));
         let conditional = out["condtionTriggerGroup"].as_array().into_iter().flatten()
@@ -545,10 +525,11 @@ impl ShopTables {
         if let Some(map) = good_id_map.and_then(Value::as_object) {
             for (store, ids) in map {
                 let Some(ids) = ids.as_array() else { continue };
-                let purchased = purchased_ids(state, store);
+                let history = state.get(&["shop", store]);
+                let purchased = purchase_counts(history.as_ref());
                 for id in ids {
                     let Some(id) = id.as_str() else { continue };
-                    let state_code = if purchased.iter().any(|known| known == id) {
+                    let state_code = if purchased.contains_key(id) {
                         -1
                     } else {
                         1
@@ -875,7 +856,8 @@ pub fn refresh_ls_shop(
 
 /// REP：`availCount` 抬到已购数量，避免客户端 `RemainCount = availCount - 已购` 为负。
 fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str) {
-    let bought = purchased_ids(state, store);
+    let history = state.get(&["shop", store]);
+    let bought = purchase_counts(history.as_ref());
     let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
         return;
     };
@@ -886,10 +868,7 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
         let Some(id) = map.get("goodId").and_then(Value::as_str) else {
             continue;
         };
-        if !bought.iter().any(|known| known == id) {
-            continue;
-        }
-        let count = bought_count(state, store, id);
+        let Some(&count) = bought.get(id) else { continue };
         let static_avail = map.get("availCount").and_then(Value::as_i64).unwrap_or(0);
         if static_avail > 0 && count > static_avail {
             map.insert("availCount".to_string(), json!(count));
@@ -897,48 +876,33 @@ fn raise_avail_to_bought(value: &mut Value, state: &mut PlayerState, store: &str
     }
 }
 
-/// 皮肤商店：过滤皮肤表不存在的 skinId，并按过滤后顺序重排唯一 slotId。
-fn filter_skin_goods(value: &mut Value, package: Option<&Package>) {
-    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
-        return;
-    };
-    let wanted: Vec<Value> = goods
-        .iter()
-        .filter(|good| {
-            let Some(skin_id) = good.get("skinId").and_then(Value::as_str) else {
-                return false;
-            };
-            skin_exists(package, skin_id)
-        })
+/// 直接从只读目录构造可见行；其他字段和未知形状保持原样。
+fn copy_good_list(table: &Value, project: impl Fn(&[Value]) -> Vec<Value>) -> Value {
+    let Some(fields) = table.as_object() else { return table.clone() };
+    Value::Object(fields.iter().map(|(key, value)| {
+        let out = match (key.as_str(), value) {
+            ("goodList", Value::Array(rows)) => Value::Array(project(rows)),
+            _ => value.clone(),
+        };
+        (key.clone(), out)
+    }).collect())
+}
+
+/// 普通皮肤按目录过滤后的顺序编号；凭证皮肤保留原 slotId。时间窗仍在编号后处理。
+fn skin_goods(rows: &[Value], package: Option<&Package>, voucher_only: bool) -> Vec<Value> {
+    rows.iter()
+        .filter(|good| !voucher_only || good.get("isRedeem").and_then(Value::as_bool) == Some(true))
+        .filter(|good| good.get("skinId").and_then(Value::as_str)
+            .is_some_and(|id| skin_exists(package, id)))
         .cloned()
-        .collect();
-    *goods = wanted
-        .into_iter()
         .enumerate()
         .map(|(index, mut good)| {
-            if let Some(map) = good.as_object_mut() {
-                map.insert("slotId".to_string(), json!(index + 1));
+            if !voucher_only {
+                good["slotId"] = json!(index + 1);
             }
             good
         })
-        .collect();
-}
-
-/// 凭证皮肤：静态表标 `isRedeem` 且皮肤存在的条目（当前数据无此类商品 → 空列表）。
-fn filter_voucher_skin_goods(value: &mut Value, package: Option<&Package>) {
-    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
-        return;
-    };
-    goods.retain(|good| {
-        let redeem = good
-            .get("isRedeem")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let Some(skin_id) = good.get("skinId").and_then(Value::as_str) else {
-            return false;
-        };
-        redeem && skin_exists(package, skin_id)
-    });
+        .collect()
 }
 
 pub(crate) fn skin_exists(package: Option<&Package>, skin_id: &str) -> bool {
@@ -988,34 +952,30 @@ fn merge_social_state(value: &mut Value, state: &mut PlayerState) {
     }
 }
 
-/// 存档某商店已购 goodId 列表（兼容 `{info:[{id,count}]}` 与 GP 嵌套 `{sub:{info:[...]}}`）。
-fn purchased_ids(state: &mut PlayerState, store: &str) -> Vec<String> {
-    let Some(node) = state.get(&["shop", store]) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let Some(map) = node.as_object() else {
-        return out;
-    };
-    if let Some(info) = map.get("info").and_then(Value::as_array) {
-        for item in info {
+/// 一次扫描列表所需的已购 ID 和最高数量；顶层 info 优先，GP 分档共用同一口径。
+/// 只要有 ID 就算已购（即便 count 缺失、为零或为负），与购买状态投影保持一致。
+fn purchase_counts<'a>(history: Option<&'a Value>) -> HashMap<&'a str, i64> {
+    let mut counts = HashMap::new();
+    let Some(map) = history.and_then(Value::as_object) else { return counts };
+    let mut include = |rows: &'a [Value]| {
+        for item in rows {
             if let Some(id) = item.get("id").and_then(Value::as_str) {
-                out.push(id.to_string());
+                let count = item.get("count").and_then(Value::as_i64).unwrap_or(0);
+                let best = counts.entry(id).or_insert(0);
+                *best = (*best).max(count);
             }
         }
-        return out;
-    }
-    for sub in map.values() {
-        let Some(info) = sub.get("info").and_then(Value::as_array) else {
-            continue;
-        };
-        for item in info {
-            if let Some(id) = item.get("id").and_then(Value::as_str) {
-                out.push(id.to_string());
+    };
+    if let Some(rows) = map.get("info").and_then(Value::as_array) {
+        include(rows);
+    } else {
+        for group in map.values() {
+            if let Some(rows) = group.get("info").and_then(Value::as_array) {
+                include(rows);
             }
         }
     }
-    out
+    counts
 }
 
 /// 存档某商店某 goodId 的已购次数（GP 嵌套分档时取各档最大值）。

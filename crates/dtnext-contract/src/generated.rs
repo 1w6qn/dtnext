@@ -2480,9 +2480,10 @@ pub fn find_by_path(path: &str) -> Option<&'static Endpoint> {
         .map(|i| &ENDPOINTS[i])
 }
 
-/// 按 method + path 精确查找（同路径的 GET/POST 端点靠 method 区分；线性扫描，端点表很小）。
+/// 按 method + path 精确查找（契约按 path、method 排序；二分后验证精确匹配）。
 pub fn find_endpoint(method: Method, path: &str) -> Option<&'static Endpoint> {
-    ENDPOINTS.iter().find(|e| e.method == method && e.path == path)
+    let i = ENDPOINTS.partition_point(|e| (e.path, e.method) < (path, method));
+    ENDPOINTS.get(i).filter(|e| e.path == path && e.method == method)
 }
 
 /// 按服务码查找（允许 service 不带前导 /）。

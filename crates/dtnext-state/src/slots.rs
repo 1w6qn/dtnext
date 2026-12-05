@@ -170,6 +170,11 @@ impl Obj {
         self.entries.iter().map(|entry| entry.key.as_str())
     }
 
+    /// 按存档插入顺序借用对象成员，不构造子树的 JSON 副本。
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &Val)> {
+        self.entries.iter().map(|entry| (entry.key.as_str(), &entry.val))
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Val> {
         self.index.get(key).map(|&idx| &self.entries[idx].val)
     }
@@ -267,6 +272,18 @@ impl Val {
             Val::Int(n) => Some(*n),
             Val::Raw(bytes) => parse_int_token(bytes),
             Val::Float(_) | Val::Obj(_) => None,
+        }
+    }
+
+    /// 普通字符串直接向已校验的 JSON 借用；含转义的字符串按同一解码规则还原。
+    pub(crate) fn string_value(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let Self::Raw(bytes) = self else { return None };
+        if bytes.first() != Some(&b'"') {
+            return None;
+        }
+        match serde_json::from_slice::<&str>(bytes) {
+            Ok(text) => Some(std::borrow::Cow::Borrowed(text)),
+            Err(_) => serde_json::from_slice::<String>(bytes).ok().map(std::borrow::Cow::Owned),
         }
     }
 
