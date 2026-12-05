@@ -23,6 +23,10 @@ $worker = "D:/workers/v079/slot-0"
 - 在 Windows 上专门求解一个关卡时可加 `--low-latency`，候选生成与最终复放都会向系统请求该 worker 的高性能调度。
 - `--continue-from` 可将同关卡、内容包、种子、目标和干员练度的既有搜索用作下一次的起点。程序重新验证新方案。`--draft-index N` 可单独导出指定编号的原生候选，用于把实战评估交给冻结测评集。
 
+## 外部原生复验器
+
+同机前端可使用 `--external-native-verify` 配合 `--verify-with`，并设置 `DTNEXT_NATIVE_VERIFY_NODE` 和 `DTNEXT_NATIVE_VERIFY_SCRIPT` 为两个本机绝对文件路径。求解器用标准输入传递候选 JSON，用标准输出接收原生结算 JSON，传入隔离 Worker 和本轮证据目录。有外部复验器时不会使用轻量模拟筛选。此入口不会在未配置时回退到 Python；普通命令的现有使用方式不变。
+
 ## 离线原生逐 tick 求解
 
 `battle-solver realtime` 接收已选定的编队。题面包含 `stageId`、`levelId`、`seed`、`expectedEnemies`、与候选输入格式一致的 `squad`，另可提供 `runeList`。可从已有的 `candidate.json` 用 PowerShell 的 `Select-Object stageId,levelId,seed,expectedEnemies,squad` 取出题面，并用 `ConvertTo-Json -Depth 12` 保存为 UTF-8。每关执行一次原生决策对局。完美结算会启动新 Worker 进程独立复放。

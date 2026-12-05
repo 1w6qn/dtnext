@@ -6,6 +6,8 @@ param(
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
     [switch]$List, [string]$CheckActivity, [string]$EnterActivity, [string]$VerifyActivityService,
     [switch]$UseStartingRoster, [string]$ExpectedResourceVersion, [long]$ExpectedHistoryTime,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedContentHash,
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$ExpectedManifestSha256,
     [ValidatePattern('^[A-Za-z0-9_-]{1,96}$')][string]$Slot = 'default',
     [ValidateRange(0,366)][int]$Day, [switch]$Rewards
 )
@@ -241,6 +243,10 @@ if ($EnterActivity -or $VerifyActivityService) {
         if (-not $taken) { throw '历史活动已经在另一个窗口运行。' }
         $id = if ($VerifyActivityService) { $VerifyActivityService } else { $EnterActivity }
         $plan = Get-HistoryCheck $id $Slot $Day ([bool]$Rewards)
+        if (($ExpectedContentHash -and $ExpectedContentHash -cne $plan.contentHash) -or
+            ($ExpectedManifestSha256 -and $ExpectedManifestSha256 -cne $plan.assets.manifestSha256)) {
+            throw '本地内容包或资源清单已变化，请重新检查。'
+        }
         if ($VerifyActivityService) {
             $testBase = (Join-Path $repo 'tmp') + [IO.Path]::DirectorySeparatorChar
             if (-not $HistoryRoot.StartsWith($testBase,[StringComparison]::OrdinalIgnoreCase)) {

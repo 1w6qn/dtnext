@@ -1106,6 +1106,13 @@ pub fn solve(
     let shortlist_limit = workers.len().saturating_mul(2).max(24);
     let mut failed_openers = BTreeSet::<&str>::new();
     while trace.len() < budget && (proposal < draft_budget || !shortlist.is_empty()) {
+        if args.external_native_verify
+            && std::env::var_os("CHECKIN_DTNEXT_VERIFY_CANCEL_FILE")
+                .map(PathBuf::from)
+                .is_some_and(|marker| marker.is_absolute() && marker.is_file())
+        {
+            anyhow::bail!("外部原生求解已取消");
+        }
         let width = if fixed_candidate.is_some() {
             1
         } else {
@@ -1451,8 +1458,12 @@ pub fn solve(
                 .or(native["feedback"]["killedEnemies"].as_i64());
             runs += usize::from(
                 path.join("generation/probe/result.json").exists()
+                    || path.join("generation/native-report.json").exists()
                     || path.join("probe/result.json").exists(),
-            ) + usize::from(path.join("strict/probe/result.json").exists());
+            ) + usize::from(
+                path.join("strict/probe/result.json").exists()
+                    || path.join("strict/native-report.json").exists(),
+            );
             let summary = json!({"candidate":number,"status":native["status"],"killed":kills,
                 "seconds":score.3 as f64/1000.0,"remainingLife":native["remainingLife"].as_i64()
                 .or(native["feedback"]["remainingLife"].as_i64()),"error":native["error"]});
