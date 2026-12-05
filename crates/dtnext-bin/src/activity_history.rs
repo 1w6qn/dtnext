@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_core::Config;
-use dtnext_data::{Package, Record};
+use dtnext_data::{Kind, Package, Record};
 use dtnext_store::{ConfigStore, ConfigWrite};
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub(crate) struct Activity<'a> {
     id: &'a str,
     name: &'a str,
     kind: &'a str,
+    is_replicate: Option<bool>,
     start: i64,
     end: i64,
     reward_end: i64,
@@ -32,6 +33,11 @@ impl<'a> Activity<'a> {
         Some(Self {
             id: row.str("Id")?,
             name: row.str("Name").unwrap_or_default(),
+            // 只有 schema 声明了该布尔字段，FlatBuffers 省略的值才能按默认 false 读取。
+            is_replicate: package.class(row.class_name())
+                .and_then(|class| class.field("IsReplicate"))
+                .filter(|field| field.kind == Kind::Bool)
+                .map(|_| row.bool("IsReplicate").unwrap_or(false)),
             kind: row
                 .i64("Type")
                 .and_then(|kind| package.enum_name("enum__Torappu_ActivityType", kind))
@@ -68,7 +74,7 @@ pub(crate) fn list(package: &Package, today: i64, json: bool) -> Result<()> {
     rows.sort_unstable_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(b.id)));
     if json {
         let activities: Vec<_> = rows.iter().map(|row| serde_json::json!({
-            "id": row.id, "name": row.name, "kind": row.kind,
+            "id": row.id, "name": row.name, "kind": row.kind, "isReplicate": row.is_replicate,
             "start": row.start, "end": row.end, "rewardEnd": row.reward_end,
         })).collect();
         println!("{}", serde_json::json!({"contentHash": package.content_hash, "activities": activities}));
