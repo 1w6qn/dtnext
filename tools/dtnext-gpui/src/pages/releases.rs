@@ -24,7 +24,7 @@ impl Desktop {
                 .flex()
                 .gap_2()
                 .child(
-                    button("refresh", "刷新", true, !busy)
+                    button("refresh", "刷新", true, !busy && self.service.is_none())
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_releases(cx))),
                 )
                 .child(
@@ -64,13 +64,7 @@ impl Desktop {
                         &r.id[..8]
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.tasks.busy() && this.service.is_none() {
-                            if this.selected != i {
-                                this.history.results.clear();
-                            }
-                            this.selected = i;
-                            cx.notify();
-                        }
+                        this.select_release(i, cx);
                     })),
             );
         }

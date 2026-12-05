@@ -7,6 +7,7 @@ use std::{path::Path, process::ExitStatus};
 pub(crate) enum Report {
     Preview,
     Solver,
+    Planner,
     OnSuccess(fn(&mut Desktop, &Value) -> Result<Vec<String>>),
 }
 
@@ -39,6 +40,7 @@ impl Output {
 
         let lines = backend::read_json(path, 24 * 1024 * 1024).and_then(|json| match report {
             Report::Solver => pages::solver::result(&json),
+            Report::Planner if exit.success() => pages::planner::result(&json),
             Report::OnSuccess(apply) if exit.success() => apply(desktop, &json),
             _ => Ok(preview(&json, 120)),
         });
@@ -46,14 +48,27 @@ impl Output {
             Ok(lines) => {
                 desktop.tasks.lines = lines;
                 desktop.tasks.status = if matches!(report, Report::Solver) {
-                    "原生求解已结束。结果见下方。".into()
+                    "原生求解已结束。".into()
                 } else if exit.success() {
                     "报告已生成。".into()
                 } else {
                     format!("工具退出：{exit}")
                 }
             }
-            Err(e) => desktop.tasks.status = format!("工具退出 {exit}，未得到可读报告：{e:#}"),
+            Err(e) => {
+                desktop.tasks.status = if !exit.success() {
+                    desktop
+                        .tasks
+                        .lines
+                        .iter()
+                        .rev()
+                        .find(|line| !line.trim().is_empty())
+                        .map(|line| format!("执行失败 · {line}"))
+                        .unwrap_or_else(|| format!("工具退出 {exit}，{e:#}"))
+                } else {
+                    format!("无法读取结果：{e:#}")
+                };
+            }
         }
     }
 }

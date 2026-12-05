@@ -33,7 +33,7 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 ## Windows 桌面与 PC 客户端
 
-从仓库根目录打开 [start-gui.cmd](start-gui.cmd)，可启动本机服务、选择存档、查看日志和进入历史活动。首次构建和客户端接入见[从游戏外启动](docs/client-service-2026-11-16.md#从游戏外启动)。
+从仓库根目录打开 [start-gui.cmd](start-gui.cmd)，在「开始游戏」选择本机私服或官服。侧栏可进入历史活动、管理存档或打开玩法与诊断工具。首次构建和客户端接入见[从游戏外启动](docs/client-service-2026-11-16.md#从游戏外启动)。
 
 ## 代码导航
 

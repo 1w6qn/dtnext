@@ -1,197 +1,293 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{App, Context, Div, Entity, ParentElement, Styled, Window, div, rgb};
-use gpui_component::input::InputState;
+use chrono::{DateTime, Local};
+use gpui::{
+    App, Context, Div, Entity, ParentElement, Styled, Window, div, prelude::FluentBuilder, rgb,
+};
+use gpui_component::{
+    Disableable, Sizable,
+    button::Button,
+    input::{InputEvent, InputState},
+};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    Desktop, Field, backend, history_key, input, path_text,
-    window::{MUTED, button, card},
-    reports::{Report, preview},
+    Desktop, Field, Page, backend, history_key, input, path_text,
+    reports::Report,
     service::{LocalService, ManageScript},
     tasks::TaskCommand,
+    window::{MUTED, SURFACE, button, card},
 };
 
+#[derive(PartialEq, Eq)]
+struct Target {
+    owner: u32,
+    uid: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Backup {
+    id: String,
+    created_at: i64,
+    label: String,
+    rescue: bool,
+    size: u64,
+}
+
+impl Backup {
+    fn title(&self) -> String {
+        let time = DateTime::from_timestamp(self.created_at, 0)
+            .map(|ts| {
+                ts.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            })
+            .unwrap_or_else(|| self.created_at.to_string());
+        let label = if self.rescue {
+            "恢复前自动备份"
+        } else if self.label.is_empty() {
+            "手动备份"
+        } else {
+            &self.label
+        };
+        format!("{time}  ·  {label}")
+    }
+}
+
+#[derive(Deserialize)]
+struct BackupList {
+    entries: Vec<Backup>,
+    limit: usize,
+}
+
+impl BackupList {
+    fn parse(result: &Value) -> Result<Self> {
+        let mut list: Self = serde_json::from_value(result.clone()).context("无法读取备份清单")?;
+        ensure!(
+            list.entries.iter().all(|row| hex_token(&row.id, 32)),
+            "备份清单含无效 ID"
+        );
+        list.entries
+            .sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+        Ok(list)
+    }
+
+    fn find(&self, id: &str) -> Option<&Backup> {
+        self.entries.iter().find(|b| b.id == id)
+    }
+}
+
 pub(crate) struct SavesPage {
-    pub(crate) backup_id: Entity<InputState>,
     pub(crate) import_file: Entity<InputState>,
-    pending: Option<Pending>,
+    players_owner: Option<u32>,
+    players: Option<Vec<String>>,
+    target: Option<Target>,
+    backups: Option<BackupList>,
+    plan: Option<Plan>,
+    receipt: Option<String>,
 }
 
 enum Action {
+    Players,
     List,
-    PreviewBackup(BackupAction),
-    ConfirmBackup,
-    PreviewImport,
-    ConfirmImport,
-}
-
-enum Pending {
-    Backup(BackupPlan),
-    Import(ImportPlan),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BackupAction {
     Create,
-    Restore,
-    Delete,
+    Restore(String),
+    Delete(String),
+    Import,
+    Confirm,
 }
-struct BackupPlan {
-    action: BackupAction,
-    owner: u32,
-    uid: String,
-    id: String,
+
+enum Operation {
+    Create(String),
+    Restore(String),
+    Delete(String),
+    Import(PathBuf),
+}
+
+impl Operation {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Create(_) => "创建备份",
+            Self::Restore(_) => "恢复存档",
+            Self::Delete(_) => "删除备份",
+            Self::Import(_) => "导入存档",
+        }
+    }
+}
+
+struct Review {
+    lines: Vec<String>,
+    allowed: bool,
+}
+
+struct Plan {
+    operation: Operation,
     guard: Option<String>,
-    approved: bool,
-}
-impl BackupAction {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Create => "创建备份",
-            Self::Restore => "恢复备份（先备份当前档）",
-            Self::Delete => "仅删除备份，不删除存档",
-        }
-    }
-    fn kind(self) -> &'static str {
-        match self {
-            Self::Create => "backup-create",
-            Self::Restore => "backup-restore",
-            Self::Delete => "backup-delete",
-        }
-    }
+    replace: bool,
+    review: Option<Review>,
 }
 
-struct ImportPlan {
-    owner: u32,
-    uid: String,
-    file: PathBuf,
-    hash: Option<String>,
-    existed: bool,
-}
-
-enum SaveRequest {
-    List(Report),
-    Preview(&'static str),
-    Mutation(&'static str),
-}
-
-impl SaveRequest {
-    fn command(self, repo: &Path, service: &LocalService, uid: &str) -> Result<TaskCommand> {
-        ensure!(uid.len() <= 64 && history_key(uid), "请输入有效的目标 UID");
+impl Plan {
+    fn command(
+        &self,
+        repo: &Path,
+        service: &LocalService,
+        uid: &str,
+        confirm: bool,
+    ) -> Result<TaskCommand> {
         ensure!(
-            matches!(self, Self::List(_)) || service.writable,
-            "该服务为只读，请停服后显式启用存档管理"
+            service.writable,
+            "当前服务只读，请到本机服务设置启用存档写入后重新启动"
         );
-        let (script, kind) = match self {
-            Self::List(_) => (ManageScript::Query, "backups"),
-            Self::Preview(kind) | Self::Mutation(kind) => (ManageScript::Save, kind),
-        };
-        let mut cmd = service.manage_command(repo, script, kind)?;
-        cmd.args(["-Key", uid]);
-        let dir = backend::report_dir(repo, "backups")?;
-        Ok(match self {
-            Self::List(report) => TaskCommand::json(cmd, dir, report),
-            Self::Preview(_) => {
-                TaskCommand::json(cmd, dir, Report::OnSuccess(Desktop::apply_save_preview))
+        let (script, kind) = match (&self.operation, confirm) {
+            (Operation::Create(_) | Operation::Delete(_), false) => {
+                (ManageScript::Query, "backups")
             }
-            Self::Mutation(_) => TaskCommand::mutation(cmd, dir),
+            (Operation::Restore(_), false) => (ManageScript::Save, "backup-preview"),
+            (Operation::Import(_), false) => (ManageScript::Save, "import-preview"),
+            (Operation::Create(_), true) => (ManageScript::Save, "backup-create"),
+            (Operation::Restore(_), true) => (ManageScript::Save, "backup-restore"),
+            (Operation::Delete(_), true) => (ManageScript::Save, "backup-delete"),
+            (Operation::Import(_), true) => (
+                ManageScript::Save,
+                if self.replace {
+                    "import-replace"
+                } else {
+                    "import-create"
+                },
+            ),
+        };
+        let mut command = service.manage_command(repo, script, kind)?;
+        command.args(["-Key", uid]);
+        match &self.operation {
+            Operation::Import(file) => {
+                command.arg("-SaveFile").arg(path_text(file));
+                if confirm {
+                    command.args([
+                        "-SourceHash",
+                        self.guard.as_deref().context("缺少导入预览")?,
+                    ]);
+                }
+            }
+            Operation::Restore(id) => {
+                command.args(["-BackupId", id]);
+                if confirm {
+                    command.args(["-Guard", self.guard.as_deref().context("缺少恢复预览")?]);
+                }
+            }
+            Operation::Create(id) | Operation::Delete(id) if confirm => {
+                command.args(["-BackupId", id]);
+            }
+            _ => {}
+        }
+        let dir = backend::report_dir(repo, "backups")?;
+        Ok(if confirm {
+            TaskCommand::mutation(command, dir)
+                .with_report(Report::OnSuccess(Desktop::apply_save_receipt))
+        } else {
+            TaskCommand::json(command, dir, Report::OnSuccess(Desktop::apply_save_preview))
         })
     }
-}
 
-impl BackupPlan {
-    fn job(&self, repo: &Path, service: &LocalService, confirm: bool) -> Result<TaskCommand> {
-        let request = if confirm {
-            SaveRequest::Mutation(self.action.kind())
-        } else if self.action == BackupAction::Restore {
-            SaveRequest::Preview("backup-preview")
-        } else {
-            SaveRequest::List(Report::OnSuccess(Desktop::apply_save_preview))
+    fn preview(
+        &mut self,
+        result: &Value,
+        uid: &str,
+        backups: &mut Option<BackupList>,
+    ) -> Result<()> {
+        let mut review = Review {
+            lines: Vec::new(),
+            allowed: true,
         };
-        let mut job = request.command(repo, service, &self.uid)?;
-        if confirm || self.action == BackupAction::Restore {
-            job.command.args(["-BackupId", &self.id]);
-        }
-        if let Some(guard) = &self.guard {
-            ensure!(hex_token(guard, 64), "恢复预览无效");
-            job.command.args(["-Guard", guard]);
-        }
-        Ok(job)
-    }
-
-    fn finish_preview(&mut self, r: &Value) -> Result<()> {
-        match self.action {
-            BackupAction::Create => {
-                let entries = r["entries"].as_array().context("备份清单不完整")?;
-                ensure!(
-                    (entries.len() as u64) < r["limit"].as_u64().unwrap_or(0),
-                    "备份位已满"
-                );
-                let id = r["nextId"]
+        match &mut self.operation {
+            Operation::Create(id) => {
+                let list = BackupList::parse(result)?;
+                *id = result["nextId"]
                     .as_str()
                     .filter(|id| hex_token(id, 32))
-                    .context("未生成备份 ID")?;
-                self.id = id.to_owned();
+                    .context("未生成备份 ID")?
+                    .to_owned();
+                review.allowed = list.entries.len() < list.limit;
+                review.lines.push(if review.allowed {
+                    format!("保存当前玩家的完整分区快照，占用一个备份位。备份 ID {id}")
+                } else {
+                    "备份位已满，请先删除一份备份。".into()
+                });
+                *backups = Some(list);
             }
-            BackupAction::Restore => {
+            Operation::Delete(id) => {
+                let list = BackupList::parse(result)?;
+                let row = list.find(id).context("备份已不存在，请刷新列表")?;
+                review.lines.push(format!("{}  ·  {}", row.title(), id));
+                review
+                    .lines
+                    .push("将永久删除这份备份，当前玩家存档会保留。".into());
+                *backups = Some(list);
+            }
+            Operation::Restore(id) => {
                 ensure!(
-                    r["canRestore"] == true && r["uid"] == self.uid && r["backup"]["id"] == self.id,
-                    "当前档与备份相同、备份位不足或目标不匹配"
+                    result["uid"] == uid && result["backup"]["id"].as_str() == Some(id.as_str()),
+                    "恢复预览目标不匹配"
                 );
-                self.guard = Some(
-                    r["guard"]
+                let row: Backup = serde_json::from_value(result["backup"].clone())?;
+                review.lines.push(format!("{}  ·  {}", row.title(), id));
+                for (key, label) in [
+                    ("added", "新增分区"),
+                    ("changed", "改写分区"),
+                    ("removed", "移除分区"),
+                ] {
+                    let names: Vec<String> = serde_json::from_value(result[key].clone())
+                        .context("恢复预览缺少分区差异")?;
+                    review.lines.push(format!(
+                        "{label}　{}",
+                        if names.is_empty() {
+                            "无".into()
+                        } else {
+                            names.join("、")
+                        }
+                    ));
+                }
+                review.allowed = result["canRestore"]
+                    .as_bool()
+                    .context("恢复预览缺少可用状态")?;
+                self.guard = Some(token(result, "guard")?);
+                review.lines.push(if review.allowed {
+                    "确认前请退出游戏。恢复时自动占用一个备份位保存当前存档，完成后可用救援备份回退。".into()
+                } else if result["equal"] == true {
+                    "备份与当前存档一致，无需恢复。".into()
+                } else { "需要一个空备份位保存恢复前的救援备份，请先腾出空位。".into() });
+            }
+            Operation::Import(file) => {
+                ensure!(
+                    result["uid"] == uid && result["applied"] == false,
+                    "导入预览目标不匹配"
+                );
+                self.guard = Some(token(result, "sourceHash")?);
+                self.replace = result["existed"].as_bool().context("缺少目标状态")?;
+                review.lines.push(format!("源文件　{}", path_text(file)));
+                let source = [
+                    result["sourceUid"]
                         .as_str()
-                        .filter(|x| hex_token(x, 64))
-                        .context("缺少恢复校验")?
-                        .to_owned(),
-                );
-            }
-            BackupAction::Delete => {
-                ensure!(
-                    r["entries"]
-                        .as_array()
-                        .is_some_and(|rows| rows.iter().any(|b| b["id"] == self.id)),
-                    "备份不存在"
-                );
+                        .map(|s| format!("官服 UID {s}")),
+                    result["nickname"].as_str().map(str::to_owned),
+                    result["level"].as_i64().map(|lv| format!("等级 {lv}")),
+                ];
+                let source: Vec<_> = source.into_iter().flatten().collect();
+                if !source.is_empty() {
+                    review.lines.push(source.join("  ·  "));
+                }
+                review.lines.push(if self.replace {
+                    "将用该文件覆盖目标玩家的完整存档。请退出游戏，确认后先创建覆盖前备份，再导入。"
+                        .into()
+                } else {
+                    "目标 UID 尚无存档。请退出游戏，确认后将使用源文件创建完整存档。".into()
+                });
             }
         }
-        self.approved = true;
-        Ok(())
-    }
-}
-
-impl ImportPlan {
-    fn job(&self, repo: &Path, service: &LocalService, confirm: bool) -> Result<TaskCommand> {
-        let request = if !confirm {
-            SaveRequest::Preview("import-preview")
-        } else if self.existed {
-            SaveRequest::Mutation("import-replace")
-        } else {
-            SaveRequest::Mutation("import-create")
-        };
-        let mut job = request.command(repo, service, &self.uid)?;
-        job.command.arg("-SaveFile").arg(path_text(&self.file));
-        if let Some(hash) = &self.hash {
-            job.command.args(["-SourceHash", hash]);
-        }
-        Ok(job)
-    }
-
-    fn finish_preview(&mut self, r: &Value) -> Result<()> {
-        ensure!(
-            r["uid"] == self.uid && r["applied"] == false,
-            "导入预览目标不匹配"
-        );
-        self.hash = Some(
-            r["sourceHash"]
-                .as_str()
-                .filter(|x| hex_token(x, 64))
-                .context("缺少源存档摘要")?
-                .to_owned(),
-        );
-        self.existed = r["existed"].as_bool().context("缺少目标状态")?;
+        self.review = Some(review);
         Ok(())
     }
 }
@@ -199,228 +295,241 @@ impl ImportPlan {
 impl SavesPage {
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            backup_id: input(window, cx, "32 位备份 ID", String::new()),
             import_file: input(window, cx, "选择非 C 盘的存档 JSON", String::new()),
-            pending: None,
+            players_owner: None,
+            players: None,
+            target: None,
+            backups: None,
+            plan: None,
+            receipt: None,
         }
+    }
+
+    fn clear_target(&mut self) {
+        self.target = None;
+        self.backups = None;
+        self.plan = None;
+        self.receipt = None;
     }
 
     pub(crate) fn invalidate_preview(&mut self) {
-        self.pending = None;
-    }
-
-    fn finish_preview(&mut self, result: &Value) -> Result<Vec<String>> {
-        let mut pending = self.pending.take().context("预览状态已失效")?;
-        match &mut pending {
-            Pending::Backup(plan) => plan.finish_preview(result)?,
-            Pending::Import(plan) => plan.finish_preview(result)?,
-        }
-        self.pending = Some(pending);
-        Ok(preview(result, 120))
+        self.clear_target();
+        self.players_owner = None;
+        self.players = None;
     }
 
     fn prepare(
         &mut self,
         action: Action,
         repo: &Path,
-        service: Option<&LocalService>,
+        service: &LocalService,
         uid: String,
         cx: &App,
     ) -> Result<TaskCommand> {
-        let prior = self.pending.take();
-        let active = service.filter(|s| !s.stopping);
-        match action {
+        if matches!(action, Action::Players) {
+            self.players_owner = Some(service.id());
+            let cmd = service.manage_command(repo, ManageScript::Query, "players")?;
+            return Ok(TaskCommand::json(
+                cmd,
+                backend::report_dir(repo, "backups")?,
+                Report::OnSuccess(Desktop::apply_save_players),
+            ));
+        }
+        ensure!(uid.len() <= 64 && history_key(&uid), "请输入有效的目标 UID");
+        let target = Target {
+            owner: service.id(),
+            uid: uid.clone(),
+        };
+        if self.target.as_ref() != Some(&target) {
+            self.clear_target();
+        }
+        self.target = Some(target);
+        let previous = self.plan.take();
+        self.receipt = None;
+        let operation = match action {
             Action::List => {
-                let service = active.context("请先启动本窗口的本机服务")?;
-                SaveRequest::List(Report::Preview).command(repo, service, &uid)
+                self.backups = None;
+                let mut cmd = service.manage_command(repo, ManageScript::Query, "backups")?;
+                cmd.args(["-Key", &uid]);
+                return Ok(TaskCommand::json(
+                    cmd,
+                    backend::report_dir(repo, "backups")?,
+                    Report::OnSuccess(Desktop::apply_backup_list),
+                ));
             }
-            Action::PreviewBackup(action) => {
-                let id = if action == BackupAction::Create {
-                    String::new()
-                } else {
-                    let id = self.backup_id.read(cx).value().trim().to_owned();
-                    ensure!(hex_token(&id, 32), "请输入备份列表里的 32 位备份 ID");
-                    id
-                };
-                let service = active.context("请先启动本窗口的本机服务")?;
-                ensure!(service.writable, "该服务为只读");
-                let plan = BackupPlan {
-                    action,
-                    owner: service.id(),
-                    uid,
-                    id,
-                    guard: None,
-                    approved: false,
-                };
-                let job = plan.job(repo, service, false)?;
-                self.pending = Some(Pending::Backup(plan));
-                Ok(job)
-            }
-            Action::ConfirmBackup => {
-                let Some(Pending::Backup(plan)) = prior else {
-                    anyhow::bail!("请先预览并核对备份操作");
-                };
-                let service = active
-                    .filter(|s| s.writable && s.id() == plan.owner)
-                    .context("目标或服务已变化，请重新预览")?;
+            Action::Confirm => {
+                let plan = previous.context("请先预览存档操作")?;
                 ensure!(
-                    plan.approved
-                        && plan.uid == uid
-                        && (plan.action == BackupAction::Create
-                            || self.backup_id.read(cx).value().trim() == plan.id),
-                    "目标或服务已变化，请重新预览"
+                    plan.review.as_ref().is_some_and(|r| r.allowed),
+                    "请重新预览并核对存档操作"
                 );
-                plan.job(repo, service, true)
+                if let Operation::Import(file) = &plan.operation {
+                    ensure!(
+                        &backend::local(self.import_file.read(cx).value().trim())? == file,
+                        "源文件已变化，请重新预览"
+                    );
+                }
+                let job = plan.command(repo, service, &uid, true)?;
+                self.backups = None;
+                return Ok(job);
             }
-            Action::PreviewImport | Action::ConfirmImport => {
+            Action::Players => unreachable!(),
+            Action::Create => Operation::Create(String::new()),
+            Action::Restore(id) => Operation::Restore(id),
+            Action::Delete(id) => Operation::Delete(id),
+            Action::Import => {
                 let file = backend::local(self.import_file.read(cx).value().trim())?;
                 ensure!(file.is_file(), "请选择已有存档 JSON");
-                let service = active
-                    .filter(|s| s.writable)
-                    .context("请先启用存档管理并启动本机服务")?;
-                let confirm = matches!(action, Action::ConfirmImport);
-                let plan = if confirm {
-                    let Some(Pending::Import(plan)) = prior else {
-                        anyhow::bail!("请先预览导入");
-                    };
-                    ensure!(
-                        plan.owner == service.id()
-                            && plan.uid == uid
-                            && plan.file == file
-                            && plan.hash.is_some(),
-                        "源文件、UID 或服务已变化，请重新预览"
-                    );
-                    plan
-                } else {
-                    ImportPlan {
-                        owner: service.id(),
-                        uid,
-                        file,
-                        hash: None,
-                        existed: false,
-                    }
-                };
-                let job = plan.job(repo, service, confirm)?;
-                if !confirm {
-                    self.pending = Some(Pending::Import(plan));
-                }
-                Ok(job)
+                Operation::Import(file)
             }
+        };
+        if let Operation::Delete(id) | Operation::Restore(id) = &operation {
+            ensure!(
+                self.backups
+                    .as_ref()
+                    .and_then(|list| list.find(id))
+                    .is_some(),
+                "备份清单已变化，请刷新后重新选择"
+            );
         }
+        let plan = Plan {
+            operation,
+            guard: None,
+            replace: false,
+            review: None,
+        };
+        let job = plan.command(repo, service, &uid, false)?;
+        self.plan = Some(plan);
+        Ok(job)
     }
 }
 
 impl Desktop {
-    fn apply_save_preview(&mut self, result: &Value) -> Result<Vec<String>> {
-        self.saves.finish_preview(result)
+    pub(crate) fn observe_save_selection(&self, cx: &mut Context<Self>) {
+        cx.subscribe(
+            &self.player_uid,
+            |ui, field, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let uid = field.read(cx).value();
+                    if ui
+                        .saves
+                        .target
+                        .as_ref()
+                        .is_some_and(|t| t.uid != uid.trim())
+                    {
+                        ui.saves.clear_target();
+                    }
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } if ui.page == Page::Backups => {
+                    ui.save_action(Action::List, cx)
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe(&self.saves.import_file, |ui, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                if matches!(
+                    ui.saves.plan.as_ref().map(|p| &p.operation),
+                    Some(Operation::Import(_))
+                ) {
+                    ui.saves.plan = None;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     fn save_action(&mut self, action: Action, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.page != Page::Backups {
             return;
         }
         let uid = self.value(Field::PlayerUid, cx);
         let command = self
-            .saves
-            .prepare(action, &self.repo, self.service.as_ref(), uid, cx);
+            .service
+            .as_ref()
+            .filter(|s| !s.stopping)
+            .context("请先启动本窗口的本机服务")
+            .and_then(|s| self.saves.prepare(action, &self.repo, s, uid, cx));
         self.start_task(command, cx);
     }
 
-    pub(crate) fn render_saves(&self, cx: &mut Context<Self>) -> Div {
-        let ready = !self.tasks.busy() && self.service.as_ref().is_some_and(|s| !s.stopping);
-        let writable = ready && self.service.as_ref().is_some_and(|s| s.writable);
-        let (pending, import) = match &self.saves.pending {
-            Some(Pending::Backup(plan)) if plan.approved => (Some(plan), None),
-            Some(Pending::Import(plan)) if plan.hash.is_some() => (None, Some(plan)),
-            _ => (None, None),
+    fn save_owner(&self) -> Option<u32> {
+        self.service
+            .as_ref()
+            .filter(|s| !s.stopping && self.page == Page::Backups)
+            .map(LocalService::id)
+    }
+
+    fn save_target(&self) -> Option<&Target> {
+        self.saves
+            .target
+            .as_ref()
+            .filter(|target| Some(target.owner) == self.save_owner())
+    }
+
+    fn apply_save_players(&mut self, result: &Value) -> Result<Vec<String>> {
+        if self.save_owner().is_none() || self.save_owner() != self.saves.players_owner {
+            return Ok(Vec::new());
+        }
+        self.saves.players = Some(
+            result["items"]
+                .as_array()
+                .context("缺少玩家清单")?
+                .iter()
+                .filter_map(|row| {
+                    row["uid"]
+                        .as_str()
+                        .filter(|uid| uid.len() <= 64 && history_key(uid))
+                        .map(str::to_owned)
+                })
+                .collect(),
+        );
+        Ok(Vec::new())
+    }
+
+    fn apply_backup_list(&mut self, result: &Value) -> Result<Vec<String>> {
+        if self.save_target().is_some() {
+            self.saves.backups = Some(BackupList::parse(result)?);
+        }
+        Ok(Vec::new())
+    }
+
+    fn apply_save_preview(&mut self, result: &Value) -> Result<Vec<String>> {
+        let Some(uid) = self.save_target().map(|target| target.uid.clone()) else {
+            return Ok(Vec::new());
         };
-        let import_review = import
-            .map(|p| {
-                format!(
-                    "UID {}：{} · {}",
-                    p.uid,
-                    if p.existed {
-                        "先备份，再覆盖存档"
-                    } else {
-                        "创建新存档"
-                    },
-                    p.file.file_name().unwrap_or_default().to_string_lossy()
-                )
-            })
-            .unwrap_or_else(|| "导入时请选择已有 JSON，预览后再确认。".into());
-        let review = pending
-            .map(|p| format!("确认 UID {} · {} · {}", p.uid, p.action.label(), p.id))
-            .unwrap_or_else(|| "先预览，再确认；恢复前会保留救援备份。".into());
-        card(
-            "存档备份",
-            "仅作用于此窗口启动的本机服务。写入需在启动前显式开启；导入和恢复前须退出游戏。",
-        )
-        .child(self.row("玩家 UID", Field::PlayerUid, None, cx))
-        .child(self.row("备份 ID", Field::BackupId, None, cx))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    button("backup-list", "列出备份", true, ready)
-                        .on_click(cx.listener(|this, _, _, cx| this.save_action(Action::List, cx))),
-                )
-                .children(
-                    [
-                        ("backup-new", "预览创建", BackupAction::Create),
-                        ("backup-recover", "预览恢复", BackupAction::Restore),
-                        ("backup-delete", "预览删除", BackupAction::Delete),
-                    ]
-                    .into_iter()
-                    .map(|(key, label, action)| {
-                        button(key, label, false, writable).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.save_action(Action::PreviewBackup(action), cx)
-                            },
-                        ))
-                    }),
-                ),
-        )
-        .child(div().text_color(rgb(MUTED)).child(review))
-        .child(
-            button(
-                "backup-confirm",
-                "确认执行上述备份操作",
-                true,
-                writable && pending.is_some(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.save_action(Action::ConfirmBackup, cx))),
-        )
-        .child(self.row(
-            "导入源文件",
-            Field::ImportFile,
-            Some(("pick-import", false)),
-            cx,
-        ))
-        .child(div().text_color(rgb(MUTED)).child(import_review))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    button("save-import-preview", "预览导入 JSON", false, writable).on_click(
-                        cx.listener(|this, _, _, cx| this.save_action(Action::PreviewImport, cx)),
-                    ),
-                )
-                .child(
-                    button(
-                        "save-import-commit",
-                        "确认按预览导入",
-                        true,
-                        writable && import.is_some(),
-                    )
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.save_action(Action::ConfirmImport, cx)),
-                    ),
-                ),
-        )
+        if let Some(plan) = self.saves.plan.as_mut() {
+            plan.preview(result, &uid, &mut self.saves.backups)?;
+        }
+        Ok(Vec::new())
+    }
+
+    fn apply_save_receipt(&mut self, result: &Value) -> Result<Vec<String>> {
+        let Some(target) = self.save_target() else {
+            return Ok(Vec::new());
+        };
+        ensure!(result["uid"] == target.uid, "存档回执目标不匹配");
+        let action = match result["saveAction"].as_str() {
+            Some("backup-create") => "已创建备份",
+            Some("backup-delete") => "已删除备份",
+            Some("backup-restore") if result["applied"] == false => "当前存档与备份一致",
+            Some("backup-restore") => "已恢复存档",
+            Some("import-replace" | "import-create") => "已导入存档",
+            _ => anyhow::bail!("无法识别存档操作回执"),
+        };
+        let mut message = format!("UID {}  ·  {action}", target.uid);
+        if let Some(id) = result["rescueId"].as_str() {
+            message.push_str(&format!("。救援备份 ID {id}"));
+        }
+        self.saves.backups = BackupList::parse(&result["backupList"]).ok();
+        if self.saves.backups.is_none() {
+            message.push_str("。请刷新备份列表");
+        }
+        self.saves.receipt = Some(message.clone());
+        Ok(vec![message])
     }
 }
 
@@ -429,4 +538,274 @@ fn hex_token(value: &str, n: usize) -> bool {
         && value
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn token(result: &Value, key: &str) -> Result<String> {
+    result[key]
+        .as_str()
+        .filter(|s| hex_token(s, 64))
+        .map(str::to_owned)
+        .context("预览缺少有效校验摘要")
+}
+
+impl Desktop {
+    pub(crate) fn render_saves(&self, cx: &mut Context<Self>) -> Div {
+        let service = self.service.as_ref().filter(|s| !s.stopping);
+        let ready = service.is_some() && !self.tasks.busy();
+        let write_mode = service.is_some_and(|s| s.writable);
+        let writable = write_mode && ready;
+        let uid = self.value(Field::PlayerUid, cx);
+        let target_ok = uid.len() <= 64 && history_key(&uid);
+        let selected = self.save_target().filter(|target| target.uid == uid);
+        let backups = selected.and(self.saves.backups.as_ref());
+        let plan = selected.and(self.saves.plan.as_ref());
+        let players = self
+            .saves
+            .players
+            .as_ref()
+            .filter(|_| self.save_owner() == self.saves.players_owner);
+        let controls = card(
+            "玩家存档",
+            "选择本机玩家，或输入目标 UID 后按回车查看备份。",
+        )
+        .when(!write_mode, |d| {
+            let reason = if service.is_some() {
+                "当前服务为只读。要写入存档，请在本机服务设置中正常停服，启用存档写入后重新启动。"
+            } else {
+                "启动本机服务后即可读取玩家。需要写入时，在启动前启用存档管理。"
+            };
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(div().text_sm().text_color(rgb(MUTED)).child(reason))
+                    .child(
+                        button("save-open-settings", "本机服务设置", false, true).on_click(
+                            cx.listener(|ui, _, _, cx| {
+                                ui.launch.settings_open = true;
+                                ui.navigate(Page::Launch, cx);
+                            }),
+                        ),
+                    ),
+            )
+        })
+        .child(self.row("玩家 UID", Field::PlayerUid, None, cx))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    button("save-players", "选择已有玩家", false, ready)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Players, cx))),
+                )
+                .child(
+                    button("save-list", "查看备份", true, ready && target_ok)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::List, cx))),
+                ),
+        )
+        .when_some(players, |d, players| {
+            if players.is_empty() {
+                return d.child(div().text_sm().child("当前服务暂无玩家。"));
+            }
+            d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(players.iter().enumerate().map(|(i, id)| {
+                        let id = id.clone();
+                        Button::new(("save-player", i))
+                            .small()
+                            .label(id.clone())
+                            .disabled(!ready)
+                            .on_click(cx.listener(move |ui, _, win, cx| {
+                                if ui.tasks.busy() {
+                                    return;
+                                }
+                                ui.player_uid
+                                    .update(cx, |input, cx| input.set_value(id.clone(), win, cx));
+                                ui.save_action(Action::List, cx);
+                            }))
+                    })),
+            )
+        });
+
+        let mut list = card(
+            "备份列表",
+            "按创建时间从新到旧排列。选择一行的操作可核对影响范围。",
+        );
+        if let Some(backups) = backups {
+            list = list.child(div().text_sm().text_color(rgb(MUTED)).child(format!(
+                "UID {uid}　·　{} / {} 个备份位",
+                backups.entries.len(),
+                backups.limit
+            )));
+            if backups.entries.is_empty() {
+                list = list.child(div().child("该玩家还没有备份。"));
+            }
+            for (i, row) in backups.entries.iter().enumerate() {
+                let restore_id = row.id.clone();
+                let delete_id = row.id.clone();
+                let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
+                list = list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .rounded_md()
+                        .bg(rgb(SURFACE))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(div().text_sm().child(row.title()))
+                                        .child(div().text_xs().text_color(rgb(MUTED)).child(
+                                            format!(
+                                                "{}  ·  {} KiB",
+                                                row.id,
+                                                row.size.div_ceil(1024)
+                                            ),
+                                        )),
+                                )
+                                .child(
+                                    Button::new(("save-restore", i))
+                                        .small()
+                                        .label("预览恢复")
+                                        .disabled(!writable)
+                                        .on_click(cx.listener(move |ui, _, _, cx| {
+                                            ui.save_action(Action::Restore(restore_id.clone()), cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new(("save-delete", i))
+                                        .small()
+                                        .label("删除…")
+                                        .disabled(!writable)
+                                        .on_click(cx.listener(move |ui, _, _, cx| {
+                                            ui.save_action(Action::Delete(delete_id.clone()), cx)
+                                        })),
+                                ),
+                        )
+                        .children(
+                            matching.and_then(|p| self.render_save_review(&uid, p, writable, cx)),
+                        ),
+                );
+            }
+        } else {
+            list = list.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(MUTED))
+                    .child("选定玩家后，点击「查看备份」载入清单。"),
+            );
+        }
+        list = list
+            .child(
+                button("save-create", "创建备份…", false, writable && target_ok)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Create, cx))),
+            )
+            .children(
+                plan.filter(|p| matches!(p.operation, Operation::Create(_)))
+                    .and_then(|p| self.render_save_review(&uid, p, writable, cx)),
+            );
+        let import = card(
+            "导入存档",
+            "选择官服存档 JSON，预览来源账号和目标 UID 后确认。",
+        )
+        .child(self.row(
+            "源文件",
+            Field::ImportFile,
+            Some(("pick-import", false)),
+            cx,
+        ))
+        .child(
+            button(
+                "save-import",
+                "预览导入",
+                false,
+                writable && target_ok && !self.value(Field::ImportFile, cx).is_empty(),
+            )
+            .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Import, cx))),
+        )
+        .children(
+            plan.filter(|p| matches!(p.operation, Operation::Import(_)))
+                .and_then(|p| self.render_save_review(&uid, p, writable, cx)),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(controls)
+            .children(
+                selected
+                    .and(self.saves.receipt.as_ref())
+                    .map(|message| div().text_sm().child(message.clone())),
+            )
+            .child(list)
+            .child(import)
+    }
+
+    fn render_save_review(
+        &self,
+        uid: &str,
+        plan: &Plan,
+        writable: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let review = plan.review.as_ref()?;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(SURFACE))
+                .child(div().child(format!("{}预览　·　目标 UID {uid}", plan.operation.label())))
+                .children(
+                    review
+                        .lines
+                        .iter()
+                        .map(|line| div().text_sm().child(line.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .when(review.allowed, |d| {
+                            d.child(
+                                button(
+                                    "save-confirm",
+                                    format!("确认{}", plan.operation.label()),
+                                    true,
+                                    writable,
+                                )
+                                .on_click(
+                                    cx.listener(|ui, _, _, cx| ui.save_action(Action::Confirm, cx)),
+                                ),
+                            )
+                        })
+                        .child(
+                            button("save-dismiss", "关闭预览", false, !self.tasks.busy()).on_click(
+                                cx.listener(|ui, _, _, cx| {
+                                    ui.saves.plan = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                ),
+        )
+    }
 }

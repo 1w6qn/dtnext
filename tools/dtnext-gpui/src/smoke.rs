@@ -88,11 +88,9 @@ impl Smoke {
                 ui.release_root.update(cx, |input, cx| {
                     input.set_value(self.resource_root, window, cx)
                 });
-                ui.history.activity
-                    .update(cx, |input, cx| input.set_value(self.stage, window, cx));
                 ui.page = Page::History;
                 ui.refresh_releases(cx);
-                ui.run(Tool::HistoryCheck, cx);
+                ui.ensure_history_catalog(cx);
                 return;
             }
             for (field, value) in [
@@ -121,6 +119,7 @@ impl Smoke {
         success_flag: Arc<AtomicBool>,
     ) {
         let history = self.history;
+        let mut history_activity = history.then(|| self.stage.clone());
         let assets = self.assets;
         self.start(window, desktop, cx);
         let last = desktop.downgrade();
@@ -129,12 +128,21 @@ impl Smoke {
             let now = std::time::Instant::now();
             loop {
                 timer.timer(Duration::from_millis(150)).await;
-                let Ok(state) = last.update(cx, |ui, _| {
+                let Ok(state) = last.update(cx, |ui, cx| {
                     if ui.tasks.busy() {
                         if now.elapsed() > Duration::from_secs(180) {
                             ui.tasks.cancel();
                         }
                         return None;
+                    }
+                    if let Some(id) = history_activity.take() {
+                        if let Err(error) = ui.history.select(&id) {
+                            return Some((false, ui.tasks.directory.clone(), format!("{error:#}；{}", ui.tasks.status)));
+                        }
+                        ui.run(Tool::HistoryCheck, cx);
+                        if ui.tasks.busy() {
+                            return None;
+                        }
                     }
                     let ok = if assets {
                         ui.tasks.status == "报告已生成。"

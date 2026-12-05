@@ -155,6 +155,7 @@ $state = [ordered]@{
 New-Item -ItemType Directory -Force -Path (Join-Path $WorkDir 'backups') | Out-Null
 $appliedHash = $null
 try {
+    Write-Verbose 'DTNEXT-PHASE 正在确认客户端配置…'
     if ($changed) {
         Assert-ClientGameClosed $gameRunningMessage
         Assert-ClientUpdateComplete $loader
@@ -168,8 +169,10 @@ try {
     } else {
         Assert-ClientGameClosed $gameRunningMessage
         Assert-ClientUpdateComplete $loader
+        Write-Verbose 'DTNEXT-PHASE 正在启动游戏客户端…'
         $game = Start-Process -FilePath $gameExe -WorkingDirectory $GameDir -PassThru
         $state.gamePid = $game.Id
+        Write-Verbose "DTNEXT-GAME-PID $($game.Id)"
         $state.status = 'game-started-awaiting-client-verification'
     }
 } catch {

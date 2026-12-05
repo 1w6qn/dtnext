@@ -1,4 +1,5 @@
 use crate::{
+    Page,
     backend::command,
     reports::{Output, Report},
 };
@@ -6,6 +7,7 @@ use crate::{
 use anyhow::bail;
 use anyhow::{Context, Result};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -33,6 +35,11 @@ pub(crate) struct TaskCommand {
 }
 
 impl TaskCommand {
+    pub fn with_report(mut self, report: Report) -> Self {
+        self.output = Output::Json(report);
+        self
+    }
+
     pub fn json(command: Command, directory: PathBuf, report: Report) -> Self {
         Self {
             command,
@@ -70,9 +77,17 @@ struct Running {
 #[derive(Default)]
 pub(crate) struct Tasks {
     running: Option<Running>,
+    pub origin: Option<Page>,
+    pub results: BTreeMap<Page, ToolResult>,
     pub directory: Option<PathBuf>,
     pub lines: Vec<String>,
     pub status: String,
+}
+
+pub(crate) struct ToolResult {
+    pub status: String,
+    pub lines: Vec<String>,
+    pub directory: Option<PathBuf>,
 }
 
 pub(crate) enum Update {
@@ -86,6 +101,30 @@ pub(crate) enum Update {
 }
 
 impl Tasks {
+    pub fn remember_tool_result(&mut self) {
+        if let Some(page) = self
+            .origin
+            .filter(|page| page.section() == Page::Tools && *page != Page::Tools)
+        {
+            self.results.insert(
+                page,
+                ToolResult {
+                    status: self.status.clone(),
+                    lines: self.lines.clone(),
+                    directory: self.directory.clone(),
+                },
+            );
+        }
+    }
+
+    pub fn reject(&mut self, page: Page, message: String) {
+        self.origin = Some(page);
+        self.directory = None;
+        self.lines.clear();
+        self.status = message;
+        self.remember_tool_result();
+    }
+
     pub fn busy(&self) -> bool {
         self.running.is_some()
     }
@@ -118,7 +157,7 @@ impl Tasks {
         true
     }
 
-    pub fn try_start(&mut self, spec: TaskCommand) -> bool {
+    pub fn try_start(&mut self, spec: TaskCommand, page: Page) -> bool {
         if self.busy() {
             return false;
         }
@@ -130,8 +169,10 @@ impl Tasks {
             output: spec.output,
         });
         self.directory = Some(spec.directory);
+        self.origin = Some(page);
+        self.results.remove(&page);
         self.lines.clear();
-        self.status = "正在运行。可以切换页面；任务继续执行。".into();
+        self.status = "正在运行…".into();
         true
     }
 

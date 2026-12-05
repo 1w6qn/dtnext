@@ -1,166 +1,528 @@
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, rgb};
+mod settings;
+
+use anyhow::{Context as _, Result, ensure};
+use gpui::{App, Context, Div, ParentElement, Styled, Window, div, prelude::FluentBuilder, rgb};
+use serde::Deserialize;
+use serde_json::Value;
 
 use crate::{
-    Desktop, Field, path_text,
-    window::{MUTED, button, card},
+    Desktop, Field,
+    reports::preview,
+    tasks::TaskCommand,
+    window::{MUTED, SURFACE, button, card},
 };
 
-impl Desktop {
-    pub(crate) fn render_launch(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.tasks.busy();
-        let has_release = self.releases.get(self.selected).is_some();
-        card(
-            "本机服务",
-            "仅监听 127.0.0.1。使用独立 GPUI 存档目录，默认只读。",
-        )
-        .child(
-            button(
-                "toggle-save-write",
-                if self.allow_save_writes {
-                    "存档管理：允许写入"
-                } else {
-                    "存档管理：只读（默认）"
-                },
-                false,
-                !busy && self.service.is_none(),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.service.is_none() {
-                    this.allow_save_writes = !this.allow_save_writes;
-                    cx.notify();
-                }
-            })),
-        )
-        .child(
-            button(
-                "old-profile",
-                "复制所选版本的旧桌面存档到空档",
-                false,
-                !busy && self.service.is_none() && has_release,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.copy_old_profile(cx))),
-        )
-        .child(self.row("游戏端口", Field::GamePort, None, cx))
-        .child(self.row("管理端口", Field::ManagePort, None, cx))
-        .child(self.row(
-            "卫戍规程",
-            Field::Regulation,
-            Some(("pick-regulation", false)),
-            cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    button(
-                        "save-mode",
-                        if self.maxed {
-                            "存档：满配测试"
-                        } else {
-                            "存档：普通"
-                        },
-                        false,
-                        self.service.is_none(),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.service.is_none() {
-                            this.maxed = !this.maxed;
-                            cx.notify();
-                        }
-                    })),
-                )
-                .child(
-                    button(
-                        "service",
-                        if self.service.is_some() {
-                            "正常停服"
-                        } else {
-                            "启动本机服务"
-                        },
-                        true,
-                        true,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.local_service(cx))),
-                )
-                .child(
-                    button("service-log", "查看日志文件", false, self.service.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(s) = &this.service {
-                                cx.reveal_path(&s.log);
-                            }
-                        })),
-                ),
-        )
-        .child(div().child(self.service_status.clone()))
-        .when_some(self.service.as_ref(), |d, s| {
-            d.child(div().text_color(rgb(MUTED)).child(path_text(&s.work)))
-        })
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Client {
+    path: String,
+    version: Option<String>,
+    version_message: Option<String>,
+    bridge_status: Bridge,
+    running: bool,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Bridge {
+    Clean,
+    Registered,
+    Unverified,
+}
+
+impl Bridge {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Clean => "原版客户端",
+            Self::Registered => "客户端桥已校验",
+            Self::Unverified => "客户端桥校验未通过",
+        }
+    }
+}
+
+enum Inspection {
+    Found(Client),
+    Missing(String),
+}
+
+enum ClientJob {
+    Inspect,
+    Action(&'static str),
+    Receipt(String),
+}
+
+#[derive(Default)]
+pub(crate) struct LaunchPage {
+    pub(crate) settings_open: bool,
+    official: bool,
+    releases_open: bool,
+    /// May be empty when discovery used the registered install or known folders.
+    inspected_input: String,
+    client: Option<Inspection>,
+    job: Option<ClientJob>,
+    status: String,
+    retry: Option<&'static str>,
+}
+
+impl LaunchPage {
+    pub(crate) fn inspecting(&mut self, input: String) {
+        self.inspected_input = input;
+        self.client = None;
+        self.retry = None;
+        self.job = Some(ClientJob::Inspect);
+        self.status = "正在查找并校验游戏安装…".into();
     }
 
-    pub(crate) fn render_client(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn starting(&mut self, action: &'static str) {
+        self.job = Some(ClientJob::Action(action));
+        self.retry = None;
+        self.status = match action {
+            "private" | "configure-private" => "正在检查客户端及本机服务…",
+            "enable-plugin" | "disable-plugin" => "正在检查内置插件配置…",
+            _ => "正在检查客户端…",
+        }
+        .into();
+    }
+
+    fn inspection(&self, input: &str) -> Option<&Inspection> {
+        self.client
+            .as_ref()
+            .filter(|_| self.inspected_input == input)
+    }
+
+    pub(crate) fn checked_directory(&self, input: &str) -> Option<String> {
+        match self.inspection(input)? {
+            Inspection::Found(client) => Some(client.path.clone()),
+            Inspection::Missing(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Next {
+    Detect,
+    PickGame,
+    PickResources,
+    Match(usize),
+    StopService,
+    Play,
+}
+
+impl Desktop {
+    pub(crate) fn start_client_job(
+        &mut self,
+        command: Result<TaskCommand>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_task(command, cx);
+        if self.tasks.busy() {
+            self.tasks.status = self.launch.status.clone();
+        }
+        self.update_launch_task(cx);
+    }
+
+    pub(crate) fn update_launch_task(&mut self, cx: &mut Context<Self>) {
+        if self.launch.job.is_none() {
+            return;
+        }
+        if self.tasks.busy() {
+            if let Some(phase) = self
+                .tasks
+                .lines
+                .iter()
+                .rev()
+                .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
+            {
+                if self.launch.status != phase {
+                    self.launch.status = phase.into();
+                    self.tasks.status = phase.into();
+                }
+            }
+        } else if let Some(job) = self.launch.job.take() {
+            if let ClientJob::Receipt(message) = job {
+                self.tasks.status = message;
+                return;
+            }
+            let error = self
+                .tasks
+                .lines
+                .iter()
+                .rev()
+                .find_map(|s| s.strip_prefix("DTNEXT-ERROR "))
+                .unwrap_or(&self.tasks.status)
+                .to_owned();
+            match job {
+                ClientJob::Inspect => self.launch.client = Some(Inspection::Missing(error.clone())),
+                ClientJob::Action(action) => self.launch.retry = Some(action),
+                _ => {}
+            }
+            self.tasks.status = error.clone();
+            self.launch.status = error;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn receive_client_inspection(&mut self, value: &Value) -> Result<Vec<String>> {
+        let inspection = if value["found"].as_bool().context("检测结果缺少安装状态")? {
+            Inspection::Found(serde_json::from_value(value.clone())?)
+        } else {
+            Inspection::Missing(
+                value["message"]
+                    .as_str()
+                    .unwrap_or("请选择游戏安装目录。")
+                    .into(),
+            )
+        };
+        let message = match &inspection {
+            Inspection::Found(client) => format!(
+                "已识别国服 PC 客户端 · {}。",
+                client.version.as_deref().unwrap_or("版本未知")
+            ),
+            Inspection::Missing(reason) => reason.clone(),
+        };
+        self.launch.client = Some(inspection);
+        self.launch.job = Some(ClientJob::Receipt(message));
+        self.launch.status.clear();
+        Ok(preview(value, 120))
+    }
+
+    pub(crate) fn receive_client_action(&mut self, value: &Value) -> Result<Vec<String>> {
+        let Some(ClientJob::Action(action)) = self.launch.job else {
+            anyhow::bail!("客户端回执没有对应的操作");
+        };
+        let message = match action {
+            "private" | "official" => {
+                let pid = value["gamePid"].as_u64().filter(|p| *p > 0);
+                ensure!(
+                    value["action"].as_str() == Some(action)
+                        && (pid.is_some() || value["gameLaunchRequested"] == true),
+                    "启动命令未返回可识别的回执"
+                );
+                let target = if action == "official" {
+                    "官服"
+                } else {
+                    "本机私服"
+                };
+                if let Some(pid) = pid {
+                    if let Some(Inspection::Found(client)) = &mut self.launch.client {
+                        client.running = true;
+                    }
+                    format!("{target}客户端进程已启动 · PID {pid}。")
+                } else {
+                    format!("已请求启动{target}客户端。")
+                }
+            }
+            "configure-private" => "客户端已配置为连接本机私服。".into(),
+            "configure-official" => "客户端已配置为连接官服。".into(),
+            "enable-plugin" => "内置插件已启用。".into(),
+            _ => "内置插件已停用。".into(),
+        };
+        if matches!(action, "private" | "configure-private") {
+            if let Some(service) = self.service.as_ref().filter(|service| !service.stopping) {
+                self.service_status = format!(
+                    "已验证连接与版本 · 游戏端口 {} · 管理端口 {}",
+                    service.game_port, service.manage_port
+                );
+            }
+        }
+        self.launch.status = message.clone();
+        self.launch.job = Some(ClientJob::Receipt(message));
+        self.launch.retry = None;
+        Ok(preview(value, 120))
+    }
+
+    fn launch_decision(&self, cx: &App) -> (Next, &'static str, String) {
+        let input = self.value(Field::GameDir, cx);
+        let client = match self.launch.inspection(&input) {
+            Some(Inspection::Found(client)) => client,
+            Some(Inspection::Missing(message)) => {
+                return (Next::PickGame, "选择游戏目录", message.clone());
+            }
+            None => {
+                return (
+                    Next::Detect,
+                    "检测游戏安装",
+                    "检测已安装的国服 PC 客户端。".into(),
+                );
+            }
+        };
+        if client.running {
+            return (
+                Next::Detect,
+                "退出游戏后重新检测",
+                "检测时游戏正在运行。切换目标或再次启动前，请先正常退出游戏。".into(),
+            );
+        }
+        if client.bridge_status == Bridge::Unverified {
+            return (
+                Next::PickGame,
+                "重新选择游戏目录",
+                "客户端文件与安装记录不符。请选择正确的安装，或修复后重新检测。".into(),
+            );
+        }
+        if !self.launch.official {
+            let Some(version) = &client.version else {
+                return (
+                    Next::PickGame,
+                    "重新选择游戏目录",
+                    client
+                        .version_message
+                        .clone()
+                        .unwrap_or_else(|| "无法识别客户端版本。".into()),
+                );
+            };
+            let release = self.releases.get(self.selected);
+            if !release.is_some_and(|r| &r.client == version) {
+                if self.service.is_some() {
+                    return (
+                        Next::StopService,
+                        "正常停服以更换发布",
+                        "需要选择匹配的本机发布。停服会保存当前进度。".into(),
+                    );
+                }
+                if let Some(i) = self.releases.iter().position(|r| &r.client == version) {
+                    return (
+                        Next::Match(i),
+                        "选用匹配发布",
+                        format!(
+                            "当前选择与客户端 {version} 不匹配，可选用资源 {}。",
+                            self.releases[i].assets
+                        ),
+                    );
+                }
+                return (
+                    Next::PickResources,
+                    "选择资源根目录",
+                    format!(
+                        "当前目录没有适配客户端 {version} 的发布，请选择包含 releases 的资源根目录。"
+                    ),
+                );
+            }
+            if client.bridge_status == Bridge::Clean {
+                return (
+                    Next::PickGame,
+                    "选择已安装桥的客户端",
+                    "本机私服需要已登记的客户端桥。当前检测到原版安装，可切换目标进入官服。".into(),
+                );
+            }
+            if self.service.as_ref().is_some_and(|s| s.stopping) {
+                return (Next::StopService, "正在停服…", self.service_status.clone());
+            }
+        }
+        let action = if self.launch.official {
+            "official"
+        } else {
+            "private"
+        };
+        let label = if self.launch.retry == Some(action) {
+            "重试启动"
+        } else if self.launch.official {
+            "启动官服客户端"
+        } else {
+            "启动本机私服"
+        };
+        let detail = if self.launch.official {
+            "将使用官服登录与服务地址。"
+        } else if self.service.is_some() {
+            "启动前将校验本窗口的服务进程、游戏端口与资源版本。"
+        } else {
+            "启动时会先开启本机服务，校验版本后进入游戏。"
+        };
+        (Next::Play, label, detail.into())
+    }
+
+    fn launch_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        match self.launch_decision(cx).0 {
+            Next::Detect => self.inspect_client(cx),
+            Next::PickGame => self.choose(Field::GameDir, true, window, cx),
+            Next::PickResources => self.choose(Field::ReleaseRoot, true, window, cx),
+            Next::Match(i) => self.select_release(i, cx),
+            Next::StopService if self.service.as_ref().is_some_and(|s| !s.stopping) => {
+                self.local_service(cx)
+            }
+            Next::StopService => {}
+            Next::Play => self.client_action(
+                if self.launch.official {
+                    "official"
+                } else {
+                    "private"
+                },
+                cx,
+            ),
+        }
+    }
+
+    pub(crate) fn render_launch(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let has_release = self.releases.get(self.selected).is_some();
-        card(
-            "客户端",
-            "只切换已有配置，不替换 DLL。私服模式要求签名与版本校验；请先正常退出游戏。",
-        )
-        .child(self.row(
-            "游戏安装目录",
-            Field::GameDir,
-            Some(("pick-client-dir", true)),
-            cx,
-        ))
-        .child(
-            button("client-detect", "检测客户端、桥和插件", false, !busy)
-                .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
-        )
-        .child(
-            div().flex().flex_wrap().gap_2().children(
+        let (next, label, detail) = self.launch_decision(cx);
+        let active = self.launch.job.is_some();
+        let release = self.releases.get(self.selected);
+        let directory = self.value(Field::GameDir, cx);
+        let client = match self.launch.inspection(&directory) {
+            Some(Inspection::Found(client)) => Some(client),
+            _ => None,
+        };
+        let target = div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .child(div().text_sm().text_color(rgb(MUTED)).child("启动目标"))
+            .children(
                 [
-                    ("client-start-private", "启动私服客户端", "private", true),
-                    (
-                        "client-config-private",
-                        "只配置私服",
-                        "configure-private",
-                        true,
-                    ),
-                    ("client-start-official", "启动官服客户端", "official", false),
-                    (
-                        "client-config-official",
-                        "只切回官服",
-                        "configure-official",
-                        false,
-                    ),
+                    (false, "target-local", "本机私服"),
+                    (true, "target-official", "官服"),
                 ]
                 .into_iter()
-                .map(|(id, label, action, needs_release)| {
+                .map(|(official, id, name)| {
+                    let selected = official == self.launch.official;
                     button(
                         id,
-                        label,
+                        if selected {
+                            format!("✓  {name}")
+                        } else {
+                            name.into()
+                        },
                         false,
-                        !busy && (!needs_release || has_release),
+                        !busy,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.client_action(action, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.launch.official != official {
+                            this.launch.official = official;
+                            this.launch.status.clear();
+                            this.launch.retry = None;
+                            cx.notify();
+                        }
+                    }))
                 }),
-            ),
-        )
-        .child(self.row("内置插件 ID", Field::PluginId, None, cx))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    button("client-enable-plugin", "启用内置插件", false, !busy).on_click(
-                        cx.listener(|this, _, _, cx| this.client_action("enable-plugin", cx)),
-                    ),
-                )
-                .child(
-                    button("client-disable-plugin", "停用内置插件", false, !busy).on_click(
-                        cx.listener(|this, _, _, cx| this.client_action("disable-plugin", cx)),
-                    ),
-                ),
-        )
+            );
+        let summary = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded_md()
+            .p_3()
+            .bg(rgb(SURFACE))
+            .child(format!(
+                "游戏客户端　{}",
+                client
+                    .map(|c| format!(
+                        "PC {} · {}",
+                        c.version.as_deref().unwrap_or("版本未知"),
+                        c.bridge_status.label()
+                    ))
+                    .unwrap_or_else(|| "待识别".into())
+            ))
+            .when_some(client, |d, c| {
+                d.child(div().text_sm().text_color(rgb(MUTED)).child(c.path.clone()))
+            })
+            .when(!self.launch.official, |d| {
+                let version = release
+                    .map(|r| format!("PC {} · 资源 {} · {}", r.client, r.assets, &r.id[..8]))
+                    .unwrap_or_else(|| "未发现发布".into());
+                let profile = if self.maxed {
+                    "满配测试存档"
+                } else {
+                    "普通存档"
+                };
+                let access = if self.allow_save_writes {
+                    "可写"
+                } else {
+                    "只读"
+                };
+                d.child(format!("本机发布　　{version}"))
+                    .child(format!("本机存档　　{profile} · 存档管理{access}"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(MUTED))
+                            .child(format!("本机服务　　{}", self.service_status)),
+                    )
+            });
+        let waiting =
+            matches!(next, Next::StopService) && self.service.as_ref().is_some_and(|s| s.stopping);
+        let (heading, color) = if active {
+            ("处理中", MUTED)
+        } else if self.launch.retry.is_some() {
+            ("上次操作失败", 0xffab9c)
+        } else {
+            match next {
+                Next::Play if self.launch.official => ("官服客户端已就绪", 0x80d9be),
+                Next::Play => ("客户端与所选发布版本匹配", 0x80d9be),
+                Next::Match(_) => ("所选发布版本不匹配", 0xffca80),
+                Next::PickResources if release.is_some() => ("没有匹配的资源发布", 0xffca80),
+                Next::PickResources => ("缺少本机资源发布", 0xffca80),
+                Next::PickGame if client.is_some() => ("客户端校验需要处理", 0xffca80),
+                Next::PickGame => ("未找到可用的游戏安装", 0xffca80),
+                Next::StopService => ("等待本机服务停服", 0xffca80),
+                Next::Detect if client.is_some() => ("游戏进程正在运行", 0x80d9be),
+                Next::Detect => ("等待检测游戏安装", MUTED),
+            }
+        };
+        let mut hero = card("开始游戏", "本机私服使用独立存档，官服沿用官方登录。")
+            .child(target)
+            .child(div().text_lg().text_color(rgb(color)).child(if active {
+                self.launch.status.clone()
+            } else {
+                heading.into()
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button(
+                            "launch-primary",
+                            if active { "处理中…" } else { label },
+                            true,
+                            !busy && !waiting,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.launch_next(window, cx))),
+                    )
+                    .when(!matches!(next, Next::Detect) || active, |d| {
+                        d.child(
+                            button("launch-refresh", "重新检测", false, !busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
+                        )
+                    })
+                    .when(!self.launch.official, |d| {
+                        d.child(
+                            button(
+                                "launch-choose-release",
+                                if self.launch.releases_open {
+                                    "收起资源发布"
+                                } else {
+                                    "选择资源发布"
+                                },
+                                false,
+                                !busy && self.service.is_none(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.launch.releases_open = !this.launch.releases_open;
+                                cx.notify();
+                            })),
+                        )
+                    }),
+            )
+            .when(
+                !active && !self.launch.status.is_empty() && self.launch.status != detail,
+                |d| d.child(self.launch.status.clone()),
+            )
+            .when(!active, |d| d.child(detail))
+            .child(summary);
+        if self.launch.releases_open && !self.launch.official {
+            hero = hero.child(self.launch_releases(cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(hero)
+            .child(self.launch_settings(cx))
     }
 }

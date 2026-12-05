@@ -95,7 +95,7 @@ impl Desktop {
         Ok(TaskCommand::json(
             cmd,
             backend::report_dir(&self.repo, "base-plan")?,
-            Report::Preview,
+            Report::Planner,
         ))
     }
 
@@ -160,7 +160,9 @@ impl Desktop {
             return;
         }
         let private = matches!(action, "private" | "configure-private");
-        let game = self.value(Field::GameDir, cx);
+        let input = self.value(Field::GameDir, cx);
+        let game = self.launch.checked_directory(&input).unwrap_or(input);
+        self.launch.starting(action);
         let result = (|| -> Result<_> {
             let path = (!game.is_empty())
                 .then(|| backend::local(&game))
@@ -204,8 +206,8 @@ impl Desktop {
             Ok(TaskCommand::mutation(
                 cmd,
                 backend::report_dir(&self.repo, "client")?,
-            ))
+            ).with_report(Report::OnSuccess(Self::receive_client_action)))
         })();
-        self.start_task(result, cx);
+        self.start_client_job(result, cx);
     }
 }
