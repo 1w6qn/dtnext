@@ -6,7 +6,7 @@ use std::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Node, Options, Shift};
+use super::{Node, Options, Package, PlayerState, Shift};
 
 pub(crate) struct SolvedPlan {
     pub start: i64,
@@ -65,6 +65,34 @@ pub(crate) struct Metrics {
 }
 
 impl Node {
+    pub(super) fn assigned_names(
+        &self,
+        snapshot: &PlayerState,
+        package: &Package,
+    ) -> BTreeMap<i64, String> {
+        let mut state = snapshot.fork();
+        let ids: BTreeSet<_> = self
+            .steps
+            .iter()
+            .flat_map(|step| &step.actions.actions_at_start)
+            .filter_map(|action| action["body"]["charInstIdList"].as_array())
+            .flatten()
+            .filter_map(Value::as_i64)
+            .filter(|&id| id > 0)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| {
+                let character = state.get_str(&["troop", "chars", &id.to_string(), "charId"])?;
+                let name = package
+                    .record("character_table", "Characters", &character)
+                    .and_then(|record| record.str("Name"))
+                    .unwrap_or(&character)
+                    .to_owned();
+                Some((id, name))
+            })
+            .collect()
+    }
+
     pub(super) fn metrics(&self) -> Metrics {
         let mut visits = BTreeSet::new();
         let mut settlement_visits = 0;

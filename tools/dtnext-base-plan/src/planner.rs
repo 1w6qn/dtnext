@@ -1109,6 +1109,7 @@ pub(crate) fn solve(
         "snapshotOpeningDrones": opening_drones, "planOpeningDrones": plan_drones,
         "goldFormulaId": model.gold_formula,
         "baseline": baseline.json(options.hours), "best": best.json(options.hours),
+        "assignedNames": best.assigned_names(snapshot, package),
         "improvementLmd": best.lmd.saturating_sub(baseline.lmd),
         "improvementExp": best.exp.saturating_sub(baseline.exp),
         "improvementOrundum": best.orundum.saturating_sub(baseline.orundum),
