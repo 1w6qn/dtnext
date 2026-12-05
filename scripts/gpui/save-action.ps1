@@ -41,8 +41,14 @@ try {
             }
         }
         $route = "players/$Key/import-save?mode=$($Kind.Substring(7))"
-        $data = Invoke-DesktopManageRequest $session $route -SaveBytes $saveBytes
+        try {
+            $data = Invoke-DesktopManageRequest $session $route -SaveBytes $saveBytes
+        } catch {
+            if ($Kind -eq 'import-replace') { throw "已创建覆盖前备份 $backupId，未收到导入成功回执。$($_.Exception.Message)" }
+            throw
+        }
         if ($Kind -eq 'import-preview') { $data | Add-Member -NotePropertyName sourceHash -NotePropertyValue $saveSha }
+        if ($Kind -eq 'import-replace') { $data | Add-Member -NotePropertyName rescueId -NotePropertyValue $backupId }
     } else {
         if ($BackupId -cnotmatch '^[0-9a-f]{32}$') { throw '备份 ID 无效。' }
         if ($Kind -eq 'backup-restore' -and (Get-Process Arknights -ErrorAction SilentlyContinue)) {
@@ -55,6 +61,16 @@ try {
             $payload.guard=$Guard
         }
         $data = Invoke-DesktopManageRequest $session "players/$Key/backups" -Payload $payload
+    }
+    if ($Kind -notlike '*-preview') {
+        $data | Add-Member -NotePropertyName uid -NotePropertyValue $Key -Force
+        $data | Add-Member -NotePropertyName saveAction -NotePropertyValue $Kind
+        try {
+            $list = Invoke-DesktopManageRequest $session "players/$Key/backups"
+            $data | Add-Member -NotePropertyName backupList -NotePropertyValue $list
+        } catch {
+            [Console]::Error.WriteLine('存档操作已完成，暂时无法刷新备份列表。')
+        }
     }
     ConvertTo-Json -InputObject $data -Depth 40
 } finally { $session.Client.Dispose() }

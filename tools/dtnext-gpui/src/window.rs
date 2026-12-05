@@ -2,29 +2,20 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
 };
-use gpui_component::{Disableable, button::{Button, ButtonVariants}, input::Input};
+use gpui_component::{
+    Disableable,
+    button::{Button, ButtonVariants},
+    input::Input,
+};
 
 use crate::{Desktop, Field, Page};
 
-const BG: u32 = 0x0d1523;
-const PANEL: u32 = 0x142136;
-pub(crate) const SURFACE: u32 = 0x1d2c43;
+const BG: u32 = 0x121a23;
+const PANEL: u32 = 0x1a2531;
+pub(crate) const SURFACE: u32 = 0x253747;
 const TEXT: u32 = 0xe6eefb;
 pub(crate) const MUTED: u32 = 0x9fb3ce;
-pub(crate) const BLUE: u32 = 0x3272cc;
-
-const NAV: [(Page, &str); 10] = [
-    (Page::Launch, "00　本机服务"),
-    (Page::Releases, "01　资源发布"),
-    (Page::Solve, "02　战斗求解"),
-    (Page::Replay, "03　回放检查"),
-    (Page::Planner, "04　基建规划"),
-    (Page::Inspection, "05　只读诊断"),
-    (Page::History, "06　历史活动"),
-    (Page::Maintenance, "07　项目维护"),
-    (Page::Backups, "08　存档备份"),
-    (Page::Client, "09　客户端"),
-];
+pub(crate) const BLUE: u32 = 0x205968;
 
 pub(crate) fn button(
     id: &'static str,
@@ -83,14 +74,179 @@ impl Desktop {
     }
 }
 
+impl Page {
+    pub(crate) fn section(self) -> Self {
+        match self {
+            Self::Launch | Self::History | Self::Backups => self,
+            _ => Self::Tools,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Launch => "开始游戏",
+            Self::History => "历史活动",
+            Self::Backups => "存档管理",
+            Self::Tools => "工具与诊断",
+            Self::Solve => "战斗求解",
+            Self::Replay => "回放检查",
+            Self::Planner => "基建规划",
+            Self::Inspection => "服务诊断",
+            Self::Client => "客户端与插件",
+            Self::Releases => "资源发布",
+            Self::Maintenance => "项目维护",
+        }
+    }
+}
+
+impl Desktop {
+    fn tools_home(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let sections: [(&str, &[(Page, &str)]); 2] = [
+            (
+                "玩法分析",
+                &[
+                    (Page::Solve, "验证关卡编队与操作时间线"),
+                    (Page::Replay, "读取已有的战斗记录"),
+                    (Page::Planner, "比较收益，查看下一次上线的排班"),
+                ],
+            ),
+            (
+                "运行维护",
+                &[
+                    (Page::Inspection, "查询服务、玩家与请求摘要"),
+                    (Page::Releases, "选择资源版本，检查分发配置"),
+                    (Page::Client, "检测客户端、切换连接与管理内置插件"),
+                    (Page::Maintenance, "离线构建服务和原生工具"),
+                ],
+            ),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_xl().child(Page::Tools.title()))
+            .children(sections.into_iter().map(|(label, tools)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(PANEL))
+                    .child(div().text_lg().child(label))
+                    .children(tools.iter().map(|&(page, detail)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(
+                                Button::new(page.title())
+                                    .label(page.title())
+                                    .w(px(128.))
+                                    .on_click(
+                                        cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)),
+                                    ),
+                            )
+                            .child(div().text_sm().text_color(rgb(MUTED)).child(detail))
+                    }))
+            }))
+    }
+
+    fn task_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let status = if self.tasks.status.is_empty() {
+            "当前没有运行中的任务"
+        } else {
+            &self.tasks.status
+        };
+        let label = self.tasks.origin.map(Page::title).unwrap_or("运行状态");
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .bg(rgb(PANEL))
+            .border_t_1()
+            .border_color(rgb(SURFACE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .py_2()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_sm()
+                            .text_color(rgb(MUTED))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .child(status.to_owned()),
+                    )
+                    .when(self.tasks.can_cancel(), |bar| {
+                        bar.child(
+                            button("cancel", "取消任务", false, true).on_click(cx.listener(
+                                |ui, _, _, cx| {
+                                    ui.tasks.cancel();
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        button(
+                            "task-detail",
+                            if self.task_details {
+                                "收起详情"
+                            } else {
+                                "任务详情"
+                            },
+                            false,
+                            true,
+                        )
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            ui.task_details = !ui.task_details;
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .when(self.task_details, |bar| {
+                bar.child(
+                    div()
+                        .id("task-log")
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        .px_4()
+                        .pb_3()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().child(status.to_owned()))
+                        .children(
+                            self.tasks.lines.iter().map(|line| {
+                                div().text_sm().text_color(rgb(MUTED)).child(line.clone())
+                            }),
+                        )
+                        .when(self.tasks.directory.is_some(), |log| {
+                            log.child(
+                                button("report-folder", "打开本次报告目录", false, true)
+                                    .on_click(cx.listener(|ui, _, _, cx| ui.open_report(cx))),
+                            )
+                        }),
+                )
+            })
+    }
+}
+
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let picked = self.releases.get(self.selected);
-        let badge = picked
-            .map(|r| format!("PC {}  /  {}", r.client, r.assets))
-            .unwrap_or_else(|| "未选资源发布".into());
         let main = match self.page {
             Page::Launch => self.render_launch(cx),
+            Page::Tools => self.tools_home(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
             Page::History => self.render_history(cx),
@@ -101,96 +257,109 @@ impl Render for Desktop {
             Page::Backups => self.render_saves(cx),
             Page::Client => self.render_client(cx),
         };
+        let section = self.page.section();
+        let sidebar = div()
+            .w(px(180.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .p_3()
+            .gap_2()
+            .bg(rgb(PANEL))
+            .child(div().px_2().py_3().whitespace_nowrap().text_lg().child("DoctorateNext"))
+            .children(
+                [Page::Launch, Page::History, Page::Backups, Page::Tools].map(|page| {
+                    let active = section == page;
+                    div()
+                        .rounded_md()
+                        .when(active, |row| row.bg(rgb(BLUE)))
+                        .child(
+                            Button::new(page.title())
+                                .label(page.title())
+                                .ghost()
+                                .justify_start()
+                                .w_full()
+                                .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx))),
+                        )
+                }),
+            );
+        let content = div()
+            .id(("workspace-page", self.page as usize))
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .overflow_y_scroll()
+            .when(section != self.page, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            button("back-tools", "返回工具与诊断", false, true)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Tools, cx))),
+                        )
+                        .when_some(self.releases.get(self.selected), |row, r| {
+                            row.child(
+                                div()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(rgb(MUTED))
+                                    .child(format!("PC {} · {}", r.client, r.assets)),
+                            )
+                        }),
+                )
+            })
+            .child(main)
+            .when_some(self.tasks.results.get(&self.page), |view, result| {
+                view.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_4()
+                        .rounded_lg()
+                        .bg(rgb(PANEL))
+                        .child(div().text_lg().child("本次结果"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(MUTED))
+                                .child(result.status.clone()),
+                        )
+                        .when_some(result.directory.clone(), |panel, dir| {
+                            panel.child(
+                                button("tool-report", "打开报告目录", false, true)
+                                    .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&dir))),
+                            )
+                        })
+                        .children(
+                            result
+                                .lines
+                                .iter()
+                                .map(|line| div().text_sm().child(line.clone())),
+                        ),
+                )
+            });
         div()
             .size_full()
             .flex()
+            .flex_col()
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
             .child(
                 div()
-                    .w(px(210.))
-                    .flex_shrink_0()
                     .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_4()
-                    .bg(rgb(PANEL))
-                    .child(div().text_xl().child("DoctorateNext"))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(MUTED))
-                            .mb_4()
-                            .child("GPUI 桌面控制台"),
-                    )
-                    .children(NAV.into_iter().enumerate().map(|(i, (page, title))| {
-                        div()
-                            .id(("navigation", i))
-                            .p_3()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(rgb(if page == self.page { SURFACE } else { PANEL }))
-                            .child(title)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.page = page;
-                                cx.notify();
-                            }))
-                    })),
-            )
-            .child(
-                div()
-                    .id("main")
-                    .flex()
-                    .flex_col()
                     .flex_1()
-                    .h_full()
-                    .min_w(px(0.))
-                    .overflow_y_scroll()
-                    .p_5()
-                    .gap_3()
-                    .child(div().text_sm().text_color(rgb(MUTED)).child(badge))
-                    .child(main)
-                    .child(
-                        card("任务状态", "后台执行；原生通关与预算内未找到分别显示。")
-                            .child(div().child(self.tasks.status.clone()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        button(
-                                            "cancel",
-                                            "取消本次任务",
-                                            false,
-                                            self.tasks.can_cancel(),
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.tasks.cancel();
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        button(
-                                            "report-folder",
-                                            "打开报告目录",
-                                            false,
-                                            self.tasks.directory.is_some(),
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.open_report(cx)),
-                                        ),
-                                    ),
-                            )
-                            .children(
-                                self.tasks
-                                    .lines
-                                    .iter()
-                                    .cloned()
-                                    .map(|line| div().text_sm().text_color(rgb(MUTED)).child(line)),
-                            ),
-                    ),
+                    .min_h(px(0.))
+                    .child(sidebar)
+                    .child(content),
             )
+            .child(self.task_bar(cx))
     }
 }

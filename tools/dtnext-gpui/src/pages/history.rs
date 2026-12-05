@@ -1,44 +1,73 @@
 mod view;
 
 use crate::{
-    Desktop, Field, backend, history_key, input, launch_path, launch_value, path_text,
+    Desktop, Field, Page, backend, commands::Tool, history_key, input, launch_path, launch_value, path_text,
     reports::{Report, preview},
     tasks::TaskCommand,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
 pub(crate) struct HistoryPage {
-    pub results: Vec<(String, String)>,
-    pub filter: String,
+    catalog: Option<Vec<Activity>>,
+    catalog_requested: bool,
+    page: usize,
+    selected: Option<usize>,
     pub search: Entity<InputState>,
-    pub activity: Entity<InputState>,
     pub slot: Entity<InputState>,
     pub day: Entity<InputState>,
-    pub rewards: bool,
+    phase: Phase,
+    advanced: bool,
     pub standalone: bool,
     pub starting_roster: bool,
     launch: Option<HistoryLaunch>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Activity {
+    id: String,
+    name: String,
+    is_replicate: Option<bool>,
+    start: i64,
+    end: i64,
+    reward_end: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Resume,
+    Day,
+    Rewards,
+}
+
 impl HistoryPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
         let page = Self {
-            results: Vec::new(),
-            filter: String::new(),
+            catalog: None,
+            catalog_requested: false,
+            page: 0,
+            selected: None,
             search: input(window, cx, "搜索活动名称或 ID", String::new()),
-            activity: input(window, cx, "活动 ID", String::new()),
             slot: input(window, cx, "存档槽名", "default".into()),
-            day: input(window, cx, "留空继续已有进度；否则 1–366", String::new()),
-            rewards: false,
+            day: input(window, cx, "1–366", "1".into()),
+            phase: Phase::Resume,
+            advanced: false,
             standalone: false,
             starting_roster: false,
             launch: None,
         };
-        for field in [&page.activity, &page.slot, &page.day] {
+        cx.subscribe(&page.search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.history.page = 0;
+                cx.notify();
+            }
+        }).detach();
+        for field in [&page.slot, &page.day] {
             cx.subscribe(field, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -46,6 +75,29 @@ impl HistoryPage {
             }).detach();
         }
         page
+    }
+
+    pub(crate) fn invalidate_catalog(&mut self) {
+        self.catalog = None;
+        self.catalog_requested = false;
+        self.page = 0;
+        self.selected = None;
+        self.launch = None;
+    }
+
+    pub(crate) fn select(&mut self, id: &str) -> Result<()> {
+        let index = self.catalog.as_ref()
+            .and_then(|rows| rows.iter().position(|row| row.id == id))
+            .with_context(|| format!("当前目录没有活动 {id}"))?;
+        self.selected = Some(index);
+        self.phase = Phase::Resume;
+        self.advanced = false;
+        self.launch = None;
+        Ok(())
+    }
+
+    fn activity(&self) -> Option<&Activity> {
+        self.catalog.as_ref()?.get(self.selected?)
     }
 }
 
@@ -61,7 +113,13 @@ pub(crate) struct HistorySelection {
 
 struct HistoryLaunch {
     selection: HistorySelection,
-    verified: Option<(i64, String)>,
+    verified: Option<Verification>,
+}
+
+struct Verification {
+    time: i64,
+    saved_time: Option<i64>,
+    version: String,
 }
 
 impl Desktop {
@@ -97,7 +155,15 @@ impl Desktop {
         Ok(cmd)
     }
 
-    pub(crate) fn history_list_command(&self) -> Result<TaskCommand> {
+    pub(crate) fn ensure_history_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::History && !self.tasks.busy() && !self.history.catalog_requested {
+            self.run(Tool::History, cx);
+        }
+    }
+
+    pub(crate) fn history_list_command(&mut self) -> Result<TaskCommand> {
+        self.history.invalidate_catalog();
+        self.history.catalog_requested = true;
         let mut cmd = self.history_command()?;
         cmd.arg("--package")
             .arg(self.history_package()?)
@@ -113,19 +179,23 @@ impl Desktop {
     fn history_selection(&self, cx: &App) -> Result<HistorySelection> {
         Ok(HistorySelection {
             package: self.history_package()?,
-            activity: self.value(Field::HistoryActivity, cx),
+            activity: self.history.activity().context("请从目录选择活动期次")?.id.clone(),
             slot: self.value(Field::HistorySlot, cx),
-            day: self.value(Field::HistoryDay, cx),
-            rewards: self.history.rewards,
+            day: if self.history.phase == Phase::Day {
+                let day: u32 = self.value(Field::HistoryDay, cx).parse().context("作战日须为 1–366 的整数")?;
+                ensure!((1..=366).contains(&day), "作战日须为 1–366 的整数");
+                day.to_string()
+            } else { String::new() },
+            rewards: self.history.phase == Phase::Rewards,
             standalone: self.history.standalone,
         })
     }
 
-    pub(crate) fn verified_history(&self, cx: &App) -> Result<(&HistorySelection, i64, &str)> {
+    fn verified_history(&self, cx: &App) -> Result<(&HistorySelection, &Verification)> {
         let plan = self.history.launch.as_ref().context("请先检查该历史活动")?;
         ensure!(self.history_selection(cx)? == plan.selection, "活动、日期、槽位或所选发布已变化，请重新检查");
-        let (time, version) = plan.verified.as_ref().context("历史活动未通过检查")?;
-        Ok((&plan.selection, *time, version))
+        let verified = plan.verified.as_ref().context("历史活动未通过检查")?;
+        Ok((&plan.selection, verified))
     }
 
     pub(crate) fn history_check_command(&mut self, cx: &App) -> Result<TaskCommand> {
@@ -134,10 +204,6 @@ impl Desktop {
         ensure!(
             history_key(&selection.activity) && history_key(&selection.slot),
             "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
-        );
-        ensure!(
-            selection.day.is_empty() || !selection.rewards,
-            "指定日期与领奖期不能同时使用"
         );
         let saves = self.history_root(selection.standalone)?;
         let archive = launch_path("ASSETROOT")?
@@ -161,9 +227,7 @@ impl Desktop {
         if selection.rewards {
             cmd.arg("--history-rewards");
         } else if !selection.day.is_empty() {
-            let day: u32 = selection.day.parse().context("活动日须为 1–366 的整数")?;
-            ensure!((1..=366).contains(&day), "活动日须为 1–366 的整数");
-            cmd.arg("--history-day").arg(day.to_string());
+            cmd.arg("--history-day").arg(&selection.day);
         }
         let dir = backend::report_dir(&self.repo, "history")?;
         self.history.launch = Some(HistoryLaunch {
@@ -186,26 +250,17 @@ impl Desktop {
         let time = r["time"].as_i64().context("缺少漫游时钟")?;
         let version = r["assets"]["resVersion"].as_str().context("缺少资源版本")?;
         ensure!(history_key(version), "漫游资源版本无效");
-        plan.verified = Some((time, version.to_owned()));
+        let saved_time = Option::<i64>::deserialize(r.get("savedTime").context("缺少存档时钟状态")?)?;
+        plan.verified = Some(Verification { time, saved_time, version: version.to_owned() });
         self.history.launch = Some(plan);
         Ok(preview(r, 120))
     }
 
     fn apply_history_list(&mut self, r: &Value) -> Result<Vec<String>> {
-        let rows = r["activities"].as_array().context("活动目录格式错误")?;
-        self.history.results = rows
-            .iter()
-            .filter_map(|row| {
-                Some((
-                    row["id"].as_str()?.to_owned(),
-                    row["name"].as_str()?.to_owned(),
-                ))
-            })
-            .collect();
-        Ok(vec![format!(
-            "找到 {} 个已结束活动，可按名称或 ID 筛选。",
-            self.history.results.len()
-        )])
+        let rows = Vec::<Activity>::deserialize(&r["activities"]).context("活动目录格式错误")?;
+        let count = rows.len();
+        self.history.catalog = Some(rows);
+        Ok(vec![format!("找到 {count} 个已结束活动。")])
     }
 
     pub(crate) fn enter_history(&mut self, cx: &mut Context<Self>) {
@@ -213,7 +268,7 @@ impl Desktop {
             return;
         }
         let result = (|| -> Result<_> {
-            let (p, time, version) = self.verified_history(cx)?;
+            let (p, verified) = self.verified_history(cx)?;
             let game = self.value(Field::GameDir, cx);
             let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
             cmd.args([
@@ -222,9 +277,9 @@ impl Desktop {
                 "-Slot",
                 &p.slot,
                 "-ExpectedResourceVersion",
-                version,
+                &verified.version,
                 "-ExpectedHistoryTime",
-                &time.to_string(),
+                &verified.time.to_string(),
             ])
             .arg("-Package")
             .arg(path_text(&p.package))

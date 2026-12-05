@@ -20,7 +20,10 @@ use gpui::{
     App, AppContext, Application, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds,
     WindowOptions, px, size,
 };
-use gpui_component::{Root, Theme, ThemeMode, input::InputState};
+use gpui_component::{
+    Root, Theme, ThemeMode,
+    input::{InputEvent, InputState},
+};
 
 use backend::Release;
 use commands::Tool;
@@ -28,9 +31,10 @@ use reports::preview;
 use smoke::Smoke;
 use tasks::{TaskCommand, Tasks, Update};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Launch,
+    Tools,
     Releases,
     History,
     Solve,
@@ -52,11 +56,9 @@ enum Field {
     ReleaseRoot,
     AssetProfile,
     HistorySearch,
-    HistoryActivity,
     HistorySlot,
     HistoryDay,
     PlayerUid,
-    BackupId,
     ImportFile,
     RoomKey,
     Stage,
@@ -73,9 +75,12 @@ enum Field {
 struct Desktop {
     repo: PathBuf,
     page: Page,
+    launch: pages::connection::LaunchPage,
+    task_details: bool,
     releases: Vec<Release>,
     selected: usize,
     service: Option<service::LocalService>,
+    service_log: Option<PathBuf>,
     service_status: String,
     maxed: bool,
     allow_save_writes: bool,
@@ -138,9 +143,12 @@ impl Desktop {
         let mut this = Self {
             repo,
             page: Page::Launch,
+            launch: Default::default(),
+            task_details: false,
             releases: Vec::new(),
             selected: 0,
             service: None,
+            service_log: None,
             service_status: "未启动".into(),
             maxed: launch_value("MAXED") == "1",
             allow_save_writes: false,
@@ -195,7 +203,35 @@ impl Desktop {
             tasks: Tasks::default(),
         };
         this.refresh_releases(cx);
+        this.observe_save_selection(cx);
+        cx.subscribe(&this.game_dir, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         this
+    }
+
+    fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page == Page::Backups && page != Page::Backups {
+            self.saves.invalidate_preview();
+        }
+        self.page = page;
+        self.ensure_history_catalog(cx);
+        cx.notify();
+    }
+
+    fn select_release(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.tasks.busy()
+            && self.service.is_none()
+            && self.releases.get(index).is_some()
+            && self.selected != index
+        {
+            self.history.invalidate_catalog();
+            self.selected = index;
+            cx.notify();
+        }
     }
 
     fn field(&self, field: Field) -> &Entity<InputState> {
@@ -208,11 +244,9 @@ impl Desktop {
             Field::ReleaseRoot => &self.release_root,
             Field::AssetProfile => &self.asset_profile,
             Field::HistorySearch => &self.history.search,
-            Field::HistoryActivity => &self.history.activity,
             Field::HistorySlot => &self.history.slot,
             Field::HistoryDay => &self.history.day,
             Field::PlayerUid => &self.player_uid,
-            Field::BackupId => &self.saves.backup_id,
             Field::ImportFile => &self.saves.import_file,
             Field::RoomKey => &self.room_key,
             Field::Stage => &self.stage,
@@ -234,7 +268,10 @@ impl Desktop {
         if self.tasks.busy() || self.service.is_some() {
             return;
         }
-        self.history.results.clear();
+        self.history.invalidate_catalog();
+        self.tasks.origin = None;
+        self.tasks.directory = None;
+        self.tasks.lines.clear();
         let old = self.releases.get(self.selected).map(|r| r.id.clone());
         match backend::local(&self.value(Field::ReleaseRoot, cx))
             .and_then(|p| backend::releases(&p))
@@ -279,6 +316,7 @@ impl Desktop {
             prompt: Some("选择".into()),
         });
         let input = self.field(field).clone();
+        let desktop = cx.weak_entity();
         window
             .spawn(cx, async move |cx| {
                 if let Ok(Ok(Some(paths))) = picker.await {
@@ -286,6 +324,16 @@ impl Desktop {
                         let selected = path_text(path);
                         let _ = cx.update(|window, cx| {
                             input.update(cx, |input, cx| input.set_value(selected, window, cx));
+                            let _ = desktop.update(cx, |ui, cx| match field {
+                                Field::GameDir
+                                    if !ui.tasks.busy()
+                                        && matches!(ui.page, Page::Launch | Page::Client) =>
+                                {
+                                    ui.inspect_client(cx)
+                                }
+                                Field::ReleaseRoot => ui.refresh_releases(cx),
+                                _ => cx.notify(),
+                            });
                         });
                     }
                 }
@@ -310,12 +358,12 @@ impl Desktop {
         let command = match prepared {
             Ok(command) => command,
             Err(e) => {
-                self.tasks.status = format!("{e:#}");
+                self.tasks.reject(self.page, format!("{e:#}"));
                 cx.notify();
                 return;
             }
         };
-        if !self.tasks.try_start(command) {
+        if !self.tasks.try_start(command, self.page) {
             return;
         }
         cx.notify();
@@ -336,7 +384,13 @@ impl Desktop {
                             cx.notify();
                         }
                     }
-                    ui.tasks.busy()
+                    let running = ui.tasks.busy();
+                    ui.update_launch_task(cx);
+                    if !running {
+                        ui.tasks.remember_tool_result();
+                        ui.ensure_history_catalog(cx);
+                    }
+                    running
                 });
                 if !matches!(busy, Ok(true)) {
                     break;
@@ -350,7 +404,14 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
-        let result = backend::local(&self.value(Field::Replay, cx))
+        let path = backend::local(&self.value(Field::Replay, cx));
+        self.tasks.origin = Some(Page::Replay);
+        self.tasks.directory = path
+            .as_ref()
+            .ok()
+            .and_then(|p| p.parent())
+            .map(Path::to_owned);
+        let result = path
             .and_then(|p| backend::read_json(&p, 16 * 1024 * 1024))
             .and_then(|v| {
                 ensure!(v.is_object(), "请选择 Journal 或原生报告 JSON");
@@ -369,6 +430,7 @@ impl Desktop {
                 self.tasks.status = format!("{e:#}");
             }
         }
+        self.tasks.remember_tool_result();
         cx.notify();
     }
     fn local_service(&mut self, cx: &mut Context<Self>) {
@@ -407,8 +469,9 @@ impl Desktop {
         })();
         match result {
             Ok(service) => {
+                self.service_log = Some(service.log.clone());
                 self.service_status = format!(
-                    "已启动本窗口的服务进程，连接前请查看日志。游戏端口 {}，管理端口 {}。",
+                    "进程已启动 · 游戏端口 {} · 管理端口 {}",
                     self.value(Field::GamePort, cx),
                     self.value(Field::ManagePort, cx)
                 );
@@ -429,7 +492,6 @@ impl Desktop {
                                     } else {
                                         format!("服务已退出：{state}。请查看服务日志。")
                                     };
-                                    ui.tasks.directory = service.log.parent().map(Path::to_owned);
                                     ui.service = None;
                                     ui.room_cursor = None;
                                     ui.saves.invalidate_preview();
@@ -467,8 +529,10 @@ fn history_key(value: &str) -> bool {
 
 fn find_repo() -> Result<PathBuf> {
     let here = std::env::current_dir()?;
+    let executable = std::env::current_exe()?;
     let dir = here
         .ancestors()
+        .chain(executable.ancestors().skip(1))
         .find(|p| p.join("start-gui.cmd").is_file())
         .context("请从 DoctorateNext 仓库启动")?;
     backend::local(&path_text(dir))
@@ -500,7 +564,7 @@ fn main() -> Result<()> {
                 window_min_size: Some(size(px(820.), px(580.))),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("DoctorateNext · GPUI".into()),
+                    title: Some("DoctorateNext · 桌面控制台".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -515,6 +579,13 @@ fn main() -> Result<()> {
                     ui
                 });
                 if !testing {
+                    desktop.update(cx, |ui, cx| {
+                        if history_entry {
+                            ui.ensure_history_catalog(cx);
+                        } else {
+                            ui.inspect_client(cx);
+                        }
+                    });
                     let weak = desktop.downgrade();
                     window.on_window_should_close(cx, move |_, cx| {
                         weak.update(cx, |ui, cx| {

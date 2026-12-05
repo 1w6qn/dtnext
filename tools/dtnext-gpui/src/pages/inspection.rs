@@ -15,19 +15,20 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
+        let path = self.value(Field::GameDir, cx);
+        self.launch.inspecting(path.clone());
         let result = (|| {
             let mut cmd = backend::desktop_script(&self.repo, "gpui/client-inspect.ps1")?;
-            let path = self.value(Field::GameDir, cx);
             if !path.is_empty() {
                 cmd.arg("-GameDir").arg(path_text(&backend::local(&path)?));
             }
             Ok(TaskCommand::json(
                 cmd,
                 backend::report_dir(&self.repo, "inspect")?,
-                Report::Preview,
+                Report::OnSuccess(Self::receive_client_inspection),
             ))
         })();
-        self.start_task(result, cx);
+        self.start_client_job(result, cx);
     }
 
     pub(crate) fn inspect(

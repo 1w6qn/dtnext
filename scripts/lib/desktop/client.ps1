@@ -97,8 +97,7 @@ function Get-DesktopBridgeStatus([string]$Dir,[string]$InstallPath) {
     return 'registered'
 }
 
-function Get-DesktopBridgeInventory([string]$Dir,[string]$InstallPath,[string]$Repo) {
-    $status = Get-DesktopBridgeStatus $Dir $InstallPath
+function Get-DesktopBridgeInventory([string]$Dir,[string]$InstallPath,[string]$Repo,[string]$Status = (Get-DesktopBridgeStatus $Dir $InstallPath)) {
     $items = [Collections.Generic.List[object]]::new()
     $installed = Join-Path $Dir 'il2cpp_bridge.dll'
     $file = Get-Item -LiteralPath $installed -ErrorAction SilentlyContinue
