@@ -144,6 +144,7 @@ struct OperationStats {
 struct Latency {
     p50_us: u64,
     p90_us: u64,
+    p95_us: u64,
     p99_us: u64,
     max_us: u64,
 }
@@ -198,8 +199,8 @@ async fn main() -> anyhow::Result<()> {
             continue;
         };
         println!(
-            "{:<18} ok={:<8} rps={:<9.0} p50={:>6}us p90={:>6}us p99={:>6}us max={:>7}us",
-            op.name, op.ok, op.rps, latency.p50_us, latency.p90_us, latency.p99_us, latency.max_us
+            "{:<18} ok={:<8} rps={:<9.0} p50={:>6}us p90={:>6}us p95={:>6}us p99={:>6}us max={:>7}us",
+            op.name, op.ok, op.rps, latency.p50_us, latency.p90_us, latency.p95_us, latency.p99_us, latency.max_us
         );
     }
     if let Some(path) = &args.json_out {
@@ -372,8 +373,8 @@ async fn run_phase(
                 match client.request(req).await {
                     Ok(resp) => {
                         let status = resp.status();
-                        let _ = resp.into_body().collect().await;
-                        if status.is_success() {
+                        let complete = resp.into_body().collect().await.is_ok();
+                        if status.is_success() && complete {
                             ok.fetch_add(1, Ordering::Relaxed);
                             if record {
                                 let micros = started.elapsed().as_micros().max(1) as u64;
@@ -409,6 +410,7 @@ async fn run_phase(
             latency: (!hist.is_empty()).then(|| Latency {
                 p50_us: hist.value_at_quantile(0.50),
                 p90_us: hist.value_at_quantile(0.90),
+                p95_us: hist.value_at_quantile(0.95),
                 p99_us: hist.value_at_quantile(0.99),
                 max_us: hist.max(),
             }),

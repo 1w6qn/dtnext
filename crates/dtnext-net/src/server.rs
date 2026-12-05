@@ -205,15 +205,16 @@ async fn handle_inner(
     draft: &mut crate::capture::CaptureDraft,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = req.method().clone();
-    let path = req.uri().path().to_owned();
 
     // 路由唯一来源是契约表：path + method 查 endpoint，再按生成的 handler 分发。
     // 未实现（planned）端点与未知路径一样返回 404（与旧行为一致）。
-    let Some(endpoint) = contract_endpoint(&method, &path) else {
-        return Ok(not_found(&method, &path));
+    let request_path = req.uri().path();
+    let Some(endpoint) = contract_endpoint(&method, request_path) else {
+        return Ok(not_found(&method, request_path));
     };
+    let path = endpoint.path;
     let Some(handler) = endpoint.handler else {
-        return Ok(not_found(&method, &path));
+        return Ok(not_found(&method, path));
     };
 
     if method == Method::GET {
@@ -230,7 +231,7 @@ async fn handle_inner(
                             .header(hyper::header::CACHE_CONTROL, "public, max-age=31536000, immutable")
                             .header("X-Content-Type-Options", "nosniff")
                             .body(Full::new(Bytes::from(bytes))).expect("valid gallery image"),
-                        None => not_found(&method, &path),
+                        None => not_found(&method, path),
                     },
                     out => shard_reply(out, 200),
                 }
@@ -238,12 +239,12 @@ async fn handle_inner(
             Handler::ArkhubPixel => crate::arkhub::http_download(&state, ts, req.uri().query().unwrap_or_default()).await,
             Handler::ServerTime => json_ok(time_response::server_time_body(ts)),
             Handler::ServerTimeAuth => json_ok(time_response::server_time_body_auth(ts)),
-            _ => not_found(&method, &path),
+            _ => not_found(&method, path),
         });
     }
 
     if method != Method::POST {
-        return Ok(not_found(&method, &path));
+        return Ok(not_found(&method, path));
     }
 
     // HTTP/1.1 keep-alive 要求请求体被读完；hyper 1.x 在 body 未消费时会关闭连接，
@@ -258,18 +259,28 @@ async fn handle_inner(
         .headers()
         .get(hyper::header::ACCEPT_ENCODING)
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.to_ascii_lowercase().contains("gzip"))
+        .map(|v| v.as_bytes().windows(4).any(|part| part.eq_ignore_ascii_case(b"gzip")))
         .unwrap_or(false);
-    let content_type = req.headers().get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
+    let gallery = path.starts_with("/gallery/");
+    let has_media_body = arkhub || gallery;
+    let content_type = if has_media_body {
+        req.headers().get(hyper::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+    } else {
+        String::new()
+    };
     let authority = req.headers().get(hyper::header::HOST).and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<http::uri::Authority>().ok()).filter(|v| !v.as_str().contains('@'));
     let host = authority.as_ref().map_or("", |authority| authority.host());
-    let origin = authority.as_ref()
-        .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default();
+    let origin = if has_media_body {
+        authority.as_ref()
+            .map(|authority| format!("{}://{authority}", req.uri().scheme_str().unwrap_or("http"))).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let external = path.starts_with("/pay/external/");
     let payment_request = external || handler == Handler::PayCreateOrder;
     let external_headers = payment_request.then(|| req.headers().clone());
-    let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
     let pixel_reviewer = handler == Handler::ArkhubReviewPixelArt && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = handler == Handler::MultiplayUploadClientLog;
     let sdk_sensitive = is_user_sdk_handler(handler) || handler == Handler::Login;
@@ -279,7 +290,7 @@ async fn handle_inner(
         Some(external_pay::BODY_LIMIT)
     } else if arkhub {
         Some(crate::arkhub::BODY_LIMIT)
-    } else if path.starts_with("/gallery/") {
+    } else if gallery {
         Some(crate::gallery::BODY_LIMIT)
     } else if multiplay_log {
         Some(multiplayer::multiplay::UPLOAD_BODY_LIMIT)
@@ -3235,7 +3246,7 @@ async fn handle_inner(
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let path_for_shard = path.clone();
+            let path_for_shard = path.to_owned();
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::ActivityCheckin {
                 uid: uid_for_shard,
                 now,
@@ -5423,7 +5434,7 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::ServerTime | Handler::ServerTimeAuth | Handler::GalleryThumbnail | Handler::ArkhubPixel => Ok(not_found(&method, &path)),
+        Handler::ServerTime | Handler::ServerTimeAuth | Handler::GalleryThumbnail | Handler::ArkhubPixel => Ok(not_found(&method, path)),
     }
 }
 
@@ -5493,21 +5504,9 @@ pub(crate) fn bad_request() -> Response<Full<Bytes>> {
 }
 /// 校验请求凭据并返回玩家 uid。
 fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> {
-    state.authenticate(auth_uid(req).as_deref(), auth_secret(req).as_deref())
-}
-
-fn auth_uid(req: &Request<Incoming>) -> Option<String> {
-    req.headers()
-        .get("uid")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
-}
-
-fn auth_secret(req: &Request<Incoming>) -> Option<String> {
-    req.headers()
-        .get("secret")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
+    let uid = req.headers().get("uid").and_then(|v| v.to_str().ok());
+    let secret = req.headers().get("secret").and_then(|v| v.to_str().ok());
+    state.authenticate(uid, secret)
 }
 
 /// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。

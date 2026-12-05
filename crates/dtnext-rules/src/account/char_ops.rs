@@ -613,18 +613,20 @@ pub(crate) fn template_unlocked(
 
 pub(crate) fn eligible_template_notices(state: &mut PlayerState, package: &Package) -> Vec<(i64, String, String, bool)> {
     let Some(chars) = package.keys(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER) else { return Vec::new() };
-    let Some(raw) = state.get(&["troop","chars"]) else { return Vec::new() };
     let mut result = Vec::new();
     for char_id in chars {
-        let Some((inst,char)) = raw.as_object().into_iter().flatten().find_map(|(key, value)| {
-            (value["charId"].as_str() == Some(char_id.as_str()))
-                .then(|| Some((key.parse::<i64>().ok()?.max(0), value))).flatten()
-        }).filter(|(inst,_)| *inst > 0) else { continue };
+        // 通知仅需两个标量，不能为每次账号同步物化全队的技能、装备与皮肤。
+        // 保留存档顺序和原始键（可能是 "001"）；首个可解析键若非正数仍跳过此干员。
+        let Some((inst, key)) = state.find_map_str_field(&["troop", "chars"], "charId", |key, id| {
+            if id != char_id { return None; }
+            Some((key.parse::<i64>().ok()?, key.to_owned()))
+        }).filter(|(inst, _)| *inst > 0) else { continue };
         let Some(templates) = package.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, &char_id)
             .and_then(|row| row.list("TmplIds")) else { continue };
+        let current = state.get_str(&["troop", "chars", &key, "currentTmpl"]);
         for id in (0..templates.len()).filter_map(|i| templates.str(i)).filter(|&id| id != char_id) {
             if template_unlocked(state, package, id) {
-                let changed = char.get("currentTmpl").and_then(Value::as_str) == Some(id);
+                let changed = current.as_deref() == Some(id);
                 result.push((inst,char_id.clone(),id.to_owned(),changed));
             }
         }

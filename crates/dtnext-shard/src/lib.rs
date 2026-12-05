@@ -2793,7 +2793,12 @@ impl ShardWorker {
         let package = self.resources.package.clone();
         let tables = self.resources.shop.clone().unwrap_or_default();
         let gacha = self.resources.gacha.clone();
-        let mut prepared = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        // 只有可能轮转的商店需要可回滚副本。纯列表直接复用玩家的惰性分区缓存。
+        use dtnext_rules::ShopListKind as Kind;
+        let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        let may_rotate = matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra | Kind::Gp | Kind::Social);
+        let mut candidate = may_rotate.then(|| player.fork());
+        let state = candidate.as_mut().unwrap_or(player);
         let mut rotated = false;
         if matches!(
             kind,
@@ -2803,32 +2808,32 @@ impl ShardWorker {
                 | dtnext_rules::ShopListKind::Extra
         ) {
             rotated |=
-                dtnext_rules::refresh_monthly_shop(&mut prepared, now).map_err(ShardError::from)?;
+                dtnext_rules::refresh_monthly_shop(state, now).map_err(ShardError::from)?;
         }
         if kind == dtnext_rules::ShopListKind::Low {
-            rotated |= dtnext_rules::refresh_ls_shop(&mut prepared, &tables, now)
+            rotated |= dtnext_rules::refresh_ls_shop(state, &tables, now)
                 .map_err(ShardError::from)?;
         }
         if kind == dtnext_rules::ShopListKind::Gp {
-            rotated |= dtnext_rules::refresh_gp_shop(&mut prepared, &tables, now)
+            rotated |= dtnext_rules::refresh_gp_shop(state, &tables, now)
                 .map_err(ShardError::from)?;
         }
         if kind == dtnext_rules::ShopListKind::Social {
-            rotated |= dtnext_rules::credit_shop::refresh_daily(&mut prepared, now)
+            rotated |= dtnext_rules::credit_shop::refresh_daily(state, now)
                 .map_err(ShardError::from)?;
         }
         if matches!(kind, dtnext_rules::ShopListKind::High | dtnext_rules::ShopListKind::Classic) {
-            rotated |= dtnext_rules::template_shop::refresh_firework_exchange(&mut prepared)?;
+            rotated |= dtnext_rules::template_shop::refresh_firework_exchange(state)?;
         }
         let _ = char_id_list;
         let body = tables.list_body(
             kind,
             package.as_deref(),
-            &mut prepared,
+            state,
             now,
             gacha.as_deref(),
         );
-        if rotated {
+        if let Some(prepared) = candidate.filter(|_| rotated) {
             let outcome = dtnext_rules::BuyOutcome {
                 accepted: true,
                 ..Default::default()
