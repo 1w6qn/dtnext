@@ -1,0 +1,160 @@
+
+use anyhow::{Context as _, Result, ensure};
+use gpui::{ClipboardItem, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb};
+use gpui_component::{Disableable, Sizable, button::Button};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
+    window::{MUTED, SURFACE, button, card}};
+
+#[derive(Default)]
+pub(crate) struct ClientLive {
+    snapshot: Option<Snapshot>,
+    source: Option<String>,
+    problems_only: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    schema: u8,
+    sampled_at: String,
+    running: bool,
+    pid: Option<u32>,
+    version: Option<String>,
+    runtime: Runtime,
+    logs: Vec<Log>,
+}
+#[derive(Deserialize)]
+struct Runtime {
+    state: String,
+    reason: Option<String>,
+    scene: Option<String>,
+    connection: Option<Connection>,
+    battle: Option<Battle>,
+}
+#[derive(Deserialize)]
+struct Connection {
+    enabled: Option<bool>,
+    remote: Option<bool>,
+    ready: Option<bool>,
+    synced: Option<bool>,
+    phase: Option<String>,
+    endpoint: Option<String>,
+    error: Option<String>,
+}
+#[derive(Deserialize)]
+struct Battle {
+    frame: Option<u64>,
+    seconds: Option<f64>,
+    paused: Option<bool>,
+    finished: Option<bool>,
+}
+#[derive(Deserialize)]
+struct Log {
+    id: String,
+    label: String,
+    available: bool,
+    info: String,
+    updated: Option<String>,
+    lines: Vec<String>,
+}
+
+fn suspicious(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    ["error", "warn", "exception", "failed", "timeout", "panic", "crash", "失败", "警告", "错误", " · 4", " · 5"]
+        .iter().any(|key| line.contains(key))
+}
+
+impl Desktop {
+    fn refresh_client_live(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() || self.page != Page::Client { return; }
+        let input = self.value(Field::GameDir, cx);
+        let game = self.launch.checked_directory(&input).unwrap_or_else(|| input.clone());
+        self.client_live.snapshot = None;
+        self.client_live.source = Some(input);
+        let task = (|| -> Result<_> {
+            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-live.ps1")?;
+            if !game.is_empty() {
+                cmd.arg("-GameDir").arg(path_text(&backend::local(&game)?));
+            }
+            Ok(TaskCommand::json(cmd, backend::report_dir(&self.repo, "client-live")?,
+                Report::OnSuccess(Self::receive_client_live)))
+        })();
+        self.start_task(task, cx);
+    }
+
+    fn receive_client_live(&mut self, value: &Value) -> Result<Vec<String>> {
+        let snapshot: Snapshot = serde_json::from_value(value.clone()).context("客户端快照格式无效")?;
+        ensure!(snapshot.schema == 1 && snapshot.logs.len() <= 12
+            && snapshot.logs.iter().all(|log| log.lines.len() <= 100), "客户端快照超出支持范围");
+        self.client_live.snapshot = Some(snapshot);
+        Ok(vec!["已读取客户端诊断快照。".into()])
+    }
+
+    pub(crate) fn render_client_live(&self, cx: &mut Context<Self>) -> Div {
+        let state = &self.client_live;
+        let input = self.value(Field::GameDir, cx);
+        let busy = self.tasks.busy();
+        let snapshot = state.snapshot.as_ref().filter(|_| state.source.as_deref() == Some(input.as_str()));
+        let mut panel = card("客户端运行状态与日志",
+            "只读快照。读取不会重启游戏、启用插件或发出游戏业务请求。")
+            .child(button("refresh-client-live", "读取状态与日志", true, !busy)
+                .on_click(cx.listener(|ui, _, _, cx| ui.refresh_client_live(cx))));
+        let Some(snap) = snapshot else {
+            return panel.child(div().text_sm().text_color(rgb(MUTED)).child(
+                if busy && self.tasks.origin == Some(Page::Client) { "正在读取…" } else { "点击读取可查看当前进程、场景以及日志。" },
+            ));
+        };
+        let process = if snap.running {
+            format!("游戏进程运行中 · PID {}", snap.pid.unwrap_or(0))
+        } else { "未确认有正在运行的客户端".into() };
+        panel = panel.child(format!("{process} · PC {} · 采样 {}", snap.version.as_deref().unwrap_or("未知"), snap.sampled_at));
+        if snap.runtime.state == "ready" {
+            panel = panel.child(format!("场景　{}", snap.runtime.scene.as_deref().filter(|s| !s.is_empty()).unwrap_or("未知")));
+            if let Some(c) = &snap.runtime.connection {
+                let mode = if c.remote == Some(true) { "第三方服" } else if c.enabled == Some(true) { "本机私服" } else { "私服桥接未启用" };
+                let status = if c.synced == Some(true) { "已同步" } else if c.ready == Some(true) { "已就绪，未同步" } else { "未就绪" };
+                panel = panel.child(format!("连接　{mode} · {} · {}", if c.enabled == Some(true) { status } else { "不是官服登录状态" },
+                    c.phase.as_deref().unwrap_or("阶段未知")));
+                if c.enabled == Some(true) {
+                    if let Some(endpoint) = &c.endpoint { panel = panel.child(endpoint.clone()); }
+                    if let Some(err) = c.error.as_ref().filter(|s| !s.is_empty()) { panel = panel.child(format!("连接错误　{err}")); }
+                }
+            }
+            if let Some(b) = &snap.runtime.battle {
+                let phase = if b.finished == Some(true) { "已结束" } else if b.paused == Some(true) { "已暂停" } else { "局内" };
+                let seconds = b.seconds.map(|n| format!("{n:.1} 秒")).unwrap_or_else(|| "时间未知".into());
+                panel = panel.child(format!("战斗　{phase} · {seconds} · 帧 {}", b.frame.map(|n| n.to_string()).unwrap_or_else(|| "未知".into())));
+            }
+        } else if let Some(reason) = &snap.runtime.reason {
+            panel = panel.child(reason.clone());
+        }
+        panel = panel.child(button("client-log-problems",
+            if state.problems_only { "仅警告/错误 · 开" } else { "仅警告/错误 · 关" }, false, true)
+            .on_click(cx.listener(|ui, _, _, cx| { ui.client_live.problems_only = !ui.client_live.problems_only; cx.notify(); })));
+        let chosen = snap.logs.iter().find(|log| log.id == self.client_log_source).or(snap.logs.first());
+        panel = panel.child(div().flex().flex_wrap().gap_2().children(snap.logs.iter().enumerate().map(|(i, log)| {
+            let id = log.id.clone();
+            let checked = chosen.is_some_and(|row| row.id == log.id);
+            Button::new(("client-log-source",i)).small()
+                .label(format!("{}{}", if checked { "✓ " } else { "" }, log.label))
+                .disabled(false)
+                .on_click(cx.listener(move |ui, _, _, cx| { ui.client_log_source = id.clone(); cx.notify(); }))
+        })));
+        panel.when_some(chosen, |view, log| {
+            let lines: Vec<_> = log.lines.iter().filter(|line| !state.problems_only || suspicious(line)).collect();
+            let copy = lines.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n");
+            view.child(div().text_sm().text_color(rgb(MUTED)).child(format!("{}{}", log.info,
+                log.updated.as_ref().map(|t| format!(" · 更新 {t}")).unwrap_or_default())))
+                .when(!copy.is_empty(), |view| view.child(button("copy-client-log", "复制当前脱敏日志", false, true)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))))
+                .when(log.available, |view| {
+                    view.child(div().id("client-log-content").max_h(px(350.)).overflow_y_scroll().bg(rgb(SURFACE)).rounded_md().p_3().flex().flex_col().gap_1()
+                        .when(lines.is_empty(), |d| d.child(if state.problems_only { "此快照未匹配到警告或错误。" } else { "这份日志没有可显示的内容。" }))
+                        .children(lines.into_iter().map(|line| div().text_sm().child(line.clone()))))
+                })
+        })
+    }
+}

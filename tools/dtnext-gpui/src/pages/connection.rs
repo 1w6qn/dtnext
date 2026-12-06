@@ -1,4 +1,7 @@
+mod server;
 mod settings;
+
+pub(crate) use server::ServerPage;
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Div, ParentElement, Styled, Window, div, prelude::FluentBuilder, rgb};

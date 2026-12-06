@@ -9,6 +9,77 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
 };
 
+pub(crate) struct OldSave {
+    pub(crate) kind: &'static str,
+    pub(crate) release: String,
+    pub(crate) folder: PathBuf,
+}
+
+pub(crate) fn old_saves(repo: &Path, maxed: bool) -> Result<Vec<OldSave>> {
+    let mode = if maxed { "maxed" } else { "normal" };
+    if repo
+        .join("run/native-gpui/service/shared")
+        .join(mode)
+        .exists()
+    {
+        return Ok(Vec::new());
+    }
+    let mut found = Vec::new();
+    for (kind, relative) in [
+        ("gpui", "run/native-gpui/service"),
+        ("legacy", "run/native-gui"),
+    ] {
+        let root = repo.join(relative);
+        match root.canonicalize() {
+            Ok(path) if path == root => {}
+            Ok(_) => anyhow::bail!("旧存档根目录指向了其他位置"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        }
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            let Some(release) = entry.file_name().into_string().ok() else {
+                continue;
+            };
+            if release.len() != 64
+                || !release
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                continue;
+            }
+            let folder = entry.path().join(mode);
+            let payload = if maxed {
+                folder.join("accounts").join(&release)
+            } else {
+                folder.join("state")
+            };
+            match payload.canonicalize() {
+                Ok(path) if path == payload => {}
+                Ok(_) => anyhow::bail!("旧存档目录指向了其他位置"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
+            let mut populated = false;
+            for item in fs::read_dir(&payload)? {
+                if !item?.file_name().eq_ignore_ascii_case("admin-token") {
+                    populated = true;
+                    break;
+                }
+            }
+            if populated {
+                found.push(OldSave {
+                    kind,
+                    release,
+                    folder,
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| (a.kind, &a.release).cmp(&(b.kind, &b.release)));
+    Ok(found)
+}
+
 pub(crate) enum ManageScript {
     Query,
     Save,
@@ -57,10 +128,23 @@ impl LocalService {
             TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
                 .with_context(|| format!("本机端口 {port} 被占用；没有停止任何外部服务"))?;
         }
-        let work = backend::subdirs(
-            repo,
-            &["run", "native-gpui", "service", &release.id, profile],
-        )?;
+        let mut command = backend::tool_command(repo, "server", &["tmp", "gpui-build"])?;
+        let slot = repo.join("run/native-gpui/service/shared").join(profile);
+        if !slot.is_dir() {
+            let mut migration = backend::desktop_script(repo, "gpui/profile-copy.ps1")?;
+            migration.arg("-Auto").arg("-InitializeEmpty");
+            if maxed {
+                migration.arg("-Maxed");
+            }
+            let result = migration.output().context("无法准备共用存档")?;
+            ensure!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr).trim()
+            );
+        }
+        let work = backend::subdirs(repo, &["run", "native-gpui", "service", "shared", profile])?;
+        ensure!(work == slot, "共用存档目录指向了其他位置，拒绝启动");
         let mut opts = fs::OpenOptions::new();
         opts.read(true).write(true).create(true);
         #[cfg(windows)]
@@ -80,7 +164,7 @@ impl LocalService {
             |p: &Path| -> Result<String> { Ok(serde_json::to_string(&crate::path_text(p))?) };
         let account = if maxed {
             format!(
-                "version_test_account_dir = {}\n",
+                "version_test_account_dir = {}\nversion_test_account_shared = true\n",
                 path(&work.join("accounts"))?
             )
         } else {
@@ -126,8 +210,6 @@ health_public = true
             readonly = !writable
         );
         fs::write(&config, text)?;
-        let mut command =
-            backend::tool_command(repo, "server", &["tmp", "gpui-build"])?;
         let output = File::create(&log)?;
         let process = command
             .current_dir(&work)

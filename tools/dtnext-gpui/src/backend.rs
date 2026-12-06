@@ -19,12 +19,15 @@ pub struct Release {
     pub client: String,
     pub assets: String,
     pub package: PathBuf,
+    pub group: String,
 }
 #[derive(Deserialize)]
 struct Manifest {
     package: String,
     client_version: String,
     res_version: String,
+    #[serde(default)]
+    files: std::collections::BTreeMap<String, String>,
 }
 pub struct Releases {
     pub all: Vec<Release>,
@@ -119,6 +122,7 @@ pub fn releases(root: &Path) -> Result<Releases> {
             ensure!(package.starts_with(&entry) && package.join("manifest.json").is_file());
             ensure!(entry.join("hot_update_list.json").is_file());
             Ok(Release {
+                group: id.clone(),
                 id,
                 client: m.client_version,
                 assets: m.res_version,
@@ -131,6 +135,18 @@ pub fn releases(root: &Path) -> Result<Releases> {
         }
     }
     all.sort_by(|a, b| b.assets.cmp(&a.assets).then(a.id.cmp(&b.id)));
+    // Only group indistinguishable contents. Keep both release IDs and their save roots.
+    for i in 0..all.len().min(200) {
+        for j in 0..i {
+            if all[j].group != all[j].id || all[i].client != all[j].client
+                || all[i].assets != all[j].assets || all[i].package.file_name() != all[j].package.file_name()
+            { continue; }
+            if equivalent_release(&all[i], &all[j]).unwrap_or(false) {
+                all[i].group = all[j].id.clone();
+                break;
+            }
+        }
+    }
     let selected = all
         .iter()
         .position(|r| Some(&r.id) == current.as_ref())
@@ -140,6 +156,44 @@ pub fn releases(root: &Path) -> Result<Releases> {
         selected,
         rejected,
     })
+}
+
+fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
+    let roots = [a, b].map(|r| r.package.parent().and_then(Path::parent).context("发布路径不完整"));
+    let [ra, rb] = roots;
+    let (ra, rb) = (ra?, rb?);
+    let manifest = |root: &Path| -> Result<Manifest> {
+        Ok(serde_json::from_slice(&read_limit(&root.join("release.json"), 2 * 1024 * 1024)?)?)
+    };
+    let (a, b) = (manifest(ra)?, manifest(rb)?);
+    if a.files.is_empty() || a.files.len() != b.files.len()
+        || a.files.get("hot_update_list.json").is_none()
+        || a.files.get("hot_update_list.json") != b.files.get("hot_update_list.json")
+    { return Ok(false); }
+    let mut budget = 16 * 1024 * 1024_u64;
+    for (name, hash) in &a.files {
+        let Some(other) = b.files.get(name) else { return Ok(false); };
+        if hash == other { continue; }
+        if !name.ends_with(".json") || !hex64(hash) || !hex64(other) { return Ok(false); }
+        let safe = |root: &Path| -> Result<PathBuf> {
+            let rel = Path::new(name);
+            ensure!(rel.components().all(|p| matches!(p, std::path::Component::Normal(_))));
+            let file = root.join(rel).canonicalize()?;
+            ensure!(file.starts_with(root) && file.is_file());
+            Ok(file)
+        };
+        let mut values = Vec::new();
+        for (root, digest) in [(ra, hash), (rb, other)] {
+            let bytes = read_limit(&safe(root)?, budget.min(4 * 1024 * 1024))?;
+            budget -= bytes.len() as u64;
+            if format!("{:x}", Sha256::digest(&bytes)) != *digest { return Ok(false); }
+            // Preserve parsed JSON type and value semantics, not editorial whitespace.
+            let raw = bytes.strip_prefix(&[0xef,0xbb,0xbf]).unwrap_or(&bytes);
+            values.push(serde_json::from_slice::<Value>(raw)?);
+        }
+        if values[0] != values[1] { return Ok(false); }
+    }
+    Ok(true)
 }
 
 pub fn command(program: &Path, cwd: &Path) -> Command {

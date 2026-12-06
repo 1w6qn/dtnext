@@ -41,6 +41,8 @@ pub struct Config {
     pub seed_save: Option<String>,
     /// 仅本机：按已验证资源发布 ID 隔离并首次创建满养测试账号。
     pub version_test_account_dir: Option<std::path::PathBuf>,
+    /// Opt in to a persistent maxed save shared by resource releases.
+    pub version_test_account_shared: bool,
     pub server_uid: String,
     pub dev_secret: String,
     pub major_version: String,
@@ -382,6 +384,7 @@ impl Default for Config {
             user_accounts: None,
             seed_save: None,
             version_test_account_dir: None,
+            version_test_account_shared: false,
             server_uid: default_server_uid(),
             dev_secret: default_dev_secret(),
             major_version: default_major_version(),

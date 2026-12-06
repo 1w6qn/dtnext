@@ -16,7 +16,11 @@ pub fn configure(cfg: &mut Config, root: &Path, release: &Release) -> Result<()>
         cfg.external_pay.is_none() && !cfg.shop_free_cash_purchase,
         "版本测试账号模式不同时启用支付配置"
     );
-    let dir = root.join(&release.id);
+    let dir = if cfg.version_test_account_shared {
+        root.to_owned()
+    } else {
+        root.join(&release.id)
+    };
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("create test directory {}", dir.display()))?;
     let under = |path| dir.join(path).to_string_lossy().into_owned();

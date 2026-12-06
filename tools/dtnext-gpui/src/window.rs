@@ -77,7 +77,7 @@ impl Desktop {
 impl Page {
     pub(crate) fn section(self) -> Self {
         match self {
-            Self::Launch | Self::History | Self::Backups => self,
+            Self::Launch | Self::History | Self::Backups | Self::Server => self,
             _ => Self::Tools,
         }
     }
@@ -91,8 +91,8 @@ impl Page {
             Self::Solve => "战斗求解",
             Self::Replay => "回放检查",
             Self::Planner => "基建规划",
-            Self::Inspection => "服务诊断",
             Self::Client => "客户端与插件",
+            Self::Server => "服务端",
             Self::Releases => "本机资源",
             Self::Maintenance => "项目维护",
             Self::Versions => "构建版本",
@@ -114,9 +114,8 @@ impl Desktop {
             (
                 "运行维护",
                 &[
-                    (Page::Inspection, "查询服务、玩家与请求摘要"),
                     (Page::Releases, "查看或更换离线内容包，检查分发配置"),
-                    (Page::Client, "检测客户端、切换连接与管理内置插件"),
+                    (Page::Client, "查看客户端状态、日志与插件"),
                     (Page::Versions, "查看、归档和切换服务器及工具构建"),
                     (Page::Maintenance, "离线构建服务和原生工具"),
                 ],
@@ -249,18 +248,18 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = match self.page {
-            Page::Launch => self.render_launch(cx),
+            Page::Launch => div().flex().flex_col().gap_3().child(self.render_launch(cx)).child(self.render_remote_launch(cx)),
             Page::Tools => self.tools_home(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
             Page::History => self.render_history(cx),
             Page::Replay => self.render_replay(cx),
             Page::Planner => self.render_planner(cx),
-            Page::Inspection => self.render_inspection(cx),
             Page::Maintenance => self.render_maintenance(cx),
             Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),
-            Page::Client => self.render_client(cx),
+            Page::Client => div().flex().flex_col().gap_3().child(self.render_client_live(cx)).child(self.render_client(cx)),
+            Page::Server => self.render_server(cx),
         };
         let section = self.page.section();
         let sidebar = div()
@@ -273,7 +272,7 @@ impl Render for Desktop {
             .bg(rgb(PANEL))
             .child(div().px_2().py_3().whitespace_nowrap().text_lg().child("DoctorateNext"))
             .children(
-                [Page::Launch, Page::History, Page::Backups, Page::Tools].map(|page| {
+                [Page::Launch, Page::History, Page::Backups, Page::Server, Page::Tools].map(|page| {
                     let active = section == page;
                     div()
                         .rounded_md()

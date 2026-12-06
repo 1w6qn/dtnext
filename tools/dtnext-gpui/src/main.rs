@@ -40,11 +40,11 @@ enum Page {
     Solve,
     Replay,
     Planner,
-    Inspection,
     Maintenance,
     Versions,
     Backups,
     Client,
+    Server,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +53,7 @@ enum Field {
     ManagePort,
     Regulation,
     GameDir,
+    RemoteOrigin,
     PluginId,
     ReleaseRoot,
     AssetProfile,
@@ -77,8 +78,12 @@ struct Desktop {
     repo: PathBuf,
     page: Page,
     launch: pages::connection::LaunchPage,
+    client_live: pages::client_live::ClientLive,
+    client_log_source: String,
+    server_page: pages::connection::ServerPage,
     task_details: bool,
     releases: Vec<Release>,
+    show_equivalent_releases: bool,
     selected: usize,
     service: Option<service::LocalService>,
     service_log: Option<PathBuf>,
@@ -90,6 +95,9 @@ struct Desktop {
     manage_port: Entity<InputState>,
     regulation: Entity<InputState>,
     game_dir: Entity<InputState>,
+    remote_origin: Entity<InputState>,
+    remote_open: bool,
+    remote_status: Option<String>,
     plugin_id: Entity<InputState>,
     release_root: Entity<InputState>,
     asset_profile: Entity<InputState>,
@@ -149,8 +157,12 @@ impl Desktop {
             repo,
             page: Page::Launch,
             launch: Default::default(),
+            client_live: Default::default(),
+            client_log_source: "unity".into(),
+            server_page: Default::default(),
             task_details: false,
             releases: Vec::new(),
+            show_equivalent_releases: false,
             selected: 0,
             service: None,
             service_log: None,
@@ -177,6 +189,9 @@ impl Desktop {
                 launch_value("REGULATIONPATH"),
             ),
             game_dir: input(window, cx, "可留空自动检测", launch_value("GAMEDIR")),
+            remote_origin: input(window, cx, "https://server.example.com:8443", empty.clone()),
+            remote_open: false,
+            remote_status: None,
             plugin_id: input(window, cx, "例如 frame-rate 或 maa", empty.clone()),
             release_root: input(
                 window,
@@ -233,6 +248,7 @@ impl Desktop {
             self.abandon_version_change();
         }
         self.page = page;
+        if page == Page::Server { self.start_server_log_follow(cx); }
         self.ensure_history_catalog(cx);
         if page == Page::Versions && !self.tasks.busy() { self.load_versions(cx); }
         cx.notify();
@@ -246,6 +262,7 @@ impl Desktop {
         {
             self.history.invalidate_catalog();
             self.selected = index;
+            self.tasks.results.remove(&Page::Releases);
             cx.notify();
         }
     }
@@ -256,6 +273,7 @@ impl Desktop {
             Field::ManagePort => &self.manage_port,
             Field::Regulation => &self.regulation,
             Field::GameDir => &self.game_dir,
+            Field::RemoteOrigin => &self.remote_origin,
             Field::PluginId => &self.plugin_id,
             Field::ReleaseRoot => &self.release_root,
             Field::AssetProfile => &self.asset_profile,
@@ -285,6 +303,7 @@ impl Desktop {
             return;
         }
         self.history.invalidate_catalog();
+        self.tasks.results.remove(&Page::Releases);
         self.tasks.origin = None;
         self.tasks.directory = None;
         self.tasks.lines.clear();
