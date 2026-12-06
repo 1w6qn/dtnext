@@ -57,6 +57,9 @@ struct Args {
     /// 从指定内容包读取存档浏览所需的显示名称，不启动服务。
     #[arg(long, conflicts_with_all = ["inspect_save_snapshot", "config", "listen", "package", "history_activity", "prepare_resources"])]
     save_display_catalog: Option<std::path::PathBuf>,
+    /// 预览内容包的满配开局，不创建账号或启动服务。
+    #[arg(long, conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources", "resource_release"])]
+    preview_maxed_save: Option<std::path::PathBuf>,
     /// 配置文件路径（TOML）；缺省使用内置默认值
     #[arg(long, short = 'c')]
     config: Option<String>,
@@ -181,6 +184,9 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     if let Some(path) = &args.save_display_catalog {
         return save_overview::print_display_catalog(path);
+    }
+    if let Some(path) = &args.preview_maxed_save {
+        return save_overview::print_maxed_template(path);
     }
     if let Some(path) = &args.inspect_save_snapshot {
         return save_overview::print_snapshot(path, args.snapshot_uid.as_deref().unwrap_or("1"));
