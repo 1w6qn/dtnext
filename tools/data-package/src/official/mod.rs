@@ -17,6 +17,8 @@ pub(crate) mod account;
 pub(crate) mod login;
 pub(crate) mod resources;
 mod session;
+mod storage;
+mod summary;
 
 pub(crate) use session::Session;
 
@@ -59,6 +61,8 @@ pub(crate) enum Command {
         #[arg(long)]
         stage: String,
         #[arg(long)]
+        package: Option<PathBuf>,
+        #[arg(long)]
         out: PathBuf,
     },
 }
@@ -95,8 +99,9 @@ pub(crate) fn run(command: Command) -> Result<()> {
         Command::Replay {
             session,
             stage,
+            package,
             out,
-        } => account::replay(&session, &stage, &out)?,
+        } => account::replay(&session, &stage, package.as_deref(), &out)?,
     };
     println!("{}", serde_json::to_string_pretty(&summary)?);
     Ok(())
@@ -131,6 +136,7 @@ pub(crate) fn nonnegative_integer(value: &Value) -> Option<u64> {
 
 pub(crate) fn client(timeout: Duration) -> Result<Client> {
     Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .user_agent(USER_AGENT)
         .build()

@@ -22,7 +22,9 @@ use gpui_component::{
 use serde_json::Value;
 
 use crate::{
-    Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
+    Desktop, Field, Page, backend, path_text,
+    reports::Report,
+    tasks::TaskCommand,
     window::{button, card},
 };
 
@@ -85,6 +87,9 @@ fn sync_path(repo: &Path) -> PathBuf {
 
 fn load_session(repo: &Path) -> Option<Session> {
     let value = backend::read_json(&session_path(repo).ok()?, 64 * 1024).ok()?;
+    if value["secret"].as_str().is_none_or(str::is_empty) {
+        return None;
+    }
     let uid = match &value["uid"] {
         Value::String(uid) => uid.clone(),
         value => value.as_u64()?.to_string(),
@@ -99,7 +104,11 @@ fn load_session(repo: &Path) -> Option<Session> {
 
 fn time_label(epoch: i64) -> String {
     DateTime::from_timestamp(epoch, 0)
-        .map(|ts| ts.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+        .map(|ts| {
+            ts.with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
         .unwrap_or_else(|| "—".to_owned())
 }
 
@@ -161,7 +170,15 @@ impl Desktop {
         }
         let result = (|| -> Result<()> {
             let dir = directory(&self.repo)?;
-            for name in ["session.json", "session.json.lock", "syncData.json"] {
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(dir.join("session.json.lock"))
+                .context("无法打开官服会话锁")?;
+            lock.try_lock().context("官服会话正在使用，稍后再退出")?;
+            for name in ["session.json", "syncData.json"] {
                 match fs::remove_file(dir.join(name)) {
                     Ok(()) => {}
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -177,6 +194,7 @@ impl Desktop {
                 self.official.pools = None;
                 self.official.replay = None;
                 self.official.feedback = None;
+                self.official.clear_password = true;
                 self.tasks.status = "已退出官服账号，本机会话与账号数据已删除。".into();
             }
             Err(error) => self.official.feedback = Some(format!("{error:#}")),
@@ -185,14 +203,24 @@ impl Desktop {
     }
 
     /// 把刚读取的官服存档带进「备份与导入」，由原有预览、备份和确认流程写入私服。
-    pub(crate) fn official_open_in_saves(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn official_open_in_saves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = sync_path(&self.repo);
-        if !path.is_file() {
-            self.official.feedback = Some("还没有读取过官服存档，请先登录。".into());
+        let expected = self
+            .official
+            .session
+            .as_ref()
+            .map(|session| session.uid.as_str());
+        let verified = (|| {
+            let expected = expected?;
+            let active = load_session(&self.repo)?;
+            let snapshot = backend::read_json(&path, 32 * 1024 * 1024).ok()?;
+            let uid = &snapshot["status"]["uid"];
+            let matches = uid.as_str() == Some(expected)
+                || uid.as_u64().is_some_and(|uid| uid.to_string() == expected);
+            Some(active.uid == expected && matches)
+        })() == Some(true);
+        if !verified {
+            self.official.feedback = Some("存档与当前官服会话不一致，请先刷新账号数据。".into());
             cx.notify();
             return;
         }
@@ -205,11 +233,7 @@ impl Desktop {
         self.navigate(Page::Backups, cx);
     }
 
-    pub(crate) fn official_open_in_replay(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn official_open_in_replay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self
             .official
             .replay
@@ -247,7 +271,7 @@ impl Desktop {
             .value()
             .to_string();
         ensure!(
-            !phone.is_empty() && phone.len() <= 20 && phone.bytes().all(|b| b.is_ascii_digit()),
+            (6..=20).contains(&phone.len()) && phone.bytes().all(|b| b.is_ascii_digit()),
             "请输入官服手机号（6–20 位数字）"
         );
         ensure!(!password.is_empty(), "请输入官服密码");
@@ -273,6 +297,16 @@ impl Desktop {
         Ok(path)
     }
 
+    fn current_official_session_file(&self) -> Result<PathBuf> {
+        let displayed = self.official.session.as_ref().context("请先登录官服")?;
+        let on_disk = load_session(&self.repo).context("本机会话不存在，请重新登录")?;
+        ensure!(
+            displayed.uid == on_disk.uid,
+            "官服账号已切换，请先刷新账号数据"
+        );
+        self.official_session_file()
+    }
+
     fn official_refresh_command(&self) -> Result<TaskCommand> {
         let session = self.official_session_file()?;
         let dir = directory(&self.repo)?;
@@ -292,7 +326,7 @@ impl Desktop {
     }
 
     fn official_pools_command(&self) -> Result<TaskCommand> {
-        let session = self.official_session_file()?;
+        let session = self.current_official_session_file()?;
         let release = self.release().context(
             "需要一份本机内容包才能解析卡池名与开放时间；请先在「本机资源」准备或选择资源",
         )?;
@@ -312,7 +346,7 @@ impl Desktop {
     }
 
     fn official_replay_command(&self, cx: &App) -> Result<TaskCommand> {
-        let session = self.official_session_file()?;
+        let session = self.current_official_session_file()?;
         let stage = self.value(Field::OfficialStage, cx);
         ensure!(
             !stage.is_empty()
@@ -330,6 +364,9 @@ impl Desktop {
             .arg(stage.as_str())
             .arg("--out")
             .arg(path_text(&dir));
+        if let Some(release) = self.releases.get(self.selected) {
+            cmd.arg("--package").arg(path_text(&release.package));
+        }
         Ok(TaskCommand::json(
             cmd,
             backend::report_dir(&self.repo, "official-replay")?,
@@ -500,24 +537,27 @@ impl Desktop {
                 .child("尚未登录。登录成功后这里显示账号概况、卡池保底和可导出的录像。"),
         });
         if let Some(feedback) = &self.official.feedback {
-            login = login.child(div().text_sm().text_color(p.warning).child(feedback.clone()));
+            login = login.child(
+                div()
+                    .text_sm()
+                    .text_color(p.warning)
+                    .child(feedback.clone()),
+            );
         }
 
         let mut view = div().flex().flex_col().gap_3().child(login);
         let Some(account) = &self.official.account else {
-            return view.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child(if signed_in {
-                        "本机会话仍可用：点「刷新账号数据」重新读取，不必再输密码。"
-                    } else {
-                        "登录后可以：把官服存档导入本机私服、导出当前卡池详情、导出任意关卡的原生录像。"
-                    }),
-            );
+            return view.child(div().text_sm().text_color(p.muted).child(if signed_in {
+                "本机会话仍可用：点「刷新账号数据」重新读取，不必再输密码。"
+            } else {
+                "登录后可以：把官服存档导入本机私服、导出当前卡池详情、导出任意关卡的原生录像。"
+            }));
         };
 
-        let stats = account.get("account").cloned().unwrap_or_else(|| account.clone());
+        let stats = account
+            .get("account")
+            .cloned()
+            .unwrap_or_else(|| account.clone());
         let save = card(
             cx,
             "官服存档",
@@ -597,21 +637,16 @@ impl Desktop {
                                     .text_sm()
                                     .child(pool["name"].as_str().unwrap_or("—").to_owned()),
                             )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(p.muted)
-                                    .child(format!(
-                                        "{}已抽 {}{}",
-                                        match pool["open"].as_bool() {
-                                            Some(true) => "开放中 · ",
-                                            Some(false) => "已结束 · ",
-                                            None => "",
-                                        },
-                                        count(pool, "pulls"),
-                                        pity(pool)
-                                    )),
-                            ),
+                            .child(div().text_sm().text_color(p.muted).child(format!(
+                                "{}已抽 {}{}",
+                                match pool["open"].as_bool() {
+                                    Some(true) => "开放中 · ",
+                                    Some(false) => "已结束 · ",
+                                    None => "",
+                                },
+                                count(pool, "pulls"),
+                                pity(pool)
+                            ))),
                     );
                 }
                 card
@@ -628,9 +663,8 @@ impl Desktop {
                 .flex()
                 .gap_2()
                 .child(
-                    button("official-pools", "导出当前卡池详情", true, !busy).on_click(
-                        cx.listener(|this, _, _, cx| this.official_pools(cx)),
-                    ),
+                    button("official-pools", "导出当前卡池详情", true, !busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.official_pools(cx))),
                 )
                 .when_some(
                     self.official
@@ -673,17 +707,15 @@ impl Desktop {
                     )
                 }),
         );
-        if let Some(stages) = account["replays"].as_array().filter(|list| !list.is_empty()) {
+        if let Some(stages) = account["replays"]
+            .as_array()
+            .filter(|list| !list.is_empty())
+        {
             replay = replay
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child(format!(
-                            "官服有录像的关卡（共 {} 关，点选填入）：",
-                            count(account, "stageCount")
-                        )),
-                )
+                .child(div().text_sm().text_color(p.muted).child(format!(
+                    "官服有录像的关卡（共 {} 关，点选填入）：",
+                    count(account, "stageCount")
+                )))
                 .child(
                     div()
                         .id("official-replay-stages")
@@ -713,7 +745,7 @@ impl Desktop {
 
 fn pity(pool: &Value) -> String {
     match pool["attain6Count"].as_i64() {
-        Some(count) => format!(" · 距 6★ {} 抽", (99 - count).max(0)),
+        Some(count) => format!(" · 首六星保障已计入 {count} 次"),
         None => String::new(),
     }
 }

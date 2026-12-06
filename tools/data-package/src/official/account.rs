@@ -1,16 +1,15 @@
 //! 官服只读抓取：当前开放卡池详情与指定关卡的战斗录像。
 
-use std::fs;
 use std::io::{Cursor, Read as _};
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use dtnext_data::Package;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-use super::{client, nonnegative_integer, resources, Session};
+use super::{Session, client, resources, storage};
 
 /// 导出内容包里此刻开放的各卡池详情，写入 `out/gacha/gacha_detail_table.json`。
 pub(crate) fn pools(session_path: &Path, package_path: &Path, out: &Path) -> Result<Value> {
@@ -26,21 +25,10 @@ pub(crate) fn pools(session_path: &Path, package_path: &Path, out: &Path) -> Res
     let mut listed = Vec::new();
     for pool in &open {
         eprintln!("DTNEXT-PHASE 正在读取卡池 {}…", pool.name);
-        let value = session.post(
-            &client,
-            "/gacha/getPoolDetail",
-            json!({ "poolId": pool.id, "gachaObjGroupType": 0 }),
-        )?;
-        if let Some(group) = value.get("gachaObjGroupType") {
-            if nonnegative_integer(group) != Some(0) {
-                bail!("官服卡池 {} 返回尚未支持的 gachaObjGroupType", pool.id);
-            }
-        }
-        let detail = value
-            .get("detailInfo")
-            .filter(|value| value.is_object() && value.get("availCharInfo").is_some_and(Value::is_object))
-            .with_context(|| format!("官服卡池 {} 缺少有效 detailInfo/availCharInfo", pool.id))?;
-        details.insert(pool.id.clone(), detail.clone());
+        details.insert(
+            pool.id.clone(),
+            resources::pool_detail(&client, &mut session, &pool.id)?,
+        );
         listed.push(json!({
             "poolId": pool.id,
             "name": pool.name,
@@ -49,7 +37,7 @@ pub(crate) fn pools(session_path: &Path, package_path: &Path, out: &Path) -> Res
         }));
     }
     let path = out.join("gacha").join("gacha_detail_table.json");
-    write_json(&path, &json!({ "details": details }))?;
+    storage::write_json(&path, &json!({ "details": details }))?;
     Ok(json!({
         "kind": "pools",
         "count": listed.len(),
@@ -59,8 +47,13 @@ pub(crate) fn pools(session_path: &Path, package_path: &Path, out: &Path) -> Res
 }
 
 /// 导出指定关卡的官服录像：原生 ZIP 与其中的 Journal JSON 各存一份。
-pub(crate) fn replay(session_path: &Path, stage: &str, out: &Path) -> Result<Value> {
-    let stage = stage.trim();
+pub(crate) fn replay(
+    session_path: &Path,
+    input: &str,
+    package: Option<&Path>,
+    out: &Path,
+) -> Result<Value> {
+    let stage = input.trim();
     if stage.is_empty()
         || stage.len() > 120
         || !stage
@@ -69,6 +62,7 @@ pub(crate) fn replay(session_path: &Path, stage: &str, out: &Path) -> Result<Val
     {
         bail!("请输入关卡编号或 stageId");
     }
+    let stage = resolve_stage(stage, package)?;
     let client = client(Duration::from_secs(60))?;
     let mut session = Session::open(session_path)?;
     eprintln!("DTNEXT-PHASE 正在向官服请求录像…");
@@ -96,8 +90,8 @@ pub(crate) fn replay(session_path: &Path, stage: &str, out: &Path) -> Result<Val
         .unwrap_or_default();
     let zip_path = out.join("BattleReplay.zip");
     let json_path = out.join("replay.json");
-    write_bytes(&zip_path, &bytes)?;
-    write_bytes(&json_path, &journal)?;
+    storage::write_bytes(&zip_path, &bytes)?;
+    storage::write_bytes(&json_path, &journal)?;
     Ok(json!({
         "kind": "replay",
         "stage": stage,
@@ -135,16 +129,40 @@ fn read_entry(bytes: &[u8], name: &str) -> Result<Vec<u8>> {
     Ok(content)
 }
 
-fn write_json(path: &Path, value: &Value) -> Result<()> {
-    write_bytes(path, &serde_json::to_vec(value)?)
-}
-
-fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).context("创建导出目录失败")?;
+fn resolve_stage(input: &str, package: Option<&Path>) -> Result<String> {
+    if let Some(path) = package {
+        let package = Package::open(path).context("无法打开关卡内容包")?;
+        if package.record("stage_table", "Stages", input).is_some() {
+            return Ok(input.to_owned());
+        }
+        let mut matches = package
+            .keys("stage_table", "Stages")
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| {
+                package
+                    .record("stage_table", "Stages", id)
+                    .and_then(|row| row.str("Code"))
+                    .is_some_and(|code| code.eq_ignore_ascii_case(input))
+            });
+        if let Some(id) = matches.next() {
+            if matches.next().is_some() {
+                bail!("关卡编号 {input} 对应多个关卡，请从录像列表点选或输入 stageId");
+            }
+            return Ok(id);
+        }
     }
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, bytes).with_context(|| format!("写入 {} 失败", path.display()))?;
-    fs::rename(&temporary, path).with_context(|| format!("写入 {} 失败", path.display()))?;
-    Ok(())
+    // 无内容包时仍支持常用主线编号；其他输入保留原生 stageId。
+    if let Some((chapter, stage)) = input.split_once('-') {
+        if (1..=2).contains(&chapter.len())
+            && (1..=2).contains(&stage.len())
+            && chapter
+                .bytes()
+                .chain(stage.bytes())
+                .all(|byte| byte.is_ascii_digit())
+        {
+            return Ok(format!("main_{chapter:0>2}-{stage:0>2}"));
+        }
+    }
+    Ok(input.to_owned())
 }
