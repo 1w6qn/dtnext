@@ -499,6 +499,7 @@ dependencies = [
  "dtnext-data",
  "dtnext-rules",
  "dtnext-state",
+ "dtnext-store",
  "serde",
  "serde_json",
 ]

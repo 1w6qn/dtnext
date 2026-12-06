@@ -18,7 +18,7 @@ impl Desktop {
     pub(crate) fn prepare_tool(&mut self, tool: Tool, cx: &App) -> Result<TaskCommand> {
         match tool {
             Tool::Solve => self.solve_command(cx),
-            Tool::Plan => self.plan_command(cx),
+            Tool::Plan => self.plan_command(),
             Tool::History => self.history_list_command(),
             Tool::HistoryCheck => self.history_check_command(cx),
             Tool::AssetAudit => self.asset_audit_command(cx),
@@ -76,29 +76,6 @@ impl Desktop {
             .arg("--json");
         backend::scratch_environment(&mut cmd, &scratch);
         Ok(TaskCommand::json(cmd, dir, Report::Solver))
-    }
-
-    fn plan_command(&self, cx: &App) -> Result<TaskCommand> {
-        let mut cmd = backend::tool_command(
-            &self.repo,
-            "base-plan",
-            &["tmp", "temp"],
-        )?;
-        let save = backend::local(&self.value(Field::Save, cx))?;
-        ensure!(save.is_file(), "请选择存档 JSON 文件");
-        cmd.arg("--save")
-            .arg(save)
-            .arg("--package")
-            .arg(&self.release()?.package);
-        let plan = self.value(Field::Plan, cx);
-        if !plan.is_empty() {
-            cmd.arg("--config").arg(backend::local(&plan)?);
-        }
-        Ok(TaskCommand::json(
-            cmd,
-            backend::report_dir(&self.repo, "base-plan")?,
-            Report::Planner,
-        ))
     }
 
     fn prepare_resources_command(&self, cx: &App) -> Result<TaskCommand> {
@@ -187,6 +164,14 @@ impl Desktop {
         self.launch.starting(action);
         let result = (|| -> Result<_> {
             let path = game?;
+            if private && !self.launch.resource_pinned {
+                self.select_matching_resource(cx);
+                let (client, assets) = self.installed_resource_versions(cx)
+                    .context("请先重新检测游戏安装，以核对已安装的资源版本。")?;
+                let release = self.release()?;
+                ensure!(release.client == client && release.assets == assets,
+                    "所选发布与已安装的 PC {client} / {assets} 不匹配。请选择匹配版本或跟随游戏目录。");
+            }
             if private && self.service.is_none() {
                 self.local_service(cx);
                 if self.service.is_none() {
@@ -215,6 +200,9 @@ impl Desktop {
                     "-ServiceWork",
                 ])
                 .arg(path_text(&s.work));
+                if !self.launch.resource_pinned {
+                    cmd.arg("-RequireInstalledResourceMatch");
+                }
             }
             if matches!(action, "enable-plugin" | "disable-plugin") {
                 let plugin = self.value(Field::PluginId, cx);

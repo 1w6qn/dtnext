@@ -1,10 +1,10 @@
 //! 从已有 JSON 存档只读规划固定布局的龙门币和经验产出。
 use std::path::{Path, PathBuf};
 
+use crate::planner::Options;
 use anyhow::{Context, Result};
 use clap::Parser;
 use dtnext_data::Package;
-use crate::planner::Options;
 use dtnext_state::PlayerState;
 
 mod comparison;
@@ -13,8 +13,15 @@ mod planner;
 #[derive(Parser)]
 #[command(about = "固定布局的基建产出与排班求解，不写回存档")]
 struct Args {
+    #[arg(
+        long,
+        required_unless_present = "snapshot_db",
+        conflicts_with = "snapshot_db"
+    )]
+    save: Option<PathBuf>,
+    /// Read committed player data directly from a stopped local server's redb snapshot.
     #[arg(long)]
-    save: PathBuf,
+    snapshot_db: Option<PathBuf>,
     #[arg(long)]
     package: PathBuf,
     #[arg(long)]
@@ -82,18 +89,53 @@ impl Args {
     }
 }
 
+fn load_snapshot(args: &Args) -> Result<serde_json::Value> {
+    if let Some(path) = &args.snapshot_db {
+        const PARTS: &[&str] = &[
+            "status",
+            "building",
+            "troop",
+            "inventory",
+            "dungeon",
+            "pushFlags",
+            "dnExt",
+        ];
+        let (_, rows) = dtnext_store::read_player_snapshot(path, "1", PARTS)?
+            .context("这个存档还没有本机玩家数据，进入游戏后再试")?;
+        let mut user = serde_json::Map::new();
+        for (name, bytes) in rows {
+            let row = serde_json::from_slice(&bytes)
+                .with_context(|| format!("无法读取存档分区 {name}"))?;
+            user.insert(name, row);
+        }
+        anyhow::ensure!(
+            user.get("building")
+                .and_then(|row| row.get("roomSlots"))
+                .and_then(serde_json::Value::as_object)
+                .is_some(),
+            "这个存档还没有基建布局，解锁并进入基建后再试"
+        );
+        return Ok(serde_json::Value::Object(user));
+    }
+    let save = args
+        .save
+        .as_ref()
+        .expect("clap requires --save or --snapshot-db");
+    let bytes = std::fs::read(save).with_context(|| format!("read {}", save.display()))?;
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(bytes).context("parse save snapshot")?;
+    Ok(match json.get_mut("user") {
+        Some(value) if value.is_object() => value.take(),
+        _ => json,
+    })
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
-    let bytes =
-        std::fs::read(&args.save).with_context(|| format!("read {}", args.save.display()))?;
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let json: serde_json::Value = serde_json::from_slice(bytes).context("parse save snapshot")?;
-    let user = json
-        .get("user")
-        .filter(|value| value.is_object())
-        .unwrap_or(&json);
+    let user = load_snapshot(&args)?;
     let state =
-        PlayerState::from_save_json(&serde_json::to_vec(user)?).context("load player state")?;
+        PlayerState::from_save_json(&serde_json::to_vec(&user)?).context("load player state")?;
     let package =
         Package::open(&args.package).with_context(|| format!("open {}", args.package.display()))?;
     let report = if args.compare.is_empty() {

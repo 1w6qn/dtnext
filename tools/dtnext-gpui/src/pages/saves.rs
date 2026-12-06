@@ -316,6 +316,15 @@ impl Plan {
 }
 
 impl SavesPage {
+    pub(crate) fn player_choices(&self, owner: Option<u32>) -> impl Iterator<Item = &str> {
+        self.players.as_deref().filter(|_| owner.is_some() && owner == self.players_owner)
+            .into_iter().flatten().map(String::as_str)
+    }
+
+    pub(crate) fn stage_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
+        self.library.stage_choices(query)
+    }
+
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             import_file: input(window, cx, "选择非 C 盘的存档 JSON", String::new()),

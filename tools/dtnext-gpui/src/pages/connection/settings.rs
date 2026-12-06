@@ -362,23 +362,7 @@ impl Desktop {
                     ),
                 ),
         )
-        .child(self.row("内置插件 ID", Field::PluginId, None, cx))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    button("client-enable-plugin", "启用内置插件", false, ready).on_click(
-                        cx.listener(|this, _, _, cx| this.client_action("enable-plugin", cx)),
-                    ),
-                )
-                .child(
-                    button("client-disable-plugin", "停用内置插件", false, ready).on_click(
-                        cx.listener(|this, _, _, cx| this.client_action("disable-plugin", cx)),
-                    ),
-                ),
-        )
+        .child(self.render_plugin_settings(cx))
         .when(!self.launch.status.is_empty(), |d| {
             d.child(self.launch.status.clone())
         })

@@ -133,6 +133,7 @@ impl Desktop {
                 self.launch.resource_pinned = true;
             } else {
                 self.launch.resource_pinned = false;
+                self.select_matching_resource(cx);
             }
             Ok(())
         })();
@@ -475,7 +476,7 @@ impl Desktop {
                                 cx.notify();
                             })),
                     )
-                    .when(self.using_default_resource_root(cx), |row| {
+                    .when(root.is_some(), |row| {
                         row.child(
                             button(
                                 "automatic-install-resources",

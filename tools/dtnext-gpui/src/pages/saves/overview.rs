@@ -85,6 +85,15 @@ pub(super) struct Library {
 }
 
 impl Library {
+    pub(super) fn stage_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
+        use crate::search_select::{Candidate, matches};
+        self.catalog.stage_names.iter()
+            .filter(|(id, title)| matches(query, id, title))
+            .take(128)
+            .map(|(id, title)| Candidate::new(id.clone(), format!("{title} · {id}")))
+            .collect()
+    }
+
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             overview: None,
@@ -472,7 +481,7 @@ impl Desktop {
         cx.notify();
     }
 
-    fn load_save_display_catalog(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_save_display_catalog(&mut self, cx: &mut Context<Self>) {
         let Ok(package) = self.release().map(|r| r.package.clone()) else {
             return;
         };

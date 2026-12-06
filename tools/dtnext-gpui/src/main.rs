@@ -11,6 +11,7 @@ mod pages;
 mod reports;
 mod resource_registry;
 mod save_profiles;
+mod search_select;
 mod service;
 mod service_status;
 mod smoke;
@@ -63,7 +64,7 @@ enum Page {
     Settings,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
     GamePort,
     ManagePort,
@@ -92,8 +93,6 @@ enum Field {
     Budget,
     Seed,
     Replay,
-    Save,
-    Plan,
     OfficialPhone,
     OfficialPassword,
     OfficialStage,
@@ -155,10 +154,10 @@ struct Desktop {
     official_replay: Option<PathBuf>,
     pending_resource: Option<String>,
     versions: pages::versions::VersionsPage,
-    save: Entity<InputState>,
-    plan: Entity<InputState>,
+    planner: pages::planner::PlannerUi,
     perfect: bool,
     tasks: Tasks,
+    search_select: search_select::State,
 }
 
 fn launch_value(key: &str) -> String {
@@ -287,14 +286,15 @@ impl Desktop {
             pending_resource: None,
             versions: Default::default(),
             replay: input(window, cx, "Journal 或原生结果 JSON", empty.clone()),
-            save: input(window, cx, "用于规划的只读存档 JSON", empty.clone()),
-            plan: input(window, cx, "可选：规划配置 JSON", empty),
+            planner: pages::planner::PlannerUi::default(),
             perfect: false,
             tasks: Tasks::default(),
+            search_select: Default::default(),
         };
         this.refresh_releases(cx);
         this.observe_save_selection(cx);
         this.observe_friends(cx);
+        this.observe_search_select(cx);
         for field in &this.custom_theme_inputs {
             cx.subscribe(field, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -316,6 +316,10 @@ impl Desktop {
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.search_select.close();
+        if page == Page::Solve {
+            self.load_save_display_catalog(cx);
+        }
         if self.page == Page::Backups && page != Page::Backups {
             self.saves.invalidate_preview();
         }
@@ -389,8 +393,6 @@ impl Desktop {
             Field::Budget => &self.budget,
             Field::Seed => &self.seed,
             Field::Replay => &self.replay,
-            Field::Save => &self.save,
-            Field::Plan => &self.plan,
             Field::OfficialPhone => &self.official.phone,
             Field::OfficialPassword => &self.official.password,
             Field::OfficialStage => &self.official.stage,
@@ -439,6 +441,11 @@ impl Desktop {
             .or_else(|| default.as_deref().and_then(find))
             .unwrap_or(0);
         self.launch.resource_pinned = pinned.is_some();
+        if !self.launch.resource_pinned && self.external_server.is_none() {
+            if let Some(index) = self.matching_installed_resource(self.selected, cx) {
+                self.selected = index;
+            }
+        }
         self.resources.scanned_root = Some(root);
         Ok(index.rejected)
     }
@@ -515,10 +522,14 @@ impl Desktop {
                                 });
                                 return;
                             }
-                            input.update(cx, |input, cx| input.set_value(selected, window, cx));
-                            let _ = desktop.update(cx, |ui, cx| match field {
-                                Field::ReleaseRoot => ui.scan_and_save_resource_library(cx),
-                                _ => cx.notify(),
+                            input.update(cx, |input, cx| input.set_value(selected.clone(), window, cx));
+                            let _ = desktop.update(cx, |ui, cx| {
+                                ui.search_select.remember(field, selected);
+                                ui.search_select.close();
+                                match field {
+                                    Field::ReleaseRoot => ui.scan_and_save_resource_library(cx),
+                                    _ => cx.notify(),
+                                }
                             });
                         });
                     }
