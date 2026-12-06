@@ -9,6 +9,7 @@ mod artwork;
 mod log_view;
 mod pages;
 mod reports;
+mod resource_registry;
 mod save_profiles;
 mod service;
 mod service_status;
@@ -50,6 +51,7 @@ enum Page {
     Solve,
     Replay,
     Planner,
+    Story,
     Maintenance,
     Versions,
     Backups,
@@ -109,7 +111,7 @@ struct Desktop {
     server_page: pages::connection::ServerPage,
     task_details: bool,
     releases: Vec<Release>,
-    show_equivalent_releases: bool,
+    resources: pages::releases::ResourcePage,
     resource_tab: pages::releases::ResourceTab,
     selected: usize,
     service: Option<service::LocalService>,
@@ -123,6 +125,7 @@ struct Desktop {
     allow_save_writes: bool,
     saves: pages::saves::SavesPage,
     official: pages::official::OfficialPage,
+    stories: pages::story::Stories,
     game_port: Entity<InputState>,
     manage_port: Entity<InputState>,
     regulation: Entity<InputState>,
@@ -190,7 +193,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Self {
         let custom = appearance::load_custom(&repo);
-        let releases = repo.join("data/resources");
+        let resources = pages::releases::ResourcePage::new(&repo, window, cx);
+        let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
         let prefer_maxed = launch_value("MAXED") == "1";
         let (profiles, profile_error) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
@@ -205,6 +209,7 @@ impl Desktop {
             theme_feedback: None,
             connections: pages::remote_launch::Connections::load(&repo),
             official: pages::official::OfficialPage::new(&repo, window, cx),
+            stories: pages::story::Stories::new(window, cx),
             repo,
             page: Page::Launch,
             launch: Default::default(),
@@ -214,7 +219,7 @@ impl Desktop {
             server_page: Default::default(),
             task_details: false,
             releases: Vec::new(),
-            show_equivalent_releases: false,
+            resources,
             resource_tab: Default::default(),
             selected: 0,
             service: None,
@@ -411,17 +416,27 @@ impl Desktop {
     }
     fn scan_releases(&mut self, cx: &App) -> Result<usize> {
         let old = self.releases.get(self.selected).map(|r| r.id.clone());
-        let index =
-            backend::local(&self.value(Field::ReleaseRoot, cx)).and_then(|p| backend::releases(&p));
         self.releases.clear();
         self.selected = 0;
-        let index = index?;
-        self.selected = index
-            .all
-            .iter()
-            .position(|r| Some(&r.id) == old.as_ref())
-            .unwrap_or(index.selected);
-        self.releases = index.all;
+        self.launch.resource_pinned = false;
+        self.resources.scanned_root = None;
+        self.resources.recycled.clear();
+        let root = backend::local(&self.value(Field::ReleaseRoot, cx))?;
+        let index = backend::releases(&root)?;
+        let library = self.resources.registry.library(&root);
+        let hidden = library.hidden_groups(&index.all);
+        let default = index.all.get(index.selected).map(|r| r.id.clone());
+        let (recycled, visible) = index.all.into_iter().partition(|r| hidden.contains(&r.group));
+        self.resources.recycled = recycled;
+        self.releases = visible;
+        let find = |id: &str| self.releases.iter().position(|r| r.id == id);
+        let pinned = library.selected.as_deref().and_then(find);
+        self.selected = pinned
+            .or_else(|| old.as_deref().and_then(find))
+            .or_else(|| default.as_deref().and_then(find))
+            .unwrap_or(0);
+        self.launch.resource_pinned = pinned.is_some();
+        self.resources.scanned_root = Some(root);
         Ok(index.rejected)
     }
     fn refresh_prepared_resource(&mut self, cx: &mut Context<Self>) {
@@ -499,7 +514,7 @@ impl Desktop {
                             }
                             input.update(cx, |input, cx| input.set_value(selected, window, cx));
                             let _ = desktop.update(cx, |ui, cx| match field {
-                                Field::ReleaseRoot => ui.refresh_releases(cx),
+                                Field::ReleaseRoot => ui.scan_and_save_resource_library(cx),
                                 _ => cx.notify(),
                             });
                         });

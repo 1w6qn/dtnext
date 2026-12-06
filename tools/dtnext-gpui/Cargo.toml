@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 bcdec_rs = "=0.2.0"
+dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-unityfs = { path = "../../crates/dtnext-unityfs" }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
