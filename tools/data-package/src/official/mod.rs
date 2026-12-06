@@ -39,6 +39,9 @@ pub(crate) enum Command {
     Sync {
         #[arg(long)]
         session: PathBuf,
+        /// Pin the signed-in account and require the production HTTPS origin.
+        #[arg(long)]
+        expected_uid: Option<String>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -88,9 +91,10 @@ pub(crate) fn run(command: Command) -> Result<()> {
         }
         Command::Sync {
             session,
+            expected_uid,
             out,
             package,
-        } => login::sync(&session, &out, package.as_deref())?,
+        } => login::sync(&session, &out, package.as_deref(), expected_uid.as_deref())?,
         Command::Pools {
             session,
             package,

@@ -79,11 +79,19 @@ pub(crate) fn run(login: &Login) -> Result<Value> {
 }
 
 /// 用已有会话重新读取账号数据，不需要密码。
-pub(crate) fn sync(session_path: &Path, directory: &Path, package: Option<&Path>) -> Result<Value> {
+pub(crate) fn sync(
+    session_path: &Path,
+    directory: &Path,
+    package: Option<&Path>,
+    expected_uid: Option<&str>,
+) -> Result<Value> {
+    let mut session = Session::open(session_path)?;
+    if let Some(uid) = expected_uid {
+        session.require_official_identity(uid)?;
+    }
     let package = open_package(package)?;
     fs::create_dir_all(directory).context("创建官服账号目录失败")?;
     let client = client(Duration::from_secs(30))?;
-    let mut session = Session::open(session_path)?;
     let path = directory.join("syncData.json");
     let (user, summary) = fetch_account(
         &client,
