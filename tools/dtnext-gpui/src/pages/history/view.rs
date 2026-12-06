@@ -1,10 +1,11 @@
 use chrono::{DateTime, FixedOffset};
-use gpui::{Context, Div, ParentElement, Styled, div};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 use gpui_component::{Disableable, button::Button};
 
 use super::{Activity, Phase};
 use crate::{
-    Desktop, Field, commands::Tool,
+    Desktop, Field,
+    commands::Tool,
     window::{button, card},
 };
 
@@ -27,11 +28,58 @@ impl Activity {
     }
 
     fn name(&self) -> &str {
-        if self.name.is_empty() { &self.id } else { &self.name }
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
     }
 }
 
 impl Desktop {
+    pub(crate) fn featured_history(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let mut view = div().flex().flex_col().gap_2();
+        let Some(rows) = self.history.catalog.as_ref() else {
+            return view;
+        };
+        let mut recent: Vec<_> = rows.iter().collect();
+        recent.sort_unstable_by_key(|r| std::cmp::Reverse(r.end));
+        if recent.is_empty() {
+            return view;
+        }
+        view = view.child(div().text_sm().text_color(p.muted).child("最近结束的活动"));
+        for (i, row) in recent.into_iter().take(3).enumerate() {
+            let id = row.id.clone();
+            view = view.child(
+                Button::new(("featured-history", i))
+                    .h(gpui::px(50.))
+                    .justify_start()
+                    .disabled(self.tasks.busy())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::game_ui::event_thumb(
+                                crate::game_ui::event_cover(&self.repo, &row.id),
+                                p,
+                                64.,
+                                36.,
+                            ))
+                            .child(row.name().to_owned())
+                            .child(div().text_xs().text_color(p.muted).child(row.edition())),
+                    )
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        if ui.history.select(&id).is_ok() {
+                            ui.navigate(crate::Page::History, cx);
+                        }
+                    })),
+            );
+        }
+        view
+    }
+
     pub(crate) fn render_history(&self, cx: &mut Context<Self>) -> Div {
         if let Some(row) = self.history.activity() {
             return self.history_detail(row, cx);
@@ -42,8 +90,9 @@ impl Desktop {
         let Some(rows) = &self.history.catalog else {
             if let Err(error) = self.history_package() {
                 return view.child(error.to_string()).child(
-                    button("history-resources", "打开本机资源", true, !busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(crate::Page::Releases, cx))),
+                    button("history-resources", "打开本机资源", true, !busy).on_click(
+                        cx.listener(|this, _, _, cx| this.navigate(crate::Page::Releases, cx)),
+                    ),
                 );
             }
             let status = match (busy, self.history.catalog_requested) {
@@ -57,9 +106,12 @@ impl Desktop {
             );
         };
         let search = self.value(Field::HistorySearch, cx).to_lowercase();
-        let matches: Vec<_> = rows.iter().filter(|row| {
-            row.id.to_lowercase().contains(&search) || row.name.to_lowercase().contains(&search)
-        }).collect();
+        let matches: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.id.to_lowercase().contains(&search) || row.name.to_lowercase().contains(&search)
+            })
+            .collect();
         if matches.is_empty() {
             return view.child(if rows.is_empty() {
                 "所选发布没有已结束的活动。"
@@ -68,45 +120,112 @@ impl Desktop {
             });
         }
         let p = self.appearance.palette();
-        let first = matches.iter().filter(|row| row.is_replicate == Some(false)).count();
-        let rerun = matches.iter().filter(|row| row.is_replicate == Some(true)).count();
+        let first = matches
+            .iter()
+            .filter(|row| row.is_replicate == Some(false))
+            .count();
+        let rerun = matches
+            .iter()
+            .filter(|row| row.is_replicate == Some(true))
+            .count();
         let other = matches.len() - first - rerun;
-        view = view.child(div().flex().flex_wrap().gap_2()
-            .child(crate::visual::badge(p, "匹配期次", matches.len().to_string(), p.accent))
-            .child(crate::visual::badge(p, "原版", first.to_string(), p.text))
-            .child(crate::visual::badge(p, "复刻", rerun.to_string(), p.text))
-            .children((other > 0).then(|| crate::visual::badge(p, "未标注期次", other.to_string(), p.muted))));
+        view = view.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(crate::visual::badge(
+                    p,
+                    "匹配期次",
+                    matches.len().to_string(),
+                    p.accent,
+                ))
+                .child(crate::visual::badge(p, "原版", first.to_string(), p.text))
+                .child(crate::visual::badge(p, "复刻", rerun.to_string(), p.text))
+                .children(
+                    (other > 0)
+                        .then(|| crate::visual::badge(p, "未标注期次", other.to_string(), p.muted)),
+                ),
+        );
         let pages = matches.len().div_ceil(PAGE_SIZE);
         let page = self.history.page.min(pages - 1);
-        view = view.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(div().flex_1().text_sm().text_color(self.appearance.palette().muted).child(format!(
-                "{} 个期次  ·  第 {} / {pages} 页", matches.len(), page + 1
-            )))
-            .child(button("history-prev", "上一页", false, page > 0)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.history.page = page.saturating_sub(1);
-                    cx.notify();
-                })))
-            .child(button("history-next", "下一页", false, page + 1 < pages)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.history.page = (page + 1).min(pages - 1);
-                    cx.notify();
-                }))));
-        for (i, row) in matches.into_iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate() {
+        view = view.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .text_color(self.appearance.palette().muted)
+                        .child(format!(
+                            "{} 个期次  ·  第 {} / {pages} 页",
+                            matches.len(),
+                            page + 1
+                        )),
+                )
+                .child(
+                    button("history-prev", "上一页", false, page > 0).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.history.page = page.saturating_sub(1);
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    button("history-next", "下一页", false, page + 1 < pages).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.history.page = (page + 1).min(pages - 1);
+                            cx.notify();
+                        }),
+                    ),
+                ),
+        );
+        for (i, row) in matches
+            .into_iter()
+            .skip(page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+            .enumerate()
+        {
             let id = row.id.clone();
-            view = view.child(Button::new(("history-result", i)).w_full().disabled(busy)
-                .child(div().w_full().flex().items_center().gap_2()
-                    .child(div().flex_1().truncate().child(row.name().to_owned()))
-                    .child(div().text_sm().child(row.edition()))
-                    .child(div().text_sm().text_color(self.appearance.palette().muted).child(format!(
-                        "{}  ·  {}", row.id, date(row.start, "%Y-%m-%d")
-                    ))))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Err(error) = this.history.select(&id) {
-                        this.tasks.status = error.to_string();
-                    }
-                    cx.notify();
-                })));
+            view = view.child(
+                Button::new(("history-result", i))
+                    .w_full()
+                    .disabled(busy)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::game_ui::event_thumb(
+                                crate::game_ui::event_cover(&self.repo, &row.id),
+                                p,
+                                52.,
+                                29.,
+                            ))
+                            .child(div().flex_1().truncate().child(row.name().to_owned()))
+                            .child(div().text_sm().child(row.edition()))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(self.appearance.palette().muted)
+                                    .child(format!(
+                                        "{}  ·  {}",
+                                        row.id,
+                                        date(row.start, "%Y-%m-%d")
+                                    )),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(error) = this.history.select(&id) {
+                            this.tasks.status = error.to_string();
+                        }
+                        cx.notify();
+                    })),
+            );
         }
         view
     }
@@ -115,8 +234,13 @@ impl Desktop {
         let busy = self.tasks.busy();
         let verified = self.verified_history(cx).ok().map(|(_, result)| result);
         let slot = self.value(Field::HistorySlot, cx);
-        let checked_slot = self.history.launch.as_ref()
-            .filter(|plan| plan.selection.slot == slot && plan.selection.standalone == self.history.standalone)
+        let checked_slot = self
+            .history
+            .launch
+            .as_ref()
+            .filter(|plan| {
+                plan.selection.slot == slot && plan.selection.standalone == self.history.standalone
+            })
             .and_then(|plan| plan.verified.as_ref());
         let saved = match checked_slot {
             Some(result) => match result.saved_time {
@@ -125,76 +249,236 @@ impl Desktop {
             },
             None => "检查存档槽后显示上次停留时间。".into(),
         };
-        let mut view = card(cx, "历史活动", "期次日期和漫游时间均为北京时间。")
-            .child(div().flex().items_center().gap_2()
-                .child(button("history-back", "返回目录", false, !busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.history.selected = None;
-                        this.history.launch = None;
-                        cx.notify();
-                    })))
-                .child(div().text_lg().child(format!("{} · {}", row.name(), row.edition()))))
-            .child(div().text_sm().text_color(self.appearance.palette().muted).child(format!(
-                "{}  ·  作战 {} 至 {}", row.id, date(row.start, "%Y-%m-%d %H:%M"), date(row.end, "%Y-%m-%d %H:%M")
-            )));
+        let mut view =
+            card(cx, "历史活动", "期次日期和漫游时间均为北京时间。")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(button("history-back", "返回目录", false, !busy).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.history.selected = None;
+                                this.history.launch = None;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(crate::game_ui::event_thumb(
+                            crate::game_ui::event_cover(&self.repo, &row.id),
+                            self.appearance.palette(),
+                            80.,
+                            44.,
+                        ))
+                        .child(div().text_lg().child(format!(
+                            "{} · {}",
+                            row.name(),
+                            row.edition()
+                        ))),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(self.appearance.palette().muted)
+                        .child(format!(
+                            "作战 {} 至 {}",
+                            date(row.start, "%Y-%m-%d"),
+                            date(row.end, "%Y-%m-%d")
+                        )),
+                );
         if row.reward_end > row.end {
-            view = view.child(div().text_sm().text_color(self.appearance.palette().muted)
-                .child(format!("领奖截止 {}", date(row.reward_end, "%Y-%m-%d %H:%M"))));
+            view = view.child(
+                div()
+                    .text_sm()
+                    .text_color(self.appearance.palette().muted)
+                    .child(format!(
+                        "领奖截止 {}",
+                        date(row.reward_end, "%Y-%m-%d %H:%M")
+                    )),
+            );
         }
-        view = view.child(self.row("存档槽", Field::HistorySlot, None, cx))
-            .child(div().text_sm().text_color(self.appearance.palette().muted).child(saved));
-        let mut phases = div().flex().flex_wrap().items_center().gap_2().child("漫游时段");
+        view = view.when(checked_slot.is_some(), |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(self.appearance.palette().muted)
+                    .child(saved),
+            )
+        });
+        let mut phases = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child("漫游时段");
         for (id, title, phase) in [
             ("history-resume", "自动（续接 / 首日）", Phase::Resume),
             ("history-day", "指定作战日", Phase::Day),
             ("history-rewards", "领奖期", Phase::Rewards),
         ] {
-            phases = phases.child(button(id, title, self.history.phase == phase,
-                !busy && (phase != Phase::Rewards || row.reward_end > row.end))
-                .on_click(cx.listener(move |this, _, _, cx| {
+            phases = phases.child(
+                button(
+                    id,
+                    title,
+                    self.history.phase == phase,
+                    !busy && (phase != Phase::Rewards || row.reward_end > row.end),
+                )
+                .on_click(cx.listener(move |this, _, win, cx| {
+                    if phase == Phase::Day && this.history.phase != phase {
+                        this.history
+                            .day
+                            .update(cx, |input, cx| input.set_value("1".to_owned(), win, cx));
+                    }
                     this.history.phase = phase;
                     cx.notify();
-                })));
+                })),
+            );
         }
         view = view.child(phases);
         if self.history.phase == Phase::Day {
-            view = view.child(self.row("第几天", Field::HistoryDay, None, cx));
+            let max_day =
+                (row.end.saturating_sub(row.start).div_euclid(86_400) + 1).clamp(1, 366) as u32;
+            let day = self
+                .value(Field::HistoryDay, cx)
+                .parse::<u32>()
+                .unwrap_or(1)
+                .clamp(1, max_day);
+            view = view.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("history-day-prev", "−", false, !busy && day > 1).on_click(
+                            cx.listener(move |ui, _, w, cx| {
+                                ui.history.day.update(cx, |input, cx| {
+                                    input.set_value(day.saturating_sub(1).to_string(), w, cx)
+                                });
+                            }),
+                        ),
+                    )
+                    .child(div().text_sm().child(format!("第 {day} / {max_day} 天")))
+                    .child(
+                        button("history-day-next", "＋", false, !busy && day < max_day).on_click(
+                            cx.listener(move |ui, _, w, cx| {
+                                ui.history.day.update(cx, |input, cx| {
+                                    input.set_value((day + 1).min(max_day).to_string(), w, cx)
+                                });
+                            }),
+                        ),
+                    )
+                    .child(
+                        button(
+                            "history-day-last",
+                            "最后一天",
+                            false,
+                            !busy && day < max_day,
+                        )
+                        .on_click(cx.listener(move |ui, _, w, cx| {
+                            ui.history.day.update(cx, |input, cx| {
+                                input.set_value(max_day.to_string(), w, cx)
+                            });
+                        })),
+                    ),
+            );
         }
         if let Some(result) = verified {
-            view = view.child(format!("将进入 {}  ·  资源 {}", date(result.time, "%Y-%m-%d %H:%M:%S"), result.version));
+            view = view.child(format!("将进入 {}", date(result.time, "%Y-%m-%d %H:%M")));
         }
-        view = view.child(div().flex().flex_wrap().gap_2()
-            .child(button("history-check", "检查存档与资源", verified.is_none(), !busy)
-                .on_click(cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx))))
-            .child(button("history-enter", if verified.is_some_and(|r| r.saved_time.is_some()) { "继续活动" } else { "进入活动" },
-                verified.is_some(), !busy && verified.is_some())
-                .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx))))
-            .child(button("history-options", if self.history.advanced { "收起设置" } else { "存档与启动设置" }, false, true)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.history.advanced = !this.history.advanced;
-                    cx.notify();
-                }))));
+        view =
+            view.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .when(verified.is_none(), |d| {
+                        d.child(button("history-check", "准备进入", true, !busy).on_click(
+                            cx.listener(|this, _, _, cx| this.run(Tool::HistoryCheck, cx)),
+                        ))
+                    })
+                    .when(verified.is_some(), |row| {
+                        row.child(
+                            button(
+                                "history-enter",
+                                if verified.is_some_and(|r| r.saved_time.is_some()) {
+                                    "继续活动"
+                                } else {
+                                    "进入活动"
+                                },
+                                true,
+                                !busy,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx))),
+                        )
+                    })
+                    .child(
+                        button(
+                            "history-options",
+                            if self.history.advanced {
+                                "收起设置"
+                            } else {
+                                "存档与启动设置"
+                            },
+                            false,
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.history.advanced = !this.history.advanced;
+                            cx.notify();
+                        })),
+                    ),
+            );
         if self.history.advanced {
+            view = view.child(self.row("存档槽", Field::HistorySlot, None, cx));
             if crate::launch_value("HISTORYROOT").is_empty() {
-                view = view.child(button("history-root", if self.history.standalone {
-                    "存档位置：独立历史入口" } else { "存档位置：原桌面入口" }, false, !busy)
+                view = view.child(
+                    button(
+                        "history-root",
+                        if self.history.standalone {
+                            "存档位置：独立历史入口"
+                        } else {
+                            "存档位置：原桌面入口"
+                        },
+                        false,
+                        !busy,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.history.standalone = !this.history.standalone;
                         cx.notify();
-                    })));
+                    })),
+                );
             }
             if let Ok(root) = self.history_root(self.history.standalone) {
-                view = view.child(div().text_sm().text_color(self.appearance.palette().muted).child(crate::path_text(&root)));
+                view = view.child(
+                    div()
+                        .text_sm()
+                        .text_color(self.appearance.palette().muted)
+                        .child(crate::path_text(&root)),
+                );
             }
             if !checked_slot.is_some_and(|r| r.saved_time.is_some()) {
-                view = view.child(button("history-roster", if self.history.starting_roster {
-                    "新槽阵容：初始干员" } else { "新槽阵容：沿用主档干员名单" }, false, !busy)
+                view = view.child(
+                    button(
+                        "history-roster",
+                        if self.history.starting_roster {
+                            "新槽阵容：初始干员"
+                        } else {
+                            "新槽阵容：沿用主档干员名单"
+                        },
+                        false,
+                        !busy,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.history.starting_roster = !this.history.starting_roster;
                         cx.notify();
-                    })));
+                    })),
+                );
             }
-            view = view.child(self.row("游戏安装目录", Field::GameDir, Some(("pick-history-game", true)), cx));
+            view = view.child(self.row(
+                "游戏安装目录",
+                Field::GameDir,
+                Some(("pick-history-game", true)),
+                cx,
+            ));
         }
         view
     }

@@ -53,25 +53,6 @@ pub(crate) fn file_counts(phase: &str) -> Option<(usize, usize)> {
     (total > 0 && done <= total).then_some((done, total))
 }
 
-pub(crate) fn launch_steps(p: Palette, current: usize) -> Div {
-    div().flex().flex_wrap().gap_2().children(
-        ["检测游戏", "准备资源", "启动服务和游戏"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let n = i + 1;
-                let (state, color) = if n < current {
-                    ("已完成", p.good)
-                } else if n == current {
-                    ("进行中", p.accent)
-                } else {
-                    ("待处理", p.muted)
-                };
-                badge(p, &format!("{n:02} · {state}"), name, color)
-            }),
-    )
-}
-
 #[derive(Clone)]
 pub(crate) enum Visual {
     Planner([(&'static str, i64, i64); 3]),

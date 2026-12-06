@@ -1,0 +1,116 @@
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
+
+use gpui::{
+    AssetSource, Context, Div, Hsla, ParentElement, SharedString, Styled, StyledImage, div, img,
+    px, svg,
+};
+use gpui_component::button::Button;
+
+use crate::{Desktop, Page, appearance::Palette};
+
+pub(crate) struct GameAssets;
+
+impl AssetSource for GameAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let art = match path {
+            "game-ui/play.svg" => "<path fill='currentColor' d='M11 6v28l25-14z'/>",
+            "game-ui/history.svg" => {
+                "<path d='M8 10h24v23H8zM8 17h24M14 7v7m12-7v7m-12 9h3m6 0h3m-12 5h3'/>"
+            }
+            "game-ui/battle.svg" => {
+                "<path d='M8 31 31 8m-3 0h3v3M8 8l23 23M8 11V8h3m0 18 3 3m12-3 3-3'/>"
+            }
+            "game-ui/base.svg" => {
+                "<path d='m20 6 14 8v15l-14 8-14-8V14zm0 16 14-8m-14 8L6 14m14 8v15'/>"
+            }
+            "game-ui/replay.svg" => "<path d='M8 9h24v22H8zM13 9v22m14-22v22m-10-17v12l8-6z'/>",
+            _ => return Ok(None),
+        };
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'>{art}</svg>"
+        );
+        Ok(Some(Cow::Owned(svg.into_bytes())))
+    }
+
+    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+pub(crate) fn glyph(name: &'static str, color: Hsla, size: f32) -> gpui::Svg {
+    svg().path(name).size(px(size)).text_color(color)
+}
+
+pub(crate) fn event_cover(repo: &Path, id: &str) -> Option<PathBuf> {
+    if !crate::history_key(id) {
+        return None;
+    }
+    let root = repo
+        .join("run/native-gpui/activity-covers")
+        .canonicalize()
+        .ok()?;
+    if !root.starts_with(repo) {
+        return None;
+    }
+    ["webp", "jpg", "png"].into_iter().find_map(|ext| {
+        let file = root.join(format!("{id}.{ext}")).canonicalize().ok()?;
+        let meta = file.metadata().ok()?;
+        (file.starts_with(&root) && meta.is_file() && meta.len() <= 4 * 1024 * 1024).then_some(file)
+    })
+}
+
+pub(crate) fn event_thumb(cover: Option<PathBuf>, p: Palette, width: f32, height: f32) -> Div {
+    let tile = div()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .rounded_md()
+        .overflow_hidden()
+        .bg(p.selected)
+        .flex()
+        .items_center()
+        .justify_center();
+    if let Some(file) = cover {
+        tile.child(img(file).size_full().object_fit(gpui::ObjectFit::Cover))
+    } else {
+        tile.child(glyph("game-ui/history.svg", p.accent, height * 0.62))
+    }
+}
+
+impl Desktop {
+    pub(crate) fn game_tile(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        icon: &'static str,
+        target: Page,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let p = self.appearance.palette();
+        Button::new(id)
+            .h(px(72.))
+            .justify_start()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_2()
+                    .child(
+                        div()
+                            .size(px(42.))
+                            .rounded_md()
+                            .bg(p.selected)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(glyph(icon, p.accent, 31.)),
+                    )
+                    .child(label),
+            )
+            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(target, cx)))
+    }
+}

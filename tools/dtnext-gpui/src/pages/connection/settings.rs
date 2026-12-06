@@ -16,9 +16,15 @@ pub(crate) enum SettingsTab {
     Connections,
     Install,
     Appearance,
+    Maintenance,
 }
 
 impl Desktop {
+    pub(crate) fn open_maintenance_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_tab = SettingsTab::Maintenance;
+        self.navigate(Page::Settings, cx);
+    }
+
     pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Div {
         let tab = self.settings_tab;
         let panel = match tab {
@@ -37,6 +43,22 @@ impl Desktop {
                     ),
                 ),
             SettingsTab::Appearance => self.appearance_picker(cx),
+            SettingsTab::Maintenance => card(cx, "维护", "").child(
+                div().flex().flex_wrap().gap_2().children(
+                    [
+                        ("maint-server", "服务端", Page::Server),
+                        ("maint-resources", "本机资源", Page::Releases),
+                        ("maint-saves", "存档管理", Page::Backups),
+                        ("maint-client", "客户端与插件", Page::Client),
+                        ("maint-versions", "构建版本", Page::Versions),
+                        ("maint-build", "项目维护", Page::Maintenance),
+                    ]
+                    .map(|(id, title, page)| {
+                        button(id, title, false, true)
+                            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)))
+                    }),
+                ),
+            ),
         };
         div()
             .flex()
@@ -63,6 +85,7 @@ impl Desktop {
                         (SettingsTab::Connections, "settings-connections", "服务器"),
                         (SettingsTab::Install, "settings-install", "游戏安装"),
                         (SettingsTab::Appearance, "settings-appearance", "外观"),
+                        (SettingsTab::Maintenance, "settings-maintenance", "维护"),
                     ]
                     .map(|(item, id, label)| {
                         button(id, label, tab == item, true).on_click(cx.listener(

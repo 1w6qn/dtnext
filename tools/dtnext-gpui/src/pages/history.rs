@@ -1,7 +1,9 @@
 mod view;
 
 use crate::{
-    Desktop, Field, Page, backend, commands::Tool, history_key, input, launch_path, launch_value, path_text,
+    Desktop, Field, Page, backend,
+    commands::Tool,
+    history_key, input, launch_path, launch_value, path_text,
     reports::{Report, preview},
     tasks::TaskCommand,
 };
@@ -15,6 +17,7 @@ use std::{path::PathBuf, process::Command};
 pub(crate) struct HistoryPage {
     catalog: Option<Vec<Activity>>,
     catalog_requested: bool,
+    home_catalog_for: Option<PathBuf>,
     page: usize,
     selected: Option<usize>,
     pub search: Entity<InputState>,
@@ -50,6 +53,7 @@ impl HistoryPage {
         let page = Self {
             catalog: None,
             catalog_requested: false,
+            home_catalog_for: None,
             page: 0,
             selected: None,
             search: input(window, cx, "搜索活动名称或 ID", String::new()),
@@ -66,13 +70,15 @@ impl HistoryPage {
                 this.history.page = 0;
                 cx.notify();
             }
-        }).detach();
+        })
+        .detach();
         for field in [&page.slot, &page.day] {
             cx.subscribe(field, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
-            }).detach();
+            })
+            .detach();
         }
         page
     }
@@ -86,7 +92,9 @@ impl HistoryPage {
     }
 
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
-        let index = self.catalog.as_ref()
+        let index = self
+            .catalog
+            .as_ref()
             .and_then(|rows| rows.iter().position(|row| row.id == id))
             .with_context(|| format!("当前目录没有活动 {id}"))?;
         self.selected = Some(index);
@@ -134,11 +142,10 @@ impl Desktop {
         Ok(self.release()?.package.clone())
     }
     fn history_server(&self) -> Result<PathBuf> {
-        let exe =
-            match launch_path("SERVEREXE")? {
-                Some(exe) => exe,
-                None => backend::tool_binary(&self.repo, "server")?,
-            };
+        let exe = match launch_path("SERVEREXE")? {
+            Some(exe) => exe,
+            None => backend::tool_binary(&self.repo, "server")?,
+        };
         ensure!(exe.is_file(), "缺少 dtnext.exe，请先构建服务");
         Ok(exe)
     }
@@ -158,8 +165,51 @@ impl Desktop {
         Ok(cmd)
     }
 
+    pub(crate) fn load_home_history(&mut self, cx: &mut Context<Self>) {
+        let Ok(package) = self.history_package() else {
+            return;
+        };
+        if self.history.catalog.is_some()
+            || self.history.home_catalog_for.as_ref() == Some(&package)
+        {
+            return;
+        }
+        let Ok(mut command) = self.history_command() else {
+            return;
+        };
+        self.history.home_catalog_for = Some(package.clone());
+        command
+            .arg("--package")
+            .arg(path_text(&package))
+            .args(["--history-list", "--history-list-json"]);
+        let task = cx.background_executor().spawn(async move {
+            let out = command.output().ok()?;
+            if !out.status.success() || out.stdout.len() > 2 * 1024 * 1024 {
+                return None;
+            }
+            let result: Value = serde_json::from_slice(&out.stdout).ok()?;
+            serde_json::from_value::<Vec<Activity>>(result.get("activities")?.clone()).ok()
+        });
+        cx.spawn(async move |weak, cx| {
+            if let Some(rows) = task.await {
+                let _ = weak.update(cx, |ui, cx| {
+                    if ui.history.catalog.is_none()
+                        && ui.history_package().ok().as_ref() == Some(&package)
+                    {
+                        ui.history.catalog = Some(rows);
+                        ui.history.catalog_requested = true;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn ensure_history_catalog(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::History && !self.tasks.busy() && !self.history.catalog_requested
+        if self.page == Page::History
+            && !self.tasks.busy()
+            && !self.history.catalog_requested
             && self.history_package().is_ok()
         {
             self.run(Tool::History, cx);
@@ -184,13 +234,23 @@ impl Desktop {
     fn history_selection(&self, cx: &App) -> Result<HistorySelection> {
         Ok(HistorySelection {
             package: self.history_package()?,
-            activity: self.history.activity().context("请从目录选择活动期次")?.id.clone(),
+            activity: self
+                .history
+                .activity()
+                .context("请从目录选择活动期次")?
+                .id
+                .clone(),
             slot: self.value(Field::HistorySlot, cx),
             day: if self.history.phase == Phase::Day {
-                let day: u32 = self.value(Field::HistoryDay, cx).parse().context("作战日须为 1–366 的整数")?;
+                let day: u32 = self
+                    .value(Field::HistoryDay, cx)
+                    .parse()
+                    .context("作战日须为 1–366 的整数")?;
                 ensure!((1..=366).contains(&day), "作战日须为 1–366 的整数");
                 day.to_string()
-            } else { String::new() },
+            } else {
+                String::new()
+            },
             rewards: self.history.phase == Phase::Rewards,
             standalone: self.history.standalone,
         })
@@ -198,7 +258,10 @@ impl Desktop {
 
     fn verified_history(&self, cx: &App) -> Result<(&HistorySelection, &Verification)> {
         let plan = self.history.launch.as_ref().context("请先检查该历史活动")?;
-        ensure!(self.history_selection(cx)? == plan.selection, "活动、日期、槽位或所选发布已变化，请重新检查");
+        ensure!(
+            self.history_selection(cx)? == plan.selection,
+            "活动、日期、槽位或所选发布已变化，请重新检查"
+        );
         let verified = plan.verified.as_ref().context("历史活动未通过检查")?;
         Ok((&plan.selection, verified))
     }
@@ -255,8 +318,13 @@ impl Desktop {
         let time = r["time"].as_i64().context("缺少漫游时钟")?;
         let version = r["assets"]["resVersion"].as_str().context("缺少资源版本")?;
         ensure!(history_key(version), "漫游资源版本无效");
-        let saved_time = Option::<i64>::deserialize(r.get("savedTime").context("缺少存档时钟状态")?)?;
-        plan.verified = Some(Verification { time, saved_time, version: version.to_owned() });
+        let saved_time =
+            Option::<i64>::deserialize(r.get("savedTime").context("缺少存档时钟状态")?)?;
+        plan.verified = Some(Verification {
+            time,
+            saved_time,
+            version: version.to_owned(),
+        });
         self.history.launch = Some(plan);
         Ok(preview(r, 120))
     }

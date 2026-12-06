@@ -3,6 +3,7 @@
 mod appearance;
 mod backend;
 mod commands;
+mod game_ui;
 mod pages;
 mod reports;
 mod service;
@@ -283,6 +284,9 @@ impl Desktop {
             self.abandon_version_change();
         }
         self.page = page;
+        if page == Page::Launch {
+            self.load_home_history(cx);
+        }
         if page == Page::Server {
             self.start_server_log_follow(cx);
         }
@@ -669,80 +673,84 @@ fn main() -> Result<()> {
         .is_some_and(|arg| arg == "--history");
     let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let result_flag = failed.clone();
-    Application::new().run(move |cx: &mut App| {
-        gpui_component::init(cx);
-        let appearance = appearance::load(&repo);
-        appearance.apply(cx);
-        let bounds = Bounds::centered(None, size(px(1100.), px(800.)), cx);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let testing = smoke.is_some();
-        let success_flag = result_flag.clone();
-        let result = cx.open_window(
-            WindowOptions {
-                show: !testing,
-                window_min_size: Some(size(px(820.), px(580.))),
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("DoctorateNext · 桌面控制台".into()),
+    Application::new()
+        .with_assets(game_ui::GameAssets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            let appearance = appearance::load(&repo);
+            appearance.apply(cx);
+            let bounds = Bounds::centered(None, size(px(1100.), px(800.)), cx);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let testing = smoke.is_some();
+            let success_flag = result_flag.clone();
+            let result = cx.open_window(
+                WindowOptions {
+                    show: !testing,
+                    window_min_size: Some(size(px(820.), px(580.))),
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("DoctorateNext · 桌面控制台".into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let desktop = cx.new(|cx| {
-                    let mut ui = Desktop::new(repo, appearance, window, cx);
-                    if history_entry {
-                        ui.page = Page::History;
-                        ui.history.standalone = true;
-                    }
-                    ui
-                });
-                if !testing {
-                    desktop.update(cx, |ui, cx| {
+                },
+                move |window, cx| {
+                    let desktop = cx.new(|cx| {
+                        let mut ui = Desktop::new(repo, appearance, window, cx);
                         if history_entry {
-                            ui.ensure_history_catalog(cx);
-                        } else {
-                            ui.inspect_client(cx);
+                            ui.page = Page::History;
+                            ui.history.standalone = true;
                         }
+                        ui
                     });
-                    let weak = desktop.downgrade();
-                    window.on_window_should_close(cx, move |_, cx| {
-                        weak.update(cx, |ui, cx| {
-                            ui.launch.cancel_guided();
-                            if ui.tasks.prevent_close() {
-                                cx.notify();
-                                return false;
+                    if !testing {
+                        desktop.update(cx, |ui, cx| {
+                            if history_entry {
+                                ui.ensure_history_catalog(cx);
+                            } else {
+                                ui.load_home_history(cx);
+                                ui.inspect_client(cx);
                             }
-                            if let Some(service) = &mut ui.service {
-                                service.stop();
-                                ui.service_status = "正在保存快照。服务退出后再关闭窗口。".into();
-                                cx.notify();
-                                return false;
-                            }
-                            true
-                        })
-                        .unwrap_or(true)
-                    });
-                }
-                if let Some(smoke) = smoke {
-                    smoke.run(window, &desktop, cx, success_flag);
-                }
-                cx.new(|cx| Root::new(desktop, window, cx))
-            },
-        );
-        if let Err(e) = result {
-            result_flag.store(true, Ordering::Relaxed);
-            eprintln!("打开 GPUI 控制台失败：{e:#}");
-            cx.quit();
-        } else if !testing {
-            cx.activate(true);
-        }
-    });
+                        });
+                        let weak = desktop.downgrade();
+                        window.on_window_should_close(cx, move |_, cx| {
+                            weak.update(cx, |ui, cx| {
+                                ui.launch.cancel_guided();
+                                if ui.tasks.prevent_close() {
+                                    cx.notify();
+                                    return false;
+                                }
+                                if let Some(service) = &mut ui.service {
+                                    service.stop();
+                                    ui.service_status =
+                                        "正在保存快照。服务退出后再关闭窗口。".into();
+                                    cx.notify();
+                                    return false;
+                                }
+                                true
+                            })
+                            .unwrap_or(true)
+                        });
+                    }
+                    if let Some(smoke) = smoke {
+                        smoke.run(window, &desktop, cx, success_flag);
+                    }
+                    cx.new(|cx| Root::new(desktop, window, cx))
+                },
+            );
+            if let Err(e) = result {
+                result_flag.store(true, Ordering::Relaxed);
+                eprintln!("打开 GPUI 控制台失败：{e:#}");
+                cx.quit();
+            } else if !testing {
+                cx.activate(true);
+            }
+        });
     ensure!(!failed.load(Ordering::Relaxed), "GPUI 启动或冒烟验证失败");
     Ok(())
 }
