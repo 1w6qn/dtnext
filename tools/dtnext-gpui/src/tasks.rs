@@ -114,6 +114,7 @@ impl Tasks {
                     | Page::Maintenance
                     | Page::Versions
                     | Page::Client
+                    | Page::Official
             )
         }) {
             self.results.insert(

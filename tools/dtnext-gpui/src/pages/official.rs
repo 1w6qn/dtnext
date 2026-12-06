@@ -1,0 +1,719 @@
+//! 官服账号页：手机号密码登录，读取账号数据、卡池与录像。
+//!
+//! 所有请求都由 `data-package official` 发出，界面只负责收集手机号密码、展示只读摘要，
+//! 并把结果交给已有的存档导入、本机资源与回放检查入口。密码只经环境变量交给子进程，
+//! 不写入磁盘、不进入参数列表，也不在界面回显。
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, ensure};
+use chrono::{DateTime, Local};
+use gpui::{
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, ParentElement,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder, px,
+};
+use gpui_component::{
+    Disableable,
+    button::{Button, ButtonVariants},
+    input::InputState,
+};
+use serde_json::Value;
+
+use crate::{
+    Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
+    window::{button, card},
+};
+
+/// 本机保存的官服会话（uid/secret/seqnum）。界面只读其中可展示的字段。
+pub(crate) struct Session {
+    uid: String,
+    logged_in_at: i64,
+    client: String,
+    assets: String,
+}
+
+pub(crate) struct OfficialPage {
+    pub(crate) phone: Entity<InputState>,
+    pub(crate) password: Entity<InputState>,
+    pub(crate) stage: Entity<InputState>,
+    session: Option<Session>,
+    account: Option<Value>,
+    pools: Option<Value>,
+    replay: Option<Value>,
+    feedback: Option<String>,
+    /// 登录成功后在下一次渲染时清空密码框（登录回执里没有窗口句柄）。
+    clear_password: bool,
+}
+
+impl OfficialPage {
+    pub(crate) fn new(repo: &Path, window: &mut Window, cx: &mut App) -> Self {
+        Self {
+            phone: crate::input(window, cx, "官服手机号", String::new()),
+            password: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("官服密码")
+                    .masked(true)
+            }),
+            stage: crate::input(window, cx, "关卡编号或 stageId，如 1-7", String::new()),
+            session: load_session(repo),
+            account: None,
+            pools: None,
+            replay: None,
+            feedback: None,
+            clear_password: false,
+        }
+    }
+
+    pub(crate) fn signed_in(&self) -> bool {
+        self.session.is_some()
+    }
+}
+
+fn directory(repo: &Path) -> Result<PathBuf> {
+    backend::subdirs(repo, &["run", "native-gpui", "official"])
+}
+
+fn session_path(repo: &Path) -> Result<PathBuf> {
+    Ok(directory(repo)?.join("session.json"))
+}
+
+fn sync_path(repo: &Path) -> PathBuf {
+    repo.join("run/native-gpui/official/syncData.json")
+}
+
+fn load_session(repo: &Path) -> Option<Session> {
+    let value = backend::read_json(&session_path(repo).ok()?, 64 * 1024).ok()?;
+    let uid = match &value["uid"] {
+        Value::String(uid) => uid.clone(),
+        value => value.as_u64()?.to_string(),
+    };
+    Some(Session {
+        uid,
+        logged_in_at: value["logged_in_at"].as_i64().unwrap_or(0),
+        client: value["client_version"].as_str().unwrap_or("—").to_owned(),
+        assets: value["res_version"].as_str().unwrap_or("—").to_owned(),
+    })
+}
+
+fn time_label(epoch: i64) -> String {
+    DateTime::from_timestamp(epoch, 0)
+        .map(|ts| ts.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|| "—".to_owned())
+}
+
+fn masked_uid(uid: &str) -> String {
+    let tail = uid
+        .char_indices()
+        .rev()
+        .take(4)
+        .last()
+        .map(|(index, _)| &uid[index..])
+        .unwrap_or(uid);
+    format!("…{tail}")
+}
+
+fn count(value: &Value, key: &str) -> i64 {
+    value[key].as_i64().unwrap_or(0)
+}
+
+impl Desktop {
+    pub(crate) fn official_login(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        self.official.feedback = None;
+        let prepared = self.official_login_command(cx);
+        self.start_task(prepared, cx);
+    }
+
+    pub(crate) fn official_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        self.official.feedback = None;
+        let prepared = self.official_refresh_command();
+        self.start_task(prepared, cx);
+    }
+
+    pub(crate) fn official_pools(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        self.official.feedback = None;
+        let prepared = self.official_pools_command();
+        self.start_task(prepared, cx);
+    }
+
+    pub(crate) fn official_replay(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        self.official.feedback = None;
+        let prepared = self.official_replay_command(cx);
+        self.start_task(prepared, cx);
+    }
+
+    pub(crate) fn official_sign_out(&mut self, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        let result = (|| -> Result<()> {
+            let dir = directory(&self.repo)?;
+            for name in ["session.json", "session.json.lock", "syncData.json"] {
+                match fs::remove_file(dir.join(name)) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => return Err(error).context("删除本机官服会话失败"),
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.official.session = None;
+                self.official.account = None;
+                self.official.pools = None;
+                self.official.replay = None;
+                self.official.feedback = None;
+                self.tasks.status = "已退出官服账号，本机会话与账号数据已删除。".into();
+            }
+            Err(error) => self.official.feedback = Some(format!("{error:#}")),
+        }
+        cx.notify();
+    }
+
+    /// 把刚读取的官服存档带进「备份与导入」，由原有预览、备份和确认流程写入私服。
+    pub(crate) fn official_open_in_saves(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = sync_path(&self.repo);
+        if !path.is_file() {
+            self.official.feedback = Some("还没有读取过官服存档，请先登录。".into());
+            cx.notify();
+            return;
+        }
+        let text = path_text(&path);
+        self.saves
+            .import_file
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.saves.preset_import();
+        self.official.feedback = None;
+        self.navigate(Page::Backups, cx);
+    }
+
+    pub(crate) fn official_open_in_replay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = self
+            .official
+            .replay
+            .as_ref()
+            .and_then(|value| value["journalFile"].as_str())
+            .map(str::to_owned)
+        else {
+            self.official.feedback = Some("请先导出一份录像。".into());
+            cx.notify();
+            return;
+        };
+        self.replay
+            .update(cx, |input, cx| input.set_value(file, window, cx));
+        self.navigate(Page::Replay, cx);
+        self.replay(cx);
+    }
+
+    pub(crate) fn official_pick_stage(
+        &mut self,
+        stage: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.official
+            .stage
+            .update(cx, |input, cx| input.set_value(stage, window, cx));
+        cx.notify();
+    }
+
+    fn official_login_command(&self, cx: &App) -> Result<TaskCommand> {
+        let phone = self.value(Field::OfficialPhone, cx);
+        let password = self
+            .field(Field::OfficialPassword)
+            .read(cx)
+            .value()
+            .to_string();
+        ensure!(
+            !phone.is_empty() && phone.len() <= 20 && phone.bytes().all(|b| b.is_ascii_digit()),
+            "请输入官服手机号（6–20 位数字）"
+        );
+        ensure!(!password.is_empty(), "请输入官服密码");
+        let dir = directory(&self.repo)?;
+        let mut cmd = backend::tool_command(&self.repo, "data-package", &["tmp", "temp"])?;
+        cmd.args(["official", "login", "--phone", phone.as_str(), "--out"])
+            .arg(path_text(&dir));
+        if let Some(release) = self.releases.get(self.selected) {
+            cmd.arg("--package").arg(path_text(&release.package));
+        }
+        // 密码只走环境变量：不进入命令行、日志或报告目录。
+        cmd.env("DTNEXT_OFFICIAL_PASSWORD", password);
+        Ok(TaskCommand::json(
+            cmd,
+            backend::report_dir(&self.repo, "official-login")?,
+            Report::OnSuccess(Self::receive_official_login),
+        ))
+    }
+
+    fn official_session_file(&self) -> Result<PathBuf> {
+        let path = session_path(&self.repo)?;
+        ensure!(path.is_file(), "请先用手机号密码登录官服");
+        Ok(path)
+    }
+
+    fn official_refresh_command(&self) -> Result<TaskCommand> {
+        let session = self.official_session_file()?;
+        let dir = directory(&self.repo)?;
+        let mut cmd = backend::tool_command(&self.repo, "data-package", &["tmp", "temp"])?;
+        cmd.args(["official", "sync", "--session"])
+            .arg(path_text(&session))
+            .arg("--out")
+            .arg(path_text(&dir));
+        if let Some(release) = self.releases.get(self.selected) {
+            cmd.arg("--package").arg(path_text(&release.package));
+        }
+        Ok(TaskCommand::json(
+            cmd,
+            backend::report_dir(&self.repo, "official-sync")?,
+            Report::OnSuccess(Self::receive_official_login),
+        ))
+    }
+
+    fn official_pools_command(&self) -> Result<TaskCommand> {
+        let session = self.official_session_file()?;
+        let release = self.release().context(
+            "需要一份本机内容包才能解析卡池名与开放时间；请先在「本机资源」准备或选择资源",
+        )?;
+        let dir = directory(&self.repo)?;
+        let mut cmd = backend::tool_command(&self.repo, "data-package", &["tmp", "temp"])?;
+        cmd.args(["official", "pools", "--session"])
+            .arg(path_text(&session))
+            .arg("--package")
+            .arg(path_text(&release.package))
+            .arg("--out")
+            .arg(path_text(&dir));
+        Ok(TaskCommand::json(
+            cmd,
+            backend::report_dir(&self.repo, "official-pools")?,
+            Report::OnSuccess(Self::receive_official_pools),
+        ))
+    }
+
+    fn official_replay_command(&self, cx: &App) -> Result<TaskCommand> {
+        let session = self.official_session_file()?;
+        let stage = self.value(Field::OfficialStage, cx);
+        ensure!(
+            !stage.is_empty()
+                && stage.len() <= 120
+                && stage
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#')),
+            "请输入关卡编号或 stageId，如 1-7"
+        );
+        let dir = directory(&self.repo)?.join("replays").join(&stage);
+        let mut cmd = backend::tool_command(&self.repo, "data-package", &["tmp", "temp"])?;
+        cmd.args(["official", "replay", "--session"])
+            .arg(path_text(&session))
+            .arg("--stage")
+            .arg(stage.as_str())
+            .arg("--out")
+            .arg(path_text(&dir));
+        Ok(TaskCommand::json(
+            cmd,
+            backend::report_dir(&self.repo, "official-replay")?,
+            Report::OnSuccess(Self::receive_official_replay),
+        ))
+    }
+
+    pub(crate) fn receive_official_login(&mut self, value: &Value) -> Result<Vec<String>> {
+        let account = value
+            .get("account")
+            .filter(|account| account.is_object())
+            .context("登录结果缺少账号摘要")?;
+        let uid = account["uid"].as_str().unwrap_or("");
+        ensure!(!uid.is_empty(), "官服没有返回账号 UID");
+        let client = value["clientVersion"].as_str().unwrap_or("—").to_owned();
+        let assets = value["resVersion"].as_str().unwrap_or("—").to_owned();
+        self.official.session = Some(Session {
+            uid: uid.to_owned(),
+            logged_in_at: value["loggedInAt"].as_i64().unwrap_or(0),
+            client: client.clone(),
+            assets: assets.clone(),
+        });
+        self.official.account = Some(value.clone());
+        self.official.pools = None;
+        self.official.replay = None;
+        self.official.feedback = None;
+        self.official.clear_password = true;
+
+        let mut lines = vec![format!(
+            "已登录 UID {} · {} Lv {} · 客户端 {client} · 资源 {assets}",
+            masked_uid(uid),
+            account["nickname"].as_str().unwrap_or("未命名"),
+            count(account, "level")
+        )];
+        let six_star = match account["sixStar"].as_i64() {
+            Some(six) => format!("六星 {six}、"),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "干员 {}（{six_star}精英二 {}）· 已通关 {} 关 · 可导出录像 {} 关",
+            count(account, "operators"),
+            count(account, "elite2"),
+            count(account, "clearedStages"),
+            count(account, "replayStages")
+        ));
+        if let Some(pools) = value["gacha"].as_array() {
+            for pool in pools.iter().filter(|pool| pool["open"] == true).take(3) {
+                lines.push(format!(
+                    "卡池 {} · 已抽 {}{}",
+                    pool["name"].as_str().unwrap_or("—"),
+                    count(pool, "pulls"),
+                    pity(pool)
+                ));
+            }
+        }
+        if let Some(path) = value["syncData"].as_str() {
+            lines.push(format!("账号数据已保存到 {path}"));
+        }
+        Ok(lines)
+    }
+
+    pub(crate) fn receive_official_pools(&mut self, value: &Value) -> Result<Vec<String>> {
+        ensure!(value["kind"] == "pools", "卡池导出结果不可识别");
+        let pools = value["pools"]
+            .as_array()
+            .context("卡池导出结果缺少卡池列表")?;
+        ensure!(!pools.is_empty(), "官服没有返回可用卡池");
+        self.official.pools = Some(value.clone());
+        self.official.feedback = None;
+        let mut lines = vec![format!("已导出 {} 个卡池详情", pools.len())];
+        for pool in pools {
+            lines.push(format!(
+                "{} · 开放至 {}",
+                pool["name"].as_str().unwrap_or("—"),
+                time_label(count(pool, "endTs"))
+            ));
+        }
+        if let Some(path) = value["path"].as_str() {
+            lines.push(format!("卡池详情已保存到 {path}"));
+        }
+        Ok(lines)
+    }
+
+    pub(crate) fn receive_official_replay(&mut self, value: &Value) -> Result<Vec<String>> {
+        ensure!(value["kind"] == "replay", "录像导出结果不可识别");
+        let native = value["nativeFile"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .context("录像导出结果缺少文件")?;
+        let journal = value["journalFile"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .context("录像导出结果缺少 Journal")?;
+        ensure!(Path::new(native).is_file(), "录像文件没有生成");
+        ensure!(Path::new(journal).is_file(), "录像 Journal 没有生成");
+        self.official.replay = Some(value.clone());
+        self.official.feedback = None;
+        Ok(vec![
+            format!(
+                "已导出 {} 的录像 · {} 名干员 · {:.1} KiB",
+                value["stage"].as_str().unwrap_or("—"),
+                count(value, "squad"),
+                count(value, "bytes") as f64 / 1024.
+            ),
+            format!("原生录像 {native}"),
+            format!("Journal {journal}"),
+        ])
+    }
+
+    pub(crate) fn flush_official_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.official.clear_password) {
+            return;
+        }
+        self.official
+            .password
+            .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+    }
+
+    pub(crate) fn render_official(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.tasks.busy();
+        let p = self.appearance.palette();
+        let signed_in = self.official.signed_in();
+        let ready = !self.value(Field::OfficialPhone, cx).is_empty()
+            && !self
+                .field(Field::OfficialPassword)
+                .read(cx)
+                .value()
+                .is_empty();
+
+        let mut login = card(
+            cx,
+            "官服账号",
+            "用手机号密码登录鹰角账号，只读取账号数据、卡池和录像。密码只在本次登录使用，不写入磁盘；不会领奖、结算或修改账号。",
+        )
+        .child(self.row("手机号", Field::OfficialPhone, None, cx))
+        .child(self.row("密码", Field::OfficialPassword, None, cx))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button("official-login", "登录并读取账号", true, !busy && ready).on_click(
+                        cx.listener(|this, _, _, cx| this.official_login(cx)),
+                    ),
+                )
+                .when(signed_in, |row| {
+                    row.child(
+                        button("official-refresh", "刷新账号数据", false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.official_refresh(cx))),
+                    )
+                    .child(
+                        button("official-sign-out", "退出登录", false, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.official_sign_out(cx))),
+                    )
+                }),
+        );
+        login = login.child(match &self.official.session {
+            Some(session) => div().text_sm().child(format!(
+                "已登录 UID {} · 客户端 {} · 资源 {} · 上次登录 {}",
+                masked_uid(&session.uid),
+                session.client,
+                session.assets,
+                time_label(session.logged_in_at)
+            )),
+            None => div()
+                .text_sm()
+                .text_color(p.muted)
+                .child("尚未登录。登录成功后这里显示账号概况、卡池保底和可导出的录像。"),
+        });
+        if let Some(feedback) = &self.official.feedback {
+            login = login.child(div().text_sm().text_color(p.warning).child(feedback.clone()));
+        }
+
+        let mut view = div().flex().flex_col().gap_3().child(login);
+        let Some(account) = &self.official.account else {
+            return view.child(
+                div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(if signed_in {
+                        "本机会话仍可用：点「刷新账号数据」重新读取，不必再输密码。"
+                    } else {
+                        "登录后可以：把官服存档导入本机私服、导出当前卡池详情、导出任意关卡的原生录像。"
+                    }),
+            );
+        };
+
+        let stats = account.get("account").cloned().unwrap_or_else(|| account.clone());
+        let save = card(
+            cx,
+            "官服存档",
+            "整档写入本机私服的一个 UID。导入前先退出游戏，覆盖时会自动备份；预览与确认沿用「备份与导入」页。",
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children([
+                    format!("等级 {}", count(&stats, "level")),
+                    format!(
+                        "干员 {}（精英二 {}）",
+                        count(&stats, "operators"),
+                        count(&stats, "elite2")
+                    ),
+                    format!("已通关 {} 关", count(&stats, "clearedStages")),
+                    format!("龙门币 {}", count(&stats, "gold")),
+                    format!("合成玉 {}", count(&stats, "orundum")),
+                    format!("至纯源石 {}", count(&stats, "originium")),
+                    format!(
+                        "理智 {}/{}",
+                        count(&stats, "ap"),
+                        count(&stats, "maxAp")
+                    ),
+                ])
+                .map(|text| {
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .text_sm()
+                        .bg(p.selected)
+                        .child(text)
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button("official-to-saves", "到存档页导入", true, !busy).on_click(
+                        cx.listener(|this, _, window, cx| this.official_open_in_saves(window, cx)),
+                    ),
+                )
+                .child(
+                    button("official-reveal", "打开账号目录", false, !busy).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            if let Ok(dir) = directory(&this.repo) {
+                                cx.reveal_path(&dir);
+                            }
+                        }),
+                    ),
+                ),
+        );
+
+        let pools = card(
+            cx,
+            "卡池",
+            "官方没有逐抽历史接口，这里只有保底计数。导出的是本机私服卡池详情的来源，需在资源准备时带上官服会话才会写进资源。",
+        );
+        let pools = match account["gacha"].as_array() {
+            Some(list) if !list.is_empty() => {
+                let mut card = pools;
+                for pool in list.iter().take(6) {
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_sm()
+                                    .child(pool["name"].as_str().unwrap_or("—").to_owned()),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.muted)
+                                    .child(format!(
+                                        "{}已抽 {}{}",
+                                        match pool["open"].as_bool() {
+                                            Some(true) => "开放中 · ",
+                                            Some(false) => "已结束 · ",
+                                            None => "",
+                                        },
+                                        count(pool, "pulls"),
+                                        pity(pool)
+                                    )),
+                            ),
+                    );
+                }
+                card
+            }
+            _ => pools.child(
+                div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child("这次同步没有卡池保底记录。"),
+            ),
+        };
+        let pools = pools.child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button("official-pools", "导出当前卡池详情", true, !busy).on_click(
+                        cx.listener(|this, _, _, cx| this.official_pools(cx)),
+                    ),
+                )
+                .when_some(
+                    self.official
+                        .pools
+                        .as_ref()
+                        .and_then(|value| value["path"].as_str()),
+                    |row, path| {
+                        row.child(
+                            div()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_sm()
+                                .text_color(p.muted)
+                                .child(path.to_owned()),
+                        )
+                    },
+                ),
+        );
+
+        let mut replay = card(
+            cx,
+            "录像",
+            "向官服请求该关已保存的原生录像，导出 ZIP 与其中的 Journal；不会提交结算，也不会上传录像。",
+        )
+        .child(self.row("关卡", Field::OfficialStage, None, cx))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(button("official-replay", "导出录像", true, !busy).on_click(
+                    cx.listener(|this, _, _, cx| this.official_replay(cx)),
+                ))
+                .when(self.official.replay.is_some(), |row| {
+                    row.child(
+                        button("official-to-replay", "在回放检查中打开", false, !busy).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.official_open_in_replay(window, cx)
+                            }),
+                        ),
+                    )
+                }),
+        );
+        if let Some(stages) = account["replays"].as_array().filter(|list| !list.is_empty()) {
+            replay = replay
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "官服有录像的关卡（共 {} 关，点选填入）：",
+                            count(account, "stageCount")
+                        )),
+                )
+                .child(
+                    div()
+                        .id("official-replay-stages")
+                        .max_h(px(96.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(stages.iter().enumerate().map(|(index, stage)| {
+                            let id = stage["stageId"].as_str().unwrap_or("").to_owned();
+                            let code = stage["code"].as_str().unwrap_or("—").to_owned();
+                            Button::new(("official-stage", index))
+                                .label(code)
+                                .ghost()
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.official_pick_stage(id.clone(), window, cx)
+                                }))
+                        })),
+                );
+        }
+
+        view = view.child(save).child(pools).child(replay);
+        view
+    }
+}
+
+fn pity(pool: &Value) -> String {
+    match pool["attain6Count"].as_i64() {
+        Some(count) => format!(" · 距 6★ {} 抽", (99 - count).max(0)),
+        None => String::new(),
+    }
+}

@@ -3,6 +3,7 @@
 mod bundles;
 mod custom_content;
 mod hex;
+mod official;
 mod package;
 mod tables;
 mod update;
@@ -33,6 +34,11 @@ enum Cmd {
         /// 定时检查间隔（秒）；不指定则执行一次。失败保留当前发布并等待下一轮。
         #[arg(long, value_parser = clap::value_parser!(u64).range(60..))]
         watch: Option<u64>,
+    },
+    /// 官服账号：手机号密码登录、导出卡池详情与战斗录像（只读）
+    Official {
+        #[command(subcommand)]
+        command: official::Command,
     },
     /// 只校验资源更新器配置，不下载、不读凭据、不写资源库。
     CheckConfig {
@@ -106,6 +112,7 @@ fn main() -> Result<()> {
     match args.cmd {
         Cmd::CustomContent { command } => custom_content::run(command),
         Cmd::Update { config, watch } => update::run(&config, watch),
+        Cmd::Official { command } => official::run(command),
         Cmd::CheckConfig { config } => update::check_config(&config),
         Cmd::Prepare {
             config,

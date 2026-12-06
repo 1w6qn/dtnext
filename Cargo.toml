@@ -63,6 +63,7 @@ signature = "2"
 base64 = "0.22"
 hex = "0.4"
 rand = "0.8"
+sha1 = "0.10"
 
 [profile.dev.package.il2cpp-metadata]
 # 元数据/PE 解析是 CPU 密集的：debug 构建下 `find-fields`/`find-returns` 这种遍历

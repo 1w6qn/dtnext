@@ -38,7 +38,27 @@
 
 ## 官服存档导入
 
-### 通过账号密码登录导入
+### 桌面「官服账号」页（手机号密码直连官服）
+
+「官服账号」页用手机号密码向官服换一次只读会话，再读取 `/account/syncData`，不需要运行游戏或安装客户端桥。读取到的账号数据写入 `run/native-gpui/official/syncData.json`，会话写入同目录的 `session.json`；密码只经环境变量交给子进程，不写入磁盘、不进入命令行与日志，登录成功后输入框即清空。页面上依次可以：
+
+- 用「到存档页导入」把刚读取的存档带进「备份与导入」，由原有预览、覆盖前备份和确认流程写入目标私服 UID（语义见下文「从已有 JSON 导入」）。
+- 查看当前卡池与自己的保底计数（官方没有逐抽历史接口），并用「导出当前卡池详情」把开放池的 `getPoolDetail` 结果写到 `run/native-gpui/official/gacha/gacha_detail_table.json`；该快照是[资源更新](resource-updates.md#可选官服会话同步)里卡池详情的来源。
+- 用「导出录像」向 `/quest/getBattleReplay` 取某一关已保存的原生录像，写出 `BattleReplay.zip` 与 `default_entry` 里的 Journal JSON，可直接在「回放检查」打开。
+
+会话失效时用「刷新账号数据」重读，不必再输密码；「退出登录」删除本机会话与账号数据。对应命令（密码走环境变量）：
+
+```powershell
+$env:DTNEXT_OFFICIAL_PASSWORD = '...'
+data-package official login  --phone <手机号> --out run/native-gpui/official --package data/resources/releases/<id>/pkg/<hash>
+data-package official sync   --session run/native-gpui/official/session.json --out run/native-gpui/official --package <同上>
+data-package official pools  --session run/native-gpui/official/session.json --package <同上> --out run/native-gpui/official
+data-package official replay --session run/native-gpui/official/session.json --stage 1-7 --out run/native-gpui/official/replays/1-7
+```
+
+这些命令只发只读请求：不结算、不领奖、不改账号状态。协议与端点依据 checkin 的三段登录（手机号密码 → OAuth → u8 getToken → `/account/login`）。官服只接受手机号密码登录；扫码或短信验证码登录仍需下面的客户端桥路径。
+
+### 用客户端桥导入（游戏内登录）
 
 先用 `scripts/start-client.ps1 -Mode Private -EnableSaveImport` 启动本机私服和装有本项目桥的 PC 客户端。首次使用须让脚本构建新版桥。用 F8 切换到官服，停在原生登录界面，然后在仓库根目录运行：
 
@@ -47,6 +67,8 @@ pwsh -NoProfile -File scripts/import-official-save.ps1 -Uid 1
 ```
 
 看到登录提示后，在游戏的官方登录界面输入账号密码，完成客户端要求的验证并进入大厅。脚本预览本次登录取得的玩家存档，输入 `IMPORT` 后写入所选私服 UID。切回私服并登录即可加载。密码和验证只在官方客户端处理，脚本通过本机管理面提交玩家存档。使用其他 `WorkDir` 启动私服时，通过 `-LaunchPath` 指定对应的 `launch.state.json`。
+
+「玩法工具 → 战斗求解／回放检查」的官服导入卡片走同一条桥路径，用于扫码登录，或需要读取本次刚在游戏中打开的那份录像时。
 
 ### 从已有 JSON 导入
 

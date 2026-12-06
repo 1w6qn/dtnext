@@ -83,7 +83,9 @@ impl Desktop {
 impl Page {
     pub(crate) fn section(self) -> Self {
         match self {
-            Self::Launch | Self::History | Self::Settings | Self::SaveLibrary => self,
+            Self::Launch | Self::History | Self::Settings | Self::SaveLibrary | Self::Official => {
+                self
+            }
             Self::Backups
             | Self::Server
             | Self::Releases
@@ -100,6 +102,7 @@ impl Page {
             Self::History => "历史活动",
             Self::Backups => "备份与导入",
             Self::SaveLibrary => "存档",
+            Self::Official => "官服账号",
             Self::Tools => "玩法工具",
             Self::Solve => "战斗求解",
             Self::Replay => "回放检查",
@@ -405,7 +408,8 @@ impl Desktop {
 }
 
 impl Render for Desktop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.flush_official_password(window, cx);
         let main = match self.page {
             Page::Launch => self.render_launch(cx),
             Page::Tools => self.tools_home(cx),
@@ -418,6 +422,7 @@ impl Render for Desktop {
             Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),
             Page::SaveLibrary => self.render_save_library(cx),
+            Page::Official => self.render_official(cx),
             Page::Client => div()
                 .flex()
                 .flex_col()
@@ -452,7 +457,7 @@ impl Render for Desktop {
                     .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
             )
             .children(
-                [Page::Launch, Page::SaveLibrary, Page::History, Page::Tools]
+                [Page::Launch, Page::SaveLibrary, Page::Official, Page::History, Page::Tools]
                     .into_iter()
                     .enumerate()
                     .map(|(index, page)| {
