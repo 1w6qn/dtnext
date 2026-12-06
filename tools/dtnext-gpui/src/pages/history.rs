@@ -342,7 +342,8 @@ impl Desktop {
         }
         let result = (|| -> Result<_> {
             let (p, verified) = self.verified_history(cx)?;
-            let game = self.value(Field::GameDir, cx);
+            let input = self.value(Field::GameDir, cx);
+            let game = self.launch.checked_directory(&input).unwrap_or(input);
             let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
             cmd.args([
                 "-EnterActivity",
