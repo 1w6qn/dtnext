@@ -64,7 +64,10 @@ try {
         }
     }
     if (-not $BuildOnly -and -not $Check) {
-        if ($History) { & $bin --history } else { & $bin }
-        exit $LASTEXITCODE
+        $options = @{ FilePath = $bin; WorkingDirectory = $repo; PassThru = $true }
+        if ($History) { $options.ArgumentList = '--history' }
+        $process = Start-Process @options
+        $process.WaitForExit()
+        exit $process.ExitCode
     }
 } finally { Pop-Location }

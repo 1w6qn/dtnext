@@ -1,4 +1,4 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod appearance;
 mod backend;
@@ -666,6 +666,42 @@ fn find_repo() -> Result<PathBuf> {
 }
 
 fn main() -> Result<()> {
+    let diagnostic = std::env::args()
+        .nth(1)
+        .is_some_and(|arg| arg.starts_with("--smoke-"));
+    let result = run();
+    #[cfg(windows)]
+    if !diagnostic {
+        if let Err(error) = result {
+            show_startup_error(&format!("{error:#}"));
+            return Err(error);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = diagnostic;
+    result
+}
+
+#[cfg(windows)]
+fn show_startup_error(message: &str) {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            owner: *mut c_void,
+            text: *const u16,
+            title: *const u16,
+            flags: u32,
+        ) -> i32;
+    }
+    let message: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "DoctorateNext · 启动失败".encode_utf16().chain([0]).collect();
+    // The strings remain alive for the synchronous dialog; no main window exists yet.
+    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), 0x10) };
+}
+
+fn run() -> Result<()> {
     let repo = find_repo()?;
     let smoke = Smoke::parse()?;
     let history_entry = std::env::args()
@@ -745,12 +781,19 @@ fn main() -> Result<()> {
             );
             if let Err(e) = result {
                 result_flag.store(true, Ordering::Relaxed);
-                eprintln!("打开 GPUI 控制台失败：{e:#}");
+                if testing {
+                    eprintln!("打开 GPUI 控制台失败：{e:#}");
+                } else {
+                    #[cfg(windows)]
+                    show_startup_error(&format!("打开桌面窗口失败：{e:#}"));
+                }
                 cx.quit();
             } else if !testing {
                 cx.activate(true);
             }
         });
-    ensure!(!failed.load(Ordering::Relaxed), "GPUI 启动或冒烟验证失败");
+    if failed.load(Ordering::Relaxed) {
+        std::process::exit(1);
+    }
     Ok(())
 }

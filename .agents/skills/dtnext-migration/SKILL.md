@@ -9,7 +9,7 @@ description: 用于 DoctorateNext 的 Windows GPUI 桌面功能迁移、替代�
 
 ## 接入现有入口
 
-- 日常入口是 `start-gui.cmd`，经 `scripts/start-gpui.ps1` 启动 GPUI。独立历史入口是 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode History`。两者共用历史页面，入口决定默认槽目录。
+- 日常入口是 `start-gui.vbs`，无控制台启动 GPUI；开发参数和构建日志仍使用 `start-gui.cmd`。独立历史入口是 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode History`。两者共用历史页面，入口决定默认槽目录。
 - 在 `tools/dtnext-gpui/src/pages/` 找对应页面，沿页面操作查到 `scripts/gpui/`、共享启动脚本或管理 API。复用已有操作及回执；后台任务接入 `tools/dtnext-gpui/src/tasks.rs`，让用户切页后仍能查看结果。玩家写入沿管理接口进入分片与 WAL。
 - 删除替代实现前，按原命令、脚本名或参数查直接调用、启动脚本分派、构建清单和文档示例。将仍在使用的入口接到新路径，同时移除只供旧路径使用的代码、依赖和说明。旧界面的名字也可能是现存数据目录名，先核对调用方再改路径。
 
