@@ -17,6 +17,7 @@ impl AssetSource for GameAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let art = match path {
             "game-ui/play.svg" => "<path fill='currentColor' d='M11 6v28l25-14z'/>",
+            "game-ui/save.svg" => "<path d='M7 9h20l6 6v17H7zM13 9v9h14V9M13 32V23h14v9'/>",
             "game-ui/history.svg" => {
                 "<path d='M8 10h24v23H8zM8 17h24M14 7v7m12-7v7m-12 9h3m6 0h3m-12 5h3'/>"
             }

@@ -7,6 +7,7 @@ mod game_ui;
 mod log_view;
 mod pages;
 mod reports;
+mod save_profiles;
 mod service;
 mod smoke;
 mod tasks;
@@ -47,6 +48,7 @@ enum Page {
     Maintenance,
     Versions,
     Backups,
+    SaveLibrary,
     Client,
     Server,
     Settings,
@@ -103,7 +105,8 @@ struct Desktop {
     service: Option<service::LocalService>,
     service_log: Option<PathBuf>,
     service_status: String,
-    maxed: bool,
+    profiles: save_profiles::Profiles,
+    profile_error: Option<String>,
     allow_save_writes: bool,
     saves: pages::saves::SavesPage,
     game_port: Entity<InputState>,
@@ -175,6 +178,11 @@ impl Desktop {
         let custom = appearance::load_custom(&repo);
         let releases = repo.join("data/resources");
         let empty = String::new();
+        let prefer_maxed = launch_value("MAXED") == "1";
+        let (profiles, profile_error) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
+            Ok(profiles) => (profiles, None),
+            Err(error) => (save_profiles::Profiles::defaults(prefer_maxed), Some(format!("{error:#}"))),
+        };
         let mut this = Self {
             appearance,
             appearance_error: false,
@@ -196,7 +204,8 @@ impl Desktop {
             service: None,
             service_log: None,
             service_status: "未启动".into(),
-            maxed: launch_value("MAXED") == "1",
+            profiles,
+            profile_error,
             allow_save_writes: false,
             saves: pages::saves::SavesPage::new(window, cx),
             game_port: input(
@@ -585,12 +594,18 @@ impl Desktop {
             let regulation = (!value.is_empty())
                 .then(|| backend::local(&value))
                 .transpose()?;
+            ensure!(self.profile_error.is_none(), "存档库未能加载，请先查看存档页");
+            let slot = self.profiles.active();
+            let _catalog_lease = save_profiles::Profiles::catalog_lock(&self.repo)?;
+            let disk = save_profiles::Profiles::load(&self.repo, slot.template.maxed())?;
+            ensure!(disk.slots.iter().any(|s| s.id == slot.id && !s.removed),
+                "此存档已从列表移除，请重新打开控制台");
             service::LocalService::start(
                 &self.repo,
                 self.release()?,
                 game,
                 manage,
-                self.maxed,
+                slot,
                 regulation.as_deref(),
                 self.allow_save_writes,
             )

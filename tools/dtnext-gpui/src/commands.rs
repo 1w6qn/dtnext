@@ -158,11 +158,14 @@ impl Desktop {
         if self.tasks.busy() || self.service.is_some() {
             return;
         }
+        if !self.profiles.active().legacy() || self.profile_error.is_some() {
+            return;
+        }
         self.task_details = true;
         let result = (|| -> Result<_> {
             let mut cmd = backend::desktop_script(&self.repo, "gpui/profile-copy.ps1")?;
             cmd.args(["-SourceKind", kind, "-ReleaseId", release]);
-            if self.maxed {
+            if self.profiles.active().template.maxed() {
                 cmd.arg("-Maxed");
             }
             Ok(TaskCommand::mutation(

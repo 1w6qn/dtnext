@@ -298,7 +298,7 @@ impl Desktop {
         let p = self.appearance.palette();
         let service = self.service.as_ref();
         let idle = service.is_none() && !self.tasks.busy();
-        let profile = crate::pages::saves::profile_name(self.maxed);
+        let profile = &self.profiles.active().name;
         let summary = div().flex().flex_wrap().gap_2();
         let summary = if let Some(s) = service {
             summary
