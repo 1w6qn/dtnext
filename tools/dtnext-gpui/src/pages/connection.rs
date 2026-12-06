@@ -550,6 +550,13 @@ impl Desktop {
             .flex_col()
             .gap_2()
             .child(title)
+            .when(local, |d| d.child(
+                div().flex().flex_wrap().items_center().gap_2()
+                    .child(div().text_sm().text_color(p.muted).child("本机存档"))
+                    .child(self.save_profile_buttons(cx))
+                    .child(button("launch-save-overview", "查看存档", false, !busy)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))))
+            ))
             .child(
                 div()
                     .flex()

@@ -10,7 +10,7 @@ pub mod wal;
 pub use aux_store::AuxStore;
 pub use config_store::{ConfigStore, ConfigWrite};
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
-pub use redb_backend::PLAYER_DB_FILE;
+pub use redb_backend::{PLAYER_DB_FILE, read_player_snapshot};
 
 /// 缺行表示没有基线，已存在的序号必须是完整的 8 字节小端整数。
 pub fn decode_seq(row: Option<&[u8]>) -> anyhow::Result<Option<u64>> {

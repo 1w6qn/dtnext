@@ -67,6 +67,33 @@ pub(super) fn open_database(
     Ok(db)
 }
 
+
+/// Read only the requested committed partition rows, without taking a write transaction
+/// or opening the shard WAL. A running writer or an unclean database can reject this.
+pub fn read_player_snapshot(
+    path: &Path,
+    uid: &str,
+    requested: &[&str],
+) -> Result<Option<crate::PlayerSnapshot>> {
+    let db = redb::ReadOnlyDatabase::open(path).context("无法只读打开存档快照；若有服务占用，请先正常停服")?;
+    let txn = db.begin_read()?;
+    let meta = txn.open_table(PLAYER_META)?;
+    let Some(seq) = decode_seq(meta.get(uid)?.as_ref().map(|value| value.value()))? else {
+        return Ok(None);
+    };
+    let table = txn.open_table(PARTS)?;
+    let mut rows = Vec::new();
+    for &name in requested {
+        let key = part_key(uid, name);
+        if let Some(value) = table.get(key.as_str())? {
+            let bytes = value.value();
+            anyhow::ensure!(bytes.len() <= 8 * 1024 * 1024, "存档分区超过读取限制");
+            rows.push((name.to_owned(), bytes.to_vec()));
+        }
+    }
+    Ok(Some((seq, rows)))
+}
+
 pub(super) struct RedbPlayer {
     pub(super) aux: AuxStore,
 }

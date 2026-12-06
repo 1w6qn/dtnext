@@ -298,7 +298,7 @@ impl Desktop {
         let p = self.appearance.palette();
         let service = self.service.as_ref();
         let idle = service.is_none() && !self.tasks.busy();
-        let profile = if self.maxed { "满配测试" } else { "普通" };
+        let profile = crate::pages::saves::profile_name(self.maxed);
         let summary = div().flex().flex_wrap().gap_2();
         let summary = if let Some(s) = service {
             summary
@@ -361,7 +361,7 @@ impl Desktop {
                     .gap_2()
                     .child(
                         button("server-backups", "存档管理", false, true)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Backups, cx))),
+                            .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))),
                     )
                     .child(
                         button("server-resources", "管理本机资源", false, idle)
