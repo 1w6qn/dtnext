@@ -5,6 +5,7 @@ mod custom_content;
 mod hex;
 mod official;
 mod package;
+mod story;
 mod tables;
 mod update;
 
@@ -22,6 +23,8 @@ struct Args {
 
 #[derive(Debug, Subcommand)]
 enum Cmd {
+    /// 读取本机游戏剧情。
+    Story { #[command(subcommand)] command: story::Command },
     /// 初始化、检查和导出自定义内容工程。
     CustomContent {
         #[command(subcommand)]
@@ -110,6 +113,7 @@ enum Cmd {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
+        Cmd::Story { command } => story::run(command),
         Cmd::CustomContent { command } => custom_content::run(command),
         Cmd::Update { config, watch } => update::run(&config, watch),
         Cmd::Official { command } => official::run(command),

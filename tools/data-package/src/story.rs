@@ -1,0 +1,514 @@
+//! Read installed AVG TextAssets without opening the client or writing to the installation.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::Subcommand;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
+const MAX_BUNDLE: u64 = 64 * 1024 * 1024;
+const MAX_STORY: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// 列出本机已安装资源里的剧情。
+    List {
+        #[arg(long)]
+        game_dir: PathBuf,
+        /// 按剧情 ID 或关卡编号筛选。
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// 阅读单条剧情；默认输出整理后的对白与旁白。
+    Read {
+        #[arg(long)]
+        game_dir: PathBuf,
+        #[arg(long)]
+        id: String,
+        /// list 返回的可选资源包定位信息。
+        #[arg(long)]
+        bundle: Option<String>,
+        /// 不整理对白，保留原始 AVG 脚本。
+        #[arg(long)]
+        raw: bool,
+        /// 只输出文本，便于重定向到用户选择的位置。
+        #[arg(long)]
+        plain: bool,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    version_id: String,
+    ab_infos: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    name: String,
+    ab_size: u64,
+    #[serde(default)]
+    md5: String,
+}
+
+struct Bundle {
+    path: PathBuf,
+    length: u64,
+    hot: bool,
+}
+
+struct Inventory {
+    root: PathBuf,
+    manifest_path: PathBuf,
+    manifest_bytes: Vec<u8>,
+    version_id: String,
+    bundles: BTreeMap<String, Bundle>,
+    missing_bundles: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Story<'a> {
+    id: &'a str,
+    category: &'static str,
+    bundle: &'a str,
+    bytes: usize,
+}
+
+fn read_local(root: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let path = path.canonicalize()?;
+    ensure!(path.starts_with(root), "资源文件越过游戏安装目录");
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.len() <= limit,
+        "资源文件不是普通文件或超过大小限制"
+    );
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "资源超过大小限制");
+    Ok(bytes)
+}
+
+fn anonymous(name: &str) -> Option<&str> {
+    let file = name.strip_prefix("anon/")?;
+    let stem = file.strip_suffix(".bin")?;
+    (stem.len() == 32 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(file)
+}
+
+impl Inventory {
+    fn open(game: &Path) -> Result<Self> {
+        let root = game.canonicalize().context("找不到游戏安装目录")?;
+        ensure!(
+            root.join("Arknights.exe").is_file(),
+            "请选择包含 Arknights.exe 的游戏安装目录"
+        );
+        let base = root.join("Arknights_Data/StreamingAssets/AB/Windows");
+        let hot = root.join("Arknights_Data/PersistentData/Bundles");
+        let base_path = base.join("hot_update_list.json");
+        let hot_path = hot.join("hot_update_list.json");
+        let base_bytes =
+            read_local(&root, &base_path, MAX_MANIFEST).context("无法读取游戏安装资源清单")?;
+        let factory: Manifest =
+            serde_json::from_slice(&base_bytes).context("游戏安装资源清单格式无效")?;
+        let (manifest_path, manifest_bytes, active, prefer_hot) = match hot_path.symlink_metadata()
+        {
+            Ok(_) => {
+                let bytes =
+                    read_local(&root, &hot_path, MAX_MANIFEST).context("无法读取热更新资源清单")?;
+                let list: Manifest =
+                    serde_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
+                (hot_path, bytes, list, true)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let list: Manifest = serde_json::from_slice(&base_bytes)?;
+                (base_path, base_bytes, list, false)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let factory: BTreeMap<_, _> = factory
+            .ab_infos
+            .iter()
+            .filter_map(|entry| Some((anonymous(&entry.name)?, entry)))
+            .collect();
+        let mut bundles = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let mut missing_bundles = 0;
+        for entry in &active.ab_infos {
+            let Some(name) = anonymous(&entry.name) else {
+                continue;
+            };
+            ensure!(seen.insert(name), "资源清单中存在重复的匿名资源包");
+            ensure!(seen.len() <= 4096, "匿名资源包数量超过限制");
+            let locate = |dir: &Path| {
+                let file = dir.join("anon").join(name).canonicalize().ok()?;
+                let meta = file.metadata().ok()?;
+                (file.starts_with(&root)
+                    && meta.is_file()
+                    && meta.len() == entry.ab_size
+                    && (1..=MAX_BUNDLE).contains(&entry.ab_size))
+                .then_some(file)
+            };
+            let local = prefer_hot
+                .then(|| locate(&hot))
+                .flatten()
+                .map(|p| (p, true))
+                .or_else(|| {
+                    let old = factory.get(name)?;
+                    if !prefer_hot
+                        || (!entry.md5.is_empty()
+                            && old.md5 == entry.md5
+                            && old.ab_size == entry.ab_size)
+                    {
+                        locate(&base).map(|p| (p, false))
+                    } else {
+                        None
+                    }
+                });
+            if let Some((path, hot)) = local {
+                bundles.insert(
+                    name.to_owned(),
+                    Bundle {
+                        path,
+                        length: entry.ab_size,
+                        hot,
+                    },
+                );
+            } else {
+                missing_bundles += 1;
+            }
+        }
+        ensure!(
+            !bundles.is_empty(),
+            "没有可读取的本机资源包，请先完成游戏资源更新"
+        );
+        Ok(Self {
+            root,
+            manifest_path,
+            manifest_bytes,
+            version_id: active.version_id,
+            bundles,
+            missing_bundles,
+        })
+    }
+
+    fn verify_manifest(&self) -> Result<()> {
+        ensure!(
+            read_local(&self.root, &self.manifest_path, MAX_MANIFEST)? == self.manifest_bytes,
+            "游戏资源正在更新，更新结束后请重试"
+        );
+        Ok(())
+    }
+
+    fn assets(&self, bundle: &Bundle) -> Result<Vec<dtnext_unityfs::TextAsset>> {
+        let bytes = read_local(&self.root, &bundle.path, MAX_BUNDLE)
+            .with_context(|| format!("无法读取本机资源包 {}", bundle.path.display()))?;
+        ensure!(
+            bytes.len() as u64 == bundle.length,
+            "资源文件大小已变化，请重新载入目录"
+        );
+        // Anonymous table, level and AVG bundles share the same container; only valid AVG text is shown.
+        dtnext_unityfs::extract_text_assets(&bytes)
+    }
+
+    fn ordered(&self) -> Vec<(&String, &Bundle)> {
+        let mut entries: Vec<_> = self.bundles.iter().collect();
+        entries
+            .sort_by_key(|(name, bundle)| (!bundle.hot, std::cmp::Reverse(bundle.length), *name));
+        entries
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'-' | b'#' | b'.'))
+}
+
+fn category(id: &str) -> &'static str {
+    let id = id.to_ascii_lowercase();
+    let short = id.strip_prefix("level_").unwrap_or(&id);
+    if short.starts_with("main_") || short.starts_with("sub_") {
+        "主线"
+    } else if short.starts_with("act") {
+        "活动"
+    } else if short.starts_with("memory_") || short.starts_with("story_") {
+        "回顾与密录"
+    } else if short.starts_with("training_") || short.starts_with("mechanism_") {
+        "教学"
+    } else if short.starts_with("rogue") || short.starts_with("sandbox") {
+        "玩法"
+    } else {
+        "其他"
+    }
+}
+
+fn script(asset: &dtnext_unityfs::TextAsset) -> Option<&str> {
+    if !valid_id(&asset.name) || asset.script.len() > MAX_STORY {
+        return None;
+    }
+    let text = std::str::from_utf8(&asset.script).ok()?;
+    let meaningful = text.trim_start_matches('\u{feff}').trim_start();
+    let structured = meaningful.starts_with('[')
+        && meaningful.lines().take(12).any(|line| {
+            let line = line.trim_start().to_ascii_lowercase();
+            [
+                "[header",
+                "[dialog",
+                "[name=",
+                "[background",
+                "[charslot",
+                "[blocker",
+                "[decision",
+            ]
+            .iter()
+            .any(|tag| line.starts_with(tag))
+        });
+    (structured
+        && !text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t')))
+    .then_some(text)
+}
+
+fn cue_end(line: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, ch) in line.char_indices().skip(1) {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+        } else if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        } else if ch == ']' {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn attribute<'a>(cue: &'a str, key: &str) -> Option<&'a str> {
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, ch) in cue.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        }
+        if ch != '=' {
+            continue;
+        }
+        let lhs = cue[..i].trim_end();
+        let start = lhs
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| !ch.is_ascii_alphanumeric() && *ch != '_')
+            .map_or(0, |(i, ch)| i + ch.len_utf8());
+        if !lhs[start..].eq_ignore_ascii_case(key) {
+            continue;
+        }
+        let data = cue[i + 1..].trim_start();
+        let q = data.chars().next()?;
+        if !matches!(q, '"' | '\'') {
+            continue;
+        }
+        let mut escaped = false;
+        for (end, ch) in data[1..].char_indices() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                return Some(&data[1..1 + end]);
+            }
+        }
+    }
+    None
+}
+
+fn transcript(text: &str) -> String {
+    let mut view = String::new();
+    for line in text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if let Some(end) = line.starts_with('[').then(|| cue_end(line)).flatten() {
+            let cue = &line[1..end];
+            let key = cue
+                .split(|ch: char| ch == '(' || ch == '=' || ch.is_whitespace())
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let body = line[end + 1..].trim();
+            match key.as_str() {
+                "name" => {
+                    if let (Some(speaker), false) = (attribute(cue, "name"), body.is_empty()) {
+                        view.push_str(speaker);
+                        view.push_str("：");
+                    }
+                }
+                "decision" => {
+                    if let Some(options) = attribute(cue, "options") {
+                        view.push_str("【选项】");
+                        view.push_str(&options.replace(';', " / "));
+                        view.push('\n');
+                    }
+                }
+                "predicate" => {
+                    if let Some(reference) =
+                        attribute(cue, "references").filter(|ref_| !ref_.is_empty())
+                    {
+                        view.push_str("【分支 ");
+                        view.push_str(reference);
+                        view.push_str("】\n");
+                    }
+                }
+                "header" => continue,
+                _ => {}
+            }
+            if !body.is_empty() {
+                view.push_str(body);
+                view.push('\n');
+            }
+        } else if !line.starts_with("//") {
+            view.push_str(line);
+            view.push('\n');
+        }
+    }
+    view
+}
+
+fn print_json(value: &serde_json::Value) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    out.write_all(b"\n")?;
+    Ok(())
+}
+
+pub(crate) fn run(command: Command) -> Result<()> {
+    match command {
+        Command::List { game_dir, search } => {
+            let inventory = Inventory::open(&game_dir)?;
+            let query = search.unwrap_or_default().trim().to_ascii_lowercase();
+            let mut stories = BTreeMap::new();
+            let mut unreadable_bundles = 0;
+            for (name, bundle) in inventory.ordered() {
+                match inventory.assets(bundle) {
+                    Ok(assets) => {
+                        for asset in assets.into_iter().filter(|a| {
+                            script(a).is_some() && a.name.to_ascii_lowercase().contains(&query)
+                        }) {
+                            let key = asset.name.clone();
+                            stories
+                                .entry(key)
+                                .or_insert((asset.name, name, asset.script.len()));
+                        }
+                    }
+                    Err(_) => unreadable_bundles += 1,
+                }
+            }
+            inventory.verify_manifest()?;
+            let stories: Vec<_> = stories
+                .values()
+                .map(|(id, bundle, bytes)| Story {
+                    id,
+                    category: category(id),
+                    bundle,
+                    bytes: *bytes,
+                })
+                .collect();
+            print_json(
+                &json!({"versionId":inventory.version_id,"stories":stories,"missingBundles":inventory.missing_bundles,"unreadableBundles":unreadable_bundles}),
+            )
+        }
+        Command::Read {
+            game_dir,
+            id,
+            bundle,
+            raw,
+            plain,
+        } => {
+            let id = id.trim();
+            ensure!(valid_id(id), "剧情 ID 格式不合法，请从列表选择");
+            let inventory = Inventory::open(&game_dir)?;
+            let entries = if let Some(name) = bundle.as_ref() {
+                vec![(
+                    name,
+                    inventory
+                        .bundles
+                        .get(name)
+                        .context("剧情资源包未安装或已更新，请重新读取目录")?,
+                )]
+            } else {
+                inventory.ordered()
+            };
+            let strict = bundle.is_some();
+            let mut match_ = None;
+            for (_, bundle) in entries {
+                let assets = match inventory.assets(bundle) {
+                    Ok(assets) => assets,
+                    Err(_) if !strict => continue,
+                    Err(error) => return Err(error),
+                };
+                if let Some(asset) = assets
+                    .into_iter()
+                    .find(|asset| asset.name.eq_ignore_ascii_case(id) && script(asset).is_some())
+                {
+                    match_ = Some(asset);
+                    break;
+                }
+            }
+            let Some(asset) = match_ else {
+                bail!("本机资源找不到剧情 {id}，请从目录选择或更新游戏资源");
+            };
+            inventory.verify_manifest()?;
+            let source = script(&asset).expect("verified AVG");
+            let view = if raw {
+                source.to_owned()
+            } else {
+                transcript(source)
+            };
+            if plain {
+                let mut out = std::io::stdout().lock();
+                out.write_all(view.as_bytes())?;
+                if !view.ends_with('\n') {
+                    out.write_all(b"\n")?;
+                }
+                Ok(())
+            } else {
+                print_json(
+                    &json!({"id":asset.name,"category":category(&asset.name),"text":view,"raw":raw,"versionId":inventory.version_id}),
+                )
+            }
+        }
+    }
+}
