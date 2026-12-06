@@ -393,6 +393,16 @@ impl Desktop {
                         button("server-backups", "存档管理", false, true)
                             .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))),
                     )
+                    .when(service.is_some_and(|server| !server.stopping), |row| {
+                        row.child(
+                            button("server-mail", "管理邮件 ↗", false, true)
+                                .on_click(cx.listener(|ui, _, _, cx| {
+                                    if let Some(server) = ui.service.as_ref().filter(|s| !s.stopping) {
+                                        cx.open_url(&format!("http://127.0.0.1:{}/console#players", server.manage_port));
+                                    }
+                                })),
+                        )
+                    })
                     .child(
                         button("server-resources", "管理本机资源", false, idle)
                             .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx))),

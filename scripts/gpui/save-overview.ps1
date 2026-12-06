@@ -34,6 +34,7 @@ try {
             $troop.squads.PSObject.Properties | Select-Object -First 32 | ForEach-Object {
                 $slot = $_
                 $members = [Collections.Generic.List[object]]::new()
+                $memberInstances = [Collections.Generic.List[object]]::new()
                 for ($i=0; $i -lt [Math]::Min(12, @($slot.Value.slots).Count); $i++) {
                     $member = $slot.Value.slots[$i]
                     $id = if ($member -and $member.charInstId -gt 0 -and $chars) {
@@ -41,8 +42,12 @@ try {
                         if ($record) { $record.Value.charId }
                     }
                     $members.Add($id)
+                    $instance = $null
+                    [ulong]$number = 0
+                    if ($member -and [ulong]::TryParse([string]$member.charInstId, [ref]$number) -and $number -gt 0) { $instance = $number }
+                    $memberInstances.Add($instance)
                 }
-                [ordered]@{id=$slot.Name;name=$slot.Value.name;members=$members.ToArray()}
+                [ordered]@{id=$slot.Name;name=$slot.Value.name;members=$members.ToArray();memberInstances=$memberInstances.ToArray()}
             }
         )
     }
@@ -50,16 +55,42 @@ try {
         if ($chars) {
             foreach ($row in ($chars.PSObject.Properties | Select-Object -First 600)) {
                 if ($row.Value.charId) {
-                    [ordered]@{id=$row.Value.charId;level=$row.Value.level;phase=$row.Value.evolvePhase}
+                    [ulong]$instance = 0
+                    $instanceId = if ([ulong]::TryParse($row.Name, [ref]$instance) -and $instance -gt 0) { $instance } else { $row.Value.instId }
+                    $profile = $row.Value
+                    if ($row.Value.currentTmpl -and $row.Value.tmpl) {
+                        $form = $row.Value.tmpl.PSObject.Properties[[string]$row.Value.currentTmpl]
+                        if ($form) { $profile = $form.Value }
+                    }
+                    $skills = @(($profile.skills ?? $row.Value.skills) | Where-Object {$_.skillId} | ForEach-Object {
+                        [ordered]@{id=$_.skillId; unlock=if ($null -ne $_.unlock) { [int]$_.unlock -eq 1 } else { $null }; specializeLevel=$_.specializeLevel}
+                    })
+                    [ordered]@{id=$row.Value.charId;level=$row.Value.level;phase=$row.Value.evolvePhase;
+                        instanceId=$instanceId; gainTime=$row.Value.gainTime; favorPoint=$row.Value.favorPoint;
+                        potential=$row.Value.potentialRank; skillLevel=$row.Value.mainSkillLvl;
+                        exp=$row.Value.exp; currentTmpl=$row.Value.currentTmpl; skills=$skills; currentEquip=($profile.currentEquip ?? $row.Value.currentEquip); skin=($profile.skin ?? $row.Value.skin)}
                 }
             }
         }
     )
+    $shopStatus = $null
+    try { $shopStatus = (Invoke-DesktopManageRequest $session 'players/1/partitions/shop').json }
+    catch { [Console]::Error.WriteLine('未能读取实时商店状态。') }
+    $savedReplays = $null
+    try {
+        $reply = Invoke-DesktopManageRequest $session 'players/1/partitions/replayIndex'
+        $savedReplays = @($reply.json | Where-Object { $null -ne $_ })
+    } catch { [Console]::Error.WriteLine('未能读取实时录像索引。') }
+    $drawHistory = $null
+    try {
+        $historyReply = Invoke-DesktopManageRequest $session 'players/1/partitions/gachaHistory'
+        $drawHistory = @($historyReply.json | Where-Object { $null -ne $_ })
+    } catch { [Console]::Error.WriteLine('未能读取实时寻访记录。') }
     [ordered]@{
         found=$true; source='live'; uid='1'; name=$status.nickName; level=$status.level;
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;
-        operators=$operators; items=$items; squads=$squads
-    } | ConvertTo-Json -Compress -Depth 5
+        operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus
+    } | ConvertTo-Json -Compress -Depth 8
 } finally { $session.Client.Dispose() }

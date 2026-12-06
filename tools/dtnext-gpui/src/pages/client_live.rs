@@ -133,14 +133,12 @@ impl Desktop {
     pub(crate) fn refresh_client_live(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() || self.page != Page::Client { return; }
         let input = self.value(Field::GameDir, cx);
-        let game = self.launch.checked_directory(&input).unwrap_or_else(|| input.clone());
+        let game = self.require_game_directory(cx);
         self.client_live.snapshot = None;
         self.client_live.source = Some(input);
         let task = (|| -> Result<_> {
             let mut cmd = backend::desktop_script(&self.repo, "gpui/client-live.ps1")?;
-            if !game.is_empty() {
-                cmd.arg("-GameDir").arg(path_text(&backend::local(&game)?));
-            }
+            cmd.arg("-GameDir").arg(path_text(&game?));
             Ok(TaskCommand::json(cmd, backend::report_dir(&self.repo, "client-live")?,
                 Report::OnSuccess(Self::receive_client_live)))
         })();

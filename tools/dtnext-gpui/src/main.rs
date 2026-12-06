@@ -52,6 +52,7 @@ enum Page {
     Replay,
     Planner,
     Story,
+    Friends,
     Maintenance,
     Versions,
     Backups,
@@ -126,6 +127,7 @@ struct Desktop {
     saves: pages::saves::SavesPage,
     official: pages::official::OfficialPage,
     stories: pages::story::Stories,
+    friends: pages::friends::FriendsPage,
     game_port: Entity<InputState>,
     manage_port: Entity<InputState>,
     regulation: Entity<InputState>,
@@ -196,6 +198,7 @@ impl Desktop {
         let resources = pages::releases::ResourcePage::new(&repo, window, cx);
         let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
+        let game_directory = pages::connection::preferred_game_directory(&repo);
         let prefer_maxed = launch_value("MAXED") == "1";
         let (profiles, profile_error) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
             Ok(profiles) => (profiles, None),
@@ -210,6 +213,7 @@ impl Desktop {
             connections: pages::remote_launch::Connections::load(&repo),
             official: pages::official::OfficialPage::new(&repo, window, cx),
             stories: pages::story::Stories::new(window, cx),
+            friends: pages::friends::FriendsPage::new(window, cx),
             repo,
             page: Page::Launch,
             launch: Default::default(),
@@ -250,7 +254,7 @@ impl Desktop {
                 "可选：与所选发布匹配的卫戍规程 JSON",
                 launch_value("REGULATIONPATH"),
             ),
-            game_dir: input(window, cx, "可留空自动检测", launch_value("GAMEDIR")),
+            game_dir: input(window, cx, "", game_directory),
             remote_name: input(window, cx, "例如：朋友的测试服", empty.clone()),
             remote_origin: input(window, cx, "https://server.example.com:8443", empty.clone()),
             settings_tab: Default::default(),
@@ -290,6 +294,7 @@ impl Desktop {
         };
         this.refresh_releases(cx);
         this.observe_save_selection(cx);
+        this.observe_friends(cx);
         for field in &this.custom_theme_inputs {
             cx.subscribe(field, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -298,12 +303,7 @@ impl Desktop {
             })
             .detach();
         }
-        cx.subscribe(&this.game_dir, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        })
-        .detach();
+
         for field in [&this.official.phone, &this.official.password] {
             cx.subscribe(field, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -338,6 +338,9 @@ impl Desktop {
             self.start_server_log_follow(cx);
         }
         self.ensure_history_catalog(cx);
+        if page == Page::Friends && !self.tasks.busy() {
+            self.refresh_friends(cx);
+        }
         if page == Page::Versions && !self.tasks.busy() {
             self.load_versions(cx);
         }

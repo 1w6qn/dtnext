@@ -421,8 +421,7 @@ impl Desktop {
         }
         let result = (|| -> Result<_> {
             let (p, verified) = self.verified_history(cx)?;
-            let input = self.value(Field::GameDir, cx);
-            let game = self.launch.checked_directory(&input).unwrap_or(input);
+            let game = self.require_game_directory(cx)?;
             let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
             cmd.args([
                 "-EnterActivity",
@@ -453,9 +452,7 @@ impl Desktop {
             if !seconds.is_empty() {
                 cmd.args(["-StartupTimeoutSeconds", &seconds]);
             }
-            if !game.is_empty() {
-                cmd.arg("-GameDir").arg(path_text(&backend::local(&game)?));
-            }
+            cmd.arg("-GameDir").arg(path_text(&game));
             if p.rewards {
                 cmd.arg("-Rewards");
             } else if !p.day.is_empty() {

@@ -10,7 +10,7 @@ use gpui_component::{
 use serde::Deserialize;
 
 use crate::{
-    Desktop, Field, backend, input,
+    Desktop, backend, input,
     window::{button, card},
 };
 
@@ -49,6 +49,18 @@ pub(crate) struct Stories {
 }
 
 impl Stories {
+    pub(crate) fn keep_installation(&mut self, installed: Option<&str>) {
+        if self.root.as_deref().is_some_and(|root| {
+            installed.is_none_or(|path| !crate::path_text(root).eq_ignore_ascii_case(path))
+        }) || installed.is_none() {
+            self.root = None;
+            self.loaded = false;
+            self.entries.clear();
+            self.chapter = None;
+            self.error = None;
+        }
+    }
+
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
         let query = input(window, cx, "搜索剧情名称或 ID", String::new());
         cx.subscribe(&query, |ui, _, event: &InputEvent, cx| {
@@ -83,11 +95,10 @@ impl Desktop {
             return;
         }
         let result = (|| -> Result<_> {
-            let root = if entry.is_some() {
-                self.stories.root.clone().context("请先读取剧情目录")?
-            } else {
-                backend::local(&self.value(Field::GameDir, cx)).context("请先选择游戏目录")?
-            };
+            let root = self.require_game_directory(cx)?;
+            if entry.is_some() {
+                ensure!(self.stories.root.as_ref() == Some(&root), "游戏目录已切换，请重新读取剧情目录。");
+            }
             let mut cmd =
                 backend::tool_command(&self.repo, "data-package", &["tmp", "gpui-build"])?;
             cmd.args([
@@ -135,6 +146,10 @@ impl Desktop {
             let result: Result<Reply> = task.await;
             let _ = weak.update(cx, |ui, cx| {
                 ui.stories.busy = false;
+                if !ui.game_directory(cx).is_some_and(|path| crate::path_text(&root).eq_ignore_ascii_case(&path)) {
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(Reply::Catalog(catalog)) => {
                         ui.stories.root = Some(root);
@@ -222,12 +237,7 @@ impl Desktop {
                 );
         }
         view = view
-            .child(self.row(
-                "游戏目录",
-                Field::GameDir,
-                Some(("story-pick-dir", true)),
-                cx,
-            ))
+            .child(self.render_game_source(cx))
             .child(
                 button(
                     "story-scan",
@@ -237,7 +247,7 @@ impl Desktop {
                         "读取剧情目录"
                     },
                     true,
-                    !state.busy,
+                    !state.busy && self.game_directory(cx).is_some(),
                 )
                 .on_click(cx.listener(|ui, _, _, cx| ui.story_request(None, cx))),
             );

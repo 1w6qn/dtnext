@@ -108,6 +108,7 @@ impl Page {
             Self::Replay => "回放检查",
             Self::Planner => "基建规划",
             Self::Story => "剧情阅读",
+            Self::Friends => "好友",
             Self::Client => "客户端与插件",
             Self::Server => "服务端",
             Self::Settings => "设置",
@@ -151,7 +152,8 @@ impl Desktop {
                         Page::Planner,
                         cx,
                     ))
-                    .child(self.game_tile("tool-story", "剧情阅读", "game-ui/history.svg", Page::Story, cx)),
+                    .child(self.game_tile("tool-story", "剧情阅读", "game-ui/history.svg", Page::Story, cx))
+                    .child(self.game_tile("tool-friends", "好友", "game-ui/save.svg", Page::Friends, cx)),
             )
     }
 
@@ -421,6 +423,7 @@ impl Render for Desktop {
             Page::Replay => self.render_replay(cx),
             Page::Planner => self.render_planner(cx),
             Page::Story => self.render_story(cx),
+            Page::Friends => self.render_friends(cx),
             Page::Maintenance => self.render_maintenance(cx),
             Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),

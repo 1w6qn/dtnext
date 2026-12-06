@@ -1,3 +1,6 @@
+mod details;
+mod squads;
+
 use gpui::{
     App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
     Styled, StyledImage, Window, div, prelude::FluentBuilder, px,
@@ -6,12 +9,13 @@ use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu, PopupMenuItem},
 };
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    Desktop, Page, backend,
+    Desktop, Field, Page, backend,
     game_ui::glyph,
     input, path_text,
     reports::Report,
@@ -28,6 +32,9 @@ enum Tab {
     Items,
     Operators,
     Squads,
+    DrawHistory,
+    Replays,
+    Shop,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -53,6 +60,22 @@ pub(super) struct Library {
     operator_phase: Option<i64>,
     item_page: usize,
     operator_page: usize,
+    draw_query: Entity<InputState>,
+    draw_page: usize,
+    item_kind: Option<String>,
+    profession: Option<String>,
+    branch: Option<String>,
+    sort: OperatorSort,
+    ascending: bool,
+    squad_query: Entity<InputState>,
+    squad_picker_page: usize,
+    squad_draft: Option<SquadDraft>,
+    replay_query: Entity<InputState>,
+    replay_page: usize,
+    replay_journal: Option<String>,
+    operator_detail: Option<u64>,
+    shop_filter: Option<String>,
+    shop_page: usize,
 }
 
 impl Library {
@@ -70,12 +93,30 @@ impl Library {
             operator_phase: None,
             item_page: 0,
             operator_page: 0,
+            draw_query: input(window, cx, "搜索卡池或干员", String::new()),
+            draw_page: 0,
+            item_kind: None,
+            profession: None,
+            branch: None,
+            sort: OperatorSort::default(),
+            ascending: false,
+            squad_query: input(window, cx, "搜索已拥有的干员", String::new()),
+            squad_picker_page: 0,
+            squad_draft: None,
+            replay_query: input(window, cx, "搜索关卡", String::new()),
+            replay_page: 0,
+            replay_journal: None,
+            operator_detail: None,
+            shop_filter: None,
+            shop_page: 0,
         }
     }
     pub(super) fn observe(&self, cx: &mut Context<Desktop>) {
         for (tab, field) in [
             (Tab::Items, &self.item_query),
             (Tab::Operators, &self.operator_query),
+            (Tab::DrawHistory, &self.draw_query),
+            (Tab::Replays, &self.replay_query),
         ] {
             cx.subscribe(field, move |ui, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -85,12 +126,22 @@ impl Library {
             })
             .detach();
         }
+        cx.subscribe(&self.squad_query, |ui, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                ui.saves.library.squad_picker_page = 0;
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     fn set_detail_page(&mut self, tab: Tab, page: usize) {
         match tab {
             Tab::Items => self.item_page = page,
             Tab::Operators => self.operator_page = page,
+            Tab::DrawHistory => self.draw_page = page,
+            Tab::Replays => self.replay_page = page,
+            Tab::Shop => self.shop_page = page,
             _ => {}
         }
     }
@@ -99,6 +150,10 @@ impl Library {
         self.overview = None;
         self.item_page = 0;
         self.operator_page = 0;
+        self.draw_page = 0;
+        self.squad_draft = None;
+        self.replay_journal = None;
+        self.operator_detail = None;
     }
 }
 
@@ -108,6 +163,16 @@ struct DisplayCatalog {
     #[serde(default, rename = "itemIcons")]
     item_icons: std::collections::BTreeMap<String, String>,
     operators: std::collections::BTreeMap<String, String>,
+    #[serde(default, rename = "itemTypes")]
+    item_types: std::collections::BTreeMap<String, String>,
+    #[serde(default, rename = "operatorDetails")]
+    operator_details: std::collections::BTreeMap<String, OperatorDetails>,
+    #[serde(default, rename = "stageNames")]
+    stage_names: std::collections::BTreeMap<String, String>,
+    #[serde(default, rename = "skillNames")]
+    skill_names: std::collections::BTreeMap<String, String>,
+    #[serde(default, rename = "moduleNames")]
+    module_names: std::collections::BTreeMap<String, String>,
 }
 
 fn label<'a>(catalog: &'a std::collections::BTreeMap<String, String>, id: &'a str) -> &'a str {
@@ -136,13 +201,42 @@ struct Overview {
     squads: Option<Vec<Squad>>,
     #[serde(default)]
     squad_defaults: bool,
+    draw_history: Option<Vec<DrawBatch>>,
+    replays: Option<Vec<SavedReplay>>,
+    shop_status: Option<Value>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Operator {
     id: String,
     level: Option<i64>,
     phase: Option<i64>,
+    instance_id: Option<u64>,
+    current_tmpl: Option<String>,
+    exp: Option<i64>,
+    potential: Option<i64>,
+    favor_point: Option<f64>,
+    skill_level: Option<i64>,
+    gain_time: Option<i64>,
+    skin: Option<String>,
+    current_equip: Option<String>,
+    #[serde(default)]
+    skills: Vec<OwnedSkill>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnedSkill {
+    id: String,
+    unlock: Option<bool>,
+    specialize_level: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedReplay {
+    stage_id: String,
 }
 
 #[derive(Deserialize)]
@@ -156,6 +250,161 @@ struct Squad {
     id: String,
     name: Option<String>,
     members: Vec<Option<String>>,
+    #[serde(rename = "memberInstances")]
+    member_instances: Option<Vec<Option<u64>>>,
+}
+
+struct SquadDraft {
+    id: String,
+    original: Vec<Option<u64>>,
+    slots: Vec<Option<u64>>,
+    active: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DrawBatch {
+    ts: i64,
+    pool_id: String,
+    pool_name: String,
+    chars: Vec<DrawOperator>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DrawOperator {
+    id: String,
+    name: String,
+    stars: Option<i64>,
+    is_new: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct OperatorDetails {
+    profession: Option<String>,
+    branch: Option<String>,
+    branch_name: Option<String>,
+    stars: Option<i64>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OperatorSort {
+    Name,
+    #[default]
+    Rarity,
+    Level,
+    Phase,
+    Potential,
+    Trust,
+    Skill,
+    Acquired,
+}
+impl OperatorSort {
+    const OPTIONS: [(Self, &'static str); 8] = [
+        (Self::Name, "名称"),
+        (Self::Rarity, "稀有度"),
+        (Self::Level, "等级"),
+        (Self::Phase, "精英阶段"),
+        (Self::Potential, "潜能"),
+        (Self::Trust, "信赖"),
+        (Self::Skill, "技能等级"),
+        (Self::Acquired, "获得时间"),
+    ];
+}
+
+fn profession_name(key: &str) -> &str {
+    match key {
+        "PIONEER" => "先锋",
+        "WARRIOR" => "近卫",
+        "TANK" => "重装",
+        "SNIPER" => "狙击",
+        "CASTER" => "术师",
+        "MEDIC" => "医疗",
+        "SUPPORT" => "辅助",
+        "SPECIAL" => "特种",
+        _ => key,
+    }
+}
+
+fn optional_order<T: Ord>(a: Option<T>, b: Option<T>, ascending: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            if ascending {
+                a.cmp(&b)
+            } else {
+                b.cmp(&a)
+            }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+fn shop_name(key: &str) -> &str {
+    match key {
+        "LS" => "资质凭证区",
+        "HS" => "高级凭证区",
+        "CLASSIC" => "通用凭证区",
+        "SOCIAL" => "信用交易所",
+        "GP" => "组合包",
+        "SKIN" => "时装商店",
+        "FURNI" => "家具商店",
+        "REP" => "情报凭证区",
+        "EPGS" => "采购凭证区",
+        "LMTGS" => "寻访数据契约区",
+        "ES" => "额外商店",
+        _ => key,
+    }
+}
+
+fn item_kind(kind: &str) -> &str {
+    match kind {
+        "MATERIAL" => "养成素材",
+        "CARD_EXP" | "SO_CHAR_EXP" => "作战记录",
+        "AP_SUPPLY" | "AP_ITEM" | "AP_BASE" | "AP_GAMEPLAY" => "理智道具",
+        "TKT_RECRUIT" | "TKT_INST_FIN" => "公招道具",
+        "ITEM_PACK" | "GIFTPACKAGE_TKT" | "MATERIAL_ISSUE_VOUCHER" => "礼包与补给",
+        _ if kind.contains("GACHA") || kind.starts_with("CLASSIC_FES_PICK") => "寻访道具",
+        _ if kind.starts_with("ACTIVITY_")
+            || kind.ends_with("_COIN")
+            || kind.starts_with("RETURN_") =>
+        {
+            "活动与代币"
+        }
+        _ if kind.starts_with("VOUCHER_") || kind.starts_with("OPTIONAL_VOUCHER") => "兑换券",
+        _ => "其他",
+    }
+}
+
+fn picker<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    label: String,
+    choices: Vec<(T, String)>,
+    selected: T,
+    cx: &Context<Desktop>,
+    set: impl Fn(&mut Library, T) + Clone + 'static,
+) -> impl gpui::IntoElement {
+    let owner = cx.weak_entity();
+    Button::new(id)
+        .label(label)
+        .dropdown_menu(move |mut menu, _, _| {
+            for (value, title) in &choices {
+                let (owner, set, value) = (owner.clone(), set.clone(), value.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(title.clone())
+                        .checked(value == selected)
+                        .on_click(move |_, _, cx| {
+                            let _ = owner.update(cx, |ui, cx| {
+                                set(&mut ui.saves.library, value.clone());
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        })
 }
 
 const DETAIL_PAGE_SIZE: usize = 48;
@@ -568,6 +817,9 @@ impl Desktop {
                         (Tab::Items, "save-items", "仓库"),
                         (Tab::Operators, "save-operators", "干员"),
                         (Tab::Squads, "save-squads", "编队"),
+                        (Tab::DrawHistory, "save-draw-history", "寻访记录"),
+                        (Tab::Replays, "save-replays", "录像"),
+                        (Tab::Shop, "save-shop", "商店"),
                     ]
                     .map(|(tab, id, title)| {
                         button(id, title, lib.tab == tab, true).on_click(cx.listener(
@@ -689,12 +941,34 @@ impl Desktop {
                 let matches: Vec<_> = items
                     .iter()
                     .filter(|item| {
-                        matches_query(&query, &item.id, label(&lib.catalog.items, &item.id))
+                        lib.item_kind.as_deref().is_none_or(|kind| {
+                            kind == item_kind(label(&lib.catalog.item_types, &item.id))
+                        }) && matches_query(&query, &item.id, label(&lib.catalog.items, &item.id))
                     })
                     .collect();
                 let (page, pages) = page_bounds(lib.item_page, matches.len());
                 card(cx, "仓库", source)
-                    .child(Input::new(&lib.item_query))
+                    .child(div().w_full().child(Input::new(&lib.item_query).w_full()))
+                    .child(picker(
+                        "save-item-kind",
+                        format!("种类：{} ▾", lib.item_kind.as_deref().unwrap_or("全部")),
+                        std::iter::once((None, "全部种类".to_owned()))
+                            .chain(
+                                items
+                                    .iter()
+                                    .map(|item| item_kind(label(&lib.catalog.item_types, &item.id)))
+                                    .collect::<std::collections::BTreeSet<_>>()
+                                    .into_iter()
+                                    .map(|kind| (Some(kind.to_owned()), kind.to_owned())),
+                            )
+                            .collect(),
+                        lib.item_kind.clone(),
+                        cx,
+                        |lib, kind| {
+                            lib.item_kind = kind;
+                            lib.item_page = 0;
+                        },
+                    ))
                     .child(self.save_page_controls(
                         Tab::Items,
                         page,
@@ -772,19 +1046,205 @@ impl Desktop {
                     })
             }
             Tab::Operators => {
+                if let Some(op) = lib
+                    .operator_detail
+                    .and_then(|id| v.operators.iter().find(|op| op.instance_id == Some(id)))
+                {
+                    return self.render_operator_info(op, source, cx);
+                }
                 let query = lib.operator_query.read(cx).value().to_lowercase();
-                let matches: Vec<_> = v
+                let details = |op: &Operator| {
+                    op.current_tmpl
+                        .as_deref()
+                        .and_then(|id| lib.catalog.operator_details.get(id))
+                        .or_else(|| lib.catalog.operator_details.get(&op.id))
+                };
+                let profession_options: Vec<_> = std::iter::once((None, "全部职业".into()))
+                    .chain(
+                        v.operators
+                            .iter()
+                            .filter_map(|op| details(op)?.profession.as_deref())
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .map(|kind| (Some(kind.to_owned()), profession_name(kind).to_owned())),
+                    )
+                    .collect();
+                let branches: std::collections::BTreeMap<_, _> = v
+                    .operators
+                    .iter()
+                    .filter_map(|op| {
+                        let d = details(op)?;
+                        if !lib
+                            .profession
+                            .as_deref()
+                            .is_none_or(|kind| d.profession.as_deref() == Some(kind))
+                        {
+                            return None;
+                        }
+                        let key = d.branch.as_deref()?;
+                        Some((key, d.branch_name.as_deref().unwrap_or(key)))
+                    })
+                    .collect();
+                let branch_options = std::iter::once((None, "全部子职业".to_owned()))
+                    .chain(
+                        branches
+                            .iter()
+                            .map(|(&id, &name)| (Some(id.to_owned()), name.to_owned())),
+                    )
+                    .collect();
+                let mut matches: Vec<_> = v
                     .operators
                     .iter()
                     .filter(|op| {
+                        let d = details(op);
                         lib.operator_phase
                             .is_none_or(|phase| op.phase == Some(phase))
+                            && lib.profession.as_deref().is_none_or(|key| {
+                                d.and_then(|d| d.profession.as_deref()) == Some(key)
+                            })
+                            && lib
+                                .branch
+                                .as_deref()
+                                .is_none_or(|key| d.and_then(|d| d.branch.as_deref()) == Some(key))
                             && matches_query(&query, &op.id, label(&lib.catalog.operators, &op.id))
                     })
                     .collect();
+                matches.sort_by(|a, b| {
+                    let name = || {
+                        label(&lib.catalog.operators, &a.id)
+                            .cmp(label(&lib.catalog.operators, &b.id))
+                    };
+                    let order = match lib.sort {
+                        OperatorSort::Name => {
+                            if lib.ascending {
+                                name()
+                            } else {
+                                name().reverse()
+                            }
+                        }
+                        OperatorSort::Rarity => optional_order(
+                            details(a).and_then(|d| d.stars),
+                            details(b).and_then(|d| d.stars),
+                            lib.ascending,
+                        ),
+                        OperatorSort::Level => optional_order(
+                            a.level.map(|lv| (lv, a.exp.unwrap_or(0))),
+                            b.level.map(|lv| (lv, b.exp.unwrap_or(0))),
+                            lib.ascending,
+                        ),
+                        OperatorSort::Phase => optional_order(
+                            a.phase.map(|phase| (phase, a.level.unwrap_or(0))),
+                            b.phase.map(|phase| (phase, b.level.unwrap_or(0))),
+                            lib.ascending,
+                        ),
+                        OperatorSort::Potential => {
+                            optional_order(a.potential, b.potential, lib.ascending)
+                        }
+                        OperatorSort::Trust => optional_order(
+                            a.favor_point.map(|n| (n * 1000.0) as i64),
+                            b.favor_point.map(|n| (n * 1000.0) as i64),
+                            lib.ascending,
+                        ),
+                        OperatorSort::Skill => {
+                            optional_order(a.skill_level, b.skill_level, lib.ascending)
+                        }
+                        OperatorSort::Acquired => {
+                            optional_order(a.gain_time, b.gain_time, lib.ascending)
+                        }
+                    };
+                    order
+                        .then_with(name)
+                        .then_with(|| a.id.cmp(&b.id))
+                        .then_with(|| a.instance_id.cmp(&b.instance_id))
+                });
                 let (page, pages) = page_bounds(lib.operator_page, matches.len());
                 card(cx, "干员", source)
-                    .child(Input::new(&lib.operator_query))
+                    .child(
+                        div()
+                            .w_full()
+                            .child(Input::new(&lib.operator_query).w_full()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(picker(
+                                "operator-profession",
+                                format!(
+                                    "职业：{} ▾",
+                                    lib.profession
+                                        .as_deref()
+                                        .map(profession_name)
+                                        .unwrap_or("全部")
+                                ),
+                                profession_options,
+                                lib.profession.clone(),
+                                cx,
+                                |lib, key| {
+                                    lib.profession = key;
+                                    lib.branch = None;
+                                    lib.operator_page = 0;
+                                },
+                            ))
+                            .child(picker(
+                                "operator-subprofession",
+                                format!(
+                                    "子职业：{} ▾",
+                                    lib.branch
+                                        .as_deref()
+                                        .map(|id| branches.get(id).copied().unwrap_or(id))
+                                        .unwrap_or("全部")
+                                ),
+                                branch_options,
+                                lib.branch.clone(),
+                                cx,
+                                |lib, key| {
+                                    lib.branch = key;
+                                    lib.operator_page = 0;
+                                },
+                            ))
+                            .child(picker(
+                                "operator-sort",
+                                format!(
+                                    "排序：{} ▾",
+                                    OperatorSort::OPTIONS
+                                        .iter()
+                                        .find(|(value, _)| *value == lib.sort)
+                                        .unwrap()
+                                        .1
+                                ),
+                                OperatorSort::OPTIONS
+                                    .map(|(value, name)| (value, name.to_owned()))
+                                    .into(),
+                                lib.sort,
+                                cx,
+                                |lib, sort| {
+                                    lib.sort = sort;
+                                    lib.ascending = sort == OperatorSort::Name;
+                                    lib.operator_page = 0;
+                                },
+                            ))
+                            .child(
+                                button(
+                                    "operator-sort-direction",
+                                    if lib.ascending {
+                                        "升序 ↑"
+                                    } else {
+                                        "降序 ↓"
+                                    },
+                                    false,
+                                    true,
+                                )
+                                .on_click(cx.listener(
+                                    |ui, _, _, cx| {
+                                        ui.saves.library.ascending = !ui.saves.library.ascending;
+                                        ui.saves.library.operator_page = 0;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    )
                     .child(
                         div().flex().flex_wrap().gap_2().children(
                             [
@@ -829,118 +1289,154 @@ impl Desktop {
                                 .into_iter()
                                 .skip(page * DETAIL_PAGE_SIZE)
                                 .take(DETAIL_PAGE_SIZE)
-                                .map(|op| {
-                                    div()
-                                        .w(px(158.))
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .p_2()
-                                        .rounded_md()
-                                        .bg(p.surface)
-                                        .child(crate::game_ui::operator_thumb(
-                                            self.operator_art(&op.id, op.phase),
-                                            p,
-                                            38.,
-                                        ))
+                                .enumerate()
+                                .map(|(index, op)| {
+                                    let instance = op.instance_id;
+                                    Button::new(("save-operator-card", index))
+                                        .h(px(58.))
+                                        .disabled(instance.is_none())
+                                        .on_click(cx.listener(move |ui, _, _, cx| {
+                                            ui.saves.library.operator_detail = instance;
+                                            cx.notify();
+                                        }))
                                         .child(
                                             div()
-                                                .min_w_0()
-                                                .flex_1()
+                                                .w(px(158.))
                                                 .flex()
-                                                .flex_col()
+                                                .items_center()
+                                                .gap_2()
+                                                .p_2()
+                                                .rounded_md()
+                                                .bg(p.surface)
+                                                .child(crate::game_ui::operator_thumb(
+                                                    self.operator_art(&op.id, op.phase),
+                                                    p,
+                                                    38.,
+                                                ))
                                                 .child(
-                                                    div().truncate().child(
-                                                        label(&lib.catalog.operators, &op.id)
-                                                            .to_owned(),
-                                                    ),
-                                                )
-                                                .child(div().text_xs().text_color(p.muted).child(
-                                                    format!(
-                                                        "精英 {} · Lv.{}",
-                                                        number(op.phase),
-                                                        number(op.level)
-                                                    ),
-                                                )),
+                                                    div()
+                                                        .min_w_0()
+                                                        .flex_1()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .child(
+                                                            div().truncate().child(
+                                                                label(
+                                                                    &lib.catalog.operators,
+                                                                    &op.id,
+                                                                )
+                                                                .to_owned(),
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(p.muted)
+                                                                .child(format!(
+                                                                    "精英 {} · Lv.{}",
+                                                                    number(op.phase),
+                                                                    number(op.level)
+                                                                )),
+                                                        ),
+                                                ),
                                         )
                                 }),
                         )
                     })
             }
-            Tab::Squads => card(
-                cx,
-                "编队",
-                if v.squad_defaults {
-                    "空编队预览 · 下次启动本机服务时初始化"
-                } else {
-                    source
-                },
-            )
-            .child(match &v.squads {
-                Some(squads) if squads.is_empty() => div()
-                    .child("旧档还未初始化编队。重新启动本机服务会补齐空编队，不会替换已有成员。"),
-                Some(squads) => {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(squads.iter().map(|squad| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .p_2()
-                                .rounded_md()
-                                .bg(p.surface)
-                                .child(
-                                    div().text_sm().child(
-                                        squad
-                                            .name
-                                            .as_ref()
-                                            .filter(|n| !n.is_empty())
-                                            .cloned()
-                                            .unwrap_or_else(|| match squad.id.parse::<u32>() {
-                                                Ok(id @ 0..=3) => format!("编队 {}", id + 1),
-                                                _ => format!("编队 {}", squad.id),
-                                            }),
-                                    ),
-                                )
-                                .child(div().flex().flex_wrap().gap_1().children(
-                                    squad.members.iter().enumerate().map(|(index, member)| {
+            Tab::DrawHistory => {
+                let panel = card(
+                    cx,
+                    "寻访记录",
+                    "仅记录本机服升级后的成功寻访，最多保留最近 2,000 抽。",
+                );
+                let Some(history) = &v.draw_history else {
+                    return panel.child(if v.source == "template" {
+                        "尚未开始寻访。"
+                    } else {
+                        "未读到寻访记录；请使用新版服务并刷新。"
+                    });
+                };
+                let query = lib.draw_query.read(cx).value().to_lowercase();
+                let matches: Vec<_> = history
+                    .iter()
+                    .rev()
+                    .filter(|entry| {
+                        matches_query(&query, &entry.pool_id, &entry.pool_name)
+                            || entry
+                                .chars
+                                .iter()
+                                .any(|row| matches_query(&query, &row.id, &row.name))
+                    })
+                    .collect();
+                let pages = matches.len().div_ceil(16).max(1);
+                let page = lib.draw_page.min(pages - 1);
+                panel
+                    .child(div().w_full().child(Input::new(&lib.draw_query).w_full()))
+                    .child(self.save_page_controls(
+                        Tab::DrawHistory,
+                        page,
+                        pages,
+                        matches.len(),
+                        history.len(),
+                        cx,
+                    ))
+                    .children(matches.is_empty().then(|| {
+                        div().child(if history.is_empty() {
+                            "本机服暂无已记录的寻访。"
+                        } else {
+                            "没有匹配的寻访记录。"
+                        })
+                    }))
+                    .children(matches.into_iter().skip(page * 16).take(16).map(|entry| {
+                        let time = chrono::DateTime::from_timestamp(entry.ts, 0)
+                            .map(|ts| {
+                                ts.with_timezone(&chrono::Local)
+                                    .format("%Y-%m-%d %H:%M:%S")
+                                    .to_string()
+                            })
+                            .unwrap_or_else(|| "时间未知".into());
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .p_2()
+                            .rounded_md()
+                            .bg(p.surface)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(entry.pool_name.clone())
+                                    .child(
                                         div()
-                                            .p_1()
-                                            .rounded_md()
-                                            .bg(p.panel)
                                             .text_sm()
-                                            .text_color(if member.is_some() {
-                                                p.text
-                                            } else {
-                                                p.muted
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .when_some(member.as_deref(), |tile, id| {
-                                                tile.child(crate::game_ui::operator_thumb(
-                                                    self.operator_art(id, None),
-                                                    p,
-                                                    26.,
-                                                ))
-                                            })
-                                            .child(format!(
-                                                "{:02} {}",
-                                                index + 1,
-                                                member
-                                                    .as_deref()
-                                                    .map(|id| label(&lib.catalog.operators, id))
-                                                    .unwrap_or("空位")
-                                            ))
-                                    }),
-                                ))
-                        }))
-                }
-                None => div().child("暂无可读的编队数据；可停服后重读快照。"),
-            }),
+                                            .text_color(p.muted)
+                                            .child(format!("{time} · {} 抽", entry.chars.len())),
+                                    ),
+                            )
+                            .child(div().flex().flex_wrap().gap_2().children(
+                                entry.chars.iter().map(|row| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(crate::game_ui::operator_thumb(
+                                            self.operator_art(&row.id, None),
+                                            p,
+                                            25.,
+                                        ))
+                                        .child(div().text_sm().child(format!("{}{}{}", row.name,
+                                        row.stars.map_or_else(String::new, |n| format!(" · {n}★")),
+                                        if row.is_new { " · 新" } else { "" })))
+                                }),
+                            ))
+                    }))
+            }
+            Tab::Squads => self.render_squad_overview(v, source, cx),
+            Tab::Replays => self.render_saved_replays(v, source, cx),
+            Tab::Shop => self.render_shop_status(v, source, cx),
         }
     }
 }

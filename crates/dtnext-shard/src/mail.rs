@@ -89,7 +89,7 @@ impl ShardWorker {
         uid: &str,
         list: &[MailItem],
         sequence: Option<i64>,
-        receipt: Option<(String, Vec<u8>)>,
+        extra_rows: impl IntoIterator<Item = (String, Vec<u8>)>,
     ) -> Result<(), ShardError> {
         let row = serde_json::to_vec(list)
             .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
@@ -99,7 +99,7 @@ impl ShardWorker {
                 .map_err(|err| ShardError::internal(format!("encode mail sequence: {err}")))?;
             rows.push((MAIL_SEQ_KEY.to_owned(), counter));
         }
-        rows.extend(receipt);
+        rows.extend(extra_rows);
         self.store.as_ref()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?
             .aux_apply_durable(&rows)

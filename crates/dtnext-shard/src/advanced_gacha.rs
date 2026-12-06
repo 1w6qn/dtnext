@@ -2,9 +2,9 @@ use dtnext_rules::gacha::{GachaPityRecord, GachaV3Outcome};
 use dtnext_rules::{GachaTables, RuleError};
 use dtnext_store::wal::Record;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{response, Package, PlayerState, ShardError, ShardResult, ShardWorker};
+use super::{Package, PlayerState, ShardError, ShardResult, ShardWorker, response};
 use crate::persist::{OP_GACHA_ADVANCED, OP_GACHA_TEN_ADVANCED};
 
 pub(super) const VERSION: u64 = 4;
@@ -27,6 +27,67 @@ struct AdvancedGachaRecord {
     tickets: Tickets,
     char_ids: Vec<String>,
     pity: GachaPityRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history: Option<Value>,
+}
+
+const HISTORY_PATH: &[&str] = &["dnExt", "gacha", "localDrawHistory"];
+const MAX_HISTORY_PULLS: usize = 2_000;
+
+pub(super) fn read_history(state: &mut PlayerState) -> Value {
+    state
+        .get(HISTORY_PATH)
+        .filter(Value::is_array)
+        .unwrap_or_else(|| json!([]))
+}
+
+fn append_history(state: &mut PlayerState, entry: Value) -> Result<(), RuleError> {
+    let mut rows = match state.get(HISTORY_PATH) {
+        Some(Value::Array(rows)) => rows,
+        _ => Vec::new(),
+    };
+    rows.push(entry);
+    let mut pulls = 0;
+    let retained = rows
+        .iter()
+        .rev()
+        .take_while(|row| {
+            pulls += row["chars"].as_array().map_or(0, Vec::len).max(1);
+            pulls <= MAX_HISTORY_PULLS
+        })
+        .count();
+    rows.drain(..rows.len() - retained);
+    // Keep the authenticated management projection below its 256 KiB response limit.
+    const MAX_BYTES: usize = 240 * 1024;
+    let mut bytes = serde_json::to_vec(&rows)
+        .map_err(|error| RuleError::internal(error.to_string()))?.len();
+    let mut discard = 0;
+    while bytes > MAX_BYTES && discard < rows.len() {
+        let len = serde_json::to_vec(&rows[discard])
+            .map_err(|error| RuleError::internal(error.to_string()))?.len();
+        bytes = bytes.saturating_sub(len + usize::from(discard + 1 < rows.len()));
+        discard += 1;
+    }
+    rows.drain(..discard);
+    state.set_value(HISTORY_PATH, Value::Array(rows))?;
+    Ok(())
+}
+
+fn history_entry(package: &Package, now: i64, pool_id: &str, outcome: &GachaV3Outcome) -> Value {
+    let pool_name = package
+        .record("gacha_table", "GachaPoolClient", pool_id)
+        .and_then(|row| row.str("GachaPoolName"))
+        .unwrap_or(pool_id);
+    let chars: Vec<_> = outcome.chars.iter().map(|item| {
+        let definition = package.record("character_table", "Characters", &item.char_id);
+        json!({
+            "id": item.char_id,
+            "name": definition.as_ref().and_then(|row| row.str("Name")).unwrap_or(&item.char_id),
+            "stars": definition.and_then(|row| row.i64("Rarity")).map(|rank| rank + 1),
+            "isNew": item.is_new,
+        })
+    }).collect();
+    json!({"ts":now, "poolId":pool_id, "poolName":pool_name, "chars":chars})
 }
 
 impl Tickets {
@@ -133,6 +194,8 @@ impl ShardWorker {
                     None,
                     rand::random(),
                 )?;
+                let history = history_entry(package, now, pool_id, &outcome);
+                append_history(&mut staged.player, history.clone())?;
                 let delta = staged.take_delta_part();
                 let encode = |value: Value| {
                     serde_json::to_vec(&value)
@@ -169,6 +232,7 @@ impl ShardWorker {
                     tickets,
                     char_ids: outcome.chars.into_iter().map(|item| item.char_id).collect(),
                     pity: outcome.pity,
+                    history: Some(history),
                 };
                 Ok((Self::tower_bytes(body)?, record))
             },
@@ -201,6 +265,9 @@ pub(super) fn replay(
         Some(&record),
         0,
     )?;
+    if let Some(entry) = record.history {
+        append_history(state, entry)?;
+    }
     Ok(())
 }
 

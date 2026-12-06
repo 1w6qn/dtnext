@@ -52,8 +52,18 @@ struct Args {
     #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
     inspect_save_snapshot: Option<std::path::PathBuf>,
     /// 快照概览的玩家 UID（桌面共用存档使用 1）。
-    #[arg(long, requires = "inspect_save_snapshot")]
+    #[arg(long)]
     snapshot_uid: Option<String>,
+    /// 从已提交的只读快照导出指定关卡的 Journal。
+    #[arg(long, requires_all = ["replay_stage", "replay_out"], conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "decode_save_replay", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    export_save_replay: Option<std::path::PathBuf>,
+    /// 只从 stdin 接收原生录像 base64，并导出 Journal；不连接游戏服务。
+    #[arg(long, requires = "replay_out", conflicts_with_all = ["inspect_save_snapshot", "save_display_catalog", "preview_maxed_save", "config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    decode_save_replay: bool,
+    #[arg(long, requires = "export_save_replay")]
+    replay_stage: Option<String>,
+    #[arg(long)]
+    replay_out: Option<std::path::PathBuf>,
     /// 从指定内容包读取存档浏览所需的显示名称，不启动服务。
     #[arg(long, conflicts_with_all = ["inspect_save_snapshot", "config", "listen", "package", "history_activity", "prepare_resources"])]
     save_display_catalog: Option<std::path::PathBuf>,
@@ -182,6 +192,26 @@ fn with_custom_content(package: dtnext_data::Package, custom_content_path: Optio
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    anyhow::ensure!(
+        args.snapshot_uid.is_none() || args.inspect_save_snapshot.is_some() || args.export_save_replay.is_some(),
+        "--snapshot-uid 只可用于读取存档快照",
+    );
+    anyhow::ensure!(
+        args.replay_out.is_none() || args.export_save_replay.is_some() || args.decode_save_replay,
+        "--replay-out 只可用于导出录像",
+    );
+    if let Some(path) = &args.export_save_replay {
+        return save_overview::export_replay(
+            path, args.snapshot_uid.as_deref().unwrap_or("1"),
+            args.replay_stage.as_deref().context("未指定录像关卡")?,
+            args.replay_out.as_deref().context("未指定录像输出路径")?,
+        );
+    }
+    if args.decode_save_replay {
+        return save_overview::decode_replay_stdin(
+            args.replay_out.as_deref().context("未指定录像输出路径")?,
+        );
+    }
     if let Some(path) = &args.save_display_catalog {
         return save_overview::print_display_catalog(path);
     }
@@ -567,6 +597,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!(activity = ?args.history_activity, frozen_time = slot.time, work_dir = %dir.display(),
             address = %game_address, "history roam ready");
     }
+    let backend = backend.with_social_server(state.clone());
     let clock = Clock::new(frozen);
     let mut listener_tasks = listeners.start(clock, &state);
     // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，

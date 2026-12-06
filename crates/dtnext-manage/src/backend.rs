@@ -123,6 +123,22 @@ pub trait Backend: Send + Sync {
         request_id: &str,
     ) -> dtnext_core::ops_gold::GoldResult;
 
+    /// Read and manipulate the social graph through the game's existing state machine.
+    async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
+    async fn friend_edit(
+        &self, uid: &str, clock: dtnext_core::Clock, operation: &serde_json::Value,
+    ) -> Result<Result<(), String>, BackendError>;
+
+    async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError>;
+
+    async fn edit_squad(
+        &self,
+        uid: &str,
+        now: i64,
+        squad_id: i64,
+        edit: dtnext_core::operations::squad::EditSquad,
+    ) -> dtnext_core::operations::squad::EditResult;
+
     async fn building_fast_forward(
         &self,
         uid: &str,

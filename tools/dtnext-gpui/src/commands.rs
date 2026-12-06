@@ -183,13 +183,10 @@ impl Desktop {
             return;
         }
         let private = matches!(action, "private" | "configure-private");
-        let input = self.value(Field::GameDir, cx);
-        let game = self.launch.checked_directory(&input).unwrap_or(input);
+        let game = self.require_game_directory(cx);
         self.launch.starting(action);
         let result = (|| -> Result<_> {
-            let path = (!game.is_empty())
-                .then(|| backend::local(&game))
-                .transpose()?;
+            let path = game?;
             if private && self.service.is_none() {
                 self.local_service(cx);
                 if self.service.is_none() {
@@ -198,9 +195,7 @@ impl Desktop {
             }
             let mut cmd = backend::desktop_script(&self.repo, "gpui/client-action.ps1")?;
             cmd.args(["-Action", action]);
-            if let Some(path) = path {
-                cmd.arg("-GameDir").arg(path_text(&path));
-            }
+            cmd.arg("-GameDir").arg(path_text(&path));
             if private {
                 let s = self
                     .service

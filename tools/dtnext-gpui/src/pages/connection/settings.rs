@@ -1,10 +1,17 @@
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder,
 };
 use gpui_component::Disableable;
 
-use super::{ClientJob, Inspection};
+use super::Inspection;
 use crate::{
     Desktop, Field, Page,
     window::{button, card},
@@ -19,7 +26,65 @@ pub(crate) enum SettingsTab {
     Maintenance,
 }
 
+const GAME_DIRECTORY: &str = "game-directory.json";
+
+pub(crate) fn preferred_game_directory(repo: &Path) -> String {
+    let override_path = crate::launch_value("GAMEDIR");
+    if !override_path.is_empty() {
+        return override_path;
+    }
+    repo.join("run/native-gpui").join(GAME_DIRECTORY)
+        .canonicalize()
+        .ok()
+        .filter(|path| path.is_file() && path.starts_with(repo))
+        .and_then(|path| crate::backend::read_json(&path, 16 * 1024).ok())
+        .and_then(|value| value["path"].as_str().map(str::to_owned))
+        .filter(|path| path.len() <= 4096 && !path.trim().is_empty())
+        .unwrap_or_default()
+}
+
+pub(super) fn save_game_directory(repo: &Path, selection: Option<&str>) -> anyhow::Result<()> {
+    let path = selection.map(crate::backend::local).transpose()?;
+    if let Some(path) = &path {
+        anyhow::ensure!(path.is_dir(), "必须选择游戏目录");
+    }
+    let base = crate::backend::subdirs(repo, &["run", "native-gpui"])?;
+    let target = base.join(GAME_DIRECTORY);
+    if let Ok(metadata) = target.symlink_metadata() {
+        anyhow::ensure!(metadata.file_type().is_file(), "游戏目录配置不是普通文件");
+    }
+    let key = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let temporary = base.join(format!("game-directory-{}-{key}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let data = serde_json::to_vec(&serde_json::json!({"path":path.as_deref().map(crate::path_text)}))?;
+    let result = file.write_all(&data).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&temporary, &target));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    Ok(result?)
+}
+
 impl Desktop {
+    pub(crate) fn open_game_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_tab = SettingsTab::Install;
+        self.navigate(Page::Settings, cx);
+    }
+
+    pub(crate) fn render_game_source(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        div().flex().flex_col().gap_1()
+            .child(div().text_sm().child(self.game_directory_status(cx)))
+            .when_some(self.game_directory(cx), |row, path| {
+                row.child(div().text_sm().text_color(p.muted).child(path))
+            })
+            .child(div().flex().child(
+                button("game-install-settings", "游戏安装设置", false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
+            ))
+    }
+
     pub(crate) fn open_maintenance_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_tab = SettingsTab::Maintenance;
         self.navigate(Page::Settings, cx);
@@ -29,7 +94,7 @@ impl Desktop {
         let tab = self.settings_tab;
         let panel = match tab {
             SettingsTab::Connections => self.render_connections(cx),
-            SettingsTab::Install => card(cx, "游戏安装", "")
+            SettingsTab::Install => card(cx, "游戏安装", "启动游戏、剧情阅读、活动和图片共用此安装目录。")
                 .child(self.render_game_directory(cx))
                 .child(
                     div().flex().child(
@@ -217,32 +282,23 @@ impl Desktop {
     pub(crate) fn render_game_directory(&self, cx: &mut Context<Self>) -> Div {
         let input = self.value(Field::GameDir, cx);
         let idle = !self.tasks.busy();
-        let (title, path) = match self.launch.inspection(&input) {
-            Some(Inspection::Found(client)) => (
-                format!(
-                    "PC {} · {}",
-                    client.version.as_deref().unwrap_or("版本未知"),
-                    client.source
-                ),
-                Some(client.path.clone()),
-            ),
-            Some(Inspection::Missing(reason)) => (reason.clone(), None),
-            None if matches!(self.launch.job, Some(ClientJob::Inspect)) => {
-                ("正在查找游戏…".into(), None)
-            }
-            None => ("尚未检测游戏".into(), None),
-        };
+        let auto = input.is_empty();
+        let title = self.game_directory_status(cx);
+        let path = self.game_directory(cx);
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(div().text_sm().child(title))
+            .when_some(self.launch.directory_feedback.as_ref(), |view, message| {
+                view.child(div().text_sm().text_color(self.appearance.palette().warning).child(message.clone()))
+            })
             .when_some(path, |d, path| {
                 d.child(div().text_sm().text_color(self.appearance.palette().muted).child(path))
             })
             .child(
                 div().flex().flex_wrap().gap_2()
-                    .child(button("game-detect-auto", "自动检测", false, idle).on_click(
+                    .child(button("game-detect-auto", if auto { "重新自动检测" } else { "恢复自动检测" }, false, idle).on_click(
                         cx.listener(|ui, _, window, cx| {
                             ui.set_game_directory(String::new(), window, cx);
                         }),
@@ -270,12 +326,13 @@ impl Desktop {
     pub(crate) fn render_client(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let has_release = self.releases.get(self.selected).is_some();
+        let ready = !busy && self.game_directory(cx).is_some();
         card(
             cx,
             "客户端配置",
             "先正常退出游戏。这里可以切换下次启动的连接配置，或启停已安装桥的内置插件。",
         )
-        .child(self.render_game_directory(cx))
+        .child(self.render_game_source(cx))
         .when_some(
             match self.launch.inspection(&self.value(Field::GameDir, cx)) {
                 Some(Inspection::Found(client)) => Some(client.bridge_status.label()),
@@ -293,14 +350,14 @@ impl Desktop {
                         "client-config-private",
                         "配置本机私服",
                         false,
-                        !busy && has_release,
+                        ready && has_release,
                     )
                     .on_click(
                         cx.listener(|this, _, _, cx| this.client_action("configure-private", cx)),
                     ),
                 )
                 .child(
-                    button("client-config-official", "恢复官服配置", false, !busy).on_click(
+                    button("client-config-official", "恢复官服配置", false, ready).on_click(
                         cx.listener(|this, _, _, cx| this.client_action("configure-official", cx)),
                     ),
                 ),
@@ -312,12 +369,12 @@ impl Desktop {
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    button("client-enable-plugin", "启用内置插件", false, !busy).on_click(
+                    button("client-enable-plugin", "启用内置插件", false, ready).on_click(
                         cx.listener(|this, _, _, cx| this.client_action("enable-plugin", cx)),
                     ),
                 )
                 .child(
-                    button("client-disable-plugin", "停用内置插件", false, !busy).on_click(
+                    button("client-disable-plugin", "停用内置插件", false, ready).on_click(
                         cx.listener(|this, _, _, cx| this.client_action("disable-plugin", cx)),
                     ),
                 ),
