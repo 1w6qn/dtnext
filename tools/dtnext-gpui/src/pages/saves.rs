@@ -337,6 +337,11 @@ impl SavesPage {
         self.players = None;
     }
 
+    /// 切到「导入存档」标签，供官服账号页带着源文件跳转过来。
+    pub(crate) fn preset_import(&mut self) {
+        self.tab = SaveTab::Import;
+    }
+
     fn prepare(
         &mut self,
         action: Action,

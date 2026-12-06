@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::official::resources as official_resources;
+
 pub(super) fn build(
     update: &Update, expected_res: Option<&str>, installed: Option<(&Path, &installed::Installed)>,
 ) -> Result<Candidate> {
@@ -301,7 +303,9 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             .as_ref()
             .map(|p| dtnext_data::Package::open(stage.join(p)))
             .transpose()?;
-        for (key, value) in official::fetch(client, &relative(base, session), package.as_ref())? {
+        for (key, value) in
+            official_resources::fetch(client, &relative(base, session), package.as_ref())?
+        {
             if key == GACHA_DETAIL_KEY {
                 merge_gacha_details(&mut configs, value, true)?;
             } else {

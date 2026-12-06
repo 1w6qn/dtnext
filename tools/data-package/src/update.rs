@@ -1,5 +1,4 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
-mod official;
 mod candidate;
 mod installed;
 

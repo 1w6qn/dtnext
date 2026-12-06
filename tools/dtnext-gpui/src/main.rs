@@ -52,6 +52,7 @@ enum Page {
     Versions,
     Backups,
     SaveLibrary,
+    Official,
     Client,
     Server,
     Settings,
@@ -88,6 +89,9 @@ enum Field {
     Replay,
     Save,
     Plan,
+    OfficialPhone,
+    OfficialPassword,
+    OfficialStage,
 }
 struct Desktop {
     appearance: appearance::Appearance,
@@ -116,6 +120,7 @@ struct Desktop {
     profile_error: Option<String>,
     allow_save_writes: bool,
     saves: pages::saves::SavesPage,
+    official: pages::official::OfficialPage,
     game_port: Entity<InputState>,
     manage_port: Entity<InputState>,
     regulation: Entity<InputState>,
@@ -197,6 +202,7 @@ impl Desktop {
                 .map(|color| input(window, cx, "#RRGGBB", format!("#{color:06X}"))),
             theme_feedback: None,
             connections: pages::remote_launch::Connections::load(&repo),
+            official: pages::official::OfficialPage::new(&repo, window, cx),
             repo,
             page: Page::Launch,
             launch: Default::default(),
@@ -291,6 +297,14 @@ impl Desktop {
             }
         })
         .detach();
+        for field in [&this.official.phone, &this.official.password] {
+            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         this
     }
 
@@ -367,6 +381,9 @@ impl Desktop {
             Field::Replay => &self.replay,
             Field::Save => &self.save,
             Field::Plan => &self.plan,
+            Field::OfficialPhone => &self.official.phone,
+            Field::OfficialPassword => &self.official.password,
+            Field::OfficialStage => &self.official.stage,
         }
     }
     fn value(&self, field: Field, cx: &App) -> String {

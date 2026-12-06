@@ -127,7 +127,7 @@ sha256 = "<该文件的实际 SHA-256>"
 
 ### 可选官服会话同步
 
-没有无需认证的官方公开商店／卡池详情静态源。设置 `official_session` 后可用**专门提供的现成官服会话**同步；更新器不执行手机号／密码登录，不从客户端进程读取凭据。
+没有无需认证的官方公开商店／卡池详情静态源。设置 `official_session` 后可用**专门提供的现成官服会话**同步；更新器本身不执行手机号／密码登录，也不从客户端进程读取凭据。会话可由 `data-package official login` 生成（见[官服存档导入](data/02-player-state.md#官服存档导入)），桌面「官服账号」页用的是同一条命令。
 
 ```toml
 official_session = "../run/official-resource-session.json"
