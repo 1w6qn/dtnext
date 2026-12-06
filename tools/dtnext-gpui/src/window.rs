@@ -83,7 +83,13 @@ impl Desktop {
 impl Page {
     pub(crate) fn section(self) -> Self {
         match self {
-            Self::Launch | Self::History | Self::Backups | Self::Server | Self::Settings => self,
+            Self::Launch | Self::History | Self::Settings => self,
+            Self::Backups
+            | Self::Server
+            | Self::Releases
+            | Self::Maintenance
+            | Self::Client
+            | Self::Versions => Self::Settings,
             _ => Self::Tools,
         }
     }
@@ -93,7 +99,7 @@ impl Page {
             Self::Launch => "开始游戏",
             Self::History => "历史活动",
             Self::Backups => "存档管理",
-            Self::Tools => "工具与诊断",
+            Self::Tools => "玩法工具",
             Self::Solve => "战斗求解",
             Self::Replay => "回放检查",
             Self::Planner => "基建规划",
@@ -109,60 +115,38 @@ impl Page {
 
 impl Desktop {
     fn tools_home(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let sections: [(&str, &[(Page, &str)]); 2] = [
-            (
-                "玩法分析",
-                &[
-                    (Page::Solve, "验证关卡编队与操作时间线"),
-                    (Page::Replay, "读取已有的战斗记录"),
-                    (Page::Planner, "比较收益，查看下一次上线的排班"),
-                ],
-            ),
-            (
-                "运行维护",
-                &[
-                    (Page::Releases, "查看或更换离线内容包，检查分发配置"),
-                    (Page::Client, "查看客户端状态、日志与插件"),
-                    (Page::Versions, "查看、归档和切换服务器及工具构建"),
-                    (Page::Maintenance, "离线构建服务和原生工具"),
-                ],
-            ),
-        ];
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_xl().child(Page::Tools.title()))
-            .children(sections.into_iter().map(|(label, tools)| {
+            .child(div().text_xl().child("玩法工具"))
+            .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_wrap()
                     .gap_2()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(self.appearance.palette().panel)
-                    .child(div().text_lg().child(label))
-                    .children(tools.iter().map(|&(page, detail)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_4()
-                            .child(
-                                Button::new(page.title())
-                                    .label(page.title())
-                                    .w(px(128.))
-                                    .on_click(
-                                        cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(self.appearance.palette().muted)
-                                    .child(detail),
-                            )
-                    }))
-            }))
+                    .child(self.game_tile(
+                        "tool-battle",
+                        "战斗求解",
+                        "game-ui/battle.svg",
+                        Page::Solve,
+                        cx,
+                    ))
+                    .child(self.game_tile(
+                        "tool-replay",
+                        "战斗回放",
+                        "game-ui/replay.svg",
+                        Page::Replay,
+                        cx,
+                    ))
+                    .child(self.game_tile(
+                        "tool-base",
+                        "基建规划",
+                        "game-ui/base.svg",
+                        Page::Planner,
+                        cx,
+                    )),
+            )
     }
 
     fn apply_appearance(
@@ -466,43 +450,43 @@ impl Render for Desktop {
                     .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
             )
             .children(
-                [
-                    Page::Launch,
-                    Page::History,
-                    Page::Backups,
-                    Page::Server,
-                    Page::Tools,
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, page)| {
-                    let active = section == page;
-                    div()
-                        .rounded_md()
-                        .when(active, |row| {
-                            row.bg(p.selected).border_l_2().border_color(p.accent)
-                        })
-                        .child(
-                            Button::new(page.title())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(if active { p.accent } else { p.muted })
-                                                .child(format!("{:02}", index + 1)),
-                                        )
-                                        .child(page.title()),
-                                )
-                                .ghost()
-                                .justify_start()
-                                .w_full()
-                                .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx))),
-                        )
-                }),
+                [Page::Launch, Page::History, Page::Tools]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, page)| {
+                        let active = section == page;
+                        div()
+                            .rounded_md()
+                            .when(active, |row| {
+                                row.bg(p.selected).border_l_2().border_color(p.accent)
+                            })
+                            .child(
+                                Button::new(page.title())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(if active {
+                                                        p.accent
+                                                    } else {
+                                                        p.muted
+                                                    })
+                                                    .child(format!("{:02}", index + 1)),
+                                            )
+                                            .child(page.title()),
+                                    )
+                                    .ghost()
+                                    .justify_start()
+                                    .w_full()
+                                    .on_click(
+                                        cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)),
+                                    ),
+                            )
+                    }),
             )
             .child(div().flex_1().min_h(px(12.)))
             .child(
@@ -557,8 +541,25 @@ impl Render for Desktop {
                         .items_center()
                         .gap_2()
                         .child(
-                            button("back-tools", "返回工具与诊断", false, true)
-                                .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Tools, cx))),
+                            button(
+                                "back-tools",
+                                if section == Page::Settings {
+                                    "返回维护"
+                                } else {
+                                    "返回玩法工具"
+                                },
+                                false,
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                move |ui, _, _, cx| {
+                                    if section == Page::Settings {
+                                        ui.open_maintenance_settings(cx);
+                                    } else {
+                                        ui.navigate(Page::Tools, cx);
+                                    }
+                                },
+                            )),
                         )
                         .when_some(self.releases.get(self.selected), |row, r| {
                             row.child(
@@ -639,6 +640,11 @@ impl Render for Desktop {
                         .child(content),
                 ),
             )
-            .child(self.task_bar(cx))
+            .when(
+                self.page != Page::Launch
+                    || self.tasks.busy()
+                    || self.tasks.origin == Some(Page::Launch),
+                |ui| ui.child(self.task_bar(cx)),
+            )
     }
 }

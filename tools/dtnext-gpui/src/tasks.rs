@@ -104,10 +104,18 @@ pub(crate) enum Update {
 
 impl Tasks {
     pub fn remember_tool_result(&mut self) {
-        if let Some(page) = self
-            .origin
-            .filter(|page| page.section() == Page::Tools && *page != Page::Tools)
-        {
+        if let Some(page) = self.origin.filter(|page| {
+            matches!(
+                page,
+                Page::Releases
+                    | Page::Solve
+                    | Page::Replay
+                    | Page::Planner
+                    | Page::Maintenance
+                    | Page::Versions
+                    | Page::Client
+            )
+        }) {
             self.results.insert(
                 page,
                 ToolResult {
