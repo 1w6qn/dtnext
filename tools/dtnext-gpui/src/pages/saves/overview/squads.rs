@@ -185,7 +185,7 @@ impl Desktop {
         card(
             cx,
             format!("选择第 {} 位干员", active + 1),
-            "选择已在本编队的干员会交换两人的槽位。",
+            "选择后先预览编队，点「保存编队」才会生效。",
         )
         .child(div().w_full().child(Input::new(&lib.squad_query).w_full()))
         .child(
@@ -195,8 +195,13 @@ impl Desktop {
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    button("squad-slot-clear", "清空此位", false, self.squad_editable())
-                        .on_click(cx.listener(|ui, _, _, cx| ui.choose_squad_member(None, cx))),
+                    button(
+                        "squad-slot-clear",
+                        "清空此位",
+                        false,
+                        self.squad_editable() && draft.slots[active].is_some(),
+                    )
+                    .on_click(cx.listener(|ui, _, _, cx| ui.choose_squad_member(None, cx))),
                 )
                 .child(
                     button("squad-slot-close", "返回编队", false, true).on_click(cx.listener(
@@ -240,8 +245,16 @@ impl Desktop {
                     .enumerate()
                     .map(|(index, op)| {
                         let instance = op.instance_id;
+                        let prior = draft.slots.iter().position(|slot| *slot == instance);
+                        let name = label(&lib.catalog.operators, &op.id);
+                        let title = match prior {
+                            Some(index) if index == active => format!("{name} · 当前"),
+                            Some(index) => format!("{name} · 与第 {} 位互换", index + 1),
+                            None => name.to_owned(),
+                        };
                         Button::new(("squad-pick", index))
-                            .w(px(174.))
+                            .w(px(260.))
+                            .max_w_full()
                             .disabled(!self.squad_editable())
                             .when(draft.slots[active] == instance, |b| b.primary())
                             .child(
@@ -254,11 +267,7 @@ impl Desktop {
                                         p,
                                         30.,
                                     ))
-                                    .child(
-                                        div().min_w_0().truncate().child(
-                                            label(&lib.catalog.operators, &op.id).to_owned(),
-                                        ),
-                                    ),
+                                    .child(div().min_w_0().truncate().child(title)),
                             )
                             .on_click(
                                 cx.listener(move |ui, _, _, cx| {
@@ -284,6 +293,10 @@ impl Desktop {
             }
         }
         let writable = self.squad_editable();
+        let service_writable = self
+            .service
+            .as_ref()
+            .is_some_and(|service| service.writable && !service.stopping);
         let mut panel = card(
             cx,
             "编队",
@@ -293,16 +306,30 @@ impl Desktop {
                 source
             },
         );
-        panel = panel.child(div().text_sm().text_color(p.muted).child(if writable {
+        let guidance = if writable {
             "点一个槽位选择干员，确认后保存。"
+        } else if service_writable && self.tasks.busy() {
+            "任务运行中，完成后可继续编辑。"
+        } else if service_writable {
+            "当前是快照；点上方「刷新」读取本机服务的编队。"
         } else {
             "只读预览。要修改，请用「允许存档写入」启动本机服务。"
-        }));
+        };
+        panel = panel.child(div().text_sm().text_color(p.muted).child(guidance));
         if let Some(draft) = &lib.squad_draft {
             panel = panel.child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .items_center()
                     .gap_2()
+                    .child(div().text_sm().text_color(p.muted).child(
+                        if draft.original != draft.slots {
+                            "尚未保存"
+                        } else {
+                            "没有改动"
+                        },
+                    ))
                     .child(
                         button(
                             "squad-save",

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    Desktop, backend, input, path_text,
+    Desktop, Page, backend, input, path_text,
     reports::Report,
     tasks::TaskCommand,
     window::{button, card},
@@ -122,6 +122,7 @@ impl Desktop {
         cx.subscribe(&self.friends.query, |ui, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 ui.friends.page = 0;
+                ui.friends.edit = None;
                 cx.notify();
             }
         })
@@ -237,12 +238,7 @@ impl Desktop {
         let server = self.service.as_ref().filter(|s| !s.stopping);
         let busy = self.tasks.busy();
         let write = server.is_some_and(|s| s.writable) && !busy;
-        let mut view = card(
-            cx,
-            "好友",
-            "仅管理本窗口启动的本机私服，不连接官服或第三方服。",
-        )
-        .child(
+        let mut view = card(cx, "好友", "本机私服 · 好友和申请").child(
             div()
                 .flex()
                 .flex_wrap()
@@ -261,7 +257,12 @@ impl Desktop {
                 }),
         );
         let Some(server) = server else {
-            return view.child("请先启动本机私服并在游戏内登录。");
+            return view
+                .child("请先启动本机私服并在游戏内登录，再回来查看好友。")
+                .child(
+                    button("friends-open-server", "打开服务端", true, true)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx))),
+                );
         };
         view = view.child(format!(
             "账号 UID {UID} · {}",
@@ -271,8 +272,21 @@ impl Desktop {
                 "只读"
             }
         ));
+        if !server.writable {
+            view = view
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child("允许存档写入后，才能发申请或修改好友。"),
+                )
+                .child(
+                    button("friends-writable-settings", "打开服务端设置", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_server_settings(cx))),
+                );
+        }
         let Some((_, data)) = state.snapshot.as_ref().filter(|(id, _)| *id == server.id()) else {
-            return view.child(if busy {
+            return view.child(if busy && self.tasks.origin == Some(Page::Friends) {
                 "正在读取好友列表…"
             } else {
                 "点「刷新列表」读取当前账号的好友。"
@@ -280,24 +294,33 @@ impl Desktop {
         };
         let target = state.target.read(cx).value().trim().to_owned();
         view = view
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(div().w(px(236.)).child(Input::new(&state.target)))
-                    .child(
-                        button(
-                            "friend-send",
-                            "发送申请",
-                            true,
-                            write && valid_uid(&target) && target != UID,
+            .when(server.writable, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(236.))
+                                .child(Input::new(&state.target).w_full()),
                         )
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.friends_action(Action::Send(target.clone()), cx)
-                        })),
-                    ),
-            )
+                        .child(
+                            button(
+                                "friend-send",
+                                "发送申请",
+                                true,
+                                write && valid_uid(&target) && target != UID,
+                            )
+                            .on_click(cx.listener(
+                                move |ui, _, _, cx| {
+                                    ui.friends_action(Action::Send(target.clone()), cx)
+                                },
+                            )),
+                        ),
+                )
+            })
             .child(
                 div().flex().flex_wrap().gap_2().children(
                     [
@@ -333,7 +356,7 @@ impl Desktop {
                 div()
                     .w_full()
                     .max_w(px(340.))
-                    .child(Input::new(&state.query)),
+                    .child(Input::new(&state.query).w_full()),
             );
         let peers = match state.tab {
             Tab::Friends => &data.friends,
@@ -353,58 +376,23 @@ impl Desktop {
         filtered.sort_by_key(|peer| !peer.star);
         if filtered.is_empty() {
             return view.child(if peers.is_empty() {
-                "暂无记录。"
+                match state.tab {
+                    Tab::Friends => {
+                        if server.writable {
+                            "还没有好友。用对方的 UID 发送申请。"
+                        } else {
+                            "还没有好友。"
+                        }
+                    }
+                    Tab::Incoming => "暂无收到的好友申请。",
+                    Tab::Outgoing => "暂无等待对方处理的申请。",
+                }
             } else {
                 "没有匹配的记录。"
             });
         }
         let pages = filtered.len().div_ceil(PAGE_SIZE);
         let page = state.page.min(pages - 1);
-        if let Some(edit) = &state.edit {
-            let editor = match edit {
-                Edit::Alias(uid) => {
-                    let uid = uid.clone();
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .items_center()
-                        .child(div().w(px(232.)).child(Input::new(&state.alias)))
-                        .child(
-                            button("friend-save-alias", "保存备注", true, write).on_click(
-                                cx.listener(move |ui, _, _, cx| {
-                                    let alias = ui.friends.alias.read(cx).value().trim().to_owned();
-                                    ui.friends_action(Action::Alias(uid.clone(), alias), cx);
-                                }),
-                            ),
-                        )
-                }
-                Edit::Delete(uid) => {
-                    let uid = uid.clone();
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .items_center()
-                        .child(format!("确定删除 UID {uid}？双方的好友关系都会解除。"))
-                        .child(
-                            button("friend-confirm-delete", "确认删除", true, write).on_click(
-                                cx.listener(move |ui, _, _, cx| {
-                                    ui.friends_action(Action::Delete(uid.clone()), cx);
-                                }),
-                            ),
-                        )
-                }
-            };
-            view = view.child(editor.child(
-                button("friend-cancel-edit", "取消", false, !busy).on_click(cx.listener(
-                    |ui, _, _, cx| {
-                        ui.friends.edit = None;
-                        cx.notify();
-                    },
-                )),
-            ));
-        }
         view = view.child(
             div()
                 .flex()
@@ -420,6 +408,7 @@ impl Desktop {
                     button("friends-prev", "上一页", false, page > 0).on_click(cx.listener(
                         move |ui, _, _, cx| {
                             ui.friends.page = page.saturating_sub(1);
+                            ui.friends.edit = None;
                             cx.notify();
                         },
                     )),
@@ -428,6 +417,7 @@ impl Desktop {
                     button("friends-next", "下一页", false, page + 1 < pages).on_click(
                         cx.listener(move |ui, _, _, cx| {
                             ui.friends.page = page + 1;
+                            ui.friends.edit = None;
                             cx.notify();
                         }),
                     ),
@@ -494,6 +484,53 @@ impl Desktop {
                             ),
                         Tab::Outgoing => div().text_sm().text_color(p.muted).child("等待对方处理"),
                     };
+                    let inline_editor = state.edit.as_ref().filter(|edit| {
+                        matches!(edit, Edit::Alias(id) | Edit::Delete(id) if id == &peer.uid)
+                    }).map(|edit| {
+                        let editor = match edit {
+                            Edit::Alias(uid) => {
+                                let uid = uid.clone();
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(div().w_full().max_w(px(232.)).child(Input::new(&state.alias).w_full()))
+                                    .child(
+                                        button("friend-save-alias", "保存备注", true, write).on_click(
+                                            cx.listener(move |ui, _, _, cx| {
+                                                let alias = ui.friends.alias.read(cx).value().trim().to_owned();
+                                                ui.friends_action(Action::Alias(uid.clone(), alias), cx);
+                                            }),
+                                        ),
+                                    )
+                            }
+                            Edit::Delete(uid) => {
+                                let uid = uid.clone();
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(format!("移除 {}（UID {uid}）？双方的好友关系都会解除。", peer.display_name()))
+                                    .child(
+                                        button("friend-confirm-delete", "确认删除", true, write).on_click(
+                                            cx.listener(move |ui, _, _, cx| {
+                                                ui.friends_action(Action::Delete(uid.clone()), cx);
+                                            }),
+                                        ),
+                                    )
+                            }
+                        };
+                        editor.child(
+                            button("friend-cancel-edit", "取消", false, !busy).on_click(
+                                cx.listener(|ui, _, _, cx| {
+                                    ui.friends.edit = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    });
                     div()
                         .p_2()
                         .rounded_md()
@@ -517,7 +554,8 @@ impl Desktop {
                                     if peer.star { " · 星标" } else { "" }
                                 ))),
                         )
-                        .child(controls)
+                        .when((server.writable || state.tab == Tab::Outgoing) && inline_editor.is_none(), |row| row.child(controls))
+                        .children(inline_editor.map(|editor| div().w_full().child(editor)))
                 }),
         )
     }

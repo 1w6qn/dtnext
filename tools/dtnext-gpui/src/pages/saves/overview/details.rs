@@ -175,8 +175,22 @@ impl Desktop {
     ) -> Div {
         let lib = &self.saves.library;
         let query = lib.replay_query.read(cx).value().to_lowercase();
-        let mut panel = card(cx, "保存的录像", source)
-            .child(div().w_full().child(Input::new(&lib.replay_query).w_full()));
+        let mut panel = card(cx, "保存的录像", source);
+        let Some(rows) = &view.replays else {
+            return panel
+                .child("暂时无法读取录像列表。请刷新存档；如果本机服务正在运行，升级服务后再试。");
+        };
+        if rows.is_empty() {
+            return panel.child("此档没有保存的录像。");
+        }
+        panel = panel
+            .child("点选关卡准备录像，再打开回放检查。不会启动游戏。")
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(420.))
+                    .child(Input::new(&lib.replay_query).w_full()),
+            );
         if lib.replay_journal.is_some() {
             panel = panel.child(
                 button("save-replay-open", "打开回放检查", true, !self.tasks.busy()).on_click(
@@ -191,9 +205,6 @@ impl Desktop {
                 ),
             );
         }
-        let Some(rows) = &view.replays else {
-            return panel.child("当前存档没有可读的录像索引。");
-        };
         let matches: Vec<_> = rows
             .iter()
             .filter(|row| {
@@ -215,13 +226,7 @@ impl Desktop {
                 rows.len(),
                 cx,
             ))
-            .children(matches.is_empty().then(|| {
-                div().child(if rows.is_empty() {
-                    "没有保存的录像。"
-                } else {
-                    "没有匹配的关卡。"
-                })
-            }))
+            .children(matches.is_empty().then(|| div().child("没有匹配的关卡。")))
             .children(
                 matches
                     .into_iter()
@@ -359,9 +364,14 @@ impl Desktop {
                                 }
                             ))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .child(label(&lib.catalog.operators, id).to_owned()),
+                                div().flex_1().child(
+                                    lib.catalog
+                                        .operators
+                                        .get(id)
+                                        .or_else(|| lib.catalog.items.get(id))
+                                        .map_or(id, String::as_str)
+                                        .to_owned(),
+                                ),
                             )
                             .child(format!("已购 {count}"))
                     }),
