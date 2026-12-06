@@ -452,13 +452,20 @@ pub fn prepare(
             }
         }
     }
-    if let Some(squads) = root
-        .get_mut("troop")
-        .and_then(|v| v.get_mut("squads"))
-        .and_then(Value::as_object_mut)
-    {
-        for squad in squads.values_mut() {
-            normalize(squad, &json!({"name":"","slots":vec![Value::Null; 12]}));
+    if let Some(troop) = root.get_mut("troop").and_then(Value::as_object_mut) {
+        let count = troop["curSquadCount"].as_u64().unwrap_or(0);
+        if count < dtnext_state::STANDARD_SQUAD_COUNT as u64 {
+            troop.insert("curSquadCount".into(), json!(dtnext_state::STANDARD_SQUAD_COUNT));
+        }
+        if let Some(squads) = troop.get_mut("squads").and_then(Value::as_object_mut) {
+            if let Value::Object(defaults) = dtnext_state::standard_squads() {
+                for (id, squad) in defaults {
+                    squads.entry(id).or_insert(squad);
+                }
+            }
+            for squad in squads.values_mut() {
+                normalize(squad, &json!({"name":"","slots":vec![Value::Null; 12]}));
+            }
         }
     }
     // 已存在的动态字典只修容器，绝不从内容表播种资产或推进活动/任务。

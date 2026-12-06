@@ -19,6 +19,8 @@ pub(crate) struct Artwork {
     operators: Option<Images>,
     loading_events: bool,
     loading_operators: bool,
+    items: Option<Images>,
+    loading_items: bool,
 }
 
 impl Artwork {
@@ -43,6 +45,13 @@ impl Desktop {
         let Some(root) = self.artwork.root.clone() else {
             return;
         };
+        if self.page == Page::SaveLibrary
+            && self.artwork.items.is_none()
+            && !self.artwork.loading_items
+        {
+            self.artwork.loading_items = true;
+            self.load_artwork(root.clone(), Kind::Items, cx);
+        }
         let kind = match self.page {
             Page::Launch | Page::History
                 if self.artwork.events.is_none() && !self.artwork.loading_events =>
@@ -58,6 +67,10 @@ impl Desktop {
             }
             _ => return,
         };
+        self.load_artwork(root, kind, cx);
+    }
+
+    fn load_artwork(&self, root: PathBuf, kind: Kind, cx: &mut Context<Self>) {
         let generation = self.artwork.generation;
         let pending = cx.background_executor().spawn(async move {
             installed_art::read(&root, kind)
@@ -80,6 +93,10 @@ impl Desktop {
                         ui.artwork.loading_operators = false;
                         ui.artwork.operators = Some(images);
                     }
+                    Kind::Items => {
+                        ui.artwork.loading_items = false;
+                        ui.artwork.items = Some(images);
+                    }
                 }
                 cx.notify();
             });
@@ -95,6 +112,15 @@ impl Desktop {
             .cloned()
             .map(Into::into)
             .or_else(|| game_ui::event_cover(&self.repo, id).map(Into::into))
+    }
+
+    pub(crate) fn item_art(&self, icon_id: &str) -> Option<ImageSource> {
+        self.artwork
+            .items
+            .as_ref()?
+            .get(icon_id)
+            .cloned()
+            .map(Into::into)
     }
 
     pub(crate) fn operator_art(&self, id: &str, phase: Option<i64>) -> Option<ImageSource> {

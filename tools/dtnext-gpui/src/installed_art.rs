@@ -12,6 +12,7 @@ use image::{RgbaImage, imageops::FilterType};
 pub(crate) enum Kind {
     Events,
     Operators,
+    Items,
 }
 
 impl Kind {
@@ -22,12 +23,16 @@ impl Kind {
                     || bundle.starts_with("story_review_mini_activity_bg_h1_storyentrypic_")
             }
             Self::Operators => bundle.starts_with("ui_char_avatar_"),
+            Self::Items => bundle.strip_prefix("ui_item_icons_").is_some_and(|part| {
+                !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+            }),
         }
     }
 
     fn key(self, name: &str) -> Option<&str> {
         let key = match self {
             Self::Events => name.strip_prefix("storyEntryPic_")?,
+            Self::Items => name,
             Self::Operators => {
                 let mut parts = name.split('_');
                 if parts.next()? != "char"
@@ -47,10 +52,24 @@ impl Kind {
         .then_some(key)
     }
 
+    fn thumbnail(self, texture: Texture<'_>) -> Option<RgbaImage> {
+        // Inventory art is 184 px BC7. Average each block directly for the small
+        // tiles instead of allocating a full-size image and invoking the scaler.
+        if matches!(self, Self::Items)
+            && texture.format == 25
+            && texture.width == 184
+            && texture.height == 184
+        {
+            return texture.inventory_bc7();
+        }
+        texture.thumbnail(self.edge())
+    }
+
     fn edge(self) -> u32 {
         match self {
             Self::Events => 320,
             Self::Operators => 72,
+            Self::Items => 64,
         }
     }
 }
@@ -61,14 +80,18 @@ const LIMIT: u64 = 32 * 1024 * 1024;
 /// An ambiguous or unreadable hot-update file must not suppress the factory fallback.
 fn bundles(root: &Path, kind: Kind) -> BTreeMap<String, [Vec<PathBuf>; 2]> {
     let mut out = BTreeMap::<String, [Vec<PathBuf>; 2]>::new();
+    let collection = match kind {
+        Kind::Items => "arts",
+        _ => "spritepack",
+    };
     for (tier, relative) in [
-        "Arknights_Data/PersistentData/Bundles/spritepack",
-        "Arknights_Data/StreamingAssets/AB/Windows/spritepack",
+        "Arknights_Data/PersistentData/Bundles",
+        "Arknights_Data/StreamingAssets/AB/Windows",
     ]
     .into_iter()
     .enumerate()
     {
-        let Ok(dir) = root.join(relative).canonicalize() else {
+        let Ok(dir) = root.join(relative).join(collection).canonicalize() else {
             continue;
         };
         if !dir.starts_with(root) {
@@ -143,7 +166,7 @@ pub(crate) fn read(root: &Path, kind: Kind) -> HashMap<String, RgbaImage> {
                 if images.contains_key(key) {
                     continue;
                 }
-                let Some(image) = texture.thumbnail(kind.edge()) else {
+                let Some(image) = kind.thumbnail(texture) else {
                     continue;
                 };
                 let size = image.as_raw().len();
@@ -228,6 +251,31 @@ struct Texture<'a> {
 }
 
 impl Texture<'_> {
+    fn inventory_bc7(self) -> Option<RgbaImage> {
+        const EDGE: usize = 46;
+        let blocks = self.data.get(..EDGE * EDGE * 16)?;
+        let mut pixels = vec![0u8; EDGE * EDGE * 4];
+        let mut decoded = [0u8; 64];
+        for (row, compressed) in blocks
+            .chunks_exact(EDGE * 16)
+            .zip(pixels.chunks_exact_mut(EDGE * 4).rev())
+        {
+            for (bytes, pixel) in row.chunks_exact(16).zip(compressed.chunks_exact_mut(4)) {
+                bcdec_rs::bc7(bytes, &mut decoded, 16);
+                // Four central samples retain the antialiased silhouette at tile size.
+                for c in 0..4 {
+                    pixel[c] = ((u16::from(decoded[20 + c])
+                        + u16::from(decoded[24 + c])
+                        + u16::from(decoded[36 + c])
+                        + u16::from(decoded[40 + c])
+                        + 2)
+                        / 4) as u8;
+                }
+            }
+        }
+        RgbaImage::from_raw(EDGE as u32, EDGE as u32, pixels)
+    }
+
     fn thumbnail(self, edge: u32) -> Option<RgbaImage> {
         let (w, h) = (self.width as usize, self.height as usize);
         let mut rgba = vec![0; w * h * 4];

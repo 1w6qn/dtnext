@@ -1,11 +1,11 @@
 use gpui::{
     App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    Styled, StyledImage, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -48,6 +48,11 @@ pub(super) struct Library {
     notice: Option<String>,
     catalog_path: Option<std::path::PathBuf>,
     catalog: DisplayCatalog,
+    item_query: Entity<InputState>,
+    operator_query: Entity<InputState>,
+    operator_phase: Option<i64>,
+    item_page: usize,
+    operator_page: usize,
 }
 
 impl Library {
@@ -60,16 +65,48 @@ impl Library {
             notice: None,
             catalog_path: None,
             catalog: DisplayCatalog::default(),
+            item_query: input(window, cx, "搜索物品名称或 ID", String::new()),
+            operator_query: input(window, cx, "搜索干员名称或 ID", String::new()),
+            operator_phase: None,
+            item_page: 0,
+            operator_page: 0,
         }
     }
+    pub(super) fn observe(&self, cx: &mut Context<Desktop>) {
+        for (tab, field) in [
+            (Tab::Items, &self.item_query),
+            (Tab::Operators, &self.operator_query),
+        ] {
+            cx.subscribe(field, move |ui, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    ui.saves.library.set_detail_page(tab, 0);
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn set_detail_page(&mut self, tab: Tab, page: usize) {
+        match tab {
+            Tab::Items => self.item_page = page,
+            Tab::Operators => self.operator_page = page,
+            _ => {}
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.overview = None;
+        self.item_page = 0;
+        self.operator_page = 0;
     }
 }
 
 #[derive(Default, Deserialize)]
 struct DisplayCatalog {
     items: std::collections::BTreeMap<String, String>,
+    #[serde(default, rename = "itemIcons")]
+    item_icons: std::collections::BTreeMap<String, String>,
     operators: std::collections::BTreeMap<String, String>,
 }
 
@@ -97,6 +134,8 @@ struct Overview {
     operators: Vec<Operator>,
     items: Option<Vec<Item>>,
     squads: Option<Vec<Squad>>,
+    #[serde(default)]
+    squad_defaults: bool,
 }
 
 #[derive(Deserialize)]
@@ -117,6 +156,19 @@ struct Squad {
     id: String,
     name: Option<String>,
     members: Vec<Option<String>>,
+}
+
+const DETAIL_PAGE_SIZE: usize = 48;
+
+fn matches_query(query: &str, id: &str, name: &str) -> bool {
+    query
+        .split_whitespace()
+        .all(|word| id.to_lowercase().contains(word) || name.to_lowercase().contains(word))
+}
+
+fn page_bounds(page: usize, matches: usize) -> (usize, usize) {
+    let pages = matches.div_ceil(DETAIL_PAGE_SIZE).max(1);
+    (page.min(pages - 1), pages)
 }
 
 fn number(value: Option<i64>) -> String {
@@ -216,8 +268,10 @@ impl Desktop {
             } else {
                 let slot = self.profiles.active();
                 if slot.template.maxed() && !slot.work_dir(&self.repo).try_exists()? {
-                    let mut cmd = backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])?;
-                    cmd.arg("--preview-maxed-save").arg(path_text(&self.release()?.package));
+                    let mut cmd =
+                        backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])?;
+                    cmd.arg("--preview-maxed-save")
+                        .arg(path_text(&self.release()?.package));
                     return Ok(Some(TaskCommand::json(
                         cmd,
                         backend::report_dir(&self.repo, "save-template")?,
@@ -535,6 +589,49 @@ impl Desktop {
             )
     }
 
+    fn save_page_controls(
+        &self,
+        tab: Tab,
+        page: usize,
+        pages: usize,
+        count: usize,
+        total: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center()
+            .child(div().flex_1().text_sm().child(if pages > 1 {
+                format!("{count} / {total} · 第 {} / {pages} 页", page + 1)
+            } else {
+                format!("{count} / {total}")
+            }))
+            .when(pages > 1, |row| {
+                row.child(
+                    button("save-detail-prev", "上一页", false, page > 0).on_click(cx.listener(
+                        move |ui, _, _, cx| {
+                            ui.saves
+                                .library
+                                .set_detail_page(tab, page.saturating_sub(1));
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    button("save-detail-next", "下一页", false, page + 1 < pages).on_click(
+                        cx.listener(move |ui, _, _, cx| {
+                            ui.saves
+                                .library
+                                .set_detail_page(tab, (page + 1).min(pages - 1));
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+    }
+
     fn render_save_detail(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         let lib = &self.saves.library;
@@ -586,69 +683,202 @@ impl Desktop {
                 badge(p, "信用", number(v.social_point), p.text),
                 badge(p, "招聘许可", number(v.recruit_license), p.text),
             ])),
-            Tab::Items => card(cx, "仓库", source).child(match &v.items {
-                Some(items) if items.is_empty() => div().child("暂无库存物品。"),
-                Some(items) => div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(items.iter().map(|i| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .p_2()
-                            .rounded_md()
-                            .bg(p.surface)
-                            .child(glyph("game-ui/base.svg", p.accent, 18.))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .child(label(&lib.catalog.items, &i.id).to_owned()),
-                            )
-                            .child(div().text_sm().child(format!("×{}", i.count)))
-                    })),
-                None => div().child("暂无可读的仓库数据；可停服后重读快照。"),
-            }),
-            Tab::Operators => card(
+            Tab::Items => {
+                let query = lib.item_query.read(cx).value().to_lowercase();
+                let items = v.items.as_deref().unwrap_or_default();
+                let matches: Vec<_> = items
+                    .iter()
+                    .filter(|item| {
+                        matches_query(&query, &item.id, label(&lib.catalog.items, &item.id))
+                    })
+                    .collect();
+                let (page, pages) = page_bounds(lib.item_page, matches.len());
+                card(cx, "仓库", source)
+                    .child(Input::new(&lib.item_query))
+                    .child(self.save_page_controls(
+                        Tab::Items,
+                        page,
+                        pages,
+                        matches.len(),
+                        items.len(),
+                        cx,
+                    ))
+                    .child(if matches.is_empty() {
+                        div().child(if v.items.is_none() {
+                            "暂无可读的仓库数据。"
+                        } else if items.is_empty() {
+                            "暂无库存物品。"
+                        } else {
+                            "没有符合筛选条件的物品。"
+                        })
+                    } else {
+                        div().flex().flex_wrap().gap_2().children(
+                            matches
+                                .into_iter()
+                                .skip(page * DETAIL_PAGE_SIZE)
+                                .take(DETAIL_PAGE_SIZE)
+                                .map(|i| {
+                                    let icon = label(&lib.catalog.item_icons, &i.id);
+                                    let preview = self.item_art(icon).or_else(|| {
+                                        (icon != i.id).then(|| self.item_art(&i.id)).flatten()
+                                    });
+                                    div()
+                                        .w(px(192.))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(p.surface)
+                                        .child(
+                                            div()
+                                                .w(px(34.))
+                                                .h(px(34.))
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(match preview {
+                                                    Some(image) => div().size_full().child(
+                                                        gpui::img(image)
+                                                            .size_full()
+                                                            .object_fit(gpui::ObjectFit::Contain),
+                                                    ),
+                                                    None => div().child(glyph(
+                                                        "game-ui/base.svg",
+                                                        p.accent,
+                                                        18.,
+                                                    )),
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .child(div().text_sm().truncate().child(
+                                                    label(&lib.catalog.items, &i.id).to_owned(),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(p.muted)
+                                                        .child(format!("×{}", i.count)),
+                                                ),
+                                        )
+                                }),
+                        )
+                    })
+            }
+            Tab::Operators => {
+                let query = lib.operator_query.read(cx).value().to_lowercase();
+                let matches: Vec<_> = v
+                    .operators
+                    .iter()
+                    .filter(|op| {
+                        lib.operator_phase
+                            .is_none_or(|phase| op.phase == Some(phase))
+                            && matches_query(&query, &op.id, label(&lib.catalog.operators, &op.id))
+                    })
+                    .collect();
+                let (page, pages) = page_bounds(lib.operator_page, matches.len());
+                card(cx, "干员", source)
+                    .child(Input::new(&lib.operator_query))
+                    .child(
+                        div().flex().flex_wrap().gap_2().children(
+                            [
+                                (None, "全部"),
+                                (Some(0), "未精英"),
+                                (Some(1), "精英一"),
+                                (Some(2), "精英二"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (phase, name))| {
+                                Button::new(("operator-phase", index))
+                                    .label(name)
+                                    .when(lib.operator_phase == phase, |button| button.primary())
+                                    .on_click(cx.listener(move |ui, _, _, cx| {
+                                        ui.saves.library.operator_phase = phase;
+                                        ui.saves.library.operator_page = 0;
+                                        cx.notify();
+                                    }))
+                            }),
+                        ),
+                    )
+                    .child(self.save_page_controls(
+                        Tab::Operators,
+                        page,
+                        pages,
+                        matches.len(),
+                        v.operator_count.unwrap_or(v.operators.len()),
+                        cx,
+                    ))
+                    .child(if matches.is_empty() {
+                        div().child(if v.operator_count == Some(0) {
+                            "尚无干员。"
+                        } else if v.operators.is_empty() {
+                            "暂无可读的干员数据。"
+                        } else {
+                            "没有符合筛选条件的干员。"
+                        })
+                    } else {
+                        div().flex().flex_wrap().gap_2().children(
+                            matches
+                                .into_iter()
+                                .skip(page * DETAIL_PAGE_SIZE)
+                                .take(DETAIL_PAGE_SIZE)
+                                .map(|op| {
+                                    div()
+                                        .w(px(158.))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(p.surface)
+                                        .child(crate::game_ui::operator_thumb(
+                                            self.operator_art(&op.id, op.phase),
+                                            p,
+                                            38.,
+                                        ))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div().truncate().child(
+                                                        label(&lib.catalog.operators, &op.id)
+                                                            .to_owned(),
+                                                    ),
+                                                )
+                                                .child(div().text_xs().text_color(p.muted).child(
+                                                    format!(
+                                                        "精英 {} · Lv.{}",
+                                                        number(op.phase),
+                                                        number(op.level)
+                                                    ),
+                                                )),
+                                        )
+                                }),
+                        )
+                    })
+            }
+            Tab::Squads => card(
                 cx,
-                format!(
-                    "干员 · {}",
-                    v.operator_count
-                        .map_or_else(|| "—".into(), |n| n.to_string())
-                ),
-                source,
-            )
-            .child(if v.operators.is_empty() {
-                div().child(if v.operator_count == Some(0) {
-                    "尚无干员。"
+                "编队",
+                if v.squad_defaults {
+                    "空编队预览 · 下次启动本机服务时初始化"
                 } else {
-                    "暂无可读的干员数据；可停服后重读快照。"
-                })
-            } else {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(v.operators.iter().map(|op| {
-                        div()
-                            .w(gpui::px(158.))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .p_2()
-                            .rounded_md()
-                            .bg(p.surface)
-                            .child(crate::game_ui::operator_thumb(self.operator_art(&op.id, op.phase), p, 38.))
-                            .child(div().min_w_0().flex_1().flex().flex_col()
-                                .child(div().truncate().child(label(&lib.catalog.operators, &op.id).to_owned()))
-                                .child(div().text_xs().text_color(p.muted).child(format!(
-                                    "精英 {} · Lv.{}", number(op.phase), number(op.level)
-                                ))))
-                    }))
-            }),
-            Tab::Squads => card(cx, "编队", source).child(match &v.squads {
-                Some(squads) if squads.is_empty() => div().child("尚无编队。"),
+                    source
+                },
+            )
+            .child(match &v.squads {
+                Some(squads) if squads.is_empty() => div()
+                    .child("旧档还未初始化编队。重新启动本机服务会补齐空编队，不会替换已有成员。"),
                 Some(squads) => {
                     div()
                         .flex()
@@ -669,7 +899,10 @@ impl Desktop {
                                             .as_ref()
                                             .filter(|n| !n.is_empty())
                                             .cloned()
-                                            .unwrap_or_else(|| format!("编队 {}", squad.id)),
+                                            .unwrap_or_else(|| match squad.id.parse::<u32>() {
+                                                Ok(id @ 0..=3) => format!("编队 {}", id + 1),
+                                                _ => format!("编队 {}", squad.id),
+                                            }),
                                     ),
                                 )
                                 .child(div().flex().flex_wrap().gap_1().children(
@@ -688,7 +921,11 @@ impl Desktop {
                                             .items_center()
                                             .gap_1()
                                             .when_some(member.as_deref(), |tile, id| {
-                                                tile.child(crate::game_ui::operator_thumb(self.operator_art(id, None), p, 26.))
+                                                tile.child(crate::game_ui::operator_thumb(
+                                                    self.operator_art(id, None),
+                                                    p,
+                                                    26.,
+                                                ))
                                             })
                                             .child(format!(
                                                 "{:02} {}",
