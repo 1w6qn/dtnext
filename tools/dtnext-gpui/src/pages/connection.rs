@@ -670,7 +670,13 @@ impl Desktop {
             .child(title)
             .child(self.render_home_server_status(cx))
             .when_some(self.running_client_status(cx), |d, status| {
-                d.child(div().text_sm().text_color(p.muted).child(status))
+                d.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(div().text_sm().text_color(p.muted).child(status))
+                    .child(button("launch-game-preview", "打开游戏画面", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_live_preview(cx)))))
+            })
+            .when_some(self.launch_preview_error(), |d, error| {
+                d.child(div().text_sm().text_color(p.danger).child(error))
             })
             .when(local, |d| d.child(
                 div().flex().flex_wrap().items_center().gap_2()

@@ -433,6 +433,7 @@ impl Render for Desktop {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(self.render_client_preview_entry(cx))
                 .child(self.render_client_live(cx))
                 .child(self.render_client(cx)),
             Page::Server => self.render_server(cx),
