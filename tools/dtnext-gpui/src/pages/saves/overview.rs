@@ -619,12 +619,20 @@ impl Desktop {
                     .flex_wrap()
                     .gap_2()
                     .children(v.operators.iter().map(|op| {
-                        badge(
-                            p,
-                            label(&lib.catalog.operators, &op.id),
-                            format!("精英 {} · Lv.{}", number(op.phase), number(op.level)),
-                            p.accent,
-                        )
+                        div()
+                            .w(gpui::px(158.))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .p_2()
+                            .rounded_md()
+                            .bg(p.surface)
+                            .child(crate::game_ui::operator_thumb(self.operator_art(&op.id, op.phase), p, 38.))
+                            .child(div().min_w_0().flex_1().flex().flex_col()
+                                .child(div().truncate().child(label(&lib.catalog.operators, &op.id).to_owned()))
+                                .child(div().text_xs().text_color(p.muted).child(format!(
+                                    "精英 {} · Lv.{}", number(op.phase), number(op.level)
+                                ))))
                     }))
             }),
             Tab::Squads => card(cx, "编队", source).child(match &v.squads {
@@ -663,6 +671,12 @@ impl Desktop {
                                                 p.text
                                             } else {
                                                 p.muted
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .when_some(member.as_deref(), |tile, id| {
+                                                tile.child(crate::game_ui::operator_thumb(self.operator_art(id, None), p, 26.))
                                             })
                                             .child(format!(
                                                 "{:02} {}",

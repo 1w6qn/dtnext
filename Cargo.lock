@@ -417,8 +417,8 @@ dependencies = [
  "cbc",
  "clap",
  "dtnext-data",
+ "dtnext-unityfs",
  "fs2",
- "lz4_flex",
  "md-5",
  "reqwest",
  "rustix",
@@ -695,6 +695,14 @@ dependencies = [
  "dtnext-data",
  "dtnext-rules",
  "serde_json",
+]
+
+[[package]]
+name = "dtnext-unityfs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "lz4_flex",
 ]
 
 [[package]]

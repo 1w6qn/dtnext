@@ -1,6 +1,6 @@
 mod extract;
 mod inspect;
-pub(crate) mod unityfs;
+pub(crate) use dtnext_unityfs as unityfs;
 
 pub(crate) use extract::extract;
 pub(crate) use inspect::{list, scan};

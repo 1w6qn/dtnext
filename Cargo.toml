@@ -7,6 +7,7 @@ members = [
     "tools/dtnext-base-plan",
     "tools/dtnext-bench",
     "crates/dtnext-data",
+    "crates/dtnext-unityfs",
     "crates/dtnext-contract",
     "crates/dtnext-state",
     "crates/dtnext-store",
