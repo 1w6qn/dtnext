@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "local-skill-graph",
+  "version": "1.0.0",
+  "modules": [
+    "graph",
+    "native",
+    "workflow"
+  ]
+}
