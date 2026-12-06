@@ -1,8 +1,11 @@
 use chrono::{DateTime, FixedOffset};
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
-use gpui_component::{Disableable, button::Button};
+use gpui_component::{
+    Disableable,
+    button::{Button, ButtonVariants},
+};
 
-use super::{Activity, Phase};
+use super::{Activity, Category, Phase};
 use crate::{
     Desktop, Field,
     commands::Tool,
@@ -59,12 +62,28 @@ impl Desktop {
                     .justify_start()
                     .disabled(self.tasks.busy())
                     .child(
-                        div().w_full().flex().items_center().gap_2()
-                            .child(crate::game_ui::event_thumb(self.activity_art(&row.id), p, 44., 54.))
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(crate::game_ui::event_thumb(
+                                self.activity_art(&row.id),
+                                p,
+                                44.,
+                                54.,
+                            ))
                             .child(
-                                div().min_w_0().flex_1().flex().flex_col().items_start()
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
                                     .child(div().w_full().truncate().child(row.name().to_owned()))
-                                    .child(div().text_xs().text_color(p.muted).child(row.edition())),
+                                    .child(
+                                        div().text_xs().text_color(p.muted).child(row.edition()),
+                                    ),
                             ),
                     )
                     .on_click(cx.listener(move |ui, _, _, cx| {
@@ -82,8 +101,12 @@ impl Desktop {
             return self.history_detail(row, cx);
         }
         let busy = self.tasks.busy();
-        let mut view = card(cx, "历史活动", "按名称或活动 ID 搜索，选择要进入的期次。")
-            .child(self.row("搜索活动", Field::HistorySearch, None, cx));
+        let mut view = card(cx, "历史活动", "按类型筛选，或搜索活动名称与 ID。").child(self.row(
+            "搜索活动",
+            Field::HistorySearch,
+            None,
+            cx,
+        ));
         let Some(rows) = &self.history.catalog else {
             if let Err(error) = self.history_package() {
                 return view.child(error.to_string()).child(
@@ -102,48 +125,99 @@ impl Desktop {
                     .on_click(cx.listener(|this, _, _, cx| this.run(Tool::History, cx))),
             );
         };
+        let p = self.appearance.palette();
         let search = self.value(Field::HistorySearch, cx).to_lowercase();
-        let matches: Vec<_> = rows
+        let by_name: Vec<_> = rows
             .iter()
             .filter(|row| {
-                row.id.to_lowercase().contains(&search) || row.name.to_lowercase().contains(&search)
+                row.id.to_lowercase().contains(&search)
+                    || row.name.to_lowercase().contains(&search)
+                    || row.category().label().to_lowercase().contains(&search)
+            })
+            .collect();
+        view = view.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(div().text_sm().text_color(p.muted).child("类型"))
+                .children(
+                    std::iter::once(None)
+                        .chain(Category::ALL.map(Some))
+                        .enumerate()
+                        .filter_map(|(index, category)| {
+                            if category.is_some()
+                                && category != self.history.category
+                                && !rows.iter().any(|row| Some(row.category()) == category)
+                            {
+                                return None;
+                            }
+                            Some(
+                                Button::new(("history-type", index))
+                                    .label(category.map_or("全部类型", Category::label))
+                                    .when(self.history.category == category, |button| {
+                                        button.primary()
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.history.category = category;
+                                        this.history.page = 0;
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                ),
+        );
+        let by_category: Vec<_> = by_name
+            .into_iter()
+            .filter(|row| {
+                self.history
+                    .category
+                    .is_none_or(|category| row.category() == category)
+            })
+            .collect();
+        view = view.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(div().text_sm().text_color(p.muted).child("期次"))
+                .children(
+                    [
+                        (None, "全部期次"),
+                        (Some(false), "原版"),
+                        (Some(true), "复刻"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (edition, label))| {
+                        Button::new(("history-edition", index))
+                            .label(label)
+                            .when(self.history.edition == edition, |button| button.primary())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.history.edition = edition;
+                                this.history.page = 0;
+                                cx.notify();
+                            }))
+                    }),
+                ),
+        );
+        let matches: Vec<_> = by_category
+            .into_iter()
+            .filter(|row| {
+                self.history
+                    .edition
+                    .is_none_or(|edition| row.is_replicate == Some(edition))
             })
             .collect();
         if matches.is_empty() {
             return view.child(if rows.is_empty() {
                 "所选发布没有已结束的活动。"
             } else {
-                "没有匹配的期次，试试活动名称的一部分或活动 ID。"
+                "没有匹配的期次。试试切回全部类型／期次，或更换搜索词。"
             });
         }
-        let p = self.appearance.palette();
-        let first = matches
-            .iter()
-            .filter(|row| row.is_replicate == Some(false))
-            .count();
-        let rerun = matches
-            .iter()
-            .filter(|row| row.is_replicate == Some(true))
-            .count();
-        let other = matches.len() - first - rerun;
-        view = view.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(crate::visual::badge(
-                    p,
-                    "匹配期次",
-                    matches.len().to_string(),
-                    p.accent,
-                ))
-                .child(crate::visual::badge(p, "原版", first.to_string(), p.text))
-                .child(crate::visual::badge(p, "复刻", rerun.to_string(), p.text))
-                .children(
-                    (other > 0)
-                        .then(|| crate::visual::badge(p, "未标注期次", other.to_string(), p.muted)),
-                ),
-        );
         let pages = matches.len().div_ceil(PAGE_SIZE);
         let page = self.history.page.min(pages - 1);
         view = view.child(
@@ -204,7 +278,11 @@ impl Desktop {
                                 42.,
                             ))
                             .child(div().flex_1().truncate().child(row.name().to_owned()))
-                            .child(div().text_sm().child(row.edition()))
+                            .child(div().text_sm().child(format!(
+                                "{} · {}",
+                                row.category().label(),
+                                row.edition()
+                            )))
                             .child(
                                 div()
                                     .text_sm()

@@ -19,6 +19,8 @@ pub(crate) struct HistoryPage {
     catalog_requested: bool,
     home_catalog_for: Option<PathBuf>,
     page: usize,
+    category: Option<Category>,
+    edition: Option<bool>,
     selected: Option<usize>,
     pub search: Entity<InputState>,
     pub slot: Entity<InputState>,
@@ -35,10 +37,83 @@ pub(crate) struct HistoryPage {
 struct Activity {
     id: String,
     name: String,
+    #[serde(default)]
+    kind: String,
     is_replicate: Option<bool>,
     start: i64,
     end: i64,
     reward_end: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Category {
+    SideStory,
+    MiniStory,
+    MainStory,
+    Rewards,
+    CoOp,
+    Challenge,
+    GameMode,
+    Other,
+}
+
+impl Category {
+    const ALL: [Self; 8] = [
+        Self::SideStory,
+        Self::MiniStory,
+        Self::MainStory,
+        Self::Rewards,
+        Self::CoOp,
+        Self::Challenge,
+        Self::GameMode,
+        Self::Other,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::SideStory => "Side Story",
+            Self::MiniStory => "故事集",
+            Self::MainStory => "主线",
+            Self::Rewards => "签到与福利",
+            Self::CoOp => "联机",
+            Self::Challenge => "挑战",
+            Self::GameMode => "主题玩法",
+            Self::Other => "其他",
+        }
+    }
+
+    fn classify(kind: &str, id: &str) -> Self {
+        match kind {
+            "TYPE_ACT3D0" | "TYPE_ACT5D0" | "TYPE_ACT9D0" => Self::SideStory,
+            kind if kind.starts_with("TYPE_ACT") && kind.ends_with("SIDE") => Self::SideStory,
+            "MINISTORY" | "TYPE_ACT4D0" => Self::MiniStory,
+            "TYPE_MAINSS" | "MAIN_BUFF" | "MAINLINE_BP" => Self::MainStory,
+            "LOGIN_ONLY" | "PRAY_ONLY" | "BLESS_ONLY" | "FLIP_ONLY" | "RECRUIT_ONLY"
+            | "GRID_GACHA" | "GRID_GACHA_V2" => Self::Rewards,
+            kind if kind.starts_with("CHECKIN_") => Self::Rewards,
+            "TEAM_QUEST" | "ENEMY_DUEL" => Self::CoOp,
+            kind if kind == "MULTIPLAY" || kind.starts_with("MULTIPLAY_") => Self::CoOp,
+            "TYPE_ACT5D1" | "TYPE_ACT42D0" | "BOSS_RUSH" | "VEC_BREAK" | "VEC_BREAK_V2"
+            | "INTERLOCK" => Self::Challenge,
+            "ROGUELIKE" | "AUTOCHESS_VERIFY1" | "HALFIDLE_VERIFY1" | "ARCADE" | "ARK_HUB"
+            | "ACT_FOOTBALL" => Self::GameMode,
+            // Older schemas lack an enum entry for these verified catalog rows.
+            "" | "ENUM" => match id {
+                "1stact" | "act54side" | "act55side" => Self::SideStory,
+                "act1reward" => Self::Rewards,
+                "act38d1" => Self::Challenge,
+                "act1autochess" | "act2autochess" | "act1sandbox" => Self::GameMode,
+                _ => Self::Other,
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
+impl Activity {
+    fn category(&self) -> Category {
+        Category::classify(&self.kind, &self.id)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,6 +130,8 @@ impl HistoryPage {
             catalog_requested: false,
             home_catalog_for: None,
             page: 0,
+            category: None,
+            edition: None,
             selected: None,
             search: input(window, cx, "搜索活动名称或 ID", String::new()),
             slot: input(window, cx, "存档槽名", "default".into()),
@@ -87,6 +164,8 @@ impl HistoryPage {
         self.catalog = None;
         self.catalog_requested = false;
         self.page = 0;
+        self.category = None;
+        self.edition = None;
         self.selected = None;
         self.launch = None;
     }
