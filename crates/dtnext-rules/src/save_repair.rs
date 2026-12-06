@@ -343,6 +343,54 @@ fn changes(before: Option<&Value>, after: &Value, path: &str, out: &mut Map<Stri
     }
 }
 
+fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
+    use crate::char_rotation::{DEFAULT_BACKGROUND, DEFAULT_THEME};
+    let registered = root["status"]["registerTs"].as_i64().unwrap_or(0);
+    let unlock = registered.max(1);
+
+    // These two placeholders came from the minimal seed, not from player selections.
+    if root.get("background").and_then(|b| b.get("selected")).and_then(Value::as_str) == Some("bg_black")
+        && !crate::home::background_known(package, "bg_black")
+        && crate::home::background_known(package, DEFAULT_BACKGROUND)
+    {
+        let background = root.get_mut("background").unwrap().as_object_mut().unwrap();
+        normalize(background.entry("bgs").or_insert_with(|| json!({})), &json!({}));
+        background["bgs"].as_object_mut().unwrap().entry(DEFAULT_BACKGROUND.to_owned())
+            .or_insert_with(|| json!({"unlock": unlock}));
+        background.insert("selected".into(), json!(DEFAULT_BACKGROUND));
+    }
+    if root.get("homeTheme").and_then(|t| t.get("selected")).and_then(Value::as_str) == Some("default")
+        && !crate::home::theme_known(package, "default")
+        && crate::home::theme_known(package, DEFAULT_THEME)
+    {
+        let theme = root.get_mut("homeTheme").unwrap().as_object_mut().unwrap();
+        normalize(theme.entry("themes").or_insert_with(|| json!({})), &json!({}));
+        theme["themes"].as_object_mut().unwrap().entry(DEFAULT_THEME.to_owned())
+            .or_insert_with(|| json!({"unlock": unlock}));
+        theme.insert("selected".into(), json!(DEFAULT_THEME));
+    }
+
+    const AMIYA: &str = "char_002_amiya";
+    let minimal = root.get("dnExt").and_then(|ext| ext.pointer("/gacha/freshOriginV3")).and_then(Value::as_i64) == Some(1)
+        && registered == 1_700_000_000
+        && root["status"]["mainStageProgress"] == "main_00-01"
+        && root["status"]["secretary"] == AMIYA
+        && root["troop"]["chars"].as_object().is_some_and(Map::is_empty)
+        && root["dexNav"]["character"].as_object().is_some_and(Map::is_empty);
+    if minimal {
+        // Build the initial secretary from this release without a recruitment award.
+        let basis = json!({"troop":root["troop"], "dexNav":root["dexNav"]});
+        let mut starter = PlayerState::from_save_json(&serde_json::to_vec(&basis)?)?;
+        if crate::char_grant::seed_history_roster(&mut starter, package, unlock, [AMIYA].into_iter())? == 1 {
+            let new: Value = serde_json::from_slice(&starter.storage_bytes())?;
+            for key in ["troop", "dexNav"] {
+                root.insert(key.into(), new[key].clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 在 JSON 副本上规划，不触碰原状态或其脏位；无 IO、无隐式时钟和随机数。
 pub fn prepare(
     state: &mut PlayerState,
@@ -444,6 +492,9 @@ pub fn prepare(
         }
     }
     repair_records(root);
+    if let Some(package) = package {
+        repair_home(root, package)?;
+    }
     references::repair(root, package);
     repair_completed_training(root);
     repair_replay_flags(root);
