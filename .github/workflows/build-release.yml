@@ -1,0 +1,146 @@
+name: Build and release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: '1.99.1'
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64-core
+            runner: windows-2025
+            host: x86_64-pc-windows-gnu
+          - platform: windows-x64-gpui
+            runner: windows-2025
+            host: x86_64-pc-windows-msvc
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        env:
+          RUST_HOST: ${{ matrix.host }}
+        run: |
+          $toolchain = "$env:RUST_VERSION-$env:RUST_HOST"
+          rustup toolchain install $toolchain --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure MinGW linker
+        if: matrix.platform == 'windows-x64-core'
+        shell: pwsh
+        run: |
+          $root = if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { 'C:\msys64' }
+          $bin = Join-Path $root 'mingw64\bin'
+          $gcc = Join-Path $bin 'gcc.exe'
+          if (-not (Test-Path -LiteralPath $gcc -PathType Leaf)) {
+            $bash = Join-Path $root 'usr\bin\bash.exe'
+            if (-not (Test-Path -LiteralPath $bash -PathType Leaf)) { throw 'MSYS2 is missing from the Windows runner.' }
+            & $bash -lc 'pacman --noconfirm --needed -S mingw-w64-x86_64-gcc'
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $gcc -PathType Leaf)) {
+              throw "The runner is missing its 64-bit MinGW toolchain: $gcc"
+            }
+          }
+          $bin >> $env:GITHUB_PATH
+          "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$gcc" >> $env:GITHUB_ENV
+      - name: Build, verify and package
+        shell: pwsh
+        env:
+          DTNEXT_RELEASE_PLATFORM: ${{ matrix.platform }}
+          DTNEXT_RELEASE_RUST_HOST: ${{ matrix.host }}
+        run: |
+          ./scripts/release/build.ps1 -Platform $env:DTNEXT_RELEASE_PLATFORM -Toolchain "$env:RUST_VERSION-$env:DTNEXT_RELEASE_RUST_HOST"
+      - name: Upload verified build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dtnext-${{ matrix.platform }}
+          path: |
+            target/release-out/*.zip
+            target/release-out/*.tar.gz
+            target/release-out/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    name: Publish version tag
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag is on the default branch
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Release tags must be stable vMAJOR.MINOR.PATCH.'
+          }
+          $target = git rev-list -1 "refs/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing release tag target.' }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $target -cne $head) { throw 'Tag target does not match checkout.' }
+          git merge-base --is-ancestor $target "refs/remotes/origin/$env:DEFAULT_BRANCH"
+          if ($LASTEXITCODE -ne 0) { throw 'The tag target must be reachable from the default branch.' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dtnext-*
+          path: release-assets
+          merge-multiple: true
+      - name: Validate release assets
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Could not identify the release commit." }
+          ./scripts/release/verify-assets.ps1 -Directory release-assets -Tag $env:RELEASE_TAG -Commit $head
+      - name: Create and publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $names = @(
+            "dtnext-$env:RELEASE_TAG-windows-x64-core.zip"
+            "dtnext-$env:RELEASE_TAG-windows-x64-gpui.zip"
+            "dtnext-$env:RELEASE_TAG-linux-x64.tar.gz"
+            'SHA256SUMS.txt'
+          )
+          $files = @($names | ForEach-Object { Join-Path 'release-assets' $_ })
+          gh release create $env:RELEASE_TAG @files --repo $env:GH_REPO --verify-tag --generate-notes --draft --title "DoctorateNext $env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the release draft and upload all assets.' }
+          gh release edit $env:RELEASE_TAG --repo $env:GH_REPO --draft=false
+          if ($LASTEXITCODE -ne 0) { throw 'Release assets are uploaded to the draft, but publication failed.' }
