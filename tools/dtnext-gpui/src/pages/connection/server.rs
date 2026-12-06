@@ -22,6 +22,7 @@ pub(crate) struct ServerPage {
     following: bool,
     query_directory: Option<Option<PathBuf>>,
     log: Option<LogTail>,
+    log_open_error: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -64,6 +65,22 @@ impl LogTail {
             },
         }
     }
+}
+
+#[cfg(windows)]
+fn reveal_log(path: &Path) -> anyhow::Result<()> {
+    use std::os::windows::process::CommandExt;
+
+    anyhow::ensure!(path.is_file(), "日志文件已移动或删除");
+    let path = path_text(path);
+    anyhow::ensure!(!path.contains('"'), "日志路径无效");
+    let windows = std::env::var_os("SystemRoot").ok_or_else(|| anyhow::anyhow!("找不到 Windows 目录"))?;
+    let explorer = PathBuf::from(windows).join("explorer.exe");
+    // Explorer expects /select,"path" as an unquoted switch followed by a quoted path.
+    std::process::Command::new(explorer)
+        .raw_arg(format!("/select,\"{path}\""))
+        .spawn()?;
+    Ok(())
 }
 
 fn tail(path: &Path) -> std::io::Result<Vec<String>> {
@@ -364,12 +381,21 @@ impl Desktop {
                 button("service-log-folder", "在文件管理器中定位日志", false, true).on_click(
                     cx.listener(|this, _, _, cx| {
                         if let Some(path) = &this.service_log {
+                            #[cfg(windows)]
+                            {
+                                this.server_page.log_open_error = reveal_log(path).err().map(|e| format!("无法定位日志：{e}"));
+                                cx.notify();
+                            }
+                            #[cfg(not(windows))]
                             cx.reveal_path(path);
                         }
                     }),
                 ),
             ))
         });
+        if let Some(error) = &self.server_page.log_open_error {
+            log = log.child(div().text_sm().text_color(self.appearance.palette().danger).child(error.clone()));
+        }
         if let Some(tail) = self
             .server_page
             .log
@@ -392,10 +418,7 @@ impl Desktop {
                         .flex_col()
                         .gap_1()
                         .children(tail.lines.iter().cloned().map(|line| {
-                            div()
-                                .text_sm()
-                                .text_color(self.appearance.palette().muted)
-                                .child(line)
+                            crate::log_view::row(line, self.appearance.palette())
                         })),
                 );
             }

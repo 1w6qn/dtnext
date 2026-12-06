@@ -4,6 +4,7 @@ mod appearance;
 mod backend;
 mod commands;
 mod game_ui;
+mod log_view;
 mod pages;
 mod reports;
 mod service;

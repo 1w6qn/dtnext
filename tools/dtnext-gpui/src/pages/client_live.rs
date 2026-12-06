@@ -61,12 +61,6 @@ struct Log {
     lines: Vec<String>,
 }
 
-fn suspicious(line: &str) -> bool {
-    let line = line.to_ascii_lowercase();
-    ["error", "warn", "exception", "failed", "timeout", "panic", "crash", "失败", "警告", "错误", " · 4", " · 5"]
-        .iter().any(|key| line.contains(key))
-}
-
 impl Desktop {
     fn refresh_client_live(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() || self.page != Page::Client { return; }
@@ -144,7 +138,7 @@ impl Desktop {
                 .on_click(cx.listener(move |ui, _, _, cx| { ui.client_log_source = id.clone(); cx.notify(); }))
         })));
         panel.when_some(chosen, |view, log| {
-            let lines: Vec<_> = log.lines.iter().filter(|line| !state.problems_only || suspicious(line)).collect();
+            let lines: Vec<_> = log.lines.iter().filter(|line| !state.problems_only || crate::log_view::is_problem(line)).collect();
             let copy = lines.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n");
             view.child(div().text_sm().text_color(self.appearance.palette().muted).child(format!("{}{}", log.info,
                 log.updated.as_ref().map(|t| format!(" · 更新 {t}")).unwrap_or_default())))
@@ -153,7 +147,7 @@ impl Desktop {
                 .when(log.available, |view| {
                     view.child(div().id("client-log-content").max_h(px(350.)).overflow_y_scroll().bg(self.appearance.palette().surface).rounded_md().p_3().flex().flex_col().gap_1()
                         .when(lines.is_empty(), |d| d.child(if state.problems_only { "此快照未匹配到警告或错误。" } else { "这份日志没有可显示的内容。" }))
-                        .children(lines.into_iter().map(|line| div().text_sm().child(line.clone()))))
+                        .children(lines.into_iter().map(|line| crate::log_view::row(line.clone(), self.appearance.palette()))))
                 })
         })
     }
