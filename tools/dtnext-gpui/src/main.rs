@@ -16,6 +16,8 @@ mod smoke;
 mod tasks;
 mod visual;
 mod window;
+#[cfg(windows)]
+mod window_motion;
 
 use std::{
     path::{Path, PathBuf},
@@ -809,6 +811,8 @@ fn run() -> Result<()> {
                         }
                         ui
                     });
+                    #[cfg(windows)]
+                    window_motion::install(window);
                     if !testing {
                         desktop.update(cx, |ui, cx| {
                             if !history_entry {
