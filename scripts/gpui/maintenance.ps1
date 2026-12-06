@@ -10,15 +10,18 @@ if (-not $IsWindows -or $repo -notmatch '^[D-Zd-z]:[\\/]') {
     throw '仅允许在 Windows 的非 C 盘仓库构建。'
 }
 . (Join-Path $scriptsRoot 'env.ps1')
+. (Join-Path $scriptsRoot 'lib/desktop/tool-build.ps1')
 $env:TMPDIR = $env:TEMP
 # This child builds the server workspace, not the GUI's MSVC workspace.
 $env:CARGO_TARGET_DIR = Join-Path $repo 'target'
 Remove-Item Env:RUSTC,Env:RUSTC_WRAPPER,Env:RUSTC_WORKSPACE_WRAPPER,Env:CARGO_BUILD_TARGET -ErrorAction SilentlyContinue
 Push-Location -LiteralPath $repo
 try {
-    switch ($Kind) {
-        'tools' { & cargo build --offline --locked -p dtnext-bin -p dtnext-base-plan --bin dtnext --bin dtnext-base-plan }
-        'solver' { & cargo build --offline --locked --release -p battle-solver }
+    $options = if($Kind -eq 'tools'){
+        @('build','--offline','--locked','-p','dtnext-bin','-p','dtnext-base-plan','-p','data-package',
+          '--bin','dtnext','--bin','dtnext-base-plan','--bin','data-package')
+    }else{
+        @('build','--offline','--locked','--release','-p','battle-solver')
     }
-    exit $LASTEXITCODE
+    exit (Invoke-VersionedCargo -Repo $repo -CargoArguments $options)
 } finally { Pop-Location }

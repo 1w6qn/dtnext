@@ -42,6 +42,7 @@ enum Page {
     Planner,
     Inspection,
     Maintenance,
+    Versions,
     Backups,
     Client,
 }
@@ -104,6 +105,10 @@ struct Desktop {
     budget: Entity<InputState>,
     seed: Entity<InputState>,
     replay: Entity<InputState>,
+    official_roster: Option<PathBuf>,
+    official_replay: Option<PathBuf>,
+    pending_resource: Option<String>,
+    versions: pages::versions::VersionsPage,
     save: Entity<InputState>,
     plan: Entity<InputState>,
     perfect: bool,
@@ -196,6 +201,10 @@ impl Desktop {
             ),
             budget: input(window, cx, "1–24", "4".into()),
             seed: input(window, cx, "原生战斗种子", "17".into()),
+            official_roster: None,
+            official_replay: None,
+            pending_resource: None,
+            versions: Default::default(),
             replay: input(window, cx, "Journal 或原生结果 JSON", empty.clone()),
             save: input(window, cx, "用于规划的只读存档 JSON", empty.clone()),
             plan: input(window, cx, "可选：规划配置 JSON", empty),
@@ -217,8 +226,15 @@ impl Desktop {
         if self.page == Page::Backups && page != Page::Backups {
             self.saves.invalidate_preview();
         }
+        if self.page == Page::Launch && page != Page::Launch {
+            self.launch.cancel_guided();
+        }
+        if self.page == Page::Versions && page != Page::Versions {
+            self.abandon_version_change();
+        }
         self.page = page;
         self.ensure_history_catalog(cx);
+        if page == Page::Versions && !self.tasks.busy() { self.load_versions(cx); }
         cx.notify();
     }
 
@@ -272,35 +288,63 @@ impl Desktop {
         self.tasks.origin = None;
         self.tasks.directory = None;
         self.tasks.lines.clear();
-        let old = self.releases.get(self.selected).map(|r| r.id.clone());
-        match backend::local(&self.value(Field::ReleaseRoot, cx))
-            .and_then(|p| backend::releases(&p))
-        {
-            Ok(index) => {
-                self.selected = index
-                    .all
-                    .iter()
-                    .position(|r| Some(&r.id) == old.as_ref())
-                    .unwrap_or(index.selected);
-                self.releases = index.all;
-                self.tasks.status = format!(
-                    "发现 {} 个发布，跳过 {} 个无效发布。",
-                    self.releases.len(),
-                    index.rejected
-                );
-            }
-            Err(e) => {
-                self.releases.clear();
-                self.selected = 0;
-                self.tasks.status = format!("{e:#}");
-            }
-        }
+        self.tasks.status = match self.scan_releases(cx) {
+            Ok(rejected) => format!(
+                "发现 {} 份本机资源，跳过 {rejected} 份校验失败的资源。",
+                self.releases.len()
+            ),
+            Err(e) => format!("{e:#}"),
+        };
         cx.notify();
+    }
+    fn scan_releases(&mut self, cx: &App) -> Result<usize> {
+        let old = self.releases.get(self.selected).map(|r| r.id.clone());
+        let index = backend::local(&self.value(Field::ReleaseRoot, cx))
+            .and_then(|p| backend::releases(&p));
+        self.releases.clear();
+        self.selected = 0;
+        let index = index?;
+        self.selected = index
+            .all
+            .iter()
+            .position(|r| Some(&r.id) == old.as_ref())
+            .unwrap_or(index.selected);
+        self.releases = index.all;
+        Ok(index.rejected)
+    }
+    fn refresh_prepared_resource(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.pending_resource.take() else { return; };
+        let result = self.scan_releases(cx).and_then(|_| {
+            self.releases.iter().position(|release| release.id == id)
+                .context("新资源未通过本机目录校验。")
+        });
+        match result {
+            Ok(index) => {
+                self.select_release(index, cx);
+                self.tasks.status = "资源就绪，现在可以启动本机私服。".into();
+            }
+            Err(err) => self.tasks.status = format!("{err:#}"),
+        }
+    }
+    fn using_default_resource_root(&self, cx: &App) -> bool {
+        let p = self.value(Field::ReleaseRoot, cx);
+        let expected = self.repo.join("data/resources");
+        Path::new(&p) == Path::new(&path_text(&expected))
+            || backend::local(&p).ok().zip(expected.canonicalize().ok())
+                .is_some_and(|(selected, default)| selected == default)
+    }
+    fn receive_resource_preparation(&mut self, value: &serde_json::Value) -> Result<Vec<String>> {
+        let candidate = value["candidate"]["release"].as_str().context("准备结果缺少资源 ID")?;
+        // The current window will rescan via the pending task completion (with App access).
+        let id = candidate.to_owned();
+        ensure!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()), "准备结果的资源 ID 无效");
+        self.pending_resource = Some(id);
+        Ok(vec!["资源已准备好，不会更改正在使用的资源或存档。".into()])
     }
     fn release(&self) -> Result<&Release> {
         self.releases
             .get(self.selected)
-            .context("请先在资源发布页选择同版本的内容包")
+            .context("未找到可用的离线内容包。请在「本机资源」打开包含 releases 子目录的资源库，再返回重试。")
     }
     fn choose(
         &mut self,
@@ -381,6 +425,7 @@ impl Desktop {
                             status,
                         } => {
                             output.finish(ui, &path, status);
+                            ui.refresh_prepared_resource(cx);
                             cx.notify();
                         }
                     }
@@ -389,6 +434,10 @@ impl Desktop {
                     if !running {
                         ui.tasks.remember_tool_result();
                         ui.ensure_history_catalog(cx);
+                        let entity = cx.entity().downgrade();
+                        cx.defer(move |app| {
+                            let _ = entity.update(app, |ui, cx| ui.continue_guided_launch(cx));
+                        });
                     }
                     running
                 });
@@ -589,6 +638,7 @@ fn main() -> Result<()> {
                     let weak = desktop.downgrade();
                     window.on_window_should_close(cx, move |_, cx| {
                         weak.update(cx, |ui, cx| {
+                            ui.launch.cancel_guided();
                             if ui.tasks.prevent_close() {
                                 cx.notify();
                                 return false;

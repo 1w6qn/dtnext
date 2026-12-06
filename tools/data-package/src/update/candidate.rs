@@ -16,6 +16,7 @@ pub(super) fn build(update: &Update, expected_res: Option<&str>) -> Result<Candi
         files: BTreeMap::new(),
     };
     stage_package(update, &stage, &mut manifest, expected_res)?;
+    eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
     stage_configs(update, &stage, &mut manifest)?;
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
@@ -44,6 +45,7 @@ fn stage_package(
                 schemas.display()
             );
         }
+        eprintln!("DTNEXT-PHASE 正在检查官服的资源版本…");
         let version: Value =
             serde_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?;
         let observed = version["clientVersion"].as_str();
@@ -68,6 +70,7 @@ fn stage_package(
             }
         }
         let assets = cfg.assets_url.replace("{resVersion}", res);
+        eprintln!("DTNEXT-PHASE 正在读取资源清单…");
         let hot_bytes = get(
             client,
             &format!("{}/hot_update_list.json", assets.trim_end_matches('/')),
@@ -91,6 +94,7 @@ fn stage_package(
         if !reused {
             let bundle_dir = update.cache.join("bundles");
             let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
+            eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建并校验内容包…");
             crate::package::build(&bundle_dir, &hot_path, stage)?;
             let mut packages: Vec<_> =
                 fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
@@ -140,8 +144,10 @@ fn cache_bundles(
         .as_array()
         .context("hot update list has no abInfos")?;
     fs::create_dir_all(bundle_dir)?;
+    let total = bundles.iter().filter(|bundle| bundle["name"].as_str().is_some_and(|name| name.starts_with("anon/"))).count();
     let mut count = 0;
     let mut names = BTreeSet::new();
+    eprintln!("DTNEXT-PHASE 正在准备资源文件 0 / {total}");
     for bundle in bundles {
         let name = bundle["name"].as_str().context("bundle has no name")?;
         if !name.starts_with("anon/") {
@@ -182,6 +188,10 @@ fn cache_bundles(
                 }))?,
             )?;
             count += 1;
+        }
+        let done = names.len();
+        if done % 4 == 0 || done == total {
+            eprintln!("DTNEXT-PHASE 正在准备资源文件 {done} / {total}（已下载 {count}，命中缓存 {}）", done - count);
         }
     }
     if names.is_empty() {

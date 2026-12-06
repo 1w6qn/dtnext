@@ -191,6 +191,9 @@ impl Tasks {
             };
             match event {
                 Event::Line(line) => {
+                    if let Some(phase) = line.strip_prefix("DTNEXT-PHASE ") {
+                        self.status = phase.to_owned();
+                    }
                     if self.lines.len() >= 80 {
                         self.lines.remove(0);
                     }

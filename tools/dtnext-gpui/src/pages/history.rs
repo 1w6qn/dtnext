@@ -135,7 +135,10 @@ impl Desktop {
     }
     fn history_server(&self) -> Result<PathBuf> {
         let exe =
-            launch_path("SERVEREXE")?.unwrap_or_else(|| self.repo.join("target/debug/dtnext.exe"));
+            match launch_path("SERVEREXE")? {
+                Some(exe) => exe,
+                None => backend::tool_binary(&self.repo, "server")?,
+            };
         ensure!(exe.is_file(), "缺少 dtnext.exe，请先构建服务");
         Ok(exe)
     }
@@ -156,7 +159,9 @@ impl Desktop {
     }
 
     pub(crate) fn ensure_history_catalog(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::History && !self.tasks.busy() && !self.history.catalog_requested {
+        if self.page == Page::History && !self.tasks.busy() && !self.history.catalog_requested
+            && self.history_package().is_ok()
+        {
             self.run(Tool::History, cx);
         }
     }

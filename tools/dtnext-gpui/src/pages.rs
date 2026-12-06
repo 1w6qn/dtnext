@@ -6,3 +6,4 @@ mod releases;
 pub(crate) mod saves;
 pub(crate) mod solver;
 mod tools;
+pub(crate) mod versions;

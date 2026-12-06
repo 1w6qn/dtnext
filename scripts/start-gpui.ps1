@@ -54,8 +54,14 @@ try {
         $opts = @($mode, '--manifest-path', $manifest, '--target', 'x86_64-pc-windows-msvc')
         if ([IO.File]::Exists((Join-Path $repo 'tools/dtnext-gpui/Cargo.lock'))) { $opts += '--locked' }
         if ($Offline) { $opts += '--offline' }
-        & $cargo @opts
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($Check) {
+            & $cargo @opts
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+            . (Join-Path $PSScriptRoot 'lib/desktop/tool-build.ps1')
+            $code = Invoke-VersionedCargo -Repo $repo -Cargo $cargo -CargoArguments $opts
+            if ($code -ne 0) { exit $code }
+        }
     }
     if (-not $BuildOnly -and -not $Check) {
         if ($History) { & $bin --history } else { & $bin }

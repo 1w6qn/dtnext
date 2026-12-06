@@ -127,7 +127,7 @@ health_public = true
         );
         fs::write(&config, text)?;
         let mut command =
-            backend::app_command(repo, "target/debug/dtnext.exe", &["tmp", "gpui-build"])?;
+            backend::tool_command(repo, "server", &["tmp", "gpui-build"])?;
         let output = File::create(&log)?;
         let process = command
             .current_dir(&work)

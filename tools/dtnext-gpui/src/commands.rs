@@ -9,6 +9,7 @@ pub(crate) enum Tool {
     History,
     HistoryCheck,
     AssetAudit,
+    PrepareResources,
     BuildTools,
     BuildSolver,
 }
@@ -21,6 +22,7 @@ impl Desktop {
             Tool::History => self.history_list_command(),
             Tool::HistoryCheck => self.history_check_command(cx),
             Tool::AssetAudit => self.asset_audit_command(cx),
+            Tool::PrepareResources => self.prepare_resources_command(cx),
             Tool::BuildTools => self.build_command("tools"),
             Tool::BuildSolver => self.build_command("solver"),
         }
@@ -62,9 +64,9 @@ impl Desktop {
             seed,
         };
         let args = backend::solve_args(release, &solve)?;
-        let mut cmd = backend::app_command(
+        let mut cmd = backend::tool_command(
             &self.repo,
-            "target/release/battle-solver.exe",
+            "battle-solver",
             &["tmp", "temp"],
         )?;
         let dir = backend::report_dir(&self.repo, "battle-solver")?;
@@ -77,9 +79,9 @@ impl Desktop {
     }
 
     fn plan_command(&self, cx: &App) -> Result<TaskCommand> {
-        let mut cmd = backend::app_command(
+        let mut cmd = backend::tool_command(
             &self.repo,
-            "target/debug/dtnext-base-plan.exe",
+            "base-plan",
             &["tmp", "temp"],
         )?;
         let save = backend::local(&self.value(Field::Save, cx))?;
@@ -99,6 +101,21 @@ impl Desktop {
         ))
     }
 
+    fn prepare_resources_command(&self, cx: &App) -> Result<TaskCommand> {
+        ensure!(self.service.is_none(), "请先正常停服，再准备本机资源。");
+        ensure!(self.using_default_resource_root(cx), "此按钮只准备 DTNext 默认资源库。");
+        ensure!(backend::tool_binary(&self.repo, "data-package")?.is_file(), "缺少资源准备工具，请先在「项目维护」构建服务与工具。");
+        let mut command = backend::tool_command(
+            &self.repo, "server", &["tmp", "gpui-build"],
+        )?;
+        command.args(["--config", "config/dtnext.toml", "--prepare-resources"]);
+        Ok(TaskCommand::json(
+            command,
+            backend::report_dir(&self.repo, "prepare-resources")?,
+            Report::OnSuccess(Self::receive_resource_preparation),
+        ))
+    }
+
     fn asset_audit_command(&self, cx: &App) -> Result<TaskCommand> {
         let release = self.release()?;
         let release_root = release
@@ -115,7 +132,7 @@ impl Desktop {
             Some(path)
         };
         let mut cmd =
-            backend::app_command(&self.repo, "target/debug/dtnext.exe", &["tmp", "temp"])?;
+            backend::tool_command(&self.repo, "server", &["tmp", "temp"])?;
         let dir = backend::report_dir(&self.repo, "asset-audit")?;
         let config = dir.join("audit.toml");
         std::fs::write(

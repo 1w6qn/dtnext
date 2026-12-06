@@ -26,7 +26,7 @@ pub(crate) fn button(
     let button = Button::new(id).label(title).disabled(!enabled);
     if primary { button.primary() } else { button }
 }
-pub(crate) fn card(title: &'static str, note: &'static str) -> gpui::Div {
+pub(crate) fn card(title: impl Into<SharedString>, note: impl Into<SharedString>) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -34,8 +34,8 @@ pub(crate) fn card(title: &'static str, note: &'static str) -> gpui::Div {
         .p_4()
         .rounded_lg()
         .bg(rgb(PANEL))
-        .child(div().text_lg().child(title))
-        .child(div().text_sm().text_color(rgb(MUTED)).child(note))
+        .child(div().text_lg().child(title.into()))
+        .child(div().text_sm().text_color(rgb(MUTED)).child(note.into()))
 }
 impl Desktop {
     pub(crate) fn row(
@@ -93,8 +93,9 @@ impl Page {
             Self::Planner => "基建规划",
             Self::Inspection => "服务诊断",
             Self::Client => "客户端与插件",
-            Self::Releases => "资源发布",
+            Self::Releases => "本机资源",
             Self::Maintenance => "项目维护",
+            Self::Versions => "构建版本",
         }
     }
 }
@@ -114,8 +115,9 @@ impl Desktop {
                 "运行维护",
                 &[
                     (Page::Inspection, "查询服务、玩家与请求摘要"),
-                    (Page::Releases, "选择资源版本，检查分发配置"),
+                    (Page::Releases, "查看或更换离线内容包，检查分发配置"),
                     (Page::Client, "检测客户端、切换连接与管理内置插件"),
+                    (Page::Versions, "查看、归档和切换服务器及工具构建"),
                     (Page::Maintenance, "离线构建服务和原生工具"),
                 ],
             ),
@@ -153,12 +155,13 @@ impl Desktop {
     }
 
     fn task_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let status = if self.tasks.status.is_empty() {
+        let relevant = self.tasks.busy() || self.tasks.origin.is_none_or(|page| page == self.page);
+        let status = if !relevant || self.tasks.status.is_empty() {
             "当前没有运行中的任务"
         } else {
             &self.tasks.status
         };
-        let label = self.tasks.origin.map(Page::title).unwrap_or("运行状态");
+        let label = self.tasks.origin.filter(|_| relevant).map(Page::title).unwrap_or("运行状态");
         div()
             .flex_none()
             .flex()
@@ -191,6 +194,7 @@ impl Desktop {
                         bar.child(
                             button("cancel", "取消任务", false, true).on_click(cx.listener(
                                 |ui, _, _, cx| {
+                                    ui.launch.cancel_guided();
                                     ui.tasks.cancel();
                                     cx.notify();
                                 },
@@ -206,7 +210,7 @@ impl Desktop {
                                 "任务详情"
                             },
                             false,
-                            true,
+                            relevant,
                         )
                         .on_click(cx.listener(|ui, _, _, cx| {
                             ui.task_details = !ui.task_details;
@@ -214,7 +218,7 @@ impl Desktop {
                         })),
                     ),
             )
-            .when(self.task_details, |bar| {
+            .when(self.task_details && relevant, |bar| {
                 bar.child(
                     div()
                         .id("task-log")
@@ -254,6 +258,7 @@ impl Render for Desktop {
             Page::Planner => self.render_planner(cx),
             Page::Inspection => self.render_inspection(cx),
             Page::Maintenance => self.render_maintenance(cx),
+            Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),
             Page::Client => self.render_client(cx),
         };

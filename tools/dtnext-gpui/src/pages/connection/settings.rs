@@ -1,58 +1,15 @@
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    Context, Div, ParentElement, Styled, div,
     prelude::FluentBuilder, rgb,
 };
 
 use super::Inspection;
 use crate::{
     Desktop, Field, Page, path_text,
-    window::{MUTED, SURFACE, button, card},
+    window::{MUTED, button, card},
 };
 
 impl Desktop {
-    pub(super) fn launch_releases(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = !self.tasks.busy() && self.service.is_none();
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(self.row(
-                "资源根目录",
-                Field::ReleaseRoot,
-                Some(("launch-pick-resources", true)),
-                cx,
-            ))
-            .child(
-                button("launch-scan-resources", "刷新本机发布", false, enabled)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh_releases(cx))),
-            );
-        for (i, release) in self.releases.iter().enumerate() {
-            let marker = if self.selected == i { "✓  " } else { "" };
-            list = list.child(
-                div()
-                    .id(("launch-release", i))
-                    .rounded_md()
-                    .p_2()
-                    .bg(rgb(SURFACE))
-                    .cursor_pointer()
-                    .child(format!(
-                        "{marker}PC {} · 资源 {} · {}",
-                        release.client,
-                        release.assets,
-                        &release.id[..8]
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.tasks.busy() && this.service.is_none() {
-                            this.select_release(i, cx);
-                            this.launch.releases_open = false;
-                            cx.notify();
-                        }
-                    })),
-            );
-        }
-        list
-    }
-
     pub(super) fn launch_settings(&self, cx: &mut Context<Self>) -> Div {
         let open = self.launch.settings_open;
         let busy = self.tasks.busy();
