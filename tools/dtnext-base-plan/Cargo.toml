@@ -11,4 +11,5 @@ serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
 dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-rules = { path = "../../crates/dtnext-rules" }
+dtnext-store = { path = "../../crates/dtnext-store" }
 dtnext-state = { path = "../../crates/dtnext-state" }

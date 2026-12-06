@@ -1,3 +1,4 @@
+mod plugins;
 mod server;
 mod status;
 mod settings;
@@ -22,6 +23,7 @@ struct Client {
     source: String,
     version: Option<String>,
     version_message: Option<String>,
+    resource_version: Option<String>,
     bridge_status: Bridge,
     running: bool,
     pid: Option<u32>,
@@ -33,6 +35,22 @@ enum Bridge {
     Clean,
     Registered,
     Unverified,
+}
+
+fn matching_resource(
+    releases: &[crate::backend::Release],
+    preferred: usize,
+    client: &str,
+    assets: &str,
+) -> Option<usize> {
+    let matches = |release: &crate::backend::Release| {
+        release.client == client && release.assets == assets
+    };
+    if releases.get(preferred).is_some_and(matches) {
+        Some(preferred)
+    } else {
+        releases.iter().position(matches)
+    }
 }
 
 impl Bridge {
@@ -64,6 +82,7 @@ enum Guided {
 
 #[derive(Default)]
 pub(crate) struct LaunchPage {
+    plugins: plugins::PluginPage,
     /// May be empty when discovery used the registered install or known folders.
     inspected_input: String,
     client: Option<Inspection>,
@@ -173,6 +192,7 @@ impl Desktop {
             }
         } else if let Some(job) = self.launch.job.take() {
             if let ClientJob::Receipt(message) = job {
+                self.select_matching_resource(cx);
                 self.tasks.status = message;
                 return;
             }
@@ -320,6 +340,28 @@ impl Desktop {
         }
     }
 
+    pub(crate) fn installed_resource_versions(&self, cx: &App) -> Option<(&str, &str)> {
+        match self.launch.inspection(&self.value(Field::GameDir, cx))? {
+            Inspection::Found(client) if client.bridge_status != Bridge::Unverified => {
+                Some((client.version.as_deref()?, client.resource_version.as_deref()?))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn matching_installed_resource(&self, preferred: usize, cx: &App) -> Option<usize> {
+        let (client, assets) = self.installed_resource_versions(cx)?;
+        matching_resource(&self.releases, preferred, client, assets)
+    }
+
+    pub(crate) fn select_matching_resource(&mut self, cx: &mut Context<Self>) {
+        if !self.launch.resource_pinned && self.external_server.is_none() {
+            if let Some(index) = self.matching_installed_resource(self.selected, cx) {
+                self.select_release(index, cx);
+            }
+        }
+    }
+
     pub(crate) fn require_game_directory(&self, cx: &App) -> Result<std::path::PathBuf> {
         let path = self.game_directory(cx).with_context(|| self.game_directory_status(cx))?;
         let path = crate::backend::local(&path)
@@ -411,7 +453,11 @@ impl Desktop {
                 );
             };
             let release = self.releases.get(self.selected);
-            if !release.is_some_and(|r| &r.client == version) {
+            let selected_compatible = release.is_some_and(|r| {
+                &r.client == version
+                    && (self.launch.resource_pinned || client.resource_version.as_ref() == Some(&r.assets))
+            });
+            if !selected_compatible {
                 if self.service.is_some() {
                     return (
                         Next::StopService,
@@ -419,14 +465,28 @@ impl Desktop {
                         "需要选择匹配的本机发布。停服会保存当前进度。".into(),
                     );
                 }
-                if let Some(i) = self.releases.iter().position(|r| &r.client == version) {
+                if self.launch.resource_pinned {
+                    return (
+                        Next::PickResources,
+                        "更改已固定的资源",
+                        format!("固定资源与已安装的 PC {version} 不匹配。请选择「跟随游戏目录」或固定同客户端版本的资源。"),
+                    );
+                }
+                let Some(assets) = &client.resource_version else {
+                    return (
+                        Next::PickGame,
+                        "重新检测游戏安装",
+                        "无法读取已安装的游戏资源版本。请等待游戏更新完成，再到设置里重新检测。".into(),
+                    );
+                };
+                if let Some(i) = matching_resource(&self.releases, self.selected, version, assets) {
                     auto_match = Some(i);
                 } else {
                     return (
                         Next::PickResources,
                         "查找匹配的本机资源",
                         format!(
-                            "你的游戏是 PC {version}，本机没有相容的私服资源。可以准备资源，或直接玩官服。准备资源不会更改游戏或存档。"
+                            "你的游戏是 PC {version} / {assets}，本机没有匹配的私服资源。可以准备资源，或直接玩官服。准备资源不会更改游戏或存档。"
                         ),
                     );
                 }
@@ -456,6 +516,10 @@ impl Desktop {
         };
         let detail = if self.connections.target == LaunchTarget::Official {
             "将使用官服登录与服务地址。"
+        } else if self.launch.resource_pinned && self.releases.get(self.selected).is_some_and(|release| {
+            client.resource_version.as_ref() != Some(&release.assets)
+        }) {
+            "将使用你手动固定的资源，而非游戏当前安装的资源。"
         } else if self.service.is_some() {
             "启动前将校验本窗口的服务进程、游戏端口与资源版本。"
         } else {
@@ -539,7 +603,7 @@ impl Desktop {
         let next = self.launch_decision(cx).0;
         match stage {
             Guided::Detecting if self.automatic_resources(cx)
-                && matches!(next, Next::Play | Next::PlayMatched(_) | Next::PickResources) =>
+                && matches!(next, Next::PickResources) =>
             {
                 self.launch_pending(Guided::Preparing, cx);
             }
@@ -572,7 +636,7 @@ impl Desktop {
             Next::ExistingServer => self.open_server_overview(cx),
             Next::Remote => self.run_remote_client(cx),
             Next::PickGame => self.open_game_settings(cx),
-            Next::Play | Next::PlayMatched(_) | Next::PickResources if self.automatic_resources(cx) => {
+            Next::PickResources if self.automatic_resources(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
             }
             Next::PickResources => self.navigate(crate::Page::Releases, cx),

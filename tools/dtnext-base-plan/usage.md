@@ -7,6 +7,8 @@
 cargo run --offline -p dtnext-base-plan -- --save ./save.json --package ./data/pkg/<hash> --config ./base-plan.json
 ```
 
+桌面控制台中打开「玩法工具 → 离线基建规划」，直接选本机存档并展开配置，无须导出或选择 JSON。命令行也可用 `--snapshot-db <state.redb>` 代替 `--save`，读取已提交的本机玩家（UID 1）数据。数据库被服务占用时请先正常停服；规划不会写入数据库。
+
 如果每天只上线一次，可在配置中设 `"visit_schedule": {"interval_hours": 24}`，用 `--hours 72` 比较三天收益；每隔 24 小时才允许收货、交单、加速和为下一班换人；设 `change_staff: false` 可锁定现有排班，仍会计算收货、交单和加速。`gold_reserve: 0` 允许消耗库存赤金，不要求把库存耗光；无人机超过容量会溢出，预设只分配实际攒下来的无人机。不传配置时仍保持原有默认行为。这份预设优化龙门币，不会切换到消耗材料的源石碎片配方。
 
 `base-plan.json` 示例：每 6、8、10 小时轮换上线，龙门币和经验按 2:1 计入目标；锁住某些房间的配方或人员，其余制造站允许自动在赤金与作战记录之间切换。

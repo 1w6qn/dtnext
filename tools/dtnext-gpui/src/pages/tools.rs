@@ -95,17 +95,6 @@ impl Desktop {
         div().flex().flex_col().gap_3().child(tool).child(self.official_import_card(false, cx))
     }
 
-    pub(crate) fn render_planner(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.tasks.busy();
-        card(cx, "离线基建规划", "用所选发布和存档快照规划，不写回存档。")
-            .child(self.row("存档快照", Field::Save, Some(("pick-save", false)), cx))
-            .child(self.row("可选配置", Field::Plan, Some(("pick-plan", false)), cx))
-            .child(
-                button("plan", "运行规划", true, !busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Plan, cx))),
-            )
-    }
-
     pub(crate) fn render_maintenance(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         card(cx, "项目维护",

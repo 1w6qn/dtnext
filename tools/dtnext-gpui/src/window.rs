@@ -51,6 +51,9 @@ impl Desktop {
         browse: Option<(&'static str, bool)>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        if let Some(field) = self.render_search_select(title, f, browse, cx) {
+            return field;
+        }
         div()
             .flex()
             .w_full()

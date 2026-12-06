@@ -82,6 +82,10 @@ impl Library {
 }
 
 impl Registry {
+    pub(crate) fn known_roots(&self) -> impl Iterator<Item = &Path> {
+        self.root.as_deref().into_iter().chain(self.libraries.keys().map(PathBuf::as_path))
+    }
+
     pub(crate) fn load(repo: &Path) -> Result<Self> {
         let path = repo.join("run/native-gpui/resource-library.json");
         match path.symlink_metadata() {

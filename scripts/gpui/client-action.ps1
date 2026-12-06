@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('private','configure-private','official','configure-official','enable-plugin','disable-plugin')][string]$Action,
     [string]$GameDir, [string]$Plugin, [int]$ServiceId, [int]$Port,
     [string]$ServiceWork, [string]$ClientVersion, [string]$ResourceVersion,
-    [switch]$CheckOnly
+    [switch]$CheckOnly, [switch]$RequireInstalledResourceMatch
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -13,6 +13,7 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $scriptsRoot
 . (Join-Path $scriptsRoot 'lib/desktop/client.ps1')
 . (Join-Path $scriptsRoot 'lib/desktop/runtime-checks.ps1')
+. (Join-Path $scriptsRoot 'lib/desktop/resource-version.ps1')
 $install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
 $dir = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-DesktopArknights $install).Path }
 if (-not $dir) { throw '未唯一识别到签名通过的非 C 盘国服游戏，请选择目录。' }
@@ -48,6 +49,12 @@ if ($isPrivate) {
     } until ($ready -or [DateTime]::UtcNow -ge $deadline)
     if (-not $ready) { throw "本机服务未就绪：$lastIssue。" }
     if (-not (Test-DesktopListener $Port $ServiceId)) { throw '本窗口的服务已停止监听，未改动客户端。' }
+    if ($RequireInstalledResourceMatch) {
+        $installedResource = Get-InstalledResourceVersion $dir
+        if (-not $installedResource -or $ResourceVersion -cne $installedResource) {
+            throw '已安装的游戏资源与所选发布不匹配。请重新检测游戏安装；未改动客户端。'
+        }
+    }
 }
 if ($isPlugin -and $Plugin -cnotin @('frame-rate','postprocess','unity-log','battle','maa','stronghold-helper','friend-login-time')) {
     throw '此插件不允许由桌面切换。'

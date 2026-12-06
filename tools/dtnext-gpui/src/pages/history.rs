@@ -170,6 +170,17 @@ impl HistoryPage {
         self.launch = None;
     }
 
+    pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
+        use crate::search_select::{Candidate, matches};
+        self.catalog.iter().flatten()
+            .filter(|row| self.category.is_none_or(|cat| cat == Category::classify(&row.kind, &row.id))
+                && self.edition.is_none_or(|edition| row.is_replicate.unwrap_or_default() == edition))
+            .filter(|row| matches(query, &row.id, &row.name))
+            .take(128)
+            .map(|row| Candidate::new(row.id.clone(), format!("{} · {}", row.name, row.id)))
+            .collect()
+    }
+
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
         let index = self
             .catalog
