@@ -21,6 +21,8 @@ use gpui_component::{
 };
 use serde_json::Value;
 
+const OFFICIAL_GACHA_HISTORY: &str = "https://ak.hypergryph.com/user/headhunting";
+
 use crate::{
     Desktop, Field, Page, backend, path_text,
     reports::Report,
@@ -545,7 +547,16 @@ impl Desktop {
             );
         }
 
-        let mut view = div().flex().flex_col().gap_3().child(login);
+        let history = card(
+            cx,
+            "历史寻访记录",
+            "在鹰角官网登录后，可查询近 90 天的逐抽记录，最近 30 分钟的结果可能尚未显示。",
+        )
+        .child(
+            button("official-gacha-history", "查询官服寻访记录 ↗", true, true)
+                .on_click(cx.listener(|_, _, _, cx| cx.open_url(OFFICIAL_GACHA_HISTORY))),
+        );
+        let mut view = div().flex().flex_col().gap_3().child(login).child(history);
         let Some(account) = &self.official.account else {
             return view.child(div().text_sm().text_color(p.muted).child(if signed_in {
                 "本机会话仍可用：点「刷新账号数据」重新读取，不必再输密码。"
@@ -618,7 +629,7 @@ impl Desktop {
         let pools = card(
             cx,
             "卡池",
-            "官方没有逐抽历史接口，这里只有保底计数。导出的是本机私服卡池详情的来源，需在资源准备时带上官服会话才会写进资源。",
+            "本区显示保底计数，逐抽记录请用上方官网入口。导出的卡池详情可用于本机私服资源准备。",
         );
         let pools = match account["gacha"].as_array() {
             Some(list) if !list.is_empty() => {
