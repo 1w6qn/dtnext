@@ -9,6 +9,7 @@
 | 配置或部署服务 | [主配置字段](configuration.md) · [生产构建与启动](operations/production.md) · [可选的外部支付](operations/external-pay.md) |
 | 启动 PC 客户端、选存档或进入历史活动 | [客户端接入](client-service-2026-11-16.md) · [官服／私服切换](client-server-switching.md) |
 | 更新和发布游戏资源 | [资源更新、校验与回退](resource-updates.md) |
+| 构建并发布服务器与工具 | [GitHub Actions 自动构建和标签发布](operations/github-release.md) |
 | 调整集成战略 | 同一份[配置手册](operations/rlv2.md)覆盖[地图生成](operations/rlv2.md#地图生成)与[随机池](operations/rlv2.md#随机池)。 |
 | 查看或关闭卫戍协议协作房间 | [卫戍协议管理员 CLI](operations/stronghold-admin-cli.md) |
 | 配置离线基建排班、比较产出 | [基建规划使用手册](../tools/dtnext-base-plan/usage.md)，内含 `base-plan.json` 示例。 |
