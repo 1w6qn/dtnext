@@ -130,18 +130,35 @@ fn read_entry(bytes: &[u8], name: &str) -> Result<Vec<u8>> {
 }
 
 fn resolve_stage(input: &str, package: Option<&Path>) -> Result<String> {
+    let mainline = input.split_once('-').and_then(|(chapter, stage)| {
+        ((1..=2).contains(&chapter.len())
+            && (1..=2).contains(&stage.len())
+            && chapter
+                .bytes()
+                .chain(stage.bytes())
+                .all(|byte| byte.is_ascii_digit()))
+        .then(|| format!("main_{chapter:0>2}-{stage:0>2}"))
+    });
     if let Some(path) = package {
         let package = Package::open(path).context("无法打开关卡内容包")?;
-        if package.record("stage_table", "Stages", input).is_some() {
+        let record = |id: &str| package.record("stage_table", "Stages", id);
+        if record(input).is_some() {
             return Ok(input.to_owned());
+        }
+        // 常规主线与特殊难度共用显示编号。优先选已确认的普通关，显式 ID 仍优先。
+        if let Some(id) = mainline.as_ref().filter(|id| {
+            record(id)
+                .and_then(|stage| stage.str("Code"))
+                .is_some_and(|code| code.eq_ignore_ascii_case(input))
+        }) {
+            return Ok(id.clone());
         }
         let mut matches = package
             .keys("stage_table", "Stages")
             .unwrap_or_default()
             .into_iter()
             .filter(|id| {
-                package
-                    .record("stage_table", "Stages", id)
+                record(id)
                     .and_then(|row| row.str("Code"))
                     .is_some_and(|code| code.eq_ignore_ascii_case(input))
             });
@@ -152,17 +169,6 @@ fn resolve_stage(input: &str, package: Option<&Path>) -> Result<String> {
             return Ok(id);
         }
     }
-    // 无内容包时仍支持常用主线编号；其他输入保留原生 stageId。
-    if let Some((chapter, stage)) = input.split_once('-') {
-        if (1..=2).contains(&chapter.len())
-            && (1..=2).contains(&stage.len())
-            && chapter
-                .bytes()
-                .chain(stage.bytes())
-                .all(|byte| byte.is_ascii_digit())
-        {
-            return Ok(format!("main_{chapter:0>2}-{stage:0>2}"));
-        }
-    }
-    Ok(input.to_owned())
+    // 无匹配索引时保留既有主线映射；其余输入按原生 ID 处理。
+    Ok(mainline.unwrap_or_else(|| input.to_owned()))
 }
