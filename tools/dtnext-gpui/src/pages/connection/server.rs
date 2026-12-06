@@ -7,12 +7,12 @@ use std::{
 
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px, rgb,
+    prelude::FluentBuilder, px,
 };
 
 use crate::{
     Desktop, Page, path_text,
-    window::{MUTED, button, card},
+    window::{button, card},
 };
 
 #[derive(Default)]
@@ -154,8 +154,7 @@ impl Desktop {
     }
 
     pub(crate) fn render_server(&self, cx: &mut Context<Self>) -> Div {
-        let mut status = card(
-            "运行状态",
+        let mut status = card(cx, "运行状态",
             "仅显示由当前窗口启动的服务，不会干预其他服务实例。",
         )
         .child(self.service_status.clone());
@@ -170,7 +169,7 @@ impl Desktop {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(MUTED))
+                        .text_color(self.appearance.palette().muted)
                         .child(path_text(&service.work)),
                 )
                 .child(
@@ -186,8 +185,7 @@ impl Desktop {
                 );
         }
 
-        let mut log = card(
-            "服务日志",
+        let mut log = card(cx, "服务日志",
             "每 2 秒读取末尾，最多 50 行，最新在前。退出此页后停止刷新。",
         )
         .when(self.service_log.is_some(), |panel| {
@@ -226,7 +224,7 @@ impl Desktop {
                             tail.lines
                                 .iter()
                                 .cloned()
-                                .map(|line| div().text_sm().text_color(rgb(MUTED)).child(line)),
+                                .map(|line| div().text_sm().text_color(self.appearance.palette().muted).child(line)),
                         ),
                 );
             }
@@ -247,7 +245,7 @@ impl Desktop {
             .child(log)
             .child(self.render_inspection(cx))
             .child(
-                card("玩家存档", "备份、恢复和导入仍使用原有存档管理流程。").child(
+                card(cx, "玩家存档", "备份、恢复和导入仍使用原有存档管理流程。").child(
                     button("server-backups", "打开存档管理", false, true)
                         .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Backups, cx))),
                 ),

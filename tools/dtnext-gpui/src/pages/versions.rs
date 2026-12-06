@@ -1,11 +1,11 @@
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, rgb};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 use gpui_component::{Disableable, Sizable, button::Button};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{Desktop, Page, backend, reports::Report, tasks::TaskCommand, window::{MUTED, button, card}};
+use crate::{Desktop, Page, backend, reports::Report, tasks::TaskCommand, window::{button, card}};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,8 +107,7 @@ impl Desktop {
     pub(crate) fn render_versions(&self, cx: &mut Context<Self>) -> Div {
         let idle = !self.tasks.busy();
         let editable = idle && self.service.is_none();
-        let mut body = card(
-            "服务器与工具版本",
+        let mut body = card(cx, "服务器与工具版本",
             "显示本机实际可用的构建。构建版本不是游戏资源版本。切换只影响下次启动，不修改存档。",
         ).child(button("refresh-tool-versions", "刷新版本清单", true, idle)
             .on_click(cx.listener(|ui, _, _, cx| ui.load_versions(cx))));
@@ -118,12 +117,11 @@ impl Desktop {
         if let Some(items) = &self.versions.items {
             for (i, item) in items.iter().enumerate() {
                 let current = item.active.as_ref();
-                let mut panel = card(
-                    item.label.clone(),
+                let mut panel = card(cx, item.label.clone(),
                     current.map(|b| b.label(&item.id)).unwrap_or_else(|| "未安装".into()),
                 );
                 if let Some(issue) = &item.issue {
-                    panel = panel.child(div().text_sm().text_color(rgb(MUTED)).child(issue.clone()));
+                    panel = panel.child(div().text_sm().text_color(self.appearance.palette().muted).child(issue.clone()));
                 }
                 if item.managed {
                     if let Some(expected_id) = item.selection_id.as_ref().filter(|id| *id == "none" || fingerprint(id)) {
@@ -161,7 +159,7 @@ impl Desktop {
                             let same = selected == expected;
                             panel = panel.child(
                                 div().flex().flex_wrap().items_center().gap_2()
-                                    .child(div().text_sm().text_color(rgb(MUTED)).child(build.label(&item.id)))
+                                    .child(div().text_sm().text_color(self.appearance.palette().muted).child(build.label(&item.id)))
                                     .child(Button::new(("switch-tool-version", i * 100_000 + j))
                                         .small().label(if same { "当前指纹" } else { "选用此构建…" })
                                         .disabled(!editable || same)
@@ -178,7 +176,7 @@ impl Desktop {
                         }
                     }
                 } else {
-                    panel = panel.child(div().text_sm().text_color(rgb(MUTED)).child(
+                    panel = panel.child(div().text_sm().text_color(self.appearance.palette().muted).child(
                         if item.id == "data-package" { "随服务器成对切换。" } else { "仅显示，使用对应安装或构建入口升级。" },
                     ));
                 }
@@ -189,8 +187,7 @@ impl Desktop {
         }
         body.when_some(self.versions.pending.as_ref(), |d, change| {
             d.child(
-                card(
-                    "确认更换构建",
+                card(cx, "确认更换构建",
                     format!("当前指纹 {} → {}。只有下次运行时才使用新构建。",
                         short(&change.expected), change.build_id.as_deref().map(short).unwrap_or_else(|| "默认构建".into())),
                 ).child(button("confirm-tool-version", "确认切换", true, editable)

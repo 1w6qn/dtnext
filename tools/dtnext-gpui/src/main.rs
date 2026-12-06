@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod appearance;
 mod backend;
 mod commands;
 mod pages;
@@ -7,6 +8,7 @@ mod reports;
 mod service;
 mod smoke;
 mod tasks;
+mod visual;
 mod window;
 
 use std::{
@@ -21,7 +23,7 @@ use gpui::{
     WindowOptions, px, size,
 };
 use gpui_component::{
-    Root, Theme, ThemeMode,
+    Root,
     input::{InputEvent, InputState},
 };
 
@@ -75,6 +77,8 @@ enum Field {
     Plan,
 }
 struct Desktop {
+    appearance: appearance::Appearance,
+    appearance_error: bool,
     repo: PathBuf,
     page: Page,
     launch: pages::connection::LaunchPage,
@@ -150,10 +154,12 @@ fn input(
 }
 
 impl Desktop {
-    fn new(repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(repo: PathBuf, appearance: appearance::Appearance, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let releases = repo.join("data/resources");
         let empty = String::new();
         let mut this = Self {
+            appearance,
+            appearance_error: false,
             repo,
             page: Page::Launch,
             launch: Default::default(),
@@ -616,7 +622,8 @@ fn main() -> Result<()> {
     let result_flag = failed.clone();
     Application::new().run(move |cx: &mut App| {
         gpui_component::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
+        let appearance = appearance::load(&repo);
+        appearance.apply(cx);
         let bounds = Bounds::centered(None, size(px(1100.), px(800.)), cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
@@ -639,7 +646,7 @@ fn main() -> Result<()> {
             },
             move |window, cx| {
                 let desktop = cx.new(|cx| {
-                    let mut ui = Desktop::new(repo, window, cx);
+                    let mut ui = Desktop::new(repo, appearance, window, cx);
                     if history_entry {
                         ui.page = Page::History;
                         ui.history.standalone = true;

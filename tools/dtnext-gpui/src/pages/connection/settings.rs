@@ -30,8 +30,7 @@ impl Desktop {
         }
         settings = settings
             .child(
-                card(
-                    "本机服务",
+                card(cx, "本机服务",
                     "启停、端口、存档选项和服务日志统一在本机服务页。",
                 )
                 .child(
@@ -40,8 +39,7 @@ impl Desktop {
                 ),
             )
             .child(
-                card(
-                    "游戏安装",
+                card(cx, "游戏安装",
                     "使用自动发现的安装，或选择已有的国服 PC 客户端。",
                 )
                 .child(self.row(
@@ -62,7 +60,7 @@ impl Desktop {
         let busy = self.tasks.busy();
         let idle = !busy && self.service.is_none();
         let has_release = self.releases.get(self.selected).is_some();
-        card("本机服务", "端口、规程和存档选项在下次启动本机服务时生效。")
+        card(cx, "本机服务", "端口、规程和存档选项在下次启动本机服务时生效。")
             .child(self.releases.get(self.selected).map_or_else(
                 || "未准备本机资源。".to_owned(),
                 |release| format!("下次启动资源：PC {} / {}", release.client, release.assets),
@@ -121,7 +119,7 @@ impl Desktop {
                         })),
                     ),
             )
-            .child(div().text_color(gpui::rgb(0x9eb3ca)).child("普通、满配测试各有一个共用存档，切换资源版本不会切换存档。历史活动仍使用独立存档。"))
+            .child(div().text_color(self.appearance.palette().muted).child("普通、满配测试各有一个共用存档，切换资源版本不会切换存档。历史活动仍使用独立存档。"))
             .child(self.render_old_saves(idle, cx))
             .child(
                 div().flex().flex_wrap().gap_2().child(
@@ -182,7 +180,7 @@ impl Desktop {
                                 this.copy_old_profile(kind, &release, cx)
                             })),
                     )
-                    .child(div().text_color(gpui::rgb(0x9eb3ca)).child(path)),
+                    .child(div().text_color(self.appearance.palette().muted).child(path)),
             );
         }
         view
@@ -191,8 +189,7 @@ impl Desktop {
     pub(crate) fn render_client(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let has_release = self.releases.get(self.selected).is_some();
-        let mut view = card(
-            "客户端配置",
+        let mut view = card(cx, "客户端配置",
             "先正常退出游戏。这里可以切换下次启动的连接配置，或启停已安装桥的内置插件。",
         )
         .child(self.row(

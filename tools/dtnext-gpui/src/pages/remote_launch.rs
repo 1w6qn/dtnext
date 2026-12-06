@@ -1,15 +1,15 @@
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, rgb};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 use serde_json::Value;
 
 use crate::{Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
-    window::{MUTED, button, card}};
+    window::{button, card}};
 
 impl Desktop {
     pub(crate) fn render_remote_launch(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let mut view = card("第三方服",
+        let mut view = card(cx, "第三方服",
             "连接你信任的 HTTPS 私服。使用独立测试身份，不使用官服账号；不启动本机服务，也不改下次启动的配置。")
             .child(button("expand-remote", if self.remote_open { "收起第三方服" } else { "连接已有的第三方服…" }, false, !busy)
                 .on_click(cx.listener(|ui, _, _, cx| { ui.remote_open = !ui.remote_open; cx.notify(); })));
@@ -18,7 +18,7 @@ impl Desktop {
             view = view.child(self.row("服务器地址", Field::RemoteOrigin, None, cx))
                 .child(button("run-remote-client", "检查并启动第三方服客户端", true, !busy && ready)
                     .on_click(cx.listener(|ui, _, _, cx| ui.run_remote_client(cx))))
-                .child(div().text_sm().text_color(rgb(MUTED))
+                .child(div().text_sm().text_color(self.appearance.palette().muted)
                     .child("需要新版客户端桥以及与本机 PC 客户端匹配的服务端。切服前请退出游戏。"));
         }
         view.when_some(self.remote_status.as_ref(), |d, status| d.child(status.clone()))

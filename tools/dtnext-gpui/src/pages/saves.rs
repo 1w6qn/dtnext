@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use chrono::{DateTime, Local};
 use gpui::{
-    App, Context, Div, Entity, ParentElement, Styled, Window, div, prelude::FluentBuilder, rgb,
+    App, Context, Div, Entity, ParentElement, Styled, Window, div, prelude::FluentBuilder,
 };
 use gpui_component::{
     Disableable, Sizable,
@@ -18,7 +18,7 @@ use crate::{
     reports::Report,
     service::{LocalService, ManageScript},
     tasks::TaskCommand,
-    window::{MUTED, SURFACE, button, card},
+    window::{button, card},
 };
 
 #[derive(PartialEq, Eq)]
@@ -564,8 +564,7 @@ impl Desktop {
             .players
             .as_ref()
             .filter(|_| self.save_owner() == self.saves.players_owner);
-        let controls = card(
-            "玩家存档",
+        let controls = card(cx, "玩家存档",
             "选择本机玩家，或输入目标 UID 后按回车查看备份。",
         )
         .when(!write_mode, |d| {
@@ -580,7 +579,7 @@ impl Desktop {
                     .items_center()
                     .flex_wrap()
                     .gap_2()
-                    .child(div().text_sm().text_color(rgb(MUTED)).child(reason))
+                    .child(div().text_sm().text_color(self.appearance.palette().muted).child(reason))
                     .child(
                         button("save-open-settings", "本机服务设置", false, true).on_click(
                             cx.listener(|ui, _, _, cx| {
@@ -632,12 +631,11 @@ impl Desktop {
             )
         });
 
-        let mut list = card(
-            "备份列表",
+        let mut list = card(cx, "备份列表",
             "按创建时间从新到旧排列。选择一行的操作可核对影响范围。",
         );
         if let Some(backups) = backups {
-            list = list.child(div().text_sm().text_color(rgb(MUTED)).child(format!(
+            list = list.child(div().text_sm().text_color(self.appearance.palette().muted).child(format!(
                 "UID {uid}　·　{} / {} 个备份位",
                 backups.entries.len(),
                 backups.limit
@@ -656,7 +654,7 @@ impl Desktop {
                         .gap_2()
                         .p_3()
                         .rounded_md()
-                        .bg(rgb(SURFACE))
+                        .bg(self.appearance.palette().surface)
                         .child(
                             div()
                                 .flex()
@@ -670,7 +668,7 @@ impl Desktop {
                                         .flex_col()
                                         .gap_1()
                                         .child(div().text_sm().child(row.title()))
-                                        .child(div().text_xs().text_color(rgb(MUTED)).child(
+                                        .child(div().text_xs().text_color(self.appearance.palette().muted).child(
                                             format!(
                                                 "{}  ·  {} KiB",
                                                 row.id,
@@ -706,7 +704,7 @@ impl Desktop {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(self.appearance.palette().muted)
                     .child("选定玩家后，点击「查看备份」载入清单。"),
             );
         }
@@ -719,8 +717,7 @@ impl Desktop {
                 plan.filter(|p| matches!(p.operation, Operation::Create(_)))
                     .and_then(|p| self.render_save_review(&uid, p, writable, cx)),
             );
-        let import = card(
-            "导入存档",
+        let import = card(cx, "导入存档",
             "选择官服存档 JSON，预览来源账号和目标 UID 后确认。",
         )
         .child(self.row(
@@ -771,7 +768,7 @@ impl Desktop {
                 .gap_2()
                 .p_3()
                 .rounded_md()
-                .bg(rgb(SURFACE))
+                .bg(self.appearance.palette().surface)
                 .child(div().child(format!("{}预览　·　目标 UID {uid}", plan.operation.label())))
                 .children(
                     review

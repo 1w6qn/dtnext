@@ -1,16 +1,15 @@
-use gpui::{Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, rgb};
+use gpui::{Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder};
 
 use crate::{
     Desktop, Field, commands::Tool,
-    window::{BLUE, SURFACE, button, card},
+    window::{button, card},
 };
 
 impl Desktop {
     pub(crate) fn render_releases(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let has_release = self.releases.get(self.selected).is_some();
-        let mut view = card(
-            "本机资源",
+        let mut view = card(cx, "本机资源",
             "通常无需手动选择，私服启动会自动匹配已安装的 PC 版本。找不到时，请选择包含 releases 子目录的资源库，不要选择游戏安装目录。手动切换只影响当前窗口。",
         )
         .child(self.row(
@@ -71,7 +70,7 @@ impl Desktop {
                     .id(("release", i))
                     .p_3()
                     .rounded_md()
-                    .bg(rgb(if i == self.selected { BLUE } else { SURFACE }))
+                    .bg(if i == self.selected { self.appearance.palette().selected } else { self.appearance.palette().surface })
                     .cursor_pointer()
                     .child(format!(
                         "PC {}   ·   {}   ·   {}{}",
