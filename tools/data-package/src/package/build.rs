@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use dtnext_data::manifest::{PackageManifest, PackageTable};
@@ -23,7 +23,22 @@ pub(crate) fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()
     if dats.is_empty() {
         bail!("no .dat files under {}", input.display());
     }
+    let total = dats.len();
+    let bundles: Vec<_> = dats.into_iter().filter_map(|dat| {
+        let cid = *hot.get(&dat_md5(&dat)?)?;
+        Some((dat, cid))
+    }).collect();
+    let skipped = total - bundles.len();
+    build_from_bundles(&bundles, hot_update, output, skipped, read_dat_entry)
+}
 
+pub(crate) fn build_from_bundles(
+    bundles: &[(PathBuf, u64)],
+    hot_update: &Path,
+    output: &Path,
+    skipped_old: usize,
+    mut read_bundle: impl FnMut(&Path) -> Result<Vec<u8>>,
+) -> Result<()> {
     struct Best {
         cid: u64,
         dat: String,
@@ -33,21 +48,13 @@ pub(crate) fn build(input: &Path, hot_update: &Path, output: &Path) -> Result<()
 
     let mut best: std::collections::HashMap<&'static str, Best> = std::collections::HashMap::new();
     let mut scanned = 0usize;
-    let mut skipped_old = 0usize;
-    for dat in &dats {
+    for (dat, cid) in bundles {
+        let cid = *cid;
         let dat_name = dat
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        let md5 = dat_md5(dat);
-        let cid = match md5.as_deref().and_then(|m| hot.get(m)) {
-            Some(cid) => *cid,
-            None => {
-                skipped_old += 1;
-                continue;
-            }
-        };
-        let bundle_bytes = match read_dat_entry(dat) {
+        let bundle_bytes = match read_bundle(dat) {
             Ok(b) => b,
             Err(err) => {
                 eprintln!("{dat_name}: read error: {err:#}");

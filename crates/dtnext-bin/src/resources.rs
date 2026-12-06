@@ -110,6 +110,7 @@ pub fn distribution(config: &AssetDistributionConfig, release: Option<&Release>)
 pub async fn prepare_candidate(
     config: &ResourceUpdateConfig,
     expected_res: Option<&str>,
+    installed: Option<(&Path, &str)>,
     cli_package: Option<&str>,
     configured_package: Option<&str>,
     assets: Option<&AssetDistributionConfig>,
@@ -125,6 +126,9 @@ pub async fn prepare_candidate(
         .stderr(Stdio::inherit());
     if let Some(expected) = expected_res {
         command.arg("--expect-res-version").arg(expected);
+    }
+    if let Some((dir, version)) = installed {
+        command.arg("--game-dir").arg(dir).arg("--installed-client-version").arg(version);
     }
 
     let root = PathBuf::from(&config.root);

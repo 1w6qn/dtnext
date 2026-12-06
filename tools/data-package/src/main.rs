@@ -48,6 +48,10 @@ enum Cmd {
         expect_res_version: Option<String>,
         #[arg(long, hide = true)]
         expect_root: Option<PathBuf>,
+        #[arg(long, requires = "installed_client_version")]
+        game_dir: Option<PathBuf>,
+        #[arg(long, requires = "game_dir")]
+        installed_client_version: Option<String>,
     },
     /// 列出每个 .dat 里解出的 TextAsset（名称/大小/类型猜测）
     List {
@@ -107,7 +111,12 @@ fn main() -> Result<()> {
             config,
             expect_res_version,
             expect_root,
-        } => update::prepare(&config, expect_res_version.as_deref(), expect_root.as_deref()),
+            game_dir,
+            installed_client_version,
+        } => update::prepare(
+            &config, expect_res_version.as_deref(), expect_root.as_deref(),
+            game_dir.as_deref().zip(installed_client_version.as_deref()),
+        ),
         Cmd::List {
             input,
             limit_bundles,

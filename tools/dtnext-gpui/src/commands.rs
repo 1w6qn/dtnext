@@ -108,7 +108,9 @@ impl Desktop {
         let mut command = backend::tool_command(
             &self.repo, "server", &["tmp", "gpui-build"],
         )?;
-        command.args(["--config", "config/dtnext.toml", "--prepare-resources"]);
+        let (game, version) = self.resource_installation(cx).context("请先识别游戏目录和客户端版本。")?;
+        command.args(["--config", "config/dtnext.toml", "--prepare-resources",
+            "--resource-game-dir", &game, "--installed-client-version", &version]);
         Ok(TaskCommand::json(
             command,
             backend::report_dir(&self.repo, "prepare-resources")?,

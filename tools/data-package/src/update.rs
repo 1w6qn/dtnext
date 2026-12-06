@@ -1,6 +1,7 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
 mod official;
 mod candidate;
+mod installed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -138,8 +139,8 @@ pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
     }
 }
 
-pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>) -> Result<()> {
-    update_once(path, Mode::Prepare { expected_res, expected_root })
+pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>, game: Option<(&Path, &str)>) -> Result<()> {
+    update_once(path, Mode::Prepare { expected_res, expected_root, game })
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +149,7 @@ enum Mode<'a> {
     Prepare {
         expected_res: Option<&'a str>,
         expected_root: Option<&'a Path>,
+        game: Option<(&'a Path, &'a str)>,
     },
 }
 
@@ -200,7 +202,22 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         Mode::Prepare { expected_res, .. } => expected_res,
         Mode::Publish => None,
     };
-    let candidate = candidate::build(&update, expected_res)?;
+    let installed = if let Mode::Prepare { game: Some((dir, version)), .. } = mode {
+        anyhow::ensure!(update.config.client_version.as_deref() == Some(version),
+            "本机 PC {version} 尚不在本版本 DTNext 支持的表结构范围内");
+        anyhow::ensure!(!update.config.json.iter().any(|src| src.source.starts_with("https://") || src.source.starts_with("http://")),
+            "从安装目录准备资源需要使用本地配置源");
+        eprintln!("DTNEXT-PHASE 正在核对已安装的游戏资源。");
+        Some((dir, installed::Installed::open(dir, version, expected_res)?))
+    } else { None };
+    if let Some((_, game)) = &installed {
+        if let Some(release) = candidate::matching_installed(&update, game)? {
+            game.ensure_unchanged()?;
+            eprintln!("DTNEXT-PHASE 资源未变，使用已校验的本机版本。");
+            return report_candidate(update.baseline.as_ref(), &release);
+        }
+    }
+    let candidate = candidate::build(&update, expected_res, installed.as_ref().map(|(dir, game)| (*dir, game)))?;
     let release = install_candidate(&update.root, candidate)?;
     match mode {
         Mode::Prepare { .. } => report_candidate(update.baseline.as_ref(), &release),
@@ -231,6 +248,11 @@ fn open_update(path: &Path, mode: Mode<'_>) -> Result<Update> {
     }
     let root = relative(base, &cfg.root);
     let cache = relative(base, &cfg.cache);
+    if let Mode::Prepare { game: Some((dir, _)), .. } = mode {
+        let game = dir.canonicalize().context("无法识别游戏安装目录")?;
+        installed::ensure_output_outside(&game, &root)?;
+        installed::ensure_output_outside(&game, &cache)?;
+    }
     fs::create_dir_all(&root)?;
     if let Mode::Prepare { expected_root: Some(expected), .. } = mode {
         let expected = expected.canonicalize().context("resource_update.root must match the updater's root")?;

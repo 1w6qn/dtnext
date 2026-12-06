@@ -418,6 +418,7 @@ impl Desktop {
         match result {
             Ok(index) => {
                 self.select_release(index, cx);
+                self.launch.resource_prepared();
                 self.tasks.status = "资源就绪，现在可以启动本机私服。".into();
             }
             Err(err) => self.tasks.status = format!("{err:#}"),

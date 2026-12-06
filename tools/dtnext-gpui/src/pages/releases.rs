@@ -102,7 +102,13 @@ impl Desktop {
                             String::new()
                         }
                     ))
-                    .on_click(cx.listener(move |ui, _, _, cx| ui.select_release(i, cx))),
+                                        .on_click(cx.listener(move |ui, _, _, cx| {
+                        if !ui.tasks.busy() && ui.service.is_none() {
+                            ui.select_release(i, cx);
+                            ui.launch.resource_pinned = true;
+                            cx.notify();
+                        }
+                    })),
             );
         }
         let detail =
@@ -162,6 +168,13 @@ impl Desktop {
                         button("refresh", "重新扫描", false, idle)
                             .on_click(cx.listener(|ui, _, _, cx| ui.refresh_releases(cx))),
                     )
+                    .when(self.using_default_resource_root(cx), |row| row.child(
+                        button("automatic-install-resources", "跟随游戏目录", !self.launch.resource_pinned, idle)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.launch.resource_pinned = false;
+                                cx.notify();
+                            })),
+                    ))
                     .when(has_equivalent, |row| {
                         row.child(
                             button(
