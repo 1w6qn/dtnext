@@ -83,6 +83,30 @@ fn reveal_log(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn strip_log_controls(line: &str) -> String {
+    let mut clean = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let csi = match ch {
+            '\u{1b}' if chars.peek() == Some(&'[') => {
+                chars.next();
+                true
+            }
+            '\u{9b}' => true,
+            _ => false,
+        };
+        if csi {
+            // A CSI is parameters, optional intermediates, then one final byte.
+            while chars.next_if(|c| ('\x30'..='\x3f').contains(c)).is_some() {}
+            while chars.next_if(|c| ('\x20'..='\x2f').contains(c)).is_some() {}
+            chars.next_if(|c| ('\x40'..='\x7e').contains(c));
+        } else if !ch.is_control() {
+            clean.push(ch);
+        }
+    }
+    clean
+}
+
 fn tail(path: &Path) -> std::io::Result<Vec<String>> {
     let mut file = File::open(path)?;
     let length = file.metadata()?.len();
@@ -101,6 +125,7 @@ fn tail(path: &Path) -> std::io::Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&bytes)
         .lines()
         .rev()
+        .map(strip_log_controls)
         .filter(|line| !line.trim().is_empty())
         .take(50)
         .map(|line| {
@@ -123,10 +148,7 @@ fn tail(path: &Path) -> std::io::Result<Vec<String>> {
             {
                 "（包含可能的凭据信息，已隐藏）".to_owned()
             } else {
-                line.chars()
-                    .filter(|ch| !ch.is_control())
-                    .take(640)
-                    .collect()
+                line.chars().take(640).collect()
             }
         })
         .collect())
