@@ -133,6 +133,19 @@ impl Session {
         })
     }
 
+    pub(crate) fn require_official_identity(&self, expected_uid: &str) -> Result<()> {
+        anyhow::ensure!(
+            super::summary::id_text(&self.document, "uid") == expected_uid
+                && !expected_uid.is_empty(),
+            "官服账号已切换；未发请求，也未更新快照"
+        );
+        anyhow::ensure!(
+            self.base_url == Url::parse(GAME_API)?,
+            "此会话不是官服 HTTPS 会话；未发请求"
+        );
+        Ok(())
+    }
+
     pub(crate) fn document(&self) -> &Value {
         &self.document
     }

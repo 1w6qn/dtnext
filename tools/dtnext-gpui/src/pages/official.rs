@@ -8,6 +8,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+mod sync;
+use sync::AutoSync;
+
 use anyhow::{Context as _, Result, ensure};
 use chrono::{DateTime, Local};
 use gpui::{
@@ -47,6 +50,7 @@ pub(crate) struct OfficialPage {
     pools: Option<Value>,
     replay: Option<Value>,
     feedback: Option<String>,
+    auto_sync: AutoSync,
     /// 登录成功后在下一次渲染时清空密码框（登录回执里没有窗口句柄）。
     clear_password: bool,
 }
@@ -66,6 +70,7 @@ impl OfficialPage {
             pools: None,
             replay: None,
             feedback: None,
+            auto_sync: AutoSync::default(),
             clear_password: false,
         }
     }
@@ -83,7 +88,7 @@ fn session_path(repo: &Path) -> Result<PathBuf> {
     Ok(directory(repo)?.join("session.json"))
 }
 
-fn sync_path(repo: &Path) -> PathBuf {
+pub(super) fn sync_path(repo: &Path) -> PathBuf {
     repo.join("run/native-gpui/official/syncData.json")
 }
 
@@ -96,12 +101,30 @@ fn load_session(repo: &Path) -> Option<Session> {
         Value::String(uid) => uid.clone(),
         value => value.as_u64()?.to_string(),
     };
+    if !official_uid(&uid) {
+        return None;
+    }
     Some(Session {
         uid,
         logged_in_at: value["logged_in_at"].as_i64().unwrap_or(0),
         client: value["client_version"].as_str().unwrap_or("—").to_owned(),
         assets: value["res_version"].as_str().unwrap_or("—").to_owned(),
     })
+}
+
+pub(crate) fn official_uid(uid: &str) -> bool {
+    (1..=64).contains(&uid.len()) && uid.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+pub(super) fn imported_snapshot_uid(repo: &Path, file: &Path) -> Option<String> {
+    if file.canonicalize().ok()? != sync_path(repo) {
+        return None;
+    }
+    let session = load_session(repo)?;
+    let value = backend::read_json(&session_path(repo).ok()?, 64 * 1024).ok()?;
+    let origin = value["base_url"].as_str().unwrap_or("https://ak-gs-gf.hypergryph.com");
+    matches!(origin, "https://ak-gs-gf.hypergryph.com" | "https://ak-gs-gf.hypergryph.com/")
+        .then_some(session.uid)
 }
 
 fn time_label(epoch: i64) -> String {
@@ -114,7 +137,7 @@ fn time_label(epoch: i64) -> String {
         .unwrap_or_else(|| "—".to_owned())
 }
 
-fn masked_uid(uid: &str) -> String {
+pub(crate) fn masked_uid(uid: &str) -> String {
     let tail = uid
         .char_indices()
         .rev()
@@ -131,16 +154,17 @@ fn count(value: &Value, key: &str) -> i64 {
 
 impl Desktop {
     pub(crate) fn official_login(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.official.auto_sync.reading {
             return;
         }
+        self.official.auto_sync.stop();
         self.official.feedback = None;
         let prepared = self.official_login_command(cx);
         self.start_task(prepared, cx);
     }
 
     pub(crate) fn official_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.official.auto_sync.reading {
             return;
         }
         self.official.feedback = None;
@@ -149,7 +173,7 @@ impl Desktop {
     }
 
     pub(crate) fn official_pools(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.official.auto_sync.reading {
             return;
         }
         self.official.feedback = None;
@@ -158,7 +182,7 @@ impl Desktop {
     }
 
     pub(crate) fn official_replay(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.official.auto_sync.reading {
             return;
         }
         self.official.feedback = None;
@@ -167,7 +191,7 @@ impl Desktop {
     }
 
     pub(crate) fn official_sign_out(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.official.auto_sync.reading {
             return;
         }
         let result = (|| -> Result<()> {
@@ -191,6 +215,8 @@ impl Desktop {
         })();
         match result {
             Ok(()) => {
+                self.official.auto_sync.stop();
+                self.official.auto_sync.last_success = None;
                 self.official.session = None;
                 self.official.account = None;
                 self.official.pools = None;
@@ -309,19 +335,24 @@ impl Desktop {
         self.official_session_file()
     }
 
-    fn official_refresh_command(&self) -> Result<TaskCommand> {
-        let session = self.official_session_file()?;
+    fn official_sync_process(&self) -> Result<std::process::Command> {
+        let session_path = self.current_official_session_file()?;
+        let session = self.official.session.as_ref().context("请先登录官服")?;
         let dir = directory(&self.repo)?;
         let mut cmd = backend::tool_command(&self.repo, "data-package", &["tmp", "temp"])?;
         cmd.args(["official", "sync", "--session"])
-            .arg(path_text(&session))
-            .arg("--out")
+            .arg(path_text(&session_path))
+            .args(["--expected-uid", &session.uid, "--out"])
             .arg(path_text(&dir));
         if let Some(release) = self.releases.get(self.selected) {
             cmd.arg("--package").arg(path_text(&release.package));
         }
+        Ok(cmd)
+    }
+
+    fn official_refresh_command(&self) -> Result<TaskCommand> {
         Ok(TaskCommand::json(
-            cmd,
+            self.official_sync_process()?,
             backend::report_dir(&self.repo, "official-sync")?,
             Report::OnSuccess(Self::receive_official_login),
         ))
@@ -382,7 +413,8 @@ impl Desktop {
             .filter(|account| account.is_object())
             .context("登录结果缺少账号摘要")?;
         let uid = account["uid"].as_str().unwrap_or("");
-        ensure!(!uid.is_empty(), "官服没有返回账号 UID");
+        ensure!(official_uid(uid), "官服没有返回有效的账号 UID");
+        let account_changed = self.official.session.as_ref().is_none_or(|session| session.uid != uid);
         let client = value["clientVersion"].as_str().unwrap_or("—").to_owned();
         let assets = value["resVersion"].as_str().unwrap_or("—").to_owned();
         self.official.session = Some(Session {
@@ -392,10 +424,13 @@ impl Desktop {
             assets: assets.clone(),
         });
         self.official.account = Some(value.clone());
-        self.official.pools = None;
-        self.official.replay = None;
+        self.official.auto_sync.record_success();
+        if account_changed || value["kind"] == "login" {
+            self.official.pools = None;
+            self.official.replay = None;
+            self.official.clear_password = true;
+        }
         self.official.feedback = None;
-        self.official.clear_password = true;
 
         let mut lines = vec![format!(
             "已登录 UID {} · {} Lv {} · 客户端 {client} · 资源 {assets}",
@@ -488,7 +523,7 @@ impl Desktop {
     }
 
     pub(crate) fn render_official(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.tasks.busy();
+        let busy = self.tasks.busy() || self.official.auto_sync.reading;
         let p = self.appearance.palette();
         let signed_in = self.official.signed_in();
         let ready = !self.value(Field::OfficialPhone, cx).is_empty()
@@ -556,7 +591,9 @@ impl Desktop {
             button("official-gacha-history", "查询官服寻访记录 ↗", true, true)
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url(OFFICIAL_GACHA_HISTORY))),
         );
-        let mut view = div().flex().flex_col().gap_3().child(login).child(history);
+        let mut view = div().flex().flex_col().gap_3().child(login)
+            .when(signed_in, |view| view.child(self.render_official_auto_sync(cx)))
+            .child(history);
         let Some(account) = &self.official.account else {
             return view.child(div().text_sm().text_color(p.muted).child(if signed_in {
                 "本机会话仍可用：点「刷新账号数据」重新读取，不必再输密码。"

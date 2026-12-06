@@ -736,7 +736,9 @@ impl Desktop {
                                         "{}{}",
                                         if selected { "当前 · " } else { "" },
                                         slot.name
-                                    )),
+                                    ))
+                                    .when(slot.official_origin("1").is_some(), |row|
+                                        row.child(div().text_xs().child("官服导入"))),
                             )
                             .when(selected, |b| b.primary())
                             .on_click(cx.listener(move |ui, _, _, cx| {
@@ -810,6 +812,13 @@ impl Desktop {
             )
             .child(actions)
             .child(chooser)
+            .when_some(active.official_origin("1"), |page, uid| {
+                page.child(div().flex().flex_wrap().gap_2().items_center()
+                    .child(div().text_sm().text_color(p.accent).child(format!(
+                        "官服导入 · 独立副本 · 来源 UID {}", crate::pages::official::masked_uid(uid))))
+                    .child(button("save-official-source", "前往官服账号", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Official, cx)))))
+            })
             .child(mutations)
             .when(self.service.is_some(), |d| {
                 d.child(div().text_sm().text_color(p.muted).child(if stopping {

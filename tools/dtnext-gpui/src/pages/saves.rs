@@ -102,6 +102,14 @@ pub(crate) struct SavesPage {
     backups: Option<BackupList>,
     plan: Option<Plan>,
     receipt: Option<String>,
+    pending_origin: Option<PendingOrigin>,
+}
+
+struct PendingOrigin {
+    owner: u32,
+    uid: String,
+    source: Option<String>,
+    restoring: bool,
 }
 
 enum Action {
@@ -142,6 +150,7 @@ struct Plan {
     guard: Option<String>,
     replace: bool,
     review: Option<Review>,
+    official_source: Option<String>,
 }
 
 impl Plan {
@@ -285,7 +294,7 @@ impl Plan {
                 let source = [
                     result["sourceUid"]
                         .as_str()
-                        .map(|s| format!("官服 UID {s}")),
+                        .map(|s| format!("{} UID {s}", if self.official_source.as_deref() == Some(s) { "官服" } else { "源" })),
                     result["nickname"].as_str().map(str::to_owned),
                     result["level"].as_i64().map(|lv| format!("等级 {lv}")),
                 ];
@@ -319,6 +328,7 @@ impl SavesPage {
             backups: None,
             plan: None,
             receipt: None,
+            pending_origin: None,
         }
     }
 
@@ -350,6 +360,7 @@ impl SavesPage {
         uid: String,
         cx: &App,
     ) -> Result<TaskCommand> {
+        self.pending_origin = None;
         if matches!(action, Action::Players) {
             self.players_owner = Some(service.id());
             let cmd = service.manage_command(repo, ManageScript::Query, "players")?;
@@ -394,6 +405,14 @@ impl SavesPage {
                     );
                 }
                 let job = plan.command(repo, service, &uid, true)?;
+                if matches!(&plan.operation, Operation::Import(_) | Operation::Restore(_)) {
+                    self.pending_origin = Some(PendingOrigin {
+                        owner: service.id(),
+                        uid,
+                        source: plan.official_source,
+                        restoring: matches!(&plan.operation, Operation::Restore(_)),
+                    });
+                }
                 self.backups = None;
                 return Ok(job);
             }
@@ -416,8 +435,13 @@ impl SavesPage {
                 "备份清单已变化，请刷新后重新选择"
             );
         }
+        let official_source = match &operation {
+            Operation::Import(file) => super::official::imported_snapshot_uid(repo, file),
+            _ => None,
+        };
         let plan = Plan {
             operation,
+            official_source,
             guard: None,
             replace: false,
             review: None,
@@ -533,6 +557,7 @@ impl Desktop {
     }
 
     fn apply_save_receipt(&mut self, result: &Value) -> Result<Vec<String>> {
+        let origin_message = self.apply_official_origin(result);
         let Some(target) = self.save_target() else {
             return Ok(Vec::new());
         };
@@ -553,8 +578,41 @@ impl Desktop {
         if self.saves.backups.is_none() {
             message.push_str("。请刷新备份列表");
         }
+        if let Some(note) = origin_message {
+            message.push_str(&note);
+        }
         self.saves.receipt = Some(message.clone());
         Ok(vec![message])
+    }
+
+    fn apply_official_origin(&mut self, result: &Value) -> Option<String> {
+        let pending = self.saves.pending_origin.take()?;
+        let service = self.service.as_ref().filter(|s| s.id() == pending.owner)?;
+        let slot = self.profiles.active();
+        if result["uid"].as_str() != Some(pending.uid.as_str())
+            || result["applied"] != true
+            || service.work != slot.work_dir(&self.repo)
+        {
+            return None;
+        }
+        let action = result["saveAction"].as_str()?;
+        let source = match (pending.restoring, action) {
+            (true, "backup-restore") => None,
+            (false, "import-create" | "import-replace") => pending.source.filter(|uid|
+                result["sourceUid"].as_str() == Some(uid.as_str())),
+            _ => return None,
+        };
+        if slot.official_origin(&pending.uid) == source.as_deref() {
+            return None;
+        }
+        let profile = slot.id.clone();
+        match self.profiles.update(&self.repo, |profiles|
+            profiles.set_official_origin(&profile, &pending.uid, source.as_deref()))
+        {
+            Ok(()) if source.is_some() => Some("。已标记为官服导入的独立副本".into()),
+            Ok(()) => Some("。已清除旧的官服来源标记".into()),
+            Err(error) => Some(format!("。存档已更新，但来源标记未保存：{error}")),
+        }
     }
 }
 
@@ -630,6 +688,10 @@ impl Desktop {
                         .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::List, cx))),
                 ),
         )
+        .when_some(self.profiles.active().official_origin(&uid), |d, origin| {
+            d.child(div().text_sm().text_color(p.accent)
+                .child(format!("官服导入 · 独立副本 · 来源 UID {}", super::official::masked_uid(origin))))
+        })
         .when_some(players, |d, players| {
             if players.is_empty() {
                 return d.child(div().text_sm().child("当前服务暂无玩家。"));

@@ -35,9 +35,15 @@ pub(crate) struct Slot {
     pub(crate) template: Template,
     #[serde(default)]
     pub(crate) removed: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    official_origins: std::collections::BTreeMap<String, String>,
 }
 
 impl Slot {
+    pub(crate) fn official_origin(&self, uid: &str) -> Option<&str> {
+        self.official_origins.get(uid).map(String::as_str)
+    }
+
     pub(crate) fn legacy(&self) -> bool {
         matches!(self.id.as_str(), "normal" | "maxed")
     }
@@ -75,6 +81,7 @@ impl Profiles {
                 name: name.into(),
                 template,
                 removed: false,
+                official_origins: Default::default(),
             })
             .collect(),
         }
@@ -113,6 +120,10 @@ impl Profiles {
                     }),
                 };
                 valid_id && ids.insert(&s.id) && Self::valid_name(&s.name)
+                    && s.official_origins.len() <= 128
+                    && s.official_origins.iter().all(|(local, source)|
+                        local.len() <= 64 && crate::history_key(local)
+                            && crate::pages::official::official_uid(source))
             })
             && ids.contains(&"normal".to_owned())
             && ids.contains(&"maxed".to_owned())
@@ -186,6 +197,17 @@ impl Profiles {
         Ok(())
     }
 
+    pub(crate) fn set_official_origin(&mut self, profile: &str, uid: &str, source: Option<&str>) -> Result<()> {
+        let slot = self.slots.iter_mut().find(|slot| slot.id == profile && !slot.removed)
+            .context("本机存档已不在清单内")?;
+        if let Some(source) = source {
+            slot.official_origins.insert(uid.to_owned(), source.to_owned());
+        } else {
+            slot.official_origins.remove(uid);
+        }
+        Ok(())
+    }
+
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
         ensure!(
             self.slots.iter().any(|s| s.id == id && !s.removed),
@@ -202,6 +224,7 @@ impl Profiles {
             name: format!("{}档 {}", template.label(), self.slots.len() + 1),
             template,
             removed: false,
+            official_origins: Default::default(),
         };
         ensure!(
             !slot.work_dir(repo).try_exists()?,
