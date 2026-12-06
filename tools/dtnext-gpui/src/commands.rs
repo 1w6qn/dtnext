@@ -154,13 +154,14 @@ impl Desktop {
         Ok(TaskCommand::json(cmd, dir, Report::Preview))
     }
 
-    pub(crate) fn copy_old_profile(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn copy_old_profile(&mut self, kind: &str, release: &str, cx: &mut Context<Self>) {
         if self.tasks.busy() || self.service.is_some() {
             return;
         }
+        self.task_details = true;
         let result = (|| -> Result<_> {
             let mut cmd = backend::desktop_script(&self.repo, "gpui/profile-copy.ps1")?;
-            cmd.args(["-ReleaseId", &self.release()?.id]);
+            cmd.args(["-SourceKind", kind, "-ReleaseId", release]);
             if self.maxed {
                 cmd.arg("-Maxed");
             }

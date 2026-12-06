@@ -22,7 +22,28 @@ function M:network()
   B.privateAccess(N.Networker)
   return B.get(N.Networker,'instance'),N
 end
+-- Only a dedicated process may opt in; a persisted JSON config cannot set a remote origin.
+local function remoteOrigin()
+  local ok,value=pcall(function() return CS.System.Environment.GetEnvironmentVariable('DTNEXT_REMOTE_SERVER_ORIGIN_V1') end)
+  if not ok or value==nil or value=='' then return nil end
+  local host,port=value:match('^https://([A-Za-z0-9%.%-]+):(%d+)$')
+  if not host then host=value:match('^https://([A-Za-z0-9%.%-]+)$'); port='' end
+  if not host or #host>253 or not host:find('%.') or host:find('%.%.') or host:match('^%d+%.%d+%.%d+%.%d+$')
+    or host:lower():match('hypergryph%.com$') or host:lower():match('hycdn%.cn$')
+    or port~='' and (tonumber(port)<1 or tonumber(port)>65535) then
+    error('第三方连接地址不合法',0)
+  end
+  return value
+end
+local function localSdkHasCredentials(sdk)
+  return (sdk.token and sdk.token~='') or (sdk.oauth2token and sdk.oauth2token~='')
+    or (sdk.oauth2code and sdk.oauth2code~='') or (sdk.sessionToken and sdk.sessionToken~='')
+end
 function M:route()
+  if self.remote and not self.loginStarted then
+    local sdk=CS.U8.SDK.U8SDKInterface.Instance
+    if sdk and localSdkHasCredentials(sdk) then error('检测到官服凭据，拒绝连接第三方服',0) end
+  end
   local net,N=self:network()
   if not net then self.phase='waiting-for-network'; return false end
   if self.owner and self.owner~=net then
@@ -90,7 +111,9 @@ function M:configure(options)
   local resourcesChanged=(options.historyResources==true)~=(self.options.historyResources==true)
   if self.loginStarted and (port~=self.options.port or resourcesChanged or options.enabled==false) then error('本地会话已开始；连接设置将在正常退出客户端后生效',0) end
   if self.enabled and (port~=self.options.port or resourcesChanged) then self:disable() end
-  self.options=options; self.endpoint='http://127.0.0.1:'..port
+  local external=remoteOrigin()
+  if external and options.historyResources==true then error('第三方服不允许重定向资源热更新',0) end
+  self.options=options; self.remote=external~=nil; self.endpoint=external or 'http://127.0.0.1:'..port
 end
 -- 纯本地登录没有官方 SDK uid，原生 HandleMessage 的通知队列会拒绝入队。
 -- 保留原处理器，仅在同一已同步的本机档上借用原生绘制组件；不改 SDK 身份或发奖状态。
@@ -169,6 +192,10 @@ function M:enable()
     self:installHook('_InvokeU8Auth',false,function(self,controller)
       if not self:route() then error('网络对象尚未就绪',0) end
       B.privateAccess(CS.Torappu.UI.Login.LoginViewController)
+      if self.remote then
+        local sdk=CS.U8.SDK.U8SDKInterface.Instance
+        if sdk and localSdkHasCredentials(sdk) then error('检测到官服凭据，拒绝发送登录请求',0) end
+      end
       self.loginStarted=true; self.phase='logging-in'
       controller:_UpdateSDKIdAndLogin('1','dtnext-local')
     end)
@@ -207,10 +234,6 @@ end
 
 -- Present a single UID to the native game after a successful loopback sync.
 -- Do not create an SDK login, write cachedUid, or populate any credentials.
-local function localSdkHasCredentials(sdk)
-  return (sdk.token and sdk.token~='') or (sdk.oauth2token and sdk.oauth2token~='')
-    or (sdk.oauth2code and sdk.oauth2code~='') or (sdk.sessionToken and sdk.sessionToken~='')
-end
 function M:releaseLocalIdentity()
   local lease=self.localIdentityLease
   if not lease then return end
@@ -309,7 +332,7 @@ end
 function M:state()
   return {enabled=self.enabled,installed=self.installed,ready=self.ready==true,phase=self.phase,
     endpoint=self.endpoint or 'http://127.0.0.1:8443',synced=self.synced==true,
-    localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=self.applied==true and self.options.historyResources==true,error=self.error,
+    remote=self.remote==true,localIdentity=true,localLicense=self.localLicense==true,resourceRoutesChanged=self.applied==true and self.options.historyResources==true,error=self.error,
     localIdentityActive=self.localIdentityLease~=nil,localIdentityError=self.localIdentityError,
     storyMedalToastError=self.storyMedalToastError}
 end

@@ -584,8 +584,7 @@ impl Desktop {
                     .child(
                         button("save-open-settings", "本机服务设置", false, true).on_click(
                             cx.listener(|ui, _, _, cx| {
-                                ui.launch.settings_open = true;
-                                ui.navigate(Page::Launch, cx);
+                                ui.navigate(Page::Server, cx);
                             }),
                         ),
                     ),

@@ -1,4 +1,4 @@
-use gpui::{Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, rgb};
+use gpui::{Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, rgb};
 
 use crate::{
     Desktop, Field, commands::Tool,
@@ -49,7 +49,23 @@ impl Desktop {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.run(Tool::AssetAudit, cx))),
             );
+        let has_equivalent = self.releases.iter().any(|r| r.group != r.id);
+        view = view.when(has_equivalent, |view| view.child(
+            button("show-equivalent-releases",
+                if self.show_equivalent_releases { "收起内容相同的发布" } else { "展开同内容的发布指纹" },
+                false, true,
+            ).on_click(cx.listener(|ui, _, _, cx| {
+                ui.show_equivalent_releases = !ui.show_equivalent_releases;
+                cx.notify();
+            })),
+        ));
+        let selected_group = self.releases.get(self.selected).map(|r| &r.group);
         for (i, r) in self.releases.iter().enumerate() {
+            let same_group = selected_group == Some(&r.group);
+            if !self.show_equivalent_releases &&
+                ((same_group && i != self.selected) || (!same_group && r.group != r.id))
+            { continue; }
+            let count = self.releases.iter().filter(|x| x.group == r.group).count();
             view = view.child(
                 div()
                     .id(("release", i))
@@ -58,10 +74,11 @@ impl Desktop {
                     .bg(rgb(if i == self.selected { BLUE } else { SURFACE }))
                     .cursor_pointer()
                     .child(format!(
-                        "PC {}   ·   {}   ·   {}",
+                        "PC {}   ·   {}   ·   {}{}",
                         r.client,
                         r.assets,
-                        &r.id[..8]
+                        &r.id[..8],
+                        if count > 1 { format!("   ·   {count} 份相同内容") } else { String::new() },
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_release(i, cx);
