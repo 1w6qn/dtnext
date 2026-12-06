@@ -83,7 +83,7 @@ impl Desktop {
 impl Page {
     pub(crate) fn section(self) -> Self {
         match self {
-            Self::Launch | Self::History | Self::Settings => self,
+            Self::Launch | Self::History | Self::Settings | Self::SaveLibrary => self,
             Self::Backups
             | Self::Server
             | Self::Releases
@@ -98,7 +98,8 @@ impl Page {
         match self {
             Self::Launch => "开始游戏",
             Self::History => "历史活动",
-            Self::Backups => "存档管理",
+            Self::Backups => "备份与导入",
+            Self::SaveLibrary => "存档",
             Self::Tools => "玩法工具",
             Self::Solve => "战斗求解",
             Self::Replay => "回放检查",
@@ -416,6 +417,7 @@ impl Render for Desktop {
             Page::Maintenance => self.render_maintenance(cx),
             Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),
+            Page::SaveLibrary => self.render_save_library(cx),
             Page::Client => div()
                 .flex()
                 .flex_col()
@@ -450,7 +452,7 @@ impl Render for Desktop {
                     .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
             )
             .children(
-                [Page::Launch, Page::History, Page::Tools]
+                [Page::Launch, Page::SaveLibrary, Page::History, Page::Tools]
                     .into_iter()
                     .enumerate()
                     .map(|(index, page)| {
@@ -483,7 +485,13 @@ impl Render for Desktop {
                                     .justify_start()
                                     .w_full()
                                     .on_click(
-                                        cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)),
+                                        cx.listener(move |ui, _, _, cx| {
+                                            if page == Page::SaveLibrary {
+                                                ui.open_save_overview(cx);
+                                            } else {
+                                                ui.navigate(page, cx);
+                                            }
+                                        }),
                                     ),
                             )
                     }),
@@ -520,7 +528,7 @@ impl Render for Desktop {
             );
         let managed = matches!(
             self.page,
-            Page::Server | Page::Backups | Page::Releases | Page::Settings
+            Page::Server | Page::Backups | Page::SaveLibrary | Page::Releases | Page::Settings
         );
         let content = div()
             .id(("workspace-page", self.page as usize))

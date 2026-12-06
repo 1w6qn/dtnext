@@ -101,25 +101,12 @@ impl LocalService {
         release: &Release,
         game: u16,
         manage: u16,
-        maxed: bool,
+        selected: &crate::save_profiles::Slot,
         regulation: Option<&Path>,
         writable: bool,
     ) -> Result<Self> {
-        let profile = if maxed { "maxed" } else { "normal" };
-        Self::start_profile(
-            repo, release, game, manage, maxed, profile, regulation, writable,
-        )
-    }
-    fn start_profile(
-        repo: &Path,
-        release: &Release,
-        game: u16,
-        manage: u16,
-        maxed: bool,
-        profile: &str,
-        regulation: Option<&Path>,
-        writable: bool,
-    ) -> Result<Self> {
+        let maxed = selected.template.maxed();
+        let profile = selected.id.as_str();
         ensure!(
             game >= 1024 && manage >= 1024 && game != manage,
             "请输入互不相同的 1024–65535 端口。"
@@ -129,8 +116,8 @@ impl LocalService {
                 .with_context(|| format!("本机端口 {port} 被占用；没有停止任何外部服务"))?;
         }
         let mut command = backend::tool_command(repo, "server", &["tmp", "gpui-build"])?;
-        let slot = repo.join("run/native-gpui/service/shared").join(profile);
-        if !slot.is_dir() {
+        let slot = selected.work_dir(repo);
+        if selected.legacy() && !slot.is_dir() {
             let mut migration = backend::desktop_script(repo, "gpui/profile-copy.ps1")?;
             migration.arg("-Auto").arg("-InitializeEmpty");
             if maxed {

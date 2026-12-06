@@ -1,0 +1,267 @@
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Template {
+    Normal,
+    Maxed,
+}
+
+impl Template {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "普通",
+            Self::Maxed => "满配测试",
+        }
+    }
+    pub(crate) fn maxed(self) -> bool {
+        self == Self::Maxed
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Slot {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) template: Template,
+    #[serde(default)]
+    pub(crate) removed: bool,
+}
+
+impl Slot {
+    pub(crate) fn legacy(&self) -> bool {
+        matches!(self.id.as_str(), "normal" | "maxed")
+    }
+    pub(crate) fn work_dir(&self, repo: &Path) -> PathBuf {
+        repo.join("run/native-gpui/service/shared").join(&self.id)
+    }
+    pub(crate) fn snapshot_path(&self, repo: &Path) -> PathBuf {
+        self.work_dir(repo).join(if self.template.maxed() {
+            "accounts/players/shard-0/state.redb"
+        } else {
+            "state/logs/shard-0/state.redb"
+        })
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Profiles {
+    revision: u64,
+    selected: String,
+    pub(crate) slots: Vec<Slot>,
+}
+
+impl Profiles {
+    pub(crate) fn defaults(maxed: bool) -> Self {
+        Self {
+            revision: 0,
+            selected: if maxed { "maxed" } else { "normal" }.into(),
+            slots: [
+                (Template::Normal, "normal", "普通档"),
+                (Template::Maxed, "maxed", "满配测试档"),
+            ]
+            .into_iter()
+            .map(|(template, id, name)| Slot {
+                id: id.into(),
+                name: name.into(),
+                template,
+                removed: false,
+            })
+            .collect(),
+        }
+    }
+
+    pub(crate) fn active(&self) -> &Slot {
+        self.slots
+            .iter()
+            .find(|slot| slot.id == self.selected && !slot.removed)
+            .expect("active save validated")
+    }
+
+    fn valid_name(name: &str) -> bool {
+        !name.trim().is_empty()
+            && name == name.trim()
+            && name.chars().count() <= 32
+            && !name.chars().any(char::is_control)
+    }
+
+    fn valid(&self) -> bool {
+        let mut ids = std::collections::HashSet::new();
+        self.slots.len() <= 128
+            && self
+                .slots
+                .iter()
+                .any(|s| s.id == self.selected && !s.removed)
+            && self.slots.iter().all(|s| {
+                let valid_id = match s.id.as_str() {
+                    "normal" => s.template == Template::Normal,
+                    "maxed" => s.template == Template::Maxed,
+                    id => id.strip_prefix("slot-").is_some_and(|key| {
+                        key.len() == 16
+                            && key
+                                .bytes()
+                                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                    }),
+                };
+                valid_id && ids.insert(&s.id) && Self::valid_name(&s.name)
+            })
+            && ids.contains(&"normal".to_owned())
+            && ids.contains(&"maxed".to_owned())
+    }
+
+    pub(crate) fn load(repo: &Path, maxed: bool) -> Result<Self> {
+        let path = repo.join("run/native-gpui/save-library.json");
+        let file = match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::defaults(maxed)),
+            other => other?,
+        };
+        ensure!(
+            file.is_file() && file.len() <= 128 * 1024 && path.canonicalize()? == path,
+            "存档库目录指向外部或目录清单格式无效"
+        );
+        let data: Self = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(data.valid(), "存档库清单无效；未覆盖原清单");
+        Ok(data)
+    }
+
+    pub(crate) fn catalog_lock(repo: &Path) -> Result<std::fs::File> {
+        let root = crate::backend::subdirs(repo, &["run", "native-gpui"])?;
+        ensure!(root == repo.join("run/native-gpui"), "存档库目录指向外部");
+        let path = root.join("save-library.lock");
+        if path.try_exists()? {
+            ensure!(
+                path.canonicalize()? == path && path.is_file(),
+                "存档库锁指向其他位置"
+            );
+        }
+        let mut lock = OpenOptions::new();
+        lock.read(true).write(true).create(true).truncate(false);
+        #[cfg(windows)]
+        lock.share_mode(0);
+        lock.open(path).context("其他窗口正在操作存档库")
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        repo: &Path,
+        action: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let _lease = Self::catalog_lock(repo)?;
+        let root = repo.join("run/native-gpui");
+        ensure!(
+            Self::load(repo, false)?.revision == self.revision,
+            "另一个窗口修改了存档库，请重新打开应用"
+        );
+        let mut next = self.clone();
+        next.revision = self.revision.checked_add(1).context("存档库修订超限")?;
+        action(&mut next)?;
+        ensure!(next.valid(), "存档名称或清单无效");
+        let target = root.join("save-library.json");
+        let tmp = root.join(format!(
+            "save-library-{}-{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        let bytes = serde_json::to_vec_pretty(&next)?;
+        let mut file = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
+        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        let result = result.and_then(|_| fs::rename(&tmp, &target));
+        if let Err(error) = result {
+            let _ = fs::remove_file(&tmp);
+            return Err(error).context("无法保存存档库清单");
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub(crate) fn select(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.slots.iter().any(|s| s.id == id && !s.removed),
+            "该存档不在列表中"
+        );
+        self.selected = id.into();
+        Ok(())
+    }
+
+    pub(crate) fn create(&mut self, repo: &Path, template: Template) -> Result<()> {
+        ensure!(self.slots.len() < 128, "存档库已达到 128 个条目");
+        let slot = Slot {
+            id: format!("slot-{:016x}", self.revision),
+            name: format!("{}档 {}", template.label(), self.slots.len() + 1),
+            template,
+            removed: false,
+        };
+        ensure!(
+            !slot.work_dir(repo).try_exists()?,
+            "同名存档目录已经存在，未覆盖"
+        );
+        self.selected = slot.id.clone();
+        self.slots.push(slot);
+        Ok(())
+    }
+
+    pub(crate) fn rename_active(&mut self, name: &str) -> Result<()> {
+        let name = name.trim();
+        ensure!(Self::valid_name(name), "请输入 1–32 个字符的存档名");
+        self.slots
+            .iter_mut()
+            .find(|s| s.id == self.selected)
+            .unwrap()
+            .name = name.into();
+        Ok(())
+    }
+
+    pub(crate) fn trash_active(&mut self, repo: &Path) -> Result<()> {
+        let next = self
+            .slots
+            .iter()
+            .find(|s| !s.removed && s.id != self.selected)
+            .context("请至少保留一个可用存档")?
+            .id
+            .clone();
+        let lock_path = self.active().work_dir(repo).join("launcher.lock");
+        let _slot_lease = if lock_path.try_exists()? {
+            ensure!(lock_path.canonicalize()? == lock_path, "存档锁指向其他位置");
+            let mut lock = OpenOptions::new();
+            lock.read(true);
+            #[cfg(windows)]
+            lock.share_mode(0);
+            Some(
+                lock.open(lock_path)
+                    .context("此存档正在另一窗口运行，不能删除")?,
+            )
+        } else {
+            None
+        };
+        self.slots
+            .iter_mut()
+            .find(|s| s.id == self.selected)
+            .unwrap()
+            .removed = true;
+        self.selected = next;
+        Ok(())
+    }
+
+    pub(crate) fn restore(&mut self, id: &str) -> Result<()> {
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|s| s.id == id && s.removed)
+            .context("回收区没有此存档")?;
+        slot.removed = false;
+        self.selected = id.into();
+        Ok(())
+    }
+}

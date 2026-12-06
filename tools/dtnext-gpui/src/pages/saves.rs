@@ -1,5 +1,5 @@
 mod overview;
-pub(crate) use overview::profile_name;
+
 
 use std::path::{Path, PathBuf};
 
@@ -87,7 +87,6 @@ impl BackupList {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum SaveTab {
     #[default]
-    Overview,
     Backups,
     Import,
 }
@@ -95,7 +94,7 @@ enum SaveTab {
 pub(crate) struct SavesPage {
     tab: SaveTab,
     selected_backup: Option<String>,
-    overview: Option<overview::Overview>,
+    library: overview::Library,
     pub(crate) import_file: Entity<InputState>,
     players_owner: Option<u32>,
     players: Option<Vec<String>>,
@@ -313,7 +312,7 @@ impl SavesPage {
             import_file: input(window, cx, "选择非 C 盘的存档 JSON", String::new()),
             tab: SaveTab::default(),
             selected_backup: None,
-            overview: None,
+            library: overview::Library::new(window, cx),
             players_owner: None,
             players: None,
             target: None,
@@ -332,7 +331,7 @@ impl SavesPage {
     }
 
     pub(crate) fn invalidate_preview(&mut self) {
-        self.overview = None;
+        self.library.invalidate();
         self.clear_target();
         self.players_owner = None;
         self.players = None;
@@ -812,7 +811,6 @@ impl Desktop {
             .child(
                 div().flex().flex_none().gap_2().children(
                     [
-                        (SaveTab::Overview, "save-overview-tab", "概览"),
                         (SaveTab::Backups, "save-backups-tab", "玩家与备份"),
                         (SaveTab::Import, "save-import-tab", "导入存档"),
                     ]
@@ -822,9 +820,6 @@ impl Desktop {
                                 if ui.saves.tab != item {
                                     ui.saves.tab = item;
                                     ui.saves.plan = None;
-                                    if item == SaveTab::Overview {
-                                        ui.read_save_overview(cx);
-                                    }
                                     cx.notify();
                                 }
                             },
@@ -838,9 +833,7 @@ impl Desktop {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .child(if tab == SaveTab::Overview {
-                        self.render_save_overview(cx)
-                    } else {
+                    .child(
                         div()
                             .flex()
                             .flex_col()
@@ -855,8 +848,8 @@ impl Desktop {
                                 list
                             } else {
                                 import
-                            })
-                    }),
+                            }),
+                    ),
             )
     }
 

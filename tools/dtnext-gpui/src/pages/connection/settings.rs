@@ -51,11 +51,7 @@ impl Desktop {
                     .map(|(id, title, page)| {
                         button(id, title, false, true)
                             .on_click(cx.listener(move |ui, _, _, cx| {
-                                if page == Page::Backups {
-                                    ui.open_save_overview(cx);
-                                } else {
-                                    ui.navigate(page, cx);
-                                }
+                                ui.navigate(page, cx);
                             }))
                     }),
                 ),
@@ -147,23 +143,14 @@ impl Desktop {
                     .child(
                         button(
                             "save-mode",
-                            if self.maxed {
-                                "存档 · 满配测试"
-                            } else {
-                                "存档 · 普通"
-                            },
+                            format!("存档 · {}", self.profiles.active().name),
                             false,
-                            idle,
+                            true,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if !this.tasks.busy() && this.service.is_none() {
-                                this.maxed = !this.maxed;
-                                cx.notify();
-                            }
-                        })),
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))),
                     ),
             )
-            .child(div().text_color(self.appearance.palette().muted).child("普通、满配测试各有一个共用存档，切换资源版本不会切换存档。历史活动仍使用独立存档。"))
+            .child(div().text_color(self.appearance.palette().muted).child("切换资源不会切换存档。历史活动仍使用独立存档。"))
             .child(div().flex().child(
                 button("toggle-old-saves", if self.server_page.old_saves_open { "收起旧存档" } else { "迁移旧存档…" }, false, self.service.is_none())
                     .on_click(cx.listener(|ui, _, _, cx| {
@@ -179,7 +166,10 @@ impl Desktop {
         if self.service.is_some() {
             return view;
         }
-        let saves = match crate::service::old_saves(&self.repo, self.maxed) {
+        if !self.profiles.active().legacy() {
+            return view.child("旧档只能迁入原来的公共槽，请先选择相应槽位。");
+        }
+        let saves = match crate::service::old_saves(&self.repo, self.profiles.active().template.maxed()) {
             Ok(saves) if saves.is_empty() => return view.child("没有需要迁移的旧存档。"),
             Ok(saves) => saves,
             Err(error) => return view.child(format!("无法读取旧存档列表：{error}")),
