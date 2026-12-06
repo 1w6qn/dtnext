@@ -115,6 +115,8 @@ pub const OP_BUILDING_FAST_FORWARD: u16 = 381;
 pub const OP_SET_CARD_SHOW_MEDALS: u16 = 382;
 /// 界面配置随机轮换开关；与选中预设的改变一起提交。
 pub const OP_CHAR_ROTATION_SET_PRESET_RANDOM: u16 = 383;
+/// 本机管理操作：拆除一级舱室（通过分区提交持久化）。
+pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 
 /// 模块 #2：/building/changePresetName（payload = {slotId,name?}，ts=请求 now）。
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;

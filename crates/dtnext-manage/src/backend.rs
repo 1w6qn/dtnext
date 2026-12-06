@@ -139,6 +139,13 @@ pub trait Backend: Send + Sync {
         edit: dtnext_core::operations::squad::EditSquad,
     ) -> dtnext_core::operations::squad::EditResult;
 
+    async fn edit_building_room(
+        &self, uid: &str, now: i64, edit: dtnext_core::operations::building_room::EditRoom,
+    ) -> dtnext_core::operations::building_room::EditResult {
+        let _ = (uid, now, edit);
+        Err(dtnext_core::operations::building_room::EditError::Unavailable)
+    }
+
     async fn building_fast_forward(
         &self,
         uid: &str,

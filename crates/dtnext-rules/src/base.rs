@@ -8,6 +8,7 @@ pub mod building_timeline;
 pub mod building_skills;
 pub mod clue;
 pub mod construction;
+pub mod inspection;
 pub mod diy;
 pub mod formula_unlock;
 pub mod furniture;

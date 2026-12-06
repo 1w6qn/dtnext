@@ -1393,3 +1393,65 @@ pub fn degrade_room(
         level: target,
     })
 }
+
+
+/// Local management only: return a completed, empty level-one production room to
+/// its already-cleaned shell. Fixed rooms, furnishings and pending output are not discarded.
+pub fn demolish_empty_room(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    id: &str,
+) -> Result<bool, RuleError> {
+    let Some(package) = package else { return Ok(false); };
+    let mut layout = slots(state);
+    let Some(slot) = layout.get(id) else { return Ok(false); };
+    let Some(room) = slot["roomId"].as_str().filter(|room| super::inspection::REMOVABLE.contains(room)) else {
+        return Ok(false);
+    };
+    if slot["state"].as_i64() != Some(2) || slot["level"].as_i64() != Some(1)
+        || slot["charInstIds"].as_array().into_iter().flatten()
+            .any(|entry| entry.as_i64().is_none_or(|n| n > 0))
+        || !room_can_level_down(package, room)
+        || !blueprint_allows(state, package, id, room)
+    {
+        return Ok(false);
+    }
+    let room = room.to_owned();
+    let path = ["building", "rooms", room.as_str(), id];
+    let contents = state.get(&path).unwrap_or_default();
+    if (room == "MANUFACTURE" && (
+        contents["remainSolutionCnt"].as_i64().unwrap_or(0) > 0
+        || contents["outputSolutionCnt"].as_i64().unwrap_or(0) > 0
+        || contents["formulaId"].as_str().is_some_and(|s| !s.is_empty())
+    )) || (room == "TRADING" && (
+        contents["stock"].as_array().is_some_and(|entries| !entries.is_empty())
+        || contents.pointer("/next/processPoint").and_then(Value::as_f64).unwrap_or(0.0) > 0.0
+    )) {
+        return Ok(false);
+    }
+    let before_power = power_balance(&layout, package);
+    layout.remove(id);
+    if power_balance(&layout, package) < before_power.min(0) {
+        return Ok(false);
+    }
+    // Do not newly invalidate a remaining room's current unlock dependency.
+    let before = slots(state);
+    for slot in layout.values() {
+        let Some(kind) = slot["roomId"].as_str() else { continue };
+        let Some(phase) = slot["level"].as_i64().and_then(|level| room_phase(package, kind, level))
+            else { continue };
+        let count = count_room_id(&before, kind, None);
+        if unlock_satisfied(&before, package, &phase.unlock_cond_id, Some(count))
+            && !unlock_satisfied(&layout, package, &phase.unlock_cond_id, Some(count))
+        {
+            return Ok(false);
+        }
+    }
+    for (key, value) in [("state", 0), ("level", 0), ("completeConstructTime", -1)] {
+        state.set_i64(&["building", "roomSlots", id, key], value)?;
+    }
+    state.set_value(&["building", "roomSlots", id, "roomId"], Value::from("NONE"))?;
+    state.set_value(&["building", "roomSlots", id, "charInstIds"], Value::Array(Vec::new()))?;
+    state.remove_value_with_delta(&path)?;
+    Ok(true)
+}
