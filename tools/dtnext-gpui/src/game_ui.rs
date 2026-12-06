@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui::{
-    AssetSource, Context, Div, Hsla, ParentElement, SharedString, Styled, StyledImage, div, img,
+    AssetSource, Context, Div, Hsla, ImageSource, ParentElement, SharedString, Styled, StyledImage, div, img,
     px, svg,
 };
 use gpui_component::button::Button;
@@ -24,6 +24,7 @@ impl AssetSource for GameAssets {
             "game-ui/battle.svg" => {
                 "<path d='M8 31 31 8m-3 0h3v3M8 8l23 23M8 11V8h3m0 18 3 3m12-3 3-3'/>"
             }
+            "game-ui/operator.svg" => "<circle cx='20' cy='14' r='6'/><path d='M9 33v-3a11 11 0 0 1 22 0v3'/>",
             "game-ui/base.svg" => {
                 "<path d='m20 6 14 8v15l-14 8-14-8V14zm0 16 14-8m-14 8L6 14m14 8v15'/>"
             }
@@ -63,7 +64,15 @@ pub(crate) fn event_cover(repo: &Path, id: &str) -> Option<PathBuf> {
     })
 }
 
-pub(crate) fn event_thumb(cover: Option<PathBuf>, p: Palette, width: f32, height: f32) -> Div {
+pub(crate) fn event_thumb(cover: Option<ImageSource>, p: Palette, width: f32, height: f32) -> Div {
+    artwork_tile(cover, "game-ui/history.svg", p, width, height)
+}
+
+pub(crate) fn operator_thumb(cover: Option<ImageSource>, p: Palette, size: f32) -> Div {
+    artwork_tile(cover, "game-ui/operator.svg", p, size, size)
+}
+
+fn artwork_tile(cover: Option<ImageSource>, icon: &'static str, p: Palette, width: f32, height: f32) -> Div {
     let tile = div()
         .w(px(width))
         .h(px(height))
@@ -77,7 +86,7 @@ pub(crate) fn event_thumb(cover: Option<PathBuf>, p: Palette, width: f32, height
     if let Some(file) = cover {
         tile.child(img(file).size_full().object_fit(gpui::ObjectFit::Cover))
     } else {
-        tile.child(glyph("game-ui/history.svg", p.accent, height * 0.62))
+        tile.child(glyph(icon, p.accent, height.min(width) * 0.62))
     }
 }
 

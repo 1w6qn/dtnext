@@ -4,6 +4,8 @@ mod appearance;
 mod backend;
 mod commands;
 mod game_ui;
+mod installed_art;
+mod artwork;
 mod log_view;
 mod pages;
 mod reports;
@@ -95,6 +97,7 @@ struct Desktop {
     repo: PathBuf,
     page: Page,
     launch: pages::connection::LaunchPage,
+    artwork: artwork::Artwork,
     client_live: pages::client_live::ClientLive,
     client_log_source: String,
     server_page: pages::connection::ServerPage,
@@ -197,6 +200,7 @@ impl Desktop {
             repo,
             page: Page::Launch,
             launch: Default::default(),
+            artwork: Default::default(),
             client_live: Default::default(),
             client_log_source: "unity".into(),
             server_page: Default::default(),
@@ -301,6 +305,7 @@ impl Desktop {
             self.abandon_version_change();
         }
         self.page = page;
+        self.ensure_artwork(cx);
         if page == Page::Launch {
             self.load_home_history(cx);
             if self.connections.target == pages::remote_launch::LaunchTarget::Local {
@@ -526,6 +531,7 @@ impl Desktop {
                             output.finish(ui, &path, status);
                             ui.refresh_prepared_resource(cx);
                             ui.observe_running_client(cx);
+                            ui.ensure_artwork(cx);
                             cx.notify();
                         }
                     }

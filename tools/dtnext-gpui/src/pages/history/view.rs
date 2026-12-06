@@ -49,26 +49,23 @@ impl Desktop {
             return view;
         }
         view = view.child(div().text_sm().text_color(p.muted).child("最近结束的活动"));
+        let mut tiles = div().flex().flex_wrap().gap_2();
         for (i, row) in recent.into_iter().take(3).enumerate() {
             let id = row.id.clone();
-            view = view.child(
+            tiles = tiles.child(
                 Button::new(("featured-history", i))
-                    .h(gpui::px(50.))
+                    .w(gpui::px(190.))
+                    .h(gpui::px(75.))
                     .justify_start()
                     .disabled(self.tasks.busy())
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(crate::game_ui::event_thumb(
-                                crate::game_ui::event_cover(&self.repo, &row.id),
-                                p,
-                                64.,
-                                36.,
-                            ))
-                            .child(row.name().to_owned())
-                            .child(div().text_xs().text_color(p.muted).child(row.edition())),
+                        div().w_full().flex().items_center().gap_2()
+                            .child(crate::game_ui::event_thumb(self.activity_art(&row.id), p, 44., 54.))
+                            .child(
+                                div().min_w_0().flex_1().flex().flex_col().items_start()
+                                    .child(div().w_full().truncate().child(row.name().to_owned()))
+                                    .child(div().text_xs().text_color(p.muted).child(row.edition())),
+                            ),
                     )
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         if ui.history.select(&id).is_ok() {
@@ -77,7 +74,7 @@ impl Desktop {
                     })),
             );
         }
-        view
+        view.child(tiles)
     }
 
     pub(crate) fn render_history(&self, cx: &mut Context<Self>) -> Div {
@@ -201,10 +198,10 @@ impl Desktop {
                             .items_center()
                             .gap_2()
                             .child(crate::game_ui::event_thumb(
-                                crate::game_ui::event_cover(&self.repo, &row.id),
+                                self.activity_art(&row.id),
                                 p,
-                                52.,
-                                29.,
+                                34.,
+                                42.,
                             ))
                             .child(div().flex_1().truncate().child(row.name().to_owned()))
                             .child(div().text_sm().child(row.edition()))
@@ -264,10 +261,10 @@ impl Desktop {
                             }),
                         ))
                         .child(crate::game_ui::event_thumb(
-                            crate::game_ui::event_cover(&self.repo, &row.id),
+                            self.activity_art(&row.id),
                             self.appearance.palette(),
-                            80.,
-                            44.,
+                            72.,
+                            88.,
                         ))
                         .child(div().text_lg().child(format!(
                             "{} · {}",
