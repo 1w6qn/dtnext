@@ -107,6 +107,7 @@ impl Page {
             Self::Solve => "战斗求解",
             Self::Replay => "回放检查",
             Self::Planner => "基建规划",
+            Self::Story => "剧情阅读",
             Self::Client => "客户端与插件",
             Self::Server => "服务端",
             Self::Settings => "设置",
@@ -149,7 +150,8 @@ impl Desktop {
                         "game-ui/base.svg",
                         Page::Planner,
                         cx,
-                    )),
+                    ))
+                    .child(self.game_tile("tool-story", "剧情阅读", "game-ui/history.svg", Page::Story, cx)),
             )
     }
 
@@ -418,6 +420,7 @@ impl Render for Desktop {
             Page::History => self.render_history(cx),
             Page::Replay => self.render_replay(cx),
             Page::Planner => self.render_planner(cx),
+            Page::Story => self.render_story(cx),
             Page::Maintenance => self.render_maintenance(cx),
             Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),

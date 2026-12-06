@@ -1,12 +1,20 @@
+use anyhow::Context as _;
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+    Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::Disableable;
+use gpui_component::{
+    Disableable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputEvent, InputState},
+};
+use std::path::{Path, PathBuf};
 
 use crate::{
-    Desktop, Field,
+    Desktop, Field, backend,
     commands::Tool,
+    input, path_text,
+    resource_registry::Registry,
     window::{button, card},
 };
 
@@ -16,6 +24,243 @@ pub(crate) enum ResourceTab {
     Versions,
     Library,
     Audit,
+}
+
+pub(crate) struct ResourcePage {
+    pub registry: Registry,
+    pub scanned_root: Option<PathBuf>,
+    pub recycled: Vec<backend::Release>,
+    query: Entity<InputState>,
+    name: Entity<InputState>,
+    edit: Option<(String, bool)>,
+    recycling: bool,
+    importing: bool,
+    note: Option<String>,
+}
+
+impl ResourcePage {
+    pub(crate) fn new(repo: &Path, window: &mut Window, cx: &mut Context<Desktop>) -> Self {
+        let (registry, note) = match Registry::load(repo) {
+            Ok(registry) => (registry, None),
+            Err(error) => (Registry::default(), Some(format!("{error:#}"))),
+        };
+        let query = input(window, cx, "筛选名称、版本或指纹", String::new());
+        cx.subscribe(&query, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            registry,
+            scanned_root: None,
+            recycled: Vec::new(),
+            query,
+            name: input(window, cx, "显示名称（留空恢复默认）", String::new()),
+            edit: None,
+            recycling: false,
+            importing: false,
+            note,
+        }
+    }
+}
+
+impl Desktop {
+    fn resource_idle(&self) -> bool {
+        !self.tasks.busy() && self.service.is_none() && !self.resources.importing
+    }
+
+    pub(crate) fn scan_and_save_resource_library(&mut self, cx: &mut Context<Self>) {
+        if !self.resource_idle() {
+            return;
+        }
+        self.resources.note = None;
+        self.resources.edit = None;
+        self.refresh_releases(cx);
+        let result = (|| {
+            let root = backend::local(&self.value(Field::ReleaseRoot, cx))?;
+            anyhow::ensure!(
+                self.resources.scanned_root.as_ref() == Some(&root),
+                "当前目录未通过资源扫描"
+            );
+            self.resources.registry.edit(&self.repo, &root, |_| Ok(()))
+        })();
+        self.resource_result(result, "已保存资源库目录", cx);
+    }
+
+    fn resource_result(
+        &mut self,
+        result: anyhow::Result<()>,
+        success: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.resources.note = Some(match result {
+            Ok(()) => success.into(),
+            Err(err) => format!("{err:#}"),
+        });
+        cx.notify();
+    }
+
+    fn resource_root_for_edit(&self, cx: &Context<Self>) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(self.resource_idle(), "请先停止本机服务或等待当前任务完成");
+        let root = backend::local(&self.value(Field::ReleaseRoot, cx))?;
+        anyhow::ensure!(
+            self.resources.scanned_root.as_ref() == Some(&root),
+            "目录已改变，请先扫描并保存"
+        );
+        Ok(root)
+    }
+
+    fn pin_resource(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let result = (|| {
+            let root = self.resource_root_for_edit(cx)?;
+            let index = if let Some(id) = id {
+                Some(
+                    self.releases
+                        .iter()
+                        .position(|row| row.id == id)
+                        .context("资源已不在列表")?,
+                )
+            } else {
+                None
+            };
+            self.resources.registry.edit(&self.repo, &root, |lib| {
+                lib.selected = id.map(str::to_owned);
+                Ok(())
+            })?;
+            if let Some(index) = index {
+                self.select_release(index, cx);
+                self.launch.resource_pinned = true;
+            } else {
+                self.launch.resource_pinned = false;
+            }
+            Ok(())
+        })();
+        self.resource_result(
+            result,
+            if id.is_some() {
+                "已保存该资源选择"
+            } else {
+                "已恢复跟随游戏目录"
+            },
+            cx,
+        );
+    }
+
+    fn edit_resource_entry(&mut self, id: &str, action: &str, cx: &mut Context<Self>) {
+        let result = (|| {
+            let root = self.resource_root_for_edit(cx)?;
+            let rows = backend::releases(&root)?.all;
+            let release = rows
+                .iter()
+                .find(|row| row.id == id)
+                .context("资源已不在目录中")?;
+            let name = self.resources.name.read(cx).value().trim().to_owned();
+            self.resources.registry.edit(&self.repo, &root, |library| {
+                match action {
+                    "rename" => library.rename(release, &rows, &name)?,
+                    "hide" => library.hide(release, &rows),
+                    _ => library.restore(release, &rows),
+                }
+                Ok(())
+            })?;
+            self.resources.edit = None;
+            self.refresh_releases(cx);
+            Ok(())
+        })();
+        self.resource_result(
+            result,
+            match action {
+                "rename" => "已保存显示名称",
+                "hide" => "已移入回收区，原资源文件未改动",
+                _ => "已恢复资源",
+            },
+            cx,
+        );
+    }
+
+    fn pick_resource_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = match self.resource_root_for_edit(cx) {
+            Ok(root) => root,
+            Err(error) => {
+                self.resource_result(Err(error), "", cx);
+                return;
+            }
+        };
+        let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择完整发布目录（含 release.json）".into()),
+        });
+        let owner = cx.weak_entity();
+        window
+            .spawn(cx, async move |cx| {
+                let Ok(Ok(Some(paths))) = picker.await else {
+                    return;
+                };
+                let Some(path) = paths.first().cloned() else {
+                    return;
+                };
+                let requested_root = root.clone();
+                let prepared = cx
+                    .update(|_, cx| {
+                        owner.update(cx, |ui, cx| {
+                            if ui.resource_root_for_edit(cx).ok().as_ref() != Some(&requested_root)
+                            {
+                                return None;
+                            }
+                            ui.resources.importing = true;
+                            ui.resources.note = Some("正在校验并导入资源…".into());
+                            cx.notify();
+                            let root = requested_root.clone();
+                            Some(cx.background_executor().spawn(async move {
+                                let source = backend::local(&path_text(&path))?;
+                                backend::import_release(&root, &source)
+                            }))
+                        })
+                    })
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten();
+                let Some(work) = prepared else {
+                    return;
+                };
+                let result = work.await;
+                let _ = cx.update(|_, cx| {
+                    owner.update(cx, |ui, cx| {
+                        ui.resources.importing = false;
+                        match result {
+                            Ok(id) => {
+                                let visible = (|| -> anyhow::Result<()> {
+                                    let root = ui.resource_root_for_edit(cx)?;
+                                    anyhow::ensure!(
+                                        root == requested_root,
+                                        "导入已完成；资源库目录已切换，请返回原目录查看"
+                                    );
+                                    let rows = backend::releases(&root)?.all;
+                                    let row = rows
+                                        .iter()
+                                        .find(|row| row.id == id)
+                                        .context("导入结果未通过资源扫描")?;
+                                    ui.resources.registry.edit(&ui.repo, &root, |lib| {
+                                        lib.restore(row, &rows);
+                                        lib.selected = Some(id.clone());
+                                        Ok(())
+                                    })?;
+                                    ui.refresh_releases(cx);
+                                    ui.resource_tab = ResourceTab::Versions;
+                                    Ok(())
+                                })();
+                                ui.resource_result(visible, "资源已加入，重复内容复用原发布", cx);
+                            }
+                            Err(error) => ui.resource_result(Err(error), "", cx),
+                        }
+                    })
+                });
+            })
+            .detach();
+    }
 }
 
 impl Desktop {
@@ -62,91 +307,133 @@ impl Desktop {
 
     fn render_release_versions(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
-        let busy = self.tasks.busy();
-        let idle = !busy && self.service.is_none();
+        let idle = self.resource_idle();
         let selected = self.releases.get(self.selected);
-        let has_equivalent = self.releases.iter().any(|r| r.group != r.id);
-        let selected_group = selected.map(|r| &r.group);
+        let root = self.resources.scanned_root.as_ref();
+        let library = root
+            .map(|p| self.resources.registry.library(p))
+            .unwrap_or_default();
+        let query = self.resources.query.read(cx).value().trim().to_lowercase();
         let mut list = div()
             .id("resource-release-list")
-            .max_h(px(210.))
+            .max_h(px(240.))
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_1();
+        let count = self.releases.iter().filter(|r| r.group == r.id).count();
+        let mut shown = 0;
         for (i, r) in self.releases.iter().enumerate() {
-            let same_group = selected_group == Some(&r.group);
-            if !self.show_equivalent_releases
-                && ((same_group && i != self.selected) || (!same_group && r.group != r.id))
+            let same_group = selected.is_some_and(|s| s.group == r.group);
+            if (same_group && i != self.selected) || (!same_group && r.group != r.id) {
+                continue;
+            }
+            let custom = library.name(&r.group, &self.releases);
+            let title = format!("PC {} · {} · {}", r.client, r.assets, &r.id[..8]);
+            let matches = [title.as_str(), r.id.as_str(), custom.unwrap_or_default()];
+            if !query.is_empty()
+                && !matches
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(&query))
             {
                 continue;
             }
-            let count = self.releases.iter().filter(|x| x.group == r.group).count();
+            shown += 1;
+            let aliases = self.releases.iter().filter(|x| x.group == r.group).count();
             let active = i == self.selected;
-            let title = format!("PC {} · {} · {}", r.client, r.assets, &r.id[..8]);
+            let id = r.id.clone();
+            let display = custom.map_or_else(|| title.clone(), |name| format!("{name} · {title}"));
             list = list.child(
-                gpui_component::button::Button::new(("release", i))
+                Button::new(("release", i))
                     .w_full()
                     .justify_start()
-                    .disabled(!idle && !active)
-                    .when(active, |b| {
-                        use gpui_component::button::ButtonVariants;
-                        b.primary()
-                    })
+                    .disabled(!idle)
+                    .when(active, |b| b.primary())
                     .label(format!(
-                        "{}{title}{}",
+                        "{}{display}{}",
                         if active { "✓ " } else { "" },
-                        if count > 1 && !self.show_equivalent_releases {
-                            format!(" · {count} 份同内容")
+                        if aliases > 1 {
+                            format!(" · 合并 {aliases} 份")
                         } else {
                             String::new()
                         }
                     ))
-                                        .on_click(cx.listener(move |ui, _, _, cx| {
-                        if !ui.tasks.busy() && ui.service.is_none() {
-                            ui.select_release(i, cx);
-                            ui.launch.resource_pinned = true;
-                            cx.notify();
-                        }
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.resources.edit = None;
+                        ui.pin_resource(Some(&id), cx);
                     })),
             );
         }
-        let detail =
-            selected.map(|r| {
-                let folder = r.package.parent().unwrap_or(&r.package).to_owned();
-                card(
-                    cx,
-                    "当前选中",
-                    "手动选择只影响本窗口，不切换存档，也不修改全局发布。",
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .child(format!("PC {} · {}", r.client, r.assets)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(format!("指纹 · {}", r.id)),
-                )
-                .child(
+        let detail = selected.map(|r| {
+            let folder = r.directory.clone();
+            let rename = r.id.clone();
+            let remove = r.id.clone();
+            let display_name = library.name(&r.group, &self.releases).unwrap_or_default().to_owned();
+            let current_edit = self.resources.edit.as_ref().filter(|(id, _)| id == &r.id);
+            let id = r.id.clone();
+            let detail = card(cx, "当前选中", if self.launch.resource_pinned { "已保存，下次打开自动恢复；不改游戏、存档或全局发布。" } else { "自动选择；点选列表中的版本可固定下次启动使用的资源。" })
+                .child(div().text_sm().child(format!("PC {} · {}", r.client, r.assets)))
+                .child(div().text_xs().text_color(p.muted).child(format!("指纹 · {}", r.id)))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(button("resource-reveal", "打开目录", false, true).on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&folder))))
+                    .child(button("resource-rename", "改名", false, idle).on_click(cx.listener(move |ui, _, win, cx| {
+                        ui.resources.name.update(cx, |input, cx| input.set_value(display_name.clone(), win, cx));
+                        ui.resources.edit = Some((rename.clone(), false)); cx.notify();
+                    })))
+                    .child(button("resource-remove", "移除…", false, idle).on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.resources.edit = Some((remove.clone(), true)); cx.notify();
+                    })))
+                    .child(button("history", "导出活动目录", false, !self.tasks.busy()).on_click(cx.listener(|ui, _, _, cx| {
+                        ui.resource_tab = ResourceTab::Audit; ui.run(Tool::History, cx);
+                    }))));
+            if let Some((_, removing)) = current_edit {
+                let removing = *removing;
+                detail.child(div().flex().flex_col().gap_2()
+                    .when(removing, |row| row.child("移出此窗口的资源目录。对应的重复记录会一起移除，原文件不删除，可从回收区恢复。"))
+                    .when(!removing, |row| row.child(Input::new(&self.resources.name)))
+                    .child(div().flex().flex_wrap().gap_2()
+                        .child(button("resource-apply-edit", if removing {"移入回收区"} else {"保存名称"}, true, idle)
+                            .on_click(cx.listener(move |ui, _, _, cx| ui.edit_resource_entry(&id, if removing {"hide"} else {"rename"}, cx))))
+                        .child(button("resource-cancel-edit", "取消", false, true)
+                            .on_click(cx.listener(|ui, _, _, cx| { ui.resources.edit = None; cx.notify(); })))))
+            } else { detail }
+        });
+        let recycle = self.resources.recycling.then(|| {
+            let raw = &self.resources.recycled;
+            let mut panel = card(
+                cx,
+                "回收区",
+                if raw.is_empty() {
+                    "没有已移除的发布。"
+                } else {
+                    "原始资源文件仍在，恢复不会覆盖其他发布。"
+                },
+            );
+            for (i, r) in raw.iter().filter(|r| r.id == r.group).enumerate() {
+                let id = r.id.clone();
+                let name = library
+                    .name(&r.group, raw)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("PC {} · {} · {}", r.client, r.assets, &r.id[..8]));
+                panel = panel.child(
                     div()
                         .flex()
                         .flex_wrap()
+                        .items_center()
                         .gap_2()
+                        .child(div().flex_1().text_sm().child(name))
                         .child(
-                            button("resource-reveal", "打开资源目录", false, true)
-                                .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&folder))),
-                        )
-                        .child(button("history", "导出活动目录", false, !busy).on_click(
-                            cx.listener(|ui, _, _, cx| {
-                                ui.resource_tab = ResourceTab::Audit;
-                                ui.run(Tool::History, cx);
-                            }),
-                        )),
-                )
-            });
+                            Button::new(("restore-resource", i))
+                                .label("恢复")
+                                .disabled(!idle)
+                                .on_click(cx.listener(move |ui, _, _, cx| {
+                                    ui.edit_resource_entry(&id, "restore", cx)
+                                })),
+                        ),
+                );
+            }
+            panel
+        });
         div()
             .flex()
             .flex_col()
@@ -157,49 +444,62 @@ impl Desktop {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().text_sm().text_color(p.muted).child(
-                        if self.releases.is_empty() {
-                            "尚未找到可用版本。".to_owned()
-                        } else {
-                            format!("发现 {} 份发布", self.releases.len())
-                        },
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .text_color(p.muted)
+                            .child(if count == 0 {
+                                "尚未找到可用版本。".into()
+                            } else {
+                                format!("{shown} / {count} 个发布")
+                            }),
+                    )
                     .child(
                         button("refresh", "重新扫描", false, idle)
                             .on_click(cx.listener(|ui, _, _, cx| ui.refresh_releases(cx))),
                     )
-                    .when(self.using_default_resource_root(cx), |row| row.child(
-                        button("automatic-install-resources", "跟随游戏目录", !self.launch.resource_pinned, idle)
+                    .child(
+                        button(
+                            "resource-import",
+                            "导入发布…",
+                            false,
+                            idle && root.is_some(),
+                        )
+                        .on_click(cx.listener(|ui, _, win, cx| ui.pick_resource_import(win, cx))),
+                    )
+                    .child(
+                        button("resource-recycle", "回收区", self.resources.recycling, true)
                             .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.launch.resource_pinned = false;
+                                ui.resources.recycling = !ui.resources.recycling;
                                 cx.notify();
                             })),
-                    ))
-                    .when(has_equivalent, |row| {
+                    )
+                    .when(self.using_default_resource_root(cx), |row| {
                         row.child(
                             button(
-                                "show-equivalent-releases",
-                                if self.show_equivalent_releases {
-                                    "合并同内容"
-                                } else {
-                                    "展开同内容"
-                                },
-                                false,
-                                true,
+                                "automatic-install-resources",
+                                "跟随游戏目录",
+                                !self.launch.resource_pinned,
+                                idle,
                             )
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.show_equivalent_releases = !ui.show_equivalent_releases;
-                                cx.notify();
-                            })),
+                            .on_click(cx.listener(|ui, _, _, cx| ui.pin_resource(None, cx))),
                         )
                     }),
             )
-            .when(!self.releases.is_empty(), |d| d.child(list))
+            .when_some(self.resources.note.as_ref(), |d, note| {
+                d.child(div().text_sm().text_color(p.muted).child(note.clone()))
+            })
+            .when(count > 0, |d| {
+                d.child(Input::new(&self.resources.query)).child(list)
+            })
+            .when(count > 0 && shown == 0, |d| d.child("没有匹配的发布。"))
             .when_some(detail, |d, detail| d.child(detail))
+            .when_some(recycle, |d, recycle| d.child(recycle))
     }
 
     fn render_resource_library(&self, cx: &mut Context<Self>) -> Div {
-        let idle = !self.tasks.busy() && self.service.is_none();
+        let idle = self.resource_idle();
         card(
             cx,
             "资源库目录",
@@ -212,9 +512,9 @@ impl Desktop {
             cx,
         ))
         .child(div().flex().child(
-            button("scan-library", "扫描并查看版本", true, idle).on_click(cx.listener(
+            button("scan-library", "扫描并保存目录", true, idle).on_click(cx.listener(
                 |ui, _, _, cx| {
-                    ui.refresh_releases(cx);
+                    ui.scan_and_save_resource_library(cx);
                     ui.resource_tab = ResourceTab::Versions;
                     cx.notify();
                 },
