@@ -83,7 +83,7 @@ impl Desktop {
 impl Page {
     pub(crate) fn section(self) -> Self {
         match self {
-            Self::Launch | Self::History | Self::Backups | Self::Server => self,
+            Self::Launch | Self::History | Self::Backups | Self::Server | Self::Settings => self,
             _ => Self::Tools,
         }
     }
@@ -99,6 +99,7 @@ impl Page {
             Self::Planner => "基建规划",
             Self::Client => "客户端与插件",
             Self::Server => "服务端",
+            Self::Settings => "设置",
             Self::Releases => "本机资源",
             Self::Maintenance => "项目维护",
             Self::Versions => "构建版本",
@@ -164,50 +165,158 @@ impl Desktop {
             }))
     }
 
-    fn appearance_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn apply_appearance(
+        &mut self,
+        next: crate::appearance::Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance = next;
+        self.appearance_error = crate::appearance::save(&self.repo, next).is_err();
+        next.apply(cx);
+        window.refresh();
+        cx.notify();
+    }
+
+    pub(crate) fn appearance_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use crate::appearance::{self, Appearance, CustomColors};
         let p = self.appearance.palette();
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pt_3()
-            .border_t_1()
-            .border_color(p.border)
-            .child(div().px_2().text_xs().text_color(p.muted).child("界面主题"))
+        let fields = [
+            ("背景", Field::ThemeBackground),
+            ("面板", Field::ThemePanel),
+            ("文字", Field::ThemeText),
+            ("强调", Field::ThemeAccent),
+        ];
+        let draft = fields.map(|(_, field)| appearance::parse_color(&self.value(field, cx)));
+        let preview = match draft {
+            [Some(background), Some(panel), Some(text), Some(accent)] => {
+                let colors = CustomColors {
+                    background,
+                    panel,
+                    text,
+                    accent,
+                };
+                colors.valid().then_some(colors)
+            }
+            _ => None,
+        };
+        card(cx, "界面主题", "可使用预设，也可保存一套自定义颜色。")
             .child(
-                div().flex().flex_wrap().gap_1().children(
-                    crate::appearance::Appearance::OPTIONS
+                div().flex().flex_wrap().gap_2().children(
+                    Appearance::OPTIONS
                         .into_iter()
                         .enumerate()
-                        .map(|(i, (label, appearance))| {
-                            let selected = self.appearance == appearance;
+                        .map(|(i, (label, theme))| {
+                            let active = self.appearance == theme;
                             Button::new(("appearance", i))
-                                .label(if selected {
+                                .label(if active {
                                     format!("✓ {label}")
                                 } else {
                                     label.into()
                                 })
-                                .when(selected, |b| b.primary())
+                                .when(active, |b| b.primary())
                                 .on_click(cx.listener(move |ui, _, window, cx| {
-                                    if ui.appearance == appearance && !ui.appearance_error {
-                                        return;
-                                    }
-                                    ui.appearance = appearance;
-                                    ui.appearance_error =
-                                        crate::appearance::save(&ui.repo, appearance).is_err();
-                                    appearance.apply(cx);
-                                    window.refresh();
-                                    cx.notify();
+                                    ui.theme_feedback = None;
+                                    ui.apply_appearance(theme, window, cx);
                                 }))
                         }),
                 ),
             )
-            .when(self.appearance_error, |pane| {
-                pane.child(
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .pt_3()
+                    .text_sm()
+                    .child(if matches!(self.appearance, Appearance::Custom(_)) {
+                        "自定义 · 当前使用"
+                    } else {
+                        "自定义"
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(fields.into_iter().map(|(label, field)| {
+                        div()
+                            .w(px(130.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(p.muted).child(label))
+                            .child(Input::new(self.field(field)))
+                    })),
+            )
+            .when_some(preview, |d, colors| {
+                let t = Appearance::Custom(colors).palette();
+                d.child(
                     div()
-                        .text_xs()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .p_2()
+                        .rounded_md()
+                        .bg(t.background)
+                        .text_color(t.text)
+                        .child(div().text_sm().child("预览"))
+                        .child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .text_sm()
+                                .bg(t.panel)
+                                .child("面板文字"),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .text_sm()
+                                .bg(t.primary)
+                                .text_color(t.on_primary)
+                                .child("强调色"),
+                        ),
+                )
+            })
+            .when(preview.is_none(), |d| {
+                d.child(
+                    div().text_sm().text_color(p.warning).child(
+                        "请输入六位十六进制颜色。文字需与背景、面板分别达到 4.5:1 的对比度。",
+                    ),
+                )
+            })
+            .child(div().flex().child(
+                button("apply-custom-theme", "保存并应用", true, preview.is_some()).on_click(
+                    cx.listener(move |ui, _, window, cx| {
+                        let Some(colors) = preview else {
+                            return;
+                        };
+                        match appearance::save_custom(&ui.repo, colors) {
+                            Ok(()) => {
+                                ui.theme_feedback = None;
+                                ui.apply_appearance(Appearance::Custom(colors), window, cx);
+                            }
+                            Err(_) => {
+                                ui.theme_feedback = Some("无法保存自定义颜色，主题未改变。".into());
+                                cx.notify();
+                            }
+                        }
+                    }),
+                ),
+            ))
+            .when_some(self.theme_feedback.as_ref(), |d, text| {
+                d.child(div().text_sm().text_color(p.warning).child(text.clone()))
+            })
+            .when(self.appearance_error, |d| {
+                d.child(
+                    div()
+                        .text_sm()
                         .text_color(p.warning)
-                        .child("已切换，无法保存。可再点一次重试。"),
+                        .child("主题已切换，但未能保存当前选择。"),
                 )
             })
     }
@@ -313,12 +422,7 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = match self.page {
-            Page::Launch => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.render_launch(cx))
-                .child(self.render_remote_launch(cx)),
+            Page::Launch => self.render_launch(cx),
             Page::Tools => self.tools_home(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
@@ -335,6 +439,7 @@ impl Render for Desktop {
                 .child(self.render_client_live(cx))
                 .child(self.render_client(cx)),
             Page::Server => self.render_server(cx),
+            Page::Settings => self.render_settings(cx),
         };
         let section = self.page.section();
         let p = self.appearance.palette();
@@ -400,7 +505,39 @@ impl Render for Desktop {
                 }),
             )
             .child(div().flex_1().min_h(px(12.)))
-            .child(self.appearance_picker(cx));
+            .child(
+                Button::new("settings")
+                    .label("设置")
+                    .ghost()
+                    .justify_start()
+                    .when(section == Page::Settings, |b| b.primary())
+                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Settings, cx))),
+            )
+            .child(
+                button(
+                    "quick-appearance",
+                    if self.appearance.is_light() {
+                        "切换深色"
+                    } else {
+                        "切换浅色"
+                    },
+                    false,
+                    true,
+                )
+                .on_click(cx.listener(|ui, _, win, cx| {
+                    use crate::appearance::Appearance;
+                    let next = if ui.appearance.is_light() {
+                        Appearance::DeepSea
+                    } else {
+                        Appearance::Daylight
+                    };
+                    ui.apply_appearance(next, win, cx);
+                })),
+            );
+        let managed = matches!(
+            self.page,
+            Page::Server | Page::Backups | Page::Releases | Page::Settings
+        );
         let content = div()
             .id(("workspace-page", self.page as usize))
             .flex_1()
@@ -409,8 +546,10 @@ impl Render for Desktop {
             .flex()
             .flex_col()
             .gap_3()
+            .w_full()
+            .max_w(px(if managed { 700. } else { 800. }))
             .p_4()
-            .overflow_y_scroll()
+            .when(!managed, |view| view.overflow_y_scroll())
             .when(section != self.page, |view| {
                 view.child(
                     div()
@@ -434,40 +573,56 @@ impl Render for Desktop {
                 )
             })
             .when_some(
-                self.tasks.results.get(&self.page).and_then(|r| r.visual.as_ref()),
+                self.tasks
+                    .results
+                    .get(&self.page)
+                    .and_then(|r| r.visual.as_ref()),
                 |view, visual| view.child(visual.render(p, cx)),
             )
             .child(main)
-            .when_some(self.tasks.results.get(&self.page), |view, result| {
-                view.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_4()
-                        .rounded_lg()
-                        .bg(self.appearance.palette().panel)
-                        .child(div().text_lg().child("本次结果"))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(self.appearance.palette().muted)
-                                .child(result.status.clone()),
-                        )
-                        .when_some(result.directory.clone(), |panel, dir| {
-                            panel.child(
-                                button("tool-report", "打开报告目录", false, true)
-                                    .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&dir))),
+            .when_some(
+                self.tasks.results.get(&self.page).filter(|_| !managed),
+                |view, result| {
+                    view.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .p_4()
+                            .rounded_lg()
+                            .bg(self.appearance.palette().panel)
+                            .child(div().text_lg().child("本次结果"))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(self.appearance.palette().muted)
+                                    .child(result.status.clone()),
                             )
-                        })
-                        .children(
-                            result
-                                .lines
-                                .iter()
-                                .map(|line| div().text_sm().child(line.clone())),
-                        ),
-                )
-            });
+                            .when_some(result.directory.clone(), |panel, dir| {
+                                panel.child(
+                                    button("tool-report", "打开报告目录", false, true).on_click(
+                                        cx.listener(move |_, _, _, cx| cx.reveal_path(&dir)),
+                                    ),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id("tool-result-lines")
+                                    .max_h(px(210.))
+                                    .overflow_y_scroll()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .children(
+                                        result
+                                            .lines
+                                            .iter()
+                                            .map(|line| div().text_sm().child(line.clone())),
+                                    ),
+                            ),
+                    )
+                },
+            );
         div()
             .size_full()
             .flex()
@@ -475,12 +630,14 @@ impl Render for Desktop {
             .bg(self.appearance.palette().background)
             .text_color(self.appearance.palette().text)
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(sidebar)
-                    .child(content),
+                div().flex().flex_1().min_h(px(0.)).child(sidebar).child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(content),
+                ),
             )
             .child(self.task_bar(cx))
     }

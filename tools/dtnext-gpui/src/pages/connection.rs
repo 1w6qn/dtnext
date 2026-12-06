@@ -2,6 +2,7 @@ mod server;
 mod settings;
 
 pub(crate) use server::ServerPage;
+pub(crate) use settings::SettingsTab;
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Div, ParentElement, Styled, Window, div, prelude::FluentBuilder};
@@ -10,6 +11,7 @@ use serde_json::Value;
 
 use crate::{
     Desktop, Field,
+    pages::remote_launch::LaunchTarget,
     reports::preview,
     tasks::TaskCommand,
     window::{button, card},
@@ -55,12 +57,13 @@ enum ClientJob {
 }
 
 #[derive(Clone, Copy)]
-enum Guided { Detecting, Preparing }
+enum Guided {
+    Detecting,
+    Preparing,
+}
 
 #[derive(Default)]
 pub(crate) struct LaunchPage {
-    pub(crate) settings_open: bool,
-    official: bool,
     /// May be empty when discovery used the registered install or known folders.
     inspected_input: String,
     client: Option<Inspection>,
@@ -71,7 +74,9 @@ pub(crate) struct LaunchPage {
 }
 
 impl LaunchPage {
-    pub(crate) fn cancel_guided(&mut self) { self.guided = None; }
+    pub(crate) fn cancel_guided(&mut self) {
+        self.guided = None;
+    }
 
     pub(crate) fn inspecting(&mut self, input: String) {
         self.inspected_input = input;
@@ -108,6 +113,7 @@ impl LaunchPage {
 
 #[derive(Clone, Copy)]
 enum Next {
+    Remote,
     Detect,
     PickGame,
     PickResources,
@@ -117,6 +123,12 @@ enum Next {
 }
 
 impl Desktop {
+    pub(crate) fn clear_launch_target_status(&mut self) {
+        self.launch.status.clear();
+        self.launch.retry = None;
+        self.launch.cancel_guided();
+    }
+
     pub(crate) fn start_client_job(
         &mut self,
         command: Result<TaskCommand>,
@@ -268,8 +280,23 @@ impl Desktop {
                 "客户端文件与安装记录不符。请选择正确的安装，或修复后重新检测。".into(),
             );
         }
+        if let Some(origin) = self.connections.origin() {
+            return if client.bridge_status == Bridge::Registered {
+                (
+                    Next::Remote,
+                    "检查并启动",
+                    format!("第三方 HTTPS · {origin}"),
+                )
+            } else {
+                (
+                    Next::PickGame,
+                    "选择已安装桥的客户端",
+                    "第三方服需要新版且已登记的客户端桥。".into(),
+                )
+            };
+        }
         let mut auto_match = None;
-        if !self.launch.official {
+        if self.connections.target == LaunchTarget::Local {
             let Some(version) = &client.version else {
                 return (
                     Next::PickGame,
@@ -312,19 +339,19 @@ impl Desktop {
                 return (Next::StopService, "正在停服…", self.service_status.clone());
             }
         }
-        let action = if self.launch.official {
+        let action = if self.connections.target == LaunchTarget::Official {
             "official"
         } else {
             "private"
         };
         let label = if self.launch.retry == Some(action) {
             "重试启动"
-        } else if self.launch.official {
+        } else if self.connections.target == LaunchTarget::Official {
             "启动官服客户端"
         } else {
             "启动本机私服"
         };
-        let detail = if self.launch.official {
+        let detail = if self.connections.target == LaunchTarget::Official {
             "将使用官服登录与服务地址。"
         } else if self.service.is_some() {
             "启动前将校验本窗口的服务进程、游戏端口与资源版本。"
@@ -335,7 +362,10 @@ impl Desktop {
             (
                 Next::PlayMatched(i),
                 label,
-                format!("自动使用与客户端匹配的资源 {}。{detail}", self.releases[i].assets),
+                format!(
+                    "自动使用与客户端匹配的资源 {}。{detail}",
+                    self.releases[i].assets
+                ),
             )
         } else {
             (Next::Play, label, detail.into())
@@ -361,8 +391,13 @@ impl Desktop {
     }
 
     pub(crate) fn continue_guided_launch(&mut self, cx: &mut Context<Self>) {
-        let Some(stage) = self.launch.guided.take() else { return; };
-        if self.page != crate::Page::Launch || self.launch.official || self.tasks.busy() {
+        let Some(stage) = self.launch.guided.take() else {
+            return;
+        };
+        if self.page != crate::Page::Launch
+            || self.connections.target != LaunchTarget::Local
+            || self.tasks.busy()
+        {
             return;
         }
         match self.launch_decision(cx).0 {
@@ -371,8 +406,11 @@ impl Desktop {
                 self.select_release(i, cx);
                 self.client_action("private", cx);
             }
-            Next::PickResources if matches!(stage, Guided::Detecting)
-                && self.using_default_resource_root(cx) => self.launch_pending(Guided::Preparing, cx),
+            Next::PickResources
+                if matches!(stage, Guided::Detecting) && self.using_default_resource_root(cx) =>
+            {
+                self.launch_pending(Guided::Preparing, cx)
+            }
             _ => {}
         }
     }
@@ -382,9 +420,14 @@ impl Desktop {
             return;
         }
         match self.launch_decision(cx).0 {
-            Next::Detect if !self.launch.official && self.launch.client.is_none() =>
-                self.launch_pending(Guided::Detecting, cx),
+            Next::Detect
+                if self.connections.target == LaunchTarget::Local
+                    && self.launch.client.is_none() =>
+            {
+                self.launch_pending(Guided::Detecting, cx)
+            }
             Next::Detect => self.inspect_client(cx),
+            Next::Remote => self.run_remote_client(cx),
             Next::PickGame => self.choose(Field::GameDir, true, window, cx),
             Next::PickResources if self.using_default_resource_root(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
@@ -399,7 +442,7 @@ impl Desktop {
             }
             Next::StopService => {}
             Next::Play => self.client_action(
-                if self.launch.official {
+                if self.connections.target == LaunchTarget::Official {
                     "official"
                 } else {
                     "private"
@@ -427,34 +470,20 @@ impl Desktop {
             .items_center()
             .flex_wrap()
             .gap_2()
-            .child(div().text_sm().text_color(self.appearance.palette().muted).child("启动目标"))
-            .children(
-                [
-                    (false, "target-local", "本机私服"),
-                    (true, "target-official", "官服"),
-                ]
-                .into_iter()
-                .map(|(official, id, name)| {
-                    let selected = official == self.launch.official;
-                    button(
-                        id,
-                        if selected {
-                            format!("✓  {name}")
-                        } else {
-                            name.into()
-                        },
-                        false,
-                        !busy,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.launch.official != official {
-                            this.launch.official = official;
-                            this.launch.status.clear();
-                            this.launch.retry = None;
-                            cx.notify();
-                        }
-                    }))
-                }),
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(self.appearance.palette().muted)
+                    .child("启动目标"),
+            )
+            .child(div().text_sm().child(self.connections.label().to_owned()))
+            .child(
+                button("change-launch-target", "更改", false, !busy).on_click(cx.listener(
+                    |ui, _, _, cx| {
+                        ui.settings_tab = SettingsTab::Connections;
+                        ui.navigate(crate::Page::Settings, cx);
+                    },
+                )),
             );
         let p = self.appearance.palette();
         let summary = div()
@@ -475,9 +504,14 @@ impl Desktop {
                     .unwrap_or_else(|| "待识别".into())
             ))
             .when_some(client, |d, c| {
-                d.child(div().text_sm().text_color(self.appearance.palette().muted).child(c.path.clone()))
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(self.appearance.palette().muted)
+                        .child(c.path.clone()),
+                )
             })
-            .when(!self.launch.official, |d| {
+            .when(self.connections.target == LaunchTarget::Local, |d| {
                 let version = release
                     .map(|r| format!("PC {} · 资源 {} · {}", r.client, r.assets, &r.id[..8]))
                     .unwrap_or_else(|| "未发现发布".into());
@@ -492,10 +526,25 @@ impl Desktop {
                     "只读"
                 };
                 let color = if release.is_some() { p.text } else { p.warning };
-                d.child(div().flex().flex_wrap().gap_2()
-                    .child(crate::visual::badge(p, "本机资源", version, color))
-                    .child(crate::visual::badge(p, "本机存档", format!("{profile} · 管理{access}"), p.text)))
-                    .child(div().text_sm().text_color(p.muted).child(format!("本机服务　{}", self.service_status)))
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(crate::visual::badge(p, "本机资源", version, color))
+                        .child(crate::visual::badge(
+                            p,
+                            "本机存档",
+                            format!("{profile} · 管理{access}"),
+                            p.text,
+                        )),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child(format!("本机服务　{}", self.service_status)),
+                )
             });
         let waiting =
             matches!(next, Next::StopService) && self.service.as_ref().is_some_and(|s| s.stopping);
@@ -505,18 +554,30 @@ impl Desktop {
             ("上次操作失败", self.appearance.palette().danger)
         } else {
             match next {
-                Next::Play if self.launch.official => ("官服客户端已就绪", self.appearance.palette().good),
-                Next::Play | Next::PlayMatched(_) => ("客户端与本机资源版本匹配", self.appearance.palette().good),
-                Next::PickResources if release.is_some() => ("没有匹配的资源发布", self.appearance.palette().warning),
+                Next::Remote => ("第三方服配置已选中", self.appearance.palette().good),
+                Next::Play if self.connections.target == LaunchTarget::Official => {
+                    ("官服客户端已就绪", self.appearance.palette().good)
+                }
+                Next::Play | Next::PlayMatched(_) => {
+                    ("客户端与本机资源版本匹配", self.appearance.palette().good)
+                }
+                Next::PickResources if release.is_some() => {
+                    ("没有匹配的资源发布", self.appearance.palette().warning)
+                }
                 Next::PickResources => ("缺少本机资源发布", self.appearance.palette().warning),
-                Next::PickGame if client.is_some() => ("客户端校验需要处理", self.appearance.palette().warning),
+                Next::PickGame if client.is_some() => {
+                    ("客户端校验需要处理", self.appearance.palette().warning)
+                }
                 Next::PickGame => ("未找到可用的游戏安装", self.appearance.palette().warning),
                 Next::StopService => ("等待本机服务停服", self.appearance.palette().warning),
-                Next::Detect if client.is_some() => ("游戏进程正在运行", self.appearance.palette().good),
+                Next::Detect if client.is_some() => {
+                    ("游戏进程正在运行", self.appearance.palette().good)
+                }
                 Next::Detect => ("等待检测游戏安装", self.appearance.palette().muted),
             }
         };
-        let can_prepare = matches!(next, Next::PickResources) && self.using_default_resource_root(cx);
+        let can_prepare =
+            matches!(next, Next::PickResources) && self.using_default_resource_root(cx);
         let hero = card(cx, "开始游戏", "本机私服使用独立存档，官服沿用官方登录。")
             .child(target)
             .child(div().text_lg().text_color(color).child(if active {
@@ -533,9 +594,18 @@ impl Desktop {
                     .child(
                         button(
                             "launch-primary",
-                            if active { "处理中…" } else if can_prepare { "一键准备并启动私服" }
-                            else if !self.launch.official && matches!(next, Next::Detect) && client.is_none() { "一键配置并启动私服" }
-                            else { label },
+                            if active {
+                                "处理中…"
+                            } else if can_prepare {
+                                "一键准备并启动私服"
+                            } else if self.connections.target == LaunchTarget::Local
+                                && matches!(next, Next::Detect)
+                                && client.is_none()
+                            {
+                                "一键配置并启动私服"
+                            } else {
+                                label
+                            },
                             true,
                             !busy && !waiting,
                         )
@@ -546,49 +616,72 @@ impl Desktop {
                             button("launch-refresh", "重新检测", false, !busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
                         )
-                    })
+                    }),
             )
             .when(matches!(next, Next::PickResources), |d| {
                 d.child(
-                    div().flex().flex_wrap().gap_2()
-                        .child(button("launch-use-official", "改玩官服", false, !busy)
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.launch.official = true;
-                                ui.launch.status.clear();
-                                ui.launch.retry = None;
-                                cx.notify();
-                            })))
-                        .child(button("launch-see-resources", "已有资源库？", false, !busy)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(crate::Page::Releases, cx)))),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button("launch-use-official", "改玩官服", false, !busy).on_click(
+                                cx.listener(|ui, _, _, cx| {
+                                    ui.select_launch_target(LaunchTarget::Official, cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            button("launch-see-resources", "已有资源库？", false, !busy).on_click(
+                                cx.listener(|ui, _, _, cx| ui.navigate(crate::Page::Releases, cx)),
+                            ),
+                        ),
                 )
             })
             .when(
                 !active && !self.launch.status.is_empty() && self.launch.status != detail,
                 |d| d.child(self.launch.status.clone()),
             )
-            .when(active && !self.launch.official, |d| {
-                let step = match self.launch.guided {
-                    Some(Guided::Detecting) => 1,
-                    Some(Guided::Preparing) => 2,
-                    None => if matches!(self.launch.job, Some(ClientJob::Action(_))) { 3 } else { 1 },
-                };
-                let phase = self.tasks.lines.iter().rev()
-                    .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
-                    .unwrap_or(&self.launch.status);
-                d.when(self.launch.guided.is_some() || matches!(self.launch.job, Some(ClientJob::Action("private"))), |d| {
-                    d.child(crate::visual::launch_steps(p, step))
-                }).child(phase.to_owned())
-                    .when_some(crate::visual::file_counts(phase).filter(|_| step == 2), |d, (done, total)| {
-                        d.child(crate::visual::progress(p, "已准备的资源文件", done, total))
-                    })
-            })
+            .when(
+                active && self.connections.target == LaunchTarget::Local,
+                |d| {
+                    let step = match self.launch.guided {
+                        Some(Guided::Detecting) => 1,
+                        Some(Guided::Preparing) => 2,
+                        None => {
+                            if matches!(self.launch.job, Some(ClientJob::Action(_))) {
+                                3
+                            } else {
+                                1
+                            }
+                        }
+                    };
+                    let phase = self
+                        .tasks
+                        .lines
+                        .iter()
+                        .rev()
+                        .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
+                        .unwrap_or(&self.launch.status);
+                    d.when(
+                        self.launch.guided.is_some()
+                            || matches!(self.launch.job, Some(ClientJob::Action("private"))),
+                        |d| d.child(crate::visual::launch_steps(p, step)),
+                    )
+                    .child(phase.to_owned())
+                    .when_some(
+                        crate::visual::file_counts(phase).filter(|_| step == 2),
+                        |d, (done, total)| {
+                            d.child(crate::visual::progress(p, "已准备的资源文件", done, total))
+                        },
+                    )
+                },
+            )
             .when(!active, |d| d.child(detail))
+            .when_some(self.connections.status.as_ref(), |d, status| {
+                d.child(status.clone())
+            })
             .child(summary);
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(hero)
-            .child(self.launch_settings(cx))
+        hero
     }
 }

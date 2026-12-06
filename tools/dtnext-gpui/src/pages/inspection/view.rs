@@ -18,7 +18,7 @@ impl Desktop {
             ("capture", "抓包摘要"),
             ("players", "玩家列表"),
         ];
-        card(cx, "服务查询", "此处是只读查询；详细结果会出现在底部任务栏。")
+        card(cx, "服务查询", "此处是只读查询；结果显示在当前标签。")
             .child(
                 div()
                     .flex()
@@ -30,14 +30,25 @@ impl Desktop {
                         )
                     })),
             )
-            .child(self.row("玩家 UID", Field::PlayerUid, None, cx))
             .child(
-                button("player-detail", "按 UID 查玩家", false, can_query).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let uid = this.value(Field::PlayerUid, cx);
-                        this.inspect_server("player", Some(uid), cx);
-                    },
-                )),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w(gpui::px(0.)).child(self.row(
+                        "玩家 UID",
+                        Field::PlayerUid,
+                        None,
+                        cx,
+                    )))
+                    .child(
+                        button("player-detail", "查询玩家", false, can_query).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let uid = this.value(Field::PlayerUid, cx);
+                                this.inspect_server("player", Some(uid), cx);
+                            }),
+                        ),
+                    ),
             )
             .child(self.row("卫戍查询", Field::RoomKey, None, cx))
             .child(

@@ -17,8 +17,29 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct ServerPage {
+    tab: ServerTab,
+    pub(super) old_saves_open: bool,
     following: bool,
+    query_directory: Option<Option<PathBuf>>,
     log: Option<LogTail>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ServerTab {
+    #[default]
+    Overview,
+    Settings,
+    Logs,
+    Diagnostics,
+}
+
+impl ServerTab {
+    const ALL: [(Self, &'static str, &'static str); 4] = [
+        (Self::Overview, "server-overview-tab", "概览"),
+        (Self::Settings, "server-settings-tab", "启动设置"),
+        (Self::Logs, "server-logs-tab", "日志"),
+        (Self::Diagnostics, "server-diagnostics-tab", "诊断"),
+    ];
 }
 
 #[derive(PartialEq, Eq)]
@@ -96,7 +117,7 @@ fn tail(path: &Path) -> std::io::Result<Vec<String>> {
 
 impl Desktop {
     pub(crate) fn start_server_log_follow(&mut self, cx: &mut Context<Self>) {
-        if self.page != Page::Server || self.server_page.following {
+        if !self.showing_server_logs() || self.server_page.following {
             return;
         }
         self.server_page.following = true;
@@ -104,7 +125,7 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(path) = this.update(cx, |ui, _| {
-                    if ui.page == Page::Server {
+                    if ui.showing_server_logs() {
                         Some(ui.service_log.clone())
                     } else {
                         ui.server_page.following = false;
@@ -120,7 +141,7 @@ impl Desktop {
                     None
                 };
                 let Ok(active) = this.update(cx, |ui, cx| {
-                    if ui.page != Page::Server {
+                    if !ui.showing_server_logs() {
                         ui.server_page.following = false;
                         return false;
                     }
@@ -143,53 +164,203 @@ impl Desktop {
         .detach();
     }
 
+    fn showing_server_logs(&self) -> bool {
+        self.page == Page::Server && self.server_page.tab == ServerTab::Logs
+    }
+
+    fn select_server_tab(&mut self, tab: ServerTab, cx: &mut Context<Self>) {
+        self.server_page.tab = tab;
+        self.task_details = false;
+        self.start_server_log_follow(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_server_settings(&mut self, cx: &mut Context<Self>) {
+        self.navigate(Page::Server, cx);
+        self.select_server_tab(ServerTab::Settings, cx);
+    }
+
     pub(crate) fn inspect_server(
         &mut self,
         kind: &'static str,
         key: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.task_details = true;
-        self.inspect(kind, key, cx);
+        if !self.tasks.busy() {
+            self.select_server_tab(ServerTab::Diagnostics, cx);
+            self.inspect(kind, key, cx);
+            self.server_page.query_directory = Some(self.tasks.directory.clone());
+        }
     }
 
     pub(crate) fn render_server(&self, cx: &mut Context<Self>) -> Div {
-        let mut status = card(cx, "运行状态",
-            "仅显示由当前窗口启动的服务，不会干预其他服务实例。",
-        )
-        .child(self.service_status.clone());
-        if let Some(service) = &self.service {
-            status = status
-                .child(format!(
-                    "PID {} · 游戏端口 {} · 管理端口 {}",
-                    service.id(),
-                    service.game_port,
-                    service.manage_port
+        let p = self.appearance.palette();
+        let service = self.service.as_ref();
+        let busy = self.tasks.busy();
+        let tab = self.server_page.tab;
+        let panel = match tab {
+            ServerTab::Overview => self.render_server_overview(cx),
+            ServerTab::Settings => self.render_service_controls(cx),
+            ServerTab::Logs => self.render_server_logs(cx),
+            ServerTab::Diagnostics => self.render_server_diagnostics(cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h(px(0.))
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w(px(125.)).text_xl().child("服务端"))
+                    .child(
+                        button(
+                            "service",
+                            if service.is_some() {
+                                "正常停服"
+                            } else {
+                                "启动本机服务"
+                            },
+                            true,
+                            !busy
+                                && service.is_none_or(|s| !s.stopping)
+                                && (service.is_some()
+                                    || self.releases.get(self.selected).is_some()),
+                        )
+                        .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))),
+                    )
+                    .child(
+                        button(
+                            "server-health",
+                            "检查健康",
+                            false,
+                            !busy && service.is_some_and(|s| !s.stopping),
+                        )
+                        .on_click(
+                            cx.listener(|ui, _, _, cx| ui.inspect_server("overview", None, cx)),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(self.service_status.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(p.border)
+                    .children(ServerTab::ALL.map(|(item, id, label)| {
+                        button(id, label, tab == item, true).on_click(
+                            cx.listener(move |ui, _, _, cx| ui.select_server_tab(item, cx)),
+                        )
+                    })),
+            )
+            .child(
+                div()
+                    .id(("server-panel", tab as usize))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .child(panel),
+            )
+    }
+
+    fn render_server_overview(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.appearance.palette();
+        let service = self.service.as_ref();
+        let idle = service.is_none() && !self.tasks.busy();
+        let profile = if self.maxed { "满配测试" } else { "普通" };
+        let summary = div().flex().flex_wrap().gap_2();
+        let summary = if let Some(s) = service {
+            summary
+                .child(crate::visual::badge(
+                    p,
+                    "服务进程",
+                    s.id().to_string(),
+                    p.text,
                 ))
-                .child(
+                .child(crate::visual::badge(
+                    p,
+                    "游戏端口",
+                    s.game_port.to_string(),
+                    p.text,
+                ))
+                .child(crate::visual::badge(
+                    p,
+                    "管理端口",
+                    s.manage_port.to_string(),
+                    p.text,
+                ))
+        } else {
+            summary
+                .child(crate::visual::badge(p, "下次启动档位", profile, p.accent))
+                .child(crate::visual::badge(
+                    p,
+                    "存档管理",
+                    if self.allow_save_writes {
+                        "可写"
+                    } else {
+                        "只读"
+                    },
+                    p.text,
+                ))
+        };
+        card(cx, "本机服务", "只管理由当前窗口启动的服务。")
+            .child(summary)
+            .when_some(service, |d, s| {
+                d.child(
                     div()
                         .text_sm()
-                        .text_color(self.appearance.palette().muted)
-                        .child(path_text(&service.work)),
+                        .text_color(p.muted)
+                        .child(path_text(&s.work)),
                 )
-                .child(
-                    button(
-                        "server-health",
-                        "检查服务健康",
-                        true,
-                        !self.tasks.busy() && !service.stopping,
+            })
+            .when(service.is_none(), |d| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .child(self.releases.get(self.selected).map_or_else(
+                            || "尚未准备本机资源。".to_owned(),
+                            |r| format!("下次启动资源 · PC {} / {}", r.client, r.assets),
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        button("server-backups", "存档管理", false, true)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Backups, cx))),
                     )
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.inspect_server("overview", None, cx)),
+                    .child(
+                        button("server-resources", "管理本机资源", false, idle)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx))),
                     ),
-                );
-        }
+            )
+    }
 
-        let mut log = card(cx, "服务日志",
-            "每 2 秒读取末尾，最多 50 行，最新在前。退出此页后停止刷新。",
+    fn render_server_logs(&self, cx: &mut Context<Self>) -> Div {
+        let mut log = card(
+            cx,
+            "服务日志",
+            "每 2 秒读取末尾，最多 50 行，最新在前。离开日志标签后停止刷新。",
         )
         .when(self.service_log.is_some(), |panel| {
-            panel.child(
+            panel.child(div().flex().child(
                 button("service-log-folder", "在文件管理器中定位日志", false, true).on_click(
                     cx.listener(|this, _, _, cx| {
                         if let Some(path) = &this.service_log {
@@ -197,7 +368,7 @@ impl Desktop {
                         }
                     }),
                 ),
-            )
+            ))
         });
         if let Some(tail) = self
             .server_page
@@ -220,12 +391,12 @@ impl Desktop {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .children(
-                            tail.lines
-                                .iter()
-                                .cloned()
-                                .map(|line| div().text_sm().text_color(self.appearance.palette().muted).child(line)),
-                        ),
+                        .children(tail.lines.iter().cloned().map(|line| {
+                            div()
+                                .text_sm()
+                                .text_color(self.appearance.palette().muted)
+                                .child(line)
+                        })),
                 );
             }
         } else {
@@ -236,19 +407,50 @@ impl Desktop {
             });
         }
 
+        log
+    }
+
+    fn render_server_diagnostics(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(status)
-            .child(self.render_service_controls(cx))
-            .child(log)
+            .gap_2()
             .child(self.render_inspection(cx))
-            .child(
-                card(cx, "玩家存档", "备份、恢复和导入仍使用原有存档管理流程。").child(
-                    button("server-backups", "打开存档管理", false, true)
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Backups, cx))),
-                ),
+            .when(
+                self.tasks.origin == Some(Page::Server)
+                    && self.server_page.query_directory.as_ref() == Some(&self.tasks.directory),
+                |d| {
+                    d.child(
+                        card(cx, "查询结果", self.tasks.status.clone())
+                            .when_some(self.tasks.directory.as_ref(), |result, _| {
+                                result.child(
+                                    div().flex().child(
+                                        button("server-query-report", "打开报告目录", false, true)
+                                            .on_click(
+                                                cx.listener(|ui, _, _, cx| ui.open_report(cx)),
+                                            ),
+                                    ),
+                                )
+                            })
+                            .when(!self.tasks.lines.is_empty(), |result| {
+                                result.child(
+                                    div()
+                                        .id("server-query-results")
+                                        .max_h(px(180.))
+                                        .overflow_y_scroll()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .children(
+                                            self.tasks
+                                                .lines
+                                                .iter()
+                                                .map(|line| div().text_sm().child(line.clone())),
+                                        ),
+                                )
+                            }),
+                    )
+                },
             )
     }
 }
