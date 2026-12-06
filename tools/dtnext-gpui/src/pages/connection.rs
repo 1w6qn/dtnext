@@ -72,9 +72,16 @@ pub(crate) struct LaunchPage {
     status: String,
     retry: Option<&'static str>,
     guided: Option<Guided>,
+    resource_prepared: bool,
+    offline_available: bool,
+    pub(crate) resource_pinned: bool,
 }
 
 impl LaunchPage {
+    pub(crate) fn resource_prepared(&mut self) {
+        self.resource_prepared = true;
+    }
+
     pub(crate) fn cancel_guided(&mut self) {
         self.guided = None;
     }
@@ -417,12 +424,41 @@ impl Desktop {
         }
     }
 
+    pub(crate) fn resource_installation(&self, cx: &App) -> Option<(String, String)> {
+        match self.launch.inspection(&self.value(Field::GameDir, cx))? {
+            Inspection::Found(client) if client.bridge_status != Bridge::Unverified =>
+                Some((client.path.clone(), client.version.clone()?)),
+            _ => None,
+        }
+    }
+
+    fn automatic_resources(&self, cx: &App) -> bool {
+        self.connections.target == LaunchTarget::Local
+            && self.service.is_none()
+            && self.external_server.is_none()
+            && !self.launch.resource_pinned
+            && self.using_default_resource_root(cx)
+    }
+
+    fn launch_with_local_release(&mut self, cx: &mut Context<Self>) {
+        match self.launch_decision(cx).0 {
+            Next::Play => self.client_action("private", cx),
+            Next::PlayMatched(i) => {
+                self.select_release(i, cx);
+                self.client_action("private", cx);
+            }
+            _ => {}
+        }
+    }
+
     fn launch_pending(&mut self, stage: Guided, cx: &mut Context<Self>) {
         self.launch.guided = Some(stage);
         match stage {
             Guided::Detecting => self.inspect_client(cx),
             Guided::Preparing => {
-                self.launch.status = "正在准备与游戏匹配的本机资源…".into();
+                self.launch.offline_available = false;
+                self.launch.resource_prepared = false;
+                self.launch.status = "正在核对游戏目录中的资源和数据表。".into();
                 self.run(crate::commands::Tool::PrepareResources, cx);
                 if self.tasks.busy() {
                     self.tasks.status = self.launch.status.clone();
@@ -431,6 +467,10 @@ impl Desktop {
         }
         if !self.tasks.busy() {
             self.launch.cancel_guided();
+            if matches!(stage, Guided::Preparing) {
+                self.launch.offline_available = matches!(self.launch_decision(cx).0, Next::Play | Next::PlayMatched(_));
+                self.launch.status = self.tasks.status.clone();
+            }
         }
         cx.notify();
     }
@@ -445,18 +485,20 @@ impl Desktop {
         {
             return;
         }
-        match self.launch_decision(cx).0 {
-            Next::Play => self.client_action("private", cx),
-            Next::PlayMatched(i) => {
-                self.select_release(i, cx);
-                self.client_action("private", cx);
-            }
-            Next::PickResources
-                if matches!(stage, Guided::Detecting) && self.using_default_resource_root(cx) =>
+        let next = self.launch_decision(cx).0;
+        match stage {
+            Guided::Detecting if self.automatic_resources(cx)
+                && matches!(next, Next::Play | Next::PlayMatched(_) | Next::PickResources) =>
             {
-                self.launch_pending(Guided::Preparing, cx)
+                self.launch_pending(Guided::Preparing, cx);
             }
-            _ => {}
+            Guided::Detecting => self.launch_with_local_release(cx),
+            Guided::Preparing if self.launch.resource_prepared => self.launch_with_local_release(cx),
+            Guided::Preparing => {
+                self.launch.offline_available = matches!(next, Next::Play | Next::PlayMatched(_));
+                self.launch.status = format!("本机资源未更新：{}", self.tasks.status);
+                cx.notify();
+            }
         }
     }
 
@@ -483,7 +525,7 @@ impl Desktop {
                 self.navigate(crate::Page::Settings, cx);
             }
             Next::PickGame => self.choose(Field::GameDir, true, window, cx),
-            Next::PickResources if self.using_default_resource_root(cx) => {
+            Next::Play | Next::PlayMatched(_) | Next::PickResources if self.automatic_resources(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
             }
             Next::PickResources => self.navigate(crate::Page::Releases, cx),
@@ -517,7 +559,7 @@ impl Desktop {
         let p = self.appearance.palette();
         let status_tone = if self.launch.retry.is_some() { p.danger } else if matches!(next, Next::Play | Next::PlayMatched(_)) { p.good } else { p.accent };
         let can_prepare =
-            matches!(next, Next::PickResources) && self.using_default_resource_root(cx);
+            matches!(next, Next::PickResources) && self.automatic_resources(cx);
         let action = if active {
             "处理中…"
         } else if can_prepare {
@@ -606,6 +648,11 @@ impl Desktop {
                                 ui.navigate(Page::Settings, cx);
                             }),
                         ),
+                    )
+                    .when(
+                        local && self.launch.offline_available && matches!(next, Next::Play | Next::PlayMatched(_)),
+                        |d| d.child(button("use-cached-game-resources", "使用已有资源启动", false, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.launch_with_local_release(cx)))),
                     )
                     .when(
                         matches!(next, Next::PickResources | Next::StopService),

@@ -1,0 +1,180 @@
+//! Build the same verified content release from the PC client's installed table bundles.
+use super::*;
+
+pub(super) struct Installed {
+    manifest: PathBuf,
+    factory: PathBuf,
+    hot: PathBuf,
+    pub(super) bytes: Vec<u8>,
+    pub(super) version: Value,
+    pub(super) list: Value,
+}
+
+pub(super) fn ensure_output_outside(install: &Path, output: &Path) -> Result<()> {
+    // Resolve the nearest existing ancestor, including junctions, before creating directories.
+    for path in output.ancestors() {
+        match path.canonicalize() {
+            Ok(path) => {
+                anyhow::ensure!(
+                    !path.starts_with(install),
+                    "资源库或缓存不能写入游戏安装目录"
+                );
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).context("无法确认资源输出目录"),
+        }
+    }
+    bail!("无法确认资源输出目录")
+}
+
+fn inside(root: &Path, path: &Path) -> Result<PathBuf> {
+    let file = path
+        .canonicalize()
+        .with_context(|| format!("读取本机资源 {}", path.display()))?;
+    anyhow::ensure!(file.starts_with(root), "本机资源路径越过安装目录");
+    Ok(file)
+}
+
+pub(super) fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    anyhow::ensure!(meta.is_file() && meta.len() <= limit, "本机资源大小异常");
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() as u64 <= limit, "本机资源大小异常");
+    Ok(bytes)
+}
+
+impl Installed {
+    pub(super) fn open(game: &Path, client: &str, expected: Option<&str>) -> Result<Self> {
+        let game = game.canonicalize().context("本机游戏安装目录不可读")?;
+        anyhow::ensure!(
+            inside(&game, &game.join("Arknights.exe"))?.is_file(),
+            "找不到游戏客户端"
+        );
+        let data = game.join("Arknights_Data");
+        let factory = data.join("StreamingAssets/AB/Windows");
+        let hot = data.join("PersistentData/Bundles");
+        let hot_list = hot.join("hot_update_list.json");
+        let manifest = match hot_list.symlink_metadata() {
+            Ok(_) => inside(&game, &hot_list)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                inside(&game, &factory.join("hot_update_list.json"))?
+            }
+            Err(e) => return Err(e).context("无法读取本机热更新清单"),
+        };
+        let bytes = read_file(&manifest, MAX_JSON)?;
+        let list: Value = serde_json::from_slice(&bytes)?;
+        let res = list["versionId"].as_str().context("本机资源清单缺少版本")?;
+        anyhow::ensure!(
+            (1..=96).contains(&res.len())
+                && res
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "本机资源版本格式无效"
+        );
+        anyhow::ensure!(
+            expected.is_none_or(|x| x == res),
+            "本机资源版本与请求不一致"
+        );
+        let version = serde_json::json!({"clientVersion": client, "resVersion": res});
+        Ok(Self {
+            manifest,
+            factory,
+            hot,
+            bytes,
+            version,
+            list,
+        })
+    }
+
+    pub(super) fn ensure_unchanged(&self) -> Result<()> {
+        anyhow::ensure!(
+            read_file(&self.manifest, MAX_JSON)? == self.bytes,
+            "游戏正在更新资源，请等更新结束后重试"
+        );
+        Ok(())
+    }
+
+    pub(super) fn build(&self, game: &Path, hot_path: &Path, stage: &Path) -> Result<()> {
+        let game = game.canonicalize()?;
+        let factory_manifest = inside(&game, &self.factory.join("hot_update_list.json"))?;
+        let factory_bytes = read_file(&factory_manifest, MAX_JSON)?;
+        let factory: Value = serde_json::from_slice(&factory_bytes)?;
+        let base: BTreeMap<_, _> = factory["abInfos"]
+            .as_array()
+            .context("安装包缺少资源目录")?
+            .iter()
+            .filter_map(|x| Some((x["name"].as_str()?, x)))
+            .collect();
+        let rows = self.list["abInfos"]
+            .as_array()
+            .context("本机资源清单缺少条目")?;
+        let total = rows
+            .iter()
+            .filter(|r| r["name"].as_str().is_some_and(|n| n.starts_with("anon/")))
+            .count();
+        anyhow::ensure!(total > 0, "安装目录没有可读取的表包");
+        let mut seen = BTreeSet::new();
+        let mut bundles = Vec::with_capacity(total);
+        let mut lengths = BTreeMap::new();
+        eprintln!("DTNEXT-PHASE 正在读取本机表包 0 / {total}");
+        for row in rows {
+            let Some(name) = row["name"].as_str().and_then(|n| n.strip_prefix("anon/")) else {
+                continue;
+            };
+            let stem = name.strip_suffix(".bin").context("表包名称不合法")?;
+            anyhow::ensure!(
+                stem.len() == 32
+                    && stem.bytes().all(|c| c.is_ascii_hexdigit())
+                    && seen.insert(stem),
+                "本机清单存在非法或重复的表包名"
+            );
+            let key = format!("anon/{name}");
+            let len = row["abSize"]
+                .as_u64()
+                .filter(|x| *x > 0 && *x <= MAX_BUNDLE)
+                .context("本机表包大小不合法")?;
+            let cid = row["cid"]
+                .as_u64()
+                .context("安装包尚未生成带表版本的热更新清单，请先让游戏完成资源更新")?;
+            let verified_file = |p: &Path| -> Option<PathBuf> {
+                let p = inside(&game, p).ok()?;
+                let m = p.metadata().ok()?;
+                (m.is_file() && m.len() == len).then_some(p)
+            };
+            let path = verified_file(&self.hot.join(&key))
+                .or_else(|| {
+                    let old = base.get(key.as_str())?;
+                    let hash = row["md5"].as_str().filter(|h| !h.is_empty())?;
+                    if old["md5"].as_str() != Some(hash) || old["abSize"].as_u64() != Some(len) {
+                        return None;
+                    }
+                    verified_file(&self.factory.join(&key))
+                })
+                .with_context(|| {
+                    format!("安装目录缺少匹配的表包 {name}，请先在游戏里完成资源更新")
+                })?;
+            lengths.insert(path.clone(), len);
+            bundles.push((path, cid));
+        }
+        // Keep equal-CID tie handling deterministic, as with the original .dat order.
+        bundles.sort_by(|a, b| a.0.file_name().cmp(&b.0.file_name()));
+        let mut done = 0;
+        crate::package::build_from_bundles(&bundles, hot_path, stage, 0, |path| {
+            let bytes = read_file(path, MAX_BUNDLE)?;
+            anyhow::ensure!(
+                Some(&(bytes.len() as u64)) == lengths.get(path) && bytes.starts_with(b"UnityFS\0"),
+                "安装表包不完整"
+            );
+            done += 1;
+            if done % 4 == 0 || done == total {
+                eprintln!("DTNEXT-PHASE 正在读取本机表包 {done} / {total}");
+            }
+            Ok(bytes)
+        })?;
+        anyhow::ensure!(done == total, "本机表包未能完整读取");
+        self.ensure_unchanged()
+    }
+}

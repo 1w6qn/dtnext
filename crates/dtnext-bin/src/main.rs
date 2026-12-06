@@ -139,6 +139,11 @@ struct Args {
     /// 准备时锁定 resVersion，拒绝意外的上游换版。
     #[arg(long, requires = "prepare_resources")]
     expect_res_version: Option<String>,
+    /// 使用已安装 PC 客户端的资源目录，只读导入，不启动服务。
+    #[arg(long, requires_all = ["prepare_resources", "installed_client_version"])]
+    resource_game_dir: Option<std::path::PathBuf>,
+    #[arg(long, requires = "resource_game_dir")]
+    installed_client_version: Option<String>,
     /// 按不可变发布 ID 启动或检查，忽略 current.json，且不运行启动更新器。
     #[arg(long, requires = "config", conflicts_with_all = ["history_list", "history_activity"])]
     resource_release: Option<String>,
@@ -279,6 +284,7 @@ async fn main() -> anyhow::Result<()> {
         return resources::prepare_candidate(
             resource_config,
             args.expect_res_version.as_deref(),
+            args.resource_game_dir.as_deref().zip(args.installed_client_version.as_deref()),
             args.package.as_deref(),
             cfg.package.as_deref(),
             cfg.asset_distribution.as_ref(),

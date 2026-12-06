@@ -1,6 +1,8 @@
 use super::*;
 
-pub(super) fn build(update: &Update, expected_res: Option<&str>) -> Result<Candidate> {
+pub(super) fn build(
+    update: &Update, expected_res: Option<&str>, installed: Option<(&Path, &installed::Installed)>,
+) -> Result<Candidate> {
     // 每次使用新 staging 目录。失败留下证据，下次不重放半成品。
     let stage = update.root.join(format!(".staging-{}", std::process::id()));
     if stage.exists() {
@@ -15,7 +17,7 @@ pub(super) fn build(update: &Update, expected_res: Option<&str>) -> Result<Candi
         config_keys: Vec::new(),
         files: BTreeMap::new(),
     };
-    stage_package(update, &stage, &mut manifest, expected_res)?;
+    stage_package(update, &stage, &mut manifest, expected_res, installed)?;
     eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
     stage_configs(update, &stage, &mut manifest)?;
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
@@ -28,11 +30,56 @@ pub(super) fn build(update: &Update, expected_res: Option<&str>) -> Result<Candi
     Ok(Candidate { stage, id })
 }
 
+fn excel_inputs(schemas: &Path, manifest: &[u8]) -> Result<Vec<u8>> {
+    let mut hashes = BTreeMap::new();
+    hash_tree(schemas, schemas, &mut hashes)?;
+    Ok(serde_json::to_vec(&serde_json::json!({
+        "hot_update_sha256": resources::sha256(manifest), "schemas": hashes,
+    }))?)
+}
+
+pub(super) fn matching_installed(update: &Update, game: &installed::Installed) -> Result<Option<resources::Release>> {
+    let dir = update.root.join("releases");
+    let Ok(entries) = fs::read_dir(&dir) else { return Ok(None) };
+    let schemas = relative(&update.base, &update.config.schemas);
+    let fingerprint = resources::sha256(&excel_inputs(&schemas, &game.bytes)?);
+    let hot_hash = resources::sha256(&game.bytes);
+    let mut paths = entries.take(256).filter_map(|entry| {
+        let entry = entry.ok()?;
+        entry.file_type().ok()?.is_dir().then(|| entry.path())
+    }).collect::<Vec<_>>();
+    paths.sort();
+    if let Some(baseline) = &update.baseline {
+        paths.sort_by_key(|p| p.file_name().and_then(|n| n.to_str()) != Some(&baseline.id));
+    }
+    for path in paths {
+        let Some(id) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { continue }
+        let text = match installed::read_file(&path.join("release.json"), 2 * 1024 * 1024) {
+            Ok(text) => text,
+            Err(_) => continue,
+        };
+        let Ok(manifest) = serde_json::from_slice::<Manifest>(&text) else { continue };
+        if manifest.client_version.as_deref() == game.version["clientVersion"].as_str()
+            && manifest.res_version.as_deref() == game.version["resVersion"].as_str()
+            && manifest.files.get("hot_update_list.json") == Some(&hot_hash)
+            && manifest.files.get("excel-input.json") == Some(&fingerprint)
+            && manifest.package.is_some()
+        {
+            if let Ok(release) = resources::load_release(&update.root, id) {
+                return Ok(Some(release));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn stage_package(
     update: &Update,
     stage: &Path,
     manifest: &mut Manifest,
     expected_res: Option<&str>,
+    installed: Option<(&Path, &installed::Installed)>,
 ) -> Result<()> {
     let cfg = &update.config;
     let client = &update.client;
@@ -45,9 +92,12 @@ fn stage_package(
                 schemas.display()
             );
         }
-        eprintln!("DTNEXT-PHASE 正在检查官服的资源版本…");
-        let version: Value =
-            serde_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?;
+        let version: Value = if let Some((_, game)) = installed {
+            game.version.clone()
+        } else {
+            eprintln!("DTNEXT-PHASE 正在检查官方资源版本。");
+            serde_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?
+        };
         let observed = version["clientVersion"].as_str();
         if let Some(expected) = &cfg.client_version {
             if observed != Some(expected) {
@@ -70,32 +120,33 @@ fn stage_package(
             }
         }
         let assets = cfg.assets_url.replace("{resVersion}", res);
-        eprintln!("DTNEXT-PHASE 正在读取资源清单…");
-        let hot_bytes = get(
-            client,
-            &format!("{}/hot_update_list.json", assets.trim_end_matches('/')),
-            MAX_JSON,
-            cfg.retries,
-        )?;
+        let hot_bytes = if let Some((_, game)) = installed {
+            game.bytes.clone()
+        } else {
+            eprintln!("DTNEXT-PHASE 正在读取资源清单。");
+            get(client, &format!("{}/hot_update_list.json", assets.trim_end_matches('/')), MAX_JSON, cfg.retries)?
+        };
         let hot: Value = serde_json::from_slice(&hot_bytes)?;
         if let Some(v) = hot["versionId"].as_str() {
             if v != res {
                 bail!("hot_update_list version does not match resVersion");
             }
         }
-        let mut schema_hashes = BTreeMap::new();
-        hash_tree(&schemas, &schemas, &mut schema_hashes)?;
-        let inputs = serde_json::to_vec(&serde_json::json!({
-            "hot_update_sha256": resources::sha256(&hot_bytes), "schemas": schema_hashes
-        }))?;
+        let inputs = excel_inputs(&schemas, &hot_bytes)?;
         let hot_path = stage.join("hot_update_list.json");
         fs::write(&hot_path, &hot_bytes)?;
         let reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
         if !reused {
-            let bundle_dir = update.cache.join("bundles");
-            let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
-            eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建并校验内容包…");
-            crate::package::build(&bundle_dir, &hot_path, stage)?;
+            if let Some((dir, game)) = installed {
+                game.build(dir, &hot_path, stage)?;
+                eprintln!("DTNEXT-PHASE 已读完安装表包，正在构建和校验。");
+            } else {
+                let bundle_dir = update.cache.join("bundles");
+                let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
+                eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建和校验内容包。");
+                crate::package::build(&bundle_dir, &hot_path, stage)?;
+                eprintln!("excel: downloaded={count} cached={cached} res_version={res}");
+            }
             let mut packages: Vec<_> =
                 fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
             if packages.len() != 1 {
@@ -110,7 +161,6 @@ fn stage_package(
                 "pkg/{}",
                 package.file_name().unwrap().to_string_lossy()
             ));
-            eprintln!("excel: downloaded={count} cached={cached} res_version={res}");
         } else {
             eprintln!("excel: unchanged res_version={res}; reused verified package");
         }

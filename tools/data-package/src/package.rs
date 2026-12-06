@@ -2,7 +2,7 @@ mod build;
 mod index;
 mod verify;
 
-pub(crate) use build::build;
+pub(crate) use build::{build, build_from_bundles};
 pub(crate) use index::index_package;
 pub(crate) use verify::verify;
 

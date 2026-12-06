@@ -47,7 +47,9 @@ pub(crate) fn progress(p: Palette, label: &str, done: usize, total: usize) -> Di
 }
 
 pub(crate) fn file_counts(phase: &str) -> Option<(usize, usize)> {
-    let (done, rest) = phase.strip_prefix("正在准备资源文件 ")?.split_once(" / ")?;
+    let counts = phase.strip_prefix("正在准备资源文件 ")
+        .or_else(|| phase.strip_prefix("正在读取本机表包 "))?;
+    let (done, rest) = counts.split_once(" / ")?;
     let done = done.parse().ok()?;
     let total = rest.split('（').next()?.parse().ok()?;
     (total > 0 && done <= total).then_some((done, total))
