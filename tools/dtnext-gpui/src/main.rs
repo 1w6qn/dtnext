@@ -445,14 +445,14 @@ impl Desktop {
                     if let Some(path) = paths.first() {
                         let selected = path_text(path);
                         let _ = cx.update(|window, cx| {
+                            if matches!(field, Field::GameDir) {
+                                let _ = desktop.update(cx, |ui, cx| {
+                                    ui.set_game_directory(selected, window, cx);
+                                });
+                                return;
+                            }
                             input.update(cx, |input, cx| input.set_value(selected, window, cx));
                             let _ = desktop.update(cx, |ui, cx| match field {
-                                Field::GameDir
-                                    if !ui.tasks.busy()
-                                        && matches!(ui.page, Page::Launch | Page::Client) =>
-                                {
-                                    ui.inspect_client(cx)
-                                }
                                 Field::ReleaseRoot => ui.refresh_releases(cx),
                                 _ => cx.notify(),
                             });
@@ -746,12 +746,11 @@ fn run() -> Result<()> {
                     });
                     if !testing {
                         desktop.update(cx, |ui, cx| {
-                            if history_entry {
-                                ui.ensure_history_catalog(cx);
-                            } else {
+                            if !history_entry {
                                 ui.load_home_history(cx);
-                                ui.inspect_client(cx);
                             }
+                            ui.inspect_client(cx);
+                            ui.ensure_history_catalog(cx);
                         });
                         let weak = desktop.downgrade();
                         window.on_window_should_close(cx, move |_, cx| {

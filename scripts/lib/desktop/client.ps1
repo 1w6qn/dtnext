@@ -34,40 +34,63 @@ function Find-DesktopArknights([string]$InstallPath) {
     $known = Get-DesktopArknightsDirectory $record.gameDir
     if ($known) { return [pscustomobject]@{ Path=$known; Candidates=@($known); Source='现有客户端安装记录' } }
 
-    $candidates = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $roots = @(
+    $running = @(Get-Process Arknights -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Path) { Split-Path -Parent $_.Path }
+    })
+    $keys = @(
         'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
     )
-    $hints = @(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object {
+    $registered = @(Get-ItemProperty -Path $keys -ErrorAction SilentlyContinue | Where-Object {
         $_.DisplayName -match 'Hypergryph|鹰角|明日方舟|Arknights'
-    } | ForEach-Object InstallLocation | Where-Object { $_ })
-    $hints += @(Get-Process Arknights -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($_.Path) { Split-Path -Parent $_.Path }
+    } | ForEach-Object {
+        if ($_.InstallLocation) { $_.InstallLocation }
+        if ($_.DisplayIcon -match '^\s*(?:"(?<exe>[^"]+\.exe)"|(?<exe>[^"]+?\.exe))(?:\s*,\s*-?\d+)?\s*$') {
+            Split-Path -Parent ($Matches.exe.Trim())
+        }
     })
-    foreach ($drive in ([IO.DriveInfo]::GetDrives() | Where-Object {
-        $_.DriveType -eq 'Fixed' -and $_.IsReady -and $_.Name -cne 'C:\'
-    })) {
-        foreach ($name in @('Hypergryph Launcher','Game/Hypergryph Launcher','Games/Hypergryph Launcher','Program Files/Hypergryph Launcher','Arknights','Game/Arknights','Games/Arknights')) {
-            $hints += Join-Path $drive.RootDirectory.FullName $name
+    $common = @(
+        foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+            if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady -or $drive.Name -ieq 'C:\') { continue }
+            foreach ($parent in @('','Game','Games','Program Files','Program Files (x86)')) {
+                foreach ($name in @('Hypergryph Launcher','Arknights')) {
+                    $root = if ($parent) { Join-Path $drive.Name $parent } else { $drive.Name }
+                    Join-Path $root $name
+                }
+            }
+        }
+    )
+
+    foreach ($group in @(
+        @{ Hints=$running; Source='运行中的游戏' },
+        @{ Hints=$registered; Source='鹰角启动器安装记录' },
+        @{ Hints=$common; Source='常见安装目录' }
+    )) {
+        $candidates = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $checked = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($hint in ($group.Hints | Select-Object -Unique -First 100)) {
+            foreach ($suffix in @('','games/Arknights','Arknights')) {
+                try {
+                    $base = $hint.Trim().Trim('"')
+                    if (-not [IO.Path]::IsPathFullyQualified($base) -or $base -notmatch '^[D-Zd-z]:[\\/]') { continue }
+                    $path = if ($suffix) { Join-Path $base $suffix } else { $base }
+                    if (-not $checked.Add([IO.Path]::GetFullPath($path).TrimEnd('\'))) { continue }
+                    $match = Get-DesktopArknightsDirectory $path
+                } catch { continue }
+                if ($match) { [void]$candidates.Add($match) }
+            }
+        }
+        $found = @($candidates | Sort-Object)
+        if ($found.Count) {
+            return [pscustomobject]@{
+                Path = if ($found.Count -eq 1) { $found[0] }
+                Candidates = $found
+                Source = $group.Source
+            }
         }
     }
-    foreach ($hint in ($hints | Select-Object -Unique -First 100)) {
-        foreach ($suffix in @('','games/Arknights','Arknights')) {
-            try {
-                $path = if ($suffix) { Join-Path $hint $suffix } else { $hint }
-                $match = Get-DesktopArknightsDirectory $path
-            } catch { continue }
-            if ($match) { [void]$candidates.Add($match) }
-        }
-    }
-    $found = @($candidates | Sort-Object)
-    [pscustomobject]@{
-        Path = if ($found.Count -eq 1) { $found[0] }
-        Candidates = $found
-        Source = if ($found.Count -eq 1) { '注册表或常见安装目录' }
-    }
+    [pscustomobject]@{ Path=$null; Candidates=@(); Source=$null }
 }
 
 function Get-DesktopBridgeStatus([string]$Dir,[string]$InstallPath) {

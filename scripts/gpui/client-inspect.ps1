@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$GameDir)
+param([string]$GameDir, [string]$InstallStatePath)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 trap { [Console]::Error.WriteLine('DTNEXT-ERROR ' + $_.Exception.Message); exit 1 }
@@ -8,7 +8,9 @@ $scriptsRoot = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $scriptsRoot
 . (Join-Path $scriptsRoot 'lib/desktop/runtime-checks.ps1')
 . (Join-Path $scriptsRoot 'lib/desktop/client.ps1')
-$install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
+$install = if ($InstallStatePath) { $InstallStatePath } else {
+    Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
+}
 if ($GameDir) {
     $path = Get-DesktopArknightsDirectory $GameDir
     if (-not $path) {
@@ -21,7 +23,10 @@ if ($GameDir) {
     $path = $found.Path
     $source = $found.Source
     if (-not $path) {
-        [ordered]@{ found=$false; candidates=$found.Candidates; message='未唯一识别游戏；请选择目录。' } | ConvertTo-Json
+        $message = if ($found.Candidates.Count -gt 1) { '找到多个安装，请选择要使用的游戏。' } else {
+            '未找到国服 PC 客户端，请选择游戏目录。'
+        }
+        [ordered]@{ found=$false; candidates=$found.Candidates; message=$message } | ConvertTo-Json
         return
     }
 }

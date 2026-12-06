@@ -22,6 +22,9 @@ impl Desktop {
             if !path.is_empty() {
                 cmd.arg("-GameDir").arg(path_text(&backend::local(&path)?));
             }
+            if let Some(install) = crate::launch_path("INSTALLSTATEPATH")? {
+                cmd.arg("-InstallStatePath").arg(path_text(&install));
+            }
             Ok(TaskCommand::json(
                 cmd,
                 backend::report_dir(&self.repo, "inspect")?,

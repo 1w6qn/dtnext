@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::Disableable;
 
-use super::Inspection;
+use super::{ClientJob, Inspection};
 use crate::{
     Desktop, Field, Page,
     window::{button, card},
@@ -29,13 +29,8 @@ impl Desktop {
         let tab = self.settings_tab;
         let panel = match tab {
             SettingsTab::Connections => self.render_connections(cx),
-            SettingsTab::Install => card(cx, "游戏安装", "留空可自动检测国服 PC 客户端。")
-                .child(self.row(
-                    "游戏目录",
-                    Field::GameDir,
-                    Some(("launch-pick-game", true)),
-                    cx,
-                ))
+            SettingsTab::Install => card(cx, "游戏安装", "")
+                .child(self.render_game_directory(cx))
                 .child(
                     div().flex().child(
                         button("launch-client-options", "客户端与插件", false, true)
@@ -223,37 +218,76 @@ impl Desktop {
         view
     }
 
+    pub(crate) fn render_game_directory(&self, cx: &mut Context<Self>) -> Div {
+        let input = self.value(Field::GameDir, cx);
+        let idle = !self.tasks.busy();
+        let (title, path) = match self.launch.inspection(&input) {
+            Some(Inspection::Found(client)) => (
+                format!(
+                    "PC {} · {}",
+                    client.version.as_deref().unwrap_or("版本未知"),
+                    client.source
+                ),
+                Some(client.path.clone()),
+            ),
+            Some(Inspection::Missing(reason)) => (reason.clone(), None),
+            None if matches!(self.launch.job, Some(ClientJob::Inspect)) => {
+                ("正在查找游戏…".into(), None)
+            }
+            None => ("尚未检测游戏".into(), None),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(title))
+            .when_some(path, |d, path| {
+                d.child(div().text_sm().text_color(self.appearance.palette().muted).child(path))
+            })
+            .child(
+                div().flex().flex_wrap().gap_2()
+                    .child(button("game-detect-auto", "自动检测", false, idle).on_click(
+                        cx.listener(|ui, _, window, cx| {
+                            ui.set_game_directory(String::new(), window, cx);
+                        }),
+                    ))
+                    .child(button("game-directory-browse", "选择目录…", false, idle).on_click(
+                        cx.listener(|ui, _, window, cx| ui.choose(Field::GameDir, true, window, cx)),
+                    )),
+            )
+            .when(input.is_empty() && matches!(self.launch.inspection(&input), Some(Inspection::Missing(_))), |d| {
+                d.children(self.launch.candidates.iter().cloned().enumerate().map(|(index, path)| {
+                    div().flex().items_center().gap_2()
+                        .child(div().flex_1().min_w(gpui::px(0.)).text_sm().child(path.clone()))
+                        .child(
+                            gpui_component::button::Button::new(("game-candidate", index))
+                                .label("使用此目录")
+                                .disabled(!idle)
+                                .on_click(cx.listener(move |ui, _, window, cx| {
+                                    ui.set_game_directory(path.clone(), window, cx);
+                                }))
+                        )
+                }))
+            })
+    }
+
     pub(crate) fn render_client(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let has_release = self.releases.get(self.selected).is_some();
-        let mut view = card(
+        card(
             cx,
             "客户端配置",
             "先正常退出游戏。这里可以切换下次启动的连接配置，或启停已安装桥的内置插件。",
         )
-        .child(self.row(
-            "游戏安装目录",
-            Field::GameDir,
-            Some(("pick-client-dir", true)),
-            cx,
-        ))
+        .child(self.render_game_directory(cx))
+        .when_some(
+            match self.launch.inspection(&self.value(Field::GameDir, cx)) {
+                Some(Inspection::Found(client)) => Some(client.bridge_status.label()),
+                _ => None,
+            },
+            |view, bridge| view.child(div().text_sm().child(bridge)),
+        )
         .child(
-            button("client-detect", "检测客户端、桥和插件", false, !busy)
-                .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
-        );
-        match self.launch.inspection(&self.value(Field::GameDir, cx)) {
-            Some(Inspection::Found(client)) => {
-                view = view.child(format!(
-                    "PC {} · {} · {}",
-                    client.version.as_deref().unwrap_or("版本未知"),
-                    client.bridge_status.label(),
-                    client.path
-                ))
-            }
-            Some(Inspection::Missing(reason)) => view = view.child(reason.clone()),
-            None => {}
-        }
-        view.child(
             div()
                 .flex()
                 .flex_wrap()

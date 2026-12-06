@@ -18,6 +18,7 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 struct Client {
     path: String,
+    source: String,
     version: Option<String>,
     version_message: Option<String>,
     bridge_status: Bridge,
@@ -64,6 +65,7 @@ pub(crate) struct LaunchPage {
     /// May be empty when discovery used the registered install or known folders.
     inspected_input: String,
     client: Option<Inspection>,
+    candidates: Vec<String>,
     job: Option<ClientJob>,
     status: String,
     retry: Option<&'static str>,
@@ -78,6 +80,7 @@ impl LaunchPage {
     pub(crate) fn inspecting(&mut self, input: String) {
         self.inspected_input = input;
         self.client = None;
+        self.candidates.clear();
         self.retry = None;
         self.job = Some(ClientJob::Inspect);
         self.status = "正在查找并校验游戏安装…".into();
@@ -180,6 +183,14 @@ impl Desktop {
     }
 
     pub(crate) fn receive_client_inspection(&mut self, value: &Value) -> Result<Vec<String>> {
+        self.launch.candidates = value["candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str())
+            .take(8)
+            .map(str::to_owned)
+            .collect();
         let inspection = if value["found"].as_bool().context("检测结果缺少安装状态")? {
             Inspection::Found(serde_json::from_value(value.clone())?)
         } else {
@@ -246,6 +257,19 @@ impl Desktop {
         self.launch.job = Some(ClientJob::Receipt(message));
         self.launch.retry = None;
         Ok(preview(value, 120))
+    }
+
+    pub(crate) fn set_game_directory(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.tasks.busy() {
+            self.field(Field::GameDir)
+                .update(cx, |input, cx| input.set_value(path, window, cx));
+            self.inspect_client(cx);
+        }
     }
 
     fn launch_decision(&self, cx: &App) -> (Next, &'static str, String) {
@@ -425,6 +449,10 @@ impl Desktop {
             }
             Next::Detect => self.inspect_client(cx),
             Next::Remote => self.run_remote_client(cx),
+            Next::PickGame if !self.launch.candidates.is_empty() => {
+                self.settings_tab = SettingsTab::Install;
+                self.navigate(crate::Page::Settings, cx);
+            }
             Next::PickGame => self.choose(Field::GameDir, true, window, cx),
             Next::PickResources if self.using_default_resource_root(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
@@ -480,6 +508,12 @@ impl Desktop {
             .rev()
             .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
             .unwrap_or(&self.launch.status);
+        let target = self.connections.label();
+        let subtitle = match self.launch.inspection(&self.value(Field::GameDir, cx)) {
+            Some(Inspection::Found(client)) => client.version.as_ref()
+                .map_or_else(|| target.to_owned(), |version| format!("{target} · PC {version}")),
+            _ => target.to_owned(),
+        };
         let title = div()
             .flex()
             .items_center()
@@ -503,7 +537,7 @@ impl Desktop {
                         div()
                             .text_sm()
                             .text_color(p.muted)
-                            .child(self.connections.label().to_owned()),
+                            .child(subtitle),
                     ),
             );
         let play = div()

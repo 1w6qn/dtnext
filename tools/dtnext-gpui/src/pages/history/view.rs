@@ -473,12 +473,7 @@ impl Desktop {
                     })),
                 );
             }
-            view = view.child(self.row(
-                "游戏安装目录",
-                Field::GameDir,
-                Some(("pick-history-game", true)),
-                cx,
-            ));
+            view = view.child(self.render_game_directory(cx));
         }
         view
     }
