@@ -39,8 +39,16 @@ impl Output {
         };
 
         let lines = backend::read_json(path, 24 * 1024 * 1024).and_then(|json| match report {
-            Report::Solver => pages::solver::result(&json),
-            Report::Planner if exit.success() => pages::planner::result(&json),
+            Report::Solver => {
+                let lines = pages::solver::result(&json)?;
+                desktop.tasks.visual = crate::visual::Visual::solver(&json);
+                Ok(lines)
+            }
+            Report::Planner if exit.success() => {
+                let lines = pages::planner::result(&json)?;
+                desktop.tasks.visual = crate::visual::Visual::planner(&json);
+                Ok(lines)
+            }
             Report::OnSuccess(apply) if exit.success() => apply(desktop, &json),
             _ => Ok(preview(&json, 120)),
         });

@@ -1,11 +1,11 @@
 use chrono::{DateTime, FixedOffset};
-use gpui::{Context, Div, ParentElement, Styled, div, rgb};
+use gpui::{Context, Div, ParentElement, Styled, div};
 use gpui_component::{Disableable, button::Button};
 
 use super::{Activity, Phase};
 use crate::{
     Desktop, Field, commands::Tool,
-    window::{MUTED, button, card},
+    window::{button, card},
 };
 
 const PAGE_SIZE: usize = 8;
@@ -37,7 +37,7 @@ impl Desktop {
             return self.history_detail(row, cx);
         }
         let busy = self.tasks.busy();
-        let mut view = card("历史活动", "按名称或活动 ID 搜索，选择要进入的期次。")
+        let mut view = card(cx, "历史活动", "按名称或活动 ID 搜索，选择要进入的期次。")
             .child(self.row("搜索活动", Field::HistorySearch, None, cx));
         let Some(rows) = &self.history.catalog else {
             if let Err(error) = self.history_package() {
@@ -67,10 +67,19 @@ impl Desktop {
                 "没有匹配的期次，试试活动名称的一部分或活动 ID。"
             });
         }
+        let p = self.appearance.palette();
+        let first = matches.iter().filter(|row| row.is_replicate == Some(false)).count();
+        let rerun = matches.iter().filter(|row| row.is_replicate == Some(true)).count();
+        let other = matches.len() - first - rerun;
+        view = view.child(div().flex().flex_wrap().gap_2()
+            .child(crate::visual::badge(p, "匹配期次", matches.len().to_string(), p.accent))
+            .child(crate::visual::badge(p, "原版", first.to_string(), p.text))
+            .child(crate::visual::badge(p, "复刻", rerun.to_string(), p.text))
+            .children((other > 0).then(|| crate::visual::badge(p, "未标注期次", other.to_string(), p.muted))));
         let pages = matches.len().div_ceil(PAGE_SIZE);
         let page = self.history.page.min(pages - 1);
         view = view.child(div().flex().flex_wrap().items_center().gap_2()
-            .child(div().flex_1().text_sm().text_color(rgb(MUTED)).child(format!(
+            .child(div().flex_1().text_sm().text_color(self.appearance.palette().muted).child(format!(
                 "{} 个期次  ·  第 {} / {pages} 页", matches.len(), page + 1
             )))
             .child(button("history-prev", "上一页", false, page > 0)
@@ -89,7 +98,7 @@ impl Desktop {
                 .child(div().w_full().flex().items_center().gap_2()
                     .child(div().flex_1().truncate().child(row.name().to_owned()))
                     .child(div().text_sm().child(row.edition()))
-                    .child(div().text_sm().text_color(rgb(MUTED)).child(format!(
+                    .child(div().text_sm().text_color(self.appearance.palette().muted).child(format!(
                         "{}  ·  {}", row.id, date(row.start, "%Y-%m-%d")
                     ))))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -116,7 +125,7 @@ impl Desktop {
             },
             None => "检查存档槽后显示上次停留时间。".into(),
         };
-        let mut view = card("历史活动", "期次日期和漫游时间均为北京时间。")
+        let mut view = card(cx, "历史活动", "期次日期和漫游时间均为北京时间。")
             .child(div().flex().items_center().gap_2()
                 .child(button("history-back", "返回目录", false, !busy)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -125,15 +134,15 @@ impl Desktop {
                         cx.notify();
                     })))
                 .child(div().text_lg().child(format!("{} · {}", row.name(), row.edition()))))
-            .child(div().text_sm().text_color(rgb(MUTED)).child(format!(
+            .child(div().text_sm().text_color(self.appearance.palette().muted).child(format!(
                 "{}  ·  作战 {} 至 {}", row.id, date(row.start, "%Y-%m-%d %H:%M"), date(row.end, "%Y-%m-%d %H:%M")
             )));
         if row.reward_end > row.end {
-            view = view.child(div().text_sm().text_color(rgb(MUTED))
+            view = view.child(div().text_sm().text_color(self.appearance.palette().muted)
                 .child(format!("领奖截止 {}", date(row.reward_end, "%Y-%m-%d %H:%M"))));
         }
         view = view.child(self.row("存档槽", Field::HistorySlot, None, cx))
-            .child(div().text_sm().text_color(rgb(MUTED)).child(saved));
+            .child(div().text_sm().text_color(self.appearance.palette().muted).child(saved));
         let mut phases = div().flex().flex_wrap().items_center().gap_2().child("漫游时段");
         for (id, title, phase) in [
             ("history-resume", "自动（续接 / 首日）", Phase::Resume),
@@ -175,7 +184,7 @@ impl Desktop {
                     })));
             }
             if let Ok(root) = self.history_root(self.history.standalone) {
-                view = view.child(div().text_sm().text_color(rgb(MUTED)).child(crate::path_text(&root)));
+                view = view.child(div().text_sm().text_color(self.appearance.palette().muted).child(crate::path_text(&root)));
             }
             if !checked_slot.is_some_and(|r| r.saved_time.is_some()) {
                 view = view.child(button("history-roster", if self.history.starting_roster {

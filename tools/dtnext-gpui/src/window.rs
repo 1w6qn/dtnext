@@ -1,6 +1,6 @@
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable,
@@ -9,13 +9,6 @@ use gpui_component::{
 };
 
 use crate::{Desktop, Field, Page};
-
-const BG: u32 = 0x121a23;
-const PANEL: u32 = 0x1a2531;
-pub(crate) const SURFACE: u32 = 0x253747;
-const TEXT: u32 = 0xe6eefb;
-pub(crate) const MUTED: u32 = 0x9fb3ce;
-pub(crate) const BLUE: u32 = 0x205968;
 
 pub(crate) fn button(
     id: &'static str,
@@ -26,16 +19,29 @@ pub(crate) fn button(
     let button = Button::new(id).label(title).disabled(!enabled);
     if primary { button.primary() } else { button }
 }
-pub(crate) fn card(title: impl Into<SharedString>, note: impl Into<SharedString>) -> gpui::Div {
+
+pub(crate) fn card(
+    cx: &gpui::App,
+    title: impl Into<SharedString>,
+    note: impl Into<SharedString>,
+) -> gpui::Div {
+    let theme = gpui_component::Theme::global(cx);
     div()
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
         .rounded_lg()
-        .bg(rgb(PANEL))
+        .bg(theme.popover)
+        .border_1()
+        .border_color(theme.muted)
         .child(div().text_lg().child(title.into()))
-        .child(div().text_sm().text_color(rgb(MUTED)).child(note.into()))
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(note.into()),
+        )
 }
 impl Desktop {
     pub(crate) fn row(
@@ -55,7 +61,7 @@ impl Desktop {
                     .w(px(105.))
                     .flex_shrink_0()
                     .text_sm()
-                    .text_color(rgb(MUTED))
+                    .text_color(self.appearance.palette().muted)
                     .child(title),
             )
             .child(
@@ -133,7 +139,7 @@ impl Desktop {
                     .gap_2()
                     .p_4()
                     .rounded_lg()
-                    .bg(rgb(PANEL))
+                    .bg(self.appearance.palette().panel)
                     .child(div().text_lg().child(label))
                     .children(tools.iter().map(|&(page, detail)| {
                         div()
@@ -148,9 +154,62 @@ impl Desktop {
                                         cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)),
                                     ),
                             )
-                            .child(div().text_sm().text_color(rgb(MUTED)).child(detail))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(self.appearance.palette().muted)
+                                    .child(detail),
+                            )
                     }))
             }))
+    }
+
+    fn appearance_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let p = self.appearance.palette();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_3()
+            .border_t_1()
+            .border_color(p.border)
+            .child(div().px_2().text_xs().text_color(p.muted).child("界面主题"))
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    crate::appearance::Appearance::OPTIONS
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (label, appearance))| {
+                            let selected = self.appearance == appearance;
+                            Button::new(("appearance", i))
+                                .label(if selected {
+                                    format!("✓ {label}")
+                                } else {
+                                    label.into()
+                                })
+                                .when(selected, |b| b.primary())
+                                .on_click(cx.listener(move |ui, _, window, cx| {
+                                    if ui.appearance == appearance && !ui.appearance_error {
+                                        return;
+                                    }
+                                    ui.appearance = appearance;
+                                    ui.appearance_error =
+                                        crate::appearance::save(&ui.repo, appearance).is_err();
+                                    appearance.apply(cx);
+                                    window.refresh();
+                                    cx.notify();
+                                }))
+                        }),
+                ),
+            )
+            .when(self.appearance_error, |pane| {
+                pane.child(
+                    div()
+                        .text_xs()
+                        .text_color(p.warning)
+                        .child("已切换，无法保存。可再点一次重试。"),
+                )
+            })
     }
 
     fn task_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -160,14 +219,19 @@ impl Desktop {
         } else {
             &self.tasks.status
         };
-        let label = self.tasks.origin.filter(|_| relevant).map(Page::title).unwrap_or("运行状态");
+        let label = self
+            .tasks
+            .origin
+            .filter(|_| relevant)
+            .map(Page::title)
+            .unwrap_or("运行状态");
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL))
+            .bg(self.appearance.palette().panel)
             .border_t_1()
-            .border_color(rgb(SURFACE))
+            .border_color(self.appearance.palette().border)
             .child(
                 div()
                     .flex()
@@ -179,7 +243,7 @@ impl Desktop {
                         div()
                             .flex_shrink_0()
                             .text_sm()
-                            .text_color(rgb(MUTED))
+                            .text_color(self.appearance.palette().muted)
                             .child(label),
                     )
                     .child(
@@ -229,11 +293,12 @@ impl Desktop {
                         .flex_col()
                         .gap_1()
                         .child(div().child(status.to_owned()))
-                        .children(
-                            self.tasks.lines.iter().map(|line| {
-                                div().text_sm().text_color(rgb(MUTED)).child(line.clone())
-                            }),
-                        )
+                        .children(self.tasks.lines.iter().map(|line| {
+                            div()
+                                .text_sm()
+                                .text_color(self.appearance.palette().muted)
+                                .child(line.clone())
+                        }))
                         .when(self.tasks.directory.is_some(), |log| {
                             log.child(
                                 button("report-folder", "打开本次报告目录", false, true)
@@ -248,7 +313,12 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let main = match self.page {
-            Page::Launch => div().flex().flex_col().gap_3().child(self.render_launch(cx)).child(self.render_remote_launch(cx)),
+            Page::Launch => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.render_launch(cx))
+                .child(self.render_remote_launch(cx)),
             Page::Tools => self.tools_home(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
@@ -258,35 +328,79 @@ impl Render for Desktop {
             Page::Maintenance => self.render_maintenance(cx),
             Page::Versions => self.render_versions(cx),
             Page::Backups => self.render_saves(cx),
-            Page::Client => div().flex().flex_col().gap_3().child(self.render_client_live(cx)).child(self.render_client(cx)),
+            Page::Client => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.render_client_live(cx))
+                .child(self.render_client(cx)),
             Page::Server => self.render_server(cx),
         };
         let section = self.page.section();
+        let p = self.appearance.palette();
         let sidebar = div()
+            .id("navigation")
             .w(px(180.))
             .flex_shrink_0()
             .flex()
             .flex_col()
             .p_3()
             .gap_2()
-            .bg(rgb(PANEL))
-            .child(div().px_2().py_3().whitespace_nowrap().text_lg().child("DoctorateNext"))
+            .bg(p.panel)
+            .border_r_1()
+            .border_color(p.border)
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .px_2()
+                    .py_3()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_xs().text_color(p.accent).child("桌面控制台"))
+                    .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
+            )
             .children(
-                [Page::Launch, Page::History, Page::Backups, Page::Server, Page::Tools].map(|page| {
+                [
+                    Page::Launch,
+                    Page::History,
+                    Page::Backups,
+                    Page::Server,
+                    Page::Tools,
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, page)| {
                     let active = section == page;
                     div()
                         .rounded_md()
-                        .when(active, |row| row.bg(rgb(BLUE)))
+                        .when(active, |row| {
+                            row.bg(p.selected).border_l_2().border_color(p.accent)
+                        })
                         .child(
                             Button::new(page.title())
-                                .label(page.title())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(if active { p.accent } else { p.muted })
+                                                .child(format!("{:02}", index + 1)),
+                                        )
+                                        .child(page.title()),
+                                )
                                 .ghost()
                                 .justify_start()
                                 .w_full()
                                 .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx))),
                         )
                 }),
-            );
+            )
+            .child(div().flex_1().min_h(px(12.)))
+            .child(self.appearance_picker(cx));
         let content = div()
             .id(("workspace-page", self.page as usize))
             .flex_1()
@@ -313,12 +427,16 @@ impl Render for Desktop {
                                     .min_w(px(0.))
                                     .truncate()
                                     .text_sm()
-                                    .text_color(rgb(MUTED))
+                                    .text_color(self.appearance.palette().muted)
                                     .child(format!("PC {} · {}", r.client, r.assets)),
                             )
                         }),
                 )
             })
+            .when_some(
+                self.tasks.results.get(&self.page).and_then(|r| r.visual.as_ref()),
+                |view, visual| view.child(visual.render(p, cx)),
+            )
             .child(main)
             .when_some(self.tasks.results.get(&self.page), |view, result| {
                 view.child(
@@ -328,12 +446,12 @@ impl Render for Desktop {
                         .gap_2()
                         .p_4()
                         .rounded_lg()
-                        .bg(rgb(PANEL))
+                        .bg(self.appearance.palette().panel)
                         .child(div().text_lg().child("本次结果"))
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(MUTED))
+                                .text_color(self.appearance.palette().muted)
                                 .child(result.status.clone()),
                         )
                         .when_some(result.directory.clone(), |panel, dir| {
@@ -354,8 +472,8 @@ impl Render for Desktop {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
+            .bg(self.appearance.palette().background)
+            .text_color(self.appearance.palette().text)
             .child(
                 div()
                     .flex()

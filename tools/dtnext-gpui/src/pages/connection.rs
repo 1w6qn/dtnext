@@ -4,7 +4,7 @@ mod settings;
 pub(crate) use server::ServerPage;
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{App, Context, Div, ParentElement, Styled, Window, div, prelude::FluentBuilder, rgb};
+use gpui::{App, Context, Div, ParentElement, Styled, Window, div, prelude::FluentBuilder};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -12,7 +12,7 @@ use crate::{
     Desktop, Field,
     reports::preview,
     tasks::TaskCommand,
-    window::{MUTED, SURFACE, button, card},
+    window::{button, card},
 };
 
 #[derive(Deserialize)]
@@ -427,7 +427,7 @@ impl Desktop {
             .items_center()
             .flex_wrap()
             .gap_2()
-            .child(div().text_sm().text_color(rgb(MUTED)).child("启动目标"))
+            .child(div().text_sm().text_color(self.appearance.palette().muted).child("启动目标"))
             .children(
                 [
                     (false, "target-local", "本机私服"),
@@ -456,13 +456,14 @@ impl Desktop {
                     }))
                 }),
             );
+        let p = self.appearance.palette();
         let summary = div()
             .flex()
             .flex_col()
             .gap_2()
             .rounded_md()
             .p_3()
-            .bg(rgb(SURFACE))
+            .bg(self.appearance.palette().surface)
             .child(format!(
                 "游戏客户端　{}",
                 client
@@ -474,7 +475,7 @@ impl Desktop {
                     .unwrap_or_else(|| "待识别".into())
             ))
             .when_some(client, |d, c| {
-                d.child(div().text_sm().text_color(rgb(MUTED)).child(c.path.clone()))
+                d.child(div().text_sm().text_color(self.appearance.palette().muted).child(c.path.clone()))
             })
             .when(!self.launch.official, |d| {
                 let version = release
@@ -490,38 +491,35 @@ impl Desktop {
                 } else {
                     "只读"
                 };
-                d.child(format!("本机发布　　{version}"))
-                    .child(format!("本机存档　　{profile} · 存档管理{access}"))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(MUTED))
-                            .child(format!("本机服务　　{}", self.service_status)),
-                    )
+                let color = if release.is_some() { p.text } else { p.warning };
+                d.child(div().flex().flex_wrap().gap_2()
+                    .child(crate::visual::badge(p, "本机资源", version, color))
+                    .child(crate::visual::badge(p, "本机存档", format!("{profile} · 管理{access}"), p.text)))
+                    .child(div().text_sm().text_color(p.muted).child(format!("本机服务　{}", self.service_status)))
             });
         let waiting =
             matches!(next, Next::StopService) && self.service.as_ref().is_some_and(|s| s.stopping);
         let (heading, color) = if active {
-            ("处理中", MUTED)
+            ("处理中", self.appearance.palette().muted)
         } else if self.launch.retry.is_some() {
-            ("上次操作失败", 0xffab9c)
+            ("上次操作失败", self.appearance.palette().danger)
         } else {
             match next {
-                Next::Play if self.launch.official => ("官服客户端已就绪", 0x80d9be),
-                Next::Play | Next::PlayMatched(_) => ("客户端与本机资源版本匹配", 0x80d9be),
-                Next::PickResources if release.is_some() => ("没有匹配的资源发布", 0xffca80),
-                Next::PickResources => ("缺少本机资源发布", 0xffca80),
-                Next::PickGame if client.is_some() => ("客户端校验需要处理", 0xffca80),
-                Next::PickGame => ("未找到可用的游戏安装", 0xffca80),
-                Next::StopService => ("等待本机服务停服", 0xffca80),
-                Next::Detect if client.is_some() => ("游戏进程正在运行", 0x80d9be),
-                Next::Detect => ("等待检测游戏安装", MUTED),
+                Next::Play if self.launch.official => ("官服客户端已就绪", self.appearance.palette().good),
+                Next::Play | Next::PlayMatched(_) => ("客户端与本机资源版本匹配", self.appearance.palette().good),
+                Next::PickResources if release.is_some() => ("没有匹配的资源发布", self.appearance.palette().warning),
+                Next::PickResources => ("缺少本机资源发布", self.appearance.palette().warning),
+                Next::PickGame if client.is_some() => ("客户端校验需要处理", self.appearance.palette().warning),
+                Next::PickGame => ("未找到可用的游戏安装", self.appearance.palette().warning),
+                Next::StopService => ("等待本机服务停服", self.appearance.palette().warning),
+                Next::Detect if client.is_some() => ("游戏进程正在运行", self.appearance.palette().good),
+                Next::Detect => ("等待检测游戏安装", self.appearance.palette().muted),
             }
         };
         let can_prepare = matches!(next, Next::PickResources) && self.using_default_resource_root(cx);
-        let hero = card("开始游戏", "本机私服使用独立存档，官服沿用官方登录。")
+        let hero = card(cx, "开始游戏", "本机私服使用独立存档，官服沿用官方登录。")
             .child(target)
-            .child(div().text_lg().text_color(rgb(color)).child(if active {
+            .child(div().text_lg().text_color(color).child(if active {
                 self.launch.status.clone()
             } else {
                 heading.into()
@@ -577,9 +575,12 @@ impl Desktop {
                 let phase = self.tasks.lines.iter().rev()
                     .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
                     .unwrap_or(&self.launch.status);
-                d.child(format!("{step} / 3　{phase}"))
-                    .child(div().text_sm().text_color(rgb(MUTED))
-                        .child("检测游戏　→　匹配或准备资源　→　启动本机服务和游戏"))
+                d.when(self.launch.guided.is_some() || matches!(self.launch.job, Some(ClientJob::Action("private"))), |d| {
+                    d.child(crate::visual::launch_steps(p, step))
+                }).child(phase.to_owned())
+                    .when_some(crate::visual::file_counts(phase).filter(|_| step == 2), |d, (done, total)| {
+                        d.child(crate::visual::progress(p, "已准备的资源文件", done, total))
+                    })
             })
             .when(!active, |d| d.child(detail))
             .child(summary);

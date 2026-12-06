@@ -1,12 +1,12 @@
 
 use anyhow::{Context as _, Result, ensure};
-use gpui::{ClipboardItem, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb};
+use gpui::{ClipboardItem, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px};
 use gpui_component::{Disableable, Sizable, button::Button};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
-    window::{MUTED, SURFACE, button, card}};
+    window::{button, card}};
 
 #[derive(Default)]
 pub(crate) struct ClientLive {
@@ -98,12 +98,12 @@ impl Desktop {
         let input = self.value(Field::GameDir, cx);
         let busy = self.tasks.busy();
         let snapshot = state.snapshot.as_ref().filter(|_| state.source.as_deref() == Some(input.as_str()));
-        let mut panel = card("客户端运行状态与日志",
+        let mut panel = card(cx, "客户端运行状态与日志",
             "只读快照。读取不会重启游戏、启用插件或发出游戏业务请求。")
             .child(button("refresh-client-live", "读取状态与日志", true, !busy)
                 .on_click(cx.listener(|ui, _, _, cx| ui.refresh_client_live(cx))));
         let Some(snap) = snapshot else {
-            return panel.child(div().text_sm().text_color(rgb(MUTED)).child(
+            return panel.child(div().text_sm().text_color(self.appearance.palette().muted).child(
                 if busy && self.tasks.origin == Some(Page::Client) { "正在读取…" } else { "点击读取可查看当前进程、场景以及日志。" },
             ));
         };
@@ -146,12 +146,12 @@ impl Desktop {
         panel.when_some(chosen, |view, log| {
             let lines: Vec<_> = log.lines.iter().filter(|line| !state.problems_only || suspicious(line)).collect();
             let copy = lines.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n");
-            view.child(div().text_sm().text_color(rgb(MUTED)).child(format!("{}{}", log.info,
+            view.child(div().text_sm().text_color(self.appearance.palette().muted).child(format!("{}{}", log.info,
                 log.updated.as_ref().map(|t| format!(" · 更新 {t}")).unwrap_or_default())))
                 .when(!copy.is_empty(), |view| view.child(button("copy-client-log", "复制当前脱敏日志", false, true)
                     .on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))))
                 .when(log.available, |view| {
-                    view.child(div().id("client-log-content").max_h(px(350.)).overflow_y_scroll().bg(rgb(SURFACE)).rounded_md().p_3().flex().flex_col().gap_1()
+                    view.child(div().id("client-log-content").max_h(px(350.)).overflow_y_scroll().bg(self.appearance.palette().surface).rounded_md().p_3().flex().flex_col().gap_1()
                         .when(lines.is_empty(), |d| d.child(if state.problems_only { "此快照未匹配到警告或错误。" } else { "这份日志没有可显示的内容。" }))
                         .children(lines.into_iter().map(|line| div().text_sm().child(line.clone()))))
                 })

@@ -5,8 +5,7 @@ use crate::{Desktop, Field, backend, commands::Tool, window::{button, card}};
 impl Desktop {
     pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let tool = card(
-            "原生战斗求解",
+        let tool = card(cx, "原生战斗求解",
             "只用同版本原版 Worker 验证；不启动游戏、不修改存档。",
         )
         .child(self.row("关卡编号", Field::Stage, None, cx))
@@ -85,8 +84,7 @@ impl Desktop {
 
     pub(crate) fn render_replay(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let tool = card(
-            "战斗回放检查",
+        let tool = card(cx, "战斗回放检查",
             "读取已经生成的 Journal 或原生结果，不重放、不提交结算。",
         )
         .child(self.row("JSON 文件", Field::Replay, Some(("pick-replay", false)), cx))
@@ -99,7 +97,7 @@ impl Desktop {
 
     pub(crate) fn render_planner(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        card("离线基建规划", "用所选发布和存档快照规划，不写回存档。")
+        card(cx, "离线基建规划", "用所选发布和存档快照规划，不写回存档。")
             .child(self.row("存档快照", Field::Save, Some(("pick-save", false)), cx))
             .child(self.row("可选配置", Field::Plan, Some(("pick-plan", false)), cx))
             .child(
@@ -110,8 +108,7 @@ impl Desktop {
 
     pub(crate) fn render_maintenance(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        card(
-            "项目维护",
+        card(cx, "项目维护",
             "只从本地缓存构建，不启动或部署服务。日志保存在本次报告目录。",
         )
         .child(
@@ -214,8 +211,7 @@ impl Desktop {
             && self.tasks.directory.as_ref().and_then(|p| p.file_name())
                 .is_some_and(|name| name.to_string_lossy().starts_with("official-import-"));
         let file = if roster { &self.official_roster } else { &self.official_replay };
-        card(
-            if roster { "从官服导入干员" } else { "从官服导入代理录像" },
+        card(cx, if roster { "从官服导入干员" } else { "从官服导入代理录像" },
             if roster {
                 "在装有 DTNext 桥的官服客户端停在登录页。先点下面的按钮，再用游戏登录页支持的账号密码、扫码或短信验证码登录。GUI 不收集凭据，也不修改账号。"
             } else {

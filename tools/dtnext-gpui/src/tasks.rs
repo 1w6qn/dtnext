@@ -82,12 +82,14 @@ pub(crate) struct Tasks {
     pub directory: Option<PathBuf>,
     pub lines: Vec<String>,
     pub status: String,
+    pub visual: Option<crate::visual::Visual>,
 }
 
 pub(crate) struct ToolResult {
     pub status: String,
     pub lines: Vec<String>,
     pub directory: Option<PathBuf>,
+    pub visual: Option<crate::visual::Visual>,
 }
 
 pub(crate) enum Update {
@@ -112,6 +114,7 @@ impl Tasks {
                     status: self.status.clone(),
                     lines: self.lines.clone(),
                     directory: self.directory.clone(),
+                    visual: self.visual.take(),
                 },
             );
         }
@@ -121,6 +124,7 @@ impl Tasks {
         self.origin = Some(page);
         self.directory = None;
         self.lines.clear();
+        self.visual = None;
         self.status = message;
         self.remember_tool_result();
     }
@@ -172,6 +176,7 @@ impl Tasks {
         self.origin = Some(page);
         self.results.remove(&page);
         self.lines.clear();
+        self.visual = None;
         self.status = "正在运行…".into();
         true
     }
