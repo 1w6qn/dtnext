@@ -1,4 +1,5 @@
 mod server;
+mod status;
 mod settings;
 
 pub(crate) use server::ServerPage;
@@ -23,6 +24,7 @@ struct Client {
     version_message: Option<String>,
     bridge_status: Bridge,
     running: bool,
+    pid: Option<u32>,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -117,6 +119,8 @@ enum Next {
     Detect,
     PickGame,
     PickResources,
+    ClientStatus,
+    ExistingServer,
     PlayMatched(usize),
     StopService,
     Play,
@@ -234,6 +238,7 @@ impl Desktop {
                 if let Some(pid) = pid {
                     if let Some(Inspection::Found(client)) = &mut self.launch.client {
                         client.running = true;
+                        client.pid = u32::try_from(pid).ok();
                     }
                     format!("{target}客户端进程已启动 · PID {pid}。")
                 } else {
@@ -257,6 +262,22 @@ impl Desktop {
         self.launch.job = Some(ClientJob::Receipt(message));
         self.launch.retry = None;
         Ok(preview(value, 120))
+    }
+
+    pub(crate) fn inspected_running_client(&self, cx: &App) -> Option<(u32, String)> {
+        match self.launch.inspection(&self.value(Field::GameDir, cx)) {
+            Some(Inspection::Found(client)) if client.running => Some((client.pid?, client.path.clone())),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn clear_ended_client(&mut self, pid: u32) {
+        if let Some(Inspection::Found(client)) = &mut self.launch.client {
+            if client.pid == Some(pid) {
+                client.pid = None;
+                client.running = false;
+            }
+        }
     }
 
     pub(crate) fn set_game_directory(
@@ -289,9 +310,9 @@ impl Desktop {
         };
         if client.running {
             return (
-                Next::Detect,
-                "退出游戏后重新检测",
-                "检测时游戏正在运行。切换目标或再次启动前，请先正常退出游戏。".into(),
+                Next::ClientStatus,
+                "查看运行中的客户端",
+                "已识别正在运行的客户端。切服或再次启动前需要先正常退出游戏。".into(),
             );
         }
         if client.bridge_status == Bridge::Unverified {
@@ -318,6 +339,9 @@ impl Desktop {
         }
         let mut auto_match = None;
         if self.connections.target == LaunchTarget::Local {
+            if self.external_server.is_some() {
+                return (Next::ExistingServer, "查看已有服务器", "已识别其他窗口启动的本机服务；当前窗口不接管它。".into());
+            }
             let Some(version) = &client.version else {
                 return (
                     Next::PickGame,
@@ -448,6 +472,11 @@ impl Desktop {
                 self.launch_pending(Guided::Detecting, cx)
             }
             Next::Detect => self.inspect_client(cx),
+            Next::ClientStatus => {
+                self.navigate(crate::Page::Client, cx);
+                self.refresh_client_live(cx);
+            }
+            Next::ExistingServer => self.open_server_overview(cx),
             Next::Remote => self.run_remote_client(cx),
             Next::PickGame if !self.launch.candidates.is_empty() => {
                 self.settings_tab = SettingsTab::Install;
@@ -550,6 +579,10 @@ impl Desktop {
             .flex_col()
             .gap_2()
             .child(title)
+            .child(self.render_home_server_status(cx))
+            .when_some(self.running_client_status(cx), |d, status| {
+                d.child(div().text_sm().text_color(p.muted).child(status))
+            })
             .when(local, |d| d.child(
                 div().flex().flex_wrap().items_center().gap_2()
                     .child(div().text_sm().text_color(p.muted).child("本机存档"))

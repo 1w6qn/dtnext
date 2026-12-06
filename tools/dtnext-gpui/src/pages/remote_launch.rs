@@ -50,6 +50,7 @@ pub(crate) struct Connections {
     remove: Option<usize>,
     message: Option<String>,
     pub(crate) status: Option<String>,
+    pub(crate) verified_version: Option<(String, String, String)>,
 }
 
 impl Connections {
@@ -443,6 +444,11 @@ impl Desktop {
             .context("启动回执缺少进程")?;
         let text =
             format!("已启动第三方服客户端 · {address} · PID {pid}。连接情况请在客户端状态页确认。");
+        let pc = value["clientVersion"].as_str().context("启动回执缺少客户端版本")?;
+        let resource = value["resourceVersion"].as_str().context("启动回执缺少资源版本")?;
+        if self.connections.origin() == Some(address) {
+            self.connections.verified_version = Some((address.to_owned(), pc.to_owned(), resource.to_owned()));
+        }
         self.connections.status = Some(text.clone());
         Ok(vec![text])
     }

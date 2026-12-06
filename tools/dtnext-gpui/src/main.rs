@@ -9,6 +9,7 @@ mod pages;
 mod reports;
 mod save_profiles;
 mod service;
+mod service_status;
 mod smoke;
 mod tasks;
 mod visual;
@@ -105,6 +106,9 @@ struct Desktop {
     service: Option<service::LocalService>,
     service_log: Option<PathBuf>,
     service_status: String,
+    local_status: service_status::Status,
+    external_server: Option<(service_status::External, service_status::Sample)>,
+    finding_external_server: bool,
     profiles: save_profiles::Profiles,
     profile_error: Option<String>,
     allow_save_writes: bool,
@@ -204,6 +208,9 @@ impl Desktop {
             service: None,
             service_log: None,
             service_status: "未启动".into(),
+            local_status: service_status::Status::new(service_status::State::Stopped),
+            external_server: None,
+            finding_external_server: false,
             profiles,
             profile_error,
             allow_save_writes: false,
@@ -296,8 +303,12 @@ impl Desktop {
         self.page = page;
         if page == Page::Launch {
             self.load_home_history(cx);
+            if self.connections.target == pages::remote_launch::LaunchTarget::Local {
+                self.find_existing_server(cx);
+            }
         }
         if page == Page::Server {
+            self.find_existing_server(cx);
             self.start_server_log_follow(cx);
         }
         self.ensure_history_catalog(cx);
@@ -514,6 +525,7 @@ impl Desktop {
                         } => {
                             output.finish(ui, &path, status);
                             ui.refresh_prepared_resource(cx);
+                            ui.observe_running_client(cx);
                             cx.notify();
                         }
                     }
@@ -577,6 +589,7 @@ impl Desktop {
         self.saves.invalidate_preview();
         if let Some(service) = &mut self.service {
             service.stop();
+            self.local_status.state = service_status::State::Stopping;
             self.service_status = "正在正常停服并保存快照…".into();
             cx.notify();
             return;
@@ -595,6 +608,7 @@ impl Desktop {
                 .then(|| backend::local(&value))
                 .transpose()?;
             ensure!(self.profile_error.is_none(), "存档库未能加载，请先查看存档页");
+            ensure!(self.external_server.is_none(), "已有本机服务正在运行；请在启动它的窗口停服，或继续当前游戏");
             let slot = self.profiles.active();
             let _catalog_lease = save_profiles::Profiles::catalog_lock(&self.repo)?;
             let disk = save_profiles::Profiles::load(&self.repo, slot.template.maxed())?;
@@ -618,7 +632,10 @@ impl Desktop {
                     self.value(Field::GamePort, cx),
                     self.value(Field::ManagePort, cx)
                 );
+                let service_id = service.id();
+                self.local_status = service_status::Status::new(service_status::State::Starting);
                 self.service = Some(service);
+                self.follow_service_status(service_id, cx);
                 let executor = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
                     loop {
@@ -627,6 +644,7 @@ impl Desktop {
                             let Some(service) = &mut ui.service else {
                                 return false;
                             };
+                            if service.id() != service_id { return false; }
                             match service.status() {
                                 Ok(None) => true,
                                 Ok(Some(state)) => {
@@ -635,6 +653,9 @@ impl Desktop {
                                     } else {
                                         format!("服务已退出：{state}。请查看服务日志。")
                                     };
+                                    ui.local_status = service_status::Status::new(
+                                        if service.stopping && state.success() { service_status::State::Stopped } else { service_status::State::Failed }
+                                    );
                                     ui.service = None;
                                     ui.room_cursor = None;
                                     ui.saves.invalidate_preview();
@@ -642,6 +663,7 @@ impl Desktop {
                                     false
                                 }
                                 Err(e) => {
+                                    ui.local_status = service_status::Status::new(service_status::State::Failed);
                                     ui.service_status = format!("无法读取服务进程状态：{e}");
                                     cx.notify();
                                     false
@@ -657,7 +679,10 @@ impl Desktop {
                 })
                 .detach();
             }
-            Err(e) => self.service_status = format!("{e:#}"),
+            Err(e) => {
+                self.local_status = service_status::Status::new(service_status::State::Failed);
+                self.service_status = format!("{e:#}");
+            }
         }
         cx.notify();
     }
@@ -764,6 +789,7 @@ fn run() -> Result<()> {
                         desktop.update(cx, |ui, cx| {
                             if !history_entry {
                                 ui.load_home_history(cx);
+                                ui.find_existing_server(cx);
                             }
                             ui.inspect_client(cx);
                             ui.ensure_history_catalog(cx);
@@ -778,6 +804,7 @@ fn run() -> Result<()> {
                                 }
                                 if let Some(service) = &mut ui.service {
                                     service.stop();
+                                    ui.local_status.state = service_status::State::Stopping;
                                     ui.service_status =
                                         "正在保存快照。服务退出后再关闭窗口。".into();
                                     cx.notify();
