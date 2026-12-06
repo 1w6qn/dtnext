@@ -9,6 +9,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+const MAX_CATALOG_BYTES: u64 = 128 * 1024;
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Template {
@@ -119,11 +121,15 @@ impl Profiles {
                                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
                     }),
                 };
-                valid_id && ids.insert(&s.id) && Self::valid_name(&s.name)
+                valid_id
+                    && ids.insert(&s.id)
+                    && Self::valid_name(&s.name)
                     && s.official_origins.len() <= 128
-                    && s.official_origins.iter().all(|(local, source)|
-                        local.len() <= 64 && crate::history_key(local)
-                            && crate::pages::official::official_uid(source))
+                    && s.official_origins.iter().all(|(local, source)| {
+                        local.len() <= 64
+                            && crate::history_key(local)
+                            && crate::pages::official::official_uid(source)
+                    })
             })
             && ids.contains(&"normal".to_owned())
             && ids.contains(&"maxed".to_owned())
@@ -136,7 +142,7 @@ impl Profiles {
             other => other?,
         };
         ensure!(
-            file.is_file() && file.len() <= 128 * 1024 && path.canonicalize()? == path,
+            file.is_file() && file.len() <= MAX_CATALOG_BYTES && path.canonicalize()? == path,
             "存档库目录指向外部或目录清单格式无效"
         );
         let data: Self = serde_json::from_slice(&fs::read(path)?)?;
@@ -185,6 +191,10 @@ impl Profiles {
                 .as_nanos()
         ));
         let bytes = serde_json::to_vec_pretty(&next)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_CATALOG_BYTES,
+            "存档库清单超过大小上限"
+        );
         let mut file = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
         let result = file.write_all(&bytes).and_then(|_| file.sync_all());
         drop(file);
@@ -197,11 +207,20 @@ impl Profiles {
         Ok(())
     }
 
-    pub(crate) fn set_official_origin(&mut self, profile: &str, uid: &str, source: Option<&str>) -> Result<()> {
-        let slot = self.slots.iter_mut().find(|slot| slot.id == profile && !slot.removed)
+    pub(crate) fn set_official_origin(
+        &mut self,
+        profile: &str,
+        uid: &str,
+        source: Option<&str>,
+    ) -> Result<()> {
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|slot| slot.id == profile && !slot.removed)
             .context("本机存档已不在清单内")?;
         if let Some(source) = source {
-            slot.official_origins.insert(uid.to_owned(), source.to_owned());
+            slot.official_origins
+                .insert(uid.to_owned(), source.to_owned());
         } else {
             slot.official_origins.remove(uid);
         }
