@@ -171,15 +171,21 @@ fn fetch_version(client: &reqwest::blocking::Client) -> Result<Version> {
 
 /// 账号服务的业务错误是 HTTP 200 + `{status, msg}`；只把原因转成可读错误，不回显正文。
 fn auth_payload(value: &Value, label: &str) -> Result<Value> {
-    let status = value.get("status").and_then(Value::as_u64).unwrap_or(0);
+    let status = value
+        .get("status")
+        .map(|status| {
+            status
+                .as_i64()
+                .or_else(|| status.as_str()?.parse().ok())
+                .context("官服账号服务返回了无法识别的状态码")
+        })
+        .transpose()?
+        .unwrap_or(0);
     if status != 0 {
-        let reason = value
-            .get("msg")
-            .and_then(Value::as_str)
-            .unwrap_or("官服未给出原因");
-        bail!("{label}失败：{reason}");
+        // Upstream text is untrusted and may echo submitted credentials.
+        bail!("{label}失败（status={status}），请检查账号或在官方客户端确认登录状态");
     }
-    Ok(value.get("data").cloned().unwrap_or_else(|| json!({})))
+    Ok(value.clone())
 }
 
 fn post_auth(
@@ -208,7 +214,7 @@ fn account_token(
         &json!({ "phone": phone, "password": password }),
         "手机号密码登录",
     )?;
-    data.get("token")
+    data.pointer("/data/token")
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
         .map(str::to_owned)
@@ -222,7 +228,7 @@ fn oauth_code(client: &reqwest::blocking::Client, token: &str) -> Result<String>
         &json!({ "token": token, "appCode": APP_CODE, "type": 1 }),
         "OAuth 授权",
     )?;
-    data.get("token")
+    data.pointer("/data/token")
         .and_then(Value::as_str)
         .filter(|code| !code.is_empty())
         .map(str::to_owned)
@@ -255,7 +261,14 @@ fn game_token(
     let sign = crate::hex::encode(&hmac_sha1(U8_SIGN_KEY.as_bytes(), message.as_bytes()));
     let mut body = Map::new();
     for (key, value) in &fields {
-        body.insert((*key).to_owned(), json!(value));
+        body.insert(
+            (*key).to_owned(),
+            if *key == "platform" {
+                json!(PLATFORM)
+            } else {
+                json!(value)
+            },
+        );
     }
     body.insert("sign".to_owned(), json!(sign));
     let data = post_auth(
@@ -264,15 +277,26 @@ fn game_token(
         &Value::Object(body),
         "换取游戏 token",
     )?;
-    let token = data
-        .get("token")
+    parse_game_token(&data)
+}
+
+fn parse_game_token(data: &Value) -> Result<(String, String)> {
+    let pick = |name: &str| {
+        data.get("data")
+            .and_then(|nested| nested.get(name))
+            .filter(|value| !value.is_null())
+            .or_else(|| data.get(name))
+    };
+    let token = pick("token")
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
         .context("换取游戏 token 没有返回 token")?;
-    let uid = match data.get("uid") {
-        Some(Value::String(uid)) if !uid.is_empty() => uid.clone(),
+    let uid = match pick("uid") {
+        Some(Value::String(uid)) if !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()) => {
+            uid.clone()
+        }
         Some(value) if value.as_u64().is_some() => value.as_u64().unwrap_or_default().to_string(),
-        _ => bail!("换取游戏 token 没有返回 uid"),
+        _ => bail!("换取游戏 token 没有返回有效 UID"),
     };
     Ok((uid, token.to_owned()))
 }
@@ -306,6 +330,7 @@ fn account_login(
         .get("seqnum")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
+        .filter(|seqnum| *seqnum > 0)
         .unwrap_or(1);
     let value = read_json(response, "/account/login")?;
     if let Some(secret) = value
