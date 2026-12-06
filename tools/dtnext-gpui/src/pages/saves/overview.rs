@@ -371,7 +371,7 @@ fn shop_name(key: &str) -> &str {
     }
 }
 
-fn item_kind(kind: &str) -> &str {
+fn item_kind(kind: &str) -> &'static str {
     match kind {
         "MATERIAL" => "养成素材",
         "CARD_EXP" | "SO_CHAR_EXP" => "作战记录",
