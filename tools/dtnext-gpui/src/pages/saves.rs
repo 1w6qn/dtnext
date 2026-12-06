@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use chrono::{DateTime, Local};
 use gpui::{
-    App, Context, Div, Entity, ParentElement, Styled, Window, div, prelude::FluentBuilder,
+    App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
+    Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, Sizable,
@@ -80,7 +81,16 @@ impl BackupList {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SaveTab {
+    #[default]
+    Backups,
+    Import,
+}
+
 pub(crate) struct SavesPage {
+    tab: SaveTab,
+    selected_backup: Option<String>,
     pub(crate) import_file: Entity<InputState>,
     players_owner: Option<u32>,
     players: Option<Vec<String>>,
@@ -296,6 +306,8 @@ impl SavesPage {
     pub(crate) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             import_file: input(window, cx, "选择非 C 盘的存档 JSON", String::new()),
+            tab: SaveTab::default(),
+            selected_backup: None,
             players_owner: None,
             players: None,
             target: None,
@@ -306,6 +318,7 @@ impl SavesPage {
     }
 
     fn clear_target(&mut self) {
+        self.selected_backup = None;
         self.target = None;
         self.backups = None;
         self.plan = None;
@@ -564,9 +577,9 @@ impl Desktop {
             .players
             .as_ref()
             .filter(|_| self.save_owner() == self.saves.players_owner);
-        let controls = card(cx, "玩家存档",
-            "选择本机玩家，或输入目标 UID 后按回车查看备份。",
-        )
+        let tab = self.saves.tab;
+        let p = self.appearance.palette();
+        let controls = div().flex().flex_col().gap_2()
         .when(!write_mode, |d| {
             let reason = if service.is_some() {
                 "当前服务为只读。要写入存档，请在本机服务设置中正常停服，启用存档写入后重新启动。"
@@ -583,18 +596,19 @@ impl Desktop {
                     .child(
                         button("save-open-settings", "本机服务设置", false, true).on_click(
                             cx.listener(|ui, _, _, cx| {
-                                ui.navigate(Page::Server, cx);
+                                ui.open_server_settings(cx);
                             }),
                         ),
                     ),
             )
         })
-        .child(self.row("玩家 UID", Field::PlayerUid, None, cx))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap_2()
+                .items_center()
+                .child(div().flex_1().min_w(px(240.)).child(self.row("玩家 UID", Field::PlayerUid, None, cx)))
                 .child(
                     button("save-players", "选择已有玩家", false, ready)
                         .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Players, cx))),
@@ -610,6 +624,9 @@ impl Desktop {
             }
             d.child(
                 div()
+                    .id("save-player-picker")
+                    .max_h(px(76.))
+                    .overflow_y_scroll()
                     .flex()
                     .flex_wrap()
                     .gap_2()
@@ -631,93 +648,117 @@ impl Desktop {
             )
         });
 
-        let mut list = card(cx, "备份列表",
-            "按创建时间从新到旧排列。选择一行的操作可核对影响范围。",
-        );
+        let mut list = div().flex().flex_col().gap_2();
         if let Some(backups) = backups {
-            list = list.child(div().text_sm().text_color(self.appearance.palette().muted).child(format!(
-                "UID {uid}　·　{} / {} 个备份位",
+            list = list.child(crate::visual::progress(
+                p,
+                "备份位已使用",
                 backups.entries.len(),
-                backups.limit
-            )));
-            if backups.entries.is_empty() {
-                list = list.child(div().child("该玩家还没有备份。"));
-            }
-            for (i, row) in backups.entries.iter().enumerate() {
+                backups.limit,
+            ));
+            let selected_row = self
+                .saves
+                .selected_backup
+                .as_deref()
+                .and_then(|id| backups.find(id))
+                .or_else(|| backups.entries.first());
+            if let Some(row) = selected_row {
                 let restore_id = row.id.clone();
                 let delete_id = row.id.clone();
+                let mut rows = div()
+                    .id("save-backup-list")
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1();
+                for (i, entry) in backups.entries.iter().enumerate() {
+                    let id = entry.id.clone();
+                    let active = row.id == id;
+                    rows = rows.child(
+                        Button::new(("save-select-backup", i))
+                            .small()
+                            .w_full()
+                            .justify_start()
+                            .disabled(self.tasks.busy())
+                            .label(format!(
+                                "{}{}  ·  {} KiB",
+                                if active { "✓ " } else { "" },
+                                entry.title(),
+                                entry.size.div_ceil(1024)
+                            ))
+                            .when(active, |b| {
+                                use gpui_component::button::ButtonVariants;
+                                b.primary()
+                            })
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                if !ui.tasks.busy() {
+                                    ui.saves.selected_backup = Some(id.clone());
+                                    ui.saves.plan = None;
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
                 let matching = plan.filter(|p| matches!(&p.operation, Operation::Restore(id) | Operation::Delete(id) if id == &row.id));
-                list = list.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .p_3()
-                        .rounded_md()
-                        .bg(self.appearance.palette().surface)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(div().text_sm().child(row.title()))
-                                        .child(div().text_xs().text_color(self.appearance.palette().muted).child(
-                                            format!(
-                                                "{}  ·  {} KiB",
-                                                row.id,
-                                                row.size.div_ceil(1024)
-                                            ),
-                                        )),
-                                )
-                                .child(
-                                    Button::new(("save-restore", i))
-                                        .small()
-                                        .label("预览恢复")
-                                        .disabled(!writable)
-                                        .on_click(cx.listener(move |ui, _, _, cx| {
-                                            ui.save_action(Action::Restore(restore_id.clone()), cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new(("save-delete", i))
-                                        .small()
-                                        .label("删除…")
-                                        .disabled(!writable)
-                                        .on_click(cx.listener(move |ui, _, _, cx| {
-                                            ui.save_action(Action::Delete(delete_id.clone()), cx)
-                                        })),
+                list = list.child(rows).child(
+                    card(
+                        cx,
+                        row.title(),
+                        format!("备份 ID · {} · {} KiB", row.id, row.size.div_ceil(1024)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                button("save-restore-selected", "预览恢复", false, writable)
+                                    .on_click(cx.listener(move |ui, _, _, cx| {
+                                        ui.save_action(Action::Restore(restore_id.clone()), cx)
+                                    })),
+                            )
+                            .child(
+                                button("save-delete-selected", "删除…", false, writable).on_click(
+                                    cx.listener(move |ui, _, _, cx| {
+                                        ui.save_action(Action::Delete(delete_id.clone()), cx)
+                                    }),
                                 ),
-                        )
-                        .children(
-                            matching.and_then(|p| self.render_save_review(&uid, p, writable, cx)),
-                        ),
+                            ),
+                    )
+                    .children(
+                        matching.and_then(|p| self.render_save_review(&uid, p, writable, cx)),
+                    ),
                 );
+            } else {
+                list = list.child(div().text_sm().child("该玩家还没有备份。"));
             }
         } else {
             list = list.child(
                 div()
                     .text_sm()
-                    .text_color(self.appearance.palette().muted)
-                    .child("选定玩家后，点击「查看备份」载入清单。"),
+                    .text_color(p.muted)
+                    .child(if service.is_some() {
+                        "选择玩家后可查看备份。"
+                    } else {
+                        "尚未连接本机服务。"
+                    }),
             );
         }
-        list = list
+        let list = list
             .child(
-                button("save-create", "创建备份…", false, writable && target_ok)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Create, cx))),
+                div().flex().child(
+                    button("save-create", "创建备份…", false, writable && target_ok)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.save_action(Action::Create, cx))),
+                ),
             )
             .children(
                 plan.filter(|p| matches!(p.operation, Operation::Create(_)))
                     .and_then(|p| self.render_save_review(&uid, p, writable, cx)),
             );
-        let import = card(cx, "导入存档",
+        let import = card(
+            cx,
+            "导入存档",
             "选择官服存档 JSON，预览来源账号和目标 UID 后确认。",
         )
         .child(self.row(
@@ -742,15 +783,68 @@ impl Desktop {
         div()
             .flex()
             .flex_col()
+            .size_full()
+            .min_h(px(0.))
             .gap_3()
-            .child(controls)
-            .children(
-                selected
-                    .and(self.saves.receipt.as_ref())
-                    .map(|message| div().text_sm().child(message.clone())),
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_xl().child("存档管理"))
+                    .child(div().text_sm().text_color(p.muted).child(
+                        match (service.is_some(), write_mode) {
+                            (true, true) => "本机服务 · 可写",
+                            (true, false) => "本机服务 · 只读",
+                            _ => "本机服务 · 未启动",
+                        },
+                    )),
             )
-            .child(list)
-            .child(import)
+            .child(
+                div().flex().flex_none().gap_2().children(
+                    [
+                        (SaveTab::Backups, "save-backups-tab", "玩家与备份"),
+                        (SaveTab::Import, "save-import-tab", "导入存档"),
+                    ]
+                    .map(|(item, id, label)| {
+                        button(id, label, tab == item, !self.tasks.busy()).on_click(cx.listener(
+                            move |ui, _, _, cx| {
+                                if ui.saves.tab != item {
+                                    ui.saves.tab = item;
+                                    ui.saves.plan = None;
+                                    cx.notify();
+                                }
+                            },
+                        ))
+                    }),
+                ),
+            )
+            .child(
+                div()
+                    .id(("saves-panel", tab as usize))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(controls)
+                            .children(
+                                selected
+                                    .and(self.saves.receipt.as_ref())
+                                    .map(|m| div().text_sm().child(m.clone())),
+                            )
+                            .child(if tab == SaveTab::Backups {
+                                list
+                            } else {
+                                import
+                            }),
+                    ),
+            )
     }
 
     fn render_save_review(

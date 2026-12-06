@@ -1,12 +1,11 @@
+use gpui::{App, Hsla, rgb};
+use gpui_component::{Theme, ThemeMode};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
 };
-
-use gpui::{App, Hsla, rgb};
-use gpui_component::{Theme, ThemeMode};
-use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -15,6 +14,123 @@ pub(crate) enum Appearance {
     DeepSea,
     Daylight,
     HighContrast,
+    Custom(CustomColors),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CustomColors {
+    pub background: u32,
+    pub panel: u32,
+    pub text: u32,
+    pub accent: u32,
+}
+
+impl Default for CustomColors {
+    fn default() -> Self {
+        Self {
+            background: 0x121a23,
+            panel: 0x1a2531,
+            text: 0xe6eefb,
+            accent: 0x79dfdd,
+        }
+    }
+}
+
+fn blend(a: u32, b: u32, percent: u32) -> u32 {
+    [0, 8, 16]
+        .into_iter()
+        .map(|shift| {
+            let a = (a >> shift) & 255;
+            let b = (b >> shift) & 255;
+            ((a * (100 - percent) + b * percent) / 100) << shift
+        })
+        .sum()
+}
+
+fn luminance(color: u32) -> f64 {
+    [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+        .into_iter()
+        .map(|(shift, weight)| {
+            let v = ((color >> shift) & 255) as f64 / 255.;
+            weight
+                * if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+        })
+        .sum()
+}
+
+fn contrast(a: u32, b: u32) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+pub(crate) fn parse_color(text: &str) -> Option<u32> {
+    let text = text.strip_prefix('#').unwrap_or(text);
+    if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
+impl CustomColors {
+    pub(crate) fn valid(self) -> bool {
+        [self.background, self.panel, self.text, self.accent]
+            .iter()
+            .all(|c| *c <= 0xffffff)
+            && [self.background, self.panel]
+                .into_iter()
+                .all(|fill| contrast(self.text, fill) >= 4.5)
+    }
+
+    fn palette(self) -> [u32; 13] {
+        let Self {
+            background,
+            panel,
+            text,
+            accent,
+        } = self;
+        let fill = |c| if contrast(text, c) < 4.5 { panel } else { c };
+        let surface = fill(blend(panel, text, 7));
+        let selected = fill(blend(panel, accent, 12));
+        let readable = |color| {
+            if [background, panel, surface, selected]
+                .into_iter()
+                .all(|bg| contrast(color, bg) >= 4.5)
+            {
+                color
+            } else {
+                text
+            }
+        };
+        let on_primary = if contrast(accent, 0) >= contrast(accent, 0xffffff) {
+            0
+        } else {
+            0xffffff
+        };
+        let (good, warning, danger) = if luminance(panel) > 0.18 {
+            (0x126747, 0x8b4900, 0xa52c31)
+        } else {
+            (0x86dfb4, 0xffcf8d, 0xffaaae)
+        };
+        [
+            background,
+            panel,
+            surface,
+            text,
+            readable(blend(text, panel, 18)),
+            selected,
+            readable(accent),
+            accent,
+            on_primary,
+            readable(blend(panel, text, 55)),
+            readable(good),
+            readable(warning),
+            readable(danger),
+        ]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +156,14 @@ impl Appearance {
         ("日光", Self::Daylight),
         ("高对比", Self::HighContrast),
     ];
+
+    pub fn is_light(self) -> bool {
+        match self {
+            Self::Daylight => true,
+            Self::Custom(c) => luminance(c.panel) > 0.18,
+            _ => false,
+        }
+    }
 
     pub fn palette(self) -> Palette {
         let [
@@ -69,6 +193,7 @@ impl Appearance {
                 0x000000, 0x101010, 0x222222, 0xffffff, 0xdadada, 0x333333, 0xffdf55, 0xffdf55,
                 0x000000, 0xa4a4a4, 0x82ffb4, 0xffdf55, 0xffaaae,
             ],
+            Self::Custom(c) => c.palette(),
         }
         .map(|value| Hsla::from(rgb(value)));
         Palette {
@@ -90,7 +215,7 @@ impl Appearance {
 
     pub fn apply(self, cx: &mut App) {
         Theme::change(
-            if self == Self::Daylight {
+            if self.is_light() {
                 ThemeMode::Light
             } else {
                 ThemeMode::Dark
@@ -112,8 +237,8 @@ impl Appearance {
         t.selection = p.selected;
         t.primary = p.primary;
         t.primary_foreground = p.on_primary;
-        t.primary_hover = p.primary.opacity(0.92);
-        t.primary_active = p.primary.opacity(0.84);
+        t.primary_hover = p.primary;
+        t.primary_active = p.primary;
         t.secondary = p.surface;
         t.secondary_foreground = p.text;
         t.secondary_hover = p.selected;
@@ -127,37 +252,55 @@ impl Appearance {
     }
 }
 
-fn path(repo: &Path) -> PathBuf {
-    repo.join("run/native-gpui/appearance.json")
-}
-
 pub(crate) fn load(repo: &Path) -> Appearance {
-    let result = fs::File::open(path(repo)).and_then(|file| {
-        let mut bytes = Vec::new();
-        file.take(256).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    });
-    result
-        .ok()
-        .filter(|bytes| bytes.len() < 256)
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    read_preference(repo.join("run/native-gpui/appearance.json"))
+        .filter(|t| !matches!(t, Appearance::Custom(c) if !c.valid()))
         .unwrap_or_default()
 }
 
+pub(crate) fn load_custom(repo: &Path) -> CustomColors {
+    read_preference::<CustomColors>(repo.join("run/native-gpui/appearance-custom.json"))
+        .filter(|c| c.valid())
+        .unwrap_or_else(|| match load(repo) {
+            Appearance::Custom(colors) => colors,
+            _ => CustomColors::default(),
+        })
+}
+
 pub(crate) fn save(repo: &Path, appearance: Appearance) -> io::Result<()> {
-    let path = path(repo);
+    write_preference(repo.join("run/native-gpui/appearance.json"), &appearance)
+}
+
+pub(crate) fn save_custom(repo: &Path, colors: CustomColors) -> io::Result<()> {
+    write_preference(repo.join("run/native-gpui/appearance-custom.json"), &colors)
+}
+
+fn read_preference<T: DeserializeOwned>(path: PathBuf) -> Option<T> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(256)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() >= 256 {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_preference(path: PathBuf, value: &impl Serialize) -> io::Result<()> {
     fs::create_dir_all(path.parent().expect("appearance has parent"))?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), nonce));
+    let tmp = path.with_extension(format!("{}.{nonce}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&tmp)?;
     let result = (|| {
-        serde_json::to_writer(&mut file, &appearance).map_err(io::Error::other)?;
+        serde_json::to_writer(&mut file, value).map_err(io::Error::other)?;
         file.sync_all()
     })();
     drop(file);

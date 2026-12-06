@@ -47,6 +47,7 @@ enum Page {
     Backups,
     Client,
     Server,
+    Settings,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +56,11 @@ enum Field {
     ManagePort,
     Regulation,
     GameDir,
+    ThemeBackground,
+    ThemePanel,
+    ThemeText,
+    ThemeAccent,
+    RemoteName,
     RemoteOrigin,
     PluginId,
     ReleaseRoot,
@@ -79,6 +85,8 @@ enum Field {
 struct Desktop {
     appearance: appearance::Appearance,
     appearance_error: bool,
+    custom_theme_inputs: [Entity<InputState>; 4],
+    theme_feedback: Option<String>,
     repo: PathBuf,
     page: Page,
     launch: pages::connection::LaunchPage,
@@ -88,6 +96,7 @@ struct Desktop {
     task_details: bool,
     releases: Vec<Release>,
     show_equivalent_releases: bool,
+    resource_tab: pages::releases::ResourceTab,
     selected: usize,
     service: Option<service::LocalService>,
     service_log: Option<PathBuf>,
@@ -99,9 +108,10 @@ struct Desktop {
     manage_port: Entity<InputState>,
     regulation: Entity<InputState>,
     game_dir: Entity<InputState>,
+    remote_name: Entity<InputState>,
     remote_origin: Entity<InputState>,
-    remote_open: bool,
-    remote_status: Option<String>,
+    settings_tab: pages::connection::SettingsTab,
+    connections: pages::remote_launch::Connections,
     plugin_id: Entity<InputState>,
     release_root: Entity<InputState>,
     asset_profile: Entity<InputState>,
@@ -154,12 +164,22 @@ fn input(
 }
 
 impl Desktop {
-    fn new(repo: PathBuf, appearance: appearance::Appearance, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        repo: PathBuf,
+        appearance: appearance::Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let custom = appearance::load_custom(&repo);
         let releases = repo.join("data/resources");
         let empty = String::new();
         let mut this = Self {
             appearance,
             appearance_error: false,
+            custom_theme_inputs: [custom.background, custom.panel, custom.text, custom.accent]
+                .map(|color| input(window, cx, "#RRGGBB", format!("#{color:06X}"))),
+            theme_feedback: None,
+            connections: pages::remote_launch::Connections::load(&repo),
             repo,
             page: Page::Launch,
             launch: Default::default(),
@@ -169,6 +189,7 @@ impl Desktop {
             task_details: false,
             releases: Vec::new(),
             show_equivalent_releases: false,
+            resource_tab: Default::default(),
             selected: 0,
             service: None,
             service_log: None,
@@ -195,9 +216,9 @@ impl Desktop {
                 launch_value("REGULATIONPATH"),
             ),
             game_dir: input(window, cx, "可留空自动检测", launch_value("GAMEDIR")),
+            remote_name: input(window, cx, "例如：朋友的测试服", empty.clone()),
             remote_origin: input(window, cx, "https://server.example.com:8443", empty.clone()),
-            remote_open: false,
-            remote_status: None,
+            settings_tab: Default::default(),
             plugin_id: input(window, cx, "例如 frame-rate 或 maa", empty.clone()),
             release_root: input(
                 window,
@@ -234,6 +255,14 @@ impl Desktop {
         };
         this.refresh_releases(cx);
         this.observe_save_selection(cx);
+        for field in &this.custom_theme_inputs {
+            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         cx.subscribe(&this.game_dir, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -254,9 +283,13 @@ impl Desktop {
             self.abandon_version_change();
         }
         self.page = page;
-        if page == Page::Server { self.start_server_log_follow(cx); }
+        if page == Page::Server {
+            self.start_server_log_follow(cx);
+        }
         self.ensure_history_catalog(cx);
-        if page == Page::Versions && !self.tasks.busy() { self.load_versions(cx); }
+        if page == Page::Versions && !self.tasks.busy() {
+            self.load_versions(cx);
+        }
         cx.notify();
     }
 
@@ -279,6 +312,11 @@ impl Desktop {
             Field::ManagePort => &self.manage_port,
             Field::Regulation => &self.regulation,
             Field::GameDir => &self.game_dir,
+            Field::ThemeBackground => &self.custom_theme_inputs[0],
+            Field::ThemePanel => &self.custom_theme_inputs[1],
+            Field::ThemeText => &self.custom_theme_inputs[2],
+            Field::ThemeAccent => &self.custom_theme_inputs[3],
+            Field::RemoteName => &self.remote_name,
             Field::RemoteOrigin => &self.remote_origin,
             Field::PluginId => &self.plugin_id,
             Field::ReleaseRoot => &self.release_root,
@@ -324,8 +362,8 @@ impl Desktop {
     }
     fn scan_releases(&mut self, cx: &App) -> Result<usize> {
         let old = self.releases.get(self.selected).map(|r| r.id.clone());
-        let index = backend::local(&self.value(Field::ReleaseRoot, cx))
-            .and_then(|p| backend::releases(&p));
+        let index =
+            backend::local(&self.value(Field::ReleaseRoot, cx)).and_then(|p| backend::releases(&p));
         self.releases.clear();
         self.selected = 0;
         let index = index?;
@@ -338,9 +376,13 @@ impl Desktop {
         Ok(index.rejected)
     }
     fn refresh_prepared_resource(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.pending_resource.take() else { return; };
+        let Some(id) = self.pending_resource.take() else {
+            return;
+        };
         let result = self.scan_releases(cx).and_then(|_| {
-            self.releases.iter().position(|release| release.id == id)
+            self.releases
+                .iter()
+                .position(|release| release.id == id)
                 .context("新资源未通过本机目录校验。")
         });
         match result {
@@ -355,14 +397,21 @@ impl Desktop {
         let p = self.value(Field::ReleaseRoot, cx);
         let expected = self.repo.join("data/resources");
         Path::new(&p) == Path::new(&path_text(&expected))
-            || backend::local(&p).ok().zip(expected.canonicalize().ok())
+            || backend::local(&p)
+                .ok()
+                .zip(expected.canonicalize().ok())
                 .is_some_and(|(selected, default)| selected == default)
     }
     fn receive_resource_preparation(&mut self, value: &serde_json::Value) -> Result<Vec<String>> {
-        let candidate = value["candidate"]["release"].as_str().context("准备结果缺少资源 ID")?;
+        let candidate = value["candidate"]["release"]
+            .as_str()
+            .context("准备结果缺少资源 ID")?;
         // The current window will rescan via the pending task completion (with App access).
         let id = candidate.to_owned();
-        ensure!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()), "准备结果的资源 ID 无效");
+        ensure!(
+            id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+            "准备结果的资源 ID 无效"
+        );
         self.pending_resource = Some(id);
         Ok(vec!["资源已准备好，不会更改正在使用的资源或存档。".into()])
     }

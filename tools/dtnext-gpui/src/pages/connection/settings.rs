@@ -1,4 +1,7 @@
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{
+    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder,
+};
 use gpui_component::Disableable;
 
 use super::Inspection;
@@ -7,41 +10,20 @@ use crate::{
     window::{button, card},
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum SettingsTab {
+    #[default]
+    Connections,
+    Install,
+    Appearance,
+}
+
 impl Desktop {
-    pub(super) fn launch_settings(&self, cx: &mut Context<Self>) -> Div {
-        let open = self.launch.settings_open;
-        let toggle = button(
-            "launch-settings",
-            if open {
-                "▾  收起启动设置"
-            } else {
-                "▸  启动设置"
-            },
-            false,
-            true,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.launch.settings_open = !this.launch.settings_open;
-            cx.notify();
-        }));
-        let mut settings = div().flex().flex_col().gap_3().child(toggle);
-        if !open {
-            return settings;
-        }
-        settings = settings
-            .child(
-                card(cx, "本机服务",
-                    "启停、端口、存档选项和服务日志统一在本机服务页。",
-                )
-                .child(
-                    button("launch-server", "打开本机服务", false, true)
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Server, cx))),
-                ),
-            )
-            .child(
-                card(cx, "游戏安装",
-                    "使用自动发现的安装，或选择已有的国服 PC 客户端。",
-                )
+    pub(crate) fn render_settings(&self, cx: &mut Context<Self>) -> Div {
+        let tab = self.settings_tab;
+        let panel = match tab {
+            SettingsTab::Connections => self.render_connections(cx),
+            SettingsTab::Install => card(cx, "游戏安装", "留空可自动检测国服 PC 客户端。")
                 .child(self.row(
                     "游戏目录",
                     Field::GameDir,
@@ -49,28 +31,66 @@ impl Desktop {
                     cx,
                 ))
                 .child(
-                    button("launch-client-options", "打开客户端与插件配置", false, true)
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Client, cx))),
+                    div().flex().child(
+                        button("launch-client-options", "客户端与插件", false, true)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Client, cx))),
+                    ),
                 ),
-            );
-        settings
+            SettingsTab::Appearance => self.appearance_picker(cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h(gpui::px(0.))
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_xl().child("设置"))
+                    .child(
+                        button("settings-back-launch", "返回开始游戏", false, true)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
+                    ),
+            )
+            .child(
+                div().flex().flex_none().gap_2().children(
+                    [
+                        (SettingsTab::Connections, "settings-connections", "服务器"),
+                        (SettingsTab::Install, "settings-install", "游戏安装"),
+                        (SettingsTab::Appearance, "settings-appearance", "外观"),
+                    ]
+                    .map(|(item, id, label)| {
+                        button(id, label, tab == item, true).on_click(cx.listener(
+                            move |ui, _, _, cx| {
+                                ui.settings_tab = item;
+                                cx.notify();
+                            },
+                        ))
+                    }),
+                ),
+            )
+            .child(
+                div()
+                    .id(("settings-panel", tab as usize))
+                    .flex_1()
+                    .min_h(gpui::px(0.))
+                    .overflow_y_scroll()
+                    .child(panel),
+            )
     }
 
     pub(super) fn render_service_controls(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let idle = !busy && self.service.is_none();
-        let has_release = self.releases.get(self.selected).is_some();
-        card(cx, "本机服务", "端口、规程和存档选项在下次启动本机服务时生效。")
-            .child(self.releases.get(self.selected).map_or_else(
-                || "未准备本机资源。".to_owned(),
-                |release| format!("下次启动资源：PC {} / {}", release.client, release.assets),
-            ))
-            .child(
-                button("server-resources", "管理本机资源", false, idle)
-                    .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Releases, cx))),
-            )
-            .child(self.row("游戏端口", Field::GamePort, None, cx))
-            .child(self.row("管理端口", Field::ManagePort, None, cx))
+        card(cx, "启动设置", "改动在下次启动本机服务时生效。")
+            .child(div().flex().gap_3()
+                .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("游戏端口", Field::GamePort, None, cx)))
+                .child(div().flex_1().min_w(gpui::px(0.)).child(self.row("管理端口", Field::ManagePort, None, cx))))
             .child(self.row(
                 "卫戍规程",
                 Field::Regulation,
@@ -120,24 +140,14 @@ impl Desktop {
                     ),
             )
             .child(div().text_color(self.appearance.palette().muted).child("普通、满配测试各有一个共用存档，切换资源版本不会切换存档。历史活动仍使用独立存档。"))
-            .child(self.render_old_saves(idle, cx))
-            .child(
-                div().flex().flex_wrap().gap_2().child(
-                    button(
-                        "service",
-                        if self.service.is_some() {
-                            "正常停服"
-                        } else {
-                            "仅启动本机服务"
-                        },
-                        true,
-                        !busy
-                            && (self.service.is_some() || has_release)
-                            && self.service.as_ref().is_none_or(|s| !s.stopping),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.local_service(cx))),
-                ),
-            )
+            .child(div().flex().child(
+                button("toggle-old-saves", if self.server_page.old_saves_open { "收起旧存档" } else { "迁移旧存档…" }, false, self.service.is_none())
+                    .on_click(cx.listener(|ui, _, _, cx| {
+                        ui.server_page.old_saves_open = !ui.server_page.old_saves_open;
+                        cx.notify();
+                    })),
+            ))
+            .when(self.server_page.old_saves_open, |panel| panel.child(self.render_old_saves(idle, cx)))
     }
 
     fn render_old_saves(&self, idle: bool, cx: &mut Context<Self>) -> Div {
@@ -146,7 +156,7 @@ impl Desktop {
             return view;
         }
         let saves = match crate::service::old_saves(&self.repo, self.maxed) {
-            Ok(saves) if saves.is_empty() => return view,
+            Ok(saves) if saves.is_empty() => return view.child("没有需要迁移的旧存档。"),
             Ok(saves) => saves,
             Err(error) => return view.child(format!("无法读取旧存档列表：{error}")),
         };
@@ -180,7 +190,11 @@ impl Desktop {
                                 this.copy_old_profile(kind, &release, cx)
                             })),
                     )
-                    .child(div().text_color(self.appearance.palette().muted).child(path)),
+                    .child(
+                        div()
+                            .text_color(self.appearance.palette().muted)
+                            .child(path),
+                    ),
             );
         }
         view
@@ -189,7 +203,9 @@ impl Desktop {
     pub(crate) fn render_client(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let has_release = self.releases.get(self.selected).is_some();
-        let mut view = card(cx, "客户端配置",
+        let mut view = card(
+            cx,
+            "客户端配置",
             "先正常退出游戏。这里可以切换下次启动的连接配置，或启停已安装桥的内置插件。",
         )
         .child(self.row(
