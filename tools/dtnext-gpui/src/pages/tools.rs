@@ -140,18 +140,13 @@ impl Desktop {
                     }),
                 )),
         )
-        .child(self.row(
-            "游戏目录",
-            Field::GameDir,
-            Some(("pick-maint-game", true)),
-            cx,
-        ))
+        .child(self.render_game_source(cx))
         .child(
-            button("reveal-game", "打开所选游戏目录", false, true).on_click(cx.listener(
+            button("reveal-game", "打开游戏目录", false, self.game_directory(cx).is_some()).on_click(cx.listener(
                 |this, _, _, cx| {
-                    match backend::local(&this.value(Field::GameDir, cx)) {
-                        Ok(path) if path.is_dir() => cx.reveal_path(&path),
-                        _ => this.tasks.status = "请选择已存在的非 C 盘游戏目录。".into(),
+                    match this.require_game_directory(cx) {
+                        Ok(path) => cx.reveal_path(&path),
+                        Err(error) => this.tasks.status = format!("{error:#}"),
                     }
                     cx.notify();
                 },
@@ -167,11 +162,8 @@ impl Desktop {
             let mut cmd = backend::desktop_script(&self.repo, "gpui/official-import.ps1")?;
             let dir = backend::report_dir(&self.repo, "official-import")?;
             cmd.args(["-Kind", kind, "-OutputDir"]).arg(crate::path_text(&dir));
-            let input = self.value(Field::GameDir, cx);
-            let game = self.launch.checked_directory(&input).unwrap_or(input);
-            if !game.is_empty() {
-                cmd.arg("-GameDir").arg(crate::path_text(&backend::local(&game)?));
-            }
+            let game = self.require_game_directory(cx)?;
+            cmd.arg("-GameDir").arg(crate::path_text(&game));
             Ok(crate::tasks::TaskCommand::mutation(cmd, dir)
                 .with_report(crate::reports::Report::OnSuccess(Self::receive_official_import)))
         })();

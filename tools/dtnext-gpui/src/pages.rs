@@ -1,4 +1,5 @@
 pub(crate) mod connection;
+pub(crate) mod friends;
 pub(crate) mod history;
 pub(crate) mod official;
 pub(crate) mod planner;

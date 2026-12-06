@@ -5,7 +5,7 @@ use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 
 use crate::{
-    Desktop, Field, Page, game_ui,
+    Desktop, Page, game_ui,
     installed_art::{self, Kind},
 };
 
@@ -37,10 +37,7 @@ impl Artwork {
 
 impl Desktop {
     pub(crate) fn ensure_artwork(&mut self, cx: &mut Context<Self>) {
-        let root = self
-            .launch
-            .checked_directory(&self.value(Field::GameDir, cx))
-            .map(PathBuf::from);
+        let root = self.game_directory(cx).map(PathBuf::from);
         self.artwork.set_root(root);
         let Some(root) = self.artwork.root.clone() else {
             return;

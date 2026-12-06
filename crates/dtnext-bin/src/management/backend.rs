@@ -25,6 +25,7 @@ pub struct RouterBackend {
     controls: ControlRouter,
     /// 服务端抓包环（与 dtnext-net reactor 共享同一个 Arc）。
     capture: Arc<Capture>,
+    social_server: Option<Arc<dtnext_net::ServerState>>,
 }
 
 impl RouterBackend {
@@ -32,7 +33,15 @@ impl RouterBackend {
         Self {
             controls: router.control_router(),
             capture,
+            social_server: None,
         }
+    }
+}
+
+impl RouterBackend {
+    pub fn with_social_server(mut self, state: Arc<dtnext_net::ServerState>) -> Self {
+        self.social_server = Some(state);
+        self
     }
 }
 
@@ -190,6 +199,46 @@ impl Backend for RouterBackend {
         control(self.controls.handle_for(uid), |reply| ControlRequest::OperatorGold {
             uid: uid.to_owned(), edit, request_id: request_id.to_owned(), reply,
         }).await.map_err(|_| GoldError::Storage)?
+    }
+
+    async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError> {
+        let state = self.social_server.as_ref().ok_or_else(|| BackendError("social server not available".into()))?;
+        if self.player_meta(uid).await?.is_none() { return Ok(None); }
+        Ok(Some(dtnext_net::server::admin_friend_list(state, uid).await))
+    }
+
+    async fn friend_edit(
+        &self, uid: &str, clock: dtnext_core::Clock, operation: &serde_json::Value,
+    ) -> Result<Result<(), String>, BackendError> {
+        let state = self.social_server.as_ref().ok_or_else(|| BackendError("social server not available".into()))?;
+        if self.player_meta(uid).await?.is_none() { return Ok(Err("本机存档尚无此玩家".into())); }
+        match dtnext_net::server::admin_friend_edit(state.clone(), uid, clock, operation).await {
+            Ok(()) => Ok(Ok(())),
+            Err(Some(error)) => Ok(Err(error)),
+            Err(None) => Err(BackendError("social edit unavailable".into())),
+        }
+    }
+
+    async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError> {
+        match query(self.controls.handle_for(uid), |reply| ControlRequest::ReadReplay {
+            uid: uid.to_owned(), stage_id: stage_id.to_owned(), reply,
+        }).await? {
+            ControlReply::Replay(replay) => Ok(replay),
+            _ => Err(BackendError("unexpected replay reply".to_owned())),
+        }
+    }
+
+    async fn edit_squad(
+        &self,
+        uid: &str,
+        now: i64,
+        squad_id: i64,
+        edit: dtnext_core::operations::squad::EditSquad,
+    ) -> dtnext_core::operations::squad::EditResult {
+        use dtnext_core::operations::squad::EditError;
+        control(self.controls.handle_for(uid), |reply| ControlRequest::EditSquad {
+            uid: uid.to_owned(), now, squad_id, edit, reply,
+        }).await.map_err(|_| EditError::Unavailable)?
     }
 
     async fn building_fast_forward(

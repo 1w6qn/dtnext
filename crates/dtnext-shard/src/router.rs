@@ -103,6 +103,18 @@ pub enum ControlRequest {
         request_id: String,
         reply: oneshot::Sender<dtnext_core::ops_gold::GoldResult>,
     },
+    ReadReplay {
+        uid: String,
+        stage_id: String,
+        reply: oneshot::Sender<ControlResult>,
+    },
+    EditSquad {
+        uid: String,
+        now: i64,
+        squad_id: i64,
+        edit: dtnext_core::operations::squad::EditSquad,
+        reply: oneshot::Sender<dtnext_core::operations::squad::EditResult>,
+    },
     BuildingFastForward {
         uid: String,
         now: i64,
@@ -142,6 +154,7 @@ pub enum ControlReply {
     Players { uids: Vec<String>, total: usize },
     PlayerMeta(Option<ControlPlayerMeta>),
     Partition(Option<Vec<u8>>),
+    Replay(Option<String>),
 }
 
 /// 控制命令结果（错误只回给管理面，不影响分片）。

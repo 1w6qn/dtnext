@@ -1,6 +1,6 @@
 "use strict";
 
-const mailView = {revision: 0, offset: 0, next: 0, busy: false, pending: new Map()};
+const mailView = {revision: 0, offset: 0, next: 0, busy: false, editing: null, pending: new Map()};
 
 function mailPath(uid, action) {
   return "/players/" + encodeURIComponent(uid) + "/mails/" + action;
@@ -14,13 +14,61 @@ function syncMailCompose() {
   $("mailRetry").hidden = !pending;
   $("mailRetryBtn").disabled = mailView.busy;
   $("mailPreview").disabled = mailView.busy;
+  $("mailEditCancel").hidden = mailView.editing === null;
+  $("mailEditCancel").disabled = mailView.busy;
+  setText("mailComposeTitle", mailView.editing === null ? "撰写定向邮件／补发道具" : "编辑邮件 #" + mailView.editing);
+  setText("mailPreview", mailView.editing === null ? "预览邮件" : "预览修改");
+}
+
+function resetMailForm() {
+  mailView.editing = null;
+  $("mailForm").reset();
+  syncMailCompose();
+}
+
+function startMailEdit(entry) {
+  if (mailView.busy || mailView.pending.has(playerPage.selection.uid) || !playerPage.canWrite(playerPage.selection)) return;
+  mailView.editing = entry.id;
+  $("mailSubject").value = entry.subject;
+  $("mailContent").value = entry.content;
+  $("mailDays").value = Math.max(1, Math.min(90, Math.round((entry.expiresAt - entry.createdAt) / 86400)));
+  $("mailItems").value = entry.items.map(item => item.id + " " + item.count).join("\n");
+  $("mailCompose").open = true;
+  syncMailCompose();
+  $("mailSubject").focus();
+  $("mailCompose").scrollIntoView({block: "nearest"});
+}
+
+async function revokeOperatorMail(entry) {
+  const selection = playerPage.selection;
+  if (mailView.busy || mailView.pending.has(selection.uid) || !playerPage.canWrite(selection)) return;
+  mailView.busy = true;
+  syncMailCompose();
+  try {
+    if (!await confirmAction("撤回邮件 #" + entry.id, entry.subject + "\n只有未领取的邮件可撤回，附件不会发放。", "确认撤回", true) ||
+        !playerPage.canWrite(selection)) return;
+    await request(mailPath(selection.uid, "revoke"), mailOptions({id: entry.id}));
+    toast("邮件已撤回 · #" + entry.id);
+    if (selection === playerPage.selection) {
+      if (mailView.editing === entry.id) resetMailForm();
+      // 撤回一页最后一封时，不留在空页。
+      if ($("mailRows").childElementCount <= 1) mailView.offset = Math.max(0, mailView.offset - mailView.next);
+      loadOperatorMail();
+    }
+  } catch (error) {
+    handle(error);
+    if (selection === playerPage.selection) loadOperatorMail();
+  } finally {
+    mailView.busy = false;
+    syncMailCompose();
+  }
 }
 
 function closeOperatorMail() {
   mailView.revision++;
   $("operatorMail").hidden = true;
   $("mailCompose").open = false;
-  $("mailForm").reset();
+  resetMailForm();
   $("mailRows").replaceChildren();
   setText("mailStatus", "");
   $("mailPrev").disabled = $("mailNext").disabled = true;
@@ -60,6 +108,22 @@ async function loadOperatorMail() {
         (entry.expiresAt > 0 ? " · 截止 " + catalogTime(entry.expiresAt) : "") +
         (entry.items.length ? " · 附件：" + entry.items.map(item => item.id + " × " + item.count).join("、") : "");
       details.append(summary, body, meta);
+      if (playerPage.writable && (entry.editable || entry.revocable)) {
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        for (const [enabled, label, perform] of [
+          [entry.editable, "编辑", startMailEdit],
+          [entry.revocable, "撤回", revokeOperatorMail],
+        ]) {
+          if (!enabled) continue;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = label;
+          button.addEventListener("click", () => perform(entry));
+          actions.append(button);
+        }
+        details.append(actions);
+      }
       return details;
     });
     $("mailRows").replaceChildren(...nodes);
@@ -80,11 +144,12 @@ function mailOptions(body) {
 
 async function sendOperatorMail(uid, pending) {
   try {
-    const receipt = await request(mailPath(uid, "send"), mailOptions(pending));
+    const editing = pending.id !== undefined;
+    const receipt = await request(mailPath(uid, editing ? "update" : "send"), mailOptions(pending));
     mailView.pending.delete(uid);
-    toast((receipt.alreadySent ? "已确认此前发送" : "邮件已发送") + " · #" + receipt.id);
+    toast((receipt.alreadySent ? "已确认此前操作" : editing ? "邮件已更新" : "邮件已发送") + " · #" + receipt.id);
     if (uid === playerPage.selection.uid) {
-      $("mailForm").reset();
+      resetMailForm();
       mailView.offset = 0;
       loadOperatorMail();
     }
@@ -110,6 +175,7 @@ async function previewOperatorMail(event) {
     }
     items.push({id: fields[0], count: Number(fields[1])});
   }
+  const editing = mailView.editing;
   const draft = {subject:$("mailSubject").value, content:$("mailContent").value, expireDays:Number($("mailDays").value), items};
   mailView.busy = true;
   syncMailCompose();
@@ -120,9 +186,13 @@ async function previewOperatorMail(event) {
     const attachments = normalized.items.map(item => (item.name || item.id) + " [" + item.id + "] × " + item.count).join("、");
     const summary = "目标 UID：" + normalized.uid + "\n标题：" + normalized.subject + "\n有效期：" + normalized.expireDays + " 天" +
       "\n附件：" + (attachments || "无") + "\n正文：" + (normalized.content || "无");
-    if (!await confirmAction("确认发送定向邮件", summary, "发送邮件", false) || !playerPage.canWrite(selection)) return;
+    const isEdit = editing !== null;
+    const message = isEdit ? "替换 #" + editing + "，重新计算有效期。\n" + summary : summary;
+    if (!await confirmAction(isEdit ? "确认编辑邮件" : "确认发送定向邮件", message,
+      isEdit ? "保存修改" : "发送邮件", false) || !playerPage.canWrite(selection)) return;
     const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
     const pending = {draft, key, digest:preview.digest};
+    if (isEdit) pending.id = editing;
     mailView.pending.set(uid, pending);
     await sendOperatorMail(uid, pending);
   } catch (error) {
@@ -144,6 +214,7 @@ function bindOperatorMail() {
     loadOperatorMail();
   });
   $("mailForm").addEventListener("submit", previewOperatorMail);
+  $("mailEditCancel").addEventListener("click", resetMailForm);
   $("mailRetryBtn").addEventListener("click", async () => {
     const selection = playerPage.selection;
     const {uid} = selection;

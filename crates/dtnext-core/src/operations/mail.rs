@@ -24,6 +24,13 @@ pub enum MailOperation {
         offset: usize,
     },
     Preview(MailDraft),
+    Update {
+        id: i64,
+        draft: MailDraft,
+        key: String,
+        digest: String,
+    },
+    Revoke { id: i64 },
     Send {
         draft: MailDraft,
         key: String,

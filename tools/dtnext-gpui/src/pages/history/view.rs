@@ -456,8 +456,12 @@ impl Desktop {
                     ),
             );
         }
+        let game_ready = self.game_directory(cx).is_some();
         if let Some(result) = verified {
             view = view.child(format!("将进入 {}", date(result.time, "%Y-%m-%d %H:%M")));
+            if !game_ready && !self.history.advanced {
+                view = view.child(self.render_game_source(cx));
+            }
         }
         view =
             view.child(
@@ -480,7 +484,7 @@ impl Desktop {
                                     "进入活动"
                                 },
                                 true,
-                                !busy,
+                                !busy && game_ready,
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx))),
                         )
@@ -548,7 +552,7 @@ impl Desktop {
                     })),
                 );
             }
-            view = view.child(self.render_game_directory(cx));
+            view = view.child(self.render_game_source(cx));
         }
         view
     }

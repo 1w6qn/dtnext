@@ -3,7 +3,7 @@ mod status;
 mod settings;
 
 pub(crate) use server::ServerPage;
-pub(crate) use settings::SettingsTab;
+pub(crate) use settings::{SettingsTab, preferred_game_directory};
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Div, ParentElement, Styled, Window, div, prelude::FluentBuilder, px};
@@ -75,6 +75,8 @@ pub(crate) struct LaunchPage {
     resource_prepared: bool,
     offline_available: bool,
     pub(crate) resource_pinned: bool,
+    save_directory: bool,
+    pub(crate) directory_feedback: Option<String>,
 }
 
 impl LaunchPage {
@@ -189,6 +191,7 @@ impl Desktop {
             }
             self.tasks.status = error.clone();
             self.launch.status = error;
+            self.launch.save_directory = false;
             cx.notify();
         }
     }
@@ -219,6 +222,18 @@ impl Desktop {
             ),
             Inspection::Missing(reason) => reason.clone(),
         };
+        let installed = match &inspection {
+            Inspection::Found(client) => Some(client.path.as_str()),
+            Inspection::Missing(_) => None,
+        };
+        self.stories.keep_installation(installed);
+        if std::mem::take(&mut self.launch.save_directory) {
+            if let Some(path) = installed {
+                self.launch.directory_feedback = settings::save_game_directory(&self.repo, Some(path))
+                    .err()
+                    .map(|error| format!("本次已切换，但无法保存游戏目录：{error:#}"));
+            }
+        }
         self.launch.client = Some(inspection);
         self.launch.job = Some(ClientJob::Receipt(message));
         self.launch.status.clear();
@@ -287,17 +302,53 @@ impl Desktop {
         }
     }
 
+    /// The detector's verified installation, not the optional manual selection input.
+    pub(crate) fn game_directory(&self, cx: &App) -> Option<String> {
+        self.launch.checked_directory(&self.value(Field::GameDir, cx))
+    }
+
+    pub(crate) fn game_directory_status(&self, cx: &App) -> String {
+        match self.launch.inspection(&self.value(Field::GameDir, cx)) {
+            Some(Inspection::Found(client)) => format!(
+                "PC {} · {}",
+                client.version.as_deref().unwrap_or("版本未知"),
+                client.source,
+            ),
+            Some(Inspection::Missing(reason)) => reason.clone(),
+            None if matches!(self.launch.job, Some(ClientJob::Inspect)) => "正在查找游戏…".into(),
+            None => "尚未检测游戏。请到「设置 → 游戏安装」检测或选择。".into(),
+        }
+    }
+
+    pub(crate) fn require_game_directory(&self, cx: &App) -> Result<std::path::PathBuf> {
+        let path = self.game_directory(cx).with_context(|| self.game_directory_status(cx))?;
+        let path = crate::backend::local(&path)
+            .context("游戏目录已失效，请在「设置 → 游戏安装」重新检测。")?;
+        ensure!(path.is_dir(), "游戏目录已失效，请在「设置 → 游戏安装」重新检测。");
+        Ok(path)
+    }
+
     pub(crate) fn set_game_directory(
         &mut self,
         path: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.tasks.busy() {
-            self.field(Field::GameDir)
-                .update(cx, |input, cx| input.set_value(path, window, cx));
-            self.inspect_client(cx);
+        if self.tasks.busy() {
+            return;
         }
+        let auto = path.is_empty();
+        self.launch.directory_feedback = None;
+        self.launch.save_directory = !auto;
+        if auto {
+            self.launch.directory_feedback = settings::save_game_directory(&self.repo, None)
+                .err()
+                .map(|error| format!("本次已恢复自动检测，但无法保存选择：{error:#}"));
+        }
+        self.stories.keep_installation(None);
+        self.field(Field::GameDir)
+            .update(cx, |input, cx| input.set_value(path, window, cx));
+        self.inspect_client(cx);
     }
 
     fn launch_decision(&self, cx: &App) -> (Next, &'static str, String) {
@@ -502,7 +553,7 @@ impl Desktop {
         }
     }
 
-    fn launch_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn launch_next(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
         }
@@ -520,11 +571,7 @@ impl Desktop {
             }
             Next::ExistingServer => self.open_server_overview(cx),
             Next::Remote => self.run_remote_client(cx),
-            Next::PickGame if !self.launch.candidates.is_empty() => {
-                self.settings_tab = SettingsTab::Install;
-                self.navigate(crate::Page::Settings, cx);
-            }
-            Next::PickGame => self.choose(Field::GameDir, true, window, cx),
+            Next::PickGame => self.open_game_settings(cx),
             Next::Play | Next::PlayMatched(_) | Next::PickResources if self.automatic_resources(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
             }
@@ -639,7 +686,7 @@ impl Desktop {
                     .gap_2()
                     .child(
                         button("launch-primary", action, true, !busy && !waiting)
-                            .on_click(cx.listener(|ui, _, win, cx| ui.launch_next(win, cx))),
+                            .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx))),
                     )
                     .child(
                         button("change-launch-target", "切换服务器", false, !busy).on_click(

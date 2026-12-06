@@ -1380,3 +1380,69 @@ fn card_medal_boards(
         })
     }).collect()
 }
+
+
+/// Local management sends only these four game-social operations. The caller has
+/// already authorized actor UID and write scope; game handlers retain all checks.
+pub async fn admin_friend_edit(
+    state: Arc<ServerState>, uid: &str, clock: Clock, operation: &serde_json::Value,
+) -> Result<(), Option<String>> {
+    let reject = |why: &str| Some(why.to_owned());
+    let action = operation["action"].as_str().ok_or_else(|| reject("缺少好友操作"))?;
+    let target = operation["target"].as_str().filter(|value| {
+        !value.is_empty() && value.len() <= 64
+            && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }).ok_or_else(|| reject("好友 UID 格式错误"))?;
+    if target == uid { return Err(reject("不能操作自己的好友关系")); }
+    use serde_json::json;
+    let (path, body) = match action {
+        "send" => ("/social/sendFriendRequest", json!({"friendId":target})),
+        "accept" => ("/social/processFriendRequest", json!({"friendId":target,"action":1})),
+        "reject" => ("/social/processFriendRequest", json!({"friendId":target,"action":0})),
+        "delete" => ("/social/deleteFriend", json!({"friendId":target})),
+        "alias" => {
+            let alias = operation["alias"].as_str().filter(|alias| {
+                alias.chars().count() <= 32 && !alias.chars().any(char::is_control)
+            }).ok_or_else(|| reject("备注最多 32 字，不能包含控制字符"))?;
+            ("/social/setFriendAlias", json!({"friendId":target,"alias":alias}))
+        }
+        _ => return Err(reject("不支持的好友操作")),
+    };
+    let endpoint = dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path).ok_or(None)?;
+    let response = dispatch(endpoint.handler.ok_or(None)?, Context {
+        endpoint, state, uid: uid.to_owned(), body: Bytes::from(body.to_string()), clock,
+    }).await.map_err(|never| -> Option<String> { match never {} })?;
+    let status = response.status();
+    if status.is_success() { return Ok(()); }
+    if status.is_client_error() {
+        use http_body_util::BodyExt;
+        let payload = response.into_body().collect().await.map_err(|never| -> Option<String> { match never {} })?.to_bytes();
+        let body: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
+        return Err(Some(body["msg"].as_str().unwrap_or("好友操作未通过校验").to_owned()));
+    }
+    Err(None)
+}
+
+pub async fn admin_friend_list(state: &ServerState, uid: &str) -> serde_json::Value {
+    use serde_json::json;
+    let (friends, incoming, outgoing) = state.social().read(|social| {
+        (social.friends(uid), social.requests(uid), social.sent_request_targets(uid))
+    });
+    let ids: Vec<_> = friends.iter().map(|friend| friend.uid.clone())
+        .chain(incoming.iter().cloned()).chain(outgoing.iter().cloned())
+        .collect::<std::collections::BTreeSet<_>>().into_iter().take(120).collect();
+    // Optional labels. On a slow shard the bounded relationship list is still usable by UID.
+    let names: std::collections::BTreeMap<_, _> = tokio::time::timeout(
+        std::time::Duration::from_millis(750), social_profiles_with(state, &ids, None, &[], true),
+    ).await.ok().and_then(Result::ok).into_iter().flatten().filter_map(|(id, profile)| {
+        let doc: serde_json::Value = serde_json::from_slice(&profile).ok()?;
+        let name = doc["nickName"].as_str()?.trim();
+        (!name.is_empty()).then(|| (id, name.to_owned()))
+    }).collect();
+    let friends: Vec<_> = friends.into_iter().map(|friend| json!({
+        "uid":friend.uid,"name":names.get(&friend.uid),"alias":friend.alias,"star":friend.star
+    })).collect();
+    let peer = |id: String| json!({"uid":id,"name":names.get(&id)});
+    json!({"uid":uid,"friends":friends,"incoming":incoming.into_iter().map(peer).collect::<Vec<_>>(),
+        "outgoing":outgoing.into_iter().map(peer).collect::<Vec<_>>()})
+}

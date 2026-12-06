@@ -4,4 +4,5 @@ pub mod backup;
 pub mod building;
 pub mod gold;
 pub mod mail;
+pub mod squad;
 pub mod stronghold;

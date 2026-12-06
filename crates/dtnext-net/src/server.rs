@@ -66,6 +66,7 @@ mod building;
 pub(crate) mod external_pay;
 mod shop;
 mod social;
+pub use social::{admin_friend_edit, admin_friend_list};
 
 /// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
 pub async fn serve(

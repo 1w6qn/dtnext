@@ -55,6 +55,7 @@ struct State<B: Backend> {
     tickets: Mutex<HashMap<String, Instant>>,
     gold_grants: Mutex<HashMap<String, GoldGrant>>,
     lua_console_ports: Option<(u16, u16)>,
+    local_listener: bool,
 }
 
 /// 启动管理面：绑定地址并 serve 直到 shutdown 触发。
@@ -73,6 +74,7 @@ pub async fn serve<B: Backend + 'static>(
         tickets: Mutex::new(HashMap::new()),
         gold_grants: Mutex::new(HashMap::new()),
         lua_console_ports,
+        local_listener: address.ip().is_loopback(),
     });
     // Backend trait 的 async fn 未加 Send 限定（保持骨架签名不变），所以连接任务用
     // LocalSet::spawn_local 在管理面线程内运行。管理面是低流量控制面，单线程足够。
@@ -265,6 +267,16 @@ async fn route<B: Backend>(
             }
             _ => Err(ApiError::not_found("接口不存在")),
         },
+        [a, uid, collection] if a == "players" && collection == "friends" => {
+            only_get(&method)?;
+            require_read(state, &headers)?;
+            if !state.local_listener {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可查看好友"));
+            }
+            let friends = backend_call(state.ctx.backend.friend_list(uid)).await?
+                .ok_or_else(|| ApiError::not_found("本机存档尚无此玩家"))?;
+            Ok(json_ok(rid, friends))
+        }
         [a, uid, action] if a == "players" && action == "lua-console-grant" => {
             only_post(&method)?;
             require_write(state, &headers)?;
@@ -296,17 +308,79 @@ async fn route<B: Backend>(
                 })?;
                 operator_mail(state, uid, MailOperation::List { offset }, rid).await
             }
-            ("players", uid, "mails") if d == "preview" || d == "send" => {
+            ("players", uid, "mails") if d == "revoke" => {
+                only_post(&method)?;
+                require_write(state, &headers)?;
+                let request: OperatorMailTarget = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
+                operator_mail(state, uid, MailOperation::Revoke { id: request.id }, rid).await
+            }
+            ("players", uid, "mails") if matches!(d.as_str(), "preview" | "send" | "update") => {
                 only_post(&method)?;
                 require_write(state, &headers)?;
                 let request: OperatorMailBody = serde_json::from_slice(&body)
                     .map_err(|_| ApiError::invalid_param("邮件请求 JSON 无效"))?;
-                let operation = match (d.as_str(), request.key, request.digest) {
-                    ("preview", None, None) => MailOperation::Preview(request.draft),
-                    ("send", Some(key), Some(digest)) => MailOperation::Send { draft: request.draft, key, digest },
+                let operation = match (d.as_str(), request.id, request.key, request.digest) {
+                    ("preview", None, None, None) => MailOperation::Preview(request.draft),
+                    ("send", None, Some(key), Some(digest)) => MailOperation::Send { draft: request.draft, key, digest },
+                    ("update", Some(id), Some(key), Some(digest)) => MailOperation::Update { id, draft: request.draft, key, digest },
                     _ => return Err(ApiError::invalid_param("发送需要预览摘要与幂等键")),
                 };
                 operator_mail(state, uid, operation, rid).await
+            }
+            ("players", uid, "replays") => {
+                only_get(&method)?;
+                require_read(state, &headers)?;
+                if d.len() > 120 || d.is_empty() || !d.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'#')) {
+                    return Err(ApiError::invalid_param("关卡编号无效"));
+                }
+                let replay = backend_call(state.ctx.backend.read_replay(uid, d)).await?
+                    .ok_or_else(|| ApiError::not_found("此关卡没有保存作战录像"))?;
+                Ok(json_ok(rid, json!({ "stageId": d, "battleReplay": replay })))
+            }
+            ("players", uid, "friends") if d == "edit" => {
+                only_post(&method)?;
+                require_write(state, &headers)?;
+                if !state.local_listener {
+                    return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_FRIENDS_LOCAL_ONLY", "仅本机管理端可编辑好友"));
+                }
+                let operation: serde_json::Value = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("好友操作 JSON 无效"))?;
+                backend_call(state.ctx.backend.friend_edit(uid, state.ctx.clock, &operation)).await?
+                    .map_err(ApiError::invalid_param)?;
+                Ok(json_ok(rid, json!({"saved": true})))
+            }
+            ("players", uid, "squads") => {
+                use dtnext_core::operations::squad::EditError;
+                only_post(&method)?;
+                let caller = require_write(state, &headers)?;
+                if !caller.bearer && !caller.session.is_some_and(|session| session.role == Role::Operator) {
+                    return Err(ApiError::new(
+                        StatusCode::FORBIDDEN, "ADMIN_SQUAD_OPERATOR_ONLY", "仅管理员可编辑编队",
+                    ));
+                }
+                if !state.local_listener {
+                    return Err(ApiError::new(
+                        StatusCode::FORBIDDEN, "ADMIN_SQUAD_LOCAL_ONLY", "仅本机管理端可编辑编队",
+                    ));
+                }
+                let squad_id = d.parse::<i32>().ok().filter(|id| *id >= 0)
+                    .ok_or_else(|| ApiError::invalid_param("编队编号无效"))?;
+                let edit = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("slots 必须由空槽或干员实例编号组成"))?;
+                let result = timed(state.ctx.backend.edit_squad(
+                    uid, state.ctx.clock.server_time_seconds(), i64::from(squad_id), edit,
+                )).await?.map_err(|err| match err {
+                    EditError::Missing => ApiError::not_found("玩家或编队不存在"),
+                    EditError::Conflict => ApiError::new(
+                        StatusCode::CONFLICT, "ADMIN_SQUAD_STALE", "编队已变更，请重新加载后再编辑",
+                    ),
+                    EditError::Invalid => ApiError::invalid_param("编队槽位无效，或包含重复、未拥有的干员"),
+                    EditError::Unavailable => ApiError::new(
+                        StatusCode::SERVICE_UNAVAILABLE, "ADMIN_SQUAD_UNAVAILABLE", "未能保存编队，请重新加载后核对",
+                    ),
+                })?;
+                Ok(json_ok(rid, result))
             }
             ("players", uid, "building") if d == "fast-forward" => {
                 only_post(&method)?;
@@ -482,9 +556,16 @@ async fn operator_backup<B: Backend>(
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OperatorMailBody {
+    id: Option<i64>,
     draft: MailDraft,
     key: Option<String>,
     digest: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperatorMailTarget {
+    id: i64,
 }
 
 async fn operator_mail<B: Backend>(

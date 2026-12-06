@@ -31,6 +31,8 @@ mod gallery;
 mod mail;
 mod operator_backup;
 mod operator_building;
+mod operator_squad;
+mod operator_replay;
 mod operator_gold;
 mod pay;
 mod quest_battle;
@@ -5659,6 +5661,12 @@ impl ShardWorker {
                     let _ = reply.send(self.control_operator_gold(&uid, edit, &request_id));
                 }
             }
+            ControlRequest::ReadReplay { uid, stage_id, reply } => {
+                let _ = reply.send(self.control_read_replay(&uid, &stage_id));
+            }
+            ControlRequest::EditSquad { uid, now, squad_id, edit, reply } => {
+                let _ = reply.send(self.control_edit_squad(&uid, now, squad_id, edit));
+            }
             ControlRequest::BuildingFastForward { uid, now, edit, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_building_fast_forward(&uid, now, edit));
@@ -5748,6 +5756,18 @@ impl ShardWorker {
         let player = self
             .player_mut(uid)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
+        // Expose just the stored draw history, not the rest of the private extension partition.
+        if key == "gachaHistory" {
+            let bytes = serde_json::to_vec(&advanced_gacha::read_history(&mut player.player))
+                .map_err(|error| ControlError::new(error.to_string()))?;
+            if bytes.len() > 1024 * 1024 {
+                return Err(ControlError::new("gacha history too large"));
+            }
+            return Ok(ControlReply::Partition(Some(bytes)));
+        }
+        if key == "replayIndex" {
+            return operator_replay::replay_index(&mut player.player);
+        }
         let mut out = Vec::new();
         if !player.player.append_partition_json(key, &mut out) {
             return Ok(ControlReply::Partition(None));

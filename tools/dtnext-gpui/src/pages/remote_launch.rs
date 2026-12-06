@@ -416,14 +416,11 @@ impl Desktop {
         };
         self.connections.status = None;
         self.launch.cancel_guided();
-        let input = self.value(Field::GameDir, cx);
-        let game = self.launch.checked_directory(&input).unwrap_or(input);
         let job = (|| -> Result<_> {
+            let game = self.require_game_directory(cx)?;
             let mut cmd = backend::desktop_script(&self.repo, "gpui/client-remote.ps1")?;
             cmd.args(["-Origin", &target]);
-            if !game.is_empty() {
-                cmd.arg("-GameDir").arg(path_text(&backend::local(&game)?));
-            }
+            cmd.arg("-GameDir").arg(path_text(&game));
             Ok(
                 TaskCommand::mutation(cmd, backend::report_dir(&self.repo, "client-remote")?)
                     .with_report(Report::OnSuccess(Self::receive_remote_launch)),
