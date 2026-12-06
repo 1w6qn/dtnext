@@ -366,6 +366,72 @@ pub fn verify_release_dir(root: PathBuf, id: &str) -> Result<Release> {
     Ok(open_release_dir(root, id)?.release)
 }
 
+/// Verify every immutable release artifact before opening schema or tables.
+/// Bound parallelism and scratch space; the result is still content-based on every open.
+fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let entries: Vec<_> = files.iter().collect();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |count| count.get())
+        .min(4)
+        .min(entries.len().div_ceil(24).max(1));
+    let next = AtomicUsize::new(0);
+    let verify = || {
+        let mut scratch = vec![0u8; 128 * 1024];
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&(name, expected)) = entries.get(index) else {
+                return None;
+            };
+            let result = (|| -> Result<()> {
+                let mut file = fs::File::open(root.join(safe_relative(name)?))
+                    .with_context(|| format!("read resource {name}"))?;
+                let mut hash = Sha256::new();
+                loop {
+                    let count = match file.read(&mut scratch) {
+                        Ok(0) => break,
+                        Ok(count) => count,
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(error) => return Err(error).with_context(|| format!("read resource {name}")),
+                    };
+                    hash.update(&scratch[..count]);
+                }
+                if format!("{:x}", hash.finalize()) != *expected {
+                    bail!("resource hash mismatch: {name}");
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                return Some((index, error));
+            }
+        }
+    };
+    let failure = if workers == 1 {
+        verify()
+    } else {
+        std::thread::scope(|scope| {
+            let mut tasks = Vec::with_capacity(workers - 1);
+            for _ in 1..workers {
+                // An OS thread limit only lowers concurrency.
+                if let Ok(task) = std::thread::Builder::new().spawn_scoped(scope, &verify) {
+                    tasks.push(task);
+                }
+            }
+            let local = verify();
+            tasks.into_iter()
+                .filter_map(|task| task.join().expect("resource verifier panicked"))
+                .chain(local)
+                .min_by_key(|(index, _)| *index)
+        })
+    };
+    match failure {
+        Some((_, error)) => Err(error),
+        None => Ok(()),
+    }
+}
+
 fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     let bytes = fs::read(root.join("release.json"))?;
     if sha256(&bytes) != id {
@@ -375,13 +441,7 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     if manifest.format_version != 1 || manifest.files.is_empty() {
         bail!("unsupported or empty resource release");
     }
-    for (name, hash) in &manifest.files {
-        let bytes = fs::read(root.join(safe_relative(name)?))
-            .with_context(|| format!("read resource {name}"))?;
-        if sha256(&bytes) != *hash {
-            bail!("resource hash mismatch: {name}");
-        }
-    }
+    verify_release_files(&root, &manifest.files)?;
     let package = if let Some(package) = &manifest.package {
         safe_relative(package)?;
         if !manifest
