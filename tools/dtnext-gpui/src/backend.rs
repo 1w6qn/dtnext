@@ -150,15 +150,6 @@ pub fn command(program: &Path, cwd: &Path) -> Command {
     cmd
 }
 
-pub fn app_command(repo: &Path, tool: &str, scratch: &[&str]) -> Result<Command> {
-    let exe = repo.join(tool);
-    ensure!(exe.is_file(), "缺少 {}，请先构建对应工具。", exe.display());
-    let mut cmd = command(&exe, repo);
-    let scratch = subdirs(repo, scratch)?;
-    scratch_environment(&mut cmd, &scratch);
-    Ok(cmd)
-}
-
 pub fn subdirs(repo: &Path, parts: &[&str]) -> Result<PathBuf> {
     let mut parent = repo.to_owned();
     for part in parts {
@@ -268,5 +259,71 @@ pub(crate) fn desktop_script(repo: &Path, script: &str) -> Result<Command> {
         .arg(crate::path_text(&repo.join("scripts").join(script)));
     let scratch = subdirs(repo, &["tmp", "gpui-build"])?;
     scratch_environment(&mut cmd, &scratch);
+    Ok(cmd)
+}
+
+pub(crate) fn tool_binary(repo: &Path, tool: &str) -> Result<PathBuf> {
+    let (group, name, fallback, required): (&str, &str, &str, &[&str]) = match tool {
+        "server" => ("server", "dtnext.exe", "target/debug/dtnext.exe", &["dtnext.exe", "data-package.exe"]),
+        "data-package" => ("server", "data-package.exe", "target/debug/data-package.exe", &["dtnext.exe", "data-package.exe"]),
+        "base-plan" => ("base-plan", "dtnext-base-plan.exe", "target/debug/dtnext-base-plan.exe", &["dtnext-base-plan.exe"]),
+        "battle-solver" => ("battle-solver", "battle-solver.exe", "target/release/battle-solver.exe", &["battle-solver.exe"]),
+        _ => anyhow::bail!("无法识别工具类型"),
+    };
+    let root = repo.join("run/native-gpui/tool-versions");
+    let pointer = root.join("active").join(format!("{group}.json"));
+    match pointer.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(repo.join(fallback)),
+        Err(e) => return Err(e.into()),
+        Ok(meta) => ensure!(meta.file_type().is_file(), "构建选择记录不是普通文件"),
+    }
+    let root = root.canonicalize()?;
+    let active = pointer.canonicalize()?;
+    ensure!(root.starts_with(repo) && active.starts_with(&root), "构建选择记录不属于此仓库");
+    let choice = read_json(&active, 16 * 1024)?;
+    let id = choice["buildId"].as_str().filter(|id| hex64(id)).context("构建指纹无效")?;
+    ensure!(choice["schema"] == 1 && choice["component"] == group, "构建选择记录与组件不匹配");
+    let expected = root.join("archives").join(group).join(id);
+    let directory = expected.canonicalize()?;
+    ensure!(directory == expected, "归档目录指向了其他位置");
+    let manifest = directory.join("manifest.json").canonicalize()?;
+    ensure!(manifest == directory.join("manifest.json"), "归档清单指向了其他位置");
+    let manifest = read_json(&manifest, 64 * 1024)?;
+    ensure!(manifest["schema"] == 1 && manifest["component"] == group && manifest["buildId"] == id,
+        "归档清单与所选构建不匹配");
+    let files = manifest["files"].as_array().context("归档缺少文件清单")?;
+    ensure!(files.len() == required.len(), "服务器及配套工具不是完整的一组");
+    let mut key = format!("schema=1\ncomponent={group}\n");
+    for file in required {
+        let mut matches = files.iter().filter(|entry| entry["name"] == *file);
+        let item = matches.next().context("归档缺少组件文件")?;
+        ensure!(matches.next().is_none(), "归档组件重复");
+        let component_id = match *file {
+            "dtnext.exe" => "server",
+            "data-package.exe" => "data-package",
+            "dtnext-base-plan.exe" => "base-plan",
+            _ => "battle-solver",
+        };
+        ensure!(item["id"] == component_id, "归档组件标识不匹配");
+        let artifact = directory.join(file).canonicalize()?;
+        ensure!(artifact == directory.join(file), "归档组件指向了其他位置");
+        let meta = artifact.metadata()?;
+        ensure!(meta.is_file() && item["size"].as_u64() == Some(meta.len()), "归档组件大小已变更");
+        let mut input = fs::File::open(artifact)?;
+        let mut digest = Sha256::new();
+        std::io::copy(&mut input, &mut digest)?;
+        let actual = format!("{:x}", digest.finalize());
+        ensure!(item["sha256"].as_str() == Some(actual.as_str()), "归档组件摘要不匹配");
+        key.push_str(&format!("{component_id}={actual}\n"));
+    }
+    ensure!(format!("{:x}", Sha256::digest(key)) == id, "归档内容与所选版本指纹不符");
+    Ok(directory.join(name))
+}
+
+pub(crate) fn tool_command(repo: &Path, tool: &str, scratch: &[&str]) -> Result<Command> {
+    let exe = tool_binary(repo, tool)?;
+    ensure!(exe.is_file(), "缺少 {}，请先在「项目维护」构建对应工具。", exe.display());
+    let mut cmd = command(&exe, repo);
+    scratch_environment(&mut cmd, &subdirs(repo, scratch)?);
     Ok(cmd)
 }

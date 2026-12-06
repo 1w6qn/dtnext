@@ -42,7 +42,7 @@ impl Desktop {
         let Some(rows) = &self.history.catalog else {
             if let Err(error) = self.history_package() {
                 return view.child(error.to_string()).child(
-                    button("history-resources", "选择资源发布", true, !busy)
+                    button("history-resources", "打开本机资源", true, !busy)
                         .on_click(cx.listener(|this, _, _, cx| this.navigate(crate::Page::Releases, cx))),
                 );
             }

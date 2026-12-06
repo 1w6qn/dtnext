@@ -10,11 +10,11 @@ impl Desktop {
         let busy = self.tasks.busy();
         let has_release = self.releases.get(self.selected).is_some();
         let mut view = card(
-            "资源发布",
-            "按内容哈希校验发布，仅影响当前窗口，不修改全局 current.json。",
+            "本机资源",
+            "通常无需手动选择，私服启动会自动匹配已安装的 PC 版本。找不到时，请选择包含 releases 子目录的资源库，不要选择游戏安装目录。手动切换只影响当前窗口。",
         )
         .child(self.row(
-            "发布根目录",
+            "资源库目录",
             Field::ReleaseRoot,
             Some(("pick-root", true)),
             cx,

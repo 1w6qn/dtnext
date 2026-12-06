@@ -1,11 +1,11 @@
-use gpui::{Context, Div, ParentElement, Styled, div};
+use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 
 use crate::{Desktop, Field, backend, commands::Tool, window::{button, card}};
 
 impl Desktop {
     pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        card(
+        let tool = card(
             "原生战斗求解",
             "只用同版本原版 Worker 验证；不启动游戏、不修改存档。",
         )
@@ -79,12 +79,13 @@ impl Desktop {
                     button("solve", "开始求解", true, !busy)
                         .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Solve, cx))),
                 ),
-        )
+        );
+        div().flex().flex_col().gap_3().child(tool).child(self.official_import_card(true, cx))
     }
 
     pub(crate) fn render_replay(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        card(
+        let tool = card(
             "战斗回放检查",
             "读取已经生成的 Journal 或原生结果，不重放、不提交结算。",
         )
@@ -92,7 +93,8 @@ impl Desktop {
         .child(
             button("replay", "读取并分析", true, !busy)
                 .on_click(cx.listener(|this, _, _, cx| this.replay(cx))),
-        )
+        );
+        div().flex().flex_col().gap_3().child(tool).child(self.official_import_card(false, cx))
     }
 
     pub(crate) fn render_planner(&self, cx: &mut Context<Self>) -> Div {
@@ -158,5 +160,103 @@ impl Desktop {
                 },
             )),
         )
+    }
+
+    fn begin_official_import(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        if self.tasks.busy() {
+            return;
+        }
+        let prepared = (|| -> anyhow::Result<_> {
+            let mut cmd = backend::desktop_script(&self.repo, "gpui/official-import.ps1")?;
+            let dir = backend::report_dir(&self.repo, "official-import")?;
+            cmd.args(["-Kind", kind, "-OutputDir"]).arg(crate::path_text(&dir));
+            let input = self.value(Field::GameDir, cx);
+            let game = self.launch.checked_directory(&input).unwrap_or(input);
+            if !game.is_empty() {
+                cmd.arg("-GameDir").arg(crate::path_text(&backend::local(&game)?));
+            }
+            Ok(crate::tasks::TaskCommand::mutation(cmd, dir)
+                .with_report(crate::reports::Report::OnSuccess(Self::receive_official_import)))
+        })();
+        self.start_task(prepared, cx);
+    }
+
+    fn receive_official_import(
+        &mut self,
+        value: &serde_json::Value,
+    ) -> anyhow::Result<Vec<String>> {
+        use anyhow::{Context as _, ensure};
+        let dir = self.tasks.directory.as_ref().context("缺少导入目录")?;
+        let (label, expected, slot) = match value["kind"].as_str() {
+            Some("Roster") => (
+                format!("已读取 {} 名干员", value["count"].as_u64().context("缺少干员数量")?),
+                "roster.json",
+                &mut self.official_roster,
+            ),
+            Some("Replay") => (
+                format!("已读取 {} 的录像", value["stage"].as_str().context("缺少关卡 ID")?),
+                "replay.json",
+                &mut self.official_replay,
+            ),
+            _ => anyhow::bail!("无法识别导入结果"),
+        };
+        ensure!(value["file"] == expected, "导入文件名不符");
+        let file = dir.join(expected).canonicalize()?;
+        ensure!(file.starts_with(dir) && file.is_file(), "导入文件不在报告目录");
+        *slot = Some(file);
+        Ok(vec![label])
+    }
+
+    fn official_import_card(&self, roster: bool, cx: &mut Context<Self>) -> Div {
+        let kind = if roster { "Roster" } else { "Replay" };
+        let on_job = self.tasks.busy()
+            && self.tasks.origin == Some(if roster { crate::Page::Solve } else { crate::Page::Replay })
+            && self.tasks.directory.as_ref().and_then(|p| p.file_name())
+                .is_some_and(|name| name.to_string_lossy().starts_with("official-import-"));
+        let file = if roster { &self.official_roster } else { &self.official_replay };
+        card(
+            if roster { "从官服导入干员" } else { "从官服导入代理录像" },
+            if roster {
+                "在装有 DTNext 桥的官服客户端停在登录页。先点下面的按钮，再用游戏登录页支持的账号密码、扫码或短信验证码登录。GUI 不收集凭据，也不修改账号。"
+            } else {
+                "先登录官服。点击后，在游戏中打开一份已保存的代理录像。本次只读取该关录像，不上传录像，也不改存档。"
+            },
+        )
+        .child(button(
+            "official-import",
+            if roster { "等待官服登录并读取干员" } else { "等待游戏打开录像" },
+            true, !self.tasks.busy(),
+        ).on_click(cx.listener(move |this, _, _, cx| this.begin_official_import(kind, cx))))
+        .when(on_job, |d| {
+            let phase = self.tasks.lines.iter().rev()
+                .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
+                .unwrap_or("正在连接客户端桥，请等候提示。");
+            d.child(phase.to_owned())
+                .child(button("cancel-official-import", "取消导入", false, true).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(dir) = &this.tasks.directory {
+                            if std::fs::File::create_new(dir.join("cancel")).is_ok() {
+                                this.tasks.status = "正在取消导入…".into();
+                                cx.notify();
+                            }
+                        }
+                    }),
+                ))
+        })
+        .when_some(file.as_ref(), |d, file| {
+            let path = crate::path_text(file);
+            d.child(button(
+                "use-official-artifact",
+                if roster { "使用上次导入的干员" } else { "检查上次导入的录像" },
+                false, !self.tasks.busy(),
+            ).on_click(cx.listener(move |this, _, win, cx| {
+                let field = if roster { Field::Roster } else { Field::Replay };
+                this.field(field).update(cx, |input, cx| input.set_value(path.clone(), win, cx));
+                if !roster {
+                    this.replay(cx);
+                }
+                cx.notify();
+            })))
+        })
     }
 }

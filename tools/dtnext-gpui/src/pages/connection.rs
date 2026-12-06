@@ -51,20 +51,25 @@ enum ClientJob {
     Receipt(String),
 }
 
+#[derive(Clone, Copy)]
+enum Guided { Detecting, Preparing }
+
 #[derive(Default)]
 pub(crate) struct LaunchPage {
     pub(crate) settings_open: bool,
     official: bool,
-    releases_open: bool,
     /// May be empty when discovery used the registered install or known folders.
     inspected_input: String,
     client: Option<Inspection>,
     job: Option<ClientJob>,
     status: String,
     retry: Option<&'static str>,
+    guided: Option<Guided>,
 }
 
 impl LaunchPage {
+    pub(crate) fn cancel_guided(&mut self) { self.guided = None; }
+
     pub(crate) fn inspecting(&mut self, input: String) {
         self.inspected_input = input;
         self.client = None;
@@ -103,7 +108,7 @@ enum Next {
     Detect,
     PickGame,
     PickResources,
-    Match(usize),
+    PlayMatched(usize),
     StopService,
     Play,
 }
@@ -260,6 +265,7 @@ impl Desktop {
                 "客户端文件与安装记录不符。请选择正确的安装，或修复后重新检测。".into(),
             );
         }
+        let mut auto_match = None;
         if !self.launch.official {
             let Some(version) = &client.version else {
                 return (
@@ -281,22 +287,16 @@ impl Desktop {
                     );
                 }
                 if let Some(i) = self.releases.iter().position(|r| &r.client == version) {
+                    auto_match = Some(i);
+                } else {
                     return (
-                        Next::Match(i),
-                        "选用匹配发布",
+                        Next::PickResources,
+                        "查找匹配的本机资源",
                         format!(
-                            "当前选择与客户端 {version} 不匹配，可选用资源 {}。",
-                            self.releases[i].assets
+                            "你的游戏是 PC {version}，本机没有相容的私服资源。可以准备资源，或直接玩官服。准备资源不会更改游戏或存档。"
                         ),
                     );
                 }
-                return (
-                    Next::PickResources,
-                    "选择资源根目录",
-                    format!(
-                        "当前目录没有适配客户端 {version} 的发布，请选择包含 releases 的资源根目录。"
-                    ),
-                );
             }
             if client.bridge_status == Bridge::Clean {
                 return (
@@ -328,7 +328,50 @@ impl Desktop {
         } else {
             "启动时会先开启本机服务，校验版本后进入游戏。"
         };
-        (Next::Play, label, detail.into())
+        if let Some(i) = auto_match {
+            (
+                Next::PlayMatched(i),
+                label,
+                format!("自动使用与客户端匹配的资源 {}。{detail}", self.releases[i].assets),
+            )
+        } else {
+            (Next::Play, label, detail.into())
+        }
+    }
+
+    fn launch_pending(&mut self, stage: Guided, cx: &mut Context<Self>) {
+        self.launch.guided = Some(stage);
+        match stage {
+            Guided::Detecting => self.inspect_client(cx),
+            Guided::Preparing => {
+                self.launch.status = "正在准备与游戏匹配的本机资源…".into();
+                self.run(crate::commands::Tool::PrepareResources, cx);
+                if self.tasks.busy() {
+                    self.tasks.status = self.launch.status.clone();
+                }
+            }
+        }
+        if !self.tasks.busy() {
+            self.launch.cancel_guided();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn continue_guided_launch(&mut self, cx: &mut Context<Self>) {
+        let Some(stage) = self.launch.guided.take() else { return; };
+        if self.page != crate::Page::Launch || self.launch.official || self.tasks.busy() {
+            return;
+        }
+        match self.launch_decision(cx).0 {
+            Next::Play => self.client_action("private", cx),
+            Next::PlayMatched(i) => {
+                self.select_release(i, cx);
+                self.client_action("private", cx);
+            }
+            Next::PickResources if matches!(stage, Guided::Detecting)
+                && self.using_default_resource_root(cx) => self.launch_pending(Guided::Preparing, cx),
+            _ => {}
+        }
     }
 
     fn launch_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -336,10 +379,18 @@ impl Desktop {
             return;
         }
         match self.launch_decision(cx).0 {
+            Next::Detect if !self.launch.official && self.launch.client.is_none() =>
+                self.launch_pending(Guided::Detecting, cx),
             Next::Detect => self.inspect_client(cx),
             Next::PickGame => self.choose(Field::GameDir, true, window, cx),
-            Next::PickResources => self.choose(Field::ReleaseRoot, true, window, cx),
-            Next::Match(i) => self.select_release(i, cx),
+            Next::PickResources if self.using_default_resource_root(cx) => {
+                self.launch_pending(Guided::Preparing, cx);
+            }
+            Next::PickResources => self.navigate(crate::Page::Releases, cx),
+            Next::PlayMatched(i) => {
+                self.select_release(i, cx);
+                self.client_action("private", cx);
+            }
             Next::StopService if self.service.as_ref().is_some_and(|s| !s.stopping) => {
                 self.local_service(cx)
             }
@@ -358,8 +409,11 @@ impl Desktop {
     pub(crate) fn render_launch(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let (next, label, detail) = self.launch_decision(cx);
-        let active = self.launch.job.is_some();
-        let release = self.releases.get(self.selected);
+        let active = self.launch.job.is_some() || self.launch.guided.is_some();
+        let release = self.releases.get(match next {
+            Next::PlayMatched(i) => i,
+            _ => self.selected,
+        });
         let directory = self.value(Field::GameDir, cx);
         let client = match self.launch.inspection(&directory) {
             Some(Inspection::Found(client)) => Some(client),
@@ -451,8 +505,7 @@ impl Desktop {
         } else {
             match next {
                 Next::Play if self.launch.official => ("官服客户端已就绪", 0x80d9be),
-                Next::Play => ("客户端与所选发布版本匹配", 0x80d9be),
-                Next::Match(_) => ("所选发布版本不匹配", 0xffca80),
+                Next::Play | Next::PlayMatched(_) => ("客户端与本机资源版本匹配", 0x80d9be),
                 Next::PickResources if release.is_some() => ("没有匹配的资源发布", 0xffca80),
                 Next::PickResources => ("缺少本机资源发布", 0xffca80),
                 Next::PickGame if client.is_some() => ("客户端校验需要处理", 0xffca80),
@@ -462,7 +515,8 @@ impl Desktop {
                 Next::Detect => ("等待检测游戏安装", MUTED),
             }
         };
-        let mut hero = card("开始游戏", "本机私服使用独立存档，官服沿用官方登录。")
+        let can_prepare = matches!(next, Next::PickResources) && self.using_default_resource_root(cx);
+        let hero = card("开始游戏", "本机私服使用独立存档，官服沿用官方登录。")
             .child(target)
             .child(div().text_lg().text_color(rgb(color)).child(if active {
                 self.launch.status.clone()
@@ -478,7 +532,9 @@ impl Desktop {
                     .child(
                         button(
                             "launch-primary",
-                            if active { "处理中…" } else { label },
+                            if active { "处理中…" } else if can_prepare { "一键准备并启动私服" }
+                            else if !self.launch.official && matches!(next, Next::Detect) && client.is_none() { "一键配置并启动私服" }
+                            else { label },
                             true,
                             !busy && !waiting,
                         )
@@ -490,34 +546,40 @@ impl Desktop {
                                 .on_click(cx.listener(|this, _, _, cx| this.inspect_client(cx))),
                         )
                     })
-                    .when(!self.launch.official, |d| {
-                        d.child(
-                            button(
-                                "launch-choose-release",
-                                if self.launch.releases_open {
-                                    "收起资源发布"
-                                } else {
-                                    "选择资源发布"
-                                },
-                                false,
-                                !busy && self.service.is_none(),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.launch.releases_open = !this.launch.releases_open;
-                                cx.notify();
-                            })),
-                        )
-                    }),
             )
+            .when(matches!(next, Next::PickResources), |d| {
+                d.child(
+                    div().flex().flex_wrap().gap_2()
+                        .child(button("launch-use-official", "改玩官服", false, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.launch.official = true;
+                                ui.launch.status.clear();
+                                ui.launch.retry = None;
+                                cx.notify();
+                            })))
+                        .child(button("launch-see-resources", "已有资源库？", false, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(crate::Page::Releases, cx)))),
+                )
+            })
             .when(
                 !active && !self.launch.status.is_empty() && self.launch.status != detail,
                 |d| d.child(self.launch.status.clone()),
             )
+            .when(active && !self.launch.official, |d| {
+                let step = match self.launch.guided {
+                    Some(Guided::Detecting) => 1,
+                    Some(Guided::Preparing) => 2,
+                    None => if matches!(self.launch.job, Some(ClientJob::Action(_))) { 3 } else { 1 },
+                };
+                let phase = self.tasks.lines.iter().rev()
+                    .find_map(|s| s.strip_prefix("DTNEXT-PHASE "))
+                    .unwrap_or(&self.launch.status);
+                d.child(format!("{step} / 3　{phase}"))
+                    .child(div().text_sm().text_color(rgb(MUTED))
+                        .child("检测游戏　→　匹配或准备资源　→　启动本机服务和游戏"))
+            })
             .when(!active, |d| d.child(detail))
             .child(summary);
-        if self.launch.releases_open && !self.launch.official {
-            hero = hero.child(self.launch_releases(cx));
-        }
         div()
             .flex()
             .flex_col()
