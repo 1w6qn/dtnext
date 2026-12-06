@@ -853,6 +853,19 @@ impl PlayerState {
 }
 
 /// 最小可登录状态：保留真实协议必需的顶层分区与 pushFlags。
+pub const STANDARD_SQUAD_COUNT: usize = 4;
+
+/// The native game's four regular squad presets, with their stable IDs and empty slots.
+pub fn standard_squads() -> Value {
+    let squads = (0..STANDARD_SQUAD_COUNT)
+        .map(|id| {
+            let id = id.to_string();
+            (id.clone(), serde_json::json!({"squadId": id, "name": "", "slots": vec![Value::Null; 12]}))
+        })
+        .collect();
+    Value::Object(squads)
+}
+
 const MINIMAL_SAVE: &str = r#"{
   "status": {
     "nickName": "Doctor",
@@ -879,7 +892,12 @@ const MINIMAL_SAVE: &str = r#"{
     "flags": {}
   },
   "inventory": { "2001": 10, "30011": 5 },
-  "troop": { "curCharInstId": 1, "curSquadCount": 1, "squads": {}, "chars": {} },
+  "troop": { "curCharInstId": 1, "curSquadCount": 4, "chars": {}, "squads": {
+    "0":{"squadId":"0","name":"","slots":[null,null,null,null,null,null,null,null,null,null,null,null]},
+    "1":{"squadId":"1","name":"","slots":[null,null,null,null,null,null,null,null,null,null,null,null]},
+    "2":{"squadId":"2","name":"","slots":[null,null,null,null,null,null,null,null,null,null,null,null]},
+    "3":{"squadId":"3","name":"","slots":[null,null,null,null,null,null,null,null,null,null,null,null]}
+  } },
   "building": { "status": {}, "chars": {}, "roomSlots": {}, "rooms": {}, "furniture": {} },
   "pushFlags": { "hasGifts": 0, "hasFriendRequest": 0, "hasClues": 0, "hasFreeLevelGP": 0, "status": 0 },
   "homeTheme": { "selected": "default", "themes": {} },

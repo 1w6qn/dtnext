@@ -17,10 +17,18 @@ pub fn print_display_catalog(path: &Path) -> Result<()> {
             })
             .collect()
     };
+    let item_icons: std::collections::BTreeMap<_, _> = package
+        .keys("item_table", "Items").into_iter().flatten().take(20_000)
+        .filter_map(|id| {
+            let icon = package.record("item_table", "Items", &id)?.str("IconId")?;
+            (!icon.is_empty() && icon != id).then(|| (id, icon.to_owned()))
+        })
+        .collect();
     println!(
         "{}",
         json!({
             "items": labels("item_table", "Items"),
+            "itemIcons": item_icons,
             "operators": labels("character_table", "Characters"),
         })
     );
@@ -82,7 +90,9 @@ fn project(status: &Value, troop: &Value, inventory: &Value, source: &str, uid: 
         })
         .take(4096)
         .collect();
-    let squads: Vec<_> = troop["squads"]
+    let squad_defaults = troop.is_object() && troop["squads"].as_object().is_none_or(|map| map.is_empty());
+    let defaults = squad_defaults.then(dtnext_state::standard_squads);
+    let squads: Vec<_> = defaults.as_ref().unwrap_or(&troop["squads"])
         .as_object()
         .into_iter()
         .flatten()
@@ -94,7 +104,8 @@ fn project(status: &Value, troop: &Value, inventory: &Value, source: &str, uid: 
                 .flatten()
                 .take(12)
                 .map(|slot| {
-                    let instance = slot["charInstId"].as_i64().filter(|&id| id > 0);
+                    let raw = &slot["charInstId"];
+                    let instance = raw.as_i64().or_else(|| raw.as_str()?.parse().ok()).filter(|&id| id > 0);
                     instance
                         .and_then(|id| roster?.get(&id.to_string()))
                         .and_then(|row| row["charId"].as_str())
@@ -125,5 +136,6 @@ fn project(status: &Value, troop: &Value, inventory: &Value, source: &str, uid: 
             "socialPoint": status["socialPoint"].as_i64(), "recruitLicense": status["recruitLicense"].as_i64(),
             "items": if inventory.is_object() { Some(items) } else { None },
             "squads": if troop.is_object() { Some(squads) } else { None },
+            "squadDefaults": squad_defaults,
     })
 }

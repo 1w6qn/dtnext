@@ -430,6 +430,7 @@ impl SavesPage {
 
 impl Desktop {
     pub(crate) fn observe_save_selection(&self, cx: &mut Context<Self>) {
+        self.saves.library.observe(cx);
         cx.subscribe(
             &self.player_uid,
             |ui, field, event: &InputEvent, cx| match event {
