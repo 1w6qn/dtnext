@@ -8,7 +8,15 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $PSScriptRoot '../lib/desktop/management.ps1')
-$session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
+# The process can be visible just before its management listener is ready.
+$session = $null
+for ($attempt = 0; $attempt -lt 4; $attempt++) {
+    try { $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId; break }
+    catch {
+        if ($attempt -eq 3 -or $_.Exception.Message -cne '本窗口启动的服务尚未就绪，不会查询其他实例。') { throw }
+        Start-Sleep -Milliseconds 200
+    }
+}
 try {
     try { $status = (Invoke-DesktopManageRequest $session 'players/1/partitions/status').json }
     catch {
@@ -16,13 +24,10 @@ try {
         @{found=$false;source='live'} | ConvertTo-Json -Compress
         return
     }
-    $troop = $null
-    try { $troop = (Invoke-DesktopManageRequest $session 'players/1/partitions/troop').json }
-    catch { [Console]::Error.WriteLine('未能读取实时干员列表；可停服后查看快照。') }
+    $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory')
+    $troop = $parts['troop']
     $chars = $troop.chars
-    $inventory = $null
-    try { $inventory = (Invoke-DesktopManageRequest $session 'players/1/partitions/inventory').json }
-    catch { [Console]::Error.WriteLine('未能读取实时仓库；可停服后查看快照。') }
+    $inventory = $parts['inventory']
     $items = if ($null -ne $inventory) {
         ,@(
             $inventory.PSObject.Properties | Where-Object { $_.Value -is [ValueType] -and [long]$_.Value -gt 0 } |
@@ -73,25 +78,11 @@ try {
             }
         }
     )
-    $building = $null
-    try { $building = (Invoke-DesktopManageRequest $session 'players/1/partitions/buildingOverview').json }
-    catch { [Console]::Error.WriteLine('未能读取实时基建状态。') }
-    $rogue = $null
-    try { $rogue = (Invoke-DesktopManageRequest $session 'players/1/partitions/rlv2Overview').json }
-    catch { [Console]::Error.WriteLine('未能读取实时集成战略状态。') }
-    $shopStatus = $null
-    try { $shopStatus = (Invoke-DesktopManageRequest $session 'players/1/partitions/shop').json }
-    catch { [Console]::Error.WriteLine('未能读取实时商店状态。') }
-    $savedReplays = $null
-    try {
-        $reply = Invoke-DesktopManageRequest $session 'players/1/partitions/replayIndex'
-        $savedReplays = @($reply.json | Where-Object { $null -ne $_ })
-    } catch { [Console]::Error.WriteLine('未能读取实时录像索引。') }
-    $drawHistory = $null
-    try {
-        $historyReply = Invoke-DesktopManageRequest $session 'players/1/partitions/gachaHistory'
-        $drawHistory = @($historyReply.json | Where-Object { $null -ne $_ })
-    } catch { [Console]::Error.WriteLine('未能读取实时寻访记录。') }
+    $building = $parts['buildingOverview']
+    $rogue = $parts['rlv2Overview']
+    $shopStatus = $parts['shop']
+    $savedReplays = if ($parts.ContainsKey('replayIndex')) { ,@($parts['replayIndex']) }
+    $drawHistory = if ($parts.ContainsKey('gachaHistory')) { ,@($parts['gachaHistory']) }
     [ordered]@{
         found=$true; source='live'; uid='1'; name=$status.nickName; level=$status.level;
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;

@@ -537,7 +537,7 @@ impl Desktop {
                         cmd,
                         backend::report_dir(&self.repo, "save-template")?,
                         Report::OnSuccess(Self::apply_save_overview),
-                    )));
+                    ).with_read_timeout(std::time::Duration::from_secs(12))));
                 }
                 let path = self.profiles.active().snapshot_path(&self.repo);
                 if !path.try_exists()? {
@@ -559,7 +559,7 @@ impl Desktop {
                 cmd,
                 backend::report_dir(&self.repo, "save-overview")?,
                 Report::OnSuccess(Self::apply_save_overview),
-            )))
+            ).with_read_timeout(std::time::Duration::from_secs(12))))
         })();
         match cmd {
             Ok(None) => {}
@@ -916,7 +916,7 @@ impl Desktop {
                 cx,
                 "存档内容",
                 if relevant && self.tasks.busy() {
-                    "正在读取…".to_owned()
+                    "正在读取存档…".to_owned()
                 } else if relevant && !self.tasks.status.is_empty() {
                     self.tasks.status.clone()
                 } else {
@@ -976,26 +976,33 @@ impl Desktop {
                     .collect();
                 let (page, pages) = page_bounds(lib.item_page, matches.len());
                 card(cx, "仓库", source)
-                    .child(div().w_full().child(Input::new(&lib.item_query).w_full()))
-                    .child(picker(
-                        "save-item-kind",
-                        format!("种类：{} ▾", lib.item_kind.as_deref().unwrap_or("全部")),
-                        std::iter::once((None, "全部种类".to_owned()))
-                            .chain(
-                                items
-                                    .iter()
-                                    .map(|item| item_kind(label(&lib.catalog.item_types, &item.id)))
-                                    .collect::<std::collections::BTreeSet<_>>()
-                                    .into_iter()
-                                    .map(|kind| (Some(kind.to_owned()), kind.to_owned())),
-                            )
-                            .collect(),
-                        lib.item_kind.clone(),
-                        cx,
-                        |lib, kind| {
-                            lib.item_kind = kind;
-                            lib.item_page = 0;
-                        },
+                    .child(
+                        div().flex().flex_col().items_start().gap_1()
+                            .child(div().text_sm().text_color(p.muted).child("搜索物品"))
+                            .child(
+                                div().w(px(300.)).max_w_full().flex_none().child(
+                                    Input::new(&lib.item_query).w(px(300.)).max_w_full().cleanable(true),
+                                ),
+                            ),
+                    )
+                    .child(div().flex().flex_wrap().gap_2().children(
+                        std::iter::once(None)
+                            .chain(items.iter()
+                                .map(|item| item_kind(label(&lib.catalog.item_types, &item.id)))
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter().map(Some))
+                            .enumerate()
+                            .map(|(index, kind)| {
+                                let pick = Button::new(("save-item-kind", index))
+                                    .label(kind.unwrap_or("全部种类"));
+                                let pick = if lib.item_kind.as_deref() == kind { pick.primary() } else { pick };
+                                pick.on_click(cx.listener(move |ui, _, _, cx| {
+                                    let lib = &mut ui.saves.library;
+                                    lib.item_kind = kind.map(str::to_owned);
+                                    lib.item_page = 0;
+                                    cx.notify();
+                                }))
+                            }),
                     ))
                     .child(self.save_page_controls(
                         Tab::Items,
