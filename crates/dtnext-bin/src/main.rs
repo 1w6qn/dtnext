@@ -10,6 +10,7 @@ mod listeners;
 mod version_test_account;
 mod management;
 mod resources;
+mod save_overview;
 
 fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<'_>, time: i64)
     -> Option<dtnext_net::assets::history::Selection<'a>>
@@ -47,6 +48,12 @@ async fn launcher_input_closed(enabled: bool) {
 #[derive(Debug, Parser)]
 #[command(name = "dtnext", version, about = "DoctorateNext game server (M1)")]
 struct Args {
+    /// 只读指定 redb 快照中的玩家概览；不启动服务或重放 WAL。
+    #[arg(long, conflicts_with_all = ["config", "listen", "seed_save", "package", "history_activity", "prepare_resources"])]
+    inspect_save_snapshot: Option<std::path::PathBuf>,
+    /// 快照概览的玩家 UID（桌面共用存档使用 1）。
+    #[arg(long, requires = "inspect_save_snapshot")]
+    snapshot_uid: Option<String>,
     /// 配置文件路径（TOML）；缺省使用内置默认值
     #[arg(long, short = 'c')]
     config: Option<String>,
@@ -164,6 +171,9 @@ fn with_custom_content(package: dtnext_data::Package, custom_content_path: Optio
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    if let Some(path) = &args.inspect_save_snapshot {
+        return save_overview::print_snapshot(path, args.snapshot_uid.as_deref().unwrap_or("1"));
+    }
     let mut cfg = match &args.config {
         Some(path) => {
             let text = std::fs::read_to_string(path)

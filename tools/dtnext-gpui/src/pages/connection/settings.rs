@@ -43,14 +43,20 @@ impl Desktop {
                     [
                         ("maint-server", "服务端", Page::Server),
                         ("maint-resources", "本机资源", Page::Releases),
-                        ("maint-saves", "存档管理", Page::Backups),
+                        ("maint-saves", "存档与备份", Page::Backups),
                         ("maint-client", "客户端与插件", Page::Client),
                         ("maint-versions", "构建版本", Page::Versions),
                         ("maint-build", "项目维护", Page::Maintenance),
                     ]
                     .map(|(id, title, page)| {
                         button(id, title, false, true)
-                            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)))
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                if page == Page::Backups {
+                                    ui.open_save_overview(cx);
+                                } else {
+                                    ui.navigate(page, cx);
+                                }
+                            }))
                     }),
                 ),
             ),
