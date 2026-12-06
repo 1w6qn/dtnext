@@ -18,7 +18,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,9 +32,17 @@ pub(crate) struct TaskCommand {
     directory: PathBuf,
     output: Output,
     cancellation: Cancellation,
+    timeout: Option<Duration>,
 }
 
 impl TaskCommand {
+    pub fn with_read_timeout(mut self, timeout: Duration) -> Self {
+        if self.cancellation == Cancellation::Allowed {
+            self.timeout = Some(timeout);
+        }
+        self
+    }
+
     pub fn with_report(mut self, report: Report) -> Self {
         self.output = Output::Json(report);
         self
@@ -46,6 +54,7 @@ impl TaskCommand {
             directory,
             output: Output::Json(report),
             cancellation: Cancellation::Allowed,
+            timeout: None,
         }
     }
 
@@ -55,6 +64,7 @@ impl TaskCommand {
             directory,
             output: Output::Json(Report::Preview),
             cancellation: Cancellation::WaitForReceipt,
+            timeout: None,
         }
     }
 
@@ -64,6 +74,7 @@ impl TaskCommand {
             directory,
             output: Output::BuildLog,
             cancellation: Cancellation::Allowed,
+            timeout: None,
         }
     }
 }
@@ -175,7 +186,7 @@ impl Tasks {
             return false;
         }
         let path = spec.directory.join(spec.output.file_name());
-        let job = spawn_process(spec.command, path.clone(), spec.cancellation);
+        let job = spawn_process(spec.command, path.clone(), spec.cancellation, spec.timeout);
         self.running = Some(Running {
             job,
             path,
@@ -268,7 +279,12 @@ impl Drop for Job {
     }
 }
 
-fn spawn_process(mut cmd: Command, stdout_file: PathBuf, policy: Cancellation) -> Job {
+fn spawn_process(
+    mut cmd: Command,
+    stdout_file: PathBuf,
+    policy: Cancellation,
+    timeout: Option<Duration>,
+) -> Job {
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
@@ -307,9 +323,22 @@ fn spawn_process(mut cmd: Command, stdout_file: PathBuf, policy: Cancellation) -
                     }
                 }
             });
+            let started = Instant::now();
+            let mut timed_out = false;
             let status = loop {
                 if let Some(status) = process.try_wait()? {
                     break Some(status);
+                }
+                if timeout.is_some_and(|limit| started.elapsed() >= limit) {
+                    // Only bounded read-only tools opt in; never interrupt a state mutation.
+                    if let Err(error) = process.kill() {
+                        if process.try_wait()?.is_none() {
+                            return Err(error).context("读取超时，无法停止本次读取进程");
+                        }
+                    }
+                    process.wait()?;
+                    timed_out = true;
+                    break None;
                 }
                 if worker_cancel.load(Ordering::Relaxed) {
                     #[cfg(windows)]
@@ -338,6 +367,9 @@ fn spawn_process(mut cmd: Command, stdout_file: PathBuf, policy: Cancellation) -
                 thread::sleep(Duration::from_millis(120));
             };
             let _ = drain.join();
+            if timed_out {
+                anyhow::bail!("读取超时；请确认本机服务已就绪，再点「刷新存档」。");
+            }
             Ok(status)
         })();
         let _ = tx.send(match result {

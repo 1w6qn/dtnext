@@ -50,3 +50,35 @@ function Invoke-DesktopManageRequest($Session, [string]$Route, [hashtable]$Paylo
         } finally { $response.Dispose() }
     } finally { $request.Dispose() }
 }
+
+# Use only for independent small read-only projections from the bound local server.
+function Invoke-DesktopManageReads($Session, [string[]]$Keys) {
+    if ($Keys.Count -gt 8 -or ($Keys | Where-Object { $_ -notmatch '^[A-Za-z0-9]+$' })) {
+        throw '无效的存档查询列表。'
+    }
+    if (-not (Test-DesktopListener $Session.Port $Session.ProcessId)) { throw '本窗口的服务已停止。' }
+    $pending = [ordered]@{}
+    $out = @{}
+    foreach ($key in $Keys) {
+        if (-not $pending.Contains($key)) {
+            $pending[$key] = $Session.Client.GetAsync("players/1/partitions/$key")
+        }
+    }
+    foreach ($key in $pending.Keys) {
+        try {
+            $reply = $pending[$key].GetAwaiter().GetResult()
+            try {
+                if ($reply.IsSuccessStatusCode) {
+                    $body = $reply.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+                    if ($body.ok -eq $true -and $body.data.key -ceq $key -and $body.data.uid -ceq '1') {
+                        $out[$key] = $body.data.json
+                    }
+                }
+            } finally { $reply.Dispose() }
+        } catch {
+            [Console]::Error.WriteLine("存档分区未能读取：$key")
+        }
+    }
+    if (-not (Test-DesktopListener $Session.Port $Session.ProcessId)) { throw '请求期间服务已停止。' }
+    return ,$out
+}
