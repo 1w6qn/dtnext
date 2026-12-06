@@ -192,6 +192,11 @@ impl Desktop {
         cx.notify();
     }
 
+    pub(crate) fn open_server_overview(&mut self, cx: &mut Context<Self>) {
+        self.navigate(Page::Server, cx);
+        self.select_server_tab(ServerTab::Overview, cx);
+    }
+
     pub(crate) fn open_server_settings(&mut self, cx: &mut Context<Self>) {
         self.navigate(Page::Server, cx);
         self.select_server_tab(ServerTab::Settings, cx);
@@ -247,7 +252,7 @@ impl Desktop {
                             !busy
                                 && service.is_none_or(|s| !s.stopping)
                                 && (service.is_some()
-                                    || self.releases.get(self.selected).is_some()),
+                                    || (self.external_server.is_none() && self.releases.get(self.selected).is_some())),
                         )
                         .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))),
                     )
@@ -268,7 +273,9 @@ impl Desktop {
                     .flex_none()
                     .text_sm()
                     .text_color(p.muted)
-                    .child(self.service_status.clone()),
+                    .child(if self.external_server.is_some() && self.service.is_none() {
+                        "已有本机服务 · 只读接入".into()
+                    } else { self.service_status.clone() }),
             )
             .child(
                 div()
@@ -335,6 +342,7 @@ impl Desktop {
                 ))
         };
         card(cx, "本机服务", "只管理由当前窗口启动的服务。")
+            .child(self.render_local_status_details())
             .child(summary)
             .when_some(service, |d, s| {
                 d.child(
@@ -344,7 +352,7 @@ impl Desktop {
                         .child(path_text(&s.work)),
                 )
             })
-            .when(service.is_none(), |d| {
+            .when(service.is_none() && self.external_server.is_none(), |d| {
                 d.child(
                     div()
                         .text_sm()

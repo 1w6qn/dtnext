@@ -94,6 +94,8 @@ pub struct LocalService {
     pub game_port: u16,
     pub stopping: bool,
     pub writable: bool,
+    pub client_version: String,
+    pub resource_version: String,
 }
 impl LocalService {
     pub fn start(
@@ -219,6 +221,8 @@ health_public = true
             game_port: game,
             stopping: false,
             writable,
+            client_version: release.client.clone(),
+            resource_version: release.assets.clone(),
         })
     }
     pub(crate) fn manage_command(
@@ -239,6 +243,17 @@ health_public = true
             .arg("-ServiceWork")
             .arg(crate::path_text(&self.work));
         Ok(cmd)
+    }
+
+    pub(crate) fn status_probe(&self) -> crate::service_status::Probe {
+        #[cfg(windows)]
+        use std::os::windows::io::AsHandle;
+        crate::service_status::Probe {
+            game: self.game_port, manage: self.manage_port,
+            expected_pc: self.client_version.clone(), expected_resource: self.resource_version.clone(),
+            #[cfg(windows)]
+            process: self.process.as_handle().try_clone_to_owned().ok(),
+        }
     }
 
     pub fn id(&self) -> u32 {

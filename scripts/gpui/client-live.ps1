@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$GameDir)
+param([string]$GameDir, [switch]$ConnectionOnly)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 trap { [Console]::Error.WriteLine('DTNEXT-ERROR ' + $_.Exception.Message); exit 1 }
@@ -87,7 +87,7 @@ elseif ($client) {
                 $runtime.battle = [ordered]@{frame=$state['battle']['frame'];seconds=$state['battle']['time'];paused=$state['battle']['paused'];finished=$state['battle']['finished']}
             }
         } catch { $runtime.reason = '实时状态接口未返回；仍可查看文件日志' }
-        if ($runtime.state -eq 'ready') {
+        if ($runtime.state -eq 'ready' -and -not $ConnectionOnly) {
             try {
                 $unity = Invoke-ClientBridge -BridgeExe $cli -TimeoutSeconds 2 -Request @{op='events';name='unity-log';limit=80}
                 $unityEvents = @(foreach ($e in $unity['events']) {
@@ -109,7 +109,7 @@ elseif ($client) {
     }
 }
 $temps = @((Join-Path $repo 'tmp/temp'),(Join-Path $repo 'tmp/gpui-build'),(Join-Path $env:LOCALAPPDATA 'Temp'))
-$logs = @(
+$logs = @(if (-not $ConnectionOnly) {
     (Read-Log 'unity' 'Unity 当前日志' @((Join-Path $gameData 'Player.log')))
     (Read-Log 'previous' 'Unity 上次运行' @((Join-Path $gameData 'Player-prev.log')))
     (Read-Log 'loader' '桥加载器' @($temps | ForEach-Object { Join-Path $_ 'dtnext-il2cpp-loader.log' }))
@@ -117,7 +117,7 @@ $logs = @(
     (Read-Log 'download' 'SDK 下载日志' @((Join-Path $gameData 'sdklogs/HGDownloadLog.log')))
     [ordered]@{id='events';label='Unity 实时事件';available=$runtime.state -eq 'ready';updated=$null;info=$eventState;lines=$unityEvents}
     [ordered]@{id='network';label='本机网络摘要';available=$runtime.state -eq 'ready';updated=$null;info=$networkState;lines=$networkRows}
-)
+})
 $sampledAt = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 $version = if ($game) { try { Get-DesktopClientVersion $game } catch {} }
 [ordered]@{schema=1;sampledAt=$sampledAt;running=$null -ne $client;pid=$(if ($client) { $client.Id });version=$version;runtime=$runtime;logs=$logs} | ConvertTo-Json -Depth 8 -Compress

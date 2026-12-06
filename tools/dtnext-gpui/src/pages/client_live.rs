@@ -13,6 +13,8 @@ pub(crate) struct ClientLive {
     snapshot: Option<Snapshot>,
     source: Option<String>,
     problems_only: bool,
+    observed_pid: Option<u32>,
+    observed: Option<Snapshot>,
 }
 
 #[derive(Deserialize)]
@@ -62,7 +64,73 @@ struct Log {
 }
 
 impl Desktop {
-    fn refresh_client_live(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn observe_running_client(&mut self, cx: &mut Context<Self>) {
+        let Some((pid, path)) = self.inspected_running_client(cx) else {
+            self.client_live.observed = None;
+            self.client_live.observed_pid = None;
+            return;
+        };
+        if self.client_live.observed_pid == Some(pid) { return; }
+        self.client_live.observed_pid = Some(pid);
+        self.client_live.observed = None;
+        let repo = self.repo.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |weak, cx| {
+            loop {
+                let Ok(Some(visible)) = weak.update(cx, |ui, cx| {
+                    (ui.client_live.observed_pid == Some(pid)
+                        && ui.inspected_running_client(cx).is_some_and(|(id, _)| id == pid))
+                        .then_some(matches!(ui.page, Page::Launch | Page::Client))
+                }) else { break; };
+                if visible {
+                    let (repo, path) = (repo.clone(), path.clone());
+                    let state = executor.spawn(async move {
+                        let mut cmd = backend::desktop_script(&repo, "gpui/client-live.ps1").ok()?;
+                        let out = cmd.arg("-ConnectionOnly").arg("-GameDir").arg(path).output().ok()?;
+                        if !out.status.success() || out.stdout.len() > 16384 { return None; }
+                        let state: Snapshot = serde_json::from_slice(&out.stdout).ok()?;
+                        (state.schema == 1).then_some(state)
+                    }).await;
+                    let Ok(keep) = weak.update(cx, |ui, cx| {
+                        if ui.client_live.observed_pid != Some(pid) { return false; }
+                        if state.as_ref().is_some_and(|s| !s.running && s.pid.is_none()
+                            && s.runtime.reason.as_deref() == Some("游戏未运行")) {
+                            ui.clear_ended_client(pid);
+                            ui.client_live.observed = None;
+                            ui.client_live.observed_pid = None;
+                            if ui.page == Page::Launch {
+                                ui.inspect_client(cx);
+                            }
+                            cx.notify();
+                            return false;
+                        }
+                        ui.client_live.observed = state.filter(|s| s.running && s.pid == Some(pid));
+                        cx.notify();
+                        true
+                    }) else { break; };
+                    if !keep { break; }
+                }
+                executor.timer(std::time::Duration::from_secs(12)).await;
+            }
+        }).detach();
+    }
+
+    pub(crate) fn running_client_status(&self, cx: &gpui::App) -> Option<String> {
+        let (pid, _) = self.inspected_running_client(cx)?;
+        let state = self.client_live.observed.as_ref().filter(|s| s.pid == Some(pid));
+        let connection = state.and_then(|s| s.runtime.connection.as_ref());
+        if let Some(c) = connection.filter(|c| c.enabled == Some(true)) {
+            let server = if c.remote == Some(true) { "第三方服" } else { "本机私服" };
+            return Some(match c.synced {
+                Some(true) => format!("当前游戏 · 已同步{server}"),
+                _ if c.ready == Some(true) => format!("当前游戏 · {server}未同步"),
+                _ => format!("当前游戏 · {server}未就绪"),
+            });
+        }
+        Some("已识别运行中的游戏 · 只读".into())
+    }
+
+    pub(crate) fn refresh_client_live(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() || self.page != Page::Client { return; }
         let input = self.value(Field::GameDir, cx);
         let game = self.launch.checked_directory(&input).unwrap_or_else(|| input.clone());
@@ -83,6 +151,13 @@ impl Desktop {
         let snapshot: Snapshot = serde_json::from_value(value.clone()).context("客户端快照格式无效")?;
         ensure!(snapshot.schema == 1 && snapshot.logs.len() <= 12
             && snapshot.logs.iter().all(|log| log.lines.len() <= 100), "客户端快照超出支持范围");
+        if let Some(pid) = self.client_live.observed_pid {
+            if !snapshot.running && snapshot.runtime.reason.as_deref() == Some("游戏未运行") {
+                self.clear_ended_client(pid);
+                self.client_live.observed_pid = None;
+                self.client_live.observed = None;
+            }
+        }
         self.client_live.snapshot = Some(snapshot);
         Ok(vec!["已读取客户端诊断快照。".into()])
     }
