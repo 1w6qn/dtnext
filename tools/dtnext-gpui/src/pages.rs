@@ -10,5 +10,7 @@ pub(crate) mod solver;
 mod tools;
 pub(crate) mod versions;
 pub(crate) mod client_live;
+mod client_preview;
+mod client_preview_win;
 pub(crate) mod remote_launch;
 pub(crate) mod story;

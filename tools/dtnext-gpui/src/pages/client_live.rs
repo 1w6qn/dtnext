@@ -15,6 +15,8 @@ pub(crate) struct ClientLive {
     problems_only: bool,
     observed_pid: Option<u32>,
     observed: Option<Snapshot>,
+    preview: Option<gpui::WindowHandle<gpui_component::Root>>,
+    preview_error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +160,43 @@ impl Desktop {
         }
         self.client_live.snapshot = Some(snapshot);
         Ok(vec!["已读取客户端诊断快照。".into()])
+    }
+
+    pub(crate) fn launch_preview_error(&self) -> Option<String> {
+        self.client_live.preview_error.clone()
+    }
+
+    pub(crate) fn open_live_preview(&mut self, cx: &mut Context<Self>) {
+        self.client_live.preview_error = None;
+        if let Some(existing) = self.client_live.preview {
+            if existing.update(cx, |_, window, _| window.activate_window()).is_ok() {
+                return;
+            }
+        }
+        let result = self.inspected_running_client(cx)
+            .context("未检测到游戏；请先启动客户端并重新检测")
+            .and_then(|(pid, dir)| super::client_preview::open(pid, std::path::Path::new(&dir), cx));
+        match result {
+            Ok(window) => self.client_live.preview = Some(window),
+            Err(error) => self.client_live.preview_error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn render_client_preview_entry(&self, cx: &mut Context<Self>) -> Div {
+        let detected = self.inspected_running_client(cx).is_some();
+        card(cx, "游戏画面", if detected { "实时预览已运行的客户端，默认只看不操作。" }
+            else { "启动游戏后检测客户端，即可打开预览。" })
+            .child(div().flex().flex_wrap().gap_2().child(
+                button("game-preview-open", "打开画面", true, detected)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_live_preview(cx)))
+            ).when(!detected, |d| d.child(
+                button("game-preview-inspect", "检测客户端", false, !self.tasks.busy())
+                    .on_click(cx.listener(|ui, _, _, cx| ui.inspect_client(cx)))
+            )))
+            .when_some(self.client_live.preview_error.clone(), |d, error| d.child(
+                div().text_sm().text_color(self.appearance.palette().danger).child(error)
+            ))
     }
 
     pub(crate) fn render_client_live(&self, cx: &mut Context<Self>) -> Div {
