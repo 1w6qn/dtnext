@@ -57,6 +57,18 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     let status = read("status")?;
     let troop = read("troop")?;
     let inventory = read("inventory")?;
+    println!("{}", project(&status, &troop, &inventory, "snapshot", uid, json!(seq)));
+    Ok(())
+}
+
+pub fn print_maxed_template(path: &Path) -> Result<()> {
+    let package = dtnext_data::Package::open(path)?;
+    let seed = dtnext_rules::version_test_save(&package, 0)?;
+    println!("{}", project(&seed["status"], &seed["troop"], &seed["inventory"], "template", "1", Value::Null));
+    Ok(())
+}
+
+fn project(status: &Value, troop: &Value, inventory: &Value, source: &str, uid: &str, seq: Value) -> Value {
     let roster = troop["chars"].as_object();
     let items: Vec<_> = inventory
         .as_object()
@@ -103,10 +115,8 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
             }))
         })
         .collect();
-    println!(
-        "{}",
-        json!({
-            "found": true, "source": "snapshot", "snapshotSeq": seq, "uid": uid,
+    json!({
+            "found": true, "source": source, "snapshotSeq": seq, "uid": uid,
             "name": status["nickName"].as_str(), "level": status["level"].as_i64(),
             "gold": status["gold"].as_i64(), "orundum": status["diamondShard"].as_i64(),
             "ap": status["ap"].as_i64(), "stage": status["mainStageProgress"].as_str(),
@@ -115,7 +125,5 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
             "socialPoint": status["socialPoint"].as_i64(), "recruitLicense": status["recruitLicense"].as_i64(),
             "items": if inventory.is_object() { Some(items) } else { None },
             "squads": if troop.is_object() { Some(squads) } else { None },
-        })
-    );
-    Ok(())
+    })
 }

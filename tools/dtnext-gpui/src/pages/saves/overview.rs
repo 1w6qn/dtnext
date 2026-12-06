@@ -214,6 +214,16 @@ impl Desktop {
                     .arg(path_text(&service.work));
                 cmd
             } else {
+                let slot = self.profiles.active();
+                if slot.template.maxed() && !slot.work_dir(&self.repo).try_exists()? {
+                    let mut cmd = backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])?;
+                    cmd.arg("--preview-maxed-save").arg(path_text(&self.release()?.package));
+                    return Ok(Some(TaskCommand::json(
+                        cmd,
+                        backend::report_dir(&self.repo, "save-template")?,
+                        Report::OnSuccess(Self::apply_save_overview),
+                    )));
+                }
                 let path = self.profiles.active().snapshot_path(&self.repo);
                 if !path.try_exists()? {
                     self.saves.library.overview = Some(Overview::default());
@@ -245,7 +255,9 @@ impl Desktop {
 
     fn apply_save_overview(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
         let overview: Overview = serde_json::from_value(result.clone())?;
-        let info = if overview.found {
+        let info = if overview.source == "template" {
+            "满配开局预览已生成，尚未写入存档"
+        } else if overview.found {
             "存档已读取"
         } else {
             "新存档 · 尚未开始"
@@ -543,10 +555,10 @@ impl Desktop {
         if !v.found {
             return card(cx, "尚未开始", "此档暂无玩家进度。开始游戏后会在此显示。");
         }
-        let source = if v.source == "live" {
-            "实时 · 只读"
-        } else {
-            "上次保存 · 只读"
+        let source = match v.source.as_str() {
+            "live" => "实时 · 只读",
+            "template" => "满配开局预览 · 首次启动才会写入存档",
+            _ => "上次保存 · 只读",
         };
         match lib.tab {
             Tab::Status => card(
