@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use dtnext_data::Package;
 use reqwest::blocking::Client;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-use super::{nonnegative_integer, Session};
+use super::{Session, nonnegative_integer};
 
 /// 内容包里当前开放的一个寻访池。
 pub(crate) struct Pool {
@@ -154,23 +154,8 @@ pub(crate) fn fetch(
     if !pools.is_empty() {
         let mut details = Map::new();
         for pool_id in pools {
-            let value = session.post(
-                client,
-                "/gacha/getPoolDetail",
-                json!({ "poolId": pool_id, "gachaObjGroupType": 0 }),
-            )?;
-            if let Some(group) = value.get("gachaObjGroupType") {
-                if nonnegative_integer(group) != Some(0) {
-                    bail!("官服卡池 {pool_id} 返回尚未支持的 gachaObjGroupType");
-                }
-            }
-            let detail = value
-                .get("detailInfo")
-                .filter(|value| {
-                    value.is_object() && value.get("availCharInfo").is_some_and(Value::is_object)
-                })
-                .with_context(|| format!("官服卡池 {pool_id} 缺少有效 detailInfo/availCharInfo"))?;
-            details.insert(pool_id, detail.clone());
+            let detail = pool_detail(client, &mut session, &pool_id)?;
+            details.insert(pool_id, detail);
         }
         resources.insert(
             "gacha/gacha_detail_table.json".to_owned(),
@@ -178,4 +163,23 @@ pub(crate) fn fetch(
         );
     }
     Ok(resources)
+}
+
+pub(super) fn pool_detail(client: &Client, session: &mut Session, pool_id: &str) -> Result<Value> {
+    let value = session.post(
+        client,
+        "/gacha/getPoolDetail",
+        json!({ "poolId": pool_id, "gachaObjGroupType": 0 }),
+    )?;
+    if value
+        .get("gachaObjGroupType")
+        .is_some_and(|group| nonnegative_integer(group) != Some(0))
+    {
+        bail!("官服卡池 {pool_id} 返回尚未支持的 gachaObjGroupType");
+    }
+    value
+        .get("detailInfo")
+        .filter(|detail| detail.get("availCharInfo").is_some_and(Value::is_object))
+        .cloned()
+        .with_context(|| format!("官服卡池 {pool_id} 缺少有效 detailInfo/availCharInfo"))
 }

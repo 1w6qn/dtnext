@@ -4,18 +4,18 @@
 //! "base_url": "https://ak-gs-gf.hypergryph.com" }`，`base_url` 可省略。
 //! 传输结果不确定时留下 `pending_seqnum`，要求用户重新登录，绝不自动重放旧序号。
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
-use reqwest::blocking::Client;
-use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE};
+use anyhow::{Context, Result, bail};
 use reqwest::Url;
-use serde_json::{json, Value};
+use reqwest::blocking::Client;
+use reqwest::header::{HeaderValue, USER_AGENT as USER_AGENT_HEADER};
+use serde_json::{Value, json};
 
 use super::{
-    nonnegative_integer, GAME_API, MAX_RESPONSE_BYTES, MAX_SESSION_BYTES, UNITY_VERSION, USER_AGENT,
+    GAME_API, MAX_RESPONSE_BYTES, MAX_SESSION_BYTES, USER_AGENT, nonnegative_integer, request,
 };
 
 struct SessionLock {
@@ -30,10 +30,11 @@ pub(crate) struct Session {
     secret: HeaderValue,
     seqnum: u64,
     _lock: SessionLock,
+    published: bool,
 }
 
 impl Session {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    fn lock(path: &Path) -> Result<SessionLock> {
         let name = path
             .file_name()
             .context("官服会话路径缺少文件名")?
@@ -49,7 +50,11 @@ impl Session {
         fs2::FileExt::try_lock_exclusive(&lock_file)
             .context("无法独占官服会话；该会话正被其它进程使用")?;
         // OS 文件锁随句柄关闭自动释放，进程崩溃不需要手工删除锁文件。
-        let lock = SessionLock { _file: lock_file };
+        Ok(SessionLock { _file: lock_file })
+    }
+
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let lock = Self::lock(path)?;
         let mut bytes = Vec::new();
         File::open(path)
             .context("读取官服会话文件失败")?
@@ -60,11 +65,22 @@ impl Session {
             bail!("官服会话文件超过 64 KiB");
         }
         let document: Value = serde_json::from_slice(&bytes).context("官服会话不是有效 JSON")?;
+        Self::from_document(path, document, lock, true)
+    }
+
+    pub(crate) fn new_login(path: &Path, document: Value) -> Result<Self> {
+        Self::from_document(path, document, Self::lock(path)?, false)
+    }
+
+    fn from_document(
+        path: &Path,
+        document: Value,
+        lock: SessionLock,
+        published: bool,
+    ) -> Result<Self> {
         let object = document.as_object().context("官服会话必须是 JSON 对象")?;
         if object.contains_key("pending_seqnum") {
-            bail!(
-                "官服会话有未确认请求；请重新登录以取得新的 uid/secret/seqnum 后再同步"
-            );
+            bail!("官服会话有未确认请求；请重新登录以取得新的 uid/secret/seqnum 后再同步");
         }
         let uid = object
             .get("uid")
@@ -113,77 +129,36 @@ impl Session {
             secret,
             seqnum,
             _lock: lock,
+            published,
         })
     }
 
-    /// 写入一份新会话（登录产物）；旧文件的权限沿用，便于收紧到仅本机可读。
-    pub(crate) fn write(path: &Path, document: &Value) -> Result<()> {
-        let name = path.file_name().context("官服会话路径缺少文件名")?;
-        let temporary = path.with_file_name(format!(
-            "{}.{}.tmp",
-            name.to_string_lossy(),
-            std::process::id()
-        ));
-        let bytes = serde_json::to_vec_pretty(document).context("编码官服会话失败")?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .context("创建官服会话临时文件失败；确认是否遗留同名 .tmp 文件")?;
-        let result = (|| {
-            if let Ok(meta) = fs::metadata(path) {
-                file.set_permissions(meta.permissions())?;
-            }
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temporary, path)?;
-            Ok::<(), anyhow::Error>(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result.context("写入官服会话失败")
+    pub(crate) fn document(&self) -> &Value {
+        &self.document
+    }
+
+    pub(crate) fn publish(&mut self) -> Result<()> {
+        super::storage::write_json(&self.path, &self.document).context("写入官服会话失败")?;
+        self.published = true;
+        Ok(())
     }
 
     fn save(&self) -> Result<()> {
-        let name = self.path.file_name().context("官服会话文件名缺失")?;
-        let temporary = self.path.with_file_name(format!(
-            "{}.{}.tmp",
-            name.to_string_lossy(),
-            std::process::id()
-        ));
-        let bytes = serde_json::to_vec_pretty(&self.document).context("编码官服会话失败")?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .context("创建官服会话临时文件失败；确认是否遗留同名 .tmp 文件")?;
-        let result = (|| {
-            file.set_permissions(fs::metadata(&self.path)?.permissions())?;
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temporary, &self.path)?;
-            Ok::<(), anyhow::Error>(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
+        // 未启用的新会话在失败时直接丢弃，不会被其他命令打开或重放。
+        if self.published {
+            super::storage::write_json(&self.path, &self.document).context("持久化官服序号失败")?;
         }
-        result.context("持久化官服序号失败；停止同步，未发布资源")
+        Ok(())
     }
 
     pub(crate) fn post(&mut self, client: &Client, path: &str, body: Value) -> Result<Value> {
         let reserved = self.seqnum.checked_add(1).context("官服 seqnum 已溢出")?;
-        let request = client
-            .post(self.base_url.join(path).context("官服端点 URL 非法")?)
+        let url = self.base_url.join(path).context("官服端点 URL 非法")?;
+        let request = request(client, url.as_str())
             .header("uid", self.uid.clone())
             .header("secret", self.secret.clone())
             .header("seqnum", self.seqnum.to_string())
-            .header("X-Unity-Version", UNITY_VERSION)
-            .header(USER_AGENT, USER_AGENT)
-            .header(CONTENT_TYPE, "application/json")
-            .header(ACCEPT, "*/*")
+            .header(USER_AGENT_HEADER, USER_AGENT)
             .body(serde_json::to_vec(&body)?)
             .build()
             .with_context(|| format!("构造官服请求失败：{path}"))?;
