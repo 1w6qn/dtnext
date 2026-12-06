@@ -73,6 +73,12 @@ try {
             }
         }
     )
+    $building = $null
+    try { $building = (Invoke-DesktopManageRequest $session 'players/1/partitions/buildingOverview').json }
+    catch { [Console]::Error.WriteLine('未能读取实时基建状态。') }
+    $rogue = $null
+    try { $rogue = (Invoke-DesktopManageRequest $session 'players/1/partitions/rlv2Overview').json }
+    catch { [Console]::Error.WriteLine('未能读取实时集成战略状态。') }
     $shopStatus = $null
     try { $shopStatus = (Invoke-DesktopManageRequest $session 'players/1/partitions/shop').json }
     catch { [Console]::Error.WriteLine('未能读取实时商店状态。') }
@@ -91,6 +97,6 @@ try {
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;
-        operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus
+        operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus; rogue=$rogue; building=$building
     } | ConvertTo-Json -Compress -Depth 8
 } finally { $session.Client.Dispose() }

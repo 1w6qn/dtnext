@@ -11,6 +11,7 @@ use crate::workshop_synth::{SeededRng, WorkshopRng};
 use crate::RuleError;
 
 mod event_kind;
+pub mod inspection;
 pub mod map;
 pub mod pools;
 mod push;

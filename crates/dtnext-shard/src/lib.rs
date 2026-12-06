@@ -5667,6 +5667,11 @@ impl ShardWorker {
             ControlRequest::EditSquad { uid, now, squad_id, edit, reply } => {
                 let _ = reply.send(self.control_edit_squad(&uid, now, squad_id, edit));
             }
+            ControlRequest::EditBuildingRoom { uid, now, edit, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_edit_building_room(&uid, now, edit));
+                }
+            }
             ControlRequest::BuildingFastForward { uid, now, edit, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.control_building_fast_forward(&uid, now, edit));
@@ -5753,6 +5758,7 @@ impl ShardWorker {
         if !self.known_player(uid).map_err(|err| ControlError::new(err.to_string()))? {
             return Ok(ControlReply::Partition(None));
         }
+        let package = (key == "buildingOverview").then(|| self.resources.package.clone()).flatten();
         let player = self
             .player_mut(uid)
             .map_err(|err| ControlError::new(format!("load player {uid}: {err:#}")))?;
@@ -5763,6 +5769,22 @@ impl ShardWorker {
             if bytes.len() > 1024 * 1024 {
                 return Err(ControlError::new("gacha history too large"));
             }
+            return Ok(ControlReply::Partition(Some(bytes)));
+        }
+        if key == "buildingOverview" {
+            let building = player.player.get(&["building"]).unwrap_or_default();
+            let bytes = serde_json::to_vec(&dtnext_rules::base_inspection::project(
+                &building, package.as_deref(),
+            )).map_err(|error| ControlError::new(error.to_string()))?;
+            if bytes.len() > 240 * 1024 {
+                return Err(ControlError::new("building overview too large"));
+            }
+            return Ok(ControlReply::Partition(Some(bytes)));
+        }
+        if key == "rlv2Overview" {
+            let current = player.player.get(&["rlv2", "current"]).unwrap_or_default();
+            let bytes = serde_json::to_vec(&dtnext_rules::rlv2::inspection::project(&current))
+                .map_err(|error| ControlError::new(error.to_string()))?;
             return Ok(ControlReply::Partition(Some(bytes)));
         }
         if key == "replayIndex" {

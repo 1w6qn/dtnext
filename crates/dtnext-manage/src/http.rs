@@ -382,6 +382,30 @@ async fn route<B: Backend>(
                 })?;
                 Ok(json_ok(rid, result))
             }
+            ("players", uid, "building") if d == "rooms" => {
+                use dtnext_core::operations::building_room::EditError;
+                only_post(&method)?;
+                let caller = require_write(state, &headers)?;
+                if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
+                    return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_ROOM_LOCAL_ONLY",
+                        "仅本机管理端的管理员可调整基建"));
+                }
+                let edit = serde_json::from_slice(&body)
+                    .map_err(|_| ApiError::invalid_param("基建操作或房间状态无效"))?;
+                let result = timed(state.ctx.backend.edit_building_room(
+                    uid, state.ctx.clock.server_time_seconds(), edit,
+                )).await?.map_err(|error| match error {
+                    EditError::Missing => ApiError::not_found("玩家尚未建立基建"),
+                    EditError::Invalid => ApiError::invalid_param("当前房间不支持此操作"),
+                    EditError::Conflict => ApiError::new(StatusCode::CONFLICT, "ADMIN_ROOM_STALE",
+                        "房间已变更，请刷新后再试"),
+                    EditError::Rejected => ApiError::new(StatusCode::CONFLICT, "ADMIN_ROOM_REJECTED",
+                        "操作未生效，请核对施工时间、前置条件、建材、电力、进驻和待收取产物"),
+                    EditError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "ADMIN_ROOM_UNAVAILABLE",
+                        "基建服务暂不可用，请刷新核对"),
+                })?;
+                Ok(json_ok(rid, result))
+            }
             ("players", uid, "building") if d == "fast-forward" => {
                 only_post(&method)?;
                 require_write(state, &headers)?;

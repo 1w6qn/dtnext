@@ -1,3 +1,5 @@
+mod room_management;
+
 use crate::{building, persist, ShardError, ShardWorker};
 use dtnext_core::ops_building::{
     FastForward, FastForwardError as Error, FastForwardResult, MAX_DELTA_TIME,

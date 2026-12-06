@@ -285,6 +285,16 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
         overview["replays"] = Value::Null;
     }
     overview["shopStatus"] = json!(partition(&rows, "shop")?.as_object());
+    if let Ok(Some((_, rogue))) = dtnext_store::read_player_snapshot(path, uid, &["rlv2"]) {
+        if let Ok(rogue) = partition(&rogue, "rlv2") {
+            overview["rogue"] = dtnext_rules::rlv2::inspection::project(&rogue["current"]);
+        }
+    }
+    if let Ok(Some((_, building))) = dtnext_store::read_player_snapshot(path, uid, &["building"]) {
+        if let Ok(building) = partition(&building, "building") {
+            overview["building"] = dtnext_rules::base_inspection::project(&building, None);
+        }
+    }
     println!("{overview}");
     Ok(())
 }
@@ -301,6 +311,8 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
         Value::Null,
     );
     overview["shopStatus"] = json!(seed["shop"].as_object());
+    overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
+    overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], None);
     println!("{overview}");
     Ok(())
 }

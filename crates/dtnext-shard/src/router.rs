@@ -115,6 +115,12 @@ pub enum ControlRequest {
         edit: dtnext_core::operations::squad::EditSquad,
         reply: oneshot::Sender<dtnext_core::operations::squad::EditResult>,
     },
+    EditBuildingRoom {
+        uid: String,
+        now: i64,
+        edit: dtnext_core::operations::building_room::EditRoom,
+        reply: oneshot::Sender<dtnext_core::operations::building_room::EditResult>,
+    },
     BuildingFastForward {
         uid: String,
         now: i64,

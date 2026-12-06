@@ -50,6 +50,7 @@ pub use account::{
 };
 
 mod base;
+pub use base::inspection as base_inspection;
 pub use base::{
     accrue, building_events, building_push, building_report, building_skills, building_timeline, clue, construction,
     diy, formula_unlock, furniture, housing, intimacy,

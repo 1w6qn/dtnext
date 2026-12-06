@@ -1,5 +1,7 @@
 mod details;
 mod squads;
+mod rogue;
+mod base;
 
 use gpui::{
     App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
@@ -35,6 +37,8 @@ enum Tab {
     DrawHistory,
     Replays,
     Shop,
+    Rogue,
+    Base,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -76,6 +80,8 @@ pub(super) struct Library {
     operator_detail: Option<u64>,
     shop_filter: Option<String>,
     shop_page: usize,
+    rogue: rogue::RogueView,
+    base: base::BaseView,
 }
 
 impl Library {
@@ -109,6 +115,8 @@ impl Library {
             operator_detail: None,
             shop_filter: None,
             shop_page: 0,
+            rogue: rogue::RogueView::default(),
+            base: base::BaseView::default(),
         }
     }
     pub(super) fn observe(&self, cx: &mut Context<Desktop>) {
@@ -154,6 +162,8 @@ impl Library {
         self.squad_draft = None;
         self.replay_journal = None;
         self.operator_detail = None;
+        self.rogue = rogue::RogueView::default();
+        self.base = base::BaseView::default();
     }
 }
 
@@ -204,6 +214,8 @@ struct Overview {
     draw_history: Option<Vec<DrawBatch>>,
     replays: Option<Vec<SavedReplay>>,
     shop_status: Option<Value>,
+    rogue: Option<rogue::Run>,
+    building: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -737,11 +749,11 @@ impl Desktop {
             .flex_wrap()
             .gap_2()
             .child(
-                button("save-catalog-back", "返回开始游戏", true, true)
+                button("save-catalog-back", "返回开始游戏", false, true)
                     .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
             )
             .child(
-                button("save-catalog-refresh", "刷新", false, !busy && !stopping)
+                button("save-catalog-refresh", "刷新存档", true, !busy && !stopping)
                     .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(cx))),
             )
             .child(
@@ -820,6 +832,8 @@ impl Desktop {
                         (Tab::DrawHistory, "save-draw-history", "寻访记录"),
                         (Tab::Replays, "save-replays", "录像"),
                         (Tab::Shop, "save-shop", "商店"),
+                        (Tab::Rogue, "save-rogue", "集成战略"),
+                        (Tab::Base, "save-base", "基建"),
                     ]
                     .map(|(tab, id, title)| {
                         button(id, title, lib.tab == tab, true).on_click(cx.listener(
@@ -897,7 +911,7 @@ impl Desktop {
                 } else if relevant && !self.tasks.status.is_empty() {
                     self.tasks.status.clone()
                 } else {
-                    "点「刷新」读取当前存档。".into()
+                    "点「刷新存档」读取当前存档。".into()
                 },
             );
         };
@@ -905,7 +919,7 @@ impl Desktop {
             return card(cx, "尚未开始", "此档暂无玩家进度。开始游戏后会在此显示。");
         }
         let source = match v.source.as_str() {
-            "live" => "实时 · 只读",
+            "live" => "本机服务 · 刷新后更新",
             "template" => "满配开局预览 · 首次启动才会写入存档",
             _ => "上次保存 · 只读",
         };
@@ -937,7 +951,12 @@ impl Desktop {
             ])),
             Tab::Items => {
                 let query = lib.item_query.read(cx).value().to_lowercase();
-                let items = v.items.as_deref().unwrap_or_default();
+                let Some(items) = v.items.as_deref() else {
+                    return card(cx, "仓库暂不可读", "点「刷新存档」重试；停服后可以查看最近保存的快照。");
+                };
+                if items.is_empty() {
+                    return card(cx, "仓库为空", "此存档暂无库存物品。");
+                }
                 let matches: Vec<_> = items
                     .iter()
                     .filter(|item| {
@@ -978,13 +997,7 @@ impl Desktop {
                         cx,
                     ))
                     .child(if matches.is_empty() {
-                        div().child(if v.items.is_none() {
-                            "暂无可读的仓库数据。"
-                        } else if items.is_empty() {
-                            "暂无库存物品。"
-                        } else {
-                            "没有符合筛选条件的物品。"
-                        })
+                        div().child("没有符合筛选条件的物品。")
                     } else {
                         div().flex().flex_wrap().gap_2().children(
                             matches
@@ -1046,6 +1059,12 @@ impl Desktop {
                     })
             }
             Tab::Operators => {
+                if v.operator_count.is_none() && v.operators.is_empty() {
+                    return card(cx, "干员暂不可读", "点「刷新存档」重试；停服后可以查看最近保存的快照。");
+                }
+                if v.operators.is_empty() {
+                    return card(cx, "尚无干员", "获得干员后会在这里显示。");
+                }
                 if let Some(op) = lib
                     .operator_detail
                     .and_then(|id| v.operators.iter().find(|op| op.instance_id == Some(id)))
@@ -1437,6 +1456,8 @@ impl Desktop {
             Tab::Squads => self.render_squad_overview(v, source, cx),
             Tab::Replays => self.render_saved_replays(v, source, cx),
             Tab::Shop => self.render_shop_status(v, source, cx),
+            Tab::Rogue => self.render_rogue(v, source, cx),
+            Tab::Base => self.render_base(v, source, cx),
         }
     }
 }

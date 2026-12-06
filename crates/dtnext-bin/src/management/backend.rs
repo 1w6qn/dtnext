@@ -241,6 +241,15 @@ impl Backend for RouterBackend {
         }).await.map_err(|_| EditError::Unavailable)?
     }
 
+    async fn edit_building_room(
+        &self, uid: &str, now: i64, edit: dtnext_core::operations::building_room::EditRoom,
+    ) -> dtnext_core::operations::building_room::EditResult {
+        use dtnext_core::operations::building_room::EditError;
+        control(self.controls.handle_for(uid), |reply| ControlRequest::EditBuildingRoom {
+            uid: uid.to_owned(), now, edit, reply,
+        }).await.map_err(|_| EditError::Unavailable)?
+    }
+
     async fn building_fast_forward(
         &self, uid: &str, now: i64, edit: dtnext_core::ops_building::FastForward,
     ) -> dtnext_core::ops_building::FastForwardResult {
