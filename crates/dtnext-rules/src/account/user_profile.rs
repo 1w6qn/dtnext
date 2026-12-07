@@ -150,6 +150,17 @@ pub fn change_resume(state: &mut PlayerState, resume: &str) -> Result<(), RuleEr
 pub fn bind_nick_name(state: &mut PlayerState, nick_name: &str) -> Result<i64, RuleError> {
     let result = evaluate_nick_name(nick_name);
     if result == NICKNAME_ACCEPTED {
+        if super::onboarding::started(state) {
+            if nick_name.trim().is_empty() || nick_name.chars().any(char::is_control) {
+                return Ok(1);
+            }
+            if let Some(existing) = state.get_str(&["status", "nickName"]).filter(|name| !name.is_empty()) {
+                if existing == nick_name {
+                    return Ok(NICKNAME_ACCEPTED);
+                }
+                return Err(RuleError::bad_request("角色已命名，请使用改名卡"));
+            }
+        }
         state.set_value(
             &["status", "nickName"],
             Value::String(nick_name.to_string()),

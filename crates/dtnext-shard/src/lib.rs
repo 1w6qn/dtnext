@@ -5509,7 +5509,7 @@ impl ShardWorker {
     }
 
     fn bind_nick_name(&mut self, uid: &str, now: i64, nick_name: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_BIND_NICK_NAME, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_BIND_NICK_NAME, |player, _| {
             player.bind_nick_name_response(nick_name)
         })
     }
@@ -5839,6 +5839,7 @@ impl ShardWorker {
                         .with_context(|| format!("load player state for uid {uid}"))?;
                     if matches!(self.seed, PlayerSeed::Minimal) {
                         dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
+                        dtnext_rules::onboarding::mark_new(&mut state)?;
                     }
                     state
                 }

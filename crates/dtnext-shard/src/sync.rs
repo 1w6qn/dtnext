@@ -68,7 +68,14 @@ impl ShardWorker {
 
     pub(super) fn sync_data(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
         // 先确保状态已物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
+        let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
+        if dtnext_rules::onboarding::pending(state) && self.resources.package.is_some() {
+            self.commit_user_request_checked(uid, ts, persist::OP_NEW_ROLE_SYNC, |player, package| {
+                let package = package.ok_or_else(|| ShardError::internal("开局内容包不可用"))?;
+                dtnext_rules::onboarding::initialize(&mut player.player, package, ts)?;
+                Self::tower_bytes(Vec::new())
+            })?;
+        }
         self.refresh_backflow(uid, ts, true)?;
         self.refresh_retro(uid, ts)?;
         self.refresh_sandbox_v2(uid, ts)?;

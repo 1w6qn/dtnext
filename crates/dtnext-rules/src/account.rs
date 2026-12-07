@@ -9,6 +9,7 @@ pub mod char_rotation;
 pub mod checkin;
 pub mod equip;
 pub mod home;
+pub mod onboarding;
 pub mod settings;
 pub mod share;
 pub mod social_credit;
