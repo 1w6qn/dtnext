@@ -1,10 +1,10 @@
-local B,R=DTNEXT_BATTLE,DTNEXT_RNG
+local B,R,P=DTNEXT_BATTLE,DTNEXT_RNG,DTNEXT_BATTLE_FRAME_PREVIEW
 local M={name='battle-timeline',enabled=false,intervalMs=200,points={}}
 local MAX_POINTS,MAX_TICKS,MAX_LOGS=24,18000,4096
 
 local function practice()
   local service=(DTNEXT_PLUGINS or {})['local-service']
-  if not service or not service.enabled or not service.ready or not service.synced
+  if not service or not service.enabled or not service.ready or not service.synced or not service.localLicense or service.phase~='synced'
     or type(service.endpoint)~='string' or not service.endpoint:match('^http://127%.0%.0%.1:%d+$')
     or B.get(B.get(service.owner,'networkConfig'),'gameServerUrl')~=service.endpoint then return end
   local kind=CS.Torappu.Battle.BattleInOut
@@ -22,6 +22,7 @@ local function compatible(controller,ui,input)
   local name=B.get(mode,'gameModeType')
   return B.get(ui,'controller')==controller and B.get(ui,'isGuideMode')==false
     and B.get(controller,'isMultiActivePlayers')==false and name and name:ToString()=='DEFAULT'
+    and B.get(mode,'isOnline')==false and B.get(mode,'isInCommonGameStage')==true
     and B.get(B.get(input,'levelData'),'levelId')==B.get(controller,'levelId')
     and B.get(B.get(input,'playerDataList'),'Count')==1
 end
@@ -30,6 +31,7 @@ local function conflict()
   local plugins=DTNEXT_PLUGINS or {}
   local training,rng=plugins['battle-training'],plugins['battle-rng']
   return (training and training.enabled) or (rng and rng.enabled and B.get(rng.options,'rngAllowEdit'))
+    or (plugins.maa and plugins.maa.enabled) or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active())
 end
 
 local function rngState(kind)
@@ -50,6 +52,8 @@ local function nativeLogs(controller)
 end
 
 function M:clear()
+  if self.preview then P.cancel(self.preview); self.preview=nil end
+  for _,point in ipairs(self.points) do P.destroy(point.texture) end
   self.controller,self.ui,self.battleId,self.sessionId=nil,nil,nil,nil
   self.branchId,self.lastBranch,self.lastTick=1,1,nil
   self.points={}; self.message=nil; self.saveBlocked=false
@@ -59,7 +63,7 @@ function M:configure() end
 function M:enable() self.enabled=true; self:clear() end
 
 function M:context()
-  if not self.enabled then return nil,'战斗时间线已停用' end
+  if not self.enabled then return nil,'帧存档已停用' end
   local host,input,id=practice()
   local controller,ui=B.context()
   if not host or not controller or not ui or not compatible(controller,ui,input)
@@ -86,11 +90,14 @@ function M:view()
   for i,point in ipairs(self.points) do
     points[i]={id=point.id,branchId=point.branchId,tick=point.tick,time=point.time}
   end
-  local canAct=ctx and B.get(ctx.ui,'isPaused')==true and not conflict() or false
-  return {sessionId=self.sessionId,branchId=self.sessionId and self.branchId,tick=self.lastTick,points=points,
-    available=ctx~=nil,busy=self.travel~=nil,canAct=canAct,canSave=canAct and not self.saveBlocked,
+  local ready=ctx and not self.preview and not conflict()
+  local paused=ctx and B.get(ctx.ui,'isPaused')==true and B.get(ctx.controller,'isPaused')==true
+  local canAct=not not (ready and paused)
+  return {sessionId=self.sessionId,branchId=self.sessionId and self.branchId,tick=self.lastTick,points=points,capturing=self.preview~=nil,limit=MAX_POINTS,
+    available=ctx~=nil,busy=self.travel~=nil,canAct=canAct,canSave=canAct and not self.saveBlocked and #points<MAX_POINTS,
+    canPause=not not (ready and not paused),
     message=self.travel and ('正在重演至第 '..self.travel.point.tick..' 帧')
-      or reason or (conflict() and '请先关闭战斗训练和随机序列修改') or self.message}
+      or reason or (conflict() and '请先停用 MAA、训练、随机序列修改或求解') or self.message}
 end
 
 local function restoreInput(travel)
@@ -143,6 +150,15 @@ function M:disable()
   self.enabled=false; self:clear()
 end
 
+function M:thumbnail(id)
+  for _,point in ipairs(self.points) do
+    if point.id==id then
+      if P.valid(point.texture) then return point.texture,point.previewWidth,point.previewHeight end
+      return nil,nil,nil,point.previewStatus
+    end
+  end
+end
+
 function M:save(ctx)
   assert(not self.saveBlocked,'请先成功回到一个检查点')
   assert(#self.points<MAX_POINTS,'本场演习最多保存 '..MAX_POINTS..' 个检查点')
@@ -163,7 +179,23 @@ function M:save(ctx)
   local point={id=DTNEXT_TIMELINE_POINT,branchId=self.branchId,tick=ctx.tick,time=ctx.time,
     journal=journal,state=state}
   self.points[#self.points+1]=point
-  self.message='已保存当前帧'
+  self.message='已保存第 '..ctx.tick..' 帧'
+  local request={point=point,ui=ctx.ui,deadline=B.clock()+2.5,canvas=DTNEXT_OVERLAY and DTNEXT_OVERLAY.canvas}
+  self.preview=request
+  request.stillValid=function()
+    local host,input,id=practice()
+    local c,ui=B.context()
+    if self.preview~=request or not self.enabled or conflict() or host~=ctx.host or id~=self.battleId
+      or c~=ctx.controller or ui~=ctx.ui or not compatible(c,ui,input)
+      or B.get(ui,'isPaused')~=true or B.get(c,'isPaused')~=true or B.get(c,'isFinished')~=false then return false end
+    local _,tick=B.time(c)
+    if tick~=point.tick or B.get(c,'isAutoReplayOn')~=false or B.get(input,'isAutoBattle')~=false then return false end
+    local current=fingerprint(c)
+    for key,value in pairs(point.state) do if current[key]~=value then return false end end
+    return true
+  end
+  P.start(request)
+  if request.done then self.preview=nil end
 end
 
 function M:begin(ctx,point,fork)
@@ -182,16 +214,28 @@ function M:begin(ctx,point,fork)
 end
 
 function M:action(kind,id)
-  if self.travel then return false,'正在穿梭' end
+  if self.travel then return false,'正在读档' end
+  if self.preview then return false,'正在获取存档画面' end
   local ctx,reason=self:context()
   if not ctx then return false,reason end
-  if conflict() then return false,'请先关闭战斗训练和随机序列修改' end
+  if conflict() then return false,'请先停用 MAA、训练、随机序列修改或求解' end
+  if kind=='pause' then
+    local ok,err=pcall(pause,ctx.ui,ctx.controller,true)
+    if ok then self.message='已暂停，可以保存当前帧'; return true,self.message end
+    return false,tostring(err)
+  end
   if not ctx.ui.isPaused or not ctx.controller.isPaused then return false,'请先暂停战斗' end
   local ok,err=pcall(function()
     if kind=='save' then self:save(ctx); return end
-    assert(kind=='jump' or kind=='fork','未知的时间线操作')
-    for _,point in ipairs(self.points) do
-      if point.id==id then self:begin(ctx,point,kind=='fork'); return end
+    assert(kind=='jump' or kind=='fork' or kind=='delete','未知的存档操作')
+    for i,point in ipairs(self.points) do
+      if point.id==id then
+        if kind=='delete' then
+          P.destroy(point.texture); table.remove(self.points,i)
+          self.message='已删除第 '..point.tick..' 帧存档'
+        else self:begin(ctx,point,kind=='fork') end
+        return
+      end
     end
     error('检查点已失效',0)
   end)
@@ -260,10 +304,19 @@ function M:advance(travel)
     self.lastBranch=self.lastBranch+1; self.branchId=self.lastBranch
   else self.branchId=point.branchId end
   self.travel=nil; self.saveBlocked=false
-  self.message='已穿梭至第 '..point.tick..' 帧，解除暂停后继续操作'
+  self.message='已读档至第 '..point.tick..' 帧，解除暂停即可继续'
 end
 
 function M:frame()
+  local request=self.preview
+  if request then
+    if not request.done and B.clock()>=request.deadline then P.cancel(request) end
+    if request.done then
+      self.preview=nil
+      local overlay=DTNEXT_OVERLAY
+      if overlay then overlay.dirty=true; overlay.nextRefresh=0 end
+    end
+  end
   if self.travel then
     local ok,err=pcall(self.advance,self,self.travel)
     if not ok then self:abort(tostring(err)) end

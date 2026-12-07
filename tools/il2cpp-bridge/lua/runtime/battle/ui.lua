@@ -163,13 +163,14 @@ function E:buildDrawer()
   image(self.drawer.transform,'TopRule',0,0,510,1,nil,self.theme.line)
   local title=label(self,self.drawer.transform,'Title',16,-7,300,30,22); setText(title,'战术辅助')
   self.detail=label(self,self.drawer.transform,'ClockDetails',16,-39,478,24,14); self.detail.color=self.theme.muted
+  self:button('settings',342,8,84,28,'设置')
   self:button('close',434,8,60,28,'收起')
   for i,id in ipairs({'normal','single','double','hold','release','step'}) do
     self:button(id,16+((i-1)%3)*162,72+math.floor((i-1)/3)*46,154,38,controlCaption(id))
   end
   self.hpButton=self:button('hp',16,164,154,38,'血量')
   self.inspectButton=self:button('inspect',178,164,154,38,'选敌')
-  self:button('settings',340,164,154,38,'更多设置')
+  self:button('timeline',340,164,154,38,'帧存档')
   self.speedButtons={self:button('speed-reset',16,210,154,38,'还原倍速'),self:button('speed3',178,210,154,38,controlCaption('speed3')),self:button('speed16',340,210,154,38,controlCaption('speed16'))}
   active(self.drawer,false)
 end
