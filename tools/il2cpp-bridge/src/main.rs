@@ -329,6 +329,9 @@ enum ClientSolverAction {
         /// 允许原生跳过已绑定演习中的可跳过剧情。
         #[arg(long)]
         skip_story: bool,
+        /// 本机演习时钟倍率，独立复验沿用同一倍率。
+        #[arg(long, default_value = "4", value_parser = ["2", "4", "8", "16", "32"])]
+        speed: String,
     },
     /// 重新载入上一场演习，以原生录像复验结算。
     Verify,
@@ -466,11 +469,11 @@ fn main() -> Result<()> {
     }
     if let Command::ClientSolver { action, expected_pid } = &cli.command {
         let mut params = match action {
-            ClientSolverAction::Start { stage, difficulty, ticks, skip_story } => {
+            ClientSolverAction::Start { stage, difficulty, ticks, skip_story, speed } => {
                 if stage.trim().is_empty() || stage.len() > 128 || stage.chars().any(char::is_control) {
                     bail!("需要 1–128 字节的准确关卡 ID");
                 }
-                json!({"action":"start","stage":stage,"difficulty":difficulty,"ticks":ticks,"skipStory":skip_story})
+                json!({"action":"start","stage":stage,"difficulty":difficulty,"ticks":ticks,"skipStory":skip_story,"speed":speed.parse::<u8>()?})
             }
             ClientSolverAction::Verify => json!({"action":"verify"}),
             ClientSolverAction::Status => json!({"action":"status"}),

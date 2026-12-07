@@ -186,7 +186,7 @@ handlers.battle_state=function(p)
     mode=tools and tools.mode}
 end
 handlers.client_solver_probe=function(p)
-  fields(p,{action=true,stage=true,difficulty=true,ticks=true,skipStory=true,expectedPid=true})
+  fields(p,{action=true,stage=true,difficulty=true,ticks=true,skipStory=true,speed=true,expectedPid=true})
   if p.expectedPid~=nil then
     local pid=integer(p.expectedPid,1,4294967295,'expectedPid')
     if dtnext.metrics().pid~=pid then fail('running client process does not match expected PID') end
@@ -216,7 +216,7 @@ handlers.client_solver_probe=function(p)
   local mgr=manager()
   if mgr.frameFault.battle then fail('battle plugin frame loop is disabled after a fault') end
   local result=solver.start(p.stage,integer(p.ticks,60,18000,'ticks',9000),
-    integer(p.difficulty,1,2,'difficulty',1),bool(p.skipStory,'skipStory',false))
+    integer(p.difficulty,1,2,'difficulty',1),bool(p.skipStory,'skipStory',false),integer(p.speed,2,32,'speed',4))
   mgr:RefreshFrames()
   return result
 end

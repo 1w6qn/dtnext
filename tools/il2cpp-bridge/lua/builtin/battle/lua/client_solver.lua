@@ -80,16 +80,16 @@ function M.state()
   return {experimental=true,status=j.status,reason=j.reason,stage=j.stage,difficulty=j.difficulty,tick=j.tick,
     seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
     life=j.life,kills=j.kills,leaks=j.leaks,verified=j.status=='replayed_match',operations=j.operations,
-    replayTick=j.replayTick,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
+    replayTick=j.replayTick,requestedSpeed=j.requestedSpeed,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
     presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
 end
-function M.start(stage,ticks,difficulty,skipStory)
+function M.start(stage,ticks,difficulty,skipStory,speed)
   assert(not M.active(),'a client-solver probe is already running')
   local ep,owner,uid=endpoint()
   assert(difficulty==1 or difficulty==2,'unknown difficulty')
   assert(not B.context(),'arm before entering the selected practice')
   M.job={status='armed',stage=stage,difficulty=difficulty,endpoint=ep,owner=owner,uid=uid,maxTick=ticks,
-    operations=B.array(),missedTicks=0,deadline=B.clock()+90,
+    requestedSpeed=S.validate(speed),operations=B.array(),missedTicks=0,deadline=B.clock()+90,
     skipStory=skipStory==true,storySkips=0,nextStoryCheck=0,
     clientVersion=get(CS.UnityEngine.Application,'version')}
   return M.state()
@@ -107,6 +107,7 @@ function M.verify()
   local v=V.prepare(j,c,ui,level,id,host)
   j.status,j.verification,j.owner,j.uid,j.reason='rechecking',v,owner,uid,nil
   j.presentation,j.storyId,j.storySince,j.storyAttempt,j.nextStoryCheck=nil,nil,nil,nil,0
+  j.replaySpeed,j.replayTick=nil,nil
   local ok,err=pcall(V.restart,v)
   if not ok then complete(j,'recheck_blocked',tostring(err):sub(1,320)) end
   return M.state()
@@ -239,12 +240,11 @@ function M.frame()
     elseif tick>=j.maxTick then complete(j,'budget_exhausted','native tick budget exhausted')
     else
       local story=presentation(j,now)
-      if story or get(ui,'isPaused')==true then
+      if story or get(ui,'isPaused')~=false or get(c,'isPlaying')~=true then
         local speedError=S.release(j)
         assert(not speedError,speedError)
       elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false then
-        S.ensure(j,c)
-        j.searchSpeed=2
+        j.searchSpeed=S.ensure(j,c,j.requestedSpeed)
         if tick>before and confirmed and #j.operations<128 then
           local cmd,fault=j.policy.step(tick)
           assert(not fault,fault)

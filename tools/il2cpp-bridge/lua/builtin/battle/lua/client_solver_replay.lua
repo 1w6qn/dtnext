@@ -129,6 +129,9 @@ function V.advance(j,c,ui,level,id,host,tick,presentation)
   local pending,retry=queues(v,c)
   assert(retry==0 and pending>=0 and pending<=(v.remaining or v.count),
     'native replay has unresolved or foreign operations')
+  if v.remaining and pending<v.remaining then
+    assert(S.owns(v,c),'native replay consumed actions outside the requested speed')
+  end
   v.remaining=pending
   if not v.seenFull then
     assert(pending==v.count,'could not observe the full native replay queue before consumption')
@@ -141,16 +144,15 @@ function V.advance(j,c,ui,level,id,host,tick,presentation)
   end
   if get(c,'isFinished')==false then
     local story=presentation and presentation()
-    if story or get(ui,'isPaused')==true then
+    if story or get(ui,'isPaused')~=false or get(c,'isPlaying')~=true then
       local speedError=S.release(v)
       assert(not speedError,speedError)
     elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false then
-      S.ensure(v,c)
-      j.replaySpeed=2
+      j.replaySpeed=S.ensure(v,c,j.requestedSpeed)
     end
   end
   if get(c,'isFinished')==true then
-    assert(pending==0 and j.replaySpeed==2,'native replay did not prove 2× execution of all actions')
+    assert(pending==0 and j.replaySpeed==j.requestedSpeed,'native replay did not prove execution at the requested speed')
     local actual=V.outcome(c)
     for key,value in pairs(v.expected) do
       assert(actual[key]==value,'native recheck result differs: '..key)
