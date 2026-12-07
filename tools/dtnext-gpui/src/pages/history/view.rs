@@ -1,18 +1,18 @@
 use chrono::{DateTime, FixedOffset};
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui::{Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px};
 use gpui_component::{
     Disableable,
-    button::{Button, ButtonVariants},
+    button::Button,
 };
 
 use super::{Activity, Category, Phase};
 use crate::{
     Desktop, Field,
     commands::Tool,
-    window::{button, card},
+    window::{button, card, secondary_menu},
 };
 
-const PAGE_SIZE: usize = 8;
+const PAGE_SIZE: usize = 6;
 
 fn date(time: i64, pattern: &str) -> String {
     let zone = FixedOffset::east_opt(8 * 3600).expect("UTC+8");
@@ -135,76 +135,32 @@ impl Desktop {
                     || row.category().label().to_lowercase().contains(&search)
             })
             .collect();
-        view = view.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(div().text_sm().text_color(p.muted).child("类型"))
-                .children(
-                    std::iter::once(None)
-                        .chain(Category::ALL.map(Some))
-                        .enumerate()
-                        .filter_map(|(index, category)| {
-                            if category.is_some()
-                                && category != self.history.category
-                                && !rows.iter().any(|row| Some(row.category()) == category)
-                            {
-                                return None;
-                            }
-                            Some(
-                                Button::new(("history-type", index))
-                                    .label(category.map_or("全部类型", Category::label))
-                                    .when(self.history.category == category, |button| {
-                                        button.primary()
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.history.category = category;
-                                        this.history.page = 0;
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
-                ),
-        );
-        let by_category: Vec<_> = by_name
-            .into_iter()
-            .filter(|row| {
-                self.history
-                    .category
-                    .is_none_or(|category| row.category() == category)
-            })
+        let category = self.history.category;
+        let edition = self.history.edition;
+        let categories = std::iter::once(None).chain(Category::ALL.map(Some))
+            .filter(|choice| choice.is_none() || *choice == category
+                || rows.iter().any(|row| Some(row.category()) == *choice))
+            .map(|choice| (choice, choice.map_or("全部类型", Category::label).to_owned(), true))
             .collect();
-        view = view.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(div().text_sm().text_color(p.muted).child("期次"))
-                .children(
-                    [
-                        (None, "全部期次"),
-                        (Some(false), "原版"),
-                        (Some(true), "复刻"),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (edition, label))| {
-                        Button::new(("history-edition", index))
-                            .label(label)
-                            .when(self.history.edition == edition, |button| button.primary())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.history.edition = edition;
-                                this.history.page = 0;
-                                cx.notify();
-                            }))
-                    }),
-                ),
-        );
-        let matches: Vec<_> = by_category
+        let editions = [(None, "全部期次"), (Some(false), "原版"), (Some(true), "复刻")];
+        let edition_title = editions.iter().find(|(value, _)| *value == edition)
+            .map_or("全部期次", |(_, label)| *label);
+        view = view.child(div().flex().flex_wrap().items_center().gap_2()
+            .child(secondary_menu("history-type-menu",
+                format!("{} ▾", category.map_or("全部类型", Category::label)),
+                categories, Some(category), cx, |ui, value, _, _| {
+                    ui.history.category = value;
+                    ui.history.page = 0;
+                }))
+            .child(secondary_menu("history-edition-menu", format!("{edition_title} ▾"),
+                editions.map(|(key,title)| (key,title.to_owned(),true)).into(), Some(edition), cx,
+                |ui, value, _, _| {
+                    ui.history.edition = value;
+                    ui.history.page = 0;
+                })));
+        let matches: Vec<_> = by_name
             .into_iter()
+            .filter(|row| category.is_none_or(|value| row.category() == value))
             .filter(|row| {
                 self.history
                     .edition
@@ -254,6 +210,8 @@ impl Desktop {
                     ),
                 ),
         );
+        let mut results = div().id(("history-results", page)).max_h(px(214.)).overflow_y_scroll()
+            .flex().flex_col().gap_1();
         for (i, row) in matches
             .into_iter()
             .skip(page * PAGE_SIZE)
@@ -261,9 +219,10 @@ impl Desktop {
             .enumerate()
         {
             let id = row.id.clone();
-            view = view.child(
+            results = results.child(
                 Button::new(("history-result", i))
-                    .w_full()
+                    .w_full().min_h(px(48.)).h_auto().flex_none()
+                    .tooltip(format!("{} · {}", row.name(), row.id))
                     .disabled(busy)
                     .child(
                         div()
@@ -277,22 +236,12 @@ impl Desktop {
                                 34.,
                                 42.,
                             ))
-                            .child(div().flex_1().truncate().child(row.name().to_owned()))
-                            .child(div().text_sm().child(format!(
-                                "{} · {}",
-                                row.category().label(),
-                                row.edition()
-                            )))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(self.appearance.palette().muted)
-                                    .child(format!(
-                                        "{}  ·  {}",
-                                        row.id,
-                                        date(row.start, "%Y-%m-%d")
-                                    )),
-                            ),
+                            .child(div().flex_1().min_w(px(0.)).flex().flex_col().items_start()
+                                .child(div().w_full().truncate().child(row.name().to_owned()))
+                                .child(div().text_xs().text_color(p.muted).child(format!(
+                                    "{} · {} · {}", row.category().label(), row.edition(),
+                                    date(row.start, "%Y-%m-%d")
+                                )))),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = this.history.select(&id) {
@@ -302,7 +251,7 @@ impl Desktop {
                     })),
             );
         }
-        view
+        view.child(results)
     }
 
     fn history_detail(&self, row: &Activity, cx: &mut Context<Self>) -> Div {

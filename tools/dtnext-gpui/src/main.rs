@@ -98,9 +98,13 @@ struct Desktop {
     theme_feedback: Option<String>,
     repo: PathBuf,
     page: Page,
+    subpage_return: Option<Page>,
     launch: pages::connection::LaunchPage,
     artwork: artwork::Artwork,
     client_live: pages::client_live::ClientLive,
+    client_panel: pages::client_live::ClientPanel,
+    solve_import: bool,
+    replay_import: bool,
     client_log_source: String,
     server_page: pages::connection::ServerPage,
     task_details: bool,
@@ -203,9 +207,13 @@ impl Desktop {
             friends: pages::friends::FriendsPage::new(window, cx),
             repo,
             page: Page::Launch,
+            subpage_return: None,
             launch: Default::default(),
             artwork: Default::default(),
             client_live: Default::default(),
+            client_panel: Default::default(),
+            solve_import: false,
+            replay_import: false,
             client_log_source: "unity".into(),
             server_page: Default::default(),
             task_details: false,
@@ -294,6 +302,8 @@ impl Desktop {
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         self.search_select.close();
+        if page == Page::Replay && self.page != page { self.replay_import = false; }
+        if page == Page::Solve && self.page != page { self.solve_import = false; }
         if page == Page::Solve {
             self.load_save_display_catalog(cx);
         }
@@ -305,6 +315,15 @@ impl Desktop {
         }
         if self.page == Page::Versions && page != Page::Versions {
             self.abandon_version_change();
+        }
+        if self.page != page {
+            self.subpage_return = match (page, self.page) {
+                (Page::Backups, parent @ (Page::SaveLibrary | Page::Official | Page::Settings))
+                | (Page::Client | Page::Server, parent @ (Page::Launch | Page::Settings))
+                | (Page::Releases, parent @ (Page::Launch | Page::History | Page::Settings))
+                | (Page::Maintenance | Page::Versions, parent @ Page::Settings) => Some(parent),
+                _ => None,
+            };
         }
         self.page = page;
         if page == Page::Solve {
