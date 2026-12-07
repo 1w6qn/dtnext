@@ -7,6 +7,7 @@ mod inspection;
 pub(crate) mod releases;
 pub(crate) mod saves;
 pub(crate) mod solver;
+pub(crate) mod client_solver;
 mod tools;
 pub(crate) mod versions;
 pub(crate) mod client_live;

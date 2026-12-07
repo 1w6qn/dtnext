@@ -1,0 +1,220 @@
+use std::{path::Path, time::Duration};
+
+use anyhow::{Context as _, Result, ensure};
+use gpui::{Context, Div, ParentElement, Styled, div};
+use serde::Deserialize;
+
+use crate::{Desktop, Field, Page, backend, window::{button, card}};
+
+#[derive(Default)]
+pub(crate) struct Ui {
+    pub(crate) legacy: bool,
+    hard: bool,
+    skip_story: bool,
+    busy: bool,
+    revision: u64,
+    pid: Option<u32>,
+    state: Option<State>,
+    error: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Action { Start, Status, Stop }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    status: String,
+    stage: Option<String>,
+    tick: Option<u64>,
+    life: Option<u64>,
+    kills: Option<u64>,
+    leaks: Option<u64>,
+    operations: Option<Vec<serde_json::Value>>,
+    reason: Option<String>,
+    presentation: Option<String>,
+    story_skips: Option<u64>,
+}
+impl State {
+    fn active(&self) -> bool { matches!(self.status.as_str(), "armed" | "running") }
+    fn caption(&self) -> &'static str {
+        match self.status.as_str() {
+            "idle" => "未启动",
+            "armed" => "等待进入指定关卡的普通单人演习",
+            "running" if self.presentation.is_some() => "等待游戏剧情",
+            "running" => "求解中",
+            "observed_finish" => "已观察到战斗结束 · 未独立复验",
+            "unconfirmed" => "战斗已结束 · 有操作未确认",
+            "budget_exhausted" => "达到运行预算 · 不代表无解",
+            "cancelled" => "已请求停止后续操作",
+            "blocked" => "客户端求解受阻",
+            _ => "客户端状态未知",
+        }
+    }
+}
+
+fn command(repo: &Path, pid: u32, args: &[String]) -> Result<State> {
+    let binary = repo.join("target/debug/il2cpp-bridge.exe");
+    ensure!(binary.is_file(), "缺少最新版客户端桥工具，请先在设置中更新客户端桥。");
+    let binary = binary.canonicalize()?;
+    ensure!(binary.starts_with(repo), "客户端桥工具不在此项目目录中");
+    let output = backend::command(&binary, repo)
+        .args(["client-solver", "--expected-pid", &pid.to_string()])
+        .args(args)
+        .output()
+        .context("无法启动本机客户端桥工具")?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        let short = message.chars().take(460).collect::<String>();
+        anyhow::bail!("客户端未确认请求：{}", short.trim());
+    }
+    ensure!(output.stdout.len() <= 128 * 1024, "客户端结果超出读取上限");
+    let state: State = serde_json::from_slice(&output.stdout).context("客户端求解状态格式无效")?;
+    ensure!(state.operations.as_ref().is_none_or(|ops| ops.len() <= 128), "客户端操作条数超限");
+    Ok(state)
+}
+
+impl Desktop {
+    pub(crate) fn refresh_client_solver_if_connected(&mut self, cx: &mut Context<Self>) {
+        if self.inspected_running_client(cx).is_some() {
+            self.client_solver_action(Action::Status, cx);
+        }
+    }
+
+    fn client_solver_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.client_solver.busy { return; }
+        let Some((pid, _)) = self.inspected_running_client(cx) else {
+            self.client_solver.error = Some("请先启动游戏并连接本机私服。".into());
+            cx.notify();
+            return;
+        };
+        let mut args = vec![match action {
+            Action::Start => "start", Action::Status => "status", Action::Stop => "stop",
+        }.to_owned()];
+        if matches!(action, Action::Start) {
+            let stage = self.value(Field::Stage, cx);
+            let stage = stage.trim();
+            if stage.is_empty() || stage.len() > 128 || stage.chars().any(char::is_control) {
+                self.client_solver.error = Some("请选择要演习的关卡。".into());
+                cx.notify();
+                return;
+            }
+            args.extend(["--stage".into(), stage.into(), "--difficulty".into(),
+                if self.client_solver.hard { "2".into() } else { "1".into() }]);
+            if self.client_solver.skip_story { args.push("--skip-story".into()); }
+        }
+        if self.client_solver.pid != Some(pid) { self.client_solver.state = None; }
+        self.client_solver.pid = Some(pid);
+        self.client_solver.busy = true;
+        self.client_solver.error = None;
+        self.client_solver.revision = self.client_solver.revision.wrapping_add(1);
+        let revision = self.client_solver.revision;
+        let repo = self.repo.clone();
+        let executor = cx.background_executor().clone();
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            loop {
+                let (repo, input) = (repo.clone(), args.clone());
+                let result = executor.spawn(async move { command(&repo, pid, &input) }).await;
+                let Ok(keep) = weak.update(cx, |ui, cx| {
+                    if ui.client_solver.revision != revision { return false; }
+                    ui.client_solver.busy = false;
+                    if ui.inspected_running_client(cx).is_none_or(|(id, _)| id != pid) {
+                        ui.client_solver.state = None;
+                        ui.client_solver.error = Some("游戏客户端已切换，请重新连接。".into());
+                        cx.notify();
+                        return false;
+                    }
+                    let active = match result {
+                        Ok(state) => {
+                            let active = state.active();
+                            ui.client_solver.state = Some(state);
+                            ui.client_solver.error = None;
+                            active
+                        }
+                        Err(error) => {
+                            ui.client_solver.error = Some(format!("{error:#}"));
+                            false
+                        }
+                    };
+                    cx.notify();
+                    active
+                }) else { break; };
+                if !keep { break; }
+                executor.timer(Duration::from_secs(2)).await;
+                let Ok(true) = weak.update(cx, |ui, cx| {
+                    ui.client_solver.revision == revision && ui.page == Page::Solve
+                        && !ui.client_solver.legacy
+                        && ui.inspected_running_client(cx).is_some_and(|(id, _)| id == pid)
+                }) else { break; };
+                args = vec!["status".into()];
+            }
+        }).detach();
+    }
+
+    pub(crate) fn render_client_solver(&self, cx: &mut Context<Self>) -> Div {
+        let ui = &self.client_solver;
+        let pid = self.inspected_running_client(cx).map(|(pid, _)| pid);
+        let connected = pid.is_some();
+        let state = ui.state.as_ref().filter(|_| ui.pid == pid);
+        let active = state.is_some_and(State::active);
+        let detail = if ui.busy {
+            "正在等待客户端确认…".to_owned()
+        } else if !connected {
+            "请先启动游戏并连接本机私服。".into()
+        } else if let Some(s) = state {
+            let mut parts = vec![s.caption().to_owned()];
+            if let Some(stage) = &s.stage { parts.push(stage.clone()); }
+            if let Some(tick) = s.tick { parts.push(format!("第 {tick} 帧")); }
+            if let Some(ops) = &s.operations { parts.push(format!("{} 个已记录操作", ops.len())); }
+            if let Some(life) = s.life { parts.push(format!("剩余生命 {life}")); }
+            if let Some(kills) = s.kills { parts.push(format!("击杀 {kills}")); }
+            if let Some(leaks) = s.leaks { parts.push(format!("漏怪 {leaks}")); }
+            if let Some(skips) = s.story_skips.filter(|n| *n > 0) {
+                parts.push(format!("原生跳过请求 {skips} 次"));
+            }
+            parts.join(" · ")
+        } else {
+            "已识别游戏客户端 · 尚未发起任务".into()
+        };
+        let mut out = card(cx, "客户端演习求解 · 测试版",
+           "选择关卡并开始等待，然后在游戏里进入该关的演习。只操作本机私服，不会自动开战。")
+        .child("演习前启用「战斗」插件，停用 MAA、战斗时间线、训练及随机序列编辑。")
+        .child(self.row("关卡", Field::Stage, None, cx))
+        .child(div().flex().flex_wrap().gap_2()
+            .child(button("client-solve-difficulty", if ui.hard { "突袭" } else { "普通" }, false, !active && !ui.busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.client_solver.hard = !this.client_solver.hard;
+                    cx.notify();
+                })))
+            .child(button("client-solve-skip", if ui.skip_story { "跳过可跳剧情：开" } else { "跳过可跳剧情：关" },
+                false, !active && !ui.busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.client_solver.skip_story = !this.client_solver.skip_story;
+                    cx.notify();
+                }))))
+        .child(div().flex().flex_wrap().gap_2()
+            .child(button("client-solve-start", "开始等待演习", true, connected && !active && !ui.busy)
+                .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Start, cx))))
+            .child(button("client-solve-check", "刷新进度", false, connected && !ui.busy)
+                .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Status, cx))))
+            .child(button("client-solve-stop", "停止", false, connected && !ui.busy && (active || ui.error.is_some()))
+                .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Stop, cx)))))
+        .child(detail);
+        if let Some(error) = ui.error.as_ref().or_else(|| state.and_then(|s| s.reason.as_ref())) {
+            let message = if error.contains("requires synced local private server") {
+                "请先让游戏登录本机私服并同步存档。".to_owned()
+            } else if error.contains("disable competing battle plugins") {
+                "检测到其他战斗插件仍在启用。停用 MAA、战斗时间线、训练及随机序列编辑后，从头进入演习。".to_owned()
+            } else if error.contains("battle plugin must be enabled") {
+                "请先启用游戏内的「战斗」插件，再重试。".to_owned()
+            } else if error.contains("running client process does not match") {
+                "客户端已切换；请返回开始游戏页重新检测。".to_owned()
+            } else {
+                error.clone()
+            };
+            out = out.child(message);
+        }
+        out
+    }
+}
