@@ -163,6 +163,7 @@ function E:buildDrawer()
   image(self.drawer.transform,'TopRule',0,0,510,1,nil,self.theme.line)
   local title=label(self,self.drawer.transform,'Title',16,-7,300,30,22); setText(title,'战术辅助')
   self.detail=label(self,self.drawer.transform,'ClockDetails',16,-39,478,24,14); self.detail.color=self.theme.muted
+  self:button('video',245,8,89,28,'作战视频')
   self:button('settings',342,8,84,28,'设置')
   self:button('close',434,8,60,28,'收起')
   for i,id in ipairs({'normal','single','double','hold','release','step'}) do
@@ -224,7 +225,7 @@ function E:pointer(input,actions)
     if action and target and target.enabled and target.id==action then
       if action=='toggle' then self.open=not self.open
       elseif action=='close' then self.open=false
-      else actions(action); if action=='settings' then self.open=false end end
+      else actions(action); if action=='settings' or action=='timeline' or action=='video' then self.open=false end end
       self.nextPaint=0
     end
   end

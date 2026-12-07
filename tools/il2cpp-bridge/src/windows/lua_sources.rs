@@ -80,6 +80,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "ui-battle-timeline",
         "lua/builtin/battle/lua/ui_battle_timeline.lua"
     ),
+    chunk!("ui-battle-video", "lua/builtin/battle/lua/ui_battle_video.lua"),
     chunk!("ui-maa", "lua/builtin/maa/lua/ui_maa.lua"),
     chunk!(
         "ui-stronghold",
@@ -121,6 +122,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     ),
     chunk!("battle-rng", "lua/builtin/battle/lua/battle_rng.lua"),
     chunk!("battle-frame-preview", "lua/builtin/battle/lua/battle_frame_preview.lua"),
+    chunk!("battle-video", "lua/builtin/battle/lua/battle_video.lua"),
     chunk!("battle-timeline", "lua/builtin/battle/lua/battle_timeline.lua"),
     chunk!("battle-camera", "lua/builtin/battle/lua/battle_camera.lua"),
     chunk!("battle-tick-policy", "lua/builtin/battle/lua/client_solver_policy.lua"),

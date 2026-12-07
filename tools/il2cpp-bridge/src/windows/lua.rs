@@ -894,6 +894,7 @@ fn invalidate_runtime() {
     let _ = super::tcp::stop();
     let _ = super::hgsdk::stop();
     crate::plugin::recording::close_active();
+    crate::plugin::battle_video::close_active();
     let _ = crate::plugin::network::dispatch("stop", serde_json::json!({}));
     EVERY_FRAME.store(false, Ordering::Relaxed);
     GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -2144,6 +2145,37 @@ unsafe extern "C" fn api_record(state: LuaState) -> c_int {
     })();
     config_result(state, result)
 }
+unsafe extern "C" fn api_battle_video(state: LuaState) -> c_int {
+    let Ok(ffi) = resolve_ffi() else { return 0 };
+    let result = (|| {
+        use crate::plugin::battle_video;
+        let action = arg_str(&ffi, state, 1).context("需要视频命令")?;
+        let number = |index| arg_int(&ffi, state, index).context("缺少视频参数");
+        match action.as_str() {
+            "open" => battle_video::open(u16::try_from(number(2)?)?, u16::try_from(number(3)?)?),
+            "frame" | "frame64" => {
+                let id = u64::try_from(number(2)?)?;
+                let slot = u32::try_from(number(3)?)?;
+                anyhow::ensure!((ffi.lua_type)(state, 4) == LUA_TSTRING, "需要 JPEG 字节串");
+                let mut len = 0;
+                let ptr = (ffi.tolstring)(state, 4, &mut len);
+                let max = if action == "frame64" { 700 * 1024 } else { 512 * 1024 };
+                anyhow::ensure!(!ptr.is_null() && len <= max, "JPEG 帧超过预算");
+                let bytes = std::slice::from_raw_parts(ptr.cast(), len);
+                if action == "frame64" {
+                    use base64::{Engine as _, engine::general_purpose::STANDARD};
+                    battle_video::frame(id, slot, &STANDARD.decode(bytes)?)
+                } else {
+                    battle_video::frame(id, slot, bytes)
+                }
+            }
+            "close" => battle_video::close(u64::try_from(number(2)?)?),
+            "status" => Ok(battle_video::status()),
+            _ => bail!("未知视频命令"),
+        }
+    })();
+    config_result(state, result)
+}
 unsafe extern "C" fn api_json_decode(state: LuaState) -> c_int {
     let Ok(ffi) = resolve_ffi() else { return 0 };
     config_result(
@@ -2255,7 +2287,7 @@ fn register_api(state: LuaState) -> Result<()> {
     let ffi = resolve_ffi()?;
     unsafe {
         (ffi.createtable)(state, 0, 4);
-        let funcs: [(&str, unsafe extern "C" fn(LuaState) -> c_int); 19] = [
+        let funcs: [(&str, unsafe extern "C" fn(LuaState) -> c_int); 20] = [
             ("trace_hook", api_trace_hook),
             ("string", api_string),
             ("emit", api_emit),
@@ -2268,6 +2300,7 @@ fn register_api(state: LuaState) -> Result<()> {
             ("frame_enabled", api_frame_enabled),
             ("input", api_input),
             ("record", api_record),
+            ("battle_video", api_battle_video),
             ("network", api_network),
             ("tcp_capture", api_tcp_capture),
             ("hgsdk_capture", api_hgsdk_capture),

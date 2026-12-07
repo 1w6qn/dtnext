@@ -114,9 +114,9 @@ function M:action(action)
     local key=action=='hp' and 'hpEnabled' or 'inspectorEnabled'
     local manager=DTNEXT_MANAGER
     if manager then manager:SetOption('battle',key,not manager:Get('battle')[key]) end
-  elseif (action=='timeline' or action=='settings') and DTNEXT_OVERLAY then
+  elseif (action=='timeline' or action=='settings' or action=='video') and DTNEXT_OVERLAY then
     if not DTNEXT_OVERLAY.visible then DTNEXT_OVERLAY:Toggle() end
-    DTNEXT_OVERLAY:Select(action=='timeline' and 'combat-timeline' or 'battle')
+    DTNEXT_OVERLAY:Select(action=='timeline' and 'combat-timeline' or action=='video' and 'combat-video' or 'battle')
   end
 end
 local function uiAction(action) M:action(action) end
