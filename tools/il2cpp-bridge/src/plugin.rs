@@ -36,6 +36,7 @@ use crate::plugin::loader::load_dynamic;
 use crate::plugin::overlay::OverlayPlugin;
 
 pub mod automation;
+pub(crate) mod battle_video;
 pub mod config;
 mod config_schema;
 pub mod catalog;

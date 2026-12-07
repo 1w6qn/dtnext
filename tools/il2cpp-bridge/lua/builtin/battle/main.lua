@@ -31,6 +31,7 @@ function M:enable() self.enabled=true; self:configure(self.options) end
 function M:disable()
   self.enabled=false
   if DTNEXT_CLIENT_SOLVER then DTNEXT_CLIENT_SOLVER.stop() end
+  if DTNEXT_BATTLE_VIDEO then DTNEXT_BATTLE_VIDEO:stop('战斗插件已停用') end
   for _,id in ipairs(ids) do
     local child=DTNEXT_PLUGINS[id]
     if child and (child.enabled or child.installed) then child:disable() end
@@ -38,9 +39,11 @@ function M:disable()
   self:refreshFrames()
 end
 function M:wantsFrame()
-  return #self.frameChildren>0 or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active()) or false
+  return #self.frameChildren>0 or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active())
+    or (DTNEXT_BATTLE_VIDEO and DTNEXT_BATTLE_VIDEO.session~=nil) or false
 end
 function M:frame(input)
+  if DTNEXT_BATTLE_VIDEO then DTNEXT_BATTLE_VIDEO:frame() end
   if DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active() then
     DTNEXT_CLIENT_SOLVER.frame()
     if not DTNEXT_CLIENT_SOLVER.active() then DTNEXT_MANAGER:RefreshFrames() end
