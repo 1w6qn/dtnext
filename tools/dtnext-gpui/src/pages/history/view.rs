@@ -29,14 +29,6 @@ impl Activity {
             None => "活动期次",
         }
     }
-
-    fn name(&self) -> &str {
-        if self.name.is_empty() {
-            &self.id
-        } else {
-            &self.name
-        }
-    }
 }
 
 impl Desktop {
@@ -126,15 +118,7 @@ impl Desktop {
             );
         };
         let p = self.appearance.palette();
-        let search = self.value(Field::HistorySearch, cx).to_lowercase();
-        let by_name: Vec<_> = rows
-            .iter()
-            .filter(|row| {
-                row.id.to_lowercase().contains(&search)
-                    || row.name.to_lowercase().contains(&search)
-                    || row.category().label().to_lowercase().contains(&search)
-            })
-            .collect();
+        let search = self.value(Field::HistorySearch, cx);
         let category = self.history.category;
         let edition = self.history.edition;
         let categories = std::iter::once(None).chain(Category::ALL.map(Some))
@@ -158,15 +142,7 @@ impl Desktop {
                     ui.history.edition = value;
                     ui.history.page = 0;
                 })));
-        let matches: Vec<_> = by_name
-            .into_iter()
-            .filter(|row| category.is_none_or(|value| row.category() == value))
-            .filter(|row| {
-                self.history
-                    .edition
-                    .is_none_or(|edition| row.is_replicate == Some(edition))
-            })
-            .collect();
+        let matches: Vec<_> = self.history.matching_activities(&search).collect();
         if matches.is_empty() {
             return view.child(if rows.is_empty() {
                 "所选发布没有已结束的活动。"
