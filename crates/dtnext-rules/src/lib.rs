@@ -44,7 +44,7 @@ pub use multiplayer::{
 mod account;
 pub use account::{
     birthday, business_card, char_grant, char_growth, char_ops,
-    char_rotation, checkin, equip, home, settings,
+    char_rotation, checkin, equip, home, onboarding, settings,
     share, social_credit, social_events, social_ops, social_profile,
     social_sort, user_profile,
 };

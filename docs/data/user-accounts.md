@@ -1,6 +1,8 @@
 # 自管账号：短信、实名和协议
 
-`single` / `dev` 保持原来的开发模式。要启用这九个 SDK 接口，请在服务配置中选择独立的 `managed` 模式：
+账号注册和游戏角色创建是两步。根据[鹰角通行证隐私政策](https://user.hypergryph.com/protocol/plain/privacy)和[明日方舟隐私政策](https://user.hypergryph.com/protocol/plain/ak/privacy)，通行证用手机号、验证码和密码注册；通行证注册本身与游戏要求的实名认证分开。官方维护公告也分别列出注册和创建角色（例如[12 月 2 日公告](https://ak.hypergryph.com/news/6239)）。DTNext 只实现本地账号和游戏角色，不替官方注册或复制官方凭据。
+
+`single` / `dev` 保持原来的开发鉴权。要用独立的手机号账号，请选择自管的 `managed` 模式：
 
 ```toml
 auth_mode = "managed"

@@ -428,7 +428,8 @@ impl ShardStore {
                 {
                     dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
                     // 独立来源日志先于其它玩家操作；即使首次寻访前崩溃，也不会丢失新建证明。
-                    let payload = br#"{"version":3,"source":"minimal"}"#;
+                    dtnext_rules::onboarding::mark_new(&mut state)?;
+                    let payload = br#"{"version":3,"source":"minimal","onboarding":true}"#;
                     let seq = self.next_seq;
                     self.append_checked(0, uid, persist::OP_GACHA_FRESH_ORIGIN, payload)?;
                     self.pending.entry(uid.to_owned()).or_default().push(

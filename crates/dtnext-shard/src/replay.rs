@@ -299,12 +299,19 @@ impl<'a> Context<'a> {
         }
         if record.op == persist::OP_GACHA_FRESH_ORIGIN {
             let mut prepared = state.fork();
-            let valid = record_payload(record).is_some_and(|payload| {
+            let proof = record_payload(record).filter(|payload| {
                 payload.get("version").and_then(serde_json::Value::as_i64) == Some(3)
                     && payload.get("source").and_then(serde_json::Value::as_str) == Some("minimal")
             });
-            if valid {
-                match dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut prepared) {
+            if let Some(proof) = proof {
+                let result = dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut prepared)
+                    .and_then(|()| {
+                        if proof.get("onboarding").and_then(serde_json::Value::as_bool) == Some(true) {
+                            dtnext_rules::onboarding::mark_new(&mut prepared)?;
+                        }
+                        Ok(())
+                    });
+                match result {
                     Ok(()) => *state = prepared,
                     Err(error) => {
                         tracing::warn!(seq = record.seq, %error, "replay fresh gacha origin failed; state unchanged")

@@ -119,6 +119,8 @@ pub const OP_CHAR_ROTATION_SET_PRESET_RANDOM: u16 = 383;
 pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 /// Local Stronghold edit; OP_USER_COMMIT_V2 replays the saved partition.
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
+/// First playable role initialization, recorded as a partition commit.
+pub const OP_NEW_ROLE_SYNC: u16 = 386;
 
 /// 模块 #2：/building/changePresetName（payload = {slotId,name?}，ts=请求 now）。
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;
