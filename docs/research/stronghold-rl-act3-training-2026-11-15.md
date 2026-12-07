@@ -112,8 +112,8 @@ Stronghold-RL 与 ArkGuardRL-Core 的观测和动作协议不同。前者的最�
 - [S5] ArkGuardRL-Core，提交 6746e7c28a38e955e9a27b300818e4697e6fd060：[README](https://github.com/ArkStrongholdRL/ArkGuardRL-Core/blob/6746e7c28a38e955e9a27b300818e4697e6fd060/README.md)、[gym_env.py](https://github.com/ArkStrongholdRL/ArkGuardRL-Core/blob/6746e7c28a38e955e9a27b300818e4697e6fd060/src/arkguardrl_core/gym_env.py)。源码核对候选空间、action_mask、reset/step 与终止字段。
 - [S6] ArkGuardRL-Viewer，提交 120c09ec35be0357efe3846fa80a07d188576264：[README](https://github.com/ArkStrongholdRL/ArkGuardRL-Viewer/blob/120c09ec35be0357efe3846fa80a07d188576264/README.md)。
 - [S7] Stronghold-RL 同 S2 提交：[spec.mjs](https://github.com/Stardust-minus/Stronghold-RL/blob/340c047647d612a45a7f520f87f6c9ed085b7de1/rl/spec.mjs)，特别是槽位常量、BANDS、动作编号及数据摘要生成。
-- [L1] 本地当前状态：[worker README](../../tools/il2cpp-bridge/worker/README.md)。该文件会继续演进，本文记录的是本次读取状态。
-- [L2] 本地输入边界：[AIRL 输入契约](../../tools/il2cpp-bridge/docs/worker-advanced-squad-contract.md)。
+- [L1] 本文的离线 Worker 结果是历史证据；现役通用战斗入口为[原生客户端 Lua](../../tools/il2cpp-bridge/docs/client-solver.md)。
+- [L2] 本地输入边界：[AIRL 输入契约](../archive/native-offline-worker/worker-advanced-squad-contract.md)。
 
 ## 9. 本机实际执行记录
 

@@ -47,9 +47,6 @@ pub(crate) mod tcp;
 #[cfg(target_os = "android")]
 #[path = "runtime_unsupported_capture.rs"]
 pub(crate) mod tcp;
-#[cfg(windows)]
-#[path = "windows/worker.rs"]
-pub mod worker;
 
 /// Kept for existing PC consumers; new code should use `RuntimeHost`.
 pub type WinHost = RuntimeHost;

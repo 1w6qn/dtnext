@@ -4,9 +4,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from corpus_problem import frozen_squad, load, load_form_tables
-from full_mainline import check_proof, digest, native_grade, save
-from predefined_benchmark import predefined_request, score_predefined
-from verify_native import compile_request
+from archived_report import check_proof, digest, native_grade, save
+from archived_report import predefined_request, score_predefined
+from replay_format import compile_request
 
 
 ORDER = {"pending": -1, "unscored": 0, "failed": 1, "passed": 2}

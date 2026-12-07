@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet('tools','solver')][string]$Kind)
+param([Parameter(Mandatory)][ValidateSet('tools','client-bridge')][string]$Kind)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -21,7 +21,7 @@ try {
         @('build','--offline','--locked','-p','dtnext-bin','-p','dtnext-base-plan','-p','data-package',
           '--bin','dtnext','--bin','dtnext-base-plan','--bin','data-package')
     }else{
-        @('build','--offline','--locked','--release','-p','battle-solver')
+        @('build','--offline','--locked','-p','il2cpp-bridge','--lib','--bin','il2cpp-bridge')
     }
     exit (Invoke-VersionedCargo -Repo $repo -CargoArguments $options)
 } finally { Pop-Location }

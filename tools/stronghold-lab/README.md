@@ -83,9 +83,9 @@ python -B tools/stronghold-lab/native_wave_import.py --capture tools/stronghold-
 
 归一化保留接纳的敌人组顺序，沿组展开编号，并按“动作序号、敌人键、组内序号”向固定波次映射。若敌人数虽相同但身份不同、战报缺项、有重复、同一实体同时击杀又漏过，或者有衍生敌人，不生成可直接交给固定实验的完整分区。未报告实例明确记为 `unknown`，不当作击杀。没有被服务接纳的中断回合不产生记录。记录里的结算血量与服务端实际推进一致；尚未验证原生布局坐标到实验棋盘的转换，不能拿它当端到端训练样本。回环接纳本身也不证明是正式客户端，隔离协议样本始终按合成数据处理。
 
-## 卫戍协议专用训练 worker
+## 卫戍协议训练数据处理
 
-`native_worker.py` 是可常驻的本地子进程，不走通用战斗回放 worker，也不加载 Stronghold-RL 训练器或模型。运行范围是 `act3autochess / V3_1 / mode_single_funny`，沿用上面已有的只读观察探针、战报导入和商店示范训练逻辑。单次 CLI 也保留，读取相同格式的产物。
+`native_worker.py` 是可常驻的本地子进程，只处理训练数据，不运行战斗，也不加载 Stronghold-RL 训练器或模型。运行范围是 `act3autochess / V3_1 / mode_single_funny`，沿用上面已有的只读观察探针、战报导入和商店示范训练逻辑。单次 CLI 也保留，读取相同格式的产物。
 
 ```powershell
 $work = './tools/stronghold-lab/.work/native-demo'
@@ -109,46 +109,11 @@ python -B tools/stronghold-lab/native_worker.py --work-dir $work --wave-dir $wav
 - `learnShop` 消费工作目录里的 `pairs.json` 及其前后样本，输出商店行为排序模型以及按整局留出的示范一致率，不是胜率。
 - 所有请求引用工作目录内的简单文件名，既有产物不会被覆盖。离线跑导入或拟合时可不传桥接参数；`close` 或 stdin 关闭只停止 worker 自己的桥接辅助进程，不启动、退出或操作游戏。
 
-## 离线原生首轮接入
+## 游戏内 Lua 训练采集
 
-给训练 worker 同时传 `--offline-stage <隔离 Unity 舞台>`、`--env $envExe`、`--package $package`、`--wave-dir $waveDir`，无需客户端或账号。发送：
+在隔离的本机单人卫戍协议中，可开启[卫戍协议辅助插件的自动训练数据采集](../il2cpp-bridge/docs/stronghold-helper-2026-11-17.md#自动采集本机单人训练数据)。插件只记录，不替玩家操作或改写结算。它导出的 JSONL 与上文服务端战报的 JSONL 是两种格式，不要交叉用于旧的战报导入器。
 
-```json
-{"id":"round-1","op":"probeOfflineRound","seed":4139,"output":"offline-round-01.json"}
-```
-
-worker 取 Rust 实验环境第一回合的空棋盘战斗输入，在隔离 Unity 主线程用原生 `LevelData` 解码后，核对敌人顺序、数量、路线索引和出现时间，再调用 `AutoChessLevelEnemyManager.GenerateSelfBattleEnemyData`。已在 V079／Windows 2.7.91 验证解码得到 6 个实例、3 条路线；生成实战计划时缺少由 `BattleController` 托管的 `AutoChessDataCenter`。这是输入诊断，不是原生战报；`ok:true` 表示完成诊断请求，产物仍为 `status:blocked`。该接入不调用 `reportBattle`，不退回 Python 模拟，不生成胜负。
-
-Windows 资源检查：启动 worker 时可再传 `--resource-index <发布包的 hot_update_list.json>`。它对照舞台与发布包的精确资源版本和索引名，并逐项报告 M01 的索引、活动包、主场景和三个子地图，不等于验证了全部运行时依赖。安装包 StreamingAssets 为 `26-10-20-11-10-38-04170990`；已在同一客户端的 `Arknights_Data/PersistentData/Bundles` 找到 `26-11-13-06-34-18-84612175` 和六项关键资源。两套清单都写 `V079`，不能只比较清单格式版本。
-
-构建匹配舞台时，若源文件是客户端已解包的缓存，追加 `--local-resources --resource-root <已解包的 Windows 资源快照> --expected-resource-version 26-11-13-06-34-18-84612175 --unpacked-resources`。构建器按清单 `abSize` 验证长度，有完整 MD5 时必须匹配；四字符字段不是 MD5，仅校验长度并记录实际 SHA-256，不标记为通过官方 MD5。快照可以合并同版本缓存和内容相符的静态资源；不改安装文件、不复制存档，也不自动联网。
-
-原生导出已核实 15,826 个 bundle 与 202,242 个资源条目；从本机缓存和静态资源逐步补齐正式 M01、第一回合和其依赖后，原生数据库 61 项全部就绪，正式 M01 能创建 AutoChess 控制器和宿主数据中心。使用下列独立场景探针继续核对原生多场景启动（不是 `probeOfflineRound` 所做的固定敌波解码）：
-
-```powershell
-python -B tools/il2cpp-bridge/worker/run-probe.py --stage <正确资源舞台> --output <新的诊断目录> --script tools/il2cpp-bridge/lua/worker/stronghold_m01_scene_probe.lua --owned-process-exit --timeout 40
-```
-
-探针用原生容量常量初始化格式化器，并在主场景之前加载三个原生子地图。在 Null 图形设备上跳过纯渲染的 SRP 批处理设置，解决 stock Unity 缺少客户端专用 `GraphicsSettings` 方法导致的地图初始化失败。复测使用 Windows 2.7.91、资源修订 `26-11-13-06-34-18-84612175`，并补齐同版技能、装备等依赖。
-
-训练 worker 只需 `--work-dir` 和 `--offline-stage` 即可执行 M01 场景诊断。
-
-```json
-{"id":"m01","op":"probeOfflineScene","mode":"training","output":"m01-training.json"}
-```
-
-`training` 固定读取同版原生 `mode_training_2`。`mode:"regulation"` 使用 `snapshot` 指定工作目录内的 JSON，
-其中 `sceneId` 来自同场场景票，`allStateSync` 和 `sceneStatus` 分别是该场 300、302 消息体的 Base64。
-原生读取器必须完整消费两条消息，且模式和关卡匹配 `mode_single_funny / act3autochess_m01`。
-两种诊断均在原生控制器完成加载并确认数据中心和管理器存在后写 `scene-ready`。
-
-同一舞台可执行 `{"id":"m01-first-battle","op":"runOfflineTrainingBattle","output":"m01-first-battle.json"}`。
-它使用原生教学读条和准备指令开始首轮，在本队战斗自然切换到联防时写 `self-battle-completed`，
-并记录原生帧数、参战敌人数、漏怪和生命损失显示值。实测教学首轮的两个敌人均漏过。
-
-`runOfflineRegulationBattle` 接收同一类型的 `snapshot` 文件，并要求 `prepareStatus` 包含首轮准备阶段的原生
-302 消息体，`sceneStatus` 则对应同轮开战。worker 在准备完成时投递开战快照，并等原生本队战斗自然结束。
-规程 M01 用本服同步和同版首轮敌波实测推进 1892 帧，记录 6 个敌人和 6 次漏怪。两种运行入口均只产出首轮本队战斗观测结果，整轮与训练标签经各自的结算入口处理。
+旧的独立 Unity 首轮诊断已退役。历史诊断曾在 V079 / Windows 2.7.91 验证 M01 多场景初始化与首回合本队战斗；它没有产生完整对局胜负，也不作为当前训练覆盖的证据。已有记录和 Rust 休整期实验环境不受影响。
 
 ## 训练目标：多模式整局通关率
 

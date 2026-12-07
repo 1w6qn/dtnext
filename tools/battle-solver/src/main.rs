@@ -1,5 +1,6 @@
 mod adapt;
 mod burst;
+mod client_solver;
 mod hold;
 mod input;
 mod level;
@@ -17,12 +18,11 @@ mod simulation;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Instant;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use model::{Action, Cell, Goal, Placement};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use input::StageInfo;
 use roster::Operator;
@@ -40,7 +40,7 @@ struct Args {
     /// 关卡编号或 stageId，如 1-7、main_01-07
     #[arg(long)]
     stage: String,
-    /// 全息作战矩阵指标总分，使用 --verify-with 或 --draft-index
+    /// 全息作战矩阵指标总分，使用 --draft-index
     #[arg(long, conflicts_with = "custom_content")]
     matrix_score: Option<u16>,
     /// 换用同分的另一组合法指标，从 0 开始
@@ -56,7 +56,7 @@ struct Args {
     #[arg(long)]
     package: Option<PathBuf>,
     /// 用于离线验证的自制内容清单 JSON
-    #[arg(long, value_name = "JSON", conflicts_with_all = ["verify_with", "draft_index"])]
+    #[arg(long, value_name = "JSON", conflicts_with = "draft_index")]
     custom_content: Option<PathBuf>,
     /// perfect 要求满生命且零漏怪，clear 允许漏怪通关
     #[arg(long, value_enum, default_value = "perfect")]
@@ -73,21 +73,6 @@ struct Args {
     /// 离线模拟次数上限，原生搜索时为快速筛选的候选上限
     #[arg(long, default_value_t = DEFAULT_EVALUATION_BUDGET, value_parser = clap::value_parser!(u16).range(1..=2000))]
     max_evaluations: u16,
-    /// 原生 worker 目录。可多次指定已准备好所选场景的独立副本并行搜索
-    #[arg(long, value_name = "WORKER_DIR")]
-    verify_with: Vec<PathBuf>,
-    /// 要求使用已配置的外部原生复验器，不允许回退到内置启动脚本
-    #[arg(long, requires = "verify_with")]
-    external_native_verify: bool,
-    /// 优先降低单关原生耗时，在 Windows 为该 worker 请求高性能调度
-    #[arg(long, requires = "verify_with")]
-    low_latency: bool,
-    /// 保存原生复验过程的新目录，缺省在 tmp 下创建
-    #[arg(long, requires = "verify_with")]
-    native_output: Option<PathBuf>,
-    /// 接续本工具以前为同一关卡、练度和种子生成的搜索目录
-    #[arg(long, requires = "verify_with")]
-    continue_from: Option<PathBuf>,
     /// 原生引擎的随机种子
     #[arg(long, default_value_t = 1, allow_hyphen_values = true)]
     seed: i32,
@@ -95,18 +80,15 @@ struct Args {
     #[arg(long)]
     search_seed: Option<u64>,
     /// 仅生成第 N 个原生候选，供冻结编队测评使用，N 从 0 开始
-    #[arg(long, conflicts_with = "verify_with")]
+    #[arg(long)]
     draft_index: Option<usize>,
     /// 用同一题面的上一候选目录（candidate.json 和 result.json）修正部署
     #[arg(long, requires = "draft_index")]
     draft_feedback: Option<PathBuf>,
-    /// 原生搜索候选预算，达成目标即停止
-    #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u16).range(1..=2000))]
-    native_candidates: u16,
     /// 将本次求解结果导出到新目录
     #[arg(long, visible_alias = "export")]
     export_dir: Option<PathBuf>,
-    /// 逗号分隔的导出格式 text、maa、battleReplay，默认全部
+    /// 逗号分隔的导出格式 text、maa、battleReplay，默认 text,maa
     #[arg(long, requires = "export_dir")]
     export_format: Option<String>,
     /// 输出可供脚本读取的完整 JSON
@@ -254,58 +236,6 @@ fn lightweight_report(
     ))
 }
 
-fn external_verifier() -> Result<Option<(PathBuf, PathBuf)>> {
-    let node = std::env::var_os("DTNEXT_NATIVE_VERIFY_NODE");
-    let script = std::env::var_os("DTNEXT_NATIVE_VERIFY_SCRIPT");
-    match (node, script) {
-        (None, None) => Ok(None),
-        (Some(node), Some(script)) => {
-            let node = PathBuf::from(node);
-            let script = PathBuf::from(script);
-            ensure!(
-                node.is_absolute() && node.is_file() && script.is_absolute() && script.is_file(),
-                "原生复验 Node 与脚本必须是现有文件的绝对路径"
-            );
-            Ok(Some((node, script)))
-        }
-        _ => anyhow::bail!("原生复验 Node 与脚本必须同时设置"),
-    }
-}
-
-fn verify(worker: &Path, directory: &Path, candidate: &Value, low_latency: bool) -> Result<Value> {
-    let mut command = if let Some((node, script)) = external_verifier()? {
-        let mut child = Command::new(node);
-        child.arg(script);
-        child
-    } else {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("verify_native.py");
-        let mut child = Command::new("python");
-        child.arg("-B").arg(script);
-        child
-    };
-    command
-        .arg("--worker")
-        .arg(worker)
-        .arg("--output")
-        .arg(directory);
-    if low_latency {
-        command.arg("--low-latency");
-    }
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .context("启动原生复验适配器")?;
-    let sent = serde_json::to_writer(
-        child.stdin.take().context("原生复验输入管道不可用")?,
-        candidate,
-    );
-    let output = child.wait_with_output()?;
-    sent.context("传递候选编队和操作")?;
-    serde_json::from_slice(&output.stdout)
-        .with_context(|| format!("原生适配器没有返回有效 JSON（{}）", output.status))
-}
-
 fn action_line(raw: &Value) -> String {
     use report_action::{ActionKind, ReportAction};
 
@@ -423,11 +353,7 @@ fn exporter() -> Command {
 }
 
 fn run(args: Args) -> Result<ExitCode> {
-    let start = Instant::now();
-    let exact_native = !args.verify_with.is_empty() || args.draft_index.is_some();
-    if args.external_native_verify {
-        ensure!(external_verifier()?.is_some(), "尚未配置外部原生复验器");
-    }
+    let exact_native = args.draft_index.is_some();
     let pkg = input::package(
         args.package.as_deref(),
         args.custom_content.as_deref(),
@@ -435,10 +361,7 @@ fn run(args: Args) -> Result<ExitCode> {
     )?;
     let label = args.stage.trim();
     let info = if let Some(score) = args.matrix_score {
-        ensure!(
-            exact_native,
-            "全息作战矩阵需要 --verify-with 或 --draft-index"
-        );
+        ensure!(exact_native, "全息作战矩阵需要 --draft-index");
         let stages = matrix::stages(&pkg)?;
         let matches: Vec<_> = stages.iter().filter(|stage| stage.matches(label)).collect();
         let [stage] = matches.as_slice() else {
@@ -468,20 +391,16 @@ fn run(args: Args) -> Result<ExitCode> {
     let save = input::read_roster(&args.roster)?;
     let roster = roster::load_roster(&pkg, &save)?;
     let mut deferred = None;
-    // 外部复验器使用原生结果全程搜索，不经过轻量模拟筛选。
-    let try_fixed_plan = !args.verify_with.is_empty()
-        && external_verifier()?.is_none()
-        && args.native_candidates > 1
-        && args.continue_from.is_none()
-        && info.matrix.is_none();
-    let static_stage = if (exact_native && !try_fixed_plan) || level::has_escorts(&raw_level) {
+    let static_stage = if exact_native || level::has_escorts(&raw_level) {
         None
     } else {
         match level::load_stage(&pkg, &raw_level) {
             Ok(stage) => Some(stage),
             Err(_) if exact_native => None,
             Err(error) if error.is::<level::NativeOnly>() => {
-                deferred = Some(format!("{error:#}，需用匹配版本的原生 worker 验证候选"));
+                deferred = Some(format!(
+                    "{error:#}，仅生成候选；可在匹配版本的客户端 Lua 演习中另行求解"
+                ));
                 None
             }
             Err(error) => return Err(error),
@@ -504,15 +423,7 @@ fn run(args: Args) -> Result<ExitCode> {
             .map_or(&[][..], |selection| selection.packed.as_slice());
         let mut map = level::native_geometry(&pkg, &raw_level, &info, &roster, packed_runes)?;
         map.warnings.extend(deferred);
-        native_search::solve(
-            &pkg,
-            &info,
-            &map,
-            &skills,
-            &args,
-            start,
-            static_stage.as_ref(),
-        )?
+        native_search::solve(&pkg, &info, &map, &skills, &args)?
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -522,9 +433,8 @@ fn run(args: Args) -> Result<ExitCode> {
     if let Some(dir) = &args.export_dir {
         let mut cmd = exporter();
         cmd.arg("-").arg("--out").arg(dir);
-        if let Some(formats) = &args.export_format {
-            cmd.arg("--format").arg(formats);
-        }
+        cmd.arg("--format")
+            .arg(args.export_format.as_deref().unwrap_or("text,maa"));
         let mut child = cmd
             .stdin(Stdio::piped())
             .spawn()
@@ -558,13 +468,7 @@ fn main() -> ExitCode {
                 }
             })
     } else if sub.as_deref().is_some_and(|sub| sub == "realtime") {
-        Command::new("python")
-            .args(["-B", "-X", "utf8"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("realtime.py"))
-            .args(args)
-            .status()
-            .context("启动逐 tick 原生求解器")
-            .map(|status| ExitCode::from(status.code().unwrap_or(2) as u8))
+        client_solver::run(args)
     } else if sub.as_deref().is_some_and(|sub| sub == "matrix-list") {
         matrix_list(MatrixListArgs::parse_from(
             std::iter::once("matrix-list".into()).chain(args),

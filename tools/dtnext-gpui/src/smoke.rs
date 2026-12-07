@@ -6,17 +6,13 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Entity, Window};
 
-use crate::{Desktop, Field, Page, commands::Tool};
+use crate::{Desktop, Page, commands::Tool};
 
 pub(crate) struct Smoke {
     history: bool,
     assets: bool,
     resource_root: String,
     stage: String,
-    roster: String,
-    levels: String,
-    worker: String,
-    scratch: String,
 }
 impl Smoke {
     pub(crate) fn parse() -> Result<Option<Self>> {
@@ -31,12 +27,12 @@ impl Smoke {
         let history = flag == "--smoke-history";
         let assets = flag == "--smoke-assets";
         ensure!(
-            history || assets || flag == "--smoke-solve",
+            history || assets,
             "未知启动选项：{flag}"
         );
         let mut next = || {
             args.next()
-                .context("需要资源根目录、关卡、存档、地图、Worker 和临时目录")
+                .context("需要资源根目录及对应的活动 ID 或配置")
         };
         let result = Self {
             history,
@@ -44,26 +40,6 @@ impl Smoke {
             resource_root: next()?,
             stage: if assets {
                 next().unwrap_or_default()
-            } else {
-                next()?
-            },
-            roster: if history || assets {
-                String::new()
-            } else {
-                next()?
-            },
-            levels: if history || assets {
-                String::new()
-            } else {
-                next()?
-            },
-            worker: if history || assets {
-                String::new()
-            } else {
-                next()?
-            },
-            scratch: if history || assets {
-                String::new()
             } else {
                 next()?
             },
@@ -93,21 +69,6 @@ impl Smoke {
                 ui.ensure_history_catalog(cx);
                 return;
             }
-            for (field, value) in [
-                (Field::ReleaseRoot, self.resource_root),
-                (Field::Stage, self.stage),
-                (Field::Roster, self.roster),
-                (Field::Levels, self.levels),
-                (Field::Worker, self.worker),
-                (Field::Scratch, self.scratch),
-                (Field::Budget, "1".into()),
-            ] {
-                ui.field(field)
-                    .update(cx, |input, cx| input.set_value(value, window, cx));
-            }
-            ui.page = Page::Solve;
-            ui.refresh_releases(cx);
-            ui.run(Tool::Solve, cx);
         });
     }
 
@@ -159,10 +120,7 @@ impl Smoke {
                                 .iter()
                                 .any(|s| s.contains("\"resVersion\""))
                     } else {
-                        ui.tasks
-                            .lines
-                            .first()
-                            .is_some_and(|s| s.contains("原生独立回放已达标"))
+                        false
                     };
                     Some((ok, ui.tasks.directory.clone(), ui.tasks.status.clone()))
                 }) else {
@@ -175,10 +133,8 @@ impl Smoke {
                             "PASS: GPUI {} / {}",
                             if assets {
                                 "offline distribution audit"
-                            } else if history {
-                                "offline history"
                             } else {
-                                "native solver"
+                                "offline history"
                             },
                             dir.expect("report directory").display()
                         );

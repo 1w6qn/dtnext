@@ -5,7 +5,6 @@ use sha2::{Digest, Sha256};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::{
-    ffi::OsString,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -371,78 +370,8 @@ pub fn report_dir(repo: &Path, stem: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub struct Solve<'a> {
-    pub stage: &'a str,
-    pub roster: &'a Path,
-    pub levels: &'a Path,
-    pub worker: &'a Path,
-    pub scratch: &'a Path,
-    pub goal: &'a str,
-    pub budget: u16,
-    pub seed: i32,
-}
-pub fn solve_args(r: &Release, s: &Solve) -> Result<Vec<OsString>> {
-    ensure!(
-        !s.stage.is_empty()
-            && s.stage.len() <= 120
-            && !s.stage.starts_with('-')
-            && !s.stage.contains(['\r', '\n']),
-        "请输入关卡编号或 stageId。"
-    );
-    ensure!(s.roster.is_file(), "请选择存档或名单 JSON。");
-    ensure!(
-        s.levels.is_file() || s.levels.is_dir(),
-        "请选择 LevelData 文件或目录。"
-    );
-    ensure!(
-        s.worker.join("worker.exe").is_file(),
-        "请选择已准备好的独立原生 Worker。"
-    );
-    let m = read_json(&s.worker.join("stage-manifest.json"), 16 * 1024 * 1024)?;
-    let worker_assets = m["localResources"]["streamingVersionId"]
-        .as_str()
-        .unwrap_or("未知");
-    ensure!(
-        worker_assets == r.assets,
-        "Worker 资源版本 {worker_assets} 与所选发布 {} 不一致。",
-        r.assets
-    );
-    ensure!(
-        s.scratch.is_dir()
-            && s.scratch.parent().is_some()
-            && !s.scratch.starts_with(s.worker)
-            && !s.worker.starts_with(s.scratch),
-        "请选择独立的非 C 盘临时目录。"
-    );
-    ensure!(
-        (1..=24).contains(&s.budget) && matches!(s.goal, "clear" | "perfect"),
-        "无效的候选预算或目标。"
-    );
-    let budget = s.budget.to_string();
-    let seed = s.seed.to_string();
-    // Rust canonicalizes Windows paths as verbatim paths. The original Worker checks
-    // manifest paths against ordinary drive paths; pass those only after validating
-    // each path with local() above.
-    let mut args = Vec::new();
-    for (name, value) in [
-        ("--stage", s.stage.to_owned()),
-        ("--roster", crate::path_text(s.roster)),
-        ("--levels", crate::path_text(s.levels)),
-        ("--verify-with", crate::path_text(s.worker)),
-        ("--package", crate::path_text(&r.package)),
-        ("--goal", s.goal.to_owned()),
-        ("--seed", seed),
-        ("--max-evaluations", budget.clone()),
-        ("--native-candidates", budget),
-    ] {
-        args.push(name.into());
-        args.push(value.into());
-    }
-    Ok(args)
-}
-
 pub fn scratch_environment(cmd: &mut Command, dir: &Path) {
-    for name in ["TEMP", "TMP", "TMPDIR", "DTNEXT_WORKER_SCRATCH"] {
+    for name in ["TEMP", "TMP", "TMPDIR"] {
         cmd.env(name, crate::path_text(dir));
     }
     cmd.env("PYTHONDONTWRITEBYTECODE", "1")

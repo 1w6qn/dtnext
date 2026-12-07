@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from verify_native import compile_request, evicted_summon
+from replay_format import compile_request, evicted_summon
 
 
 def _recorded_logs(solution, request, generation):
@@ -65,7 +65,7 @@ def build_battle_replay(solution: dict, proof_dir: Path) -> str:
             or "nativeAutoDeploy" in output or output["outcome"].get("gameResult") != 1):
         raise ValueError("所选证据缺少完整执行所有操作的原生通关结果")
 
-    # The worker resolves the canonical case of the level path before compiling.
+    # Historical native evidence stores the canonical case of the level path.
     if (solution["levelId"].casefold() != request["levelId"].casefold()
             or solution["stageId"] != request["stageId"]):
         raise ValueError("解答与严格复放的关卡不一致")

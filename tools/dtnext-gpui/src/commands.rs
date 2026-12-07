@@ -4,27 +4,25 @@ use gpui::{App, Context};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
-    Solve,
     Plan,
     History,
     HistoryCheck,
     AssetAudit,
     PrepareResources,
     BuildTools,
-    BuildSolver,
+    BuildClientBridge,
 }
 
 impl Desktop {
     pub(crate) fn prepare_tool(&mut self, tool: Tool, cx: &App) -> Result<TaskCommand> {
         match tool {
-            Tool::Solve => self.solve_command(cx),
             Tool::Plan => self.plan_command(),
             Tool::History => self.history_list_command(),
             Tool::HistoryCheck => self.history_check_command(cx),
             Tool::AssetAudit => self.asset_audit_command(cx),
             Tool::PrepareResources => self.prepare_resources_command(cx),
             Tool::BuildTools => self.build_command("tools"),
-            Tool::BuildSolver => self.build_command("solver"),
+            Tool::BuildClientBridge => self.build_command("client-bridge"),
         }
     }
 
@@ -36,46 +34,6 @@ impl Desktop {
             cmd,
             backend::report_dir(&self.repo, "build")?,
         ))
-    }
-
-    fn solve_command(&self, cx: &App) -> Result<TaskCommand> {
-        let release = self.release()?;
-        let stage = self.value(Field::Stage, cx);
-        let roster = backend::local(&self.value(Field::Roster, cx))?;
-        let levels = backend::local(&self.value(Field::Levels, cx))?;
-        let worker = backend::local(&self.value(Field::Worker, cx))?;
-        let scratch = backend::local(&self.value(Field::Scratch, cx))?;
-        let budget = self
-            .value(Field::Budget, cx)
-            .parse()
-            .context("候选上限须为 1–24 的整数")?;
-        let seed = self
-            .value(Field::Seed, cx)
-            .parse()
-            .context("种子须为 32 位整数")?;
-        let solve = backend::Solve {
-            stage: &stage,
-            roster: &roster,
-            levels: &levels,
-            worker: &worker,
-            scratch: &scratch,
-            goal: if self.perfect { "perfect" } else { "clear" },
-            budget,
-            seed,
-        };
-        let args = backend::solve_args(release, &solve)?;
-        let mut cmd = backend::tool_command(
-            &self.repo,
-            "battle-solver",
-            &["tmp", "temp"],
-        )?;
-        let dir = backend::report_dir(&self.repo, "battle-solver")?;
-        cmd.args(args)
-            .arg("--native-output")
-            .arg(path_text(&dir.join("native")))
-            .arg("--json");
-        backend::scratch_environment(&mut cmd, &scratch);
-        Ok(TaskCommand::json(cmd, dir, Report::Solver))
     }
 
     fn prepare_resources_command(&self, cx: &App) -> Result<TaskCommand> {

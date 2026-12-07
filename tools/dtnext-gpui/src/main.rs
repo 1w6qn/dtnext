@@ -86,12 +86,6 @@ enum Field {
     ImportFile,
     RoomKey,
     Stage,
-    Roster,
-    Levels,
-    Worker,
-    Scratch,
-    Budget,
-    Seed,
     Replay,
     OfficialPhone,
     OfficialPassword,
@@ -143,19 +137,12 @@ struct Desktop {
     room_key: Entity<InputState>,
     room_cursor: Option<String>,
     stage: Entity<InputState>,
-    roster: Entity<InputState>,
-    levels: Entity<InputState>,
-    worker: Entity<InputState>,
-    scratch: Entity<InputState>,
-    budget: Entity<InputState>,
-    seed: Entity<InputState>,
     replay: Entity<InputState>,
     official_roster: Option<PathBuf>,
     official_replay: Option<PathBuf>,
     pending_resource: Option<String>,
     versions: pages::versions::VersionsPage,
     planner: pages::planner::PlannerUi,
-    perfect: bool,
     client_solver: pages::client_solver::Ui,
     tasks: Tasks,
     search_select: search_select::State,
@@ -271,24 +258,12 @@ impl Desktop {
             room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
             room_cursor: None,
             stage: input(window, cx, "例如 1-7 或 main_01-07", empty.clone()),
-            roster: input(window, cx, "存档或干员名单 JSON", empty.clone()),
-            levels: input(window, cx, "同版本 LevelData 目录或 JSON", empty.clone()),
-            worker: input(window, cx, "独立原生 Worker 目录", empty.clone()),
-            scratch: input(
-                window,
-                cx,
-                "独立的非 C 盘临时目录",
-                std::env::var("DTNEXT_WORKER_SCRATCH").unwrap_or_default(),
-            ),
-            budget: input(window, cx, "1–24", "4".into()),
-            seed: input(window, cx, "原生战斗种子", "17".into()),
             official_roster: None,
             official_replay: None,
             pending_resource: None,
             versions: Default::default(),
             replay: input(window, cx, "Journal 或原生结果 JSON", empty.clone()),
             planner: pages::planner::PlannerUi::default(),
-            perfect: false,
             client_solver: pages::client_solver::Ui::default(),
             tasks: Tasks::default(),
             search_select: Default::default(),
@@ -332,7 +307,7 @@ impl Desktop {
             self.abandon_version_change();
         }
         self.page = page;
-        if page == Page::Solve && !self.client_solver.legacy {
+        if page == Page::Solve {
             self.refresh_client_solver_if_connected(cx);
         }
         self.ensure_artwork(cx);
@@ -391,12 +366,6 @@ impl Desktop {
             Field::ImportFile => &self.saves.import_file,
             Field::RoomKey => &self.room_key,
             Field::Stage => &self.stage,
-            Field::Roster => &self.roster,
-            Field::Levels => &self.levels,
-            Field::Worker => &self.worker,
-            Field::Scratch => &self.scratch,
-            Field::Budget => &self.budget,
-            Field::Seed => &self.seed,
             Field::Replay => &self.replay,
             Field::OfficialPhone => &self.official.phone,
             Field::OfficialPassword => &self.official.password,
@@ -624,15 +593,16 @@ impl Desktop {
             .and_then(|p| backend::read_json(&p, 16 * 1024 * 1024))
             .and_then(|v| {
                 ensure!(v.is_object(), "请选择 Journal 或原生报告 JSON");
-                Ok(pages::solver::result(&v)
+                Ok((visual::Visual::solver(&v), pages::solver::result(&v)
                     .ok()
                     .filter(|_| v["actions"].is_array())
-                    .unwrap_or_else(|| preview(&v, 180)))
+                    .unwrap_or_else(|| preview(&v, 180))))
             });
         match result {
-            Ok(lines) => {
+            Ok((visual, lines)) => {
+                self.tasks.visual = visual;
                 self.tasks.lines = lines;
-                self.tasks.status = "已读取回放；没有启动 Worker。".into();
+                self.tasks.status = "已读取回放；没有启动游戏。".into();
             }
             Err(e) => {
                 self.tasks.lines.clear();

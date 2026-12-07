@@ -1,16 +1,7 @@
--- One proposal on the battle thread. The live port returns data; only the legacy port writes its own queue.
-local function newPolicy(controller, level, flags, limits, live)
+-- Plan one native action on the battle thread without modifying replay state.
+local function newPolicy(controller, level, _flags, limits, _live)
   local side, map = controller.playerSide, controller.map
-  local clock, time = CS.Torappu.Battle.BattleController, CS.UnityEngine.Time
-  local json = CS.Newtonsoft.Json.JsonConvert
-  local pending, retry, logType
-  if not live then
-    local replay = controller.replayController
-    pending = replay:GetType():GetField('m_pendingLogs', flags):GetValue(replay)
-    retry = replay:GetType():GetField('m_readyLogs', flags):GetValue(replay)
-    logType = pending:GetType():GetGenericArguments()[0]
-    assert(clock.fixedFrameCnt == 0 and pending.Count == 0 and retry.Count == 0, 'policy needs an empty tick-zero queue')
-  end
+  local time = CS.UnityEngine.Time
   local function size(xs) return assert(xs.Count or xs.Length or xs.count, 'native collection count unavailable') end
   local function now() return time.realtimeSinceStartupAsDouble * 1000000 end
   local function direction(dr, dc)
@@ -67,9 +58,8 @@ local function newPolicy(controller, level, flags, limits, live)
     sites[#sites + 1] = ranked
   end
 
-  local decisions, wholeSkipped, idle, timedOut, depleted, faults = 0, 0, 0, 0, 0, 0
-  local submitted, firstIdle, firstError = {}, nil, nil
-  local issuedSkills, inFlight = {}, nil
+  local decisions, actions, firstError = 0, 0, nil
+  local issuedSkills = {}
   local reserveCards, previousCost, costChangedAt = {}, nil, 0
   local function isReserve(card)
     local key = card.uniqueId
@@ -81,8 +71,7 @@ local function newPolicy(controller, level, flags, limits, live)
     return reserveCards[key]
   end
   local workStop, timeStop = {}, {}
-  local deadline, remaining, totalUs, maxUs = 0, 0, 0, 0
-  local buckets, edges = {}, {10,25,50,100,250,500,1000,2000,4000,8000,16000,32000}
+  local deadline, remaining = 0, 0
   local function check()
     remaining = remaining - 1
     if remaining < 0 then error(workStop, 0) end
@@ -90,17 +79,8 @@ local function newPolicy(controller, level, flags, limits, live)
   end
   local function make(tick, op, data, row, col, facing, dp, cost)
     check()
-    if live then
-      return {tick=tick,op=op,uid=data.uniqueId,charId=data.id,row=row,col=col,facing=facing,
-        dp=dp,cost=cost}
-    end
-    local at = clock.fixedPlayTime:AsFloat()
-    local raw = string.format('{"timestamp":%s,"op":%d,"direction":%d,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
-      json.SerializeObject(at), op, facing, row, col, data.uniqueId, json.SerializeObject(data.id))
-    local command = json.DeserializeObject(raw, logType)
-    local witness = string.format('{"sequence":%d,"decisionTick":%d,"dp":%d,"cost":%d,"ready":true,"proposal":%s}',
-      #submitted + 1, tick, dp, cost, raw)
-    return command, witness
+    return {tick=tick,op=op,uid=data.uniqueId,charId=data.id,row=row,col=col,facing=facing,
+      dp=dp,cost=cost}
   end
   -- Allocate the next ground defender using only live units and their current routes.
   local lowland = CS.Torappu.TileData.HeightType.LOWLAND
@@ -151,10 +131,9 @@ local function newPolicy(controller, level, flags, limits, live)
   end
   local function choose(tick)
     check()
-    if not live and (pending.Count ~= 0 or retry.Count ~= 0) then return nil end
     local money = controller:GetCost(side)
     if money ~= previousCost then previousCost, costChangedAt = money, tick end
-    local units, hasReadySkill = controller.unitManager.characters, false
+    local units = controller.unitManager.characters
     for i = 0, size(units) - 1 do
       check()
       local u = units[i]
@@ -162,11 +141,9 @@ local function newPolicy(controller, level, flags, limits, live)
         local skill = u.skill
         local uid = u.data.uniqueId
         if skill and skill.spEnough and not skill.isAffecting and skill.owner and skill:IsOpTriggerable(side) then
-          hasReadySkill = true
           if issuedSkills[uid] ~= u then
             local pos = u.gridPosition or u.rootTile
-            local command, witness = make(tick, 2, u.data, pos.row, pos.col, 0, money, 0)
-            return command, witness, u
+            return make(tick, 2, u.data, pos.row, pos.col, 0, money, 0), u
           end
         else
           issuedSkills[uid] = nil
@@ -182,7 +159,7 @@ local function newPolicy(controller, level, flags, limits, live)
         group[#group + 1] = card
       end
     end
-    if #available == 0 and #reserves == 0 then return nil, not hasReadySkill and money end
+    if #available == 0 and #reserves == 0 then return nil end
     -- Follow the enemy closest to an exit. Native readiness and placement are checked again on this tick.
     local enemies, closest, target, threat = controller.unitManager.enemies, math.huge, 1, nil
     for i = 0, math.min(size(enemies), 32) - 1 do
@@ -238,81 +215,30 @@ local function newPolicy(controller, level, flags, limits, live)
       end
     end
   end
-  local liveActions=0
   local function step(tick)
-    if decisions >= limits.decisions or #submitted + liveActions >= limits.actions or firstError then
-      wholeSkipped = wholeSkipped + 1
-      return
-    end
+    if decisions >= limits.decisions or actions >= limits.actions or firstError then return end
     local start = now()
     decisions = decisions + 1
     deadline, remaining = start + limits.tickUs, limits.work
-    local ok, cmd, detail, skillOwner = pcall(choose, tick)
+    local ok, cmd, skillOwner = pcall(choose, tick)
     local elapsed = now() - start
-    if not ok and cmd ~= workStop and cmd ~= timeStop then
-      faults, firstError = faults + 1, tostring(cmd):sub(1,256)
-    elseif elapsed >= limits.tickUs or (not ok and cmd == timeStop) then
-      timedOut = timedOut + 1
-    elseif not ok then
-      depleted = depleted + 1
-    elseif cmd and live then
-      liveActions=liveActions+1
-      if skillOwner then issuedSkills[cmd.uid]=skillOwner end
-    elseif cmd then
-      pending:Enqueue(cmd)
-      submitted[#submitted + 1] = detail
-      inFlight = cmd
-      if skillOwner then issuedSkills[cmd.signiture.uniqueId] = skillOwner end
-    else
-      idle = idle + 1
-      if detail and not firstIdle then
-        firstIdle = string.format('{"tick":%d,"dp":%d,"affordableReadyCards":0,"triggerableSkills":0}', tick, detail)
+    if not ok then
+      if cmd ~= workStop and cmd ~= timeStop then
+        firstError = tostring(cmd):sub(1,256)
+        return nil,firstError
       end
+      return
     end
-    elapsed = now() - start
-    totalUs, maxUs = totalUs + elapsed, math.max(maxUs,elapsed)
-    local i=1
-    while edges[i] and elapsed>edges[i] do i=i+1 end
-    buckets[i]=(buckets[i] or 0)+1
-    if live then
-      if firstError then return nil,firstError end
-      if ok and elapsed<limits.tickUs then return cmd end
+    if elapsed >= limits.tickUs then return end
+    if cmd then
+      actions = actions + 1
+      if skillOwner then issuedSkills[cmd.uid] = skillOwner end
     end
+    return cmd
   end
-  -- A deferred replay command belongs to the old observation. Consume only our own ticket.
-  local function receipt(tick)
-    if not inFlight then return end
-    local queued = pending.Count + retry.Count
-    assert(queued <= 1, 'unexpected native commands during realtime decision')
-    if queued == 1 then
-      local op = pending.Count == 1 and pending:Peek() or retry[0]
-      assert(op.timestamp == inFlight.timestamp and op.signiture.uniqueId == inFlight.signiture.uniqueId
-        and op.op == inFlight.op and op.pos.row == inFlight.pos.row and op.pos.col == inFlight.pos.col,
-        'deferred command does not match realtime ticket')
-      if pending.Count == 1 then pending:Dequeue() else retry:RemoveAt(0) end
-    end
-    -- Preserve the opening budget on the first deployment. A card returning after
-    -- a confirmed deployment can reinforce again through the ordinary deck order.
-    local uid = inFlight.signiture.uniqueId
-    if queued == 0 and reserveCards[uid] and json.SerializeObject(inFlight.op) == '0' then
-      reserveCards[uid] = false
-    end
-    submitted[#submitted] = submitted[#submitted]:sub(1,-2)..string.format(',"receiptTick":%d,"accepted":%s}', tick, tostring(queued==0))
-    inFlight = nil
-  end
-  local function report()
-    local counts={}
-    for i=1,#edges+1 do counts[i]=buckets[i] or 0 end
-    return string.format('{"decisions":%d,"wholeSkipped":%d,"noProposal":%d,"wallTimeout":%d,"workExhausted":%d,"errors":%d,"firstError":%s,"noReadyWitness":%s,"elapsedTotalUs":%.3f,"maxUs":%.3f,"bucketUpperUs":[%s],"bucketCounts":[%s],"submitted":[%s]}',
-      decisions,wholeSkipped,idle,timedOut,depleted,faults,firstError and json.SerializeObject(firstError) or 'null',
-      firstIdle or 'null',totalUs,maxUs,table.concat(edges,','),table.concat(counts,','),table.concat(submitted,','))
-  end
-  if live then
-    return {step=step, confirm=function(cmd)
-      if cmd.op==0 and reserveCards[cmd.uid] then reserveCards[cmd.uid]=false end
-    end}
-  end
-  return {step=step, receipt=receipt, report=report}
+  return {step=step, confirm=function(cmd)
+    if cmd.op==0 and reserveCards[cmd.uid] then reserveCards[cmd.uid]=false end
+  end}
 end
 
 if DTNEXT_BATTLE then DTNEXT_TICK_POLICY=newPolicy end

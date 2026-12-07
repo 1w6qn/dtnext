@@ -22,8 +22,8 @@ def automatic_retreat_notice(solution):
 def require_maa_retreats(solution):
     notice = automatic_retreat_notice(solution)
     if notice:
-        raise ValueError(f"{notice}请用 --verify-with 重新求解并验证后导出 MAA，"
-                         "或用 --format text,battleReplay 导出本次原生复放记录。")
+        raise ValueError(f"{notice}请使用包含这些撤退步骤的档案证据再导出 MAA；"
+                         "也可用 --format text,battleReplay 导出已有的原生记录。")
 
 
 def character_info(names, char_id, fallback=None):
