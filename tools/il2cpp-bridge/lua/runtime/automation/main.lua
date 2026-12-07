@@ -185,6 +185,28 @@ handlers.battle_state=function(p)
     speedLevel=B.enum and B.enum(get(controller,'speedLevel')) or tonumber(get(controller,'speedLevel')),
     mode=tools and tools.mode}
 end
+handlers.client_solver_probe=function(p)
+  fields(p,{action=true,stage=true,difficulty=true,ticks=true})
+  local solver=DTNEXT_CLIENT_SOLVER
+  if not solver then fail('client solver probe not loaded') end
+  if p.action=='status' then return solver.state() end
+  if p.action=='stop' then
+    local result=solver.stop()
+    manager():RefreshFrames()
+    return result
+  end
+  if p.action~='start' then fail('expected start, status or stop') end
+  stringValue(p.stage,'stage',128)
+  if type(p.stage)~='string' or p.stage=='' then fail('exact stage ID is required') end
+  local hub=(DTNEXT_PLUGINS or {}).battle
+  if not hub or not hub.enabled then fail('battle plugin must be enabled') end
+  local mgr=manager()
+  if mgr.frameFault.battle then fail('battle plugin frame loop is disabled after a fault') end
+  local result=solver.start(p.stage,integer(p.ticks,60,18000,'ticks',9000),
+    integer(p.difficulty,1,2,'difficulty',1))
+  mgr:RefreshFrames()
+  return result
+end
 handlers.battle_action=function(p)
   fields(p,{action=true}); stringValue(p.action,'action',64)
   local allowed={normal=true,single=true,double=true,hold=true,release=true,step=true,speed3=true,speed16=true,speed32=true,['speed-reset']=true}

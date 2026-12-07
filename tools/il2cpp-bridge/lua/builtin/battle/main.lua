@@ -30,14 +30,21 @@ end
 function M:enable() self.enabled=true; self:configure(self.options) end
 function M:disable()
   self.enabled=false
+  if DTNEXT_CLIENT_SOLVER then DTNEXT_CLIENT_SOLVER.stop() end
   for _,id in ipairs(ids) do
     local child=DTNEXT_PLUGINS[id]
     if child and (child.enabled or child.installed) then child:disable() end
   end
   self:refreshFrames()
 end
-function M:wantsFrame() return #self.frameChildren>0 end
+function M:wantsFrame()
+  return #self.frameChildren>0 or (DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active()) or false
+end
 function M:frame(input)
+  if DTNEXT_CLIENT_SOLVER and DTNEXT_CLIENT_SOLVER.active() then
+    DTNEXT_CLIENT_SOLVER.frame()
+    if not DTNEXT_CLIENT_SOLVER.active() then DTNEXT_MANAGER:RefreshFrames() end
+  end
   for _,child in ipairs(self.frameChildren) do
     local ok,err=pcall(child.frame,child,input)
     if not ok then child:disable(); self:refreshFrames(); error(child.name..': '..tostring(err),0) end
