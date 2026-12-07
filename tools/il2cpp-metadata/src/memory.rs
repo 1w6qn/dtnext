@@ -11,6 +11,7 @@
 //! - 字段读写 = 离线算出的 `fieldOffset` + 对象地址，见 [`ProcessMemory::read_field`]。
 
 use crate::{Error, Result};
+#[cfg(windows)]
 use std::fmt;
 
 #[cfg(windows)]

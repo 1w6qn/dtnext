@@ -53,6 +53,10 @@ try {
     $argsForBuild = @('build','--locked','--manifest-path',$manifest,'--target',$target,
         '--target-dir',$buildDir,'--profile',$profile)
     foreach ($package in $packages) { $argsForBuild += @('-p',$package) }
+    $features = @(foreach ($row in $matrix) {
+        foreach ($feature in $row.Features) { "$($row.Package)/$feature" }
+    }) | Select-Object -Unique
+    if ($features) { $argsForBuild += @('--features',($features -join ',')) }
     & cargo @cargoArgs @argsForBuild
     Assert-Exit 'Cargo build'
     $artifacts = foreach ($row in $matrix) {

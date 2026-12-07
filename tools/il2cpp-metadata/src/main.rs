@@ -278,6 +278,7 @@ fn run(cli: Cli, md: &Metadata) -> Result<()> {
     }
 }
 
+#[cfg(windows)]
 fn parse_hex(text: &str) -> Result<u64> {
     let trimmed = text.trim();
     let body = trimmed
@@ -287,6 +288,7 @@ fn parse_hex(text: &str) -> Result<u64> {
     u64::from_str_radix(body, 16).with_context(|| format!("不是合法的十六进制数：{trimmed}"))
 }
 
+#[cfg(windows)]
 fn parse_hex_bytes(text: &str) -> Result<Vec<u8>> {
     let cleaned: String = text
         .chars()
@@ -305,6 +307,7 @@ fn parse_hex_bytes(text: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(windows)]
 fn hexdump(bytes: &[u8], address: u64) -> String {
     let mut out = String::new();
     for (row, chunk) in bytes.chunks(16).enumerate() {
@@ -473,6 +476,7 @@ fn exports_command(cli: Cli) -> Result<()> {
 }
 
 /// 运行时子命令：进程外读写目标进程内存。
+#[cfg(windows)]
 fn runtime_command(cli: Cli) -> Result<()> {
     let Command::Runtime {
         pid,
@@ -586,6 +590,11 @@ fn runtime_command(cli: Cli) -> Result<()> {
     println!("目标 {target:#x}（pid {pid}）");
     print!("{}", hexdump(&bytes, target));
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn runtime_command(_cli: Cli) -> Result<()> {
+    bail!("runtime requires Windows; offline metadata and PE commands remain available")
 }
 
 fn registrations(md: &Metadata, dll: Option<&Path>, json: bool) -> Result<()> {
