@@ -711,6 +711,15 @@ fn call_automation(
     }
 }
 
+/// Execute one bounded command on the local client's main thread. The
+/// transport receipt acknowledges the command, not the battle result.
+pub fn client_solver_command(pipe: &str, params: Value) -> Result<Value> {
+    let transport = PipeTransport(pipe.to_owned());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let context = CallContext::new(Duration::from_secs(10), cancelled);
+    call_automation("client_solver_probe", params, &transport, &context)
+}
+
 fn run_tool(
     tool: &Tool,
     mut arguments: Value,

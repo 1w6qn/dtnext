@@ -47,6 +47,11 @@ enum Command {
         #[arg(long)]
         list_tools: bool,
     },
+    /// 操作真实客户端的本机演习求解探针。
+    ClientSolver {
+        #[command(subcommand)]
+        action: ClientSolverAction,
+    },
     /// 检查桥是否在线。
     Ping,
     /// 宿主信息（GameAssembly 基址、API 数量、请求数）。
@@ -307,6 +312,28 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum ClientSolverAction {
+    /// 进入演习前布置一次求解任务；不会自动进入关卡。
+    Start {
+        /// 服务器提供的准确关卡 ID。
+        #[arg(long)]
+        stage: String,
+        /// 1 普通，2 突袭。
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=2))]
+        difficulty: u8,
+        #[arg(long, default_value_t = 9000, value_parser = clap::value_parser!(u32).range(60..=18000))]
+        ticks: u32,
+        /// 允许原生跳过已绑定演习中的可跳过剧情。
+        #[arg(long)]
+        skip_story: bool,
+    },
+    /// 读取探针状态及已在原生日志中确认的操作。
+    Status,
+    /// 停止提交后续操作。
+    Stop,
+}
+
+#[derive(Subcommand)]
 enum NetworkCommand {
     /// 启用网络插件（配置持久化，主线程异步安装）。
     Start,
@@ -431,6 +458,21 @@ fn main() -> Result<()> {
     }
     if let Command::Host { dll, via_dll } = &cli.command {
         return host_command(&cli.pipe, dll, via_dll.as_deref());
+    }
+    if let Command::ClientSolver { action } = &cli.command {
+        let params = match action {
+            ClientSolverAction::Start { stage, difficulty, ticks, skip_story } => {
+                if stage.trim().is_empty() || stage.len() > 128 || stage.chars().any(char::is_control) {
+                    bail!("需要 1–128 字节的准确关卡 ID");
+                }
+                json!({"action":"start","stage":stage,"difficulty":difficulty,"ticks":ticks,"skipStory":skip_story})
+            }
+            ClientSolverAction::Status => json!({"action":"status"}),
+            ClientSolverAction::Stop => json!({"action":"stop"}),
+        };
+        let result = il2cpp_bridge::mcp::client_solver_command(&cli.pipe, params)?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(());
     }
     use il2cpp_bridge::plugin::{catalog, lua_package::Bundle};
     match &cli.command {
@@ -696,7 +738,9 @@ fn main() -> Result<()> {
             }
             "events"
         }
-        Command::Host { .. } | Command::Mcp { .. } => unreachable!("Host / MCP 在上面提前处理"),
+        Command::Host { .. } | Command::Mcp { .. } | Command::ClientSolver { .. } => {
+            unreachable!("Host / MCP / 客户端求解在上面提前处理")
+        }
         Command::Raw { json } => {
             let mut value: Value = serde_json::from_str(json)
                 .map_err(|err| anyhow::anyhow!("请求不是合法 JSON：{err}"))?;

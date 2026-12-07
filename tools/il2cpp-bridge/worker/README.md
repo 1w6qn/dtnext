@@ -4,7 +4,9 @@
 
 ## 原生客户端 Lua 探针
 
-重新构建并在**隔离的本机测试客户端**使用新桥。在已同步的本机私服启用「战斗」插件，关闭 MAA、战斗时间线、战斗训练及随机序列修改。进入关卡前，向桥的本地结构化自动化接口提交：
+重新构建并在**隔离的本机测试客户端**使用新桥。在已同步的本机私服启用「战斗」插件，关闭 MAA、战斗时间线、战斗训练及随机序列修改。进入关卡前，使用 `il2cpp-bridge client-solver start --stage main_01-07 --difficulty 1`。加 `--skip-story` 允许原生跳过可跳过的剧情。进度和停止分别使用 `client-solver status`、`client-solver stop`。
+
+批处理也可直接向桥的本地结构化自动化接口提交：
 
 ~~~json
 {"op":"automation","name":"submit","args":[{"command":"client_solver_probe","params":{"action":"start","stage":"main_01-07","difficulty":1,"ticks":9000}}]}
