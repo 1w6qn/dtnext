@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][ValidateSet('windows-x64-core','windows-x64-gpui','linux-x64')][string]$Platform)
 
-function Component([string]$Id,[string]$Package,[string]$File,[string]$Path,[bool]$Check = $true) {
-    [pscustomobject]@{ Id=$Id; Package=$Package; File=$File; Path=$Path; CheckHelp=$Check }
+function Component([string]$Id,[string]$Package,[string]$File,[string]$Path,[bool]$Check = $true,[string[]]$Features = @()) {
+    [pscustomobject]@{ Id=$Id; Package=$Package; File=$File; Path=$Path; CheckHelp=$Check; Features=$Features }
 }
 
 if ($Platform -ceq 'windows-x64-gpui') {
@@ -22,7 +22,7 @@ Component 'bench' 'dtnext-bench' "dtnext-bench$ext" "$prefix/dtnext-bench$ext"
 Component 'apk-build' 'apk-build' "apk-build$ext" "$prefix/apk-build$ext"
 Component 'contract-gen' 'contract-gen' "contract-gen$ext" "$prefix/contract-gen$ext"
 Component 'il2cpp-metadata' 'il2cpp-metadata' "il2cpp-metadata$ext" "$prefix/il2cpp-metadata$ext"
-Component 'stronghold-env' 'dtnext-stronghold-env' "dtnext-stronghold-env$ext" "$prefix/dtnext-stronghold-env$ext"
+Component 'stronghold-env' 'dtnext-stronghold-env' "dtnext-stronghold-env$ext" "$prefix/dtnext-stronghold-env$ext" -Features 'stronghold-lab'
 Component 'type-map-gen' 'type-map-gen' "type-map-gen$ext" "$prefix/type-map-gen$ext"
 if ($Platform -ceq 'windows-x64-core') {
     Component 'bridge-cli' 'il2cpp-bridge' 'il2cpp-bridge.exe' 'target/debug/il2cpp-bridge.exe'
