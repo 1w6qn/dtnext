@@ -18,7 +18,10 @@
 
 DTNEXT_PLUGINS = DTNEXT_PLUGINS or {}
 if DTNEXT_PLUGINS['enemy-hp'] then DTNEXT_PLUGINS['enemy-hp']:disable() end
+local B=DTNEXT_BATTLE
 local owned = {}
+local controller,scanOffset=nil,0
+local SCAN_LIMIT,CREATE_LIMIT=96,16
 local options = {fontSize=16}
 local M = {
   name = "enemy-hp",
@@ -105,15 +108,11 @@ local function text_mode()
   return nil
 end
 
-local function patch(slider)
+local function patch(slider,source)
   local clone, cloneGo, previousMode, modeChanged
   local ok, changed = pcall(function()
     if alive(slider._text) then
       return false
-    end
-    local source = find_template()
-    if source == nil then
-      error("场景里没有可克隆的 UnityEngine.UI.Text")
     end
     local U=CS.UnityEngine
     cloneGo=U.GameObject('DTNextEnemyHp')
@@ -151,11 +150,12 @@ local function patch(slider)
     end
     -- 最后发布引用。创建失败不标记成功，后续扫描仍会重试。
     slider._text = clone
-    owned[slider] = {text=clone,go=cloneGo,mode=previousMode,changedMode=modeChanged}
+    owned[slider] = {text=clone,go=cloneGo,mode=previousMode,ownedMode=mode,changedMode=modeChanged}
     return true
   end)
   if ok then
     if changed then M.patched = M.patched + 1 end
+    return changed
   else
     if cloneGo ~= nil then
       pcall(function() if slider._text == clone then slider._text = nil end end)
@@ -170,16 +170,33 @@ local function patch(slider)
   end
 end
 
+local function release(slider,entry)
+  pcall(function()
+    if alive(slider) and (slider._text==entry.text or not alive(slider._text)) then
+      if slider._text==entry.text then slider._text=nil end
+      if entry.changedMode and slider._textMode==entry.ownedMode then slider._textMode=entry.mode end
+    end
+  end)
+  pcall(function()
+    if alive(entry.go) then entry.go:SetActive(false); Object.Destroy(entry.go) end
+  end)
+end
+local function clear()
+  for slider,entry in pairs(owned) do release(slider,entry) end
+  owned={}; template=nil; scanOffset=0
+end
 function M:update()
-  if not M.enabled then
-    return
+  if not M.enabled then return end
+  local c,ui=B.context()
+  if c~=controller or not ui then
+    if controller then clear() end
+    controller=ui and c or nil
   end
-  if not ready() then
-    return
-  end
+  if not controller or B.get(controller,'isPlaying')~=true
+    or B.get(controller,'isFinished')~=false or not ready() then return end
   for slider,entry in pairs(owned) do
-    local ok,valid=pcall(function() return alive(slider) and alive(entry.text) end)
-    if not ok or not valid then owned[slider]=nil end
+    local ok,valid=pcall(function() return alive(slider) and alive(entry.text) and slider._text==entry.text end)
+    if not ok or not valid then release(slider,entry); owned[slider]=nil end
   end
   local ok, arr = pcall(function()
     if Object.FindObjectsOfType then return Object.FindObjectsOfType(typeof(Slider)) end
@@ -188,13 +205,19 @@ function M:update()
   if not ok or arr == nil then
     return
   end
-  for i = 0, arr.Length - 1 do
-    local slider = arr[i]
+  local n=arr.Length
+  if n==0 then scanOffset=0; return end
+  local source, looked, attempts=nil,false,0
+  for _=1,math.min(n,SCAN_LIMIT) do
+    local slider=arr[scanOffset%n]
+    scanOffset=(scanOffset+1)%n
     pcall(function()
-      if alive(slider) and slider.gameObject.activeInHierarchy then
-        patch(slider)
+      if alive(slider) and slider.gameObject.activeInHierarchy and not alive(slider._text) then
+        if not looked then looked=true; source=find_template() end
+        if source then attempts=attempts+1; patch(slider,source) end
       end
     end)
+    if attempts>=CREATE_LIMIT then break end
   end
 end
 
@@ -205,16 +228,8 @@ end
 
 function M:disable()
   M.enabled = false
-  for slider,entry in pairs(owned) do
-    pcall(function()
-      if alive(slider) and slider._text == entry.text then
-        slider._text = nil
-        if entry.changedMode then slider._textMode = entry.mode end
-      end
-      if alive(entry.go) then entry.go:SetActive(false); Object.Destroy(entry.go) end
-    end)
-  end
-  owned = {}
+  clear()
+  controller=nil
   emit('status', '敌方血量已停用，已回收插件创建的文本')
 end
 function M:configure(config)
@@ -227,7 +242,7 @@ function M:configure(config)
       if rect.sizeDelta.y~=options.fontSize+6 then rect.sizeDelta=Vector2(rect.sizeDelta.x,options.fontSize+6) end
       return true
     end)
-    if not ok or not valid then owned[slider]=nil end
+    if not ok or not valid then release(slider,entry); owned[slider]=nil end
   end
 end
 

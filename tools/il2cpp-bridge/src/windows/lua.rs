@@ -43,6 +43,9 @@ const MAX_RESULTS: c_int = 32;
 /// 每帧最多执行几条（防止一次排队太多卡住画面）。
 const DRAIN_PER_TICK: usize = 8;
 const MAX_PENDING_JOBS: usize = 4096;
+// Native callbacks can retain up to four managed objects per entry. Keep
+// headroom for explicit automation/control jobs even during a callback burst.
+const CALLBACK_BACKLOG_LIMIT: usize = 512;
 
 type LuaState = *mut c_void;
 
@@ -111,6 +114,8 @@ static ACTIVE_STATE: AtomicUsize = AtomicUsize::new(0);
 static LUA_STARTED: AtomicBool = AtomicBool::new(false);
 static BINDING_ID: AtomicU64 = AtomicU64::new(1);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+static CALLBACK_BACKPRESSURE: AtomicU64 = AtomicU64::new(0);
+static RETIRED_CALLBACKS: AtomicU64 = AtomicU64::new(0);
 static EVERY_FRAME: AtomicBool = AtomicBool::new(false);
 
 enum Job {
@@ -1118,16 +1123,15 @@ fn call_automation(
 
 /// 把队列里最近的几条拿去执行（在游戏主线程）。
 fn drain(state: LuaState) {
-    // Tick 的频率由游戏决定（标题界面实测只有约 1 次/秒），所以不能只按「每次 8 条」
-    // 消费：叠加层每 100ms 排一帧，会稳定积压。这里改成按时间预算（4ms）尽量清空，
-    // 既让积压快速回落到 0，也不会在一帧里无限期占用游戏主线程。
+    // Run at least one job for progress, then respect the time budget even
+    // when a single plugin callback is expensive. No Lua job is preempted.
     let started = Instant::now();
     let mut handled = 0usize;
     while handled < DRAIN_PER_TICK * 8 {
         if !RUNNING.load(Ordering::SeqCst) {
             break;
         }
-        if handled >= DRAIN_PER_TICK && started.elapsed() >= Duration::from_millis(4) {
+        if handled > 0 && started.elapsed() >= Duration::from_millis(4) {
             break;
         }
         let next = {
@@ -1531,6 +1535,13 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
             return;
         }
     }
+    // Check backpressure before pinning managed objects or copying value
+    // argument structs. The final locked check still covers concurrent producers.
+    if QUEUE.lock().unwrap_or_else(|p| p.into_inner()).len() >= CALLBACK_BACKLOG_LIMIT {
+        CALLBACK_BACKPRESSURE.fetch_add(1, Ordering::Relaxed);
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
     let battle_time = battle_clock.and_then(|field| {
         let api = api()?;
         let mut raw: i64 = 0;
@@ -1548,11 +1559,18 @@ fn dispatch_slot(slot: usize, a: usize, b: usize, c: usize, d: usize) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
     };
+    // Use the same lock order as unhook, so retired callbacks cannot be
+    // enqueued again after the owner has purged its pending jobs.
+    let slots = HOOK_SLOTS.lock().unwrap_or_else(|p| p.into_inner());
+    if slots[slot].as_ref().and_then(|meta| meta.bindings.get(&owner)) != Some(&binding) {
+        return;
+    }
     let mut queue = QUEUE.lock().unwrap_or_else(|poison| poison.into_inner());
-    if !RUNNING.load(Ordering::SeqCst)
-        || generation != GENERATION.load(Ordering::SeqCst)
-        || queue.len() >= MAX_PENDING_JOBS
-    {
+    if !RUNNING.load(Ordering::SeqCst) || generation != GENERATION.load(Ordering::SeqCst) {
+        return;
+    }
+    if queue.len() >= CALLBACK_BACKLOG_LIMIT {
+        CALLBACK_BACKPRESSURE.fetch_add(1, Ordering::Relaxed);
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
     }
@@ -2040,14 +2058,33 @@ unsafe extern "C" fn api_trace_unhook(state: LuaState) -> c_int {
         if !super::trace_hook_matches(code, SLOT_DISPATCHERS[index]) {
             return Ok(false);
         }
-        if !meta.bindings.contains_key(&owner) {
+        let Some(&binding) = meta.bindings.get(&owner) else {
             return Ok(false);
-        }
+        };
         if meta.bindings.len() == 1 {
             unhook_trace_hook(code)?;
         }
         meta.bindings.remove(&owner);
         meta.managed.remove(&owner);
+        let mut retired = Vec::new();
+        {
+            let mut queue = QUEUE.lock().unwrap_or_else(|p| p.into_inner());
+            let queued = queue.len();
+            for _ in 0..queued {
+                let Some(job) = queue.pop_front() else { break };
+                if matches!(&job, Job::Callback { slot, owner: job_owner, binding: job_binding, .. }
+                    if *slot == index && *job_owner == owner && *job_binding == binding)
+                {
+                    retired.push(job);
+                } else {
+                    queue.push_back(job);
+                }
+            }
+        }
+        drop(slots);
+        // Managed handles are released outside both queue and hook locks.
+        RETIRED_CALLBACKS.fetch_add(retired.len() as u64, Ordering::Relaxed);
+        drop(retired);
         let name = cstr(&format!("DTNEXT_HOOK_{index}"))?;
         (ffi.pushnil)(state);
         (ffi.setglobal)(state, name.as_ptr());
@@ -2057,7 +2094,14 @@ unsafe extern "C" fn api_trace_unhook(state: LuaState) -> c_int {
 }
 unsafe extern "C" fn api_metrics(state: LuaState) -> c_int {
     let Ok(ffi) = resolve_ffi() else { return 0 };
-    let value = serde_json::json!({"pending":pending_count(),"dropped":DROPPED.load(Ordering::Relaxed),"framePump":FRAME_CODE.load(Ordering::SeqCst)!=0});
+    let value = serde_json::json!({
+        "pending": pending_count(),
+        "dropped": DROPPED.load(Ordering::Relaxed),
+        "callbackBacklogLimit": CALLBACK_BACKLOG_LIMIT,
+        "callbackBackpressure": CALLBACK_BACKPRESSURE.load(Ordering::Relaxed),
+        "retiredCallbacks": RETIRED_CALLBACKS.load(Ordering::Relaxed),
+        "framePump": FRAME_CODE.load(Ordering::SeqCst) != 0,
+    });
     push_json(&ffi, state, &value);
     1
 }
