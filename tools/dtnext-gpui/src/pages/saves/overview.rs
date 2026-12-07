@@ -6,13 +6,14 @@ mod stronghold;
 
 use gpui::{
     App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
-    Styled, StyledImage, Window, div, prelude::FluentBuilder, px,
+    ScrollHandle, Styled, StyledImage, Window, div, point, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenuItem},
+    scroll::ScrollableElement,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -25,7 +26,7 @@ use crate::{
     save_profiles::{Profiles, Template},
     tasks::TaskCommand,
     visual::badge,
-    window::{button, card, secondary_menu},
+    window::{bounded_results, button, card, secondary_menu},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -68,7 +69,8 @@ pub(super) struct Library {
     operator_page: usize,
     draw_query: Entity<InputState>,
     draw_page: usize,
-    item_kind: Option<String>,
+    item_kind: Option<&'static str>,
+    item_scroll: ScrollHandle,
     profession: Option<String>,
     branch: Option<String>,
     sort: OperatorSort,
@@ -115,6 +117,7 @@ impl Library {
             draw_query: input(window, cx, "搜索卡池或干员", String::new()),
             draw_page: 0,
             item_kind: None,
+            item_scroll: ScrollHandle::new(),
             profession: None,
             branch: None,
             sort: OperatorSort::default(),
@@ -163,7 +166,10 @@ impl Library {
 
     fn set_detail_page(&mut self, tab: Tab, page: usize) {
         match tab {
-            Tab::Items => self.item_page = page,
+            Tab::Items => {
+                self.item_page = page;
+                self.item_scroll.set_offset(point(px(0.), px(0.)));
+            }
             Tab::Operators => self.operator_page = page,
             Tab::DrawHistory => self.draw_page = page,
             Tab::Replays => self.replay_page = page,
@@ -174,7 +180,7 @@ impl Library {
 
     pub(super) fn invalidate(&mut self) {
         self.overview = None;
-        self.item_page = 0;
+        self.set_detail_page(Tab::Items, 0);
         self.operator_page = 0;
         self.draw_page = 0;
         self.squad_draft = None;
@@ -213,6 +219,8 @@ fn label<'a>(catalog: &'a std::collections::BTreeMap<String, String>, id: &'a st
 struct Overview {
     found: bool,
     source: String,
+    #[serde(skip)]
+    read_at: Option<chrono::DateTime<chrono::Local>>,
     name: Option<String>,
     level: Option<i64>,
     exp: Option<i64>,
@@ -410,6 +418,10 @@ fn item_kind(kind: &str) -> &'static str {
     }
 }
 
+fn result_count(count: usize, total: usize) -> String {
+    if count == total { format!("共 {total} 项") } else { format!("筛选出 {count} 项（共 {total} 项）") }
+}
+
 fn picker<T: Clone + PartialEq + 'static>(
     id: &'static str,
     label: String,
@@ -590,7 +602,8 @@ impl Desktop {
     }
 
     fn apply_save_overview(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
-        let overview: Overview = serde_json::from_value(result.clone())?;
+        let mut overview: Overview = serde_json::from_value(result.clone())?;
+        overview.read_at = Some(chrono::Local::now());
         let info = if overview.source == "template" {
             "满配开局预览已生成，尚未写入存档"
         } else if overview.found {
@@ -600,6 +613,7 @@ impl Desktop {
         };
         if self.page == Page::SaveLibrary {
             self.saves.library.overview = Some(overview);
+            self.saves.library.item_scroll.set_offset(point(px(0.), px(0.)));
         }
         Ok(vec![info.into()])
     }
@@ -717,6 +731,12 @@ impl Desktop {
         if lib.edit == Edit::None { lib.tab as usize } else { 9 + lib.edit as usize }
     }
 
+    pub(crate) fn inventory_workspace(&self) -> bool {
+        let lib = &self.saves.library;
+        lib.edit == Edit::None && lib.tab == Tab::Items
+            && lib.overview.as_ref().is_some_and(|value| value.found && value.items.is_some())
+    }
+
     pub(crate) fn render_save_library(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         if let Some(error) = &self.profile_error {
@@ -730,7 +750,7 @@ impl Desktop {
         let mut short_name: String = active.name.chars().take(16).collect();
         if active.name.chars().count() > 16 { short_name.push('…'); }
         let chooser = secondary_menu(
-            "save-slot-menu", format!("存档：{short_name} ▾"),
+            "save-slot-menu", format!("{short_name} ▾"),
             self.profiles.slots.iter().filter(|s| !s.removed)
                 .map(|slot| (slot.id.clone(), slot.name.clone(), can_edit && slot.id != active.id))
                 .collect(),
@@ -769,8 +789,9 @@ impl Desktop {
             ("save-record-menu", "记录与商店", &[(Tab::DrawHistory, "寻访记录"), (Tab::Replays, "录像"), (Tab::Shop, "商店")]),
             ("save-progress-menu", "玩法进度", &[(Tab::Base, "基建"), (Tab::Rogue, "集成战略"), (Tab::Stronghold, "卫戍协议")]),
         ];
-        let nav = div().flex().flex_wrap().gap_2()
-            .child(button("save-status", "概览", lib.tab == Tab::Status && lib.edit == Edit::None, true)
+        let nav = div().flex().flex_wrap().gap_2().flex_none()
+            .child(button("save-status", "概览", false, true)
+                .when(lib.tab == Tab::Status && lib.edit == Edit::None, |button| button.outline())
                 .on_click(cx.listener(|ui, _, _, cx| {
                     ui.saves.library.tab = Tab::Status;
                     ui.saves.library.edit = Edit::None;
@@ -778,8 +799,7 @@ impl Desktop {
                 })))
             .children(groups.map(|(id, title, entries)| {
                 let selected = (lib.edit == Edit::None).then_some(lib.tab);
-                let current = entries.iter().find(|(key, _)| Some(*key) == selected).map_or(title, |(_, title)| *title);
-                secondary_menu(id, format!("{current} ▾"), entries.iter().map(|(key, label)|
+                secondary_menu(id, format!("{title} ▾"), entries.iter().map(|(key, label)|
                         (*key, (*label).to_owned(), true)).collect(), selected, cx,
                     |ui, tab, _, _| {
                         ui.saves.library.tab = tab;
@@ -787,7 +807,8 @@ impl Desktop {
                     })
             }));
         div().flex().flex_col().w_full().min_w(px(0.)).gap_2()
-            .child(div().flex().flex_wrap().items_center().gap_2()
+            .when(self.inventory_workspace(), |view| view.flex_1().min_h(px(0.)))
+            .child(div().flex().flex_wrap().items_center().gap_2().flex_none()
                 .child(glyph("game-ui/save.svg", p.accent, 30.))
                 .child(chooser).child(management)
                 .child(button("save-catalog-refresh", "刷新", false, !busy && !stopping)
@@ -823,16 +844,19 @@ impl Desktop {
         total: usize,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.save_pager(tab, page, pages, result_count(count, total), cx)
+    }
+
+    fn save_pager(&self, tab: Tab, page: usize, pages: usize, count: String, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
+            .flex_none()
             .flex_wrap()
             .gap_2()
+            .pt_1()
             .items_center()
-            .child(div().flex_1().text_sm().child(if pages > 1 {
-                format!("{count} / {total} · 第 {} / {pages} 页", page + 1)
-            } else {
-                format!("{count} / {total}")
-            }))
+            .child(div().flex_1().min_w_0().text_sm().text_color(self.appearance.palette().muted)
+                .child(if pages > 1 { format!("{count} · 第 {} / {pages} 页", page + 1) } else { count }))
             .when(pages > 1, |row| {
                 row.child(
                     button("save-detail-prev", "上一页", false, page > 0).on_click(cx.listener(
@@ -878,9 +902,9 @@ impl Desktop {
             return card(cx, "尚未开始", "此档暂无玩家进度。开始游戏后会在此显示。");
         }
         let source = match v.source.as_str() {
-            "live" => "本机服务 · 刷新后更新",
+            "live" => "来自本机服务 · 手动刷新",
             "template" => "满配开局预览 · 首次启动才会写入存档",
-            _ => "上次保存 · 只读",
+            _ => "本机存档快照 · 只读",
         };
         match lib.tab {
             Tab::Status => card(
@@ -909,120 +933,75 @@ impl Desktop {
                 badge(p, "招聘许可", number(v.recruit_license), p.text),
             ])),
             Tab::Items => {
-                let query = lib.item_query.read(cx).value().to_lowercase();
+                let query = lib.item_query.read(cx).value().trim().to_lowercase();
                 let Some(items) = v.items.as_deref() else {
-                    return card(cx, "仓库暂不可读", "点「刷新存档」重试；停服后可以查看最近保存的快照。");
+                    return card(cx, "仓库暂不可读", "点「刷新」重试；停服后可读取本机存档快照。");
                 };
-                if items.is_empty() {
-                    return card(cx, "仓库为空", "此存档暂无库存物品。");
-                }
-                let matches: Vec<_> = items
-                    .iter()
-                    .filter(|item| {
-                        lib.item_kind.as_deref().is_none_or(|kind| {
-                            kind == item_kind(label(&lib.catalog.item_types, &item.id))
-                        }) && matches_query(&query, &item.id, label(&lib.catalog.items, &item.id))
-                    })
-                    .collect();
+                let matches: Vec<_> = items.iter().filter(|item| {
+                    lib.item_kind.is_none_or(|kind|
+                        kind == item_kind(label(&lib.catalog.item_types, &item.id)))
+                    && matches_query(&query, &item.id, label(&lib.catalog.items, &item.id))
+                }).collect();
                 let (page, pages) = page_bounds(lib.item_page, matches.len());
-                card(cx, "仓库", source)
-                    .child(
-                        div().flex().flex_col().items_start().gap_1()
-                            .child(div().text_sm().text_color(p.muted).child("搜索物品"))
-                            .child(
-                                div().w(px(300.)).max_w_full().flex_none().child(
-                                    Input::new(&lib.item_query).w(px(300.)).max_w_full().cleanable(true),
-                                ),
-                            ),
-                    )
-                    .child(div().flex().flex_wrap().gap_2().children(
-                        std::iter::once(None)
-                            .chain(items.iter()
-                                .map(|item| item_kind(label(&lib.catalog.item_types, &item.id)))
-                                .collect::<std::collections::BTreeSet<_>>()
-                                .into_iter().map(Some))
-                            .enumerate()
-                            .map(|(index, kind)| {
-                                let pick = Button::new(("save-item-kind", index))
-                                    .label(kind.unwrap_or("全部种类"));
-                                let pick = if lib.item_kind.as_deref() == kind { pick.primary() } else { pick };
-                                pick.on_click(cx.listener(move |ui, _, _, cx| {
-                                    let lib = &mut ui.saves.library;
-                                    lib.item_kind = kind.map(str::to_owned);
-                                    lib.item_page = 0;
-                                    cx.notify();
-                                }))
-                            }),
-                    ))
-                    .child(self.save_page_controls(
-                        Tab::Items,
-                        page,
-                        pages,
-                        matches.len(),
-                        items.len(),
-                        cx,
-                    ))
-                    .child(if matches.is_empty() {
-                        div().child("没有符合筛选条件的物品。")
+                let category = lib.item_kind.unwrap_or("全部");
+                let filter = secondary_menu("warehouse-kind-menu", format!("类型：{category} ▾"),
+                    std::iter::once(None).chain(items.iter()
+                        .map(|item| item_kind(label(&lib.catalog.item_types, &item.id)))
+                        .collect::<std::collections::BTreeSet<_>>().into_iter().map(Some))
+                        .map(|kind| (kind, kind.unwrap_or("全部物品").to_owned(), true)).collect(),
+                    Some(lib.item_kind), cx,
+                    |ui, key, _, _| {
+                        ui.saves.library.item_kind = key;
+                        ui.saves.library.set_detail_page(Tab::Items, 0);
+                    });
+                let mut grid = div().w_full().flex_none().flex().flex_wrap().gap_2();
+                if matches.is_empty() {
+                    grid = grid.child(div().text_sm().text_color(p.muted).py_3().child(if items.is_empty() {
+                        "此存档暂无库存物品。"
                     } else {
-                        div().flex().flex_wrap().gap_2().children(
-                            matches
-                                .into_iter()
-                                .skip(page * DETAIL_PAGE_SIZE)
-                                .take(DETAIL_PAGE_SIZE)
-                                .map(|i| {
-                                    let icon = label(&lib.catalog.item_icons, &i.id);
-                                    let preview = self.item_art(icon).or_else(|| {
-                                        (icon != i.id).then(|| self.item_art(&i.id)).flatten()
-                                    });
-                                    div()
-                                        .w(px(192.))
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .p_2()
-                                        .rounded_md()
-                                        .bg(p.surface)
-                                        .child(
-                                            div()
-                                                .w(px(34.))
-                                                .h(px(34.))
-                                                .flex_none()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(match preview {
-                                                    Some(image) => div().size_full().child(
-                                                        gpui::img(image)
-                                                            .size_full()
-                                                            .object_fit(gpui::ObjectFit::Contain),
-                                                    ),
-                                                    None => div().child(glyph(
-                                                        "game-ui/base.svg",
-                                                        p.accent,
-                                                        18.,
-                                                    )),
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .flex()
-                                                .flex_col()
-                                                .child(div().text_sm().child(
-                                                    label(&lib.catalog.items, &i.id).to_owned(),
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(p.muted)
-                                                        .child(format!("×{}", i.count)),
-                                                ),
-                                        )
-                                }),
-                        )
-                    })
+                        "没有匹配的物品。试试更换关键词或类型。"
+                    }));
+                } else {
+                    grid = grid.children(matches.iter().skip(page * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE).map(|i| {
+                        let icon = label(&lib.catalog.item_icons, &i.id);
+                        let preview = self.item_art(icon).or_else(|| (icon != i.id).then(|| self.item_art(&i.id)).flatten());
+                        div().w(px(184.)).max_w_full().min_h(px(48.)).px_2().py_1()
+                            .flex().items_center().gap_2().border_b_1().border_color(p.border)
+                            .child(div().size(px(32.)).flex_none().flex().items_center().justify_center()
+                                .child(match preview {
+                                    Some(image) => div().size_full().child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Contain)),
+                                    None => div().child(glyph("game-ui/base.svg", p.muted, 17.)),
+                                }))
+                            .child(div().flex_1().min_w_0().flex().flex_col()
+                                .child(div().text_sm().child(label(&lib.catalog.items, &i.id).to_owned()))
+                                .child(div().text_xs().text_color(p.muted).child(format!("×{}", i.count))))
+                    }));
+                }
+                let summary = if matches.len() == items.len() {
+                    format!("共 {} 种物品", items.len())
+                } else { format!("筛选出 {} / {} 种物品", matches.len(), items.len()) };
+                let source = match v.source.as_str() {
+                    "template" => "满配开局预览 · 尚未写入",
+                    "live" => "本机服务 · 刷新时读取",
+                    _ => "存档快照 · 只读",
+                };
+                div().w_full().flex_1().min_h(px(0.)).flex().flex_col().gap_2()
+                    .rounded_lg().bg(p.panel).p_3()
+                    .child(div().flex().flex_none().flex_wrap().items_center().gap_2()
+                        .child(div().text_lg().child("仓库"))
+                        .child(div().text_xs().text_color(p.muted).child(source))
+                        .when_some(v.read_at.as_ref().filter(|_| v.source != "template"), |line, time| {
+                            line.child(div().text_xs().text_color(p.muted)
+                                .child(format!("读取于 {}", time.format("%H:%M"))))
+                        }))
+                    .child(div().flex().flex_none().flex_wrap().items_center().gap_2()
+                        .child(div().flex_1().min_w(px(160.)).child(Input::new(&lib.item_query).w_full().cleanable(true)))
+                        .child(filter))
+                    .child(div().relative().flex_1().min_h(px(82.)).min_w_0()
+                        .child(div().id("warehouse-items").size_full().flex().flex_col().pr_2()
+                            .overflow_y_scroll().track_scroll(&lib.item_scroll).child(grid))
+                        .vertical_scrollbar(&lib.item_scroll))
+                    .child(self.save_pager(Tab::Items, page, pages, summary, cx))
             }
             Tab::Operators => {
                 if v.operator_count.is_none() && v.operators.is_empty() {
@@ -1155,6 +1134,16 @@ impl Desktop {
                             .flex_wrap()
                             .gap_2()
                             .child(picker(
+                                "operator-phase",
+                                format!("精英：{} ▾", match lib.operator_phase {
+                                    Some(0) => "未精英", Some(1) => "精英一", Some(2) => "精英二", _ => "全部",
+                                }),
+                                [(None, "全部"), (Some(0), "未精英"), (Some(1), "精英一"), (Some(2), "精英二")]
+                                    .map(|(phase, title)| (phase, title.to_owned())).into(),
+                                lib.operator_phase, cx,
+                                |lib, value| { lib.operator_phase = value; lib.operator_page = 0; },
+                            ))
+                            .child(picker(
                                 "operator-profession",
                                 format!(
                                     "职业：{} ▾",
@@ -1173,6 +1162,16 @@ impl Desktop {
                                 },
                             ))
                             .child(picker(
+                                "operator-phase",
+                                format!("精英：{} ▾", match lib.operator_phase {
+                                    Some(0) => "未精英", Some(1) => "精英一", Some(2) => "精英二", _ => "全部",
+                                }),
+                                [(None, "全部"), (Some(0), "未精英"), (Some(1), "精英一"), (Some(2), "精英二")]
+                                    .map(|(phase, title)| (phase, title.to_owned())).into(),
+                                lib.operator_phase, cx,
+                                |lib, value| { lib.operator_phase = value; lib.operator_page = 0; },
+                            ))
+                            .child(picker(
                                 "operator-subprofession",
                                 format!(
                                     "子职业：{} ▾",
@@ -1188,6 +1187,16 @@ impl Desktop {
                                     lib.branch = key;
                                     lib.operator_page = 0;
                                 },
+                            ))
+                            .child(picker(
+                                "operator-phase",
+                                format!("精英：{} ▾", match lib.operator_phase {
+                                    Some(0) => "未精英", Some(1) => "精英一", Some(2) => "精英二", _ => "全部",
+                                }),
+                                [(None, "全部"), (Some(0), "未精英"), (Some(1), "精英一"), (Some(2), "精英二")]
+                                    .map(|(phase, title)| (phase, title.to_owned())).into(),
+                                lib.operator_phase, cx,
+                                |lib, value| { lib.operator_phase = value; lib.operator_page = 0; },
                             ))
                             .child(picker(
                                 "operator-sort",
@@ -1230,37 +1239,7 @@ impl Desktop {
                                 )),
                             ),
                     )
-                    .child(
-                        div().flex().flex_wrap().gap_2().children(
-                            [
-                                (None, "全部"),
-                                (Some(0), "未精英"),
-                                (Some(1), "精英一"),
-                                (Some(2), "精英二"),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (phase, name))| {
-                                Button::new(("operator-phase", index))
-                                    .label(name)
-                                    .when(lib.operator_phase == phase, |button| button.primary())
-                                    .on_click(cx.listener(move |ui, _, _, cx| {
-                                        ui.saves.library.operator_phase = phase;
-                                        ui.saves.library.operator_page = 0;
-                                        cx.notify();
-                                    }))
-                            }),
-                        ),
-                    )
-                    .child(self.save_page_controls(
-                        Tab::Operators,
-                        page,
-                        pages,
-                        matches.len(),
-                        v.operator_count.unwrap_or(v.operators.len()),
-                        cx,
-                    ))
-                    .child(if matches.is_empty() {
+                    .child(bounded_results(("save-operator-results", page), if matches.is_empty() {
                         div().child(if v.operator_count == Some(0) {
                             "尚无干员。"
                         } else if v.operators.is_empty() {
@@ -1271,7 +1250,7 @@ impl Desktop {
                     } else {
                         div().flex().flex_wrap().gap_2().children(
                             matches
-                                .into_iter()
+                                .iter().copied()
                                 .skip(page * DETAIL_PAGE_SIZE)
                                 .take(DETAIL_PAGE_SIZE)
                                 .enumerate()
@@ -1329,7 +1308,15 @@ impl Desktop {
                                         )
                                 }),
                         )
-                    })
+                    }))
+                    .child(self.save_page_controls(
+                        Tab::Operators,
+                        page,
+                        pages,
+                        matches.len(),
+                        v.operator_count.unwrap_or(v.operators.len()),
+                        cx,
+                    ))
             }
             Tab::DrawHistory => {
                 let panel = card(
@@ -1360,14 +1347,7 @@ impl Desktop {
                 let page = lib.draw_page.min(pages - 1);
                 panel
                     .child(div().w_full().child(Input::new(&lib.draw_query).w_full()))
-                    .child(self.save_page_controls(
-                        Tab::DrawHistory,
-                        page,
-                        pages,
-                        matches.len(),
-                        history.len(),
-                        cx,
-                    ))
+                    .child(bounded_results(("save-draw-results", page), div().flex().flex_col().gap_2()
                     .children(matches.is_empty().then(|| {
                         div().child(if history.is_empty() {
                             "本机服暂无已记录的寻访。"
@@ -1375,7 +1355,7 @@ impl Desktop {
                             "没有匹配的寻访记录。"
                         })
                     }))
-                    .children(matches.into_iter().skip(page * 16).take(16).map(|entry| {
+                    .children(matches.iter().copied().skip(page * 16).take(16).map(|entry| {
                         let time = chrono::DateTime::from_timestamp(entry.ts, 0)
                             .map(|ts| {
                                 ts.with_timezone(&chrono::Local)
@@ -1419,7 +1399,15 @@ impl Desktop {
                                         if row.is_new { " · 新" } else { "" })))
                                 }),
                             ))
-                    }))
+                    }))))
+                    .child(self.save_page_controls(
+                        Tab::DrawHistory,
+                        page,
+                        pages,
+                        matches.len(),
+                        history.len(),
+                        cx,
+                    ))
             }
             Tab::Squads => self.render_squad_overview(v, source, cx),
             Tab::Replays => self.render_saved_replays(v, source, cx),

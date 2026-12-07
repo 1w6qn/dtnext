@@ -16,7 +16,7 @@ use crate::{
     Desktop, Page, backend, input, path_text,
     reports::Report,
     tasks::TaskCommand,
-    window::{button, card},
+    window::{bounded_results, button, card},
 };
 
 const PAGE_SIZE: usize = 16;
@@ -393,8 +393,7 @@ impl Desktop {
         }
         let pages = filtered.len().div_ceil(PAGE_SIZE);
         let page = state.page.min(pages - 1);
-        view = view.child(
-            div()
+        let pager = div()
                 .flex()
                 .flex_wrap()
                 .gap_2()
@@ -421,9 +420,8 @@ impl Desktop {
                             cx.notify();
                         }),
                     ),
-                ),
-        );
-        view.children(
+                );
+        view.child(bounded_results(("friends-results", page), div().flex().flex_col().gap_2().children(
             filtered
                 .into_iter()
                 .skip(page * PAGE_SIZE)
@@ -557,6 +555,6 @@ impl Desktop {
                         .when((server.writable || state.tab == Tab::Outgoing) && inline_editor.is_none(), |row| row.child(controls))
                         .children(inline_editor.map(|editor| div().w_full().child(editor)))
                 }),
-        )
+        ))).child(pager)
     }
 }
