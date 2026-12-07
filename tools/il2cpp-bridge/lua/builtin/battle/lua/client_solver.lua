@@ -65,15 +65,17 @@ function M.state()
   if not j then return {status='idle'} end
   return {experimental=true,status=j.status,reason=j.reason,stage=j.stage,difficulty=j.difficulty,tick=j.tick,
     seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
-    life=j.life,kills=j.kills,leaks=j.leaks,verified=false,operations=j.operations}
+    life=j.life,kills=j.kills,leaks=j.leaks,verified=false,operations=j.operations,
+    presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
 end
-function M.start(stage,ticks,difficulty)
+function M.start(stage,ticks,difficulty,skipStory)
   assert(not M.active(),'a client-solver probe is already running')
   local ep,owner,uid=endpoint()
   assert(difficulty==1 or difficulty==2,'unknown difficulty')
   assert(not B.context(),'arm before entering the selected practice')
   M.job={status='armed',stage=stage,difficulty=difficulty,endpoint=ep,owner=owner,uid=uid,maxTick=ticks,
     operations=B.array(),missedTicks=0,deadline=B.clock()+90,
+    skipStory=skipStory==true,storySkips=0,nextStoryCheck=0,
     clientVersion=get(CS.UnityEngine.Application,'version')}
   return M.state()
 end
@@ -125,11 +127,43 @@ local function submit(c,cmd)
   end
   error('skill owner no longer present',0)
 end
+local function presentation(j,now)
+  -- This is checked only after binding the exact local practice. Do not
+  -- click or choose through dialogues, tutorials, branches or video screens.
+  if now<j.nextStoryCheck then return j.presentation~=nil end
+  j.nextStoryCheck=now+0.10
+  local ok,avg=pcall(function() return CS.Torappu.AVG.AVGController.instanceOrNull end)
+  if not ok then
+    ok,avg=pcall(function() return CS.Torappu.AVG.AVGController.instance end)
+  end
+  if not ok or not avg or get(avg,'isRunning')~=true then
+    j.presentation,j.storyId,j.storySince,j.storyAttempt=nil,nil,nil,nil
+    return false
+  end
+  local id=get(avg,'storyId')
+  if j.storySince==nil or id~=j.storyId then
+    j.storyId,j.storySince,j.storyAttempt=id,now,nil
+  end
+  j.presentation='waiting_for_story'
+  assert(now-j.storySince<45,'native story needs input or did not finish')
+  if not j.skipStory or j.storyAttempt or type(id)~='string' or id==''
+    or get(avg,'isSkippable')~=true or get(avg,'isRunningTutorial')~=false
+    or get(avg,'isVideoOnly')~=false then return true end
+  B.privateAccess(CS.Torappu.AVG.AVGController)
+  local decisionKnown,decision=pcall(function() return avg.m_currentDecisionCommand end)
+  if not decisionKnown or decision~=nil then return true end
+  j.storyAttempt=true
+  avg:SkipStory()
+  j.storySkips=j.storySkips+1
+  j.presentation='native_skip_requested'
+  return true
+end
 function M.frame()
   if not M.active() then return end
   local j=M.job
   local ok,err=pcall(function()
-    assert(B.clock()<j.deadline,'client probe wall timeout')
+    local now=B.clock()
+    assert(now<j.deadline,'client probe wall timeout')
     local current,owner,uid=endpoint()
     assert(current==j.endpoint and same(owner,j.owner) and uid==j.uid,'local private session changed')
     if j.status=='armed' then
@@ -157,12 +191,14 @@ function M.frame()
     j.missedTicks=j.missedTicks+math.max(0,tick-before-1)
     local confirmed=receive(j,count(logs),tick)
     if get(c,'isFinished')==true then
+      j.nativeResult=integer(get(c,'gameResult'))
+      j.nativeRank=integer(get(c,'battleRank'))
       j.life=integer(c:GetLifePoint(c.playerSide))
       j.kills=integer(get(get(c,'scheduler'),'killedEnemiesCnt'))
       j.leaks=integer(get(get(c,'scheduler'),'validMissedEnemiesCnt'))
       complete(j,confirmed and 'observed_finish' or 'unconfirmed',nil)
     elseif tick>=j.maxTick then complete(j,'budget_exhausted','native tick budget exhausted')
-    elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false and tick>before then
+    elseif not presentation(j,now) and get(c,'isPlaying')==true and get(ui,'isPaused')==false and tick>before then
       if confirmed and #j.operations<128 then
         local cmd,fault=j.policy.step(tick)
         assert(not fault,fault)
