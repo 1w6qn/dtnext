@@ -19,7 +19,7 @@ pub(crate) struct Ui {
 }
 
 #[derive(Clone, Copy)]
-enum Action { Start, Status, Stop }
+enum Action { Start, Verify, Status, Stop }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,9 +34,11 @@ struct State {
     reason: Option<String>,
     presentation: Option<String>,
     story_skips: Option<u64>,
+    replay_tick: Option<u64>,
+    can_verify: Option<bool>,
 }
 impl State {
-    fn active(&self) -> bool { matches!(self.status.as_str(), "armed" | "running") }
+    fn active(&self) -> bool { matches!(self.status.as_str(), "armed" | "running" | "rechecking") }
     fn caption(&self) -> &'static str {
         match self.status.as_str() {
             "idle" => "未启动",
@@ -44,6 +46,9 @@ impl State {
             "running" if self.presentation.is_some() => "等待游戏剧情",
             "running" => "求解中",
             "observed_finish" => "已观察到战斗结束 · 未独立复验",
+            "rechecking" => "原生录像复验中 · 1 倍速",
+            "replayed_match" => "原生复验通过 · 操作及结算一致",
+            "recheck_blocked" => "原生复验未通过 · 不计作已验证",
             "unconfirmed" => "战斗已结束 · 有操作未确认",
             "budget_exhausted" => "达到运行预算 · 不代表无解",
             "cancelled" => "已请求停止后续操作",
@@ -89,7 +94,7 @@ impl Desktop {
             return;
         };
         let mut args = vec![match action {
-            Action::Start => "start", Action::Status => "status", Action::Stop => "stop",
+            Action::Start => "start", Action::Verify => "verify", Action::Status => "status", Action::Stop => "stop",
         }.to_owned()];
         if matches!(action, Action::Start) {
             let stage = self.value(Field::Stage, cx);
@@ -165,7 +170,11 @@ impl Desktop {
         } else if let Some(s) = state {
             let mut parts = vec![s.caption().to_owned()];
             if let Some(stage) = &s.stage { parts.push(stage.clone()); }
-            if let Some(tick) = s.tick { parts.push(format!("第 {tick} 帧")); }
+            if let Some(tick) = if s.status == "rechecking" || s.status == "replayed_match" {
+                s.replay_tick
+            } else {
+                s.tick
+            } { parts.push(format!("第 {tick} 帧")); }
             if let Some(ops) = &s.operations { parts.push(format!("{} 个已记录操作", ops.len())); }
             if let Some(life) = s.life { parts.push(format!("剩余生命 {life}")); }
             if let Some(kills) = s.kills { parts.push(format!("击杀 {kills}")); }
@@ -201,6 +210,12 @@ impl Desktop {
             .child(button("client-solve-stop", "停止", false, connected && !ui.busy && (active || ui.error.is_some()))
                 .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Stop, cx)))))
         .child(detail);
+        if state.is_some_and(|s| s.can_verify == Some(true)) {
+            out = out.child(div().flex().flex_wrap().gap_2()
+                .child(button("client-solve-verify", "原速复验", false, connected && !ui.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Verify, cx))))
+                .child("保留演习结算画面。复验会原地重开这场演习。"));
+        }
         if let Some(error) = ui.error.as_ref().or_else(|| state.and_then(|s| s.reason.as_ref())) {
             let message = if error.contains("requires synced local private server") {
                 "请先让游戏登录本机私服并同步存档。".to_owned()

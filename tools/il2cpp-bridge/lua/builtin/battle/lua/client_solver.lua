@@ -1,6 +1,6 @@
 -- Experimental original-client runner. It owns only the operations it issues,
 -- never enters a stage or touches the replay queue.
-local B,P=DTNEXT_BATTLE,DTNEXT_TICK_POLICY
+local B,P,V=DTNEXT_BATTLE,DTNEXT_TICK_POLICY,DTNEXT_CLIENT_SOLVER_REPLAY
 local M={job=nil}
 local function get(o,k) return B.get(o,k) end
 local function same(a,b)
@@ -18,7 +18,7 @@ local function endpoint()
   assert(type(uid)=='string' and uid~='','requires a bound local save')
   return service.endpoint,service.owner,uid
 end
-local function context(stage,difficulty)
+local function context(stage,difficulty,rechecking)
   local currentEndpoint=endpoint()
   local plugins=DTNEXT_PLUGINS
   local hostClass=CS.Torappu.Battle.BattleInOut
@@ -28,7 +28,8 @@ local function context(stage,difficulty)
   local controller,ui=B.context()
   assert(controller and ui and get(host,'hasInput')==true and get(input,'isPractise')==true
     and get(input,'isMultipleBattle')==false and get(input,'isFastBattle')==false
-    and get(input,'isAutoBattle')==false and get(controller,'isAutoReplayOn')==false
+    and ((rechecking and get(controller,'isAutoReplayOn')==true)
+      or (not rechecking and get(input,'isAutoBattle')==false and get(controller,'isAutoReplayOn')==false))
     and get(controller,'isMultiActivePlayers')==false and count(get(input,'playerDataList'))==1,
     'requires a manual single-player practice')
   local mode=get(controller,'gameMode')
@@ -54,9 +55,16 @@ local function context(stage,difficulty)
   local logs=get(get(controller,'logger'),'m_logs')
   local _,tick=B.time(controller)
   assert(tick and tick>=0 and tick%1==0 and count(logs),'native clock or operation journal unavailable')
-  return controller,ui,level,battleId,logs,tick,currentEndpoint
+  return controller,ui,level,battleId,logs,tick,currentEndpoint,host
 end
 local function complete(j,status,reason)
+  if j.verification then
+    if status~='replayed_match' then
+      local cleanup=V.cancel(j.verification)
+      if cleanup then reason=(reason or 'recheck stopped')..'; '..cleanup end
+    end
+    j.verification=nil
+  end
   j.status,j.reason=status,reason
   j.policy,j.controller,j.logs,j.pending,j.owner,j.uid=nil,nil,nil,nil,nil,nil
 end
@@ -65,7 +73,8 @@ function M.state()
   if not j then return {status='idle'} end
   return {experimental=true,status=j.status,reason=j.reason,stage=j.stage,difficulty=j.difficulty,tick=j.tick,
     seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
-    life=j.life,kills=j.kills,leaks=j.leaks,verified=false,operations=j.operations,
+    life=j.life,kills=j.kills,leaks=j.leaks,verified=j.status=='replayed_match',operations=j.operations,
+    replayTick=j.replayTick,canVerify=j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
     presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
 end
 function M.start(stage,ticks,difficulty,skipStory)
@@ -81,7 +90,19 @@ function M.start(stage,ticks,difficulty,skipStory)
 end
 function M.active()
   local j=M.job
-  return j~=nil and (j.status=='armed' or j.status=='running')
+  return j~=nil and (j.status=='armed' or j.status=='running' or j.status=='rechecking')
+end
+function M.verify()
+  local j=assert(M.job,'no last solution')
+  assert(not M.active() and V,'a client task is still active or replay is unavailable')
+  local ep,owner,uid=endpoint()
+  local c,ui,level,id,_,_,current,host=context(j.stage,j.difficulty)
+  assert(ep==current and ep==j.endpoint,'local practice endpoint changed')
+  local v=V.prepare(j,c,ui,level,id,host)
+  j.status,j.verification,j.owner,j.uid,j.reason='rechecking',v,owner,uid,nil
+  local ok,err=pcall(V.restart,v)
+  if not ok then complete(j,'recheck_blocked',tostring(err):sub(1,320)) end
+  return M.state()
 end
 function M.stop()
   if M.active() then complete(M.job,'cancelled','stopped; any already submitted native operation may still execute') end
@@ -163,9 +184,18 @@ function M.frame()
   local j=M.job
   local ok,err=pcall(function()
     local now=B.clock()
-    assert(now<j.deadline,'client probe wall timeout')
     local current,owner,uid=endpoint()
     assert(current==j.endpoint and same(owner,j.owner) and uid==j.uid,'local private session changed')
+    if j.status=='rechecking' then
+      local v=j.verification
+      assert(now<v.deadline,'native recheck timed out')
+      local observed,view=B.context()
+      if not observed or not view or same(observed,v.old) or same(view,v.oldUi) then return end
+      local c,ui,level,id,_,tick,_,host=context(j.stage,j.difficulty,true)
+      if V.advance(j,c,ui,level,id,host,tick) then complete(j,'replayed_match',nil) end
+      return
+    end
+    assert(now<j.deadline,'client probe wall timeout')
     if j.status=='armed' then
       local observed,ui=B.context()
       if not observed or not ui then return end
@@ -209,7 +239,9 @@ function M.frame()
       end
     end
   end)
-  if not ok then complete(j,'blocked',tostring(err):sub(1,320)) end
+  if not ok then
+    complete(j,j.status=='rechecking' and 'recheck_blocked' or 'blocked',tostring(err):sub(1,320))
+  end
 end
 DTNEXT_CLIENT_SOLVER=M
 return M

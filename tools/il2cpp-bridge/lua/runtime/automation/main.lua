@@ -199,7 +199,16 @@ handlers.client_solver_probe=function(p)
     manager():RefreshFrames()
     return result
   end
-  if p.action~='start' then fail('expected start, status or stop') end
+  if p.action=='verify' then
+    local m=manager()
+    if m.frameFault.battle or not ((DTNEXT_PLUGINS or {}).battle or {}).enabled then
+      fail('battle plugin must be enabled with working frame loop')
+    end
+    local result=solver.verify()
+    m:RefreshFrames()
+    return result
+  end
+  if p.action~='start' then fail('expected start, verify, status or stop') end
   stringValue(p.stage,'stage',128)
   if type(p.stage)~='string' or p.stage=='' then fail('exact stage ID is required') end
   local hub=(DTNEXT_PLUGINS or {}).battle
