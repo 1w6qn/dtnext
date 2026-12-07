@@ -320,28 +320,3 @@ def parse_request(data: bytes, *, experimental: bool = False) -> dict:
         raise ReplayInputError("Prepared request must be UTF-8 JSON") from error
     _validate_request(request, experimental=experimental)
     return request
-
-
-def build_bindings(request: dict, *, experimental: bool = False) -> dict:
-    """Return data strings only; the caller safely quotes them for its Lua template."""
-    _validate_request(request, experimental=experimental)
-    journal = deepcopy(request["journal"])
-    advanced = []
-    for member in journal["squad"]:
-        slot = {
-            "inst": {"characterKey": "", "level": member["level"], "phase": member["phase"],
-                     "potentialRank": member["potentialRank"], "favorPoint": member["favorBattlePhase"]},
-            "skillIndex": member["skillIndex"], "mainSkillLvl": member["skillLvl"],
-            "skinId": member["skinId"], "tmplId": member.get("tmplId"),
-        }
-        if member.get("uniequipId"):
-            slot["uniEquipIds"] = [{"key": member["uniequipId"], "level": member["uniequipLevel"]}]
-        advanced.append(slot)
-    bindings = {
-        "levelId": request["levelId"], "stageId": request["stageId"],
-        "journalJson": json.dumps(journal, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
-        "advancedJson": json.dumps(advanced, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
-    }
-    if request.get("squadSource") == "level.predefines":
-        bindings["predefinedSquad"] = True
-    return bindings

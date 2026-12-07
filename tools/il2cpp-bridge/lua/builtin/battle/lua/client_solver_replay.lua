@@ -1,5 +1,5 @@
 -- Re-run the last observed win in a fresh native scene. Never simulate a tick.
-local B=DTNEXT_BATTLE
+local B,S=DTNEXT_BATTLE,DTNEXT_CLIENT_SOLVER_SPEED
 local V={}
 local function get(o,k) return B.get(o,k) end
 local function number(v) return B.number(v) or B.enum(v) end
@@ -108,7 +108,7 @@ local function queues(v,c)
   end
   return required(v.waiting,'Count'),required(v.retry,'Count')
 end
-function V.advance(j,c,ui,level,id,host,tick)
+function V.advance(j,c,ui,level,id,host,tick,presentation)
   local v=j.verification
   local now=B.clock()
   assert(now<v.deadline,'native recheck timed out')
@@ -126,12 +126,6 @@ function V.advance(j,c,ui,level,id,host,tick)
   end
   j.replayTick=tick
   assert(get(c,'isAutoReplayOn')==true and c:IsAutoBattleUnsync()==false,'native replay desynchronized')
-  if get(c,'isPlaying')==true and get(ui,'isPaused')==false then
-    local standard=CS.Torappu.Battle.SpeedLevel.STANDARD
-    assert(standard~=nil and get(c,'speedLevel')==standard and required(c,'timeScale')==1,
-      'native recheck requires standard 1× speed')
-    v.observedStandard=true
-  end
   local pending,retry=queues(v,c)
   assert(retry==0 and pending>=0 and pending<=(v.remaining or v.count),
     'native replay has unresolved or foreign operations')
@@ -145,8 +139,18 @@ function V.advance(j,c,ui,level,id,host,tick)
     end
     v.seenFull=true
   end
+  if get(c,'isFinished')==false then
+    local story=presentation and presentation()
+    if story or get(ui,'isPaused')==true then
+      local speedError=S.release(v)
+      assert(not speedError,speedError)
+    elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false then
+      S.ensure(v,c)
+      j.replaySpeed=2
+    end
+  end
   if get(c,'isFinished')==true then
-    assert(pending==0 and v.observedStandard,'native replay did not prove 1× execution of all actions')
+    assert(pending==0 and j.replaySpeed==2,'native replay did not prove 2× execution of all actions')
     local actual=V.outcome(c)
     for key,value in pairs(v.expected) do
       assert(actual[key]==value,'native recheck result differs: '..key)

@@ -6,7 +6,6 @@ use std::{path::Path, process::ExitStatus};
 #[derive(Clone, Copy)]
 pub(crate) enum Report {
     Preview,
-    Solver,
     Planner,
     OnSuccess(fn(&mut Desktop, &Value) -> Result<Vec<String>>),
 }
@@ -39,11 +38,6 @@ impl Output {
         };
 
         let lines = backend::read_json(path, 24 * 1024 * 1024).and_then(|json| match report {
-            Report::Solver => {
-                let lines = pages::solver::result(&json)?;
-                desktop.tasks.visual = crate::visual::Visual::solver(&json);
-                Ok(lines)
-            }
             Report::Planner if exit.success() => {
                 let lines = pages::planner::result(&json)?;
                 desktop.tasks.visual = crate::visual::Visual::planner(&json);
@@ -55,9 +49,7 @@ impl Output {
         match lines {
             Ok(lines) => {
                 desktop.tasks.lines = lines;
-                desktop.tasks.status = if matches!(report, Report::Solver) {
-                    "原生求解已结束。".into()
-                } else if exit.success() {
+                desktop.tasks.status = if exit.success() {
                     "报告已生成。".into()
                 } else {
                     format!("工具退出：{exit}")

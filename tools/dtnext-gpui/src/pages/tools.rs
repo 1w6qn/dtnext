@@ -4,103 +4,9 @@ use crate::{Desktop, Field, backend, commands::Tool, window::{button, card}};
 
 impl Desktop {
     pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
-        let tabs = div().flex().flex_wrap().gap_2()
-            .child(button("solve-live-tab", "客户端演习", !self.client_solver.legacy, true)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.client_solver.legacy = false;
-                    this.refresh_client_solver_if_connected(cx);
-                    cx.notify();
-                })))
-            .child(button("solve-offline-tab", "旧版离线求解", self.client_solver.legacy, true)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.client_solver.legacy = true;
-                    cx.notify();
-                })));
-        let content = if self.client_solver.legacy {
-            self.render_legacy_solve(cx)
-        } else {
-            self.render_client_solver(cx)
-        };
-        div().flex().flex_col().gap_3().child(tabs).child(content)
-    }
-
-    fn render_legacy_solve(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.tasks.busy();
-        let tool = card(cx, "原生战斗求解",
-            "只用同版本原版 Worker 验证；不启动游戏、不修改存档。",
-        )
-        .child(self.row("关卡编号", Field::Stage, None, cx))
-        .child(self.row(
-            "存档 / 名单",
-            Field::Roster,
-            Some(("pick-roster", false)),
-            cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().child(self.row(
-                    "LevelData",
-                    Field::Levels,
-                    Some(("pick-levels", true)),
-                    cx,
-                )))
-                .child(button("pick-map", "JSON…", false, true).on_click(
-                    cx.listener(|this, _, win, cx| this.choose(Field::Levels, false, win, cx)),
-                )),
-        )
-        .child(self.row(
-            "原生 Worker",
-            Field::Worker,
-            Some(("pick-worker", true)),
-            cx,
-        ))
-        .child(self.row("临时目录", Field::Scratch, Some(("pick-scratch", true)), cx))
-        .child(
-            div()
-                .flex()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .child(self.row("候选上限", Field::Budget, None, cx)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .child(self.row("随机种子", Field::Seed, None, cx)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    button(
-                        "goal",
-                        if self.perfect {
-                            "目标：满血三星零漏怪"
-                        } else {
-                            "目标：任意通关"
-                        },
-                        false,
-                        !busy,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.tasks.busy() {
-                            this.perfect = !this.perfect;
-                            cx.notify();
-                        }
-                    })),
-                )
-                .child(
-                    button("solve", "开始求解", true, !busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.run(Tool::Solve, cx))),
-                ),
-        );
-        div().flex().flex_col().gap_3().child(tool).child(self.official_import_card(true, cx))
+        div().flex().flex_col().gap_3()
+            .child(self.render_client_solver(cx))
+            .child(self.official_import_card(true, cx))
     }
 
     pub(crate) fn render_replay(&self, cx: &mut Context<Self>) -> Div {
@@ -137,12 +43,12 @@ impl Desktop {
                 )
                 .child(
                     button(
-                        "build-solver",
-                        "构建战斗求解器",
+                        "build-client-bridge",
+                        "构建客户端桥",
                         false,
                         !busy && self.service.is_none(),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::BuildSolver, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.run(Tool::BuildClientBridge, cx))),
                 )
                 .child(button("reveal-lua", "插件源码目录", false, true).on_click(
                     cx.listener(|this, _, _, cx| {
@@ -245,12 +151,13 @@ impl Desktop {
             let path = crate::path_text(file);
             d.child(button(
                 "use-official-artifact",
-                if roster { "使用上次导入的干员" } else { "检查上次导入的录像" },
+                if roster { "定位上次导入的名单" } else { "检查上次导入的录像" },
                 false, !self.tasks.busy(),
             ).on_click(cx.listener(move |this, _, win, cx| {
-                let field = if roster { Field::Roster } else { Field::Replay };
-                this.field(field).update(cx, |input, cx| input.set_value(path.clone(), win, cx));
-                if !roster {
+                if roster {
+                    cx.reveal_path(std::path::Path::new(&path));
+                } else {
+                    this.field(Field::Replay).update(cx, |input, cx| input.set_value(path.clone(), win, cx));
                     this.replay(cx);
                 }
                 cx.notify();

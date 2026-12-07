@@ -1,6 +1,6 @@
 -- Experimental original-client runner. It owns only the operations it issues,
 -- never enters a stage or touches the replay queue.
-local B,P,V=DTNEXT_BATTLE,DTNEXT_TICK_POLICY,DTNEXT_CLIENT_SOLVER_REPLAY
+local B,P,V,S=DTNEXT_BATTLE,DTNEXT_TICK_POLICY,DTNEXT_CLIENT_SOLVER_REPLAY,DTNEXT_CLIENT_SOLVER_SPEED
 local M={job=nil}
 local function get(o,k) return B.get(o,k) end
 local function same(a,b)
@@ -58,12 +58,18 @@ local function context(stage,difficulty,rechecking)
   return controller,ui,level,battleId,logs,tick,currentEndpoint,host
 end
 local function complete(j,status,reason)
+  local speedError=S.release(j)
   if j.verification then
+    speedError=S.release(j.verification) or speedError
     if status~='replayed_match' then
       local cleanup=V.cancel(j.verification)
       if cleanup then reason=(reason or 'recheck stopped')..'; '..cleanup end
     end
     j.verification=nil
+  end
+  if speedError then
+    if status=='replayed_match' then status='recheck_blocked' end
+    reason=(reason and (reason..'; ') or '')..speedError
   end
   j.status,j.reason=status,reason
   j.policy,j.controller,j.logs,j.pending,j.owner,j.uid=nil,nil,nil,nil,nil,nil
@@ -74,7 +80,7 @@ function M.state()
   return {experimental=true,status=j.status,reason=j.reason,stage=j.stage,difficulty=j.difficulty,tick=j.tick,
     seed=j.seed,clientVersion=j.clientVersion,missedTicks=j.missedTicks,
     life=j.life,kills=j.kills,leaks=j.leaks,verified=j.status=='replayed_match',operations=j.operations,
-    replayTick=j.replayTick,canVerify=j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
+    replayTick=j.replayTick,searchSpeed=j.searchSpeed,replaySpeed=j.replaySpeed,canVerify=j.status=='observed_finish' and j.nativeResult==1 and #j.operations>0,
     presentation=j.presentation,storySkips=j.storySkips,nativeResult=j.nativeResult,nativeRank=j.nativeRank}
 end
 function M.start(stage,ticks,difficulty,skipStory)
@@ -100,6 +106,7 @@ function M.verify()
   assert(ep==current and ep==j.endpoint,'local practice endpoint changed')
   local v=V.prepare(j,c,ui,level,id,host)
   j.status,j.verification,j.owner,j.uid,j.reason='rechecking',v,owner,uid,nil
+  j.presentation,j.storyId,j.storySince,j.storyAttempt,j.nextStoryCheck=nil,nil,nil,nil,0
   local ok,err=pcall(V.restart,v)
   if not ok then complete(j,'recheck_blocked',tostring(err):sub(1,320)) end
   return M.state()
@@ -192,7 +199,9 @@ function M.frame()
       local observed,view=B.context()
       if not observed or not view or same(observed,v.old) or same(view,v.oldUi) then return end
       local c,ui,level,id,_,tick,_,host=context(j.stage,j.difficulty,true)
-      if V.advance(j,c,ui,level,id,host,tick) then complete(j,'replayed_match',nil) end
+      if V.advance(j,c,ui,level,id,host,tick,function() return presentation(j,now) end) then
+        complete(j,'replayed_match',nil)
+      end
       return
     end
     assert(now<j.deadline,'client probe wall timeout')
@@ -228,13 +237,21 @@ function M.frame()
       j.leaks=integer(get(get(c,'scheduler'),'validMissedEnemiesCnt'))
       complete(j,confirmed and 'observed_finish' or 'unconfirmed',nil)
     elseif tick>=j.maxTick then complete(j,'budget_exhausted','native tick budget exhausted')
-    elseif not presentation(j,now) and get(c,'isPlaying')==true and get(ui,'isPaused')==false and tick>before then
-      if confirmed and #j.operations<128 then
-        local cmd,fault=j.policy.step(tick)
-        assert(not fault,fault)
-        if cmd then
-          assert(submit(c,cmd)==true,'native player operation rejected')
-          j.pending=cmd
+    else
+      local story=presentation(j,now)
+      if story or get(ui,'isPaused')==true then
+        local speedError=S.release(j)
+        assert(not speedError,speedError)
+      elseif get(c,'isPlaying')==true and get(ui,'isPaused')==false then
+        S.ensure(j,c)
+        j.searchSpeed=2
+        if tick>before and confirmed and #j.operations<128 then
+          local cmd,fault=j.policy.step(tick)
+          assert(not fault,fault)
+          if cmd then
+            assert(submit(c,cmd)==true,'native player operation rejected')
+            j.pending=cmd
+          end
         end
       end
     end

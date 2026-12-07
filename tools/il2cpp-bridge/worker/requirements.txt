@@ -1,4 +1,0 @@
-# Optional dependency for --stock-player-settings and --local-resources.
-UnityPy==1.25.4
-# Optional native codec used by --standardize-asset-bundles.
-lz4==4.4.5

@@ -8,7 +8,6 @@ use crate::{Desktop, Field, Page, backend, window::{button, card}};
 
 #[derive(Default)]
 pub(crate) struct Ui {
-    pub(crate) legacy: bool,
     hard: bool,
     skip_story: bool,
     busy: bool,
@@ -36,6 +35,8 @@ struct State {
     story_skips: Option<u64>,
     replay_tick: Option<u64>,
     can_verify: Option<bool>,
+    search_speed: Option<u8>,
+    replay_speed: Option<u8>,
 }
 impl State {
     fn active(&self) -> bool { matches!(self.status.as_str(), "armed" | "running" | "rechecking") }
@@ -46,7 +47,7 @@ impl State {
             "running" if self.presentation.is_some() => "等待游戏剧情",
             "running" => "求解中",
             "observed_finish" => "已观察到战斗结束 · 未独立复验",
-            "rechecking" => "原生录像复验中 · 1 倍速",
+            "rechecking" => "原生录像复验中",
             "replayed_match" => "原生复验通过 · 操作及结算一致",
             "recheck_blocked" => "原生复验未通过 · 不计作已验证",
             "unconfirmed" => "战斗已结束 · 有操作未确认",
@@ -149,7 +150,6 @@ impl Desktop {
                 executor.timer(Duration::from_secs(2)).await;
                 let Ok(true) = weak.update(cx, |ui, cx| {
                     ui.client_solver.revision == revision && ui.page == Page::Solve
-                        && !ui.client_solver.legacy
                         && ui.inspected_running_client(cx).is_some_and(|(id, _)| id == pid)
                 }) else { break; };
                 args = vec!["status".into()];
@@ -175,6 +175,10 @@ impl Desktop {
             } else {
                 s.tick
             } { parts.push(format!("第 {tick} 帧")); }
+            let speed = if matches!(s.status.as_str(), "rechecking" | "replayed_match" | "recheck_blocked") {
+                s.replay_speed
+            } else { s.search_speed };
+            if let Some(speed) = speed { parts.push(format!("{speed} 倍速")); }
             if let Some(ops) = &s.operations { parts.push(format!("{} 个已记录操作", ops.len())); }
             if let Some(life) = s.life { parts.push(format!("剩余生命 {life}")); }
             if let Some(kills) = s.kills { parts.push(format!("击杀 {kills}")); }
@@ -187,7 +191,7 @@ impl Desktop {
             "已识别游戏客户端 · 尚未发起任务".into()
         };
         let mut out = card(cx, "客户端演习求解 · 测试版",
-           "选择关卡并开始等待，然后在游戏里进入该关的演习。只操作本机私服，不会自动开战。")
+           "选择关卡并开始等待，再在游戏里进入该关演习。求解与复验都使用原生 2 倍速，不会自动开战。")
         .child("演习前启用「战斗」插件，停用 MAA、战斗时间线、训练及随机序列编辑。")
         .child(self.row("关卡", Field::Stage, None, cx))
         .child(div().flex().flex_wrap().gap_2()
@@ -212,7 +216,7 @@ impl Desktop {
         .child(detail);
         if state.is_some_and(|s| s.can_verify == Some(true)) {
             out = out.child(div().flex().flex_wrap().gap_2()
-                .child(button("client-solve-verify", "原速复验", false, connected && !ui.busy)
+                .child(button("client-solve-verify", "2 倍速复验", false, connected && !ui.busy)
                     .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Verify, cx))))
                 .child("保留演习结算画面。复验会原地重开这场演习。"));
         }

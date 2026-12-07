@@ -30,11 +30,6 @@ const FIELDS: &[Field] = &[
     Field::RoomKey,
     Field::Stage,
     Field::OfficialStage,
-    Field::Roster,
-    Field::Levels,
-    Field::Worker,
-    Field::Scratch,
-    Field::Budget,
     Field::Replay,
 ];
 
@@ -114,10 +109,6 @@ impl State {
                 | Field::ReleaseRoot
                 | Field::AssetProfile
                 | Field::ImportFile
-                | Field::Roster
-                | Field::Levels
-                | Field::Worker
-                | Field::Scratch
                 | Field::Replay
         ) {
             return;
@@ -233,9 +224,6 @@ impl Desktop {
                     }
                 }
             }
-            Field::Budget => {
-                list.extend((1..=24).map(|n| Candidate::new(n.to_string(), format!("{n} 个候选"))))
-            }
             Field::GamePort | Field::ManagePort => {
                 let game = field == Field::GamePort;
                 let default = if game { "18443" } else { "18444" };
@@ -251,11 +239,6 @@ impl Desktop {
                     ));
                 }
                 list.push(Candidate::new(default, format!("默认端口 · {default}")));
-            }
-            Field::Roster => {
-                if let Some(path) = self.official_roster.as_deref().filter(|p| p.is_file()) {
-                    list.push(Candidate::path(path, Some("本次导入的官服干员")));
-                }
             }
             Field::Replay => {
                 if let Some(path) = self.official_replay.as_deref().filter(|p| p.is_file()) {

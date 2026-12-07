@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from verify_native import compile_request, witnessed_stage_cards
+from replay_format import compile_request, witnessed_stage_cards
 
 
 def load(path):
