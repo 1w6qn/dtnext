@@ -218,18 +218,11 @@ impl Desktop {
         let pages = matches.len().div_ceil(24).max(1);
         let page = lib.replay_page.min(pages - 1);
         panel
-            .child(self.save_page_controls(
-                Tab::Replays,
-                page,
-                pages,
-                matches.len(),
-                rows.len(),
-                cx,
-            ))
+            .child(bounded_results(("save-replay-results", page), div().flex().flex_col().gap_1()
             .children(matches.is_empty().then(|| div().child("没有匹配的关卡。")))
             .children(
                 matches
-                    .into_iter()
+                    .iter().copied()
                     .skip(page * 24)
                     .take(24)
                     .enumerate()
@@ -242,7 +235,16 @@ impl Desktop {
                                 cx.listener(move |ui, _, _, cx| ui.export_saved_replay(&id, cx)),
                             )
                     }),
-            )
+            )))
+
+            .child(self.save_page_controls(
+                Tab::Replays,
+                page,
+                pages,
+                matches.len(),
+                rows.len(),
+                cx,
+            ))
     }
 
     pub(super) fn render_shop_status(
@@ -340,8 +342,9 @@ impl Desktop {
             }
         }
         let (page, pages) = page_bounds(lib.shop_page, rows.len());
+        let count = rows.len();
         panel
-            .child(self.save_page_controls(Tab::Shop, page, pages, rows.len(), rows.len(), cx))
+            .child(bounded_results(("save-shop-results", page), div().flex().flex_col().gap_1()
             .children(rows.is_empty().then(|| div().child("没有已购或限购记录。")))
             .children(
                 rows.into_iter()
@@ -375,6 +378,7 @@ impl Desktop {
                             )
                             .child(format!("已购 {count}"))
                     }),
-            )
+            )))
+            .child(self.save_page_controls(Tab::Shop, page, pages, count, count, cx))
     }
 }

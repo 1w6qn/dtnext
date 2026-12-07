@@ -3,6 +3,8 @@ use anyhow::Result;
 use serde_json::Value;
 use std::{path::Path, process::ExitStatus};
 
+pub(crate) const REPORT_READY: &str = "报告已生成。";
+
 #[derive(Clone, Copy)]
 pub(crate) enum Report {
     Preview,
@@ -50,7 +52,7 @@ impl Output {
             Ok(lines) => {
                 desktop.tasks.lines = lines;
                 desktop.tasks.status = if exit.success() {
-                    "报告已生成。".into()
+                    REPORT_READY.into()
                 } else {
                     format!("工具退出：{exit}")
                 }

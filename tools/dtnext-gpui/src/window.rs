@@ -35,7 +35,7 @@ pub(crate) fn secondary_menu<T: Clone + PartialEq + 'static>(
     let active = selected.as_ref().is_some_and(|value| choices.iter().any(|(key, _, _)| key == value));
     Button::new(id)
         .label(label)
-        .when(active, |button| button.primary())
+        .when(active, |button| button.outline())
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.scrollable(true).max_h(px(255.)).max_w(px(320.));
             for (value, title, enabled) in &choices {
@@ -53,29 +53,33 @@ pub(crate) fn secondary_menu<T: Clone + PartialEq + 'static>(
         })
 }
 
+/// Keep paged content in a local scrolling region; the caller puts controls beneath it.
+pub(crate) fn bounded_results(id: (&'static str, usize), list: gpui::Div) -> impl IntoElement {
+    div().id(id).min_w(px(0.)).child(div().max_h(px(248.))
+        .flex_col().child(list.flex_none().w_full()).overflow_y_scrollbar())
+}
+
 pub(crate) fn card(
     cx: &gpui::App,
     title: impl Into<SharedString>,
     note: impl Into<SharedString>,
 ) -> gpui::Div {
     let theme = gpui_component::Theme::global(cx);
+    let note = note.into();
     div()
         .flex()
         .flex_col()
         .min_w(px(0.))
-        .gap_3()
-        .p_4()
+        .gap_2()
+        .p_3()
         .rounded_lg()
         .bg(theme.popover)
         .border_1()
         .border_color(theme.muted)
         .child(div().text_lg().child(title.into()))
-        .child(
-            div()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(note.into()),
-        )
+        .when(!note.is_empty(), |panel| panel.child(
+            div().text_sm().text_color(theme.muted_foreground).child(note),
+        ))
 }
 impl Desktop {
     pub(crate) fn row(
@@ -481,6 +485,7 @@ impl Render for Desktop {
             Page::Server => self.render_server(cx),
             Page::Settings => self.render_settings(cx),
         };
+        let fill_results = self.page == Page::SaveLibrary && self.inventory_workspace();
         let section = self.page.section();
         let back_target = self.subpage_return.unwrap_or(section);
         let viewport = window.viewport_size();
@@ -609,6 +614,7 @@ impl Render for Desktop {
             .w_full()
             .min_w(px(0.))
             .p_4()
+            .when(fill_results, |view| view.h_full())
             .when(compact, |view| view.p_3())
             .pr_5()
             .when(section != self.page, |view| {
@@ -633,7 +639,8 @@ impl Render for Desktop {
                                 |ui, _, _, cx| ui.workspace_back(cx),
                             )),
                         )
-                        .when_some(self.releases.get(self.selected), |row, r| {
+                        .when_some(self.releases.get(self.selected)
+                            .filter(|_| matches!(self.page, Page::Solve | Page::Planner | Page::Releases)), |row, r| {
                             row.child(
                                 div()
                                     .min_w(px(0.))
@@ -723,9 +730,9 @@ impl Render for Desktop {
                 ),
             )
             .when(
-                self.page != Page::Launch
-                    || self.tasks.busy()
-                    || self.tasks.origin == Some(Page::Launch),
+                self.tasks.busy() || (self.tasks.origin == Some(self.page)
+                    && !self.tasks.status.is_empty()
+                    && (self.task_details || self.tasks.status != crate::reports::REPORT_READY)),
                 |ui| ui.child(self.task_bar((viewport.height * 0.28).min(px(180.)), cx)),
             )
     }

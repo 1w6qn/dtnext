@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, Div, Entity, ParentElement, Styled, Window, div};
+use gpui::prelude::FluentBuilder;
 use gpui_component::{
     Disableable,
     button::Button,
@@ -11,7 +12,7 @@ use serde::Deserialize;
 
 use crate::{
     Desktop, backend, input,
-    window::{button, card},
+    window::{bounded_results, button, card},
 };
 
 #[derive(Clone, Deserialize)]
@@ -173,149 +174,70 @@ impl Desktop {
     pub(crate) fn render_story(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.stories;
         let p = self.appearance.palette();
-        let mut view = card(
-            cx,
-            "剧情阅读",
-            "只读取已安装的游戏资源，不登录，也不修改游戏。",
-        );
-        if state.busy {
-            view = view.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child("正在读取本机剧情…"),
-            );
-        }
-        if let Some(error) = &state.error {
-            view = view.child(div().text_sm().text_color(p.warning).child(error.clone()));
-        }
+        let status = div()
+            .when(state.busy, |line| line.child(div().text_sm().text_color(p.muted).child("正在读取本机剧情…")))
+            .when_some(state.error.as_ref(), |line, err| line.child(div().text_sm().text_color(p.warning).child(err.clone())));
         if let Some(chapter) = &state.chapter {
             const LINES: usize = 80;
-            let page_count = chapter.text.lines().count().div_ceil(LINES).max(1);
-            let page = state.chapter_page.min(page_count - 1);
-            return view
-                .child(
-                    button("story-back", "返回剧情目录", false, true).on_click(cx.listener(
-                        |ui, _, _, cx| {
-                            ui.stories.chapter = None;
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(div().text_lg().child(chapter.id.clone()))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            button("story-lines-prev", "上一页", false, page > 0).on_click(
-                                cx.listener(move |ui, _, _, cx| {
-                                    ui.stories.chapter_page = page.saturating_sub(1);
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                        .child(div().child(format!("{} / {page_count}", page + 1)))
-                        .child(
-                            button("story-lines-next", "下一页", false, page + 1 < page_count)
-                                .on_click(cx.listener(move |ui, _, _, cx| {
-                                    ui.stories.chapter_page = (page + 1).min(page_count - 1);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(
-                    div().flex().flex_col().gap_2().children(
-                        chapter
-                            .text
-                            .lines()
-                            .skip(page * LINES)
-                            .take(LINES)
-                            .map(|line| div().child(line.to_owned())),
-                    ),
-                );
+            let pages = chapter.text.lines().count().div_ceil(LINES).max(1);
+            let page = state.chapter_page.min(pages - 1);
+            let lines = div().flex().flex_col().gap_2().children(
+                chapter.text.lines().skip(page * LINES).take(LINES).map(|line| div().child(line.to_owned())));
+            let footer = div().flex().flex_wrap().items_center().gap_2()
+                .child(div().flex_1().text_sm().text_color(p.muted).child(format!("第 {} / {pages} 页", page + 1)))
+                .child(button("story-lines-prev", "上一页", false, page > 0).on_click(
+                    cx.listener(move |ui, _, _, cx| { ui.stories.chapter_page = page.saturating_sub(1); cx.notify(); })))
+                .child(button("story-lines-next", "下一页", false, page + 1 < pages).on_click(
+                    cx.listener(move |ui, _, _, cx| { ui.stories.chapter_page = page + 1; cx.notify(); })));
+            return div().flex().flex_col().gap_2().child(status)
+                .child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(button("story-back", "返回目录", false, true).on_click(cx.listener(|ui, _, _, cx| {
+                        ui.stories.chapter = None;
+                        cx.notify();
+                    })))
+                    .child(div().text_lg().child(chapter.id.clone())))
+                .child(bounded_results(("story-chapter", page), lines))
+                .child(footer);
         }
-        view = view
-            .child(self.render_game_source(cx))
-            .child(
-                button(
-                    "story-scan",
-                    if state.loaded {
-                        "刷新剧情目录"
-                    } else {
-                        "读取剧情目录"
-                    },
-                    true,
-                    !state.busy && self.game_directory(cx).is_some(),
-                )
-                .on_click(cx.listener(|ui, _, _, cx| ui.story_request(None, cx))),
-            );
+        let scan = button("story-scan", if state.loaded { "刷新" } else { "读取剧情目录" },
+            !state.loaded, !state.busy && self.game_directory(cx).is_some())
+            .on_click(cx.listener(|ui, _, _, cx| ui.story_request(None, cx)));
         if !state.loaded {
-            return view;
+            return card(cx, "剧情阅读", "从本机游戏目录读取剧情，不登录也不修改游戏。")
+                .child(self.render_game_source(cx)).child(status).child(scan);
         }
         let query = state.query.read(cx).value().to_lowercase();
-        let matches: Vec<_> = state
-            .entries
-            .iter()
-            .filter(|e| {
-                e.id.to_lowercase().contains(&query)
-                    || e.title.to_lowercase().contains(&query)
-                    || e.category.to_lowercase().contains(&query)
-            })
-            .collect();
+        let matches: Vec<_> = state.entries.iter().filter(|e| {
+            e.id.to_lowercase().contains(&query) || e.title.to_lowercase().contains(&query)
+                || e.category.to_lowercase().contains(&query)
+        }).collect();
         const PAGE: usize = 24;
         let pages = matches.len().div_ceil(PAGE).max(1);
         let page = state.page.min(pages - 1);
-        view.child(Input::new(&state.query))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(format!(
-                        "{} 篇 · {} / {pages}",
-                        matches.len(),
-                        page + 1
-                    )))
-                    .child(
-                        button("story-prev", "上一页", false, page > 0).on_click(cx.listener(
-                            move |ui, _, _, cx| {
-                                ui.stories.page = page.saturating_sub(1);
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        button("story-next", "下一页", false, page + 1 < pages).on_click(
-                            cx.listener(move |ui, _, _, cx| {
-                                ui.stories.page = (page + 1).min(pages - 1);
-                                cx.notify();
-                            }),
-                        ),
-                    ),
-            )
-            .children((matches.is_empty()).then(|| div().text_sm().child("没有匹配的剧情。")))
-            .children(
-                matches
-                    .into_iter()
-                    .skip(page * PAGE)
-                    .take(PAGE)
-                    .enumerate()
-                    .map(|(index, entry)| {
-                        let item = entry.clone();
-                        let title = if item.title.is_empty() {
-                            item.id.clone()
-                        } else {
-                            item.title.clone()
-                        };
-                        Button::new(("story-entry", index))
-                            .label(title)
-                            .disabled(state.busy)
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                ui.story_request(Some(item.clone()), cx)
-                            }))
-                    }),
-            )
+        let count = if query.trim().is_empty() { format!("共 {} 篇", state.entries.len()) }
+            else { format!("筛选出 {} 篇", matches.len()) };
+        let list = div().flex().flex_col().gap_1()
+            .children(matches.is_empty().then(|| div().text_sm().child("没有匹配的剧情。")))
+            .children(matches.into_iter().skip(page * PAGE).take(PAGE).enumerate().map(|(index, entry)| {
+                let item = entry.clone();
+                let title = if item.title.is_empty() { item.id.clone() } else { item.title.clone() };
+                Button::new(("story-entry", index)).label(title.clone()).tooltip(title)
+                    .justify_start().disabled(state.busy).on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.story_request(Some(item.clone()), cx)
+                    }))
+            }));
+        div().flex().flex_col().gap_2()
+            .child(div().text_lg().child("剧情目录")).child(status)
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(div().flex_1().min_w(gpui::px(150.)).child(Input::new(&state.query).w_full()))
+                .child(scan).child(button("story-source", "游戏安装", false, true)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx)))))
+            .child(bounded_results(("story-results", page), list))
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(div().flex_1().text_sm().text_color(p.muted).child(format!("{count} · 第 {} / {pages} 页", page + 1)))
+                .child(button("story-prev", "上一页", false, page > 0).on_click(
+                    cx.listener(move |ui, _, _, cx| { ui.stories.page = page.saturating_sub(1); cx.notify(); })))
+                .child(button("story-next", "下一页", false, page + 1 < pages).on_click(
+                    cx.listener(move |ui, _, _, cx| { ui.stories.page = page + 1; cx.notify(); }))))
     }
 }

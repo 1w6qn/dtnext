@@ -317,6 +317,7 @@ impl Desktop {
             self.abandon_version_change();
         }
         if self.page != page {
+            if !self.tasks.busy() { self.task_details = false; }
             self.subpage_return = match (page, self.page) {
                 (Page::Backups, parent @ (Page::SaveLibrary | Page::Official | Page::Settings))
                 | (Page::Client | Page::Server, parent @ (Page::Launch | Page::Settings))

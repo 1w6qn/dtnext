@@ -176,8 +176,7 @@ impl Desktop {
         }
         let pages = matches.len().div_ceil(PAGE_SIZE);
         let page = self.history.page.min(pages - 1);
-        view = view.child(
-            div()
+        let pager = div()
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -208,8 +207,7 @@ impl Desktop {
                             cx.notify();
                         }),
                     ),
-                ),
-        );
+                );
         let mut results = div().id(("history-results", page)).max_h(px(214.)).overflow_y_scroll()
             .flex().flex_col().gap_1();
         for (i, row) in matches
@@ -251,7 +249,7 @@ impl Desktop {
                     })),
             );
         }
-        view.child(results)
+        view.child(results).child(pager)
     }
 
     fn history_detail(&self, row: &Activity, cx: &mut Context<Self>) -> Div {
