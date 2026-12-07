@@ -10,6 +10,7 @@ use crate::{Desktop, Field, Page, backend, window::{button, card}};
 pub(crate) struct Ui {
     hard: bool,
     skip_story: bool,
+    speed: Option<u8>,
     busy: bool,
     revision: u64,
     pid: Option<u32>,
@@ -36,6 +37,8 @@ struct State {
     replay_tick: Option<u64>,
     can_verify: Option<bool>,
     search_speed: Option<u8>,
+    requested_speed: Option<u8>,
+    missed_ticks: Option<u64>,
     replay_speed: Option<u8>,
 }
 impl State {
@@ -107,6 +110,7 @@ impl Desktop {
             }
             args.extend(["--stage".into(), stage.into(), "--difficulty".into(),
                 if self.client_solver.hard { "2".into() } else { "1".into() }]);
+            args.extend(["--speed".into(), self.client_solver.speed.unwrap_or(4).to_string()]);
             if self.client_solver.skip_story { args.push("--skip-story".into()); }
         }
         if self.client_solver.pid != Some(pid) { self.client_solver.state = None; }
@@ -178,7 +182,14 @@ impl Desktop {
             let speed = if matches!(s.status.as_str(), "rechecking" | "replayed_match" | "recheck_blocked") {
                 s.replay_speed
             } else { s.search_speed };
-            if let Some(speed) = speed { parts.push(format!("{speed} 倍速")); }
+            if let Some(speed) = speed {
+                parts.push(format!("已启用 {speed}×"));
+            } else if let Some(speed) = s.requested_speed {
+                parts.push(format!("目标 {speed}×"));
+            }
+            if let Some(skipped) = s.missed_ticks.filter(|&n| n > 0) {
+                parts.push(format!("{skipped} 个求解 tick 未采样"));
+            }
             if let Some(ops) = &s.operations { parts.push(format!("{} 个已记录操作", ops.len())); }
             if let Some(life) = s.life { parts.push(format!("剩余生命 {life}")); }
             if let Some(kills) = s.kills { parts.push(format!("击杀 {kills}")); }
@@ -190,10 +201,24 @@ impl Desktop {
         } else {
             "已识别游戏客户端 · 尚未发起任务".into()
         };
+        let selected_speed = ui.speed.unwrap_or(4);
+        let mut speeds = div().flex().flex_wrap().gap_2().items_center().child("倍速");
+        for (speed, id) in [(2, "client-speed-2"), (4, "client-speed-4"), (8, "client-speed-8"),
+            (16, "client-speed-16"), (32, "client-speed-32")] {
+            let label = if speed == selected_speed { format!("✓ {speed}×") } else { format!("{speed}×") };
+            speeds = speeds.child(button(id, label, speed == selected_speed,
+                !active && !ui.busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.client_solver.speed = Some(speed);
+                    cx.notify();
+                })));
+        }
         let mut out = card(cx, "客户端演习求解 · 测试版",
-           "选择关卡并开始等待，再在游戏里进入该关演习。求解与复验都使用原生 2 倍速，不会自动开战。")
+           "选择关卡并开始等待，再在游戏里进入该关演习。不会自动开战；复验沿用本局倍速。")
         .child("演习前启用「战斗」插件，停用 MAA、战斗时间线、训练及随机序列编辑。")
         .child(self.row("关卡", Field::Stage, None, cx))
+        .child(speeds)
+        .child("高倍速可能错过操作时机；遇到问题可改用较低倍速重新演习。")
         .child(div().flex().flex_wrap().gap_2()
             .child(button("client-solve-difficulty", if ui.hard { "突袭" } else { "普通" }, false, !active && !ui.busy)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -216,7 +241,7 @@ impl Desktop {
         .child(detail);
         if state.is_some_and(|s| s.can_verify == Some(true)) {
             out = out.child(div().flex().flex_wrap().gap_2()
-                .child(button("client-solve-verify", "2 倍速复验", false, connected && !ui.busy)
+                .child(button("client-solve-verify", format!("{}× 复验", state.and_then(|s| s.requested_speed).unwrap_or(2)), false, connected && !ui.busy)
                     .on_click(cx.listener(|this, _, _, cx| this.client_solver_action(Action::Verify, cx))))
                 .child("保留演习结算画面。复验会原地重开这场演习。"));
         }
