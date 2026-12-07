@@ -6,6 +6,7 @@ use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
     input::Input,
+    menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement,
 };
 
@@ -19,6 +20,37 @@ pub(crate) fn button(
 ) -> Button {
     let button = Button::new(id).label(title).disabled(!enabled);
     if primary { button.primary() } else { button }
+}
+
+/// Compact secondary navigation. Popup rows may scroll; the workspace never widens to fit them.
+pub(crate) fn secondary_menu<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    choices: Vec<(T, String, bool)>,
+    selected: Option<T>,
+    cx: &Context<Desktop>,
+    apply: impl Fn(&mut Desktop, T, &mut Window, &mut Context<Desktop>) + Clone + 'static,
+) -> impl IntoElement {
+    let owner = cx.weak_entity();
+    let active = selected.as_ref().is_some_and(|value| choices.iter().any(|(key, _, _)| key == value));
+    Button::new(id)
+        .label(label)
+        .when(active, |button| button.primary())
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu.scrollable(true).max_h(px(255.)).max_w(px(320.));
+            for (value, title, enabled) in &choices {
+                let checked = selected.as_ref() == Some(value);
+                let (owner, apply, value) = (owner.clone(), apply.clone(), value.clone());
+                menu = menu.item(PopupMenuItem::new(title.clone()).checked(checked).disabled(!*enabled)
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |ui, cx| {
+                            apply(ui, value.clone(), window, cx);
+                            cx.notify();
+                        });
+                    }));
+            }
+            menu
+        })
 }
 
 pub(crate) fn card(
@@ -127,6 +159,15 @@ impl Page {
 }
 
 impl Desktop {
+    pub(crate) fn workspace_back(&mut self, cx: &mut Context<Self>) {
+        let target = self.subpage_return.unwrap_or_else(|| self.page.section());
+        if target == Page::Settings && self.subpage_return.is_none() {
+            self.open_maintenance_settings(cx);
+        } else {
+            self.navigate(target, cx);
+        }
+    }
+
     fn tools_home(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
@@ -436,17 +477,12 @@ impl Render for Desktop {
             Page::Backups => self.render_saves(cx),
             Page::SaveLibrary => self.render_save_library(cx),
             Page::Official => self.render_official(cx),
-            Page::Client => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.render_client_preview_entry(cx))
-                .child(self.render_client_live(cx))
-                .child(self.render_client(cx)),
+            Page::Client => self.render_client_workspace(cx),
             Page::Server => self.render_server(cx),
             Page::Settings => self.render_settings(cx),
         };
         let section = self.page.section();
+        let back_target = self.subpage_return.unwrap_or(section);
         let viewport = window.viewport_size();
         let compact = viewport.width < px(770.);
         let p = self.appearance.palette();
@@ -549,7 +585,19 @@ impl Render for Desktop {
             self.page,
             Page::Server | Page::Backups | Page::SaveLibrary | Page::Releases | Page::Settings
         );
-        let scroll = window.use_keyed_state(("workspace-scroll", self.page as usize), cx, |_, _| ScrollHandle::new())
+        let subsection = match self.page {
+            Page::SaveLibrary => self.save_workspace_section(),
+            Page::Official => self.official.workspace_section(),
+            Page::Client => self.client_panel as usize,
+            Page::Settings => self.settings_tab as usize,
+            Page::Solve => self.solve_import as usize,
+            Page::Replay => self.replay_import as usize,
+            _ => 0,
+        };
+        let scroll_key = 16 * self.page as usize + subsection;
+        let show_result = !((self.page == Page::Solve && self.solve_import)
+            || (self.page == Page::Replay && self.replay_import));
+        let scroll = window.use_keyed_state(("workspace-scroll", scroll_key), cx, |_, _| ScrollHandle::new())
             .read(cx).clone();
         // Fixed-height containers are for lists only. Let the whole active tab
         // keep its intrinsic height, including forms and error/help content.
@@ -573,22 +621,16 @@ impl Render for Desktop {
                         .child(
                             button(
                                 "back-tools",
-                                if section == Page::Settings {
-                                    "返回维护"
+                                if self.subpage_return.is_none() && back_target == Page::Settings {
+                                    "返回维护".into()
                                 } else {
-                                    "返回玩法工具"
+                                    format!("返回{}", back_target.title())
                                 },
                                 false,
                                 true,
                             )
                             .on_click(cx.listener(
-                                move |ui, _, _, cx| {
-                                    if section == Page::Settings {
-                                        ui.open_maintenance_settings(cx);
-                                    } else {
-                                        ui.navigate(Page::Tools, cx);
-                                    }
-                                },
+                                |ui, _, _, cx| ui.workspace_back(cx),
                             )),
                         )
                         .when_some(self.releases.get(self.selected), |row, r| {
@@ -606,12 +648,12 @@ impl Render for Desktop {
                 self.tasks
                     .results
                     .get(&self.page)
-                    .and_then(|r| r.visual.as_ref()),
+                    .and_then(|r| r.visual.as_ref()).filter(|_| show_result),
                 |view, visual| view.child(visual.render(p, cx)),
             )
             .child(main)
             .when_some(
-                self.tasks.results.get(&self.page).filter(|_| !managed),
+                self.tasks.results.get(&self.page).filter(|_| !managed && show_result),
                 |view, result| {
                     view.child(
                         div()
@@ -672,7 +714,7 @@ impl Render for Desktop {
                         .child(
                             div().relative().size_full().max_w(px(if managed { 700. } else { 800. }))
                                 .child(
-                                    div().id(("workspace-page", self.page as usize)).size_full()
+                                    div().id(("workspace-page", scroll_key)).size_full()
                                         .flex().flex_col().overflow_y_scroll().track_scroll(&scroll)
                                         .child(content),
                                 )

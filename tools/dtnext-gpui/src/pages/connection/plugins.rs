@@ -137,7 +137,7 @@ impl Desktop {
         Ok(lines)
     }
 
-    pub(super) fn render_plugin_settings(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_plugin_settings(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.launch.plugins;
         let path = self.game_directory(cx);
         let can_read = path.is_some() && !self.tasks.busy();

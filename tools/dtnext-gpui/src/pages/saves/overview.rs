@@ -25,7 +25,7 @@ use crate::{
     save_profiles::{Profiles, Template},
     tasks::TaskCommand,
     visual::badge,
-    window::{button, card},
+    window::{button, card, secondary_menu},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -712,6 +712,11 @@ impl Desktop {
         ))
     }
 
+    pub(crate) fn save_workspace_section(&self) -> usize {
+        let lib = &self.saves.library;
+        if lib.edit == Edit::None { lib.tab as usize } else { 9 + lib.edit as usize }
+    }
+
     pub(crate) fn render_save_library(&self, cx: &mut Context<Self>) -> Div {
         let p = self.appearance.palette();
         if let Some(error) = &self.profile_error {
@@ -722,117 +727,71 @@ impl Desktop {
         let can_edit = !busy && self.service.is_none();
         let active = self.profiles.active();
         let lib = &self.saves.library;
-        let chooser = div()
-            .id("save-catalog-slots")
-            .max_h(px(88.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .children(
-                self.profiles
-                    .slots
-                    .iter()
-                    .filter(|s| !s.removed)
-                    .map(|slot| {
-                        let selected = active.id == slot.id;
-                        let id = slot.id.clone();
-                        Button::new(gpui::SharedString::from(format!("choose-{id}")))
-                            .disabled(!can_edit || selected)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(glyph(
-                                        if slot.template.maxed() {
-                                            "game-ui/battle.svg"
-                                        } else {
-                                            "game-ui/save.svg"
-                                        },
-                                        p.accent,
-                                        19.,
-                                    ))
-                                    .child(format!(
-                                        "{}{}",
-                                        if selected { "当前 · " } else { "" },
-                                        slot.name
-                                    ))
-                                    .when(slot.official_origin("1").is_some(), |row|
-                                        row.child(div().text_xs().child("官服导入"))),
-                            )
-                            .when(selected, |b| b.primary())
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                ui.edit_profiles(cx, |p, _| p.select(&id))
-                            }))
-                    }),
-            );
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                button("save-catalog-back", "返回开始游戏", false, true)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
-            )
-            .child(
-                button("save-catalog-refresh", "刷新存档", true, !busy && !stopping)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(cx))),
-            )
-            .child(
-                button("save-catalog-backups", "备份与导入", false, !busy)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Backups, cx))),
-            )
-            .when(self.service.is_some() && !stopping, |d| {
-                d.child(
-                    button("save-catalog-stop", "正常停服", false, !busy)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.local_service(cx))),
-                )
-            });
-        let mutations = div().flex().flex_wrap().gap_2().children(
-            [
-                ("save-catalog-add", "＋ 新建", Edit::Add),
-                ("save-catalog-rename", "重命名", Edit::Rename),
-                ("save-catalog-trash", "删除…", Edit::Trash),
-                ("save-catalog-recycle", "回收区", Edit::Recycle),
-            ]
-            .map(|(id, label, edit)| {
-                button(id, label, false, can_edit || edit == Edit::Recycle).on_click(cx.listener(
-                    move |ui, _, win, cx| {
-                        if edit == Edit::Rename {
-                            let name = ui.profiles.active().name.clone();
-                            ui.saves
-                                .library
-                                .name
-                                .update(cx, |inpt, cx| inpt.set_value(name, win, cx));
-                        }
-                        ui.saves.library.notice = None;
-                        ui.saves.library.edit = if ui.saves.library.edit == edit {
-                            Edit::None
-                        } else {
-                            edit
-                        };
-                        cx.notify();
-                    },
-                ))
-            }),
+        let mut short_name: String = active.name.chars().take(16).collect();
+        if active.name.chars().count() > 16 { short_name.push('…'); }
+        let chooser = secondary_menu(
+            "save-slot-menu", format!("存档：{short_name} ▾"),
+            self.profiles.slots.iter().filter(|s| !s.removed)
+                .map(|slot| (slot.id.clone(), slot.name.clone(), can_edit && slot.id != active.id))
+                .collect(),
+            Some(active.id.clone()), cx,
+            |ui, id, _, cx| ui.edit_profiles(cx, |profiles, _| profiles.select(&id)),
         );
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w(px(0.))
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(glyph("game-ui/save.svg", p.accent, 30.))
-                    .child(div().text_xl().child("存档")),
-            )
-            .child(actions)
-            .child(chooser)
+        let mut actions = vec![
+            (Some(Edit::Add), "新建存档".into(), can_edit),
+            (Some(Edit::Rename), "重命名".into(), can_edit),
+            (Some(Edit::Trash), "移入回收区…".into(), can_edit),
+            (Some(Edit::Recycle), "回收区".into(), true),
+            (None, "备份与导入".into(), !busy),
+        ];
+        if self.service.is_some() && !stopping {
+            actions.push((Some(Edit::None), "正常停服".into(), !busy));
+        }
+        let management = secondary_menu(
+            "save-manage-menu", "管理 ▾", actions,
+            (lib.edit != Edit::None).then_some(Some(lib.edit)), cx,
+            |ui, action, win, cx| {
+                let Some(edit) = action else { ui.navigate(Page::Backups, cx); return; };
+                if edit == Edit::None {
+                    if ui.service.as_ref().is_some_and(|service| !service.stopping) { ui.local_service(cx); }
+                    return;
+                }
+                if edit == Edit::Rename {
+                    let name = ui.profiles.active().name.clone();
+                    ui.saves.library.name.update(cx, |input, cx| input.set_value(name, win, cx));
+                }
+                ui.saves.library.notice = None;
+                ui.saves.library.edit = edit;
+            },
+        );
+        let groups: [(&str, &str, &[(Tab, &str)]); 3] = [
+            ("save-team-menu", "队伍与物资", &[(Tab::Items, "仓库"), (Tab::Operators, "干员"), (Tab::Squads, "编队")]),
+            ("save-record-menu", "记录与商店", &[(Tab::DrawHistory, "寻访记录"), (Tab::Replays, "录像"), (Tab::Shop, "商店")]),
+            ("save-progress-menu", "玩法进度", &[(Tab::Base, "基建"), (Tab::Rogue, "集成战略"), (Tab::Stronghold, "卫戍协议")]),
+        ];
+        let nav = div().flex().flex_wrap().gap_2()
+            .child(button("save-status", "概览", lib.tab == Tab::Status && lib.edit == Edit::None, true)
+                .on_click(cx.listener(|ui, _, _, cx| {
+                    ui.saves.library.tab = Tab::Status;
+                    ui.saves.library.edit = Edit::None;
+                    cx.notify();
+                })))
+            .children(groups.map(|(id, title, entries)| {
+                let selected = (lib.edit == Edit::None).then_some(lib.tab);
+                let current = entries.iter().find(|(key, _)| Some(*key) == selected).map_or(title, |(_, title)| *title);
+                secondary_menu(id, format!("{current} ▾"), entries.iter().map(|(key, label)|
+                        (*key, (*label).to_owned(), true)).collect(), selected, cx,
+                    |ui, tab, _, _| {
+                        ui.saves.library.tab = tab;
+                        ui.saves.library.edit = Edit::None;
+                    })
+            }));
+        div().flex().flex_col().w_full().min_w(px(0.)).gap_2()
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(glyph("game-ui/save.svg", p.accent, 30.))
+                .child(chooser).child(management)
+                .child(button("save-catalog-refresh", "刷新", false, !busy && !stopping)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(cx)))))
             .when_some(active.official_origin("1"), |page, uid| {
                 page.child(div().flex().flex_wrap().gap_2().items_center()
                     .child(div().text_sm().text_color(p.accent).child(format!(
@@ -840,7 +799,6 @@ impl Desktop {
                     .child(button("save-official-source", "前往官服账号", false, true)
                         .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Official, cx)))))
             })
-            .child(mutations)
             .when(self.service.is_some(), |d| {
                 d.child(div().text_sm().text_color(p.muted).child(if stopping {
                     "正在保存进度并停服…"
@@ -851,38 +809,9 @@ impl Desktop {
             .when_some(lib.notice.as_ref(), |d, msg| {
                 d.child(div().text_sm().text_color(p.danger).child(msg.clone()))
             })
-            .child(self.render_library_editor(can_edit, cx))
-            .child(
-                div().flex().flex_wrap().gap_2().children(
-                    [
-                        (Tab::Status, "save-status", "概览"),
-                        (Tab::Items, "save-items", "仓库"),
-                        (Tab::Operators, "save-operators", "干员"),
-                        (Tab::Squads, "save-squads", "编队"),
-                        (Tab::DrawHistory, "save-draw-history", "寻访记录"),
-                        (Tab::Replays, "save-replays", "录像"),
-                        (Tab::Shop, "save-shop", "商店"),
-                        (Tab::Rogue, "save-rogue", "集成战略"),
-                        (Tab::Base, "save-base", "基建"),
-                        (Tab::Stronghold, "save-stronghold", "卫戍协议"),
-                    ]
-                    .map(|(tab, id, title)| {
-                        button(id, title, lib.tab == tab, true).on_click(cx.listener(
-                            move |ui, _, _, cx| {
-                                ui.saves.library.tab = tab;
-                                cx.notify();
-                            },
-                        ))
-                    }),
-                ),
-            )
-            .child(
-                div()
-                    .id(("save-detail", lib.tab as usize))
-                    .w_full()
-                    .min_w(px(0.))
-                    .child(self.render_save_detail(cx)),
-            )
+            .child(nav)
+            .child(if lib.edit == Edit::None { self.render_save_detail(cx) }
+                else { self.render_library_editor(can_edit, cx) })
     }
 
     fn save_page_controls(

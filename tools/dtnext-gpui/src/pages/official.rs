@@ -14,14 +14,10 @@ use sync::AutoSync;
 use anyhow::{Context as _, Result, ensure};
 use chrono::{DateTime, Local};
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, ParentElement,
-    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder, px,
+    App, AppContext as _, Context, Div, Entity, ParentElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    Disableable,
-    button::{Button, ButtonVariants},
-    input::InputState,
-};
+use gpui_component::input::InputState;
 use serde_json::Value;
 
 const OFFICIAL_GACHA_HISTORY: &str = "https://ak.hypergryph.com/user/headhunting";
@@ -41,7 +37,18 @@ pub(crate) struct Session {
     assets: String,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OfficialTab {
+    #[default]
+    Account,
+    Save,
+    Sync,
+    Gacha,
+    Replay,
+}
+
 pub(crate) struct OfficialPage {
+    tab: OfficialTab,
     pub(crate) phone: Entity<InputState>,
     pub(crate) password: Entity<InputState>,
     pub(crate) stage: Entity<InputState>,
@@ -56,6 +63,8 @@ pub(crate) struct OfficialPage {
 }
 
 impl OfficialPage {
+    pub(crate) fn workspace_section(&self) -> usize { self.tab as usize }
+
     pub(crate) fn replay_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
         use crate::search_select::{Candidate, matches};
         self.account.as_ref().and_then(|account| account["replays"].as_array())
@@ -70,6 +79,7 @@ impl OfficialPage {
 
     pub(crate) fn new(repo: &Path, window: &mut Window, cx: &mut App) -> Self {
         Self {
+            tab: Default::default(),
             phone: crate::input(window, cx, "官服手机号", String::new()),
             password: cx.new(|cx| {
                 InputState::new(window, cx)
@@ -291,17 +301,7 @@ impl Desktop {
         self.replay(cx);
     }
 
-    pub(crate) fn official_pick_stage(
-        &mut self,
-        stage: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.official
-            .stage
-            .update(cx, |input, cx| input.set_value(stage, window, cx));
-        cx.notify();
-    }
+
 
     fn official_login_command(&self, cx: &App) -> Result<TaskCommand> {
         let phone = self.value(Field::OfficialPhone, cx);
@@ -538,63 +538,92 @@ impl Desktop {
         let busy = self.tasks.busy() || self.official.auto_sync.reading;
         let p = self.appearance.palette();
         let signed_in = self.official.signed_in();
-        let ready = !self.value(Field::OfficialPhone, cx).is_empty()
-            && !self
-                .field(Field::OfficialPassword)
-                .read(cx)
-                .value()
-                .is_empty();
+        let tab = self.official.tab;
+        let nav = div().flex().flex_wrap().gap_2().children([
+            (OfficialTab::Account,"official-tab-account","账号"),
+            (OfficialTab::Save,"official-tab-save","存档"),
+            (OfficialTab::Sync,"official-tab-sync","同步"),
+            (OfficialTab::Gacha,"official-tab-gacha","寻访"),
+            (OfficialTab::Replay,"official-tab-replay","录像"),
+        ].map(|(next,id,label)| {
+            button(id,label,tab==next,true).on_click(cx.listener(move |ui, _, _, cx| {
+                ui.search_select.close();
+                ui.official.tab=next;
+                cx.notify();
+            }))
+        }));
+        let view = div().flex().flex_col().gap_3().child(nav);
+        if tab == OfficialTab::Account {
+            let ready = !self.value(Field::OfficialPhone, cx).is_empty()
+                && !self
+                    .field(Field::OfficialPassword)
+                    .read(cx)
+                    .value()
+                    .is_empty();
 
-        let mut login = card(
-            cx,
-            "官服账号",
-            "用手机号密码登录鹰角账号，只读取账号数据、卡池和录像。密码只在本次登录使用，不写入磁盘；不会领奖、结算或修改账号。",
-        )
-        .child(self.row("手机号", Field::OfficialPhone, None, cx))
-        .child(self.row("密码", Field::OfficialPassword, None, cx))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    button("official-login", "登录并读取账号", true, !busy && ready).on_click(
-                        cx.listener(|this, _, _, cx| this.official_login(cx)),
-                    ),
-                )
-                .when(signed_in, |row| {
-                    row.child(
-                        button("official-refresh", "刷新账号数据", false, !busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.official_refresh(cx))),
-                    )
-                    .child(
-                        button("official-sign-out", "退出登录", false, !busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.official_sign_out(cx))),
-                    )
-                }),
-        );
-        login = login.child(match &self.official.session {
-            Some(session) => div().text_sm().child(format!(
-                "已登录 UID {} · 客户端 {} · 资源 {} · 上次登录 {}",
-                masked_uid(&session.uid),
-                session.client,
-                session.assets,
-                time_label(session.logged_in_at)
-            )),
-            None => div()
-                .text_sm()
-                .text_color(p.muted)
-                .child("尚未登录。登录成功后这里显示账号概况、卡池保底和可导出的录像。"),
-        });
-        if let Some(feedback) = &self.official.feedback {
-            login = login.child(
+            let mut login = card(
+                cx,
+                "官服账号",
+                "用手机号密码登录鹰角账号，只读取账号数据、卡池和录像。密码只在本次登录使用，不写入磁盘；不会领奖、结算或修改账号。",
+            )
+            .child(self.row("手机号", Field::OfficialPhone, None, cx))
+            .child(self.row("密码", Field::OfficialPassword, None, cx))
+            .child(
                 div()
-                    .text_sm()
-                    .text_color(p.warning)
-                    .child(feedback.clone()),
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button("official-login", "登录并读取账号", true, !busy && ready).on_click(
+                            cx.listener(|this, _, _, cx| this.official_login(cx)),
+                        ),
+                    )
+                    .when(signed_in, |row| {
+                        row.child(
+                            button("official-refresh", "刷新账号数据", false, !busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.official_refresh(cx))),
+                        )
+                        .child(
+                            button("official-sign-out", "退出登录", false, !busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.official_sign_out(cx))),
+                        )
+                    }),
             );
+            login = login.child(match &self.official.session {
+                Some(session) => div().text_sm().child(format!(
+                    "已登录 UID {} · 客户端 {} · 资源 {} · 上次登录 {}",
+                    masked_uid(&session.uid),
+                    session.client,
+                    session.assets,
+                    time_label(session.logged_in_at)
+                )),
+                None => div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child("尚未登录。登录成功后这里显示账号概况、卡池保底和可导出的录像。"),
+            });
+            if let Some(feedback) = &self.official.feedback {
+                login = login.child(
+                    div()
+                        .text_sm()
+                        .text_color(p.warning)
+                        .child(feedback.clone()),
+                );
+            }
+
+            return view.child(login);
         }
 
-        let history = card(
+        let blocked = || card(cx, "需要账号数据", if signed_in {
+            "本机会话仍可用，到「账号」刷新数据即可，不必重新输入密码。"
+        } else { "请先到「账号」登录。" })
+            .child(button("official-back-account","前往账号",true,true)
+                .on_click(cx.listener(|ui, _, _, cx| { ui.official.tab=OfficialTab::Account; cx.notify(); })));
+        let view = view.when_some(self.official.feedback.as_ref(), |d, feedback|
+            d.child(div().text_sm().text_color(p.warning).child(feedback.clone())));
+        if tab == OfficialTab::Sync {
+            return view.child(if signed_in { self.render_official_auto_sync(cx) } else { blocked() });
+        }
+        let view = view.when(tab == OfficialTab::Gacha, |v| v.child(card(
             cx,
             "历史寻访记录",
             "在鹰角官网登录后，可查询近 90 天的逐抽记录，最近 30 分钟的结果可能尚未显示。",
@@ -602,147 +631,148 @@ impl Desktop {
         .child(
             button("official-gacha-history", "查询官服寻访记录 ↗", true, true)
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url(OFFICIAL_GACHA_HISTORY))),
-        );
-        let mut view = div().flex().flex_col().gap_3().child(login)
-            .when(signed_in, |view| view.child(self.render_official_auto_sync(cx)))
-            .child(history);
+        )));
         let Some(account) = &self.official.account else {
-            return view.child(div().text_sm().text_color(p.muted).child(if signed_in {
-                "本机会话仍可用：点「刷新账号数据」重新读取，不必再输密码。"
-            } else {
-                "登录后可以：把官服存档导入本机私服、导出当前卡池详情、导出任意关卡的原生录像。"
-            }));
+            return view.child(blocked());
         };
 
-        let stats = account
-            .get("account")
-            .cloned()
-            .unwrap_or_else(|| account.clone());
-        let save = card(
-            cx,
-            "官服存档",
-            "整档写入本机私服的一个 UID。导入前先退出游戏，覆盖时会自动备份；预览与确认沿用「备份与导入」页。",
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .children([
-                    format!("等级 {}", count(&stats, "level")),
-                    format!(
-                        "干员 {}（精英二 {}）",
-                        count(&stats, "operators"),
-                        count(&stats, "elite2")
-                    ),
-                    format!("已通关 {} 关", count(&stats, "clearedStages")),
-                    format!("龙门币 {}", count(&stats, "gold")),
-                    format!("合成玉 {}", count(&stats, "orundum")),
-                    format!("至纯源石 {}", count(&stats, "originium")),
-                    format!(
-                        "理智 {}/{}",
-                        count(&stats, "ap"),
-                        count(&stats, "maxAp")
-                    ),
-                ])
-                .map(|text| {
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .text_sm()
-                        .bg(p.selected)
-                        .child(text)
-                }),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    button("official-to-saves", "到存档页导入", true, !busy).on_click(
-                        cx.listener(|this, _, window, cx| this.official_open_in_saves(window, cx)),
-                    ),
-                )
-                .child(
-                    button("official-reveal", "打开账号目录", false, !busy).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            if let Ok(dir) = directory(&this.repo) {
-                                cx.reveal_path(&dir);
-                            }
-                        }),
-                    ),
-                ),
-        );
-
-        let pools = card(
-            cx,
-            "卡池",
-            "本区显示保底计数，逐抽记录请用上方官网入口。导出的卡池详情可用于本机私服资源准备。",
-        );
-        let pools = match account["gacha"].as_array() {
-            Some(list) if !list.is_empty() => {
-                let mut card = pools;
-                for pool in list.iter().take(6) {
-                    card = card.child(
+        if tab == OfficialTab::Save {
+            let stats = account
+                .get("account")
+                .cloned()
+                .unwrap_or_else(|| account.clone());
+            let save = card(
+                cx,
+                "官服存档",
+                "整档写入本机私服的一个 UID。导入前先退出游戏，覆盖时会自动备份；预览与确认沿用「备份与导入」页。",
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children([
+                        format!("等级 {}", count(&stats, "level")),
+                        format!(
+                            "干员 {}（精英二 {}）",
+                            count(&stats, "operators"),
+                            count(&stats, "elite2")
+                        ),
+                        format!("已通关 {} 关", count(&stats, "clearedStages")),
+                        format!("龙门币 {}", count(&stats, "gold")),
+                        format!("合成玉 {}", count(&stats, "orundum")),
+                        format!("至纯源石 {}", count(&stats, "originium")),
+                        format!(
+                            "理智 {}/{}",
+                            count(&stats, "ap"),
+                            count(&stats, "maxAp")
+                        ),
+                    ])
+                    .map(|text| {
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .text_sm()
+                            .bg(p.selected)
+                            .child(text)
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button("official-to-saves", "到存档页导入", true, !busy).on_click(
+                            cx.listener(|this, _, window, cx| this.official_open_in_saves(window, cx)),
+                        ),
+                    )
+                    .child(
+                        button("official-reveal", "打开账号目录", false, !busy).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if let Ok(dir) = directory(&this.repo) {
+                                    cx.reveal_path(&dir);
+                                }
+                            }),
+                        ),
+                    ),
+            );
+
+            return view.child(save);
+        }
+
+        if tab == OfficialTab::Gacha {
+            let pools = card(
+                cx,
+                "卡池",
+                "本区显示保底计数，逐抽记录请用上方官网入口。导出的卡池详情可用于本机私服资源准备。",
+            );
+            let pools = match account["gacha"].as_array() {
+                Some(list) if !list.is_empty() => {
+                    let mut card = pools;
+                    for pool in list.iter().take(6) {
+                        card = card.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_sm()
+                                        .child(pool["name"].as_str().unwrap_or("—").to_owned()),
+                                )
+                                .child(div().text_sm().text_color(p.muted).child(format!(
+                                    "{}已抽 {}{}",
+                                    match pool["open"].as_bool() {
+                                        Some(true) => "开放中 · ",
+                                        Some(false) => "已结束 · ",
+                                        None => "",
+                                    },
+                                    count(pool, "pulls"),
+                                    pity(pool)
+                                ))),
+                        );
+                    }
+                    card
+                }
+                _ => pools.child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child("这次同步没有卡池保底记录。"),
+                ),
+            };
+            let pools = pools.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button("official-pools", "导出当前卡池详情", true, !busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.official_pools(cx))),
+                    )
+                    .when_some(
+                        self.official
+                            .pools
+                            .as_ref()
+                            .and_then(|value| value["path"].as_str()),
+                        |row, path| {
+                            row.child(
                                 div()
-                                    .flex_1()
                                     .min_w(px(0.))
                                     .truncate()
                                     .text_sm()
-                                    .child(pool["name"].as_str().unwrap_or("—").to_owned()),
+                                    .text_color(p.muted)
+                                    .child(path.to_owned()),
                             )
-                            .child(div().text_sm().text_color(p.muted).child(format!(
-                                "{}已抽 {}{}",
-                                match pool["open"].as_bool() {
-                                    Some(true) => "开放中 · ",
-                                    Some(false) => "已结束 · ",
-                                    None => "",
-                                },
-                                count(pool, "pulls"),
-                                pity(pool)
-                            ))),
-                    );
-                }
-                card
-            }
-            _ => pools.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child("这次同步没有卡池保底记录。"),
-            ),
-        };
-        let pools = pools.child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    button("official-pools", "导出当前卡池详情", true, !busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.official_pools(cx))),
-                )
-                .when_some(
-                    self.official
-                        .pools
-                        .as_ref()
-                        .and_then(|value| value["path"].as_str()),
-                    |row, path| {
-                        row.child(
-                            div()
-                                .min_w(px(0.))
-                                .truncate()
-                                .text_sm()
-                                .text_color(p.muted)
-                                .child(path.to_owned()),
-                        )
-                    },
-                ),
-        );
+                        },
+                    ),
+            );
+
+            return view.child(pools);
+        }
 
         let mut replay = card(
             cx,
@@ -767,39 +797,12 @@ impl Desktop {
                     )
                 }),
         );
-        if let Some(stages) = account["replays"]
-            .as_array()
-            .filter(|list| !list.is_empty())
-        {
-            replay = replay
-                .child(div().text_sm().text_color(p.muted).child(format!(
-                    "官服有录像的关卡（共 {} 关，点选填入）：",
-                    count(account, "stageCount")
-                )))
-                .child(
-                    div()
-                        .id("official-replay-stages")
-                        .max_h(px(96.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(stages.iter().enumerate().map(|(index, stage)| {
-                            let id = stage["stageId"].as_str().unwrap_or("").to_owned();
-                            let code = stage["code"].as_str().unwrap_or("—").to_owned();
-                            Button::new(("official-stage", index))
-                                .label(code)
-                                .ghost()
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.official_pick_stage(id.clone(), window, cx)
-                                }))
-                        })),
-                );
+        if account["replays"].as_array().is_some_and(|rows| !rows.is_empty()) {
+            replay = replay.child(div().text_sm().text_color(p.muted).child(format!(
+                "已有 {} 关录像，可在关卡候选里搜索或选择。", count(account, "stageCount")
+            )));
         }
-
-        view = view.child(save).child(pools).child(replay);
-        view
+        view.child(replay)
     }
 }
 

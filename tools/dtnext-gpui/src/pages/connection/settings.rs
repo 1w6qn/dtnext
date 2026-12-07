@@ -14,7 +14,7 @@ use gpui_component::Disableable;
 use super::Inspection;
 use crate::{
     Desktop, Field, Page,
-    window::{button, card},
+    window::{button, card, secondary_menu},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -103,24 +103,18 @@ impl Desktop {
                     ),
                 ),
             SettingsTab::Appearance => self.appearance_picker(cx),
-            SettingsTab::Maintenance => card(cx, "维护", "").child(
-                div().flex().flex_wrap().gap_2().children(
-                    [
-                        ("maint-server", "服务端", Page::Server),
-                        ("maint-resources", "本机资源", Page::Releases),
-                        ("maint-saves", "存档与备份", Page::Backups),
-                        ("maint-client", "客户端与插件", Page::Client),
-                        ("maint-versions", "构建版本", Page::Versions),
-                        ("maint-build", "项目维护", Page::Maintenance),
-                    ]
-                    .map(|(id, title, page)| {
-                        button(id, title, false, true)
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                ui.navigate(page, cx);
-                            }))
-                    }),
-                ),
-            ),
+            SettingsTab::Maintenance => card(cx, "维护", "选择要管理的内容。")
+                .child(div().flex().flex_wrap().gap_2().children([
+                    ("maint-data-menu", "服务与数据 ▾", [
+                        (Page::Server, "服务端"), (Page::Releases, "本机资源"), (Page::Backups, "存档与备份"),
+                    ]),
+                    ("maint-client-menu", "客户端与构建 ▾", [
+                        (Page::Client, "客户端与插件"), (Page::Versions, "构建版本"), (Page::Maintenance, "项目维护"),
+                    ]),
+                ].map(|(id, label, entries)| {
+                    secondary_menu(id, label, entries.map(|(page, name)| (page, name.to_owned(), true)).into(),
+                        None, cx, |ui, page, _, cx| ui.navigate(page, cx))
+                }))),
         };
         div()
             .flex()
@@ -329,7 +323,7 @@ impl Desktop {
         card(
             cx,
             "客户端配置",
-            "先正常退出游戏。这里可以切换下次启动的连接配置，或启停已安装桥的内置插件。",
+            "先正常退出游戏。这里可以切换下次启动的连接配置。",
         )
         .child(self.render_game_source(cx))
         .when_some(
@@ -361,7 +355,6 @@ impl Desktop {
                     ),
                 ),
         )
-        .child(self.render_plugin_settings(cx))
         .when(!self.launch.status.is_empty(), |d| {
             d.child(self.launch.status.clone())
         })

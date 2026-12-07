@@ -4,22 +4,41 @@ use crate::{Desktop, Field, backend, commands::Tool, window::{button, card}};
 
 impl Desktop {
     pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_col().gap_3()
-            .child(self.render_client_solver(cx))
-            .child(self.official_import_card(true, cx))
+        self.tool_workspace(true, self.solve_import, cx, |ui, cx| ui.render_client_solver(cx))
     }
 
     pub(crate) fn render_replay(&self, cx: &mut Context<Self>) -> Div {
+        self.tool_workspace(false, self.replay_import, cx, Self::render_local_replay)
+    }
+
+    fn tool_workspace(
+        &self, solver: bool, importing: bool, cx: &mut Context<Self>,
+        local: impl FnOnce(&Self, &mut Context<Self>) -> Div,
+    ) -> Div {
+        let nav = div().flex().flex_wrap().gap_2().children([false, true].map(|import| {
+            button(if import { "tool-source-official" } else { "tool-source-local" },
+                if import { "官服导入" } else if solver { "客户端演习" } else { "本机录像" },
+                importing == import, true)
+                .on_click(cx.listener(move |ui, _, _, cx| {
+                    ui.search_select.close();
+                    if solver { ui.solve_import = import; } else { ui.replay_import = import; }
+                    cx.notify();
+                }))
+        }));
+        div().flex().flex_col().gap_3().child(nav)
+            .child(if importing { self.official_import_card(solver, cx) } else { local(self, cx) })
+    }
+
+    fn render_local_replay(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
-        let tool = card(cx, "战斗回放检查",
+        card(cx, "战斗回放检查",
             "读取已经生成的 Journal 或原生结果，不重放、不提交结算。",
         )
         .child(self.row("JSON 文件", Field::Replay, Some(("pick-replay", false)), cx))
         .child(
             button("replay", "读取并分析", true, !busy)
                 .on_click(cx.listener(|this, _, _, cx| this.replay(cx))),
-        );
-        div().flex().flex_col().gap_3().child(tool).child(self.official_import_card(false, cx))
+        )
     }
 
     pub(crate) fn render_maintenance(&self, cx: &mut Context<Self>) -> Div {
@@ -158,6 +177,7 @@ impl Desktop {
                     cx.reveal_path(std::path::Path::new(&path));
                 } else {
                     this.field(Field::Replay).update(cx, |input, cx| input.set_value(path.clone(), win, cx));
+                    this.replay_import = false;
                     this.replay(cx);
                 }
                 cx.notify();

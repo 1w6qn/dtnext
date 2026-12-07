@@ -1,12 +1,21 @@
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{ClipboardItem, Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px};
-use gpui_component::{Disableable, Sizable, button::Button};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
-    window::{button, card}};
+    window::{button, card, secondary_menu}};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ClientPanel {
+    #[default]
+    State,
+    Logs,
+    Preview,
+    Connection,
+    Plugins,
+}
 
 #[derive(Default)]
 pub(crate) struct ClientLive {
@@ -199,12 +208,36 @@ impl Desktop {
             ))
     }
 
-    pub(crate) fn render_client_live(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_client_workspace(&self, cx: &mut Context<Self>) -> Div {
+        let panel = self.client_panel;
+        let nav = div().flex().flex_wrap().gap_2().children([
+            (ClientPanel::State, "client-nav-state", "状态"),
+            (ClientPanel::Logs, "client-nav-logs", "日志"),
+            (ClientPanel::Preview, "client-nav-preview", "画面"),
+            (ClientPanel::Connection, "client-nav-config", "连接配置"),
+            (ClientPanel::Plugins, "client-nav-plugins", "插件"),
+        ].map(|(page, id, label)| {
+            button(id, label, panel == page, true).on_click(cx.listener(move |ui, _, _, cx| {
+                ui.search_select.close();
+                ui.client_panel = page;
+                cx.notify();
+            }))
+        }));
+        div().flex().flex_col().gap_3().child(nav).child(match panel {
+            ClientPanel::State => self.render_client_live(false, cx),
+            ClientPanel::Logs => self.render_client_live(true, cx),
+            ClientPanel::Preview => self.render_client_preview_entry(cx),
+            ClientPanel::Connection => self.render_client(cx),
+            ClientPanel::Plugins => self.render_plugin_settings(cx),
+        })
+    }
+
+    fn render_client_live(&self, logs: bool, cx: &mut Context<Self>) -> Div {
         let state = &self.client_live;
         let input = self.value(Field::GameDir, cx);
         let busy = self.tasks.busy();
         let snapshot = state.snapshot.as_ref().filter(|_| state.source.as_deref() == Some(input.as_str()));
-        let mut panel = card(cx, "客户端运行状态与日志",
+        let mut panel = card(cx, if logs { "客户端日志" } else { "客户端状态" },
             "只读快照。读取不会重启游戏、启用插件或发出游戏业务请求。")
             .child(button("refresh-client-live", "读取状态与日志", true, !busy)
                 .on_click(cx.listener(|ui, _, _, cx| ui.refresh_client_live(cx))));
@@ -213,6 +246,7 @@ impl Desktop {
                 if busy && self.tasks.origin == Some(Page::Client) { "正在读取…" } else { "点击读取可查看当前进程、场景以及日志。" },
             ));
         };
+        if !logs {
         let process = if snap.running {
             format!("游戏进程运行中 · PID {}", snap.pid.unwrap_or(0))
         } else { "未确认有正在运行的客户端".into() };
@@ -237,18 +271,18 @@ impl Desktop {
         } else if let Some(reason) = &snap.runtime.reason {
             panel = panel.child(reason.clone());
         }
+        return panel;
+        }
         panel = panel.child(button("client-log-problems",
             if state.problems_only { "仅警告/错误 · 开" } else { "仅警告/错误 · 关" }, false, true)
             .on_click(cx.listener(|ui, _, _, cx| { ui.client_live.problems_only = !ui.client_live.problems_only; cx.notify(); })));
         let chosen = snap.logs.iter().find(|log| log.id == self.client_log_source).or(snap.logs.first());
-        panel = panel.child(div().flex().flex_wrap().gap_2().children(snap.logs.iter().enumerate().map(|(i, log)| {
-            let id = log.id.clone();
-            let checked = chosen.is_some_and(|row| row.id == log.id);
-            Button::new(("client-log-source",i)).small()
-                .label(format!("{}{}", if checked { "✓ " } else { "" }, log.label))
-                .disabled(false)
-                .on_click(cx.listener(move |ui, _, _, cx| { ui.client_log_source = id.clone(); cx.notify(); }))
-        })));
+        if let Some(log) = chosen {
+            panel = panel.child(secondary_menu("client-log-source-menu", format!("{} ▾", log.label),
+                snap.logs.iter().map(|log| (log.id.clone(), log.label.clone(), true)).collect(),
+                Some(log.id.clone()), cx,
+                |ui, id, _, _| { ui.client_log_source = id; }));
+        }
         panel.when_some(chosen, |view, log| {
             let lines: Vec<_> = log.lines.iter().filter(|line| !state.problems_only || crate::log_view::is_problem(line)).collect();
             let copy = lines.iter().map(|line| line.as_str()).collect::<Vec<_>>().join("\n");
