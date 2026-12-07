@@ -1,13 +1,16 @@
--- One proposal on the battle thread. The only native write is the final queue insertion.
-return function(controller, level, flags, limits)
+-- One proposal on the battle thread. The live port returns data; only the legacy port writes its own queue.
+local function newPolicy(controller, level, flags, limits, live)
   local side, map = controller.playerSide, controller.map
   local clock, time = CS.Torappu.Battle.BattleController, CS.UnityEngine.Time
   local json = CS.Newtonsoft.Json.JsonConvert
-  local replay = controller.replayController
-  local pending = replay:GetType():GetField('m_pendingLogs', flags):GetValue(replay)
-  local retry = replay:GetType():GetField('m_readyLogs', flags):GetValue(replay)
-  local logType = pending:GetType():GetGenericArguments()[0]
-  assert(clock.fixedFrameCnt == 0 and pending.Count == 0 and retry.Count == 0, 'policy needs an empty tick-zero queue')
+  local pending, retry, logType
+  if not live then
+    local replay = controller.replayController
+    pending = replay:GetType():GetField('m_pendingLogs', flags):GetValue(replay)
+    retry = replay:GetType():GetField('m_readyLogs', flags):GetValue(replay)
+    logType = pending:GetType():GetGenericArguments()[0]
+    assert(clock.fixedFrameCnt == 0 and pending.Count == 0 and retry.Count == 0, 'policy needs an empty tick-zero queue')
+  end
   local function size(xs) return assert(xs.Count or xs.Length or xs.count, 'native collection count unavailable') end
   local function now() return time.realtimeSinceStartupAsDouble * 1000000 end
   local function direction(dr, dc)
@@ -87,6 +90,10 @@ return function(controller, level, flags, limits)
   end
   local function make(tick, op, data, row, col, facing, dp, cost)
     check()
+    if live then
+      return {tick=tick,op=op,uid=data.uniqueId,charId=data.id,row=row,col=col,facing=facing,
+        dp=dp,cost=cost}
+    end
     local at = clock.fixedPlayTime:AsFloat()
     local raw = string.format('{"timestamp":%s,"op":%d,"direction":%d,"pos":{"row":%d,"col":%d},"signiture":{"uniqueId":%u,"charId":%s}}',
       json.SerializeObject(at), op, facing, row, col, data.uniqueId, json.SerializeObject(data.id))
@@ -144,7 +151,7 @@ return function(controller, level, flags, limits)
   end
   local function choose(tick)
     check()
-    if pending.Count ~= 0 or retry.Count ~= 0 then return nil end
+    if not live and (pending.Count ~= 0 or retry.Count ~= 0) then return nil end
     local money = controller:GetCost(side)
     if money ~= previousCost then previousCost, costChangedAt = money, tick end
     local units, hasReadySkill = controller.unitManager.characters, false
@@ -231,8 +238,9 @@ return function(controller, level, flags, limits)
       end
     end
   end
+  local liveActions=0
   local function step(tick)
-    if decisions >= limits.decisions or #submitted >= limits.actions or firstError then
+    if decisions >= limits.decisions or #submitted + liveActions >= limits.actions or firstError then
       wholeSkipped = wholeSkipped + 1
       return
     end
@@ -247,6 +255,9 @@ return function(controller, level, flags, limits)
       timedOut = timedOut + 1
     elseif not ok then
       depleted = depleted + 1
+    elseif cmd and live then
+      liveActions=liveActions+1
+      if skillOwner then issuedSkills[cmd.uid]=skillOwner end
     elseif cmd then
       pending:Enqueue(cmd)
       submitted[#submitted + 1] = detail
@@ -263,6 +274,10 @@ return function(controller, level, flags, limits)
     local i=1
     while edges[i] and elapsed>edges[i] do i=i+1 end
     buckets[i]=(buckets[i] or 0)+1
+    if live then
+      if firstError then return nil,firstError end
+      if ok and elapsed<limits.tickUs then return cmd end
+    end
   end
   -- A deferred replay command belongs to the old observation. Consume only our own ticket.
   local function receipt(tick)
@@ -292,5 +307,13 @@ return function(controller, level, flags, limits)
       decisions,wholeSkipped,idle,timedOut,depleted,faults,firstError and json.SerializeObject(firstError) or 'null',
       firstIdle or 'null',totalUs,maxUs,table.concat(edges,','),table.concat(counts,','),table.concat(submitted,','))
   end
+  if live then
+    return {step=step, confirm=function(cmd)
+      if cmd.op==0 and reserveCards[cmd.uid] then reserveCards[cmd.uid]=false end
+    end}
+  end
   return {step=step, receipt=receipt, report=report}
 end
+
+if DTNEXT_BATTLE then DTNEXT_TICK_POLICY=newPolicy end
+return newPolicy

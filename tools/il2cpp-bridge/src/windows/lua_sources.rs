@@ -122,6 +122,8 @@ pub(super) const LUA_SOURCES: &[Source] = &[
     chunk!("battle-rng", "lua/builtin/battle/lua/battle_rng.lua"),
     chunk!("battle-timeline", "lua/builtin/battle/lua/battle_timeline.lua"),
     chunk!("battle-camera", "lua/builtin/battle/lua/battle_camera.lua"),
+    chunk!("battle-tick-policy", "lua/worker/tick_policy.lua"),
+    chunk!("client-solver", "lua/builtin/battle/lua/client_solver.lua"),
     plugin!("battle"),
     plugin!("network-monitor"),
     chunk!("maa-fight", "lua/builtin/maa/lua/maa_fight.lua"),
