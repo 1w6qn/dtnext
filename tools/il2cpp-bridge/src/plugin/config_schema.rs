@@ -111,6 +111,7 @@ pub(super) const GROUPS: &[(&str, &[Field])] = &[
             b!("autoRefresh", true),
             i!("refreshMs", 1000, 500, 5000, 500),
             i!("horizonSeconds", 120, 30, 300, 30),
+            b!("trainingCapture", false),
         ],
     ),
     (

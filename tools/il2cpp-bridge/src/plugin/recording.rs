@@ -10,6 +10,7 @@ const MAX_LINE: usize = 256 * 1024;
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 const CAPACITY: usize = 512;
 static WRITER: OnceLock<Recorder> = OnceLock::new();
+static STRONGHOLD: OnceLock<Recorder> = OnceLock::new();
 enum Command {
     Open(u64, PathBuf),
     Line(u64, String),
@@ -135,10 +136,19 @@ impl Recorder {
         })
     }
     pub fn open(&self, directory: PathBuf) -> Result<Value> {
+        self.open_named(directory, "ark-battle-truth", false)
+    }
+    pub fn open_stronghold(&self) -> Result<Value> {
+        self.open_named(stronghold_directory()?, "ark-stronghold-training", true)
+    }
+    fn open_named(&self, directory: PathBuf, prefix: &str, exclusive: bool) -> Result<Value> {
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if exclusive && s.active {
+            bail!("上一份训练记录仍在写入");
+        }
         let id = now_ms().max(s.id + 1);
         let path = directory.join(format!(
-            "ark-battle-truth-{}-{id}.jsonl",
+            "{prefix}-{}-{id}.jsonl",
             std::process::id()
         ));
         self.tx
@@ -215,8 +225,24 @@ pub fn now_ms() -> u64 {
 pub fn global() -> &'static Recorder {
     WRITER.get_or_init(Recorder::start)
 }
+pub fn stronghold() -> &'static Recorder {
+    STRONGHOLD.get_or_init(Recorder::start)
+}
+fn stronghold_directory() -> Result<PathBuf> {
+    let path = std::env::var_os("DTNEXT_STRONGHOLD_RECORDING_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| directory().join("stronghold-training"));
+    if !path.is_absolute() || path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+        bail!("训练记录目录必须为绝对路径且不能包含上级跳转");
+    }
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(letter) if letter.to_ascii_uppercase() != b'C')) {
+        bail!("训练记录请指定非 C 盘的本机目录");
+    }
+    Ok(path)
+}
 pub fn close_active() {
-    if let Some(writer) = WRITER.get() {
+    for writer in [WRITER.get(), STRONGHOLD.get()].into_iter().flatten() {
         let id = writer.state.lock().unwrap_or_else(|p| p.into_inner()).id;
         let _ = writer.close(id);
     }
