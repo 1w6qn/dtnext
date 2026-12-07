@@ -111,6 +111,26 @@ impl Category {
 }
 
 impl Activity {
+    fn name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    fn search_label(&self) -> String {
+        format!("{} · {} · {}", self.name(), self.category().label(), self.id)
+    }
+
+    fn matches_filters(&self, query: &str, category: Option<Category>, edition: Option<bool>) -> bool {
+        category.is_none_or(|value| self.category() == value)
+            // Older activity tables may not specify an edition. Unknown is not original.
+            && edition.is_none_or(|value| self.is_replicate == Some(value))
+            && (query.trim().is_empty()
+                || crate::search_select::matches(query, &self.id, &self.search_label()))
+    }
+
     fn category(&self) -> Category {
         Category::classify(&self.kind, &self.id)
     }
@@ -170,14 +190,18 @@ impl HistoryPage {
         self.launch = None;
     }
 
+    fn matching_activities<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Activity> + 'a {
+        self.catalog
+            .iter()
+            .flatten()
+            .filter(move |row| row.matches_filters(query, self.category, self.edition))
+    }
+
     pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
-        use crate::search_select::{Candidate, matches};
-        self.catalog.iter().flatten()
-            .filter(|row| self.category.is_none_or(|cat| cat == Category::classify(&row.kind, &row.id))
-                && self.edition.is_none_or(|edition| row.is_replicate.unwrap_or_default() == edition))
-            .filter(|row| matches(query, &row.id, &row.name))
+        use crate::search_select::Candidate;
+        self.matching_activities(query)
             .take(128)
-            .map(|row| Candidate::new(row.id.clone(), format!("{} · {}", row.name, row.id)))
+            .map(|row| Candidate::new(row.id.clone(), row.search_label()))
             .collect()
     }
 
