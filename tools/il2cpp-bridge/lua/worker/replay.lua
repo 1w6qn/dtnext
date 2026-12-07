@@ -479,26 +479,29 @@ for wi=0,level.waves.Length-1 do
   end
  end
 end
-local avgObject
-if scheduledStory then
- -- The original bootstrap scene serializes exactly one field on AVG, its controller prefab.
- -- Install that reference before Awake so the native host initializes its own controller.
- if CS.Torappu.Video.VideoManager.instance==nil then
-  U.GameObject('VideoManager'):AddComponent(typeof(CS.Torappu.Video.VideoManager))
-  assert(CS.Torappu.Video.VideoManager.instance,'native story video service did not initialize'):OnInitSDK(true)
- end
- local host=U.GameObject('AVG')
- host:SetActive(false)
- local hostType=typeof(CS.Torappu.AVG.AVG)
- local component=assert(host:AddComponent(hostType))
- local field=assert(hostType:GetField('_prefab',flags))
- field:SetValue(component,avgPrefab)
- host:SetActive(true)
- assert(host.transform.childCount==1,'native AVG host did not instantiate its controller')
- avgObject=host.transform:GetChild(0).gameObject
-else
- avgObject=assert(U.Object.Instantiate(avgPrefab),'original AVG prefab instantiation failed')
+-- Native battle managers can start AVG outside LevelData's scheduled STORY actions.
+-- Own the parent as well as the prefab instance so batch teardown releases the singleton.
+local avgHost=U.GameObject('AVG')
+avgHost:SetActive(false)
+do
+ local avgType=typeof(CS.Torappu.AVG.AVG)
+ local component=assert(avgHost:AddComponent(avgType))
+ assert(avgType:GetField('_prefab',flags),'native AVG prefab field missing'):SetValue(component,avgPrefab)
 end
+local storyVideoReady=false
+do
+ local video=CS.Torappu.Video.VideoManager
+ local plugins=U.Application.dataPath..'/Plugins/x86_64/'
+ storyVideoReady=CS.System.IO.File.Exists(plugins..'cri_ware_unity.dll')
+  and CS.System.IO.File.Exists(plugins..'cri_mana_vpx.dll')
+ if storyVideoReady and video.instance==nil then
+  U.GameObject('VideoManager'):AddComponent(typeof(video))
+  assert(video.instance,'native story video service did not initialize'):OnInitSDK(true)
+ end
+end
+avgHost:SetActive(true)
+assert(avgHost.transform.childCount==1,'native AVG host did not instantiate its controller')
+local avgObject=avgHost.transform:GetChild(0).gameObject
 local avg=assert(avgObject:GetComponent(typeof(CS.Torappu.AVG.AVGController)),'instantiated AVGController missing')
 assert(not avgObject.activeSelf,'official AVG OnInit did not hide its own root')
 local nativeSceneId=CS.Torappu.Battle.LevelUtils.GetSceneName(level):lower()
@@ -643,7 +646,8 @@ assert(selectedOptionalRuneCount==0 or nativeRuneCount>0,'selected optional rune
 assert(controller.gameMode.allowManualTick,'loaded mode does not permit manual tick')
 rows[1]='native-replay-load-v1'
 rows[#rows+1]='nativeAVGControllerInstantiated=true'
-rows[#rows+1]='nativeStoryHost='..tostring(scheduledStory)
+rows[#rows+1]='nativeStoryHost=true'
+rows[#rows+1]='nativeScheduledStory='..tostring(scheduledStory)
 rows[#rows+1]='nativeAVGRootHidden=true'
 rows[#rows+1]='levelId='..level.levelId
 rows[#rows+1]='mapWidth='..level.mapData.width
@@ -662,8 +666,63 @@ local countBefore=battleClock.fixedFrameCnt
 local playBefore=battleClock.fixedPlayTime:AsFloat()
 local importantAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.randomImp)
 local trivialAtStart=workerRng.capture(CS.Torappu.Battle.BattleController.randomTrivial)
+local story={completed=0,skips=0,advances=0,seconds=0}
+local function yieldBattleFrame(label)
+ local before=battleClock.fixedFrameCnt
+ local enabled=controller.enabled
+ -- Legion still schedules FixedUpdate while its native mode permits ManualFrameTick.
+ if tower then controller.enabled=false end
+ coroutine.yield(label)
+ if tower then controller.enabled=enabled end
+ assert(battleClock.fixedFrameCnt==before,'automatic battle tick overlapped manual driver')
+end
+local function settleNativeStory()
+ -- Some tutorial overlays allow combat to proceed; the native combat operations
+ -- must satisfy their signals rather than this presentation driver faking them.
+ if not avg.isRunning and not (scheduledStory and controller.isPaused and not controller.isFinished) then return end
+ if avg.isRunning and avg.isRunningTutorial and not controller.isPaused then return end
+ local began=U.Time.realtimeSinceStartup
+ local activeId,lastProgress,nextInput
+ while true do
+  local running=avg.isRunning
+  local paused=controller.isPaused and not controller.isFinished
+  if activeId and (not running or avg.storyId~=activeId) then
+   story.completed=story.completed+1
+   activeId=nil
+  end
+  if not running and not paused then break end
+  if running and avg.isRunningTutorial and not paused then break end
+  local now=U.Time.realtimeSinceStartup
+  assert(now-began<20 and story.seconds+now-began<60,
+   'native story blocked: '..tostring(activeId or avg.storyId or '<waiting for AVG>'))
+  if running then
+   local id=avg.storyId or ''
+   assert(not avg.isVideoOnly or storyVideoReady,'native story video requires the staged CRI plugins: '..id)
+   if activeId~=id then
+    activeId,lastProgress,nextInput=id,nil,now+0.10
+   elseif now>=nextInput and not avg.isRunningTutorial then
+    if avg.isSkippable and lastProgress~=avg.storyProgress then
+     lastProgress=avg.storyProgress
+     -- This is the same native entry used by the skip confirmation callback.
+     local skip=assert(avg:GetType():GetMethod('SkipStory',flags),'native AVG skip entry unavailable')
+     skip:Invoke(avg,flags,nil,nil,nil)
+     story.skips=story.skips+1
+    elseif not avg.isVideoOnly then
+     -- Ordinary press advances dialogue but cannot satisfy a tutorial signal
+     -- or select an arbitrary branch.
+     avg:OnClickPress()
+     story.advances=story.advances+1
+    end
+    nextInput=now+0.13
+   end
+  end
+  yieldBattleFrame('native-story-presentation')
+ end
+ story.seconds=story.seconds+U.Time.realtimeSinceStartup-began
+end
 workerPresentation.apply()
 controller:StartGame()
+settleNativeStory()
 assert(controller.isPlaying and not controller.isFinished,'native StartGame did not enter playing')
 local function sameBase(first,last)
  if first.base.inext~=last.base.inext or first.base.inextp~=last.base.inextp then return false end
@@ -737,11 +796,12 @@ while not (isObservation and checkpointJson~='') do
  controller:ManualFrameTick(nil,false)
  ticks=ticks+1
  if tickAgent then tickAgent.receipt(ticks) end
+ assert(battleClock.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
+ settleNativeStory()
  if workerNativeAutoDeploy then
   if not firstUnsyncedTick and controller:IsAutoBattleUnsync() then firstUnsyncedTick=ticks end
   if not firstBelowSavedHpTick and controller:GetLifePoint(controller.playerSide)<replaySavedHp then firstBelowSavedHpTick=ticks end
  end
- assert(battleClock.fixedFrameCnt==countBefore+ticks,'native manual frame count differs')
  if checkpointTick and ticks<=checkpointTick then
   assert(not controller:IsAutoBattleUnsync(),'native replay prefix desynchronized before checkpoint')
   if ticks==checkpointTick then observeCheckpoint() end
@@ -758,12 +818,8 @@ while not (isObservation and checkpointJson~='') do
  if isObservation and checkpointJson~='' then break end
  if ticks%workerBatchTicks==0 then
   workerPresentation.apply()
-  local c=countBefore+ticks
-  -- Legion still schedules FixedUpdate while its native mode permits ManualFrameTick.
-  if tower then controller.enabled=false end
-  coroutine.yield('native-battle-frame-'..ticks)
-  if tower then controller.enabled=true end
-  assert(battleClock.fixedFrameCnt==c,'automatic battle tick overlapped manual driver')
+  yieldBattleFrame('native-battle-frame-'..ticks)
+  settleNativeStory()
  end
 end
 if isObservation then
@@ -869,7 +925,8 @@ if workerNativeAutoDeploy then
   ..',"firstUnsyncedTick":'..(firstUnsyncedTick or 'null')..',"firstBelowSavedHpTick":'..(firstBelowSavedHpTick or 'null')
   ..',"pendingDueLogs":'..pendingDue..'}'
 end
-local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..squadSourceJson..'}'..autoDeployJson..checkpointJson..'}'
+local storyJson='{"completed":'..story.completed..',"nativeSkips":'..story.skips..',"nativePresses":'..story.advances..'}'
+local resultJson='{"schemaVersion":1,"source":"native-il2cpp","completed":true,"stageId":'..quote(workerStageId)..',"levelId":'..quote(workerLevelId)..',"completeTime":'..number(outcome.standardPlayTime)..',"battleRank":'..number(controller.battleRank)..',"completeProgress":'..number(controller.completeProgress)..',"maxLifePoint":'..controller.maxLifePoint..',"stats":'..json..',"outcome":'..outcomeJson..',"rngStates":'..rngStates..',"rngStatesAtStart":'..rngAtStart..',"diagnostics":{"nativeTicks":'..ticks..',"pendingLogs":'..pending.Count..',"retryLogs":'..retry.Count..',"nullGraphics":true,"manualOnly":true,"emptySession":true,"fixedDeltaTime":'..number(U.Time.fixedDeltaTime)..',"importantBaseUnchanged":'..tostring(importantBaseUnchanged)..',"trivialBaseUnchanged":'..tostring(trivialBaseUnchanged)..',"dbProfile":'..dbProfileJson..',"presentationProfile":'..presentationJson..',"story":'..storyJson..squadSourceJson..'}'..autoDeployJson..checkpointJson..'}'
 if workerCaptureJournal then
  local logs=CS.Newtonsoft.Json.JsonConvert.SerializeObject(finalJournal.logs,CS.Newtonsoft.Json.Formatting.None,settings)
  resultJson=resultJson:sub(1,-2)..',"recordedLogs":'..logs..(tickAgent and ',"tickPolicy":'..tickAgent.report() or '')..'}'
@@ -889,6 +946,6 @@ rows[#rows+1]='retryLogs='..retry.Count
 rows[#rows+1]='nativeStatsBytes='..#json
 rows[#rows+1]='battleStatsProduced=true'
 if workerReplayBatch then
- return table.concat(rows,'\n'),controller.gameObject.scene.name,avgObject
+ return table.concat(rows,'\n'),controller.gameObject.scene.name,avgHost
 end
 return table.concat(rows,'\n')
