@@ -2120,21 +2120,24 @@ unsafe extern "C" fn api_record(state: LuaState) -> c_int {
     let Ok(ffi) = resolve_ffi() else { return 0 };
     let result = (|| -> Result<serde_json::Value> {
         use crate::plugin::recording;
-        let writer = recording::global();
-        match arg_str(&ffi, state, 1).as_deref() {
-            Some("open") => writer.open(recording::directory()),
-            Some("line") => {
+        let action = arg_str(&ffi, state, 1).context("需要记录命令")?;
+        let stronghold = action.starts_with("stronghold-");
+        let writer = if stronghold { recording::stronghold() } else { recording::global() };
+        match action.strip_prefix("stronghold-").unwrap_or(action.as_str()) {
+            "open" if stronghold => writer.open_stronghold(),
+            "open" => writer.open(recording::directory()),
+            "line" => {
                 writer.line(
                     arg_int(&ffi, state, 2).context("需要会话 ID")? as u64,
                     arg_str(&ffi, state, 3).context("需要 JSON 行")?,
                 )?;
                 Ok(true.into())
             }
-            Some("close") => {
+            "close" => {
                 writer.close(arg_int(&ffi, state, 2).context("需要会话 ID")? as u64)?;
                 Ok(true.into())
             }
-            Some("status") => Ok(writer.status()),
+            "status" => Ok(writer.status()),
             _ => bail!("未知记录命令"),
         }
     })();

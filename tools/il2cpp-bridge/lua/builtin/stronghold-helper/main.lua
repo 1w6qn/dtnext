@@ -1,14 +1,23 @@
 -- Explicitly approximate, read-only stronghold dashboard. Captures only on demand/visible refresh.
 local B,S,P=DTNEXT_BATTLE,DTNEXT_STRONGHOLD_SOURCE,DTNEXT_STRONGHOLD_PREDICTOR
-local T=DTNEXT_STRONGHOLD_TEAMMATES
+local T,C=DTNEXT_STRONGHOLD_TEAMMATES,DTNEXT_STRONGHOLD_TRAINING
 local M={name='stronghold-helper',enabled=false,intervalMs=250,options={}}
 function M:clear()
   self.snapshot,self.prediction,self.waves,self.sampledAt,self.error=nil,nil,nil,nil,nil
   self.controller,self.center=nil,nil
 end
-function M:configure(options) self.options=options or {}; self.teammateTracker=nil; self:clear() end
-function M:enable() self.enabled=true; self.teammateTracker=nil; self:clear() end
-function M:disable() self.enabled=false; self.teammateTracker=nil; self:clear() end
+function M:configure(options)
+  self.options=options or {}; self.teammateTracker=nil; self:clear()
+  C.configure(self.enabled and self.options.trainingCapture==true)
+end
+function M:enable()
+  self.enabled=true; self.teammateTracker=nil; self:clear()
+  C.configure(self.options.trainingCapture==true)
+end
+function M:disable()
+  self.enabled=false; self.teammateTracker=nil; self:clear()
+  C.configure(false)
+end
 function M:refresh()
   self:clear(); self.sampledAt=B.clock()
   local discovered,context,reason=pcall(S.context)
@@ -44,6 +53,7 @@ function M:teammates(force)
   return result
 end
 function M:update()
+  C.update()
   local overlay=DTNEXT_OVERLAY
   if not (overlay and overlay.visible and overlay.selected==self.name and overlay.strongholdTeammates) then
     self.teammateTracker=nil
@@ -87,9 +97,15 @@ function M:view()
     reason=self.error or (snapshot and snapshot.reason),sampledAt=self.sampledAt,
     ageSeconds=self.sampledAt and math.max(0,B.clock()-self.sampledAt),snapshot=snapshot,prediction=self.prediction,waves=self.waves,
     stale=self.sampledAt and B.clock()-self.sampledAt>(self.options.refreshMs or 1000)/500,
-    scope='current-live-units-only',battleOutcomeAvailable=false}
+    scope='current-live-units-only',battleOutcomeAvailable=false,training=C.status()}
 end
 function M:action(key)
+  if key=='copyTrainingPath' and self.enabled then
+    local state=C.status()
+    if not state.path or state.path=='' then return nil,'暂无训练文件' end
+    CS.UnityEngine.GUIUtility.systemCopyBuffer=state.path
+    return '已复制训练数据路径'
+  end
   if not self.enabled then return nil,'请先启用卫戍协议辅助' end
   if key~='predict' and key~='copy' then return nil,'未知卫戍辅助操作' end
   local ok,err=self:refresh()

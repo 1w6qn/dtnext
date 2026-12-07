@@ -137,3 +137,13 @@ pwsh -NoProfile -File tools/il2cpp-bridge/loader/update-bridge.ps1
 ```
 
 接入已合并；现行入口为 [卫戍协议辅助插件](../lua/builtin/stronghold-helper/main.lua)，辅助模块与入口同目录。
+
+## 自动采集本机单人训练数据
+
+在插件配置里启用「卫戍协议辅助 → 自动导出本机单人训练数据」后，正常进入本机私服的单人卫戍协议。无需打开看板；离开、结算或关闭选项时自动结束文件。官服、联机、协战、观战、未知模式不写入。该功能不替玩家操作，也不改变随机数和结算。
+
+- 产物：`dtnext-recordings/stronghold-training/ark-stronghold-training-*.jsonl`（相对游戏目录），与普通战斗记录分流。可用 `DTNEXT_STRONGHOLD_RECORDING_DIR` 指定本机绝对路径；Windows 不接受 C 盘路径。点击「复制训练数据路径」或读取 `stronghold_state.training` 查看文件及写入状态。未上传外部服务。
+- 格式：同一文件一个运行，`dtnext-stronghold-training/v1`。按 `seq` 排序；`run` 为身份、首轮和钩子可用性；`state` 含轮次、阶段、经济、商店、持有棋子、摆放、羁绊和原生战斗计数；每秒采样，并额外在阶段变化和观察到结算时采样。只有实际观察到同局加载后进入首轮准备才可能标记为完整。
+- `action_request` 来自单人原生请求入口，`accepted="unknown"`；不能把请求当成功动作。移动、出售等没有可核实参数时只保留动作类别。动作的原生捕获时间为相对毫秒，回合是 Lua 消费回调时观察到的上下文，不应用于严格重放。
+- `round_result` 仅来自原生回合结束标志及计数，`end.ending` 只来自原生结算枚举。训练筛选时单列无 `end` 或 `end.partial=true` 的样本；`state.quality`、`gap`、`missingHooks` 和回调丢弃量用于定位具体缺口。即使没有标记缺口，快照也不是完整逐帧日志。
+- 字段为白名单：不写玩家 UID、昵称、队友、账户信息、凭据、请求原文或模型预测。每局最多 20,000 行，写入由后台 I/O 线程处理；磁盘或队列出错时终止当前采集，截断文件不得充当完整训练数据。

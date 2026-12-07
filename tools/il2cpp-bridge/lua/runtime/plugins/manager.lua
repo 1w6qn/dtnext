@@ -93,6 +93,8 @@ M.catalog = {
   {id='stronghold-helper',name='卫戍协议辅助',description='查看回合、经济和当前交战估算。在本地服务会话中，还可预览当前和后续回合的出怪清单。',settings={
     option('autoRefresh','打开看板时自动刷新'),
     option('refreshMs','快照刷新间隔',{unit=' ms'}),
+    option('trainingCapture','自动导出本机单人训练数据'),
+    action('copyTrainingPath','复制训练数据路径'),
     option('horizonSeconds','简化交战时间上限',{unit=' 秒'}),
     action('predict','刷新卫戍看板（一次）'),action('copy','复制卫戍看板数据')}},
   {id='local-service',name='本地游戏服务',description='将游戏登录和业务请求接到本机 DoctorateNext，使用本地测试身份。资源更新默认保持原通道。历史资源模式只适用于已启动的本机漫游服务；修改后请正常退出再启动客户端。',settings={option('port','本机服务端口'),option('historyResources','使用本机历史资源')}},
