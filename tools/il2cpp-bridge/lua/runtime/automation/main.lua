@@ -186,7 +186,11 @@ handlers.battle_state=function(p)
     mode=tools and tools.mode}
 end
 handlers.client_solver_probe=function(p)
-  fields(p,{action=true,stage=true,difficulty=true,ticks=true,skipStory=true})
+  fields(p,{action=true,stage=true,difficulty=true,ticks=true,skipStory=true,expectedPid=true})
+  if p.expectedPid~=nil then
+    local pid=integer(p.expectedPid,1,4294967295,'expectedPid')
+    if dtnext.metrics().pid~=pid then fail('running client process does not match expected PID') end
+  end
   local solver=DTNEXT_CLIENT_SOLVER
   if not solver then fail('client solver probe not loaded') end
   if p.action=='status' then return solver.state() end

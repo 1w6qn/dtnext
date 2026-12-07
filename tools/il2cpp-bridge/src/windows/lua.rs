@@ -2095,6 +2095,7 @@ unsafe extern "C" fn api_trace_unhook(state: LuaState) -> c_int {
 unsafe extern "C" fn api_metrics(state: LuaState) -> c_int {
     let Ok(ffi) = resolve_ffi() else { return 0 };
     let value = serde_json::json!({
+        "pid": std::process::id(),
         "pending": pending_count(),
         "dropped": DROPPED.load(Ordering::Relaxed),
         "callbackBacklogLimit": CALLBACK_BACKLOG_LIMIT,

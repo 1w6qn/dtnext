@@ -156,6 +156,7 @@ struct Desktop {
     versions: pages::versions::VersionsPage,
     planner: pages::planner::PlannerUi,
     perfect: bool,
+    client_solver: pages::client_solver::Ui,
     tasks: Tasks,
     search_select: search_select::State,
 }
@@ -288,6 +289,7 @@ impl Desktop {
             replay: input(window, cx, "Journal 或原生结果 JSON", empty.clone()),
             planner: pages::planner::PlannerUi::default(),
             perfect: false,
+            client_solver: pages::client_solver::Ui::default(),
             tasks: Tasks::default(),
             search_select: Default::default(),
         };
@@ -330,6 +332,9 @@ impl Desktop {
             self.abandon_version_change();
         }
         self.page = page;
+        if page == Page::Solve && !self.client_solver.legacy {
+            self.refresh_client_solver_if_connected(cx);
+        }
         self.ensure_artwork(cx);
         if page == Page::Launch {
             self.load_home_history(cx);

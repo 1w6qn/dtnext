@@ -49,6 +49,9 @@ enum Command {
     },
     /// 操作真实客户端的本机演习求解探针。
     ClientSolver {
+        /// 拒绝向不同 PID 的游戏进程执行请求。
+        #[arg(long)]
+        expected_pid: Option<u32>,
         #[command(subcommand)]
         action: ClientSolverAction,
     },
@@ -459,8 +462,8 @@ fn main() -> Result<()> {
     if let Command::Host { dll, via_dll } = &cli.command {
         return host_command(&cli.pipe, dll, via_dll.as_deref());
     }
-    if let Command::ClientSolver { action } = &cli.command {
-        let params = match action {
+    if let Command::ClientSolver { action, expected_pid } = &cli.command {
+        let mut params = match action {
             ClientSolverAction::Start { stage, difficulty, ticks, skip_story } => {
                 if stage.trim().is_empty() || stage.len() > 128 || stage.chars().any(char::is_control) {
                     bail!("需要 1–128 字节的准确关卡 ID");
@@ -470,6 +473,9 @@ fn main() -> Result<()> {
             ClientSolverAction::Status => json!({"action":"status"}),
             ClientSolverAction::Stop => json!({"action":"stop"}),
         };
+        if let Some(pid) = expected_pid {
+            params["expectedPid"] = json!(pid);
+        }
         let result = il2cpp_bridge::mcp::client_solver_command(&cli.pipe, params)?;
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(());

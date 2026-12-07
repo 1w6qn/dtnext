@@ -4,6 +4,27 @@ use crate::{Desktop, Field, backend, commands::Tool, window::{button, card}};
 
 impl Desktop {
     pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
+        let tabs = div().flex().flex_wrap().gap_2()
+            .child(button("solve-live-tab", "客户端演习", !self.client_solver.legacy, true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.client_solver.legacy = false;
+                    this.refresh_client_solver_if_connected(cx);
+                    cx.notify();
+                })))
+            .child(button("solve-offline-tab", "旧版离线求解", self.client_solver.legacy, true)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.client_solver.legacy = true;
+                    cx.notify();
+                })));
+        let content = if self.client_solver.legacy {
+            self.render_legacy_solve(cx)
+        } else {
+            self.render_client_solver(cx)
+        };
+        div().flex().flex_col().gap_3().child(tabs).child(content)
+    }
+
+    fn render_legacy_solve(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
         let tool = card(cx, "原生战斗求解",
             "只用同版本原版 Worker 验证；不启动游戏、不修改存档。",
