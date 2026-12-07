@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    Context, Div, InteractiveElement, ParentElement, Styled, div,
     prelude::FluentBuilder,
 };
 use gpui_component::Disableable;
@@ -125,8 +125,8 @@ impl Desktop {
         div()
             .flex()
             .flex_col()
-            .size_full()
-            .min_h(gpui::px(0.))
+            .w_full()
+            .min_w(gpui::px(0.))
             .gap_3()
             .child(
                 div()
@@ -142,7 +142,7 @@ impl Desktop {
                     ),
             )
             .child(
-                div().flex().flex_none().gap_2().children(
+                div().flex().flex_none().flex_wrap().gap_2().children(
                     [
                         (SettingsTab::Connections, "settings-connections", "服务器"),
                         (SettingsTab::Install, "settings-install", "游戏安装"),
@@ -162,9 +162,8 @@ impl Desktop {
             .child(
                 div()
                     .id(("settings-panel", tab as usize))
-                    .flex_1()
-                    .min_h(gpui::px(0.))
-                    .overflow_y_scroll()
+                    .w_full()
+                    .min_w(gpui::px(0.))
                     .child(panel),
             )
     }
