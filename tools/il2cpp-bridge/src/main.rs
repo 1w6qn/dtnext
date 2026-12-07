@@ -330,6 +330,8 @@ enum ClientSolverAction {
         #[arg(long)]
         skip_story: bool,
     },
+    /// 重新载入上一场演习，以原生录像复验结算。
+    Verify,
     /// 读取探针状态及已在原生日志中确认的操作。
     Status,
     /// 停止提交后续操作。
@@ -470,6 +472,7 @@ fn main() -> Result<()> {
                 }
                 json!({"action":"start","stage":stage,"difficulty":difficulty,"ticks":ticks,"skipStory":skip_story})
             }
+            ClientSolverAction::Verify => json!({"action":"verify"}),
             ClientSolverAction::Status => json!({"action":"status"}),
             ClientSolverAction::Stop => json!({"action":"stop"}),
         };
