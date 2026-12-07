@@ -54,3 +54,24 @@ pub enum Error {
 }
 
 pub type Result = std::result::Result<serde_json::Value, Error>;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveEdit {
+    pub activity: String,
+    pub version: String,
+    pub field: String,
+    pub expected: i64,
+    pub value: i64,
+}
+
+#[derive(Debug)]
+pub enum SaveError {
+    Missing,
+    Stale,
+    Busy,
+    Invalid,
+    Unavailable,
+}
+
+pub type SaveResult = std::result::Result<serde_json::Value, SaveError>;

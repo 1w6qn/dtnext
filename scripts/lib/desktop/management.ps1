@@ -61,7 +61,8 @@ function Invoke-DesktopManageReads($Session, [string[]]$Keys) {
     $out = @{}
     foreach ($key in $Keys) {
         if (-not $pending.Contains($key)) {
-            $pending[$key] = $Session.Client.GetAsync("players/1/partitions/$key")
+            $path = if ($key -ceq 'strongholdOverview') { 'players/1/stronghold/save' } else { "players/1/partitions/$key" }
+            $pending[$key] = $Session.Client.GetAsync($path)
         }
     }
     foreach ($key in $pending.Keys) {
@@ -70,8 +71,12 @@ function Invoke-DesktopManageReads($Session, [string[]]$Keys) {
             try {
                 if ($reply.IsSuccessStatusCode) {
                     $body = $reply.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
-                    if ($body.ok -eq $true -and $body.data.key -ceq $key -and $body.data.uid -ceq '1') {
-                        $out[$key] = $body.data.json
+                    if ($body.ok -eq $true -and $body.data.uid -ceq '1') {
+                        if ($key -ceq 'strongholdOverview' -and $null -ne $body.data.seasons) {
+                            $out[$key] = $body.data
+                        } elseif ($body.data.key -ceq $key) {
+                            $out[$key] = $body.data.json
+                        }
                     }
                 }
             } finally { $reply.Dispose() }

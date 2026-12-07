@@ -116,6 +116,14 @@ pub trait Backend: Send + Sync {
         command: dtnext_core::ops_stronghold::Command,
     ) -> dtnext_core::ops_stronghold::Result;
 
+    async fn stronghold_save(
+        &self, uid: &str, now: i64, edit: Option<dtnext_core::ops_stronghold::SaveEdit>,
+        request_id: &str,
+    ) -> dtnext_core::ops_stronghold::SaveResult {
+        let _ = (uid, now, edit, request_id);
+        Err(dtnext_core::ops_stronghold::SaveError::Unavailable)
+    }
+
     async fn operator_gold(
         &self,
         uid: &str,

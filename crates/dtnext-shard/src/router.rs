@@ -97,6 +97,13 @@ pub enum ControlRequest {
         command: dtnext_core::ops_stronghold::Command,
         reply: oneshot::Sender<dtnext_core::ops_stronghold::Result>,
     },
+    StrongholdSave {
+        uid: String,
+        now: i64,
+        edit: Option<dtnext_core::ops_stronghold::SaveEdit>,
+        request_id: String,
+        reply: oneshot::Sender<dtnext_core::ops_stronghold::SaveResult>,
+    },
     OperatorGold {
         uid: String,
         edit: dtnext_core::ops_gold::GoldEdit,

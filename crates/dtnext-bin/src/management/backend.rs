@@ -241,6 +241,16 @@ impl Backend for RouterBackend {
         }).await.map_err(|_| EditError::Unavailable)?
     }
 
+    async fn stronghold_save(
+        &self, uid: &str, now: i64, edit: Option<dtnext_core::ops_stronghold::SaveEdit>,
+        request_id: &str,
+    ) -> dtnext_core::ops_stronghold::SaveResult {
+        use dtnext_core::ops_stronghold::SaveError;
+        control(self.controls.handle_for(uid), |reply| ControlRequest::StrongholdSave {
+            uid: uid.to_owned(), now, edit, request_id: request_id.to_owned(), reply,
+        }).await.map_err(|_| SaveError::Unavailable)?
+    }
+
     async fn edit_building_room(
         &self, uid: &str, now: i64, edit: dtnext_core::operations::building_room::EditRoom,
     ) -> dtnext_core::operations::building_room::EditResult {

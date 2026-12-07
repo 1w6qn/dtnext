@@ -382,6 +382,39 @@ async fn route<B: Backend>(
                 })?;
                 Ok(json_ok(rid, result))
             }
+            ("players", uid, "stronghold") if d == "save" => {
+                use dtnext_core::ops_stronghold::SaveError;
+                let edit = if method == Method::GET {
+                    require_read(state, &headers)?;
+                    if !state.local_listener {
+                        return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
+                            "仅本机管理端可查看卫戍协议存档"));
+                    }
+                    None
+                } else {
+                    only_post(&method)?;
+                    let caller = require_write(state, &headers)?;
+                    if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
+                        return Err(ApiError::new(StatusCode::FORBIDDEN, "ADMIN_STRONGHOLD_LOCAL_ONLY",
+                            "仅本机管理端的管理员可调整卫戍协议存档"));
+                    }
+                    Some(serde_json::from_slice(&body)
+                        .map_err(|_| ApiError::invalid_param("无效的卫戍协议存档操作"))?)
+                };
+                let result = timed(state.ctx.backend.stronghold_save(
+                    uid, state.ctx.clock.server_time_seconds(), edit, rid,
+                )).await?.map_err(|error| match error {
+                    SaveError::Missing => ApiError::not_found("未找到玩家存档"),
+                    SaveError::Invalid => ApiError::invalid_param("字段或数值不受支持"),
+                    SaveError::Busy => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_BUSY",
+                        "请结束现有模拟、结算或协作房间后再修改"),
+                    SaveError::Stale => ApiError::new(StatusCode::CONFLICT, "ADMIN_STRONGHOLD_STALE",
+                        "赛季、字段或原值已变化，请刷新后再试"),
+                    SaveError::Unavailable => ApiError::new(StatusCode::SERVICE_UNAVAILABLE,
+                        "ADMIN_STRONGHOLD_UNAVAILABLE", "卫戍协议存档暂不可用"),
+                })?;
+                Ok(json_ok(rid, result))
+            }
             ("players", uid, "building") if d == "rooms" => {
                 use dtnext_core::operations::building_room::EditError;
                 only_post(&method)?;

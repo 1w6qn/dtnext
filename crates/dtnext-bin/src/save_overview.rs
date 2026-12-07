@@ -290,6 +290,11 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
             overview["rogue"] = dtnext_rules::rlv2::inspection::project(&rogue["current"]);
         }
     }
+    if let Ok(Some((_, parts))) = dtnext_store::read_player_snapshot(path, uid, &["autochessPerm"]) {
+        if let Ok(root) = partition(&parts, "autochessPerm") {
+            overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(&root, None, 0, false);
+        }
+    }
     if let Ok(Some((_, building))) = dtnext_store::read_player_snapshot(path, uid, &["building"]) {
         if let Ok(building) = partition(&building, "building") {
             overview["building"] = dtnext_rules::base_inspection::project(&building, None);
@@ -313,6 +318,7 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
     overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], None);
+    overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(&seed["autochessPerm"], None, 0, false);
     println!("{overview}");
     Ok(())
 }

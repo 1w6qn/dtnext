@@ -11,6 +11,67 @@ fn encode(value: &Value) -> Result<Vec<u8>, ShardError> {
     serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
 }
 
+impl ShardWorker {
+    pub(super) fn control_stronghold_save(
+        &mut self, uid: &str, now: i64, edit: Option<dtnext_core::ops_stronghold::SaveEdit>,
+        request_id: &str,
+    ) -> dtnext_core::ops_stronghold::SaveResult {
+        use dtnext_core::ops_stronghold::{SaveError, valid_key};
+        use autochess::save_inspection;
+
+        if crate::validate_control_token(uid, "uid").is_err() {
+            return Err(SaveError::Invalid);
+        }
+        if !self.known_player(uid).map_err(|_| SaveError::Unavailable)? {
+            return Err(SaveError::Missing);
+        }
+        let data = self.resources.autochess.clone();
+        let co_op = self.resources.autochess_rooms.as_ref()
+            .map(|rooms| if rooms.switching(uid) { Ok(true) } else { rooms.has_active_member(uid, now) }).transpose()
+            .map_err(|_| SaveError::Unavailable)?.unwrap_or(false);
+        let persistent = self.store.is_some();
+        let player = &mut self.player_mut(uid).map_err(|_| SaveError::Unavailable)?.player;
+        let root = player.get(&["autochessPerm"]).unwrap_or_default();
+        let busy = co_op || root["seasons"].as_object().into_iter().flat_map(|rows| rows.keys())
+                .any(|id| save_inspection::run_in_progress(player, id));
+        let Some(edit) = edit else {
+            let mut view = save_inspection::view(&root, data.as_deref(), now, busy);
+            view["persistent"] = json!(persistent);
+            view["uid"] = json!(uid);
+            return Ok(view);
+        };
+        if !persistent {
+            return Err(SaveError::Unavailable);
+        }
+        let Some(data) = data else { return Err(SaveError::Unavailable); };
+        if !valid_key(&edit.activity) || !valid_key(&edit.version)
+            || !(matches!(edit.field.as_str(), "balance" | "trophies")
+                || edit.field.strip_prefix("strategy:").is_some_and(valid_key))
+            || !(0..=save_inspection::MAX_VALUE).contains(&edit.value)
+            || !(0..=save_inspection::MAX_VALUE).contains(&edit.expected)
+        {
+            return Err(SaveError::Invalid);
+        }
+        if busy { return Err(SaveError::Busy); }
+        let mut applied = false;
+        self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE, |staged, _| {
+            applied = save_inspection::set_value(&mut staged.player, &data, now,
+                &edit.activity, &edit.version, &edit.field, edit.expected, edit.value)?;
+            Self::tower_bytes(Vec::new())
+        }).map_err(|_| SaveError::Unavailable)?;
+        if !applied { return Err(SaveError::Stale); }
+        tracing::info!(uid, request_id, activity=%edit.activity, field=%edit.field,
+            old=edit.expected, new=edit.value, "local operator edited Stronghold save");
+        let player = &mut self.player_mut(uid).map_err(|_| SaveError::Unavailable)?.player;
+        let root = player.get(&["autochessPerm"]).unwrap_or_default();
+        let mut view = save_inspection::view(&root, Some(&data), now, false);
+        view["persistent"] = json!(true);
+        view["uid"] = json!(uid);
+        view["saved"] = json!(true);
+        Ok(view)
+    }
+}
+
 fn single_identity() -> autochess::simulation::RunIdentity {
     let mut random = rand::rngs::OsRng;
     autochess::simulation::RunIdentity {
