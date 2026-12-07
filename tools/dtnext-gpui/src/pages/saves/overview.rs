@@ -820,8 +820,8 @@ impl Desktop {
         div()
             .flex()
             .flex_col()
-            .h_full()
-            .min_h(px(0.))
+            .w_full()
+            .min_w(px(0.))
             .gap_2()
             .child(
                 div()
@@ -879,9 +879,8 @@ impl Desktop {
             .child(
                 div()
                     .id(("save-detail", lib.tab as usize))
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
+                    .w_full()
+                    .min_w(px(0.))
                     .child(self.render_save_detail(cx)),
             )
     }
@@ -1082,7 +1081,7 @@ impl Desktop {
                                                 .flex_1()
                                                 .flex()
                                                 .flex_col()
-                                                .child(div().text_sm().truncate().child(
+                                                .child(div().text_sm().child(
                                                     label(&lib.catalog.items, &i.id).to_owned(),
                                                 ))
                                                 .child(
@@ -1350,7 +1349,9 @@ impl Desktop {
                                 .map(|(index, op)| {
                                     let instance = op.instance_id;
                                     Button::new(("save-operator-card", index))
-                                        .h(px(58.))
+                                        .min_h(px(58.))
+                                        .h_auto()
+                                        .tooltip(label(&lib.catalog.operators, &op.id).to_owned())
                                         .disabled(instance.is_none())
                                         .on_click(cx.listener(move |ui, _, _, cx| {
                                             ui.saves.library.operator_detail = instance;
@@ -1377,7 +1378,7 @@ impl Desktop {
                                                         .flex()
                                                         .flex_col()
                                                         .child(
-                                                            div().truncate().child(
+                                                            div().child(
                                                                 label(
                                                                     &lib.catalog.operators,
                                                                     &op.id,

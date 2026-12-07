@@ -1,11 +1,12 @@
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
     input::Input,
+    scroll::ScrollableElement,
 };
 
 use crate::{Desktop, Field, Page};
@@ -29,6 +30,7 @@ pub(crate) fn card(
     div()
         .flex()
         .flex_col()
+        .min_w(px(0.))
         .gap_3()
         .p_4()
         .rounded_lg()
@@ -57,6 +59,8 @@ impl Desktop {
         div()
             .flex()
             .w_full()
+            .min_w(px(0.))
+            .flex_wrap()
             .items_center()
             .gap_2()
             .child(
@@ -71,7 +75,7 @@ impl Desktop {
                 div()
                     .flex_1()
                     .min_w(px(90.))
-                    .child(Input::new(self.field(f))),
+                    .child(Input::new(self.field(f)).w_full()),
             )
             .when_some(browse, |d, (id, dirs)| {
                 d.child(
@@ -316,7 +320,7 @@ impl Desktop {
             })
     }
 
-    fn task_bar(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn task_bar(&self, log_height: gpui::Pixels, cx: &mut Context<Self>) -> gpui::Div {
         let relevant = self.tasks.busy() || self.tasks.origin.is_none_or(|page| page == self.page);
         let status = if !relevant || self.tasks.status.is_empty() {
             "当前没有运行中的任务"
@@ -389,7 +393,7 @@ impl Desktop {
                 bar.child(
                     div()
                         .id("task-log")
-                        .max_h(px(180.))
+                        .max_h(log_height)
                         .overflow_y_scroll()
                         .px_4()
                         .pb_3()
@@ -443,20 +447,20 @@ impl Render for Desktop {
             Page::Settings => self.render_settings(cx),
         };
         let section = self.page.section();
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(770.);
         let p = self.appearance.palette();
         let sidebar = div()
             .id("navigation")
-            .w(px(180.))
-            .flex_shrink_0()
+            .flex_none()
             .flex()
-            .flex_col()
             .p_3()
             .gap_2()
             .bg(p.panel)
-            .border_r_1()
             .border_color(p.border)
-            .overflow_y_scroll()
-            .child(
+            .when(compact, |nav| nav.flex_wrap().items_center().border_b_1().p_2().gap_1())
+            .when(!compact, |nav| nav.w(px(180.)).flex_col().border_r_1().overflow_y_scroll())
+            .when(!compact, |nav| nav.child(
                 div()
                     .px_2()
                     .py_3()
@@ -465,7 +469,7 @@ impl Render for Desktop {
                     .gap_1()
                     .child(div().text_xs().text_color(p.accent).child("桌面控制台"))
                     .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
-            )
+            ))
             .children(
                 [Page::Launch, Page::SaveLibrary, Page::Official, Page::History, Page::Tools]
                     .into_iter()
@@ -484,7 +488,7 @@ impl Render for Desktop {
                                             .flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(
+                                            .when(!compact, |label| label.child(
                                                 div()
                                                     .text_xs()
                                                     .text_color(if active {
@@ -493,12 +497,12 @@ impl Render for Desktop {
                                                         p.muted
                                                     })
                                                     .child(format!("{:02}", index + 1)),
-                                            )
+                                            ))
                                             .child(page.title()),
                                     )
                                     .ghost()
                                     .justify_start()
-                                    .w_full()
+                                    .when(!compact, |button| button.w_full())
                                     .on_click(
                                         cx.listener(move |ui, _, _, cx| {
                                             if page == Page::SaveLibrary {
@@ -511,7 +515,7 @@ impl Render for Desktop {
                             )
                     }),
             )
-            .child(div().flex_1().min_h(px(12.)))
+            .when(!compact, |nav| nav.child(div().flex_1().min_h(px(12.))))
             .child(
                 Button::new("settings")
                     .label("设置")
@@ -545,22 +549,25 @@ impl Render for Desktop {
             self.page,
             Page::Server | Page::Backups | Page::SaveLibrary | Page::Releases | Page::Settings
         );
+        let scroll = window.use_keyed_state(("workspace-scroll", self.page as usize), cx, |_, _| ScrollHandle::new())
+            .read(cx).clone();
+        // Fixed-height containers are for lists only. Let the whole active tab
+        // keep its intrinsic height, including forms and error/help content.
         let content = div()
-            .id(("workspace-page", self.page as usize))
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
+            .flex_none()
             .flex()
             .flex_col()
             .gap_3()
             .w_full()
-            .max_w(px(if managed { 700. } else { 800. }))
+            .min_w(px(0.))
             .p_4()
-            .when(!managed, |view| view.overflow_y_scroll())
+            .when(compact, |view| view.p_3())
+            .pr_5()
             .when(section != self.page, |view| {
                 view.child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(
@@ -588,7 +595,6 @@ impl Render for Desktop {
                             row.child(
                                 div()
                                     .min_w(px(0.))
-                                    .truncate()
                                     .text_sm()
                                     .text_color(self.appearance.palette().muted)
                                     .child(format!("PC {} · {}", r.client, r.assets)),
@@ -654,20 +660,31 @@ impl Render for Desktop {
             .bg(self.appearance.palette().background)
             .text_color(self.appearance.palette().text)
             .child(
-                div().flex().flex_1().min_h(px(0.)).child(sidebar).child(
+                div().flex().flex_1().min_h(px(0.))
+                    .when(compact, |body| body.flex_col())
+                    .child(sidebar).child(
                     div()
                         .flex()
                         .justify_center()
                         .flex_1()
                         .min_w(px(0.))
-                        .child(content),
+                        .min_h(px(0.))
+                        .child(
+                            div().relative().size_full().max_w(px(if managed { 700. } else { 800. }))
+                                .child(
+                                    div().id(("workspace-page", self.page as usize)).size_full()
+                                        .flex().flex_col().overflow_y_scroll().track_scroll(&scroll)
+                                        .child(content),
+                                )
+                                .vertical_scrollbar(&scroll),
+                        ),
                 ),
             )
             .when(
                 self.page != Page::Launch
                     || self.tasks.busy()
                     || self.tasks.origin == Some(Page::Launch),
-                |ui| ui.child(self.task_bar(cx)),
+                |ui| ui.child(self.task_bar((viewport.height * 0.28).min(px(180.)), cx)),
             )
     }
 }

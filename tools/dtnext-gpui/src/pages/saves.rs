@@ -866,8 +866,8 @@ impl Desktop {
         div()
             .flex()
             .flex_col()
-            .size_full()
-            .min_h(px(0.))
+            .w_full()
+            .min_w(px(0.))
             .gap_3()
             .child(
                 div()
@@ -907,9 +907,8 @@ impl Desktop {
             .child(
                 div()
                     .id(("saves-panel", tab as usize))
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
+                    .w_full()
+                    .min_w(px(0.))
                     .child(
                         div()
                             .flex()

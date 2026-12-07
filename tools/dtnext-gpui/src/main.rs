@@ -786,7 +786,12 @@ fn run() -> Result<()> {
             gpui_component::init(cx);
             let appearance = appearance::load(&repo);
             appearance.apply(cx);
-            let bounds = Bounds::centered(None, size(px(1100.), px(800.)), cx);
+            let preferred = size(px(1100.), px(800.));
+            let initial = cx.primary_display().map_or(preferred, |display| {
+                let screen = display.bounds().size;
+                size(preferred.width.min(screen.width * 0.88), preferred.height.min(screen.height * 0.83))
+            });
+            let bounds = Bounds::centered(None, initial, cx);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -798,7 +803,7 @@ fn run() -> Result<()> {
             let result = cx.open_window(
                 WindowOptions {
                     show: !testing,
-                    window_min_size: Some(size(px(820.), px(580.))),
+                    window_min_size: Some(size(px(560.).min(initial.width), px(400.).min(initial.height))),
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
                         title: Some("DoctorateNext · 桌面控制台".into()),

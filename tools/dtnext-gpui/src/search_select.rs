@@ -277,7 +277,8 @@ impl Desktop {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(156.))
+                    .min_w(px(120.))
+                    .max_w_full()
                     .child(Input::new(self.field(field)).w_full().cleanable(true)),
             )
             .child(
