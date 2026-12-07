@@ -509,7 +509,7 @@ DTNEXT_UI_NETWORK(M,U,context,pages)
 DTNEXT_UI_BATTLE(M,U,context,pages)
 DTNEXT_UI_COMBAT_STATS(M,U,context,pages)
 DTNEXT_UI_BATTLE_BUFFS(M,U,context,pages)
-if not TOUCH then DTNEXT_UI_BATTLE_TIMELINE(M,U,context,pages) end
+DTNEXT_UI_BATTLE_TIMELINE(M,U,context,pages)
 DTNEXT_UI_MAA(M,U,context,pages)
 DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)

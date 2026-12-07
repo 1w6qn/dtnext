@@ -120,6 +120,7 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/battle/lua/battle_training.lua"
     ),
     chunk!("battle-rng", "lua/builtin/battle/lua/battle_rng.lua"),
+    chunk!("battle-frame-preview", "lua/builtin/battle/lua/battle_frame_preview.lua"),
     chunk!("battle-timeline", "lua/builtin/battle/lua/battle_timeline.lua"),
     chunk!("battle-camera", "lua/builtin/battle/lua/battle_camera.lua"),
     chunk!("battle-tick-policy", "lua/builtin/battle/lua/client_solver_policy.lua"),
