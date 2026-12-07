@@ -2,6 +2,7 @@ mod details;
 mod squads;
 mod rogue;
 mod base;
+mod stronghold;
 
 use gpui::{
     App, Context, Div, Entity, InteractiveElement, ParentElement, StatefulInteractiveElement,
@@ -39,6 +40,7 @@ enum Tab {
     Shop,
     Rogue,
     Base,
+    Stronghold,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub(super) struct Library {
     shop_page: usize,
     rogue: rogue::RogueView,
     base: base::BaseView,
+    stronghold: stronghold::StrongholdView,
+    stronghold_value: Entity<InputState>,
 }
 
 impl Library {
@@ -126,6 +130,8 @@ impl Library {
             shop_page: 0,
             rogue: rogue::RogueView::default(),
             base: base::BaseView::default(),
+            stronghold: stronghold::StrongholdView::default(),
+            stronghold_value: input(window, cx, "输入数值", String::new()),
         }
     }
     pub(super) fn observe(&self, cx: &mut Context<Desktop>) {
@@ -143,6 +149,9 @@ impl Library {
             })
             .detach();
         }
+        cx.subscribe(&self.stronghold_value, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) { cx.notify(); }
+        }).detach();
         cx.subscribe(&self.squad_query, |ui, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 ui.saves.library.squad_picker_page = 0;
@@ -173,6 +182,7 @@ impl Library {
         self.operator_detail = None;
         self.rogue = rogue::RogueView::default();
         self.base = base::BaseView::default();
+        self.stronghold = stronghold::StrongholdView::default();
     }
 }
 
@@ -225,6 +235,7 @@ struct Overview {
     shop_status: Option<Value>,
     rogue: Option<rogue::Run>,
     building: Option<Value>,
+    stronghold: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -524,6 +535,7 @@ impl Desktop {
             return;
         }
         self.load_save_display_catalog(cx);
+        self.saves.library.stronghold.reset_editor();
         self.saves.library.overview = None;
         let cmd = (|| {
             let mut cmd = if let Some(service) = &self.service {
@@ -852,6 +864,7 @@ impl Desktop {
                         (Tab::Shop, "save-shop", "商店"),
                         (Tab::Rogue, "save-rogue", "集成战略"),
                         (Tab::Base, "save-base", "基建"),
+                        (Tab::Stronghold, "save-stronghold", "卫戍协议"),
                     ]
                     .map(|(tab, id, title)| {
                         button(id, title, lib.tab == tab, true).on_click(cx.listener(
@@ -1483,6 +1496,7 @@ impl Desktop {
             Tab::Shop => self.render_shop_status(v, source, cx),
             Tab::Rogue => self.render_rogue(v, source, cx),
             Tab::Base => self.render_base(v, source, cx),
+            Tab::Stronghold => self.render_stronghold(v, source, cx),
         }
     }
 }

@@ -24,7 +24,8 @@ try {
         @{found=$false;source='live'} | ConvertTo-Json -Compress
         return
     }
-    $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory')
+    $parts = Invoke-DesktopManageReads $session @('troop','inventory','buildingOverview','rlv2Overview','shop','replayIndex','gachaHistory','strongholdOverview')
+    $stronghold = $parts['strongholdOverview']
     $troop = $parts['troop']
     $chars = $troop.chars
     $inventory = $parts['inventory']
@@ -88,6 +89,6 @@ try {
         gold=$status.gold; orundum=$status.diamondShard; ap=$status.ap; stage=$status.mainStageProgress;
         operatorCount=if ($null -ne $chars) {@($chars.PSObject.Properties).Count} else {$null};
         exp=$status.exp; maxAp=$status.maxAp; socialPoint=$status.socialPoint; recruitLicense=$status.recruitLicense;
-        operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus; rogue=$rogue; building=$building
+        operators=$operators; items=$items; squads=$squads; drawHistory=$drawHistory; replays=$savedReplays; shopStatus=$shopStatus; rogue=$rogue; building=$building; stronghold=$stronghold
     } | ConvertTo-Json -Compress -Depth 8
 } finally { $session.Client.Dispose() }

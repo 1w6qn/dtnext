@@ -235,6 +235,11 @@ impl RoomJournal {
         Ok(())
     }
 
+    pub(super) fn has_active_member(&self, uid: &str, now: i64) -> Result<bool, ShardError> {
+        let _lock = self.lock()?;
+        Ok(self.member_room(uid)?.is_some_and(|room| !room.is_expired(now) && !room.is_disbanded()))
+    }
+
     fn active(&self, uid: &str, now: i64) -> Result<Option<Room>, ShardError> {
         let Some(room) = self.member_room(uid)? else {
             return Ok(None);

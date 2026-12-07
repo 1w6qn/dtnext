@@ -14,6 +14,7 @@ mod lab_waves;
 mod special_preparation;
 pub mod simulation;
 pub mod season;
+pub mod save_inspection;
 pub mod shop;
 mod titles;
 mod training;
