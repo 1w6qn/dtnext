@@ -69,8 +69,13 @@ Python工具完整回归 **170项通过、无跳过**，原始录像准备器 **
 
 ## 玩法开局快照
 
-主线和常规活动从原生 `StageDB` 读取关卡。带 `STORY` 行为的战斗会用原生 VideoManager，
-`stage-worker.py --local-avg-controller` 随 AVG prefab 复制对应客户端的两份 CRI 视频插件。
+主线和常规活动从原生 `StageDB` 读取关卡。独立 Worker 为每场战斗创建原生 AVG 主体，
+并共享同进程的 VideoManager；`stage-worker.py --local-avg-controller` 随 AVG prefab 准备相应客户端的 CRI 视频插件。
+
+战斗中开启 AVG 后让 Unity 单独推进画面帧，不消耗战斗 tick 或执行新的操作。原生允许跳过时调用正常的确认跳过入口；
+不可跳过的普通对话尝试原生下一句，等待原剧情结束回调，再继续战斗。允许同时进行战斗的新手教学由真实战斗操作推进，
+不会伪造教学信号或替玩家选择剧情分支。等待超过单段或单场上限会明确报错，不输出伪造完成结果。
+`diagnostics.story` 记录已结束的剧情段数、原生跳过与下一句操作次数。该逻辑仅用于离线战斗，不把纯剧情节点当成战斗。剧情需要完整的同版资源依赖（包括 `ui/[uc]common/cutin_controller`）；如果标准 Unity 无法载入这些资源或缺少客户端专用文本接口，原生剧情仍可能被阻塞。
 
 多玩法回放使用 `--experimental --presentation-profile minimal`。V079 的场景准备入口接收
 `--roguelike-topic-table`、`--crisis-season`（可重复）或 `--climb-tower-table`，并核对相应玩法的
