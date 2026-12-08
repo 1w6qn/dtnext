@@ -1,23 +1,19 @@
 ---
 name: dtnext-migration
-description: 用于 DoctorateNext 的 Windows GPUI 桌面功能迁移、替代入口清理，以及切换桌面入口后旧存档和历史活动槽的续接验证。
+description: 将 DoctorateNext 的既有桌面操作迁入 Windows GPUI、清理被替代的入口，或在切换入口后续接本机存档和历史活动槽。
 ---
 
 # DoctorateNext 桌面迁移
 
-先定位用户要保留的操作，例如从「历史活动」打开已有槽。记下它从哪个入口进入、使用哪个发布与存档、结束时用户应看到什么。旧 WinForms 界面已经移除。需要还原旧行为时查相关提交和仍在使用的共享脚本；当前功能边界见[原生桌面控制台](../../../docs/gui-design.md#windows-原生桌面控制台)。
+从要保留的操作追踪调用链，例如从「历史活动」打开已有槽。记下原入口、选中的期次和槽，以及玩家回来时应看到的进度。旧 WinForms 行为可查相关提交，当前页面与共享脚本见[原生桌面控制台](../../../docs/gui-design.md#windows-原生桌面控制台)。
 
-## 接入现有入口
+## 替换入口
 
-- 日常入口是 `start-gui.vbs`，无控制台启动 GPUI；开发参数和构建日志仍使用 `start-gui.cmd`。独立历史入口是 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode History`。两者共用历史页面，入口决定默认槽目录。
-- 在 `tools/dtnext-gpui/src/pages/` 找对应页面，沿页面操作查到 `scripts/gpui/`、共享启动脚本或管理 API。复用已有操作及回执；后台任务接入 `tools/dtnext-gpui/src/tasks.rs`，让用户切页后仍能查看结果。玩家写入沿管理接口进入分片与 WAL。
-- 删除替代实现前，按原命令、脚本名或参数查直接调用、启动脚本分派、构建清单和文档示例。将仍在使用的入口接到新路径，同时移除只供旧路径使用的代码、依赖和说明。旧界面的名字也可能是现存数据目录名，先核对调用方再改路径。
+沿 GPUI 页面找到现有脚本或管理 API，复用操作和回执。修改玩家状态经管理 API 交给所属分片并记录 WAL。删除旧入口前，用旧命令名、脚本名和参数查找调用方，同时更新启动分派、构建清单和使用示例。遇到带旧界面名称的数据目录，先核对它是否仍是新入口的读取路径。
 
-## 涉及存档时
+## 续接已有数据
 
-- **普通档与满配档**按发布 ID 和 `normal` / `maxed` 分开。沿用 [profile-copy.ps1](../../../scripts/gpui/profile-copy.ps1) 显式复制旧桌面档：停服后保留源目录，仅在对应 GPUI 目标目录尚不存在时复制 `state`、`accounts`，跳过管理令牌。需要验证续档时，在隔离副本中重启对应发布和档型，核对同一 UID 的既有值。
-- **历史活动槽**由 [history.rs](../../../tools/dtnext-gpui/src/pages/history.rs) 选择默认根目录。桌面侧栏沿用 `run/native-gui/history`，独立历史入口沿用 `run/activity-history`。修改槽选择时，从受影响入口打开已有槽的隔离副本，核对期次和续接时间。修改实际漫游退出流程时，核对停服、恢复原连接以及保留外部配置改动的行为。参数和资源要求见[漫游历史活动](../../../docs/client-service-2026-11-16.md#漫游历史活动)。
+- **本机存档**　[存档槽](../../../tools/dtnext-gpui/src/save_profiles.rs)按固定 ID 保存在 `run/native-gpui/service/shared/<槽 ID>`，切换资源发布或改名都应指向原槽。内建 `normal`、`maxed` 槽首次建立时，[旧档复制脚本](../../../scripts/gpui/profile-copy.ps1)按档型查找旧发布目录。无候选时初始化，有一个时停服复制，有多个时按来源与发布 ID 显式选择。复制时保留源档及已有目标，跳过管理令牌。普通档取 `state`，满配档另取对应旧发布的账号目录。需要验证续档时，用隔离副本核对同一 UID 的一项既有进度。
+- **历史活动槽**　[历史页](../../../tools/dtnext-gpui/src/pages/history.rs)根据入口选择默认根目录。桌面侧栏沿用 `run/native-gui/history`，独立入口 `pwsh -NoProfile -File scripts/start-client.ps1 -Mode History` 沿用 `run/activity-history`。需要验证续接时，从受影响的入口打开已有槽的隔离副本，核对期次和上次停留时间。涉及漫游退出时，再核对停服、恢复原连接和保留外部配置改动的行为。见[漫游历史活动](../../../docs/client-service-2026-11-16.md#漫游历史活动)。
 
-## 选择验证方式
-
-文档或入口清理通常只需核对差异及调用方。GPUI 使用独立 MSVC 工作区，需确认编译时从仓库根目录运行 `pwsh -NoProfile -File scripts/start-gpui.ps1 -Check`，使用本地依赖缓存时可加 `-Offline`。主工作区的 MinGW 构建只覆盖服务端等成员。只有用户要求或结论依赖实机行为时，才运行相关客户端操作；交付时区分已完成的离线预检与实际进出客户端的结果。
+文档或入口清理可从差异和剩余调用方核对。若需确认 GPUI 编译，在仓库根目录运行 `pwsh -NoProfile -File scripts/start-gpui.ps1 -Check`，它使用独立的 MSVC 工作区。实机核对改过的 Rust 界面时，先将同一命令的 `-Check` 换成 `-BuildOnly` 生成新程序，再从实际入口打开。日常启动器 `start-gui.vbs` 会复用已有程序。
