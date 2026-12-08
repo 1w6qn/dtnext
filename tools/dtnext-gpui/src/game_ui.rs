@@ -16,6 +16,7 @@ pub(crate) struct GameAssets;
 impl AssetSource for GameAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let art = match path {
+            "icons/check.svg" => "<path d='m7 20 8 8 18-18'/>",
             "game-ui/play.svg" => "<path fill='currentColor' d='M11 6v28l25-14z'/>",
             "game-ui/save.svg" => "<path d='M7 9h20l6 6v17H7zM13 9v9h14V9M13 32V23h14v9'/>",
             "game-ui/history.svg" => {
@@ -29,6 +30,8 @@ impl AssetSource for GameAssets {
                 "<path d='m20 6 14 8v15l-14 8-14-8V14zm0 16 14-8m-14 8L6 14m14 8v15'/>"
             }
             "game-ui/replay.svg" => "<path d='M8 9h24v22H8zM13 9v22m14-22v22m-10-17v12l8-6z'/>",
+            "game-ui/tools.svg" => "<path d='M6 14h28v18H6zM14 14V9h12v5M6 21h28m-17 0v4h6v-4'/>",
+            "game-ui/settings.svg" => "<path d='M6 13h6m8 0h14M6 27h15m8 0h5'/><circle cx='16' cy='13' r='4'/><circle cx='25' cy='27' r='4'/>",
             _ => return Ok(None),
         };
         let svg = format!(

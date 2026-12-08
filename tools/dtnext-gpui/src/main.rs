@@ -321,6 +321,7 @@ impl Desktop {
             self.subpage_return = match (page, self.page) {
                 (Page::Backups, parent @ (Page::SaveLibrary | Page::Official | Page::Settings))
                 | (Page::Client | Page::Server, parent @ (Page::Launch | Page::Settings))
+                | (Page::Planner | Page::Replay, parent @ Page::Launch)
                 | (Page::Releases, parent @ (Page::Launch | Page::History | Page::Settings))
                 | (Page::Maintenance | Page::Versions, parent @ Page::Settings) => Some(parent),
                 _ => None,

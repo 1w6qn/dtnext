@@ -17,7 +17,7 @@ use crate::{
     Desktop, Field, Page, backend, path_text,
     reports::Report,
     tasks::TaskCommand,
-    window::{button, card},
+    window::{button, card, secondary_menu},
 };
 
 const LIMIT: usize = 16;
@@ -54,6 +54,17 @@ pub(crate) struct Connections {
 }
 
 impl Connections {
+    fn targets(&self) -> impl Iterator<Item = (LaunchTarget, String)> + '_ {
+        [
+            (LaunchTarget::Local, "本机私服".to_owned()),
+            (LaunchTarget::Official, "官服".to_owned()),
+        ]
+        .into_iter()
+        .chain(self.custom.iter().enumerate().map(|(index, profile)| {
+            (LaunchTarget::Custom(index), format!("{} · 第三方", profile.name))
+        }))
+    }
+
     fn path(repo: &Path) -> std::path::PathBuf {
         repo.join("run/native-gpui/servers.json")
     }
@@ -266,6 +277,31 @@ impl Desktop {
         cx.notify();
     }
 
+    pub(crate) fn launch_target_picker(&self, cx: &Context<Self>) -> Div {
+        let label = "切换服务器 ▾";
+        if self.tasks.busy() {
+            return div().child(button("change-launch-target", label, false, false));
+        }
+        let mut choices: Vec<_> = self.connections.targets()
+            .map(|(target, name)| (Some(target), name, true))
+            .collect();
+        choices.push((None, "管理服务器…".to_owned(), true));
+        div().child(secondary_menu(
+            "change-launch-target", label, choices, Some(Some(self.connections.target)), cx,
+            |ui, target, _, cx| {
+                if ui.tasks.busy() { return; }
+                if let Some(target) = target {
+                    if target != ui.connections.target {
+                        ui.select_launch_target(target, cx);
+                    }
+                } else {
+                    ui.settings_tab = crate::pages::connection::SettingsTab::Connections;
+                    ui.navigate(Page::Settings, cx);
+                }
+            },
+        ))
+    }
+
     pub(crate) fn render_connections(&self, cx: &mut Context<Self>) -> Div {
         let idle = !self.tasks.busy();
         let model = &self.connections;
@@ -278,30 +314,14 @@ impl Desktop {
             .flex_col()
             .gap_1()
             .children(
-                [
-                    ("本机私服", LaunchTarget::Local),
-                    ("官服", LaunchTarget::Official),
-                ]
-                .into_iter()
-                .chain(
-                    model
-                        .custom
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| (p.name.as_str(), LaunchTarget::Custom(i))),
-                )
+                model.targets()
                 .enumerate()
-                .map(|(i, (name, target))| {
+                .map(|(i, (target, label))| {
                     use gpui_component::{
                         Disableable,
                         button::{Button, ButtonVariants},
                     };
                     let chosen = model.target == target;
-                    let label = if matches!(target, LaunchTarget::Custom(_)) {
-                        format!("{name} · 第三方")
-                    } else {
-                        name.to_owned()
-                    };
                     Button::new(("launch-profile", i))
                         .justify_start()
                         .w_full()
@@ -320,7 +340,7 @@ impl Desktop {
         let mut view = card(
             cx,
             "服务器配置",
-            "选中后回到上方启动。保存或切换配置不会连接服务器。",
+            "选定后返回「开始游戏」即可启动。",
         )
         .child(list);
         if model.editing.is_some() {
