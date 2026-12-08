@@ -221,6 +221,9 @@ impl Desktop {
             panel, true, cx, |ui, page, cx| {
                 ui.search_select.close();
                 ui.client_panel = page;
+                if page == ClientPanel::Plugins {
+                    ui.read_plugin_settings(cx);
+                }
                 cx.notify();
             },
         );

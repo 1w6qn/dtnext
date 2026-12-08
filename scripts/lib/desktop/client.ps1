@@ -158,47 +158,13 @@ function Get-DesktopPluginConfig([string]$Dir) {
         }
         $bytes = [IO.File]::ReadAllBytes($path)
         $encoding = [Text.UTF8Encoding]::new($false,$true)
-        $doc = $encoding.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable -NoEnumerate
+        try {
+            $doc = $encoding.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+        } catch { throw '插件配置不是有效的 UTF-8 JSON；未改动配置。' }
         if ($doc -isnot [System.Collections.IDictionary] -or $doc.version -isnot [long] -and $doc.version -isnot [int] -or
             $doc.version -ne 1 -or $doc.plugins -isnot [System.Collections.IDictionary]) {
             throw '插件配置不是 v1；未改文件。'
         }
     } else { $doc = @{version=1;plugins=@{}} }
     [pscustomobject]@{ Path=$path; Bytes=$bytes; Doc=$doc }
-}
-
-function Save-DesktopPlugin([string]$Dir,[string]$Id,[bool]$Enabled,[string]$BackupDir) {
-    if ($Id -cnotin @('frame-rate','postprocess','unity-log','battle','maa','stronghold-helper','friend-login-time')) {
-        throw '仅可切换本页列出的内置插件。'
-    }
-    if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '请先退出游戏；未更改插件。' }
-    $before = Get-DesktopPluginConfig $Dir
-    if ($before.Doc.plugins.Contains($Id) -and $before.Doc.plugins[$Id] -isnot [System.Collections.IDictionary]) {
-        throw '插件配置格式无效；未改写。'
-    }
-    if ($before.Doc.plugins[$Id].enabled -is [bool] -and $before.Doc.plugins[$Id].enabled -eq $Enabled) { return $false }
-    if (-not $before.Doc.plugins.Contains($Id)) { $before.Doc.plugins[$Id] = @{} }
-    $before.Doc.plugins[$Id].enabled = $Enabled
-    $backup = $null
-    if ($null -ne $before.Bytes) {
-        $null = New-Item -ItemType Directory -Path $BackupDir -Force
-        $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($before.Bytes)).ToLowerInvariant()
-        $backup = Join-Path $BackupDir ("plugins-$fingerprint.json")
-        if (-not [IO.File]::Exists($backup)) { [IO.File]::WriteAllBytes($backup,$before.Bytes) }
-        if ((Get-FileHash -LiteralPath $backup).Hash -ine $fingerprint) { throw '备份与原配置不符；未改写。' }
-    }
-    $temp = $before.Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
-    try {
-        [IO.File]::WriteAllText($temp,(ConvertTo-Json -InputObject $before.Doc -Depth 100 -WarningAction Stop))
-        $current = Get-DesktopPluginConfig $Dir
-        $currentSha = if ($null -ne $current.Bytes) { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($current.Bytes)).ToLowerInvariant() }
-        if ((Get-Process Arknights -ErrorAction SilentlyContinue) -or $currentSha -cne $fingerprint) {
-            throw '配置或客户端状态已变化；未改写。'
-        }
-        if ($backup) { [IO.File]::Replace($temp,$before.Path,[System.Management.Automation.Language.NullString]::Value) }
-        else { [IO.File]::Move($temp,$before.Path) }
-        return $true
-    } finally {
-        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
-    }
 }

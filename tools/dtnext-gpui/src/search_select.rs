@@ -21,7 +21,6 @@ const FIELDS: &[Field] = &[
     Field::GamePort,
     Field::ManagePort,
     Field::Regulation,
-    Field::PluginId,
     Field::ReleaseRoot,
     Field::AssetProfile,
     Field::HistorySearch,
@@ -200,28 +199,6 @@ impl Desktop {
                 let path = self.repo.join("data/resources");
                 if path.is_dir() {
                     list.push(Candidate::path(&path, Some("项目资源库")));
-                }
-            }
-            Field::PluginId => {
-                // This is the set exposed by the desktop plugin operation, not all repository plugins.
-                for (id, name) in [
-                    ("frame-rate", "帧率"),
-                    ("postprocess", "画面后处理"),
-                    ("unity-log", "Unity 日志"),
-                    ("battle", "战斗工具"),
-                    ("maa", "MAA"),
-                    ("stronghold-helper", "卫戍协议助手"),
-                    ("friend-login-time", "好友登录时间"),
-                ] {
-                    if self
-                        .repo
-                        .join("tools/il2cpp-bridge/lua/builtin")
-                        .join(id)
-                        .join("main.lua")
-                        .is_file()
-                    {
-                        list.push(Candidate::new(id, format!("{name} · {id}")));
-                    }
                 }
             }
             Field::GamePort | Field::ManagePort => {

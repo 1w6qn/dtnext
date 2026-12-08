@@ -9,12 +9,16 @@ use gpui_component::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{Desktop, backend, reports::Report, tasks::TaskCommand, window::button};
+use crate::{
+    Desktop, backend,
+    reports::Report,
+    tasks::TaskCommand,
+    window::{button, secondary_menu},
+};
 
 #[derive(Default)]
 pub(super) struct PluginPage {
-    open: bool,
-    selected: Option<usize>,
+    selected: Option<String>,
     view: Option<PluginView>,
 }
 
@@ -31,8 +35,29 @@ struct PluginView {
 struct PluginRow {
     id: String,
     label: String,
+    section: String,
     fields: Vec<PluginField>,
     explanation: String,
+}
+
+impl PluginRow {
+    fn enabled(&self) -> bool {
+        self.fields
+            .iter()
+            .find(|field| field.key == "enabled")
+            .and_then(|field| field.value.as_bool())
+            == Some(true)
+    }
+
+    fn status(&self, battle_enabled: bool) -> &'static str {
+        if !self.enabled() {
+            "已停用"
+        } else if self.section == "battle" && self.id != "battle" && !battle_enabled {
+            "等待启用战斗辅助"
+        } else {
+            "已启用"
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -77,6 +102,12 @@ fn choice_label(choice: &str) -> &str {
 }
 
 impl Desktop {
+    pub(crate) fn read_plugin_settings(&mut self, cx: &mut Context<Self>) {
+        if self.game_directory(cx).is_some() {
+            self.plugin_task(None, cx);
+        }
+    }
+
     fn plugin_task(
         &mut self,
         change: Option<(String, String, Value, String)>,
@@ -122,16 +153,12 @@ impl Desktop {
             vec![view.change.clone()]
         };
         let page = &mut self.launch.plugins;
-        if let Some(index) = page.selected {
-            let selected_id = page
-                .view
-                .as_ref()
-                .and_then(|previous| previous.rows.get(index))
-                .map(|row| row.id.as_str());
-            page.selected = view
-                .rows
-                .iter()
-                .position(|row| selected_id == Some(row.id.as_str()));
+        if !view
+            .rows
+            .iter()
+            .any(|row| page.selected.as_ref() == Some(&row.id))
+        {
+            page.selected = None;
         }
         page.view = Some(view);
         Ok(lines)
@@ -140,34 +167,21 @@ impl Desktop {
     pub(crate) fn render_plugin_settings(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.launch.plugins;
         let path = self.game_directory(cx);
-        let can_read = path.is_some() && !self.tasks.busy();
         let p = self.appearance.palette();
-        let action = if page.open {
-            "收起插件管理"
-        } else {
-            "管理内置插件"
+        let mut body = div().flex().flex_col().gap_2();
+        let Some(path) = path else {
+            return body.child(
+                div().flex().child(
+                    button("plugin-game-settings", "选择游戏安装", true, true)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
+                ),
+            );
         };
-        let mut body = div().flex().flex_col().gap_2().child(
-            div().flex().child(
-                button(
-                    "client-plugin-panel",
-                    action,
-                    false,
-                    page.open || path.is_some(),
-                )
-                .on_click(cx.listener(|ui, _, _, cx| {
-                    let opening = !ui.launch.plugins.open;
-                    ui.launch.plugins.open = opening;
-                    if opening {
-                        ui.plugin_task(None, cx);
-                    }
-                    cx.notify();
-                })),
-            ),
-        );
-        if !page.open {
-            return body;
-        }
+        let can_read = !self.tasks.busy();
+        let view = page
+            .view
+            .as_ref()
+            .filter(|v| path.eq_ignore_ascii_case(&v.path));
         body = body.child(
             div()
                 .flex()
@@ -178,24 +192,23 @@ impl Desktop {
                     div()
                         .text_sm()
                         .text_color(p.muted)
-                        .child("这里显示下次启动时使用的配置，不代表游戏中正在运行。"),
+                        .child("下次启动游戏时使用的插件配置"),
                 )
                 .child(
-                    button("refresh-client-plugins", "刷新", false, can_read)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.plugin_task(None, cx))),
+                    button(
+                        "refresh-client-plugins",
+                        if view.is_some() {
+                            "刷新"
+                        } else {
+                            "读取配置"
+                        },
+                        false,
+                        can_read,
+                    )
+                    .on_click(cx.listener(|ui, _, _, cx| ui.read_plugin_settings(cx))),
                 ),
         );
-        let Some(view) = page.view.as_ref().filter(|v| {
-            path.as_deref()
-                .is_some_and(|path| path.eq_ignore_ascii_case(&v.path))
-        }) else {
-            return body.child(
-                div()
-                    .text_sm()
-                    .text_color(p.muted)
-                    .child("尚未读取当前游戏的插件配置。"),
-            );
-        };
+        let Some(view) = view else { return body };
         let can_edit = can_read && !view.running;
         body = body
             .when(view.running, |d| {
@@ -209,32 +222,46 @@ impl Desktop {
             .when(!view.change.is_empty(), |d| {
                 d.child(div().text_sm().child(view.change.clone()))
             });
-        let mut tabs = div().flex().flex_wrap().gap_2();
-        for (index, row) in view.rows.iter().enumerate() {
-            let enabled = row
-                .fields
+        let battle_enabled = view
+            .rows
+            .iter()
+            .find(|row| row.id == "battle")
+            .is_some_and(PluginRow::enabled);
+        let mut menus = div().flex().flex_wrap().gap_2();
+        for (section, menu_id, title) in [
+            ("general", "plugin-general", "显示与辅助"),
+            ("battle", "plugin-battle", "战斗"),
+            ("diagnostics", "plugin-diagnostics", "连接与诊断"),
+        ] {
+            let choices: Vec<_> = view
+                .rows
                 .iter()
-                .find(|f| f.key == "enabled")
-                .and_then(|field| field.value.as_bool());
-            let selected = page.selected == Some(index);
-            let mark = if enabled == Some(true) { "●" } else { "○" };
-            tabs = tabs.child(
-                plugin_button(
-                    format!("client-plugin-{}", row.id),
-                    format!("{mark} {}", row.label),
-                    selected,
-                    true,
-                )
-                .on_click(cx.listener(move |ui, _, _, cx| {
-                    let page = &mut ui.launch.plugins;
-                    page.selected = (page.selected != Some(index)).then_some(index);
-                    cx.notify();
-                })),
-            );
+                .filter(|row| row.section == section)
+                .map(|row| {
+                    (
+                        row.id.clone(),
+                        format!("{} · {}", row.label, row.status(battle_enabled)),
+                        true,
+                    )
+                })
+                .collect();
+            if !choices.is_empty() {
+                menus = menus.child(secondary_menu(
+                    menu_id,
+                    format!("{title} ▾"),
+                    choices,
+                    page.selected.clone(),
+                    cx,
+                    |ui, id, _, _| ui.launch.plugins.selected = Some(id),
+                ));
+            }
         }
-        body = body.child(tabs);
-        if let Some(row) = page.selected.and_then(|index| view.rows.get(index)) {
-            let fields = row.fields.iter().collect::<Vec<_>>();
+        body = body.child(menus);
+        if let Some(row) = view
+            .rows
+            .iter()
+            .find(|row| page.selected.as_ref() == Some(&row.id))
+        {
             let mut inner = div()
                 .flex()
                 .flex_col()
@@ -242,25 +269,32 @@ impl Desktop {
                 .bg(p.selected)
                 .p_3()
                 .rounded_md()
-                .child(div().child(row.label.clone()));
-            if matches!(
-                row.id.as_str(),
-                "enemy-hp"
-                    | "enemy-inspector"
-                    | "battle-camera"
-                    | "battle-stats"
-                    | "battle-buffs"
-                    | "battle-timeline"
-            ) {
+                .child(div().child(format!("{} · {}", row.label, row.status(battle_enabled))));
+            if row.section == "battle" && row.id != "battle" && !battle_enabled {
                 inner = inner.child(
                     div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child("此模块还需要启用「战斗辅助」。"),
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(p.muted)
+                                .child("此模块随「战斗辅助」启用。"),
+                        )
+                        .child(
+                            button("plugin-select-battle", "查看战斗辅助", false, true).on_click(
+                                cx.listener(|ui, _, _, cx| {
+                                    ui.launch.plugins.selected = Some("battle".into());
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
                 );
             }
             if row.explanation.is_empty() {
-                for field in fields {
+                for field in &row.fields {
                     inner = inner.child(self.render_plugin_field(view, row, field, can_edit, cx));
                 }
             } else {

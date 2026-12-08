@@ -1,8 +1,8 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('private','configure-private','official','configure-official','enable-plugin','disable-plugin')][string]$Action,
-    [string]$GameDir, [string]$Plugin, [int]$ServiceId, [int]$Port,
+    [Parameter(Mandatory)][ValidateSet('private','configure-private','official','configure-official')][string]$Action,
+    [string]$GameDir, [int]$ServiceId, [int]$Port,
     [string]$ServiceWork, [string]$ClientVersion, [string]$ResourceVersion,
     [switch]$CheckOnly, [switch]$RequireInstalledResourceMatch
 )
@@ -19,9 +19,8 @@ $dir = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-Des
 if (-not $dir) { throw '未唯一识别到签名通过的非 C 盘国服游戏，请选择目录。' }
 $registered = Get-DesktopBridgeStatus $dir $install
 $isPrivate = $Action -in 'private','configure-private'
-$isPlugin = $Action -in 'enable-plugin','disable-plugin'
 $configure = $Action.StartsWith('configure-')
-if ($registered -eq 'unverified' -or (($isPrivate -or $isPlugin) -and $registered -ne 'registered')) {
+if ($registered -eq 'unverified' -or ($isPrivate -and $registered -ne 'registered')) {
     throw '客户端桥未安装或签名/安装记录不匹配；没有改动。'
 }
 if ($isPrivate) {
@@ -56,20 +55,11 @@ if ($isPrivate) {
         }
     }
 }
-if ($isPlugin -and $Plugin -cnotin @('frame-rate','postprocess','unity-log','battle','maa','stronghold-helper','friend-login-time')) {
-    throw '此插件不允许由桌面切换。'
-}
 if ($CheckOnly) {
     @{ action=$Action; bridge=$registered; version=(Get-DesktopClientVersion $dir); checkOnly=$true } | ConvertTo-Json
     return
 }
 if (Get-Process Arknights -ErrorAction SilentlyContinue) { throw '请先退出游戏；未结束任何进程或改文件。' }
-if ($isPlugin) {
-    $enabled = $Action -eq 'enable-plugin'
-    $changed = Save-DesktopPlugin $dir $Plugin $enabled (Join-Path $repo 'run/native-gpui/plugin-backups')
-    @{plugin=$Plugin; enabled=$enabled; changed=$changed} | ConvertTo-Json
-    return
-}
 if ($registered -eq 'clean') {
     if (-not $configure) {
         [Console]::Error.WriteLine('DTNEXT-PHASE 正在启动官服客户端…')

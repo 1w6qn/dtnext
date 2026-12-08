@@ -3,6 +3,20 @@ use serde_json::{json, Value};
 
 pub(super) const FORMAT: u64 = 1;
 
+/// Battle lifecycle order and the settings keys exposed by the combined Lua plugin.
+pub(super) const BATTLE_CHILDREN: &[(&str, &str)] = &[
+    ("enemy-hp", "hpEnabled"),
+    ("battle-tools", "controlsEnabled"),
+    ("enemy-inspector", "inspectorEnabled"),
+    ("battle-truth", "recordingEnabled"),
+    ("battle-training", "trainingEnabled"),
+    ("battle-rng", "rngEnabled"),
+    ("battle-camera", "cameraEnabled"),
+    ("battle-stats", "statsEnabled"),
+    ("battle-buffs", "buffsEnabled"),
+    ("battle-timeline", "timelineEnabled"),
+];
+
 enum Rule {
     Bool(bool),
     Text {

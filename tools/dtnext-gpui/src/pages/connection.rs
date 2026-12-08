@@ -121,7 +121,6 @@ impl LaunchPage {
         self.retry = None;
         self.status = match action {
             "private" | "configure-private" => "正在检查客户端及本机服务…",
-            "enable-plugin" | "disable-plugin" => "正在检查内置插件配置…",
             _ => "正在检查客户端…",
         }
         .into();
@@ -290,8 +289,7 @@ impl Desktop {
             }
             "configure-private" => "客户端已配置为连接本机私服。".into(),
             "configure-official" => "客户端已配置为连接官服。".into(),
-            "enable-plugin" => "内置插件已启用。".into(),
-            _ => "内置插件已停用。".into(),
+            _ => anyhow::bail!("未知的客户端操作 {action}"),
         };
         if matches!(action, "private" | "configure-private") {
             if let Some(service) = self.service.as_ref().filter(|service| !service.stopping) {
