@@ -661,6 +661,7 @@ impl Desktop {
 
     pub(crate) fn render_launch(&self, cx: &mut Context<Self>) -> Div {
         use crate::{Page, game_ui::glyph};
+        use gpui::FontWeight;
         let busy = self.tasks.busy();
         let (next, label, detail) = self.launch_decision(cx);
         let active = self.launch.job.is_some() || self.launch.guided.is_some();
@@ -695,20 +696,21 @@ impl Desktop {
         };
         let heading = div()
             .flex()
-            .flex_1()
+            .flex_basis(px(230.))
+            .flex_grow()
+            .min_w_0()
             .items_center()
             .gap_3()
-            .min_w(px(180.))
             .child(
                 div()
-                    .size(px(44.))
+                    .size(px(48.))
                     .flex_none()
                     .rounded_lg()
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(p.selected)
-                    .child(glyph("game-ui/play.svg", p.accent, 28.)),
+                    .child(glyph("game-ui/play.svg", p.accent, 29.)),
             )
             .child(
                 div()
@@ -716,92 +718,100 @@ impl Desktop {
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .child(div().text_2xl().font_weight(gpui::FontWeight::SEMIBOLD).child("明日方舟"))
+                    .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("明日方舟"))
                     .child(div().text_sm().text_color(p.muted).child(subtitle)),
             );
-        let actions = div()
-            .flex().flex_wrap().items_center().gap_2()
-            .child(
-                button("launch-primary", action, true, !busy && !waiting)
-                    .h(px(40.)).min_w(px(152.))
-                    .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx))),
-            )
-            .when(local && self.launch.offline_available && matches!(next, Next::Play | Next::PlayMatched(_)), |d| {
-                d.child(button("use-cached-game-resources", "使用已有资源启动", false, !busy)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.launch_with_local_release(cx))))
-            })
-            .when(matches!(next, Next::PickResources | Next::StopService), |d| {
-                d.child(button("launch-use-official", "改玩官服", false, !busy)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.select_launch_target(LaunchTarget::Official, cx))))
-            });
+        let primary = button("launch-primary", action, true, !busy && !waiting)
+            .min_h(px(44.))
+            .min_w(px(152.))
+            .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx)));
+        let cached = local && self.launch.offline_available
+            && matches!(next, Next::Play | Next::PlayMatched(_));
+        let offer_official = matches!(next, Next::PickResources | Next::StopService);
         let play = div()
-            .flex().flex_col().min_w_0().overflow_hidden().rounded_lg().border_1()
-            .border_color(p.border).bg(p.panel)
+            .flex().flex_col().min_w_0().gap_3().p_4()
+            .rounded_lg().bg(p.surface).border_l_4().border_color(p.accent)
             .child(
-                div().flex().flex_wrap().items_center().justify_between().gap_3().p_4()
-                    .bg(p.surface).child(heading).child(self.launch_target_picker(cx)),
+                div().flex().flex_wrap().items_center().gap_3()
+                    .child(heading)
+                    .child(primary),
             )
-            .child(
-                div().flex().flex_col().gap_3().p_4()
-                    .when(!active && !matches!(next, Next::Remote), |d| {
-                        d.child(div().text_sm().text_color(if blocked { p.warning } else { p.text })
-                            .child(detail.clone()))
-                    })
-                    .child(actions)
-                    .when(active, |d| {
-                        if let Some((done, total)) = crate::visual::file_counts(phase) {
-                            d.child(crate::visual::progress(p, "资源文件", done, total))
-                        } else {
-                            d.child(div().text_sm().text_color(p.muted).child(phase.to_owned()))
-                        }
-                    })
-                    .when(!active && !self.launch.status.is_empty() && self.launch.status != detail, |d| {
-                        d.child(div().text_sm().text_color(if self.launch.retry.is_some() { p.danger } else { p.text })
-                            .child(self.launch.status.clone()))
-                    })
-                    .when_some(self.connections.status.as_ref(), |d, status| {
-                        d.child(div().text_sm().child(status.clone()))
-                    })
-                    .when_some(self.running_client_status(cx), |d, status| {
-                        d.child(div().flex().flex_wrap().items_center().gap_2()
-                            .child(div().text_sm().text_color(p.muted).child(status))
-                            .child(button("launch-game-preview", "打开游戏画面", false, true)
-                                .on_click(cx.listener(|ui, _, _, cx| ui.open_live_preview(cx)))))
-                    })
-                    .when_some(self.launch_preview_error(), |d, error| {
-                        d.child(div().text_sm().text_color(p.danger).child(error))
-                    }),
-            )
-            .child(
-                div().flex().flex_wrap().items_center().justify_between().gap_2()
-                    .border_t_1().border_color(p.surface).px_4().py_2()
-                    .when(local, |d| d.child(
-                        div().flex().flex_wrap().items_center().gap_2()
-                            .child(div().text_sm().text_color(p.muted).child("本机存档"))
-                            .child(div().text_sm().child(self.profiles.active().name.clone()))
-                            .child(button("launch-save-overview", "查看存档", false, !busy)
-                                .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx)))),
+            .when(!active && !matches!(next, Next::Remote), |d| {
+                d.child(div().text_sm().text_color(if blocked { p.warning } else { p.muted })
+                    .child(detail.clone()))
+            })
+            .when(active, |d| {
+                if let Some((done, total)) = crate::visual::file_counts(phase) {
+                    d.child(crate::visual::progress(p, "资源文件", done, total))
+                } else {
+                    d.child(div().text_sm().child(phase.to_owned()))
+                }
+            })
+            .when(!active && !self.launch.status.is_empty() && self.launch.status != detail, |d| {
+                d.child(div().text_sm().text_color(if self.launch.retry.is_some() { p.danger } else { p.text })
+                    .child(self.launch.status.clone()))
+            })
+            .when(cached || offer_official, |d| {
+                d.child(div().flex().flex_wrap().gap_2()
+                    .when(cached, |row| row.child(
+                        button("use-cached-game-resources", "使用已有资源启动", false, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.launch_with_local_release(cx))),
                     ))
+                    .when(offer_official, |row| row.child(
+                        button("launch-use-official", "改玩官服", false, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.select_launch_target(LaunchTarget::Official, cx))),
+                    )))
+            })
+            .when_some(self.connections.status.as_ref(), |d, status| {
+                d.child(div().text_sm().child(status.clone()))
+            })
+            .when_some(self.running_client_status(cx), |d, status| {
+                d.child(div().flex().flex_wrap().items_center().gap_2()
+                    .child(div().text_sm().text_color(p.muted).child(status))
+                    .child(button("launch-game-preview", "打开游戏画面", false, true)
+                        .on_click(cx.listener(|ui, _, _, cx| ui.open_live_preview(cx)))))
+            })
+            .when_some(self.launch_preview_error(), |d, error| {
+                d.child(div().text_sm().text_color(p.danger).child(error))
+            });
+        let context_card = || div().flex().flex_col().justify_between().gap_2().p_3()
+            .flex_grow().min_w_0().rounded_lg().bg(p.panel).border_1().border_color(p.border);
+        let context = div().flex().flex_wrap().gap_2()
+            .child(
+                context_card().flex_basis(px(300.))
+                    .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("服务器状态"))
+                        .child(self.launch_target_picker(cx)))
                     .child(self.render_home_server_status(cx)),
-            );
+            )
+            .when(local, |row| row.child(
+                context_card().flex_basis(px(205.))
+                    .child(div().flex().items_center().gap_2()
+                        .child(glyph("game-ui/save.svg", p.accent, 19.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("本机存档")))
+                    .child(div().flex().flex_wrap().items_center().gap_2()
+                        .child(div().flex_basis(px(110.)).flex_grow().min_w_0().text_sm()
+                            .child(self.profiles.active().name.clone()))
+                        .child(button("launch-save-overview", "查看存档", false, !busy)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.open_save_overview(cx))))),
+            ));
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .child(play)
+            .child(context)
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children([
-                        ("home-activities", "历史活动", "game-ui/history.svg", Page::History),
-                        ("home-base", "基建规划", "game-ui/base.svg", Page::Planner),
-                        ("home-replay", "战斗回放", "game-ui/replay.svg", Page::Replay),
-                    ].map(|(id, name, icon, page)| {
-                        div().flex_basis(px(156.)).flex_grow().min_w_0()
-                            .child(self.game_tile(id, name, icon, page, cx).w_full())
-                    })),
+                div().flex().flex_col().gap_2()
+                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("常用玩法"))
+                    .child(div().flex().flex_wrap().gap_2().children([
+                        ("home-activities", "历史活动", "按期次漫游", "game-ui/history.svg", Page::History),
+                        ("home-base", "基建规划", "比较排班收益", "game-ui/base.svg", Page::Planner),
+                        ("home-replay", "战斗回放", "检查代理录像", "game-ui/replay.svg", Page::Replay),
+                    ].map(|(id, name, hint, icon, page)| {
+                        div().flex_basis(px(184.)).flex_grow().min_w_0()
+                            .child(self.game_tile(id, name, hint, icon, page, cx))
+                    }))),
             )
             .child(self.featured_history(cx))
     }

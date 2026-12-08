@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::{
     Desktop, Page, path_text,
-    window::{button, card},
+    window::{button, card, page_tabs},
 };
 
 #[derive(Default)]
@@ -299,21 +299,7 @@ impl Desktop {
                         "已有本机服务 · 只读接入".into()
                     } else { self.service_status.clone() }),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap_2()
-                    .flex_wrap()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(p.border)
-                    .children(ServerTab::ALL.map(|(item, id, label)| {
-                        button(id, label, tab == item, true).on_click(
-                            cx.listener(move |ui, _, _, cx| ui.select_server_tab(item, cx)),
-                        )
-                    })),
-            )
+            .child(page_tabs(ServerTab::ALL, tab, true, cx, Self::select_server_tab))
             .child(
                 div()
                     .id(("server-panel", tab as usize))

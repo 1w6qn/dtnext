@@ -22,7 +22,7 @@ use crate::{
     reports::Report,
     service::{LocalService, ManageScript},
     tasks::TaskCommand,
-    window::{button, card},
+    window::{button, card, page_tabs},
 };
 
 #[derive(PartialEq, Eq)]
@@ -885,25 +885,19 @@ impl Desktop {
                         },
                     )),
             )
-            .child(
-                div().flex().flex_none().gap_2().children(
-                    [
-                        (SaveTab::Backups, "save-backups-tab", "玩家与备份"),
-                        (SaveTab::Import, "save-import-tab", "导入存档"),
-                    ]
-                    .map(|(item, id, label)| {
-                        button(id, label, tab == item, !self.tasks.busy()).on_click(cx.listener(
-                            move |ui, _, _, cx| {
-                                if ui.saves.tab != item {
-                                    ui.saves.tab = item;
-                                    ui.saves.plan = None;
-                                    cx.notify();
-                                }
-                            },
-                        ))
-                    }),
-                ),
-            )
+            .child(page_tabs(
+                [
+                    (SaveTab::Backups, "save-backups-tab", "玩家与备份"),
+                    (SaveTab::Import, "save-import-tab", "导入存档"),
+                ],
+                tab, !self.tasks.busy(), cx, |ui, item, cx| {
+                    if ui.saves.tab != item {
+                        ui.saves.tab = item;
+                        ui.saves.plan = None;
+                        cx.notify();
+                    }
+                },
+            ))
             .child(
                 div()
                     .id(("saves-panel", tab as usize))

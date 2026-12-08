@@ -237,8 +237,9 @@ impl Appearance {
         t.selection = p.selected;
         t.primary = p.primary;
         t.primary_foreground = p.on_primary;
-        t.primary_hover = p.primary;
-        t.primary_active = p.primary;
+        let emphasis = rgb(if p.on_primary.l > 0.5 { 0x000000 } else { 0xffffff });
+        t.primary_hover = p.primary.blend(Hsla::from(emphasis).opacity(0.16));
+        t.primary_active = p.primary.blend(Hsla::from(emphasis).opacity(0.32));
         t.secondary = p.surface;
         t.secondary_foreground = p.text;
         t.secondary_hover = p.selected;
@@ -247,6 +248,11 @@ impl Appearance {
         t.accent_foreground = p.text;
         t.popover = p.panel;
         t.popover_foreground = p.text;
+        t.list_hover = p.surface;
+        t.list_active = p.selected;
+        t.list_active_border = p.accent;
+        t.scrollbar_thumb = p.border;
+        t.scrollbar_thumb_hover = p.muted;
         t.chart_1 = p.accent;
         t.chart_2 = p.muted;
     }

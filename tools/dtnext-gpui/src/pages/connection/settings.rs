@@ -14,7 +14,7 @@ use gpui_component::Disableable;
 use super::Inspection;
 use crate::{
     Desktop, Field, Page,
-    window::{button, card, secondary_menu},
+    window::{button, card, page_tabs, secondary_menu},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -135,24 +135,18 @@ impl Desktop {
                             .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
                     ),
             )
-            .child(
-                div().flex().flex_none().flex_wrap().gap_2().children(
-                    [
-                        (SettingsTab::Connections, "settings-connections", "服务器"),
-                        (SettingsTab::Install, "settings-install", "游戏安装"),
-                        (SettingsTab::Appearance, "settings-appearance", "外观"),
-                        (SettingsTab::Maintenance, "settings-maintenance", "维护"),
-                    ]
-                    .map(|(item, id, label)| {
-                        button(id, label, tab == item, true).on_click(cx.listener(
-                            move |ui, _, _, cx| {
-                                ui.settings_tab = item;
-                                cx.notify();
-                            },
-                        ))
-                    }),
-                ),
-            )
+            .child(page_tabs(
+                [
+                    (SettingsTab::Connections, "settings-connections", "服务器"),
+                    (SettingsTab::Install, "settings-install", "游戏安装"),
+                    (SettingsTab::Appearance, "settings-appearance", "外观"),
+                    (SettingsTab::Maintenance, "settings-maintenance", "维护"),
+                ],
+                tab, true, cx, |ui, item, cx| {
+                    ui.settings_tab = item;
+                    cx.notify();
+                },
+            ))
             .child(
                 div()
                     .id(("settings-panel", tab as usize))

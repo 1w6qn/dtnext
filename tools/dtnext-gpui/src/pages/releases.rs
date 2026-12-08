@@ -15,7 +15,7 @@ use crate::{
     commands::Tool,
     input, path_text,
     resource_registry::Registry,
-    window::{button, card},
+    window::{button, card, page_tabs},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -279,23 +279,17 @@ impl Desktop {
             .min_w(px(0.))
             .gap_3()
             .child(div().flex_none().text_xl().child("本机资源"))
-            .child(
-                div().flex().flex_none().gap_2().children(
-                    [
-                        (ResourceTab::Versions, "resource-versions", "版本"),
-                        (ResourceTab::Library, "resource-library", "资源库"),
-                        (ResourceTab::Audit, "resource-audit", "分发检查"),
-                    ]
-                    .map(|(item, id, label)| {
-                        button(id, label, tab == item, true).on_click(cx.listener(
-                            move |ui, _, _, cx| {
-                                ui.resource_tab = item;
-                                cx.notify();
-                            },
-                        ))
-                    }),
-                ),
-            )
+            .child(page_tabs(
+                [
+                    (ResourceTab::Versions, "resource-versions", "版本"),
+                    (ResourceTab::Library, "resource-library", "资源库"),
+                    (ResourceTab::Audit, "resource-audit", "分发检查"),
+                ],
+                tab, true, cx, |ui, item, cx| {
+                    ui.resource_tab = item;
+                    cx.notify();
+                },
+            ))
             .child(
                 div()
                     .id(("resources-panel", tab as usize))

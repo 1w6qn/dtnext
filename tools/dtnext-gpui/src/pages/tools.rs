@@ -1,6 +1,6 @@
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder};
 
-use crate::{Desktop, Field, backend, commands::Tool, window::{button, card}};
+use crate::{Desktop, Field, backend, commands::Tool, window::{button, card, page_tabs}};
 
 impl Desktop {
     pub(crate) fn render_solve(&self, cx: &mut Context<Self>) -> Div {
@@ -15,16 +15,17 @@ impl Desktop {
         &self, solver: bool, importing: bool, cx: &mut Context<Self>,
         local: impl FnOnce(&Self, &mut Context<Self>) -> Div,
     ) -> Div {
-        let nav = div().flex().flex_wrap().gap_2().children([false, true].map(|import| {
-            button(if import { "tool-source-official" } else { "tool-source-local" },
-                if import { "官服导入" } else if solver { "客户端演习" } else { "本机录像" },
-                importing == import, true)
-                .on_click(cx.listener(move |ui, _, _, cx| {
-                    ui.search_select.close();
-                    if solver { ui.solve_import = import; } else { ui.replay_import = import; }
-                    cx.notify();
-                }))
-        }));
+        let nav = page_tabs(
+            [
+                (false, "tool-source-local", if solver { "客户端演习" } else { "本机录像" }),
+                (true, "tool-source-official", "官服导入"),
+            ],
+            importing, true, cx, move |ui, import, cx| {
+                ui.search_select.close();
+                if solver { ui.solve_import = import; } else { ui.replay_import = import; }
+                cx.notify();
+            },
+        );
         div().flex().flex_col().gap_3().child(nav)
             .child(if importing { self.official_import_card(solver, cx) } else { local(self, cx) })
     }

@@ -26,7 +26,7 @@ use crate::{
     Desktop, Field, Page, backend, path_text,
     reports::Report,
     tasks::TaskCommand,
-    window::{button, card},
+    window::{button, card, page_tabs},
 };
 
 /// 本机保存的官服会话（uid/secret/seqnum）。界面只读其中可展示的字段。
@@ -539,19 +539,20 @@ impl Desktop {
         let p = self.appearance.palette();
         let signed_in = self.official.signed_in();
         let tab = self.official.tab;
-        let nav = div().flex().flex_wrap().gap_2().children([
-            (OfficialTab::Account,"official-tab-account","账号"),
-            (OfficialTab::Save,"official-tab-save","存档"),
-            (OfficialTab::Sync,"official-tab-sync","同步"),
-            (OfficialTab::Gacha,"official-tab-gacha","寻访"),
-            (OfficialTab::Replay,"official-tab-replay","录像"),
-        ].map(|(next,id,label)| {
-            button(id,label,tab==next,true).on_click(cx.listener(move |ui, _, _, cx| {
+        let nav = page_tabs(
+            [
+                (OfficialTab::Account, "official-tab-account", "账号"),
+                (OfficialTab::Save, "official-tab-save", "存档"),
+                (OfficialTab::Sync, "official-tab-sync", "同步"),
+                (OfficialTab::Gacha, "official-tab-gacha", "寻访"),
+                (OfficialTab::Replay, "official-tab-replay", "录像"),
+            ],
+            tab, true, cx, |ui, next, cx| {
                 ui.search_select.close();
-                ui.official.tab=next;
+                ui.official.tab = next;
                 cx.notify();
-            }))
-        }));
+            },
+        );
         let view = div().flex().flex_col().gap_3().child(nav);
         if tab == OfficialTab::Account {
             let ready = !self.value(Field::OfficialPhone, cx).is_empty()

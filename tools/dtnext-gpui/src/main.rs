@@ -92,6 +92,7 @@ enum Field {
     OfficialStage,
 }
 struct Desktop {
+    workspace_focus: gpui::FocusHandle,
     appearance: appearance::Appearance,
     appearance_error: bool,
     custom_theme_inputs: [Entity<InputState>; 4],
@@ -196,6 +197,7 @@ impl Desktop {
             Err(error) => (save_profiles::Profiles::defaults(prefer_maxed), Some(format!("{error:#}"))),
         };
         let mut this = Self {
+            workspace_focus: cx.focus_handle(),
             appearance,
             appearance_error: false,
             custom_theme_inputs: [custom.background, custom.panel, custom.text, custom.accent]

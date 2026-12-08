@@ -16,7 +16,7 @@ use crate::{
     Desktop, Page, backend, input, path_text,
     reports::Report,
     tasks::TaskCommand,
-    window::{bounded_results, button, card},
+    window::{bounded_results, button, card, page_tabs},
 };
 
 const PAGE_SIZE: usize = 16;
@@ -321,37 +321,19 @@ impl Desktop {
                         ),
                 )
             })
-            .child(
-                div().flex().flex_wrap().gap_2().children(
-                    [
-                        (
-                            Tab::Friends,
-                            "friends-tab-list",
-                            format!("好友 {}", data.friends.len()),
-                        ),
-                        (
-                            Tab::Incoming,
-                            "friends-tab-in",
-                            format!("收到申请 {}", data.incoming.len()),
-                        ),
-                        (
-                            Tab::Outgoing,
-                            "friends-tab-out",
-                            format!("发出申请 {}", data.outgoing.len()),
-                        ),
-                    ]
-                    .map(|(tab, id, label)| {
-                        button(id, label, state.tab == tab, true).on_click(cx.listener(
-                            move |ui, _, _, cx| {
-                                ui.friends.tab = tab;
-                                ui.friends.page = 0;
-                                ui.friends.edit = None;
-                                cx.notify();
-                            },
-                        ))
-                    }),
-                ),
-            )
+            .child(page_tabs(
+                [
+                    (Tab::Friends, "friends-tab-list", format!("好友 {}", data.friends.len())),
+                    (Tab::Incoming, "friends-tab-in", format!("收到申请 {}", data.incoming.len())),
+                    (Tab::Outgoing, "friends-tab-out", format!("发出申请 {}", data.outgoing.len())),
+                ],
+                state.tab, true, cx, |ui, tab, cx| {
+                    ui.friends.tab = tab;
+                    ui.friends.page = 0;
+                    ui.friends.edit = None;
+                    cx.notify();
+                },
+            ))
             .child(
                 div()
                     .w_full()
