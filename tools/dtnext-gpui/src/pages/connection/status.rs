@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, ParentElement, Styled, div, prelude::FluentBuilder, px};
+use gpui_component::{Sizable, button::ButtonVariants};
 use crate::{
     Desktop, Page, backend,
     pages::remote_launch::LaunchTarget,
@@ -133,20 +134,23 @@ impl Desktop {
         } else {
             ("由官方客户端确认", p.muted)
         };
-        div().flex().flex_wrap().items_center().gap_2()
-            .child(div().size(px(8.)).rounded_full().bg(color))
-            .child(div().text_sm().text_color(color).child(label))
+        div().flex().flex_wrap().min_w_0().max_w_full().items_center().gap_2()
+            .child(
+                div().flex().items_center().gap_1()
+                    .child(div().size(px(7.)).flex_none().rounded_full().bg(color))
+                    .child(div().text_sm().text_color(color).child(label)),
+            )
             .when(local && self.external_server.is_some(), |d| {
                 d.child(div().text_sm().text_color(p.muted).child("已有服务 · 只读"))
             })
             .when_some(self.connections.origin().map(str::to_owned), |d, address| {
-                d.child(div().text_sm().text_color(p.muted).child(address))
+                d.child(div().min_w_0().max_w_full().text_sm().text_color(p.muted).child(address))
             })
             .when_some(verified_remote, |d, (_, pc, resource)| {
                 d.child(div().text_sm().text_color(p.muted).child(format!("上次确认 · PC {pc} / {resource}")))
             })
             .when(local, |d| d.child(
-                button("launch-server-details", "服务器详情", false, true)
+                button("launch-server-details", "服务器详情", false, true).small().ghost()
                     .on_click(cx.listener(|ui, _, _, cx| ui.open_server_overview(cx))),
             ))
     }

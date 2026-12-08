@@ -17,6 +17,8 @@ impl AssetSource for GameAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let art = match path {
             "icons/check.svg" => "<path d='m7 20 8 8 18-18'/>",
+            "game-ui/brand.svg" => "<path d='M5 25V10l8-5h13l9 9v12l-8 9H14M5 32l10-10 7 6 12-12'/>",
+            "game-ui/back.svg" => "<path d='m18 8-12 12 12 12M6 20h28'/>",
             "game-ui/play.svg" => "<path fill='currentColor' d='M11 6v28l25-14z'/>",
             "game-ui/save.svg" => "<path d='M7 9h20l6 6v17H7zM13 9v9h14V9M13 32V23h14v9'/>",
             "game-ui/history.svg" => {
@@ -106,7 +108,9 @@ impl Desktop {
         let p = self.appearance.palette();
         Button::new(id)
             .w_full()
-            .h(px(72.))
+            .min_h(px(72.))
+            .h_auto()
+            .py_3()
             .px_3()
             .justify_start()
             .bg(p.panel)
@@ -116,10 +120,12 @@ impl Desktop {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .min_w_0()
+                    .gap_3()
                     .child(
                         div()
                             .size(px(36.))
+                            .flex_none()
                             .rounded_md()
                             .bg(p.selected)
                             .flex()
@@ -127,9 +133,9 @@ impl Desktop {
                             .justify_center()
                             .child(glyph(icon, p.accent, 24.)),
                     )
-                    .child(div().flex().flex_col().items_start()
+                    .child(div().min_w_0().flex().flex_col().items_start().gap_1()
                         .child(div().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
-                        .child(div().text_xs().text_color(p.muted).child(hint))),
+                        .child(div().text_sm().text_color(p.muted).child(hint))),
             )
             .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(target, cx)))
     }

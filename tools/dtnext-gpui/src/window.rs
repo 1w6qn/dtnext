@@ -22,6 +22,10 @@ pub(crate) fn button(
     if primary { button.primary() } else { button }
 }
 
+pub(crate) fn page_title(title: impl Into<SharedString>) -> gpui::Div {
+    div().flex_none().whitespace_nowrap().text_2xl().font_weight(FontWeight::SEMIBOLD).child(title.into())
+}
+
 pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
     tabs: impl IntoIterator<Item = (T, &'static str, L)>,
     current: T,
@@ -39,7 +43,7 @@ pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
         .min_w_0()
         .gap_1()
         .border_b_1()
-        .border_color(theme.muted)
+        .border_color(theme.border)
         .children(tabs.into_iter().map(|(tab, id, label)| {
             let selected = tab == current;
             button(id, label, false, enabled)
@@ -48,9 +52,8 @@ pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
                 .px_3()
                 .rounded_none()
                 .border_0()
-                .when(selected, |item| {
-                    item.border_b_2().border_color(theme.ring).font_weight(gpui::FontWeight::SEMIBOLD)
-                })
+                .when(selected, |item| item.bg(theme.selection).text_color(theme.foreground)
+                    .border_b_2().border_color(theme.ring).font_weight(FontWeight::SEMIBOLD))
                 .on_click(cx.listener(move |ui, _, _, cx| select(ui, tab, cx)))
         }))
 }
@@ -108,11 +111,12 @@ pub(crate) fn card(
         .rounded_lg()
         .bg(theme.popover)
         .border_1()
-        .border_color(theme.muted)
-        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title.into()))
-        .when(!note.is_empty(), |panel| panel.child(
-            div().text_sm().text_color(theme.muted_foreground).child(note),
-        ))
+        .border_color(theme.border.opacity(0.55))
+        .child(div().flex().flex_col().gap_1()
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+            .when(!note.is_empty(), |header| header.child(
+                div().text_sm().text_color(theme.muted_foreground).child(note),
+            )))
 }
 impl Desktop {
     pub(crate) fn row(
@@ -196,6 +200,68 @@ impl Page {
 }
 
 impl Desktop {
+    fn open_section(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page == Page::SaveLibrary {
+            self.open_save_overview(cx);
+        } else {
+            self.navigate(page, cx);
+        }
+    }
+
+    fn navigation(&self, active: Page, width: gpui::Pixels, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        use crate::game_ui::glyph;
+
+        let p = self.appearance.palette();
+        let compact = width < px(770.);
+        let sections = [
+            (Page::Launch, "game-ui/play.svg"),
+            (Page::SaveLibrary, "game-ui/save.svg"),
+            (Page::Official, "game-ui/operator.svg"),
+            (Page::History, "game-ui/history.svg"),
+            (Page::Tools, "game-ui/tools.svg"),
+        ];
+        let nav_item = |page: Page, icon| {
+            let selected = active == page;
+            let color = if selected { p.accent } else { p.text };
+            Button::new(page.title()).ghost().rounded_md()
+                .when(compact, |item| item.px_2().h(px(36.)))
+                .when(!compact, |item| item.w_full().h(px(42.)).justify_start().px_3())
+                .when(selected, |item| item.bg(p.selected)
+                    .when(compact, |item| item.border_b_2())
+                    .when(!compact, |item| item.border_l_2())
+                    .border_color(p.accent))
+                .child(div().flex().items_center().gap_3().text_color(color)
+                    .when(!compact, |row| row.child(glyph(icon, if selected { color } else { p.muted }, 21.)))
+                    .child(div().when(selected, |label| label.font_weight(FontWeight::SEMIBOLD)).child(page.title())))
+                .on_click(cx.listener(move |ui, _, _, cx| ui.open_section(page, cx)))
+        };
+        let theme_action = if self.appearance.is_light() { "切换深色" } else { "切换浅色" };
+        let theme = Button::new("quick-appearance").ghost().compact().tooltip(theme_action)
+            .when(!compact, |button| button.w_full().justify_start().px_3())
+            .child(glyph("game-ui/appearance.svg", p.muted, 19.))
+            .when(!compact, |button| button.child(div().text_sm().text_color(p.muted).child(theme_action)))
+            .on_click(cx.listener(|ui, _, win, cx| {
+                use crate::appearance::Appearance;
+                let next = if ui.appearance.is_light() { Appearance::DeepSea } else { Appearance::Daylight };
+                ui.apply_appearance(next, win, cx);
+            }));
+
+        let nav = div().id("navigation").flex_none().flex().gap_1().bg(p.panel).border_color(p.surface);
+        nav.when(compact, |nav| nav.flex_wrap().items_center().px_2().py_1().border_b_1())
+            .when(!compact, |nav| nav.w(px(188.)).flex_col().p_3().border_r_1().overflow_y_scroll()
+                .child(div().flex().items_center().gap_2().px_1().pt_2().pb_4().mb_2()
+                    .border_b_1().border_color(p.surface)
+                    .child(div().size(px(27.)).flex_none().flex().items_center().justify_center()
+                        .rounded_md().bg(p.primary).child(glyph("game-ui/brand.svg", p.on_primary, 21.)))
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("DoctorateNext"))))
+            .children(sections.map(|(page, icon)| nav_item(page, icon)))
+            .when(!compact, |nav| nav.child(div().flex_1().min_h(px(16.)).mb_1()
+                .border_b_1().border_color(p.surface)))
+            .child(nav_item(Page::Settings, "game-ui/settings.svg"))
+            .when(compact, |nav| nav.child(div().flex_1()))
+            .child(theme)
+    }
+
     pub(crate) fn workspace_back(&mut self, cx: &mut Context<Self>) {
         let target = self.subpage_return.unwrap_or_else(|| self.page.section());
         if target == Page::Settings && self.subpage_return.is_none() {
@@ -212,10 +278,14 @@ impl Desktop {
         } else {
             target.title()
         };
-        div().flex().flex_none().items_center().gap_3().px_3().py_1()
+        div().flex().flex_none().items_center().gap_2().px_3().py_2()
             .border_b_1().border_color(p.surface)
-            .child(Button::new("back-tools").ghost().compact().label(format!("‹  返回{parent}"))
+            .child(Button::new("back-tools").ghost().compact().tooltip(format!("返回{parent}"))
+                .child(crate::game_ui::glyph("game-ui/back.svg", p.accent, 16.))
+                .child(div().text_sm().text_color(p.accent).child(parent))
                 .on_click(cx.listener(|ui, _, _, cx| ui.workspace_back(cx))))
+            .child(div().w(px(1.)).h(px(14.)).bg(p.border))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.page.title()))
             .when(matches!(self.page, Page::Solve | Page::Planner | Page::Releases), |row| {
                 row.when_some(self.releases.get(self.selected), |row, release| {
                     row.child(div().flex_1().min_w_0().truncate().text_right().text_xs()
@@ -230,7 +300,7 @@ impl Desktop {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("玩法工具"))
+            .child(page_title("玩法工具"))
             .child(
                 div().grid().grid_cols(columns).gap_3().children([
                     ("tool-battle", "战斗求解", "选择关卡，配置演习任务", "game-ui/battle.svg", Page::Solve),
@@ -399,25 +469,16 @@ impl Desktop {
     }
 
     fn task_bar(&self, log_height: gpui::Pixels, cx: &mut Context<Self>) -> gpui::Div {
-        let relevant = self.tasks.busy() || self.tasks.origin.is_none_or(|page| page == self.page);
-        let status = if !relevant || self.tasks.status.is_empty() {
-            "当前没有运行中的任务"
-        } else {
-            &self.tasks.status
-        };
-        let label = self
-            .tasks
-            .origin
-            .filter(|_| relevant)
-            .map(Page::title)
-            .unwrap_or("运行状态");
+        let p = self.appearance.palette();
+        let status = &self.tasks.status;
+        let label = self.tasks.origin.map(Page::title).unwrap_or("运行状态");
         div()
             .flex_none()
             .flex()
             .flex_col()
-            .bg(self.appearance.palette().panel)
+            .bg(p.panel)
             .border_t_1()
-            .border_color(self.appearance.palette().border)
+            .border_color(p.border)
             .child(
                 div()
                     .flex()
@@ -428,15 +489,16 @@ impl Desktop {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_sm()
-                            .text_color(self.appearance.palette().muted)
+                            .rounded_md().px_2().py_1()
+                            .bg(p.surface).text_xs().font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
                             .child(label),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .truncate()
+                            .text_sm().line_clamp(2)
                             .child(status.to_owned()),
                     )
                     .when(self.tasks.can_cancel(), |bar| {
@@ -459,7 +521,7 @@ impl Desktop {
                                 "任务详情"
                             },
                             false,
-                            relevant,
+                            true,
                         )
                         .on_click(cx.listener(|ui, _, _, cx| {
                             ui.task_details = !ui.task_details;
@@ -467,12 +529,12 @@ impl Desktop {
                         })),
                     ),
             )
-            .when(self.task_details && relevant, |bar| {
+            .when(self.task_details, |bar| {
                 bar.child(
                     div()
                         .id("task-log")
                         .max_h(log_height)
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .px_4()
                         .pb_3()
                         .flex()
@@ -482,7 +544,7 @@ impl Desktop {
                         .children(self.tasks.lines.iter().map(|line| {
                             div()
                                 .text_sm()
-                                .text_color(self.appearance.palette().muted)
+                                .text_color(p.muted)
                                 .child(line.clone())
                         }))
                         .when(self.tasks.directory.is_some(), |log| {
@@ -527,88 +589,7 @@ impl Render for Desktop {
         let viewport = window.viewport_size();
         let compact = viewport.width < px(770.);
         let p = self.appearance.palette();
-        let nav_item = |page: Page, icon: &'static str| {
-            let active = back_target.section() == page;
-            div()
-                .rounded_md()
-                .when(compact, |row| row.border_b_2())
-                .when(!compact, |row| row.border_l_2())
-                .border_color(p.panel)
-                .when(active, |row| row.bg(p.selected).border_color(p.accent))
-                .child(
-                    Button::new(page.title())
-                        .ghost()
-                        .justify_start()
-                        .when(compact, |button| button.px_2())
-                        .when(!compact, |button| button.w_full().h(px(40.)).px_3())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .text_color(if active { p.accent } else { p.text })
-                                .when(active, |label| label.font_weight(FontWeight::SEMIBOLD))
-                                .when(!compact, |label| {
-                                    let color = if active { p.accent } else { p.muted };
-                                    label.child(crate::game_ui::glyph(icon, color, 20.))
-                                })
-                                .child(page.title()),
-                        )
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            if page == Page::SaveLibrary {
-                                ui.open_save_overview(cx);
-                            } else {
-                                ui.navigate(page, cx);
-                            }
-                        })),
-                )
-        };
-        let theme_action = if self.appearance.is_light() { "切换深色" } else { "切换浅色" };
-        let sidebar = div()
-            .id("navigation")
-            .flex_none()
-            .flex()
-            .p_3()
-            .gap_1()
-            .bg(p.panel)
-            .border_color(p.border)
-            .when(compact, |nav| nav.flex_wrap().items_center().border_b_1().px_2().py_1())
-            .when(!compact, |nav| nav.w(px(184.)).flex_col().border_r_1().overflow_y_scroll())
-            .when(!compact, |nav| nav.child(
-                div()
-                    .px_2()
-                    .pt_2().pb_4().mb_2()
-                    .border_b_1().border_color(p.surface)
-                    .whitespace_nowrap().text_lg().font_weight(FontWeight::BOLD)
-                    .child("DoctorateNext"),
-            ))
-            .children([
-                nav_item(Page::Launch, "game-ui/play.svg"),
-                nav_item(Page::SaveLibrary, "game-ui/save.svg"),
-                nav_item(Page::Official, "game-ui/operator.svg"),
-                nav_item(Page::History, "game-ui/history.svg"),
-                nav_item(Page::Tools, "game-ui/tools.svg"),
-            ])
-            .when(!compact, |nav| nav.child(div().flex_1().min_h(px(12.)).mb_2()
-                .border_b_1().border_color(p.surface)))
-            .child(nav_item(Page::Settings, "game-ui/settings.svg"))
-            .child(
-                Button::new("quick-appearance").ghost().tooltip(theme_action)
-                    .when(compact, |button| button.px_2())
-                    .when(!compact, |button| button.w_full().justify_start().px_3())
-                    .child(div().flex().items_center().gap_3().text_sm().text_color(p.muted)
-                        .when(!compact, |row| row.child(crate::game_ui::glyph("game-ui/appearance.svg", p.muted, 20.)))
-                        .child(theme_action))
-                .on_click(cx.listener(|ui, _, win, cx| {
-                    use crate::appearance::Appearance;
-                    let next = if ui.appearance.is_light() {
-                        Appearance::DeepSea
-                    } else {
-                        Appearance::Daylight
-                    };
-                    ui.apply_appearance(next, win, cx);
-                })),
-            );
+        let sidebar = self.navigation(back_target.section(), viewport.width, cx);
         let managed = matches!(
             self.page,
             Page::Server | Page::Backups | Page::SaveLibrary | Page::Releases | Page::Settings
