@@ -1,6 +1,41 @@
 function DTNEXT_UI_BATTLE(M,U,C,pages)
   local box,make_image,label,button,tint,clock,text,active,restyle=U.box,U.make_image,U.label,U.button,U.tint,U.clock,U.text,U.active,U.restyle
   local manager,compact=C.manager,C.compact
+  local groups={
+    {id='control',label='战斗控制与相机',sources={'battle-tools','battle-camera'}},
+    {id='enemy',label='敌方血量与详情',sources={'enemy-hp','enemy-inspector'}},
+    {id='records',label='统计、存档与采集',sources={'battle-stats','battle-buffs','battle-timeline','battle-truth'}},
+    {id='rng',label='随机序列设置',sources={'battle-rng'}},
+    {id='deploy',label='训练 · 费用与部署',sources={'battle-training'},training=true},
+    {id='formation',label='训练 · 重复部署与编队',training=true,
+      keys={'cloneSupport','allowDuplicates','formationSourceSlot','formationCopy'}},
+    {id='operators',label='训练 · 干员与技能',training=true,
+      keys={'noSp','autoSkill','godMode','atkPercent','attackSpeedPercent','infiniteAmmo'}},
+    {id='targeting',label='训练 · 索敌与清场',training=true,
+      keys={'devourEnemies','globalRange','airTargeting','trueAoe'}},
+    {id='actions',label='训练 · 战场操作',training=true,
+      keys={'retreatAll','healAll','buffUnit','spawnEnemy','convertEnemy'}},
+  }
+  local sourceGroup,trainingGroup={},{}
+  for _,group in ipairs(groups) do
+    for _,source in ipairs(group.sources or {}) do sourceGroup[source]=group.id end
+    for _,key in ipairs(group.keys or {}) do trainingGroup[key]=group.id end
+  end
+  local function settingsFor(settings)
+    local rows,group={},M.battleGroup
+    if not group then return rows end
+    for _,row in ipairs(settings) do
+      local training=row.source=='battle-training'
+      local id=(training and trainingGroup[row.sourceKey]) or sourceGroup[row.source] or 'control'
+      if id==group.id or (training and row.sourceKey=='enabled' and group.training) then
+        rows[#rows+1]=row
+      end
+    end
+    return rows
+  end
+  local function selectGroup(group)
+    M.battleGroup=group; M.optionPage=0; M.feedback=nil; M.dirty=true; M.nextRefresh=0
+  end
   function M:RefreshRng()
     if not M.visible or M.selected~='battle' or not M.rngView or clock()<M.nextRng then return end
     M.nextRng=clock()+1
@@ -35,8 +70,9 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
     M.nextRng=0; M.dirty=true; M.nextRefresh=0
   end
   function M:PaintRng(show)
-    active(M.rngToggle.go,M.selected=='battle')
-    text(M.rngToggle.label,show and '战斗设置' or '随机序列')
+    local group=M.battleGroup
+    active(M.rngToggle.go,M.selected=='battle' and (not group or group.id=='rng'))
+    text(M.rngToggle.label,show and (group and '‹  随机序列设置' or '‹  设置分组') or '随机序列')
     for _,target in ipairs({M.rngSummaryText,M.rngStateText,M.rngLeftText,M.rngRightText}) do active(target.gameObject,show) end
     active(M.rngDetailBox.gameObject,show)
     local cache=M.rngCache or {}
@@ -70,16 +106,35 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
     else left[1]=compact(M.rngError or cache.message or '请启用战斗辅助与随机序列查看。',180) end
     text(M.rngLeftText,table.concat(left,string.char(10))); text(M.rngRightText,table.concat(right,string.char(10)))
   end
-  local function reset() M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0 end
+  local function reset() M.battleGroup=nil; M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0 end
   reset()
   pages:register('battle',{
     watermark='COMBAT',section='MODULE  ·  作战',reset=reset,
+    settingsFor=settingsFor,allowReset=function() return not M.battleGroup end,
+    optionCaption=function() return '本组' end,
+    descriptionFor=function()
+      local group=M.battleGroup
+      if not group then return '选择要调整的设置分组。' end
+      if group.training then return group.label..'　·　各训练分组共用「启用战斗训练功能」开关。' end
+      if group.id=='control' then return group.label..'　·　按键绑定可在「快捷键设置」中更改。' end
+      return group.label
+    end,
     modeDescription='假定后续使用同一流、同一方法；PRD 与具体技能不适用。恢复只回退 RNG，不回退战场；修改需暂停并允许修改。',
-    fields={'rngSummaryText','rngStateText','rngLeftText','rngRightText','rngDetailBox'}, buttons={'rngButtons'},
+    fields={'rngSummaryText','rngStateText','rngLeftText','rngRightText','rngDetailBox','rngToggle','battleGroupBack'},
+    buttons={'rngButtons','battleGroupButtons'},
     active=function() return M.rngView end,
     build=function(X,CW,W,A)
+      M.battleGroupButtons={}
+      local width=(CW-12)/2
+      for i,group in ipairs(groups) do
+        local column=(i-1)%2
+        local y=256+math.floor((i-1)/2)*54
+        M.battleGroupButtons[i]=button('BattleGroup'..group.id,X+column*(width+12),y,width,46,group.label,
+          function() selectGroup(group) end,{align=A.MiddleLeft,pad=18})
+      end
+      M.battleGroupBack=button('BattleGroupBack',X,532,168,38,'‹  设置分组',function() selectGroup(nil) end,{size=15})
       M.rngToggle=button('RngMode',W-352,112,160,40,'随机序列',function()
-        M.rngView=not M.rngView; M.nextRng=0; M.rngFeedback=nil; M.dirty=true; M.nextRefresh=0
+        M.rngView=not M.rngView; M.nextRng=0; M.rngFeedback=nil; M.feedback=nil; M.dirty=true; M.nextRefresh=0
       end,{size=16})
       M.rngSummaryText=label('RngSummary',X,250,CW,26,13,'muted',A.MiddleLeft)
       M.rngDetailBox=box('RngDetailBox',X,282,CW,180,'terminal')
@@ -104,6 +159,9 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
       rngButton('rngPaste','导入剪贴板状态',X+482,532,230,true)
     end,
     paint=function(show,cfg,selected)
+      local group=M.battleGroup
+      for _,b in ipairs(M.battleGroupButtons) do active(b.go,selected and not show and not group) end
+      active(M.battleGroupBack.go,selected and not show and group~=nil)
       if show then M:RefreshRng() end
       M:PaintRng(show)
     end,
