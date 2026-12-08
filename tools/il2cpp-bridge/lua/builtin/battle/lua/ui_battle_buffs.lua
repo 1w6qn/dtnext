@@ -17,7 +17,7 @@ function DTNEXT_UI_BATTLE_BUFFS(M,U,C,pages)
   local function reset() M.buffFilter=1;M.buffOffset=0;M.buffMessage=nil end
   reset()
   pages:register('combat-buffs',{
-    name='入场增益',watermark='BUFFS',section='COMBAT  ·  入场效果',full=true,reset=reset,
+    name='入场增益',full=true,reset=reset,
     modeDescription='首次进入战斗时采样：全局效果、词条、本方编队与已在场干员。未部署干员不显示在场效果。',
     fields={'buffSummary','buffBox','buffTargets','buffDetails'},buttons={'buffButtons'},
     build=function(X,W,_,A)

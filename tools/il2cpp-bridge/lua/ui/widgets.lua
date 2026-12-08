@@ -81,17 +81,18 @@ local function bind(M)
     local show=not not value
     if target.activeSelf~=show then target:SetActive(show) end
   end
-  -- 罗德岛终端配色：近黑底、白字、黄色强调，蓝色为主操作，红色仅用于异常。
-  local PALETTE={bg={.071,.071,.071,.97},header={.035,.035,.035,1},sidebar={.094,.094,.094,1},
-    surface={.11,.11,.11,1},terminal={.043,.043,.043,1},control={.165,.165,.165,1},tab={.137,.137,.137,1},
-    line={.22,.22,.22,1},edge={.32,.32,.32,1},white={1,1,1,1},text={.88,.88,.88,1},muted={.60,.60,.60,1},
-    dim={.38,.38,.38,1},black={.05,.05,.05,1},yellow={1,.835,0,1},blue={0,.6,.87,1},blueEdge={.5,.83,1,1},
-    red={.92,.27,.24,1},watermark={1,1,1,.05},clear={0,0,0,0}}
+  local PALETTE={bg={.075,.086,.098,.98},header={.060,.071,.082,1},sidebar={.088,.101,.115,1},
+    surface={.118,.135,.151,1},terminal={.068,.080,.092,1},control={.185,.209,.23,1},tab={.131,.149,.166,1},
+    selection={.21,.24,.26,1},line={.20,.23,.25,1},edge={.31,.35,.38,1},white={.98,.99,1,1},
+    text={.88,.91,.93,1},muted={.66,.71,.75,1},dim={.51,.56,.60,1},black={.05,.06,.07,1},
+    yellow={1,.835,.18,1},blue={.40,.79,.98,1},blueFill={.09,.37,.52,1},blueEdge={.48,.8,.95,1},
+    red={1,.46,.41,1},clear={0,0,0,0}}
   local function tint(token)
     local c=PALETTE[token]; return color(c[1],c[2],c[3],c[4])
   end
-  local STYLES={normal={'control','text','edge'},primary={'blue','white','blueEdge'},light={'white','black','yellow'},
-    off={'control','muted','edge'},warn={'yellow','black','black'},tab={'tab','text','clear'},tabOn={'white','black','yellow'}}
+  local STYLES={normal={'control','text','edge'},primary={'blueFill','white','blueEdge'},light={'white','black','yellow'},
+    off={'tab','muted','clear'},warn={'yellow','black','black'},tab={'tab','text','clear'},tabOn={'selection','white','yellow'},
+    nav={'clear','text','clear'},navOn={'selection','white','clear'}}
   local function restyle(b,style)
     if b.style==style then return end
     local s=STYLES[style]; b.style=style
@@ -108,13 +109,12 @@ local function bind(M)
   local function label(name,x,y,w,h,size,token,align,font)
     return make_text(name,M.panel.transform,0,1,x,-y,w,h,size,tint(token),align,font)
   end
-  -- 按钮底部 2px 色条是游戏按钮的标志性细节；opts: style/align/size/pad/font。
   local function button(name,x,y,w,h,caption,callback,opts)
     opts=opts or {}
     local image,rect=box(name,x,y,w,h,'control')
     local edge=make_image(name..'Edge',image.gameObject.transform,0,0,0,2,w,2,tint('edge'))
     local pad=opts.pad or 12
-    local labelText=make_text(name..'Label',image.gameObject.transform,0,1,pad,0,w-pad-12,h,opts.size or 16,tint('text'),
+    local labelText=make_text(name..'Label',image.gameObject.transform,0,1,pad,0,w-2*pad,h,opts.size or 16,tint('text'),
       opts.align or CS.UnityEngine.TextAnchor.MiddleCenter,opts.font)
     text(labelText,caption)
     local result={rect=rect,image=image,label=labelText,edge=edge,go=image.gameObject,callback=callback}

@@ -52,7 +52,7 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
         local icon=U.make_image('EnemyPortrait',parent,0,1,2,-1,24,24,U.tint('white'))
         icon.preserveAspect=true
         local align=CS.UnityEngine.TextAnchor
-        local mask=U.make_go('EnemyNameClip',parent)
+        local _,mask=U.make_go('EnemyNameClip',parent)
         U.place(mask,0,1,31,0,rw-81,25)
         mask.gameObject:AddComponent(typeof(CS.UnityEngine.UI.RectMask2D))
         local name=U.make_text('EnemyName',mask,0,1,0,0,rw-81,25,14,U.tint('text'),align.MiddleLeft)
