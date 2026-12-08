@@ -49,7 +49,9 @@ impl Desktop {
             let id = row.id.clone();
             tiles = tiles.child(
                 Button::new(("featured-history", i))
-                    .w(gpui::px(190.))
+                    .flex_basis(px(180.))
+                    .flex_grow()
+                    .min_w_0()
                     .h(gpui::px(75.))
                     .justify_start()
                     .disabled(self.tasks.busy())

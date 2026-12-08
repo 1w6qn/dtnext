@@ -491,6 +491,39 @@ impl Render for Desktop {
         let viewport = window.viewport_size();
         let compact = viewport.width < px(770.);
         let p = self.appearance.palette();
+        let nav_item = |page: Page, icon: &'static str| {
+            let active = back_target.section() == page;
+            div()
+                .rounded_md()
+                .when(compact, |row| row.border_b_2())
+                .when(!compact, |row| row.border_l_2())
+                .border_color(p.panel)
+                .when(active, |row| row.bg(p.selected).border_color(p.accent))
+                .child(
+                    Button::new(page.title())
+                        .ghost()
+                        .justify_start()
+                        .when(!compact, |button| button.w_full())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(!compact, |label| {
+                                    let color = if active { p.accent } else { p.muted };
+                                    label.child(crate::game_ui::glyph(icon, color, 20.))
+                                })
+                                .child(page.title()),
+                        )
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if page == Page::SaveLibrary {
+                                ui.open_save_overview(cx);
+                            } else {
+                                ui.navigate(page, cx);
+                            }
+                        })),
+                )
+        };
         let sidebar = div()
             .id("navigation")
             .flex_none()
@@ -505,66 +538,17 @@ impl Render for Desktop {
                 div()
                     .px_2()
                     .py_3()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(p.accent).child("桌面控制台"))
                     .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
             ))
-            .children(
-                [Page::Launch, Page::SaveLibrary, Page::Official, Page::History, Page::Tools]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, page)| {
-                        let active = section == page;
-                        div()
-                            .rounded_md()
-                            .when(active, |row| {
-                                row.bg(p.selected).border_l_2().border_color(p.accent)
-                            })
-                            .child(
-                                Button::new(page.title())
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .when(!compact, |label| label.child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(if active {
-                                                        p.accent
-                                                    } else {
-                                                        p.muted
-                                                    })
-                                                    .child(format!("{:02}", index + 1)),
-                                            ))
-                                            .child(page.title()),
-                                    )
-                                    .ghost()
-                                    .justify_start()
-                                    .when(!compact, |button| button.w_full())
-                                    .on_click(
-                                        cx.listener(move |ui, _, _, cx| {
-                                            if page == Page::SaveLibrary {
-                                                ui.open_save_overview(cx);
-                                            } else {
-                                                ui.navigate(page, cx);
-                                            }
-                                        }),
-                                    ),
-                            )
-                    }),
-            )
+            .children([
+                nav_item(Page::Launch, "game-ui/play.svg"),
+                nav_item(Page::SaveLibrary, "game-ui/save.svg"),
+                nav_item(Page::Official, "game-ui/operator.svg"),
+                nav_item(Page::History, "game-ui/history.svg"),
+                nav_item(Page::Tools, "game-ui/tools.svg"),
+            ])
             .when(!compact, |nav| nav.child(div().flex_1().min_h(px(12.))))
-            .child(
-                Button::new("settings")
-                    .label("设置")
-                    .ghost()
-                    .justify_start()
-                    .when(section == Page::Settings, |b| b.primary())
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Settings, cx))),
-            )
+            .child(nav_item(Page::Settings, "game-ui/settings.svg"))
             .child(
                 button(
                     "quick-appearance",
@@ -643,9 +627,10 @@ impl Render for Desktop {
                             .filter(|_| matches!(self.page, Page::Solve | Page::Planner | Page::Releases)), |row, r| {
                             row.child(
                                 div()
-                                    .min_w(px(0.))
+                                    .flex_1()
+                                    .min_w(px(160.))
                                     .text_sm()
-                                    .text_color(self.appearance.palette().muted)
+                                    .text_color(p.muted)
                                     .child(format!("PC {} · {}", r.client, r.assets)),
                             )
                         }),
