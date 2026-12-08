@@ -30,6 +30,7 @@
     <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v13m-4-4 4 4 4-4M4 16v5h16v-5"/></symbol>
     <symbol id="icon-clear" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/></symbol>
     <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-catalog" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-3H3zm18 0h-6a3 3 0 0 0-3 3v14a4 4 0 0 1 4-3h5z"/></symbol>
   </svg>
 
   <main class="login" id="loginPanel" hidden>
@@ -65,7 +66,7 @@
       <nav class="navigation" aria-label="管理功能">
         <a href="#overview" data-page="overview" title="运行概览" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg><span>运行概览</span></a>
         <a href="#players" data-page="players" title="玩家管理"><svg class="icon" aria-hidden="true"><use href="#icon-players"/></svg><span>玩家管理</span></a>
-        <a href="#catalog" data-page="catalog" title="游戏内容"><svg class="icon" aria-hidden="true"><use href="#icon-brand"/></svg><span>游戏内容</span></a>
+        <a href="#catalog" data-page="catalog" title="游戏内容"><svg class="icon" aria-hidden="true"><use href="#icon-catalog"/></svg><span>游戏内容</span></a>
         <a href="#system" data-page="system" title="服务诊断"><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>服务诊断</span></a>
         <a href="#capture" data-page="capture" title="请求抓包"><svg class="icon" aria-hidden="true"><use href="#icon-activity"/></svg><span>请求抓包</span></a>
       </nav>
@@ -173,7 +174,7 @@
             </section>
 
             <aside class="panel detail" id="detailPanel" aria-labelledby="playerDetailTitle" hidden>
-              <div class="panel-head"><h2 id="playerDetailTitle" tabindex="-1">玩家详情</h2><button class="icon-button" type="button" id="closePlayerBtn" aria-label="关闭玩家详情" title="关闭详情"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+              <div class="panel-head"><h2 id="playerDetailTitle" tabindex="-1">玩家详情</h2><button class="detail-close" type="button" id="closePlayerBtn" aria-label="关闭玩家详情，返回列表" title="关闭玩家详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
               <div class="detail-body">
                 <dl class="detail-meta">
                   <dt>UID</dt><dd class="mono" id="detailUid">—</dd>
@@ -185,7 +186,7 @@
                   <p class="muted" id="luaGrantStatus" role="status"></p>
                   <input id="luaGrantCode" type="text" readonly autocomplete="off" aria-label="Lua 控制台一次性授权码" hidden>
                 </div>
-                <form id="buildingFastForward" class="module-switch actions" hidden>
+                <form id="buildingFastForward" class="player-action actions" hidden>
                   <label for="buildingDelta">基建快进（秒）</label>
                   <input id="buildingDelta" type="number" min="1" max="86400" step="1" value="3600" required>
                   <button type="submit" id="buildingFastForwardButton">预览快进</button>
@@ -207,8 +208,8 @@
               <button class="primary" type="submit" id="backupCreate">创建备份</button>
             </form>
             <p id="backupStatus" class="muted module-hint" role="status"></p>
-            <div class="table-scroll">
-              <table aria-label="玩家备份"><thead><tr><th>备注</th><th>创建时间</th><th>大小</th><th>操作</th></tr></thead><tbody id="backupRows"></tbody></table>
+            <div class="table-scroll" role="region" aria-labelledby="backupTitle" tabindex="0">
+              <table class="backup-table" aria-label="玩家备份"><thead><tr><th scope="col">备注</th><th scope="col">创建时间</th><th scope="col">大小</th><th scope="col">操作</th></tr></thead><tbody id="backupRows"></tbody></table>
             </div>
           </section>
 
@@ -267,7 +268,7 @@
                 </select>
                 <button type="submit">筛选</button>
               </form>
-              <div class="table-scroll">
+              <div class="table-scroll" role="region" aria-labelledby="captureListTitle" tabindex="0">
                 <table class="capture-table" aria-labelledby="captureListTitle">
                   <thead><tr><th scope="col">序号</th><th scope="col" class="wide-col">来源</th><th scope="col" class="wide-col">时间</th><th scope="col">方法</th><th scope="col">路径</th><th scope="col">状态</th><th scope="col" class="wide-col number">耗时</th><th scope="col" class="wide-col number">请求 / 响应</th></tr></thead>
                   <tbody id="captureRows"><tr><td colspan="8" class="empty-cell">正在读取抓包记录…</td></tr></tbody>
@@ -276,7 +277,7 @@
             </section>
 
             <aside class="panel detail" id="captureDetail" aria-labelledby="captureDetailTitle" hidden>
-              <div class="panel-head"><h2 id="captureDetailTitle" tabindex="-1">请求详情 <span class="muted mono" id="captureSeq"></span></h2><button class="icon-button" type="button" id="closeCaptureBtn" aria-label="关闭请求详情" title="关闭详情"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+              <div class="panel-head"><h2 id="captureDetailTitle" tabindex="-1">请求详情 <span class="muted mono" id="captureSeq"></span></h2><button class="detail-close" type="button" id="closeCaptureBtn" aria-label="关闭请求详情，返回列表" title="关闭请求详情，返回列表"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg><span>返回列表</span></button></div>
               <div class="detail-body">
                 <dl class="detail-meta">
                   <dt>来源</dt><dd id="captureOrigin">—</dd>
@@ -299,44 +300,45 @@
         </section>
         <section id="catalog" class="page" aria-labelledby="catalogTitle" hidden>
           <div class="page-head">
-            <div><h1 id="catalogTitle" tabindex="-1">游戏内容</h1><p class="muted">查看当前内容包，不修改正在运行的配置</p></div>
+            <div><h1 id="catalogTitle" tabindex="-1">游戏内容</h1><p class="muted">当前服务使用的内容包</p></div>
           </div>
           <div class="panel module-panel">
-            <div class="module-switch actions" role="group" aria-label="内容分类">
+            <div class="catalog-categories" role="group" aria-label="内容分类">
               <button type="button" data-catalog="activities" aria-pressed="true">活动</button>
               <button type="button" data-catalog="pools" aria-pressed="false">寻访</button>
               <button type="button" data-catalog="items" aria-pressed="false">物品</button>
             </div>
-            <form id="catalogSearch" class="module-switch actions" role="search">
-              <label for="catalogQuery">搜索</label>
-              <input id="catalogQuery" type="search" maxlength="100" placeholder="名称、ID 或类型">
-              <button type="submit">查询</button>
+            <form id="catalogSearch" class="toolbar" role="search">
+              <label class="search-field"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="catalogQuery" type="search" maxlength="100" aria-label="搜索内容目录" placeholder="名称、ID 或类型"></label>
+              <button class="primary" type="submit">查询</button>
             </form>
             <p id="catalogMeta" class="muted module-hint" role="status"></p>
-            <div class="table-scroll">
-              <table aria-label="内容目录">
+            <div class="table-scroll" role="region" aria-label="内容目录" tabindex="0">
+              <table class="catalog-table" aria-label="内容目录">
                 <thead><tr id="catalogColumns"></tr></thead>
                 <tbody id="catalogRows"></tbody>
               </table>
             </div>
-            <div class="module-switch actions">
-              <button type="button" id="catalogPrev" disabled>上一页</button>
-              <button type="button" id="catalogNext" disabled>下一页</button>
+            <div class="catalog-footer actions">
+              <button type="button" id="catalogPrev" disabled>上一页</button><button type="button" id="catalogNext" disabled>下一页</button>
             </div>
           </div>
         </section>
 
         <section id="system" class="page" aria-labelledby="systemTitle" hidden>
           <div class="page-head">
-            <div><h1 id="systemTitle" tabindex="-1">服务诊断</h1><p class="muted">查看脱敏的管理配置与分片运行指标</p></div>
-            <button type="button" id="systemRefresh">刷新</button>
+            <div><h1 id="systemTitle" tabindex="-1">服务诊断</h1><p id="systemStatus" class="muted" role="status"></p></div>
+            <button type="button" id="systemRefresh"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新</button>
           </div>
-          <div class="panel module-panel">
-            <div class="panel-head"><h2>管理配置</h2></div>
-            <dl id="systemConfig" class="module-fields"></dl>
-            <div class="panel-head"><h2>分片指标</h2></div>
-            <dl id="systemMetrics" class="module-fields"></dl>
-            <p id="systemStatus" class="muted module-hint" role="status"></p>
+          <div class="system-grid">
+            <section class="panel">
+              <div class="panel-head"><h2>管理配置</h2></div>
+              <dl id="systemConfig" class="module-fields"></dl>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><h2>分片指标</h2></div>
+              <dl id="systemMetrics" class="module-fields"></dl>
+            </section>
           </div>
         </section>
 
