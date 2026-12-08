@@ -1,5 +1,5 @@
 //! Cached plugin settings; disk writes occur only on explicit edits.
-use super::config_schema::{self as schema, FORMAT, GROUPS};
+use super::config_schema::{self as schema, BATTLE_CHILDREN, FORMAT, GROUPS};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -28,7 +28,12 @@ pub fn describe_schema() -> Value {
     let hotkeys=Value::Object(super::hotkeys::DEFINITIONS.iter().map(|&(key,default,_)|(
         key.into(),json!({"type":"hotkey","default":default,"required":super::hotkeys::required(key)})
     )).collect());
-    assemble(schema::Field::describe, hotkeys)
+    let mut rules = assemble(schema::Field::describe, hotkeys);
+    rules["battleChildren"] = BATTLE_CHILDREN
+        .iter()
+        .map(|&(id, key)| json!({"id": id, "enabledKey": key}))
+        .collect();
+    rules
 }
 
 fn normalize(id: &str, key: &str, value: &Value) -> Result<Value> {
@@ -91,20 +96,15 @@ impl Store {
     }
     fn reset(&mut self, id: &str) -> Result<Value> {
         let mut candidate = self.data.clone();
+        let mut default_config = defaults();
         *section(&mut candidate, id).context("未知插件")? =
-            section(&mut defaults(), id).context("未知插件")?.clone();
+            section(&mut default_config, id).context("未知插件")?.take();
         if id == "battle" {
-            for child in [
-                "enemy-hp",
-                "battle-tools",
-                "enemy-inspector",
-                "battle-truth",
-                "battle-training",
-                "battle-rng",
-                "battle-camera",
-            ] {
-                *section(&mut candidate, child).unwrap() =
-                    section(&mut defaults(), child).unwrap().clone();
+            for &(child, _) in BATTLE_CHILDREN {
+                *section(&mut candidate, child).context("未知战斗子模块")? =
+                    section(&mut default_config, child)
+                        .context("缺少战斗子模块默认配置")?
+                        .take();
             }
         }
         self.commit(candidate)

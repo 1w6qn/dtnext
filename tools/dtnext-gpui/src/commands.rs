@@ -1,4 +1,4 @@
-use crate::{Desktop, Field, backend, history_key, path_text, reports::Report, tasks::TaskCommand};
+use crate::{Desktop, Field, backend, path_text, reports::Report, tasks::TaskCommand};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context};
 
@@ -161,11 +161,6 @@ impl Desktop {
                 if !self.launch.resource_pinned {
                     cmd.arg("-RequireInstalledResourceMatch");
                 }
-            }
-            if matches!(action, "enable-plugin" | "disable-plugin") {
-                let plugin = self.value(Field::PluginId, cx);
-                ensure!(history_key(&plugin), "请输入允许切换的内置插件 ID");
-                cmd.args(["-Plugin", &plugin]);
             }
             Ok(TaskCommand::mutation(
                 cmd,

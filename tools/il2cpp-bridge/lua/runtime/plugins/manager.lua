@@ -121,35 +121,43 @@ local rules
 M.config, M.message, rules = dtnext.config_get()
 assert(type(rules)=='table' and rules.version==M.config.version,'配置规范与桥版本不一致')
 M.message = M.message or '配置自动保存到 dtnext-plugins.json'
-M.battleChildren={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-camera','battle-stats','battle-buffs','battle-timeline'}
+M.battleChildren={}
+M.battleEnableKeys={}
+for i,child in ipairs(rules.battleChildren) do
+  M.battleChildren[i]=child.id
+  M.battleEnableKeys[child.id]=child.enabledKey
+end
 M.battleMap={}
 local function combat(key,label,source,sourceKey,extra)
   local setting=option(key,label,extra); setting.source=source; setting.sourceKey=sourceKey
   M.battleMap[key]=setting; return setting
 end
+local function battleToggle(source,label)
+  return combat(M.battleEnableKeys[source],label,source,'enabled')
+end
 for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
-  combat('hpEnabled','显示敌方血量','enemy-hp','enabled'),
+  battleToggle('enemy-hp','显示敌方血量'),
   combat('fontSize','血量字号','enemy-hp','fontSize',{unit=' px'}),
   combat('scanIntervalMs','发现新血条','enemy-hp','scanIntervalMs',{unit=' ms'}),
-  combat('controlsEnabled','战斗快捷键','battle-tools','enabled'),
+  battleToggle('battle-tools','战斗快捷键'),
   combat('showTime','嵌入式计时与控制栏','battle-tools','showTime'),
   combat('allow3x','允许三倍速快捷键','battle-tools','allow3x'),
   combat('allow16x','允许十六倍速快捷键','battle-tools','allow16x'),
-  combat('cameraEnabled','自由相机（F10 切换；Home 复位）','battle-camera','enabled'),
+  battleToggle('battle-camera','自由相机（F10 切换；Home 复位）'),
   combat('cameraSpeedPercent','自由相机灵敏度','battle-camera','cameraSpeedPercent',{unit='%'}),
-  combat('inspectorEnabled','快捷键＋左键查看敌人','enemy-inspector','enabled'),
+  battleToggle('enemy-inspector','快捷键＋左键查看敌人'),
   combat('showRoute','预览移动路线','enemy-inspector','showRoute'),
   combat('highlight','青色标记选中敌人','enemy-inspector','highlight'),
   combat('refreshMs','敌人信息刷新','enemy-inspector','refreshMs',{unit=' ms'}),
   combat('inspectorPosition','敌方详情位置','enemy-inspector','position',{labels={['right-top']='右上',['left-top']='左上',['right-middle']='右侧居中',['left-middle']='左侧居中'}}),
-  combat('statsEnabled','统计战斗伤害及治疗','battle-stats','enabled'),
-  combat('buffsEnabled','显示入场增益和词条','battle-buffs','enabled'),
-  combat('timelineEnabled','启用帧存档','battle-timeline','enabled'),
-  combat('recordingEnabled','采集战斗 JSONL','battle-truth','enabled'),
+  battleToggle('battle-stats','统计战斗伤害及治疗'),
+  battleToggle('battle-buffs','显示入场增益和词条'),
+  battleToggle('battle-timeline','启用帧存档'),
+  battleToggle('battle-truth','采集战斗 JSONL'),
   combat('snapshots','采集单位快照','battle-truth','snapshots'),
   combat('tickInterval','快照间隔','battle-truth','tickInterval',{unit=' tick'}),
   combat('maxUnits','快照单位上限','battle-truth','maxUnits',{unit=' 个'}),
-  combat('trainingEnabled','启用战斗训练功能','battle-training','enabled'),
+  battleToggle('battle-training','启用战斗训练功能'),
   combat('zeroCost','零费用','battle-training','zeroCost'),
   combat('zeroDeployCount','零部署数占用','battle-training','zeroDeployCount'),
   combat('deployAnywhere','随处部署','battle-training','deployAnywhere'),
@@ -178,7 +186,7 @@ for _,def in ipairs(M.catalog) do if def.id=='battle' then def.settings={
   combat('allowDuplicates','允许重复干员（含编队）','battle-training','allowDuplicates'),
   combat('formationSourceSlot','编队复制来源槽','battle-training','formationSourceSlot',{unit=' 号槽'}),
   combat('formationCopy','复制指定槽干员到空位','battle-training','formationCopy',{type='action'}),
-  combat('rngEnabled','启用随机序列查看','battle-rng','enabled'),
+  battleToggle('battle-rng','启用随机序列查看'),
   combat('rngStream','随机数流','battle-rng','rngStream',{labels={['important']='重要流',['trivial']='次要流'}}),
   combat('rngMode','序列预测调用方式','battle-rng','rngMode',{labels={['double']='原始 NextDouble',['value']='原生 Value',['dice']='原生 Dice 概率判定',['range']='整数区间 [下限,上限)'}}),
   combat('rngCount','连续预测调用次数','battle-rng','rngCount',{unit=' 次'}),
@@ -223,8 +231,7 @@ local maaActions={maaImport=true,maaImportText=true,maaFile=true,maaStart=true,m
   maaThemeSave=true,maaThemeCopy=true,maaThemeStart=true,maaThemeStatus=true,maaThemeStop=true,
   maaRecruitPreview=true,maaRecruitBatchPreview=true,maaRecruitBatchStart=true,maaRecruitBatchStop=true,maaRecruitCopy=true,maaMallCopy=true,maaMallStop=true,maaCreditClaim=true,maaCreditVisit=true,maaCreditStop=true,maaInfrastProducts=true,maaInfrastOrders=true,maaInfrastTrust=true,maaInfrastStop=true,maaCopyDepot=true,maaCopyOperBox=true,maaCopyOperProgress=true}
 function M:IsBattleChild(id)
-  for _,child in ipairs(self.battleChildren) do if child==id then return true end end
-  return false
+  return self.battleEnableKeys[id]~=nil
 end
 function M:Get(id)
   if id=='ui' then return self.config.ui end
@@ -311,8 +318,7 @@ function M:Action(id,key,payload)
     return success,self.message
   end
   local cfg=self:Get('battle')
-  local enableKeys={['battle-rng']='rngEnabled',['battle-training']='trainingEnabled'}
-  local enabled=cfg[enableKeys[setting.source] or '']
+  local enabled=cfg[self.battleEnableKeys[setting.source]]
   if not cfg.enabled or not enabled or not plugin or not plugin.enabled then
     self.message=setting.source=='battle-rng' and '请先启用战斗辅助与随机序列查看'
       or '请先启用战斗辅助与战斗训练功能'

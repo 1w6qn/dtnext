@@ -1,11 +1,9 @@
 -- One lifecycle and catalog entry; legacy sections retain their saved options.
 local B=DTNEXT_BATTLE
 local M={name='battle',enabled=false,intervalMs=100,nextRun={},frameChildren={}}
-local ids={'enemy-hp','battle-tools','enemy-inspector','battle-truth','battle-training','battle-rng','battle-camera','battle-stats','battle-buffs','battle-timeline'}
-local flags={'hpEnabled','controlsEnabled','inspectorEnabled','recordingEnabled','trainingEnabled','rngEnabled','cameraEnabled','statsEnabled','buffsEnabled','timelineEnabled'}
 function M:refreshFrames()
   self.frameChildren={}; self.needsInput=false
-  for _,id in ipairs(ids) do
+  for _,id in ipairs(DTNEXT_MANAGER.battleChildren) do
     local child=DTNEXT_PLUGINS[id]
     if child and child.enabled and child.frame and (not child.wantsFrame or child:wantsFrame()) then
       self.frameChildren[#self.frameChildren+1]=child
@@ -15,11 +13,11 @@ function M:refreshFrames()
 end
 function M:configure(options)
   self.options=options; self.error=nil
-  for i,id in ipairs(ids) do
+  for _,id in ipairs(DTNEXT_MANAGER.battleChildren) do
     local child=DTNEXT_PLUGINS[id]
     if child then
       child:configure(options)
-      if self.enabled and options[flags[i]] then
+      if self.enabled and options[DTNEXT_MANAGER.battleEnableKeys[id]] then
         if not child.enabled then child:enable() end
       elseif child.enabled or child.installed then child:disable() end
       if child.error then self.error=id..': '..tostring(child.error) end
@@ -32,7 +30,7 @@ function M:disable()
   self.enabled=false
   if DTNEXT_CLIENT_SOLVER then DTNEXT_CLIENT_SOLVER.stop() end
   if DTNEXT_BATTLE_VIDEO then DTNEXT_BATTLE_VIDEO:stop('战斗插件已停用') end
-  for _,id in ipairs(ids) do
+  for _,id in ipairs(DTNEXT_MANAGER.battleChildren) do
     local child=DTNEXT_PLUGINS[id]
     if child and (child.enabled or child.installed) then child:disable() end
   end
@@ -55,7 +53,7 @@ function M:frame(input)
 end
 function M:update()
   local now=B.clock()
-  for _,id in ipairs(ids) do
+  for _,id in ipairs(DTNEXT_MANAGER.battleChildren) do
     local child=DTNEXT_PLUGINS[id]
     if child and child.enabled and child.update and now>=(self.nextRun[id] or 0) then
       local config=DTNEXT_MANAGER:Get(id) or {}
@@ -65,7 +63,7 @@ function M:update()
     end
   end
   self.error=nil
-  for _,id in ipairs(ids) do
+  for _,id in ipairs(DTNEXT_MANAGER.battleChildren) do
     local child=DTNEXT_PLUGINS[id]
     if child and (child.enabled or child.installed) and child.error then self.error=id..': '..tostring(child.error) end
   end
