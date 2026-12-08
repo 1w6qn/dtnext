@@ -52,7 +52,7 @@ function DTNEXT_UI_BATTLE_TIMELINE(M,U,C,pages)
   local fields={'frameSummary','frameStatus','frameList','frameEmpty','framePage','framePreviewBox',
     'framePreviewText','frameCaption'}
   pages:register('combat-timeline',{
-    name='帧存档',watermark='FRAME SAVE',section='COMBAT  ·  帧存档',full=true,reset=reset,
+    name='帧存档',full=true,reset=reset,
     description='本机单人演习内保存和读取指定帧。离开本场后不保留。',
     fields=fields,buttons={'frameRows','frameControls'},
     build=function(X,W,_,A)

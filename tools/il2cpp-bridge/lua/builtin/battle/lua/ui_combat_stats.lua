@@ -27,7 +27,7 @@ function DTNEXT_UI_COMBAT_STATS(M,U,C,pages)
   end
   reset()
   pages:register('combat-stats',{
-    name='输出统计',watermark='STATS',section='COMBAT  ·  战斗统计',full=true,reset=reset,
+    name='输出统计',full=true,reset=reset,
     modeDescription='切换整场或技能。技能按每次生效窗口分别统计；峰值按滑动 1 战斗秒。',
     fields={'combatStatSummary','combatStatBox','combatStatNames','combatStatDamage','combatStatHeal'},buttons={'combatStatButtons'},
     build=function(X,CW,_,A)

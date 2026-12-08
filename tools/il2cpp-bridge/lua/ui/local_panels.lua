@@ -22,7 +22,7 @@ function DTNEXT_UI_LOCAL(M,U,C,pages)
     M.dirty=true; M.nextRefresh=0
   end
   pages:register('local-panels',{
-    name='本地插件',watermark='LOCAL',section='PLUGINS  ·  本地插件',full=true,
+    name='本地插件',full=true,
     description='查看已显式加载的本地插件面板。安装或更新不会自动启用代码。',
     fields={'localPanelBox','localPanelTitle','localPanelText'},buttons={'localPanelButtons'},
     build=function(X,CW,W,A)

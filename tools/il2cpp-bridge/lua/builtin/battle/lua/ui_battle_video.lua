@@ -6,7 +6,7 @@ function DTNEXT_UI_BATTLE_VIDEO(M,U,C,pages)
     return ok and value or {error=tostring(value)}
   end
   pages:register('combat-video',{
-    name='作战视频',watermark='VIDEO',section='COMBAT  ·  作战视频',full=true,
+    name='作战视频',full=true,
     description='录制当前战斗或正在播放的原生录像，直接生成可播放的视频。',
     fields={'videoTitle','videoDetail','videoPath'},buttons={'videoControls'},
     reset=function()errorText=nil end,

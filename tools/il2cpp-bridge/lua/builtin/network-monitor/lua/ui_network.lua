@@ -160,7 +160,7 @@ function DTNEXT_UI_NETWORK(M,U,C,pages)
   local function reset() M.networkMode='records'; M.networkDetailSeq=nil; M.networkDetail=nil; M.nextNetwork=0 end
   reset()
   pages:register('network-monitor',{
-    watermark='NETWORK',section='MODULE  ·  网络',reset=reset,buttons={'networkRows'},
+    reset=reset,buttons={'networkRows'},
     fields={'networkSummaryText','networkDetailText','networkDetailBox'},
     active=function() return M.networkMode~='settings' end,
     build=function(X,CW,W,A)

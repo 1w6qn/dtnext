@@ -109,7 +109,7 @@ function DTNEXT_UI_BATTLE(M,U,C,pages)
   local function reset() M.battleGroup=nil; M.rngView=false; M.rngCache=nil; M.rngError=nil; M.rngFeedback=nil; M.nextRng=0 end
   reset()
   pages:register('battle',{
-    watermark='COMBAT',section='MODULE  ·  作战',reset=reset,
+    reset=reset,
     settingsFor=settingsFor,allowReset=function() return not M.battleGroup end,
     optionCaption=function() return '本组' end,
     descriptionFor=function()

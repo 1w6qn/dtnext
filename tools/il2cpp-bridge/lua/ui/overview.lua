@@ -1,6 +1,11 @@
 function DTNEXT_UI_OVERVIEW(M,U,C,pages)
   local box,make_image,make_text,label,button,tint,clock,text,active,restyle=U.box,U.make_image,U.make_text,U.label,U.button,U.tint,U.clock,U.text,U.active,U.restyle
   local automation,compact,fmtNumber,LOG_ROWS,manager=C.automation,C.compact,C.fmtNumber,C.logRows,C.manager
+  local homeColors={}
+  local function homeColor(field,token)
+    if homeColors[field]==token then return end
+    M[field].color=tint(token); homeColors[field]=token
+  end
   function M:RefreshHome()
     if not M.visible or M.selected~='home' then return end
     local now=clock(); if now<(M.nextHome or 0) then return end
@@ -37,11 +42,16 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
       elseif battle.playing then battleText='进行中'
       else battleText='准备中' end
     end
+    if M.pendingRecruit and now>=M.pendingRecruit.expiresAt then M.pendingRecruit=nil end
+    local available=recruit and recruit.available==true
+    local recruitText=available and
+      ('已选 '..#(recruit.selectedTagIds or {})..' 个标签 · '..tostring(recruit.durationSeconds or '—')..' 秒') or
+      compact(recruit and recruit.reason or '未打开',60)
+    if M.pendingRecruit then recruitText=recruitText..' · 待确认' end
     local left={
       '场景  '..compact(scene and scene.name or '读取中',60),
-      '战斗  '..battleText,
-      '公招  '..(recruit and recruit.available and ('界面打开 · 已选 '..#(recruit.selectedTagIds or {})..' / 时长 '..tostring(recruit.durationSeconds or '—')..' 秒') or '未打开'),
-      '服务  '..compact(serviceText,30),
+      '战斗  '..battleText..'     剧情  '..(M.storyQuick and '快速播放' or '正常播放'),
+      '公招  '..recruitText,
     }
     local run=M.runCurrent
     if run then
@@ -50,7 +60,8 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
         tostring(run.hp and run.hp.max or '—'),tostring(run.gold or '—'),tostring(run.zone and run.zone.key or '—'),
         M.runStale and ' · 上次' or '')
     end
-    local alertText='提醒  数据未就绪'
+    text(M.homeLeft,table.concat(left,'\n'))
+    local alertText='正在读取待办'
     local actionable=false
     if alert and alert.available then
       local parts={}; local rec=alert.recruit or {}
@@ -58,45 +69,35 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
       if alert.apFull then parts[#parts+1]='理智已满'; actionable=true end
       if (rec.ready or 0)>0 then parts[#parts+1]='公招可收取 '..tostring(rec.ready); actionable=true end
       if (rec.busy or 0)>0 then parts[#parts+1]='公招进行中 '..tostring(rec.busy) end
-      alertText='提醒  '..(#parts>0 and table.concat(parts,' · ') or '无')
-    elseif alert then alertText='提醒  '..tostring(alert.reason or '不可用') end
-    local pluginText=string.format('插件  %d 启用 · %d 异常',enabled,errors)
+      alertText=#parts>0 and table.concat(parts,'   ·   ') or '暂无待办'
+    elseif alert then alertText=compact(alert.reason or '暂时无法读取',120) end
+    text(M.homeAlert,alertText)
+    homeColor('homeAlert',actionable and 'yellow' or 'text')
+    text(M.homeService,'本地服务  '..compact(serviceText,30))
+    local pluginText=string.format('插件  已启用 %d · 异常 %d',enabled,errors)
     if errors>0 then pluginText=pluginText..' · '..compact(table.concat(failed,'、'),24) end
-    local right={
-      pluginText,
-      '剧情  '..(M.storyQuick and '快速播放已开启' or '正常播放'),
-      '公招  待确认  '..(M.pendingRecruit and '是' or '否'),
-      alertText,
-      '提示  '..compact(recruit and recruit.reason or '打开邮箱/公招界面后可直接速办',60),
-    }
-    text(M.homeLeft,table.concat(left,string.char(10)))
+    text(M.homePlugins,pluginText)
+    homeColor('homePlugins',errors>0 and 'red' or 'text')
     local notice=snapshot and snapshot.serverNotices and snapshot.serverNotices[1]
-    if notice then
-      right[#right]='服务插件  '..compact(notice.title..' · '..(notice.lines[1] or ''),64)
-    end
-    text(M.homeRight,table.concat(right,string.char(10)))
-    local rightColor=errors>0 and 'red' or (actionable and 'yellow' or 'text')
-    if M.homeRightColor~=rightColor then M.homeRight.color=tint(rightColor); M.homeRightColor=rightColor end
-    text(M.homeTip,'任务/邮件/公招/剧情/签到都通过游戏原生入口执行；邮件需先打开邮箱，公招需打开招募配置，签到需打开签到界面。')
+    text(M.homeNotice,notice and ('公告  '..compact(notice.title..' · '..(notice.lines[1] or ''),64)) or '')
     local feedback=M.feedback
     if not feedback or now>(M.feedbackUntil or 0) then feedback=nil end
-    text(M.homeFeedback,feedback or '操作反馈  ·  等待指令')
+    text(M.homeFeedbackTitle,feedback and '操作反馈' or '操作提示')
+    text(M.homeFeedback,feedback or '邮件、公招和签到需先打开对应界面。执行公招前会先预演，再次确认后提交。')
     local feedbackColor=feedback and (M.feedbackKind=='error' and 'red' or M.feedbackKind=='warn' and 'yellow' or 'blue') or 'muted'
-    if M.homeFeedbackColor~=feedbackColor then M.homeFeedback.color=tint(feedbackColor); M.homeFeedbackColor=feedbackColor end
-    local available=recruit and recruit.available==true
+    homeColor('homeFeedback',feedbackColor)
     for _,b in ipairs(M.homeButtons) do
       if b.action=='recruitApply' then
-        local pending=M.pendingRecruit and now<M.pendingRecruit.expiresAt
+        local pending=M.pendingRecruit
         text(b.label,pending and '确认公招' or '执行公招')
         restyle(b,available and (pending and 'warn' or 'normal') or 'off')
       elseif b.action=='story' then
-        text(b.label,M.storyQuick and '关闭剧情快进' or '剧情快速播放')
+        text(b.label,M.storyQuick and '关闭剧情快进' or '开启剧情快进')
         restyle(b,M.storyQuick and 'primary' or 'normal')
       elseif b.action=='recruitPreview' then
         restyle(b,available and 'primary' or 'off')
       end
     end
-    if not M.pendingRecruit or now>=M.pendingRecruit.expiresAt then M.pendingRecruit=nil end
   end
   function M:RefreshAccount()
     if not M.visible or M.selected~='player' then return end
@@ -332,7 +333,7 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     M.nextHome=0; M.nextRefresh=0; M.dirty=true
   end
   pages:register('logs',{name='日志记录',title='日志记录',full=true,
-    watermark='LOG',section='SYSTEM LOG  ·  日志',description='默认收集警告与错误。完整日志可在「游戏日志」配置中临时开启。',
+    description='默认收集警告与错误。完整日志可在「游戏日志」配置中临时开启。',
     fields={'logBox','bodyText','clearButton','olderButton','newerButton'},
     build=function(X,CW,W,A)
       M.clearButton=button('ClearLogs',X,532,168,38,'清空日志',function() M:Clear() end,{size=15})
@@ -352,65 +353,73 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
       end
     end,
   })
-  pages:register('home',{name='总览首页',title='今日速办',full=true,
-    watermark='HOME',section='DASHBOARD  ·  今日',description='先查看本机运行状态和待办，再执行日常操作或转到常用模块。',
-    fields={'homeBox','homeSummaryBox','homeStatusTitle','homeSummaryTitle','homeDailyTitle',
-      'homeShortcutsTitle','homeFeedbackBox','homeFeedback','homeLeft','homeRight','homeTip'},
+  pages:register('home',{name='今日速办',full=true,
+    fields={'homeAlertBox','homeAlert','homeBox','homeLeft','homeService','homePlugins','homeNotice',
+      'homeDailyTitle','homeShortcutsTitle','homeFeedbackBox','homeFeedbackTitle','homeFeedback'},
     buttons={'homeButtons'},
     build=function(X,CW,W,A)
-      local gap=12
-      local half=(CW-gap)/2
-      local right=X+half+gap
-      M.homeBox=U.terminal('HomeBox',X,208,half,166)
-      M.homeSummaryBox=U.terminal('HomeSummaryBox',right,208,half,166)
-      M.homeStatusTitle=label('HomeStatusTitle',X+14,216,half-28,22,14,'yellow',A.MiddleLeft)
-      M.homeSummaryTitle=label('HomeSummaryTitle',right+14,216,half-28,22,14,'yellow',A.MiddleLeft)
-      text(M.homeStatusTitle,'运行状态'); text(M.homeSummaryTitle,'提醒与概况')
-      M.homeLeft=label('HomeStatus',X+14,244,half-28,120,13,'text',A.UpperLeft)
-      M.homeRight=label('HomeSummary',right+14,244,half-28,120,13,'text',A.UpperLeft)
-      for _,target in ipairs({M.homeLeft,M.homeRight}) do
+      homeColors={}; M.nextHome=0
+      local function cell(parent,name,x,y,w,h,size,token,align,caption)
+        local target=make_text(name,parent.gameObject.transform,0,1,x,-y,w,h,size,tint(token),align)
         target.supportRichText=false; target.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+        target.lineSpacing=1.04
+        if caption then text(target,caption) end
+        return target
       end
+      M.homeAlertBox=box('HomeAlertBox',X,158,CW,40,'surface')
+      cell(M.homeAlertBox,'HomeAlertTitle',14,0,74,40,15,'white',A.MiddleLeft,'今日提醒')
+      M.homeAlert=cell(M.homeAlertBox,'HomeAlert',100,0,CW-114,40,15,'text',A.MiddleLeft)
+
+      M.homeBox=box('HomeStatusBox',X,210,CW,147,'terminal')
+      local split=math.floor(CW*.54)
+      local rightW=CW-split-30
+      make_image('HomeStatusRule',M.homeBox.gameObject.transform,0,1,split,-12,1,123,tint('line'))
+      cell(M.homeBox,'HomeGameTitle',14,8,split-28,23,15,'white',A.MiddleLeft,'游戏状态')
+      cell(M.homeBox,'HomeServiceTitle',split+16,8,rightW,23,15,'white',A.MiddleLeft,'服务与插件')
+      M.homeLeft=cell(M.homeBox,'HomeGameState',14,38,split-28,101,14,'text',A.UpperLeft)
+      M.homeLeft.resizeTextForBestFit=true; M.homeLeft.resizeTextMinSize=12; M.homeLeft.resizeTextMaxSize=14
+      M.homeService=cell(M.homeBox,'HomeService',split+16,38,rightW,22,14,'text',A.UpperLeft)
+      M.homePlugins=cell(M.homeBox,'HomePlugins',split+16,62,rightW,39,14,'text',A.UpperLeft)
+      M.homeNotice=cell(M.homeBox,'HomeNotice',split+16,103,rightW,40,13,'muted',A.UpperLeft)
+
+      local gap=16
       local dailyW=math.floor((CW-gap)*.62)
       local shortcutsX=X+dailyW+gap
-      M.homeDailyTitle=label('HomeDailyTitle',X,385,dailyW,22,14,'yellow',A.MiddleLeft)
-      M.homeShortcutsTitle=label('HomeShortcutsTitle',shortcutsX,385,CW-dailyW-gap,22,14,'yellow',A.MiddleLeft)
-      text(M.homeDailyTitle,'日常操作'); text(M.homeShortcutsTitle,'常用入口')
-      M.homeFeedbackBox=box('HomeFeedbackBox',X,522,CW,30,'surface')
-      make_image('HomeFeedbackMark',M.homeFeedbackBox.gameObject.transform,0,1,0,0,3,30,tint('edge'))
-      M.homeFeedback=label('HomeFeedback',X+14,522,CW-28,30,13,'muted',A.MiddleLeft)
-      M.homeFeedback.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
-      M.homeTip=label('HomeTip',X,556,CW,22,12,'dim',A.MiddleLeft)
+      M.homeDailyTitle=label('HomeDailyTitle',X,371,dailyW,24,16,'white',A.MiddleLeft)
+      M.homeShortcutsTitle=label('HomeShortcutsTitle',shortcutsX,371,CW-dailyW-gap,24,15,'muted',A.MiddleLeft)
+      text(M.homeDailyTitle,'日常操作'); text(M.homeShortcutsTitle,'常用页面')
+      M.homeFeedbackBox=box('HomeFeedbackBox',X,515,CW,60,'surface')
+      M.homeFeedbackTitle=cell(M.homeFeedbackBox,'HomeFeedbackTitle',14,0,74,60,14,'muted',A.MiddleLeft)
+      M.homeFeedback=cell(M.homeFeedbackBox,'HomeFeedback',100,2,CW-114,56,14,'muted',A.MiddleLeft)
       M.homeButtons={}
-      local function actions(specs,x,w,columns,gap)
-        local bw=math.floor((w-(columns-1)*gap)/columns)
+      local function actions(specs,x,w,columns,style)
+        local bw=math.floor((w-(columns-1)*8)/columns)
         for i,spec in ipairs(specs) do
           local col=(i-1)%columns; local row=math.floor((i-1)/columns); local action=spec[2]
-          local b=button('HomeAction'..action,x+col*(bw+gap),415+row*49,bw,39,spec[1],
-            function() M:RunHome(action) end,{size=14,style=spec[3]})
+          local b=button('HomeAction'..action,x+col*(bw+8),402+row*50,bw,44,spec[1],
+            function() M:RunHome(action) end,{size=14,style=spec[3] or style})
           b.action=action; M.homeButtons[#M.homeButtons+1]=b
         end
       end
       actions({
-        {'领取任务奖励','missionAll','normal'},{'领取全部邮件','mail','normal'},{'每日签到','checkin','normal'},
-        {'公招预演','recruitPreview','primary'},{'执行公招','recruitApply','normal'},{'剧情快速播放','story','normal'},
-      },X,dailyW,3,8)
+        {'领取任务奖励','missionAll'},{'领取全部邮件','mail'},{'每日签到','checkin'},
+        {'公招预演','recruitPreview','primary'},{'执行公招','recruitApply'},{'开启剧情快进','story'},
+      },X,dailyW,3,'normal')
       actions({
-        {'账户总览','openAccount','normal'},{'局内记录','openRun','normal'},
-        {'战斗辅助','openBattle','normal'},{'网络记录','openNetwork','normal'},
-      },shortcutsX,CW-dailyW-gap,2,8)
+        {'账户总览  ›','openAccount'},{'局内记录  ›','openRun'},
+        {'战斗辅助  ›','openBattle'},{'网络记录  ›','openNetwork'},
+      },shortcutsX,CW-dailyW-gap,2,'tab')
     end,
     paint=function(show)
       for _,b in ipairs(M.homeButtons) do active(b.go,show) end
-      for _,widget in ipairs({M.homeBox,M.homeSummaryBox,M.homeStatusTitle,M.homeSummaryTitle,
-        M.homeDailyTitle,M.homeShortcutsTitle,M.homeFeedbackBox,M.homeFeedback,M.homeLeft,M.homeRight,M.homeTip}) do
+      for _,widget in ipairs({M.homeAlertBox,M.homeBox,M.homeDailyTitle,M.homeShortcutsTitle,M.homeFeedbackBox}) do
         active(widget.gameObject,show)
       end
       if show then M:RefreshHome() end
     end,
   })
   pages:register('player',{name='账户总览',title='账户总览',full=true,
-    watermark='ACCOUNT',section='OVERVIEW  ·  账户',description='只读账户仪表盘：博士状态、仓库摘要、干员/编队、公招槽位与签到状态；每 2 秒刷新。',
+    description='只读账户仪表盘：博士状态、仓库摘要、干员/编队、公招槽位与签到状态；每 2 秒刷新。',
     fields={'accountBox','accountLeft','accountRight'}, buttons={'accountButtons'},
     build=function(X,CW,W,A)
       M.accountBox=U.terminal('AccountBox',X,208,CW,312)
@@ -436,7 +445,7 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     end,
   })
   pages:register('blackstream',{name='黑流树海',title='黑流树海',full=true,
-    watermark='ROGUE',section='BLACKSTREAM  ·  黑流树海',description='只读地图助手：识别当前层构造模板，标记节点类型、当前坐标与距起点步数；不自动移动或开局。',
+    description='只读地图助手：识别当前层构造模板，标记节点类型、当前坐标与距起点步数；不自动移动或开局。',
     fields={'blackstreamBox','blackstreamGrid','blackstreamInfo'}, buttons={'blackstreamButtons'},
     build=function(X,CW,W,A)
       M.blackstreamBox=box('BlackstreamBox',X,208,CW,312,'terminal')
@@ -462,7 +471,7 @@ function DTNEXT_UI_OVERVIEW(M,U,C,pages)
     end,
   })
   pages:register('runjournal',{name='局内记录',title='局内记录',full=true,
-    watermark='RUN',section='JOURNAL  ·  局内记录',description='局内状态每 10 秒采样，状态变化时追加历史；进入战斗后仍可按 F8 打开本页查看。',
+    description='局内状态每 10 秒采样，状态变化时追加历史；进入战斗后仍可按 F8 打开本页查看。',
     fields={'runBox','runSummary','runHistory'}, buttons={'runButtons'},
     build=function(X,CW,W,A)
       M.runBox=box('RunJournalBox',X,208,CW,312,'terminal')

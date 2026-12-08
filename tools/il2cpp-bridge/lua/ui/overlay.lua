@@ -12,7 +12,7 @@ end
 local TOUCH=DTNEXT_PLATFORM=='android'
 local WINDOW=not TOUCH and DTNEXT_UI_WINDOW
 local NAV_ROWS,OPTION_ROWS,LOG_ROWS,NETWORK_ROWS=7,5,15,5
-local M={VERSION='3.4',wide=false,maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
+local M={VERSION='3.5',wide=false,maxLines=100,lines={},dirty=true,visible=false,alpha=0,optionPage=0,
   panelWidth=1000,panelHeight=620,panelX=24,panelY=-160,fed=0,tick=0,textWrites=0,
   selected='home',windowSession={},logOffset=0,navPage=0,nextProbe=0,nextRefresh=0,nextStatus=0,
   touchEnabled=TOUCH,
@@ -45,7 +45,7 @@ local CATEGORIES={
   {id='daily',name='日常',pages={'maa','friend-login-time'}},
   {id='combat',name='战斗',pages={'battle','combat-stats','combat-buffs','combat-timeline','combat-video'}},
   {id='tools',name='工具',pages={'stronghold-helper','blackstream','runjournal','local-panels'}},
-  {id='diagnostics',name='连接与诊断',pages={'local-service','network-monitor','unity-log','logs','server-console'}},
+  {id='diagnostics',name='连接与诊断',extraWidth=48,pages={'local-service','network-monitor','unity-log','logs','server-console'}},
   {id='system',name='设置',pages={'ui','hotkeys','window','frame-rate','postprocess'}},
 }
 local categoryById,categoryForPage={},{}
@@ -55,8 +55,8 @@ for _,category in ipairs(CATEGORIES) do
 end
 
 local UI_FIELDS = { "root", "canvas", "scaler", "panel", "panelRect", "group",
-  "titleRect", "titleText", "hintText", "hintRect", "bodyText", "footerText", "footerRect",
-  "statusBox", "statusMark", "sidebarCaption" }
+  "titleRect", "titleText", "hintText", "bodyText", "footerText", "footerMetrics",
+  "statusBox", "statusMark", "sidebarCaption", "detailTitle", "detailDescription", "detailStatus" }
 
 local function built()
   for _, key in ipairs(UI_FIELDS) do
@@ -71,7 +71,7 @@ local function built()
   if TOUCH and (not alive(M.launcher) or not alive(M.launcherRect)) then return false end
   if not TOUCH and not (M.widthButton and alive(M.widthButton.go)) then return false end
   if not (M.sweepTail and alive(M.sweepTail.gameObject) and M.sweepCore and alive(M.sweepCore.gameObject)) then return false end
-  return alive(M.font) and alive(M.displayFont) and alive(M.numberFont)
+  return alive(M.font) and alive(M.numberFont)
 end
 
 local function discard(root,checked)
@@ -93,7 +93,7 @@ local function discard(root,checked)
   M.categoryButtons={}
   M.desktopBounds=nil; M.desktopMultiplier=nil
   M.widthButton=nil; M.sweepTail=nil; M.sweepCore=nil; M.sweep=nil
-  M.descriptionColor=nil; M.homeFeedbackColor=nil; M.homeRightColor=nil
+  M.descriptionColor=nil
   M.drag = nil
   M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
   M.alpha = 0
@@ -105,8 +105,6 @@ function M:Destroy()
   M.visible=false
 end
 
--- 中文正文优先用游戏主 UI 字体（Noto Sans Hans）；英文标题与数字借用游戏自己的
--- Novecento wide / Bender，缺失时退回正文字体。
 local function find_font(fonts, prefer)
   for _, key in ipairs(prefer) do
     for i = 0, fonts.Length - 1 do
@@ -131,8 +129,7 @@ local function resolve_fonts()
     end
   end
   if main == nil then return nil end
-  return main, find_font(fonts, { "Novecentowide-Bold", "Novecentowide-Medium", "Novecentowide" }) or main,
-    find_font(fonts, { "JovannyLemonad-Bender", "Bender" }) or main
+  return main, find_font(fonts, { "JovannyLemonad-Bender", "Bender" }) or main
 end
 
 local function manager() return DTNEXT_MANAGER end
@@ -198,8 +195,7 @@ function M:SetWide(value)
   if TOUCH then return end
   M.wide=value==true
   if M.widthButton then
-    text(M.widthButton.label,M.wide and '切换紧凑' or '切换宽屏')
-    restyle(M.widthButton,M.wide and 'tabOn' or 'tab')
+    text(M.widthButton.label,M.wide and '缩小面板' or '放大面板')
   end
   M:FitDesktopOverlay(M.appliedScale)
   M:StartSweep(false)
@@ -207,7 +203,7 @@ end
 function M:Build()
   if built() then return end
   discard(); M.controls,M.nav,M.rows,M.nodes={},{},{},{}; M.appliedScale=nil; M.paintedStatus=nil
-  if not (alive(M.font) and alive(M.displayFont) and alive(M.numberFont)) then M.font,M.displayFont,M.numberFont=resolve_fonts() end
+  if not (alive(M.font) and alive(M.numberFont)) then M.font,M.numberFont=resolve_fonts() end
   if not alive(M.font) then error('找不到可用中文字体') end
   local A=CS.UnityEngine.TextAnchor
   local W,H=M.panelWidth,M.panelHeight
@@ -235,52 +231,51 @@ function M:Build()
     M.group=M.panel:AddComponent(typeof(CS.UnityEngine.CanvasGroup))
     M.group.blocksRaycasts=true; M.group.interactable=true; M.group.alpha=1
     local bg=box('Background',0,0,W,H,'bg'); bg.raycastTarget=true
-    box('Header',0,0,W,72,'header'); box('HeaderMark',0,0,6,72,'yellow')
+    box('Header',0,0,W,72,'header'); box('HeaderMark',20,23,4,26,'yellow')
     local _,titleRect=box('DragArea',0,0,W,72,'clear'); M.titleRect=titleRect
-    M.titleText=label('Title',24,12,142,48,26,'white',A.MiddleLeft)
+    M.titleText=label('Title',36,12,178,48,24,'white',A.MiddleLeft)
     text(M.titleText,'插件面板')
     if not TOUCH then
-      M.widthButton=button('WidthMode',W-228,18,100,36,M.wide and '切换紧凑' or '切换宽屏',
-        function() M:SetWide(not M.wide) end,{style=M.wide and 'tabOn' or 'tab',size=13})
+      M.widthButton=button('WidthMode',W-210,16,84,40,M.wide and '缩小面板' or '放大面板',
+        function() M:SetWide(not M.wide) end,{style='tab',size=14,pad=6})
     end
-    local hide=button('Hide',W-120,18,104,36,TOUCH and '收起' or '收起  F8',function() M:Toggle() end); M.hintText,M.hintRect=hide.label,hide.rect
-    M.hintText.resizeTextForBestFit=true; M.hintText.resizeTextMinSize=9; M.hintText.resizeTextMaxSize=16
-    box('HeaderRule',0,72,W,1,'line'); box('HeaderAccent',0,71,240,2,'yellow')
+    local hide=button('Hide',W-118,16,102,40,'收起',function() M:Toggle() end,{size=15,pad=4})
+    M.hintText=hide.label
+    M.hintText.resizeTextForBestFit=true; M.hintText.resizeTextMinSize=10; M.hintText.resizeTextMaxSize=15
+    box('HeaderRule',0,72,W,1,'line')
     M.sweepTail=box('HeaderSweepTail',0,71,1,2,'clear')
     M.sweepCore=box('HeaderSweepCore',0,71,1,2,'clear')
     M:StopSweep()
     M.categoryButtons={}
-    local tabX,tabGap=174,6
-    local tabEnd=W-(TOUCH and 132 or 240)
-    local tabWidth=math.floor((tabEnd-tabX-(#CATEGORIES-1)*tabGap)/#CATEGORIES)
+    local tabX,tabGap=240,4
+    local tabEnd=W-(TOUCH and 134 or 226)
+    local available=tabEnd-tabX-(#CATEGORIES-1)*tabGap
+    for _,category in ipairs(CATEGORIES) do available=available-(category.extraWidth or 0) end
+    local tabWidth=math.floor(available/#CATEGORIES)
     for i,category in ipairs(CATEGORIES) do
-      local b=button('Category'..i,tabX+(i-1)*(tabWidth+tabGap),16,tabWidth,40,category.name,
-        function() M:SetCategory(category.id) end,{size=15,pad=4,style='tab'})
+      local width=tabWidth+(category.extraWidth or 0)
+      local b=button('Category'..i,tabX,14,width,44,category.name,
+        function() M:SetCategory(category.id) end,{size=16,pad=4,style='nav'})
       b.category=category.id; M.categoryButtons[i]=b
+      tabX=tabX+width+tabGap
     end
     box('Sidebar',0,73,240,H-109,'sidebar'); box('SidebarRule',240,73,1,H-109,'line')
-    M.sidebarCaption=label('SidebarCaption',20,82,200,26,15,'muted',A.MiddleLeft)
-    box('SidebarCaptionRule',12,111,216,1,'line')
+    M.sidebarCaption=label('SidebarCaption',24,90,192,28,15,'muted',A.MiddleLeft)
     for i=1,NAV_ROWS do
-      local nav=button('Nav'..i,12,120+(i-1)*51,216,44,'',
-        function() if M.nav[i].id then M:Select(M.nav[i].id) end end,
-        {style='tab',align=A.MiddleLeft,pad=14,size=16})
-      nav.label.rectTransform.sizeDelta=CS.UnityEngine.Vector2(130,44)
+      local nav=button('Nav'..i,12,128+(i-1)*50,216,44,'',
+        function() local id=M.nav[i].id; if id and id~=M.selected then M:Select(id) end end,
+        {style='nav',align=A.MiddleLeft,pad=12,size=16})
       nav.label.resizeTextForBestFit=true; nav.label.resizeTextMinSize=11; nav.label.resizeTextMaxSize=16
-      nav.status=make_text('Nav'..i..'Status',nav.go.transform,0,1,148,0,58,44,13,tint('muted'),A.MiddleRight)
-      nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,0,4,44,tint('yellow'))
+      nav.status=make_text('Nav'..i..'Status',nav.go.transform,0,1,146,0,60,44,13,tint('muted'),A.MiddleRight)
+      nav.marker=make_image('Nav'..i..'Marker',nav.go.transform,0,1,0,-9,3,26,tint('yellow'))
       active(nav.marker.gameObject,false); M.nav[i]=nav
     end
     M.prevNav=button('PreviousPlugins',12,492,104,30,'‹  上一页',function() M.navPage=math.max(0,M.navPage-1); M.dirty=true; M.nextRefresh=0 end,{size=14})
     M.nextNav=button('NextPlugins',124,492,104,30,'下一页  ›',function() M.navPage=math.min((M.navPages or 1)-1,M.navPage+1); M.dirty=true; M.nextRefresh=0 end,{size=14})
-    M.navPageText=label('PluginPage',20,528,200,18,12,'dim',A.MiddleLeft,M.displayFont)
-    -- 详情区：大号英文水印、黄色分区标题、状态条。
+    M.navPageText=label('PluginPage',12,528,216,22,13,'muted',A.MiddleCenter)
     local X,CW=264,W-288
-    M.watermark=label('Watermark',X,76,CW,84,72,'watermark',A.MiddleRight,M.displayFont)
-    box('SectionMark',X,92,4,14,'yellow')
-    M.sectionText=label('Section',X+14,89,420,20,13,'yellow',A.MiddleLeft,M.displayFont)
-    M.detailTitle=label('DetailTitle',X,110,380,42,30,'white',A.MiddleLeft)
-    M.detailDescription=label('Description',X,158,CW,44,15,'muted')
+    M.detailTitle=label('DetailTitle',X,102,380,50,28,'white',A.MiddleLeft)
+    M.detailDescription=label('Description',X,155,CW,44,15,'muted')
     M.detailDescription.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
     M.statusBox=box('StatusBox',X,208,CW,34,'surface')
     M.statusMark=box('StatusMark',X+14,221,8,8,'dim')
@@ -291,23 +286,25 @@ function M:Build()
     for i=1,OPTION_ROWS do
       local y=256+(i-1)*54
       local strip=box('OptionRow'..i,X,y,CW,46,'surface')
-      make_image('OptionTick'..i,strip.gameObject.transform,0,1,0,0,3,46,tint('edge'))
-      local row={strip=strip,label=make_text('OptionLabel'..i,strip.gameObject.transform,0,1,48,0,CW-330,46,16,tint('text'),A.MiddleLeft)}
-      row.index=make_text('OptionIndex'..i,strip.gameObject.transform,0,1,14,0,30,46,14,tint('dim'),A.MiddleLeft,M.numberFont)
-      row.minus=button('Minus'..i,X+CW-276,y+5,44,36,'−',function() M:Adjust(i,-1,'minus') end,{pad=0,size=20})
-      row.value=button('Value'..i,X+CW-226,y+5,176,36,'',function() M:Adjust(i,1) end,{size=15})
+      local right=X+CW-6
+      local row={strip=strip,kind=false,label=make_text('OptionLabel'..i,strip.gameObject.transform,0,1,14,0,CW-296,46,16,tint('text'),A.MiddleLeft)}
+      row.label.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+      row.singlePosition=CS.UnityEngine.Vector2(right-168,-y-4)
+      row.splitPosition=CS.UnityEngine.Vector2(right-218,-y-4)
+      row.minus=button('Minus'..i,right-268,y+4,44,38,'−',function() M:Adjust(i,-1,'minus') end,{pad=0,size=20})
+      row.value=button('Value'..i,right-168,y+4,168,38,'',function() M:Adjust(i,1) end,{size=15,pad=6})
       row.value.label.resizeTextForBestFit=true; row.value.label.resizeTextMinSize=9; row.value.label.resizeTextMaxSize=15
-      row.plus=button('Plus'..i,X+CW-44,y+5,44,36,'+',function() M:Adjust(i,1,'plus') end,{pad=0,size=20}); M.rows[i]=row
+      row.plus=button('Plus'..i,right-44,y+4,44,38,'+',function() M:Adjust(i,1,'plus') end,{pad=0,size=20}); M.rows[i]=row
     end
     M.resetButton=button('Reset',X,532,168,38,'恢复默认配置',function() M:CancelHotkey(); if manager() then manager():Reset(M.selected); M.dirty=true end end,{size=15})
-    M.optionPageText=label('OptionPage',X+184,532,180,38,13,'muted',A.MiddleLeft,M.displayFont)
-    M.prevOption=button('PreviousOptions',X+CW-336,532,164,38,'‹  上一页',function() M.optionPage=math.max(0,M.optionPage-1); M.dirty=true; M.nextRefresh=0 end,{size=15})
-    M.nextOption=button('NextOptions',X+CW-164,532,164,38,'下一页  ›',function() M.optionPage=math.min((M.optionPages or 1)-1,M.optionPage+1); M.dirty=true; M.nextRefresh=0 end,{size=15})
+    M.prevOption=button('PreviousOptions',X+CW-342,532,86,38,'上一页',function() M.optionPage=math.max(0,M.optionPage-1); M.dirty=true; M.nextRefresh=0 end,{size=15})
+    M.optionPageText=label('OptionPage',X+CW-252,532,162,38,14,'muted',A.MiddleCenter)
+    M.nextOption=button('NextOptions',X+CW-86,532,86,38,'下一页',function() M.optionPage=math.min((M.optionPages or 1)-1,M.optionPage+1); M.dirty=true; M.nextRefresh=0 end,{size=15})
     pages:build(X,CW,W,A)
-    -- 底栏：运行指标与快捷键提示。
-    box('Footer',0,H-36,W,36,'header'); box('FooterRule',0,H-36,W,1,'line'); box('FooterMark',0,H-36,6,36,'yellow')
-    M.footerText,M.footerRect=label('Footer',24,H-36,W-200,36,13,'muted',A.MiddleLeft)
-    text(label('FooterBrand',W-180,H-36,160,36,12,'dim',A.MiddleRight,M.displayFont),'DTNEXT  //  PRTS')
+    box('Footer',0,H-36,W,36,'header'); box('FooterRule',0,H-36,W,1,'line')
+    M.footerText=label('Footer',24,H-36,W-250,36,13,'muted',A.MiddleLeft)
+    M.footerText.verticalOverflow=CS.UnityEngine.VerticalWrapMode.Truncate
+    M.footerMetrics=label('FooterMetrics',W-216,H-36,192,36,13,'muted',A.MiddleRight)
     CS.UnityEngine.Object.DontDestroyOnLoad(root)
     M:ApplyOpacity(); active(root,M.visible or TOUCH)
     if TOUCH then M:ClampToSafeArea(); active(M.panel,M.visible); active(M.launcher,not M.visible) end
@@ -512,16 +509,30 @@ DTNEXT_UI_MAA(M,U,context,pages)
 DTNEXT_UI_STRONGHOLD(M,U,context,pages)
 DTNEXT_UI_LOCAL(M,U,context,pages)
 DTNEXT_UI_SERVER_CONSOLE(M,U,context,pages)
-pages:register('ui',{name='界面设置',watermark='SYSTEM',section='INTERFACE  ·  界面',
-  description='交互与文本刷新分开调度。隐藏面板会停止界面渲染，插件按各自间隔运行。'})
-if WINDOW then pages:register('window',{name='游戏窗口',watermark='WINDOW',section='DISPLAY  ·  窗口大小',
+pages:register('ui',{name='界面设置',
+  description='调整面板的显示比例、不透明度、刷新间隔和打开时的页面。'})
+if WINDOW then pages:register('window',{name='游戏窗口',
   description='仅调整当前游戏。无需重启；全屏时请先在游戏设置切换到窗口模式。'}) end
-if not TOUCH then pages:register('hotkeys',{name='快捷键设置',watermark='KEYS',section='KEYBOARD  ·  快捷键',
+if not TOUCH then pages:register('hotkeys',{name='快捷键设置',
   description='点击中间键位录制新组合；左侧“禁用”、右侧“默认”。支持 Ctrl / Alt / Shift，Esc 取消；冲突时保留原绑定。'}) end
 local function value_style(setting,value)
-  if setting.type=='action' then return 'warn' end
-  if setting.type=='bool' then return value and 'light' or 'off' end
+  if setting.type=='bool' then return value and 'primary' or 'off' end
   return 'normal'
+end
+local sideLabels={int={'−','+',20},enum={'‹','›',20},hotkey={'禁用','默认',13}}
+local function layoutOption(row,kind)
+  if row.kind==kind then return end
+  row.kind=kind
+  local labels=sideLabels[kind]
+  active(row.minus.go,labels~=nil); active(row.plus.go,labels~=nil)
+  if not kind then return end
+  row.value.rect.anchoredPosition=labels and row.splitPosition or row.singlePosition
+  local width=row.strip.rectTransform.sizeDelta.x-(labels and 296 or 196)
+  row.label.rectTransform.sizeDelta=CS.UnityEngine.Vector2(width,46)
+  if labels then
+    text(row.minus.label,labels[1]); text(row.plus.label,labels[2])
+    row.minus.label.fontSize=labels[3]; row.plus.label.fontSize=labels[3]
+  end
 end
 local function navigationStatus(plugin,serverSwitch)
   if not plugin then return '','muted' end
@@ -558,29 +569,31 @@ function M:Refresh(force)
     if entry then text(nav.label,entry.name) end
     local selected=nav.id==M.selected
     if nav.selected~=selected then
-      restyle(nav,selected and 'tabOn' or 'tab')
+      restyle(nav,selected and 'navOn' or 'nav')
       active(nav.marker.gameObject,selected); nav.selected=selected
     end
     local status,statusColor=navigationStatus(entry and plugins[entry.id],snapshot and snapshot.serverSwitch)
     text(nav.status,status)
-    if selected then statusColor='black' end
+    local hasStatus=status~=nil and status~=''
+    if nav.hasStatus~=hasStatus then
+      nav.label.rectTransform.sizeDelta=CS.UnityEngine.Vector2(hasStatus and 130 or 192,44)
+      nav.hasStatus=hasStatus
+    end
     if nav.statusColor~=statusColor then
       nav.status.color=tint(statusColor); nav.statusColor=statusColor
     end
-    if nav.dotState~=dotState then nav.dot.color=tint(dotState); nav.dotState=dotState end
   end
   for _,b in ipairs(M.categoryButtons) do
     local selected=b.category==M.category
-    if b.selected~=selected then restyle(b,selected and 'tabOn' or 'tab'); b.selected=selected end
+    if b.selected~=selected then restyle(b,selected and 'tabOn' or 'nav'); b.selected=selected end
   end
   active(M.prevNav.go,M.navPages>1); active(M.nextNav.go,M.navPages>1)
   restyle(M.prevNav,M.navPage>0 and 'normal' or 'off')
   restyle(M.nextNav,M.navPage+1<M.navPages and 'normal' or 'off')
-  text(M.sidebarCaption,categoryById[M.category].name)
+  text(M.sidebarCaption,categoryById[M.category].name..'模块')
   text(M.navPageText,M.navPages>1 and string.format('%d / %d',M.navPage+1,M.navPages) or '')
-  text(M.watermark,page and page.watermark or 'PLUGIN')
-  text(M.sectionText,page and page.section or 'MODULE  ·  插件')
   text(M.detailTitle,page and (page.title or page.name) or (plugin and plugin.name or '插件管理'))
+  active(M.detailDescription.gameObject,not homePage)
   local description=page and page.description
   if page and page.descriptionFor then description=page.descriptionFor() or description end
   if custom and page.modeDescription then description=page.modeDescription end
@@ -607,25 +620,23 @@ function M:Refresh(force)
   M.optionPages=math.max(1,math.ceil(#settings/OPTION_ROWS)); M.optionPage=math.min(M.optionPage,M.optionPages-1)
   local paged=not fullPage and not custom and M.optionPages>1
   active(M.optionPageText.gameObject,paged); active(M.prevOption.go,paged); active(M.nextOption.go,paged)
-  local optionCaption=page and page.optionCaption and page.optionCaption() or 'SETTINGS'
-  text(M.optionPageText,string.format('%s  %02d / %02d',optionCaption,M.optionPage+1,M.optionPages))
+  local optionCaption=page and page.optionCaption and page.optionCaption()
+  local pageNumber=string.format('%d / %d',M.optionPage+1,M.optionPages)
+  text(M.optionPageText,optionCaption and optionCaption..'  '..pageNumber or pageNumber)
+  restyle(M.prevOption,M.optionPage>0 and 'normal' or 'off')
+  restyle(M.nextOption,M.optionPage+1<M.optionPages and 'normal' or 'off')
   for i,row in ipairs(M.rows) do
     local at=M.optionPage*OPTION_ROWS+i
     local setting=not fullPage and not custom and settings[at] or nil; row.setting=setting
     active(row.strip.gameObject,setting~=nil); active(row.value.go,setting~=nil)
-    active(row.minus.go,setting~=nil and (setting.type=='int' or setting.type=='hotkey')); active(row.plus.go,setting~=nil and (setting.type=='int' or setting.type=='hotkey'))
-    text(row.minus.label,setting and setting.type=='hotkey' and '禁用' or '−')
-    text(row.plus.label,setting and setting.type=='hotkey' and '默认' or '+')
-    local sideSize=setting and setting.type=='hotkey' and 12 or 20
-    if row.minus.label.fontSize~=sideSize then row.minus.label.fontSize=sideSize end
-    if row.plus.label.fontSize~=sideSize then row.plus.label.fontSize=sideSize end
+    layoutOption(row,setting and setting.type)
     if setting then
-      text(row.label,setting.label); text(row.index,string.format('%02d',at)); local value=cfg[setting.key]
+      text(row.label,setting.label); local value=cfg[setting.key]
       restyle(row.value,value_style(setting,value))
       if setting.type=='hotkey' then value=M.capture and M.capture.key==setting.key and '正在录制…' or (value=='None' and '未绑定' or value or setting.default)
       elseif setting.type=='action' then value=setting.button or '执行一次'
       elseif setting.type=='bool' then value=value and '开启' or '关闭'
-      elseif setting.type=='enum' then for _,o in ipairs(setting.options) do if o.value==value then value='‹  '..o.label..'  ›'; break end end
+      elseif setting.type=='enum' then for _,o in ipairs(setting.options) do if o.value==value then value=o.label; break end end
       else value=tostring(value)..(setting.unit or '') end
       text(row.value.label,value)
     end
@@ -643,9 +654,13 @@ function M:Refresh(force)
     local metrics=snapshot.metrics or {}
     local footer=windowPage and M.windowSession.message or (plugin and plugin.error and ('错误：'..plugin.error) or snapshot.message)
     if custom and page.plainFooter then footer=tostring(footer or ''):gsub('<','‹'):gsub('>','›') end
-    text(M.footerText,footer..string.format('  ·  队列 %d  丢弃 %d  ·  %s 显隐',metrics.pending or 0,metrics.dropped or 0,bindingLabel('overlayToggle')))
+    text(M.footerText,footer)
+    text(M.footerMetrics,string.format('队列 %d    ·    丢弃 %d',metrics.pending or 0,metrics.dropped or 0))
     M.revision=snapshot.revision
-  else text(M.footerText,M.statusText or '等待插件运行时…') end
+  else
+    text(M.footerText,M.statusText or '等待插件运行时…')
+    text(M.footerMetrics,'')
+  end
   M.dirty=false
 end
 local COLORS={warning='#FFD500',error='#EB453D',status='#3FB5EE',lua='#C3B0E8',log='#D8D8D8'}
