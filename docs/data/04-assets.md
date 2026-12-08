@@ -15,7 +15,7 @@
 4. **表数据在 anon bundle 的 TextAsset 里**：UnityFS v8（块信息 LZ4、数据块不压缩）→ SerializedFile v22 → TextAsset(ClassID 49) 的 `m_Name` 形如 `<表名><6位hex>`，`m_Script` 统一以 **128 B 签名头**开头，其后是 FBO（FlatBuffer）、AES-CBC JSON，或 BSON 三种载荷之一。【读码+文档】
 5. **63 张表 ≠ 63 张 schema**：`OpenArknightsFBS` 61 个 `.fbs` = 57 张表 + `bake_muzzle_data` + `prts___levels` + `resource_manifest`；63 张表里恰好 6 张**没有 FBO schema**（`handbook_table/player_avatar_table/range_table/roguelike_table/tech_buff_table/uniequip_data`），走 AES-CBC JSON 分支。【统计+读码】
 6. **`.idx` 是主清单**：`manifestName` 指向它，本身也是 `abInfos[0]`（`cid=1`、`versionId` 是其 `hash`、`abSize`≈35.8 MB 解压后）。内容 = `[128B 签名][resource_manifest FBO]`，schema 只有三个表：`BundleMeta{name,props,sccIndex,allDependencies}` / `AssetToBundleMeta{assetName,bundleIndex,name,path}` / 根对象 `{rawCount,bundles,assetToBundleList}`。客户端寻址链是「资产名 → bundleIndex → bundle 名」。【读码+文档】
-7. 调研阶段提出过每表生成一份索引的布局。该提案已收入[历史草案](../archive/data-package-proposal-2026-11-01.md)。
+7. 内容包按容器生成索引。包清单和索引入口见[官方数据表与内容包](01-tables.md)。
 8. **资源服务按 CDN 语义、与 API 分离**：`GET /assetbundle/official/{platform}/assets/{resVersion}/{fileName}`；必须支持 `Range: bytes`（206 + Content-Range）、`HEAD` 只回头、连接 abort 立即释放、大文件边收边发；**禁止对 `.dat`/包做 gzip**（会变 chunked、破坏 Range/回压）。【读码+文档】
 9. **mod 覆盖 = 只读索引 + 清单改写**：`mod/<platform>/*.dat`（ZIP，单条目 = bundle）→ 启动扫描成 `AssetOverrideIndex`；命中同名官方条目时**保留官方身份字段**（`name/hash/cid/cat/meta/pid/type`），只换内容字段；新增条目只在 `.idx` 已引用时才可能被加载 ⇒ 「mod 不能新增资产」是硬边界。【读码+文档】
 10. Windows 2.7.91 样本对应 `manifestVersion=V079`，资源版本为 `26-10-29-15-35-15-96278206`。客户端与资源版本的对应关系见 §7.1。
@@ -143,7 +143,7 @@
 
 ## 四、历史解码与缓存观测
 
-DoctorateTs 的 2026-10-09 记录中，从 V077 升到 V078 后有 51 个更名的 anon bundle 未解码，缓存仍返回旧表。同批调研也记录了旧 schema 读取新增字段时的向量长度异常，以及并发写 schema 时观察到的 NUL 和错键。原始解码路径和故障记录见[当时的构建草案](../archive/data-package-proposal-2026-11-01.md)。
+DoctorateTs 的 2026-10-09 记录中，从 V077 升到 V078 后有 51 个更名的 anon bundle 未解码，缓存仍返回旧表。同批调研也记录了旧 schema 读取新增字段时的向量长度异常，以及并发写 schema 时观察到的 NUL 和错键。
 
 DoctorateNext 的包目录、清单、schema 和按容器生成的索引统一维护在[官方数据表与内容包](01-tables.md)。
 
@@ -253,7 +253,7 @@ DoctorateNext 的包目录、清单、schema 和按容器生成的索引统一�
 
 ### 7.2 内容包与资源发布的标识
 
-DoctorateNext 分别为表载荷和资源发布清单计算标识。两者的输入及目录见[现行内容包格式](01-tables.md)与[资源发布说明](../resource-updates.md)。调研阶段提出的版本绑定与哈希算法见[原始草案](../archive/data-package-proposal-2026-11-01.md)。
+DoctorateNext 分别为表载荷和资源发布清单计算标识。两者的输入及目录见[现行内容包格式](01-tables.md)与[资源发布说明](../resource-updates.md)。
 
 ### 7.3 与客户端热更的对齐
 
@@ -265,7 +265,7 @@ DoctorateNext 分别为表载荷和资源发布清单计算标识。两者的输
 ## 八、未验证 / 风险
 
 1. **签名写回未验证**：128 B 头是 RSA-1024/MD5 签名；OBS-M 重写表时填零是否被官方客户端接受未复现。新设计只读提取不受影响；若将来要服务端改表/新增 mod 表，需决策「换公钥 / 免验签 / 不写回」。【未验证；文档 `ace-kill-criterion:249-268`、`apk-standalone.md:38`】
-2. **`roguelike_topic_table` 解码分支矛盾**：DoctorateTs 注释称其为「AES-CBC 加密 JSON（非 FBS）」（`excel-server-adapt.ts:95-99`），但 schema 集合里存在同名 `.fbs`（不在 6 张缺 schema 之列）。→ 不要硬编码表→分支映射，用[原始草案 §4.5](../archive/data-package-proposal-2026-11-01.md) 记录的探测思路，并记录每表实测结果。【未决】
+2. **`roguelike_topic_table` 解码分支矛盾**：DoctorateTs 注释称其为「AES-CBC 加密 JSON（非 FBS）」（`excel-server-adapt.ts:95-99`），但 schema 集合里存在同名 `.fbs`（不在 6 张缺 schema 之列）。该版本可检查签名头后的根偏移并用 schema 验证载荷格式，记录每表实际结果。【未决】
 3. **BSON 未支持**：`battle_misc_table`/`buff_template_data` 不在 63 白名单，服务端当前不消费；若将来需要，必须另做解码器 + 原始字节兜底。【未验证】
 4. **大包内层格式未验证**：`lpack_*.dat` 只确认是「单文件下载、Range 正常、totalSize 与包体一致」（355 MB 级）；其内部如何组织 bundle（多条目 ZIP？）未解析，故 mod 不能覆盖包内条目。【未验证】
 5. **两个 mod 未决项**：① 改 `pid` 条目是否触发客户端重下/加载（历史注释冲突，需设备实验，`hot_update_list-与官方差异审查:118-123`）；② 26 字符时代 24 字符 mod 版本串是否仍被接受（同上:262）。

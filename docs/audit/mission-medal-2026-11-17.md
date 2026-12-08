@@ -57,4 +57,4 @@
 
 证据目录：`run/client-service/mission-medal-2026-11-17/`。入口为 `verification.json`、`evidence-manifest.json`、`package-evidence.json`、`partial-failure-evidence.json`、各批请求／原生模型、原始 WAL、两次恢复全分区快照及 `mission-rules/review.md`。
 
-2026 年 11 月的勋章事件计数记录见[第 101 切片](../archive/2026-11-04-m2-building-sync.md#medal-counters)和[当期审计](../archive/route-audit-2026-11.md#medal-counters)。
+2026 年 11 月的勋章事件计数记录见[第 101 切片](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#medal-counters)和[当期审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#medal-counters)。

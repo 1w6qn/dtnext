@@ -36,4 +36,4 @@ $gamePid = 1234 # 换成已加载 DTNext 客户端桥的实际游戏 PID
 
 - `--export-dir <新目录>` 默认导出文字操作和 MAA 作业，也可用 `--export-format text,maa` 明确指定。文字坐标从左下角起算，MAA 坐标从左上角起算。
 - `battle-solver export <旧求解报告或目录> --out <新目录>` 可以重新导出已有报告。历史 `battleReplay.b64` 仍要求匹配的原生通关证据；证据另存时用 `--proof-dir`。未验证的报告请用 `--format text,maa`，不会伪造录像。导出格式和历史报告读取器目前沿用原有 Python 实现，不参与客户端执行。
-- [V079 历史结果](results-v079.md)、[案例数据](../battle-eval/README.md) 可供对照。已有完整原生证据可由 `mainline_report.py` 读取；旧独立运行器和批跑入口不再可用。
+- 已有完整原生证据时，可用 [mainline_report.py](mainline_report.py) 汇总各关成绩。

@@ -1,7 +1,6 @@
 # 客户端网络监控与 HTTP 抓包
 
-本文记录最初的 HTTP 版本。后续已加入 SocketNetwork 应用层 TCP 抓包，
-新开关、JSON schema 2、原生快照和覆盖范围见 [TCP 抓包支持](tcp-capture-2026-11-14.md)。
+本页说明 BestHTTP 和 UnityWebRequest 的应用层抓包。SocketNetwork 抓包见 [TCP 抓包支持](tcp-capture-2026-11-14.md)。
 HGSDK 使用的原生 Qt HTTP 另见 [HGSDK 抓包支持](hgsdk-capture-2026-11-15.md)。
 
 ## 使用
@@ -67,29 +66,3 @@ Lua 插件使用 dtnext.network(action,jsonString)。请求与完成以同一 HT
 - 这是客户端 HTTP 应用层观测，不是网卡 TCP/UDP PCAP。没有采集 DNS、握手、逐包 TCP、
   HTTP 协议版本或分阶段 DNS/TLS 耗时；HAR 的未知 httpVersion 留空。
   HAR 总耗时按观测填入 wait，不能用于网络层精确性能分析。
-
-## 验证与部署
-
-完整回归 81 项通过，包括真实 IL2CPP / xLua 独立宿主 35 项。另验证：
-
-- 开关、正文限额、同 URL 独立对象关联、对象复用、容量淘汰、终态去重、失效响应与卸载清理。
-- 真实 BestHTTP 托管对象经原生完成钩子到 Lua 再入 Rust 仓库，GC 后仍可完成关联。
-  独立宿主不发送 HTTP：请求观察由测试注入，void 完成方法使用测试专用的无原方法钩子。
-- CLI 同一路径的主线程排队启停、单条详情、HAR 与 JSON 后台导出，文件实际读取并解析，
-  核对无测试凭证。未以夹具通过宣称已经捕获真实游戏流量。
-- 网络页控件预建、隐藏不轮询、重复刷新无新增控件、无变化不写 Text。
-- Rust 仓库有界、timeout/stopped、URL/头/JSON/form 脱敏、UTF-8、超限、异步导出失败可见。
-
-当前游戏进程仍加载旧桥 DLL，本轮不为安装而结束游戏或退出战斗。
-新原生 API 不能靠仅热载 Lua 加进旧 DLL；退出游戏后运行：
-
-~~~powershell
-& ./tools/il2cpp-bridge/loader/update-bridge.ps1
-~~~
-
-再启动客户端即可使用新入口。当前会话未进行新网络页截图验收或真实游戏流量抓取；
-上述边界需在新 DLL 启动后继续验证。
-
-cargo build 与 cargo fmt --check 已通过。最终桥 DLL 的 SHA256：
-
-    aa11209b26493b09b379ff51a7088e4fc04078fa2de589d7a5250abfed63aca0

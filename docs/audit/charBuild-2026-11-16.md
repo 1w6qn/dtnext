@@ -4,7 +4,7 @@
 
 ## 范围与依据
 
-本轮检查 `/charBuild` 全部 24 条路由，并与 [`/char` 星标接口](char-2026-11-16.md)联合验证。旧 [charbuild.md](charbuild.md) 保留历史审计记录；当前结论以本报告、源码和本轮证据为准。
+本轮检查 `/charBuild` 全部 24 条路由，并与 [`/char` 星标接口](char-2026-11-16.md)联合验证。
 
 依据为本地 PC `2.7.91` 的 `D:/develop/DoctorateTs/reference/Arknights_timer/game_data/reference/pc_x64/dump.cs`、官方内容包 `7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793`、隔离请求和真实客户端原生模型。参考服务端只作线索。验证仅使用本地 UID `1` 的独立副本，没有操作官方账号或支付。
 

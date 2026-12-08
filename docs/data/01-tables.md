@@ -1,7 +1,5 @@
 # 官方数据表与内容包
 
-本文说明当前提取、索引与查询入口。逐表字段、旧版本数量和格式调研见[原清单归档](../archive/common-docs-2026-11-17/data/01-tables.md)。
-
 ## 维护入口
 
 - `tools/data-package/src/main.rs`：CLI、输入参数与命令分发；[读取资源包](../../tools/data-package/src/bundles/)与[构建内容包](../../tools/data-package/src/package/)由各自模块处理。

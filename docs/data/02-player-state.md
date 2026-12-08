@@ -1,6 +1,6 @@
 # 玩家状态：分区、delta 与持久化
 
-分区与槽树由 `dtnext-state` 管理，客户端增量由 [delta.rs](../../crates/dtnext-state/src/delta.rs) 编码并消费。历史存档字段表与内存估算见[旧清单](../archive/common-docs-2026-11-17/data/02-player-state.md)，具体样本见 [02b-save-shape](02b-save-shape.md)。
+分区与槽树由 `dtnext-state` 管理，客户端增量由 [delta.rs](../../crates/dtnext-state/src/delta.rs) 编码并消费。存档字段样本见 [02b-save-shape](02b-save-shape.md)。
 
 ## 表示与归属
 

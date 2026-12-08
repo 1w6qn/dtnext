@@ -187,11 +187,6 @@ UIFollowSlider → Torappu.UI.UITextSlider`，所以 `UIUnitHUD` 上已经没有
 停用时仅回收自身创建的文本并恢复原来的模式。它不占原生 trace hook 槽位。
 管理界面已合并到「战斗辅助」；原配置分组仍保留，以兼容既有设置。
 
-早期原生 hook 版本的真实客户端实测（代理 DLL 注入，官方 2.7.91）：`events` 出现
-「已 hook UIHudEnemyHpSlider.OnAttach（0x7fff4f588ee0）…A_SLASH_B=0」，游戏存活；
-后续已在真实战斗验证血量跟随原生 hp_slider 居中显示，详见
-[战斗 UI 修复与实机验证](docs/battle-ui-2026-11-14.md)。
-
 ### 战斗自由相机（battle-camera，Windows）
 
 F8 →「战斗辅助」开启「自由相机」（默认关闭），进关后按 **F10** 接管或退出。打开 Num Lock：
@@ -328,7 +323,7 @@ DTNEXT_PLUGIN_CONFIG 可覆盖路径；加载失败保留原文件并提示，�
 [局内状态记录](docs/run-state-2026-11-18.md)。
 
 1000×620 逻辑尺寸，默认靠左放置。战斗中绑定原生 UI 相机和 UI 排序层，位于顶栏/原生上层交互之下；
-其他场景使用独立 ScreenSpaceOverlay Canvas（sortingOrder 30000）。可拖标题栏，
+PC 主界面启用软件光标时，面板沿用光标相机并绘制在光标下方。触屏端和缺少原生相机时使用独立叠加画布。可拖标题栏，
 有原生 GraphicRaycaster 阻止面板区域点击穿透；隐藏后整棵画布停用。
 交互由保留原方法的 Canvas.SendWillRenderCanvases 主线程 hook 以约 30Hz 驱动，
 不再等约 1Hz 的 LuaEnv.Tick。LuaEnv 用 GCHandle 保活，并检查线程与 rawL。
@@ -342,8 +337,6 @@ DTNEXT_PLUGIN_CONFIG 可覆盖路径；加载失败保留原文件并提示，�
 Windows 可在 F8 →「设置」→「游戏窗口」即时缩放窗口、适应屏幕、应用剪贴板里的宽高（例如 1280x720），或恢复本次启动调整前的大小。缩放和适应保留当前比例；自定义允许独立宽高。仅限窗口模式，不写入游戏的永久显示设置。界面会按新尺寸限制面板大小，避免被裁掉。
 DTNEXT_OVERLAY=0 可关闭面板；独立宿主没有 Unity 引擎时跳过画布与帧 hook。
 
-真机与性能证据见 [2026-11-14 验证记录](docs/plugin-manager-2026-11-14.md)。
-
 从旧 TypeScript IL2CPP 脚本迁入的 **帧率设置、战斗控制、敌人信息、战斗数据采集、Bloom 后处理**
 也在管理器内配置。血量、战斗控制、选敌、训练、随机序列和采集合并为「战斗辅助」，设置按组分页，
 总开关停用时保留各子功能的选择。帧率与 Bloom 仍是全局设置；除血量外的功能默认关闭。
@@ -352,7 +345,7 @@ DTNEXT_OVERLAY=0 可关闭面板；独立宿主没有 Unity 引擎时跳过画�
 上述插件按键均可在「快捷键设置」修改，界面提示随配置更新。时间与信息使用原生战斗 UI 容器、字体，
 不另起高层 Canvas 或不透明窗口。采集文件异步写入
 游戏目录 dtnext-recordings；schemaVersion=2 区分原生入口时间和延迟观察 Tick。
-ABI、默认配置、测试和未迁移项目见 [IL2CPP 迁移记录](docs/il2cpp-migration-2026-11-14.md)。
+原生回调 ABI 和采集格式见 [IL2CPP 迁移记录](docs/il2cpp-migration-2026-11-14.md)。
 
 ### 网络监控与抓包
 
@@ -364,9 +357,8 @@ BestHTTP 支持请求/完成回调关联；UnityWebRequest 采用轮询观察，
 CLI 提供 network start/status/list/detail/export/stop/clear。
 TCP 在原生序列化／完整收包帧入口立即复制有效数据，避免池化缓冲区被复用；
 这是应用层消息观测，发送记录不代表送达确认，也不包含网卡级握手／重传。
-覆盖范围、协议头、测试和安装说明见
-[TCP 抓包支持](docs/tcp-capture-2026-11-14.md)；
-既有 HTTP 实现记录见 [HTTP 网络监控记录](docs/network-monitor-2026-11-14.md)。
+HTTP 正文限额、导出选项和响应时间的含义见 [HTTP 抓包说明](docs/http-capture.md)。
+SocketNetwork 的覆盖范围与协议头见 [TCP 抓包说明](docs/tcp-capture-2026-11-14.md)。
 
 ### 公招辅助计算
 

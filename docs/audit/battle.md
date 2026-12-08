@@ -151,7 +151,7 @@
 已做（第九十二切片）：`required_state` 枚举名→下限（FAIL/ERR_ZERO 不参与）、进程级 `UnlockIndex`（dependents 反向索引，首建约 18ms）、`scan_unlock_chain` 锚点式扫描写默认条目并回传 `unlockStages`（battle_finish/battle_finish_replay/quest finishStoryStage，五条标准结算响应接线）。
 已做（第一百零七切片）：`stageStartConds`（`stage_table.StageStartConds` 4 条：requireChars=精英二阿米娅、excludeAssists、isNotPass；编队槽位只引用本玩家 troop.chars ⇒ 助战天然不满足）、`apProtectZoneInfo`（zone 的 TimeRanges 覆盖 now 时不扣理智、`isApProtect=1/inApProtectPeriod=true`）、`notifyPowerScoreNotEnoughIfFailed`（按 `StageData.DangerLevel`「精英1/精英2 LV.n」与编队干员 evolvePhase/level 比较，只提示不拒绝）；`battle_start` 被拒时零副作用（不扣理智、不写凭证）。
 未做：`unlockStagesObject`、无条件关卡播种（有意不做，见 design）。
-验证：第九十二切片（44+6 项断言、WAL sha 一致）；第一百零七切片 66 项断言（8-16/14-19 编队条件、已通关短路、拒绝后重试、保护期内不扣理智、窗口外正常扣、战力提示、kill -9 重放），见 `docs/archive/2026-11-04-m2-building-sync.md` 第一百零七切片。
+验证：第九十二切片（44+6 项断言、WAL sha 一致）；第一百零七切片 66 项断言（8-16/14-19 编队条件、已通关短路、拒绝后重试、保护期内不扣理智、窗口外正常扣、战力提示、kill -9 重放），见 [当期实测](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md) 第一百零七切片。
 
 ### DEV-2 已修（第一百五十三切片）：掉落体系（battle_finish 四类奖励恒空）
 原证据：SHARD 传 `b"[]"` 四个奖励数组；RULES/battle.rs 模块注释自述未实现 dropReward。内容包 `stage_table.Stages[].StageDropInfo.DisplayDetailRewards` 含 DropType 1/8（首通）与 2/3/4（概率/固定），探针 main_01-07 共 11 条；另四个奖励表（FirstPass/FirstComplete/Pass/CompleteRewards）在整包 3658 关**全部为空**，只有 DisplayDetailRewards 有数据。
@@ -181,7 +181,7 @@
 证据：RULES/recal_rune.rs:13 注释与 apply_finish（460-496）在 data 空/解密失败时直接 completeState=3。修法：与 quest 一致——解密失败回 400/空增量，仅 completeState>=3 才通关；hp 从战报读。
 
 ### DEV-7 tower battleFinish drop/isNewRecord 恒空（**第一百零六切片已修**）
-证据：SHARD 原先传 `b"[]"`, false。修复：按 `levels[layerId].DropInfo.DisplayDropInfo` 累加层报酬写 `current.reward`，回 `drop[{itemId,before,after,max}]`，并与 `best/hardBest` 比较生成 `isNewRecord`；`reward{low,high}.{from,to}` 同步回包。剩 `offer/show` 恒空（客户端不消费，待真机确认）。验证：`docs/archive/2026-11-04-m2-building-sync.md` 第一百零六切片（125 项断言）。
+证据：SHARD 原先传 `b"[]"`, false。修复：按 `levels[layerId].DropInfo.DisplayDropInfo` 累加层报酬写 `current.reward`，回 `drop[{itemId,before,after,max}]`，并与 `best/hardBest` 比较生成 `isNewRecord`；`reward{low,high}.{from,to}` 同步回包。剩 `offer/show` 恒空（客户端不消费，待真机确认）。验证：[当期实测](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md) 第一百零六切片（125 项断言）。
 
 ### DEV-8 tower sweepGame 扫荡不入库 / 免扣费（**报酬入库已修，扣费语义保留**）
 证据：RULES/tower.rs 原先扫荡只返回区间不把报酬写库存；itemId 缺省不 deduct。修复（第一百零六切片）：`sweep_tally` 逐层累加 `DisplayDropInfo` 后按本期剩余额度入库（与 settleGame 同一份周期额度），同时校出并修掉「settle 后首次 sweep 双发」；**扣费**仍只在 itemId 提供时扣 `SweepCostCount`——官方内容包无对应代理卡物品，itemId 缺省即「代理卡」语义，属有意保留（审计原判定如此，非漏实现）。
