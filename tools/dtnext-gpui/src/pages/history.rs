@@ -8,6 +8,7 @@ use crate::{
     tasks::TaskCommand,
 };
 use anyhow::{Context as _, Result, ensure};
+use chrono::{DateTime, Datelike, FixedOffset};
 use gpui::{App, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde::Deserialize;
@@ -21,6 +22,7 @@ pub(crate) struct HistoryPage {
     page: usize,
     category: Option<Category>,
     edition: Option<bool>,
+    year: Option<i32>,
     selected: Option<usize>,
     pub search: Entity<InputState>,
     pub slot: Entity<InputState>,
@@ -110,6 +112,11 @@ impl Category {
     }
 }
 
+fn beijing_time(seconds: i64) -> Option<DateTime<FixedOffset>> {
+    let zone = FixedOffset::east_opt(8 * 3600).expect("UTC+8");
+    DateTime::from_timestamp(seconds, 0).map(|time| time.with_timezone(&zone))
+}
+
 impl Activity {
     fn name(&self) -> &str {
         if self.name.is_empty() {
@@ -123,8 +130,13 @@ impl Activity {
         format!("{} · {} · {}", self.name(), self.category().label(), self.id)
     }
 
-    fn matches_filters(&self, query: &str, category: Option<Category>, edition: Option<bool>) -> bool {
+    fn start_year(&self) -> Option<i32> {
+        beijing_time(self.start).map(|time| time.year())
+    }
+
+    fn matches_filters(&self, query: &str, category: Option<Category>, edition: Option<bool>, year: Option<i32>) -> bool {
         category.is_none_or(|value| self.category() == value)
+            && year.is_none_or(|value| self.start_year() == Some(value))
             // Older activity tables may not specify an edition. Unknown is not original.
             && edition.is_none_or(|value| self.is_replicate == Some(value))
             && (query.trim().is_empty()
@@ -152,6 +164,7 @@ impl HistoryPage {
             page: 0,
             category: None,
             edition: None,
+            year: None,
             selected: None,
             search: input(window, cx, "搜索活动名称或 ID", String::new()),
             slot: input(window, cx, "存档槽名", "default".into()),
@@ -186,6 +199,7 @@ impl HistoryPage {
         self.page = 0;
         self.category = None;
         self.edition = None;
+        self.year = None;
         self.selected = None;
         self.launch = None;
     }
@@ -194,7 +208,7 @@ impl HistoryPage {
         self.catalog
             .iter()
             .flatten()
-            .filter(move |row| row.matches_filters(query, self.category, self.edition))
+            .filter(move |row| row.matches_filters(query, self.category, self.edition, self.year))
     }
 
     pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {

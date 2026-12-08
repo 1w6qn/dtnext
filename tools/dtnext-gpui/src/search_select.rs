@@ -126,7 +126,7 @@ impl Desktop {
             cx.subscribe(
                 self.field(field),
                 move |ui, _, event: &InputEvent, cx| match event {
-                    InputEvent::Focus => {
+                    InputEvent::Focus if field != Field::HistorySearch => {
                         ui.search_select.open = Some(field);
                         ui.search_select.unfiltered = false;
                         cx.notify();
@@ -286,7 +286,7 @@ impl Desktop {
                     .label(if open { "收起候选" } else { "候选 ▾" })
                     .on_click(cx.listener(move |ui, _, _, cx| {
                         let show = ui.search_select.open != Some(field);
-                        ui.search_select.unfiltered = show;
+                        ui.search_select.unfiltered = show && field != Field::HistorySearch;
                         ui.search_select.open = if !show { None } else { Some(field) };
                         cx.notify();
                     })),
@@ -348,7 +348,7 @@ impl Desktop {
         Some(
             div().w_full().child(
                 row.id(("search-select", field as usize))
-                    .on_mouse_down_out(cx.listener(move |ui, _, _, cx| {
+                    .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(move |ui, _, _, cx| {
                         if ui.search_select.open == Some(field) {
                             ui.search_select.close();
                             cx.notify();
