@@ -1,5 +1,5 @@
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
@@ -20,6 +20,39 @@ pub(crate) fn button(
 ) -> Button {
     let button = Button::new(id).label(title).disabled(!enabled);
     if primary { button.primary() } else { button }
+}
+
+pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
+    tabs: impl IntoIterator<Item = (T, &'static str, L)>,
+    current: T,
+    enabled: bool,
+    cx: &Context<Desktop>,
+    select: impl Fn(&mut Desktop, T, &mut Context<Desktop>) + Copy + 'static,
+) -> gpui::Div {
+    use gpui_component::Selectable;
+
+    let theme = gpui_component::Theme::global(cx);
+    div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .min_w_0()
+        .gap_1()
+        .border_b_1()
+        .border_color(theme.muted)
+        .children(tabs.into_iter().map(|(tab, id, label)| {
+            let selected = tab == current;
+            button(id, label, false, enabled)
+                .ghost()
+                .selected(selected)
+                .px_3()
+                .rounded_none()
+                .border_0()
+                .when(selected, |item| {
+                    item.border_b_2().border_color(theme.ring).font_weight(gpui::FontWeight::SEMIBOLD)
+                })
+                .on_click(cx.listener(move |ui, _, _, cx| select(ui, tab, cx)))
+        }))
 }
 
 /// Compact secondary navigation. Popup rows may scroll; the workspace never widens to fit them.
@@ -70,13 +103,13 @@ pub(crate) fn card(
         .flex()
         .flex_col()
         .min_w(px(0.))
-        .gap_2()
-        .p_3()
+        .gap_3()
+        .p_4()
         .rounded_lg()
         .bg(theme.popover)
         .border_1()
         .border_color(theme.muted)
-        .child(div().text_lg().child(title.into()))
+        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .when(!note.is_empty(), |panel| panel.child(
             div().text_sm().text_color(theme.muted_foreground).child(note),
         ))
@@ -172,40 +205,40 @@ impl Desktop {
         }
     }
 
-    fn tools_home(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn workspace_back_bar(&self, target: Page, cx: &mut Context<Self>) -> gpui::Div {
+        let p = self.appearance.palette();
+        let parent = if self.subpage_return.is_none() && target == Page::Settings {
+            "维护"
+        } else {
+            target.title()
+        };
+        div().flex().flex_none().items_center().gap_3().px_3().py_1()
+            .border_b_1().border_color(p.surface)
+            .child(Button::new("back-tools").ghost().compact().label(format!("‹  返回{parent}"))
+                .on_click(cx.listener(|ui, _, _, cx| ui.workspace_back(cx))))
+            .when(matches!(self.page, Page::Solve | Page::Planner | Page::Releases), |row| {
+                row.when_some(self.releases.get(self.selected), |row, release| {
+                    row.child(div().flex_1().min_w_0().truncate().text_right().text_xs()
+                        .text_color(p.muted).child(format!("PC {} · {}", release.client, release.assets)))
+                })
+            })
+    }
+
+    fn tools_home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let columns = if window.viewport_size().width < px(490.) { 1 } else { 2 };
         div()
             .flex()
             .flex_col()
-            .gap_3()
-            .child(div().text_xl().child("玩法工具"))
+            .gap_4()
+            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("玩法工具"))
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.game_tile(
-                        "tool-battle",
-                        "战斗求解",
-                        "game-ui/battle.svg",
-                        Page::Solve,
-                        cx,
-                    ))
-                    .child(self.game_tile(
-                        "tool-replay",
-                        "战斗回放",
-                        "game-ui/replay.svg",
-                        Page::Replay,
-                        cx,
-                    ))
-                    .child(self.game_tile(
-                        "tool-base",
-                        "基建规划",
-                        "game-ui/base.svg",
-                        Page::Planner,
-                        cx,
-                    ))
-                    .child(self.game_tile("tool-story", "剧情阅读", "game-ui/history.svg", Page::Story, cx))
-                    .child(self.game_tile("tool-friends", "好友", "game-ui/save.svg", Page::Friends, cx)),
+                div().grid().grid_cols(columns).gap_3().children([
+                    ("tool-battle", "战斗求解", "选择关卡，配置演习任务", "game-ui/battle.svg", Page::Solve),
+                    ("tool-replay", "回放检查", "读取并检查代理录像", "game-ui/replay.svg", Page::Replay),
+                    ("tool-base", "基建规划", "比较排班方案与收益", "game-ui/base.svg", Page::Planner),
+                    ("tool-story", "剧情阅读", "查找章节，阅读游戏剧情", "game-ui/story.svg", Page::Story),
+                    ("tool-friends", "好友", "查看本机服好友与申请", "game-ui/friends.svg", Page::Friends),
+                ].map(|(id, label, hint, icon, page)| self.game_tile(id, label, hint, icon, page, cx))),
             )
     }
 
@@ -465,10 +498,13 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.focused(cx).is_none() {
+            self.workspace_focus.focus(window);
+        }
         self.flush_official_password(window, cx);
         let main = match self.page {
             Page::Launch => self.render_launch(cx),
-            Page::Tools => self.tools_home(cx),
+            Page::Tools => self.tools_home(window, cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
             Page::History => self.render_history(window, cx),
@@ -503,12 +539,15 @@ impl Render for Desktop {
                     Button::new(page.title())
                         .ghost()
                         .justify_start()
-                        .when(!compact, |button| button.w_full())
+                        .when(compact, |button| button.px_2())
+                        .when(!compact, |button| button.w_full().h(px(40.)).px_3())
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap_3()
+                                .text_color(if active { p.accent } else { p.text })
+                                .when(active, |label| label.font_weight(FontWeight::SEMIBOLD))
                                 .when(!compact, |label| {
                                     let color = if active { p.accent } else { p.muted };
                                     label.child(crate::game_ui::glyph(icon, color, 20.))
@@ -524,21 +563,24 @@ impl Render for Desktop {
                         })),
                 )
         };
+        let theme_action = if self.appearance.is_light() { "切换深色" } else { "切换浅色" };
         let sidebar = div()
             .id("navigation")
             .flex_none()
             .flex()
             .p_3()
-            .gap_2()
+            .gap_1()
             .bg(p.panel)
             .border_color(p.border)
-            .when(compact, |nav| nav.flex_wrap().items_center().border_b_1().p_2().gap_1())
-            .when(!compact, |nav| nav.w(px(180.)).flex_col().border_r_1().overflow_y_scroll())
+            .when(compact, |nav| nav.flex_wrap().items_center().border_b_1().px_2().py_1())
+            .when(!compact, |nav| nav.w(px(184.)).flex_col().border_r_1().overflow_y_scroll())
             .when(!compact, |nav| nav.child(
                 div()
                     .px_2()
-                    .py_3()
-                    .child(div().whitespace_nowrap().text_lg().child("DoctorateNext")),
+                    .pt_2().pb_4().mb_2()
+                    .border_b_1().border_color(p.surface)
+                    .whitespace_nowrap().text_lg().font_weight(FontWeight::BOLD)
+                    .child("DoctorateNext"),
             ))
             .children([
                 nav_item(Page::Launch, "game-ui/play.svg"),
@@ -547,19 +589,16 @@ impl Render for Desktop {
                 nav_item(Page::History, "game-ui/history.svg"),
                 nav_item(Page::Tools, "game-ui/tools.svg"),
             ])
-            .when(!compact, |nav| nav.child(div().flex_1().min_h(px(12.))))
+            .when(!compact, |nav| nav.child(div().flex_1().min_h(px(12.)).mb_2()
+                .border_b_1().border_color(p.surface)))
             .child(nav_item(Page::Settings, "game-ui/settings.svg"))
             .child(
-                button(
-                    "quick-appearance",
-                    if self.appearance.is_light() {
-                        "切换深色"
-                    } else {
-                        "切换浅色"
-                    },
-                    false,
-                    true,
-                )
+                Button::new("quick-appearance").ghost().tooltip(theme_action)
+                    .when(compact, |button| button.px_2())
+                    .when(!compact, |button| button.w_full().justify_start().px_3())
+                    .child(div().flex().items_center().gap_3().text_sm().text_color(p.muted)
+                        .when(!compact, |row| row.child(crate::game_ui::glyph("game-ui/appearance.svg", p.muted, 20.)))
+                        .child(theme_action))
                 .on_click(cx.listener(|ui, _, win, cx| {
                     use crate::appearance::Appearance;
                     let next = if ui.appearance.is_light() {
@@ -588,8 +627,10 @@ impl Render for Desktop {
             || (self.page == Page::Replay && self.replay_import));
         let scroll = window.use_keyed_state(("workspace-scroll", scroll_key), cx, |_, _| ScrollHandle::new())
             .read(cx).clone();
-        // Fixed-height containers are for lists only. Let the whole active tab
-        // keep its intrinsic height, including forms and error/help content.
+        let workspace_width = match self.page {
+            Page::Launch | Page::History | Page::Tools | Page::SaveLibrary => 920.,
+            _ => 760.,
+        };
         let content = div()
             .flex_none()
             .flex()
@@ -597,45 +638,10 @@ impl Render for Desktop {
             .gap_3()
             .w_full()
             .min_w(px(0.))
-            .p_4()
+            .p_5()
             .when(fill_results, |view| view.h_full())
             .when(compact, |view| view.p_3())
             .pr_5()
-            .when(section != self.page, |view| {
-                view.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            button(
-                                "back-tools",
-                                if self.subpage_return.is_none() && back_target == Page::Settings {
-                                    "返回维护".into()
-                                } else {
-                                    format!("返回{}", back_target.title())
-                                },
-                                false,
-                                true,
-                            )
-                            .on_click(cx.listener(
-                                |ui, _, _, cx| ui.workspace_back(cx),
-                            )),
-                        )
-                        .when_some(self.releases.get(self.selected)
-                            .filter(|_| matches!(self.page, Page::Solve | Page::Planner | Page::Releases)), |row, r| {
-                            row.child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(160.))
-                                    .text_sm()
-                                    .text_color(p.muted)
-                                    .child(format!("PC {} · {}", r.client, r.assets)),
-                            )
-                        }),
-                )
-            })
             .when_some(
                 self.tasks
                     .results
@@ -648,20 +654,7 @@ impl Render for Desktop {
                 self.tasks.results.get(&self.page).filter(|_| !managed && show_result),
                 |view, result| {
                     view.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .p_4()
-                            .rounded_lg()
-                            .bg(self.appearance.palette().panel)
-                            .child(div().text_lg().child("本次结果"))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(self.appearance.palette().muted)
-                                    .child(result.status.clone()),
-                            )
+                        card(cx, "本次结果", result.status.clone())
                             .when_some(result.directory.clone(), |panel, dir| {
                                 panel.child(
                                     button("tool-report", "打开报告目录", false, true).on_click(
@@ -688,6 +681,7 @@ impl Render for Desktop {
                 },
             );
         div()
+            .track_focus(&self.workspace_focus)
             .size_full()
             .flex()
             .flex_col()
@@ -703,15 +697,15 @@ impl Render for Desktop {
                         .flex_1()
                         .min_w(px(0.))
                         .min_h(px(0.))
-                        .child(
-                            div().relative().size_full().max_w(px(if managed { 700. } else { 800. }))
+                        .child(div().size_full().max_w(px(workspace_width)).flex().flex_col()
+                            .when(section != self.page, |view| view.child(self.workspace_back_bar(back_target, cx)))
+                            .child(div().relative().flex_1().min_h_0().w_full()
                                 .child(
                                     div().id(("workspace-page", scroll_key)).size_full()
                                         .flex().flex_col().overflow_y_scroll().track_scroll(&scroll)
                                         .child(content),
                                 )
-                                .vertical_scrollbar(&scroll),
-                        ),
+                                .vertical_scrollbar(&scroll))),
                 ),
             )
             .when(

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{Desktop, Field, Page, backend, path_text, reports::Report, tasks::TaskCommand,
-    window::{button, card, secondary_menu}};
+    window::{button, card, page_tabs, secondary_menu}};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum ClientPanel {
@@ -210,19 +210,20 @@ impl Desktop {
 
     pub(crate) fn render_client_workspace(&self, cx: &mut Context<Self>) -> Div {
         let panel = self.client_panel;
-        let nav = div().flex().flex_wrap().gap_2().children([
-            (ClientPanel::State, "client-nav-state", "状态"),
-            (ClientPanel::Logs, "client-nav-logs", "日志"),
-            (ClientPanel::Preview, "client-nav-preview", "画面"),
-            (ClientPanel::Connection, "client-nav-config", "连接配置"),
-            (ClientPanel::Plugins, "client-nav-plugins", "插件"),
-        ].map(|(page, id, label)| {
-            button(id, label, panel == page, true).on_click(cx.listener(move |ui, _, _, cx| {
+        let nav = page_tabs(
+            [
+                (ClientPanel::State, "client-nav-state", "状态"),
+                (ClientPanel::Logs, "client-nav-logs", "日志"),
+                (ClientPanel::Preview, "client-nav-preview", "画面"),
+                (ClientPanel::Connection, "client-nav-config", "连接配置"),
+                (ClientPanel::Plugins, "client-nav-plugins", "插件"),
+            ],
+            panel, true, cx, |ui, page, cx| {
                 ui.search_select.close();
                 ui.client_panel = page;
                 cx.notify();
-            }))
-        }));
+            },
+        );
         div().flex().flex_col().gap_3().child(nav).child(match panel {
             ClientPanel::State => self.render_client_live(false, cx),
             ClientPanel::Logs => self.render_client_live(true, cx),

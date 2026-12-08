@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui::{
-    AssetSource, Context, Div, Hsla, ImageSource, ParentElement, SharedString, Styled, StyledImage, div, img,
+    AssetSource, Context, Div, FontWeight, Hsla, ImageSource, ParentElement, SharedString, Styled, StyledImage, div, img,
     px, svg,
 };
 use gpui_component::button::Button;
@@ -26,6 +26,8 @@ impl AssetSource for GameAssets {
                 "<path d='M8 31 31 8m-3 0h3v3M8 8l23 23M8 11V8h3m0 18 3 3m12-3 3-3'/>"
             }
             "game-ui/operator.svg" => "<circle cx='20' cy='14' r='6'/><path d='M9 33v-3a11 11 0 0 1 22 0v3'/>",
+            "game-ui/friends.svg" => "<circle cx='15' cy='14' r='5'/><path d='M5 32v-2a10 10 0 0 1 20 0v2M26 9a5 5 0 0 1 0 10m2 4a9 9 0 0 1 7 9'/>",
+            "game-ui/appearance.svg" => "<circle cx='20' cy='20' r='13'/><path fill='currentColor' d='M20 7a13 13 0 0 1 0 26z'/>",
             "game-ui/base.svg" => {
                 "<path d='m20 6 14 8v15l-14 8-14-8V14zm0 16 14-8m-14 8L6 14m14 8v15'/>"
             }
@@ -96,31 +98,38 @@ impl Desktop {
         &self,
         id: &'static str,
         label: &'static str,
+        hint: &'static str,
         icon: &'static str,
         target: Page,
         cx: &mut Context<Self>,
     ) -> Button {
         let p = self.appearance.palette();
         Button::new(id)
+            .w_full()
             .h(px(72.))
+            .px_3()
             .justify_start()
+            .bg(p.panel)
+            .border_color(p.surface)
+            .rounded_lg()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .px_2()
+                    .gap_2()
                     .child(
                         div()
-                            .size(px(42.))
+                            .size(px(36.))
                             .rounded_md()
                             .bg(p.selected)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(glyph(icon, p.accent, 31.)),
+                            .child(glyph(icon, p.accent, 24.)),
                     )
-                    .child(label),
+                    .child(div().flex().flex_col().items_start()
+                        .child(div().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
+                        .child(div().text_xs().text_color(p.muted).child(hint))),
             )
             .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(target, cx)))
     }
