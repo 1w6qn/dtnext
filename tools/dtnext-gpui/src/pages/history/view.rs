@@ -7,7 +7,7 @@ use super::{Activity, Category, Phase, beijing_time};
 use crate::{
     Desktop, Field, Page,
     commands::Tool,
-    window::{button, card, secondary_menu},
+    window::{button, card, page_title, secondary_menu},
 };
 
 const PAGE_SIZE: usize = 6;
@@ -76,20 +76,18 @@ impl Desktop {
             }))
     }
 
-    pub(crate) fn featured_history(&self, cx: &mut Context<Self>) -> Div {
-        let view = div().flex().flex_col().gap_2();
-        let Some(rows) = self.history.catalog.as_ref().filter(|rows| !rows.is_empty()) else {
-            return view;
-        };
+    pub(crate) fn featured_history(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let rows = self.history.catalog.as_ref().filter(|rows| !rows.is_empty())?;
         let mut recent: Vec<_> = rows.iter().collect();
         recent.sort_unstable_by_key(|row| (std::cmp::Reverse(row.end), &row.id));
-        view.child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("最近结束的活动"))
+        Some(div().flex().flex_col().gap_2()
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("最近结束的活动"))
             .child(div().flex().flex_wrap().gap_2().children(
                 recent.into_iter().take(3).enumerate().map(|(i, row)| {
                     div().flex_basis(px(180.)).flex_grow().min_w_0()
                         .child(self.activity_button(("featured-history", i), row, format!("{} 结束", date(row.end, "%Y.%m.%d")), cx))
                 }),
-            ))
+            )))
     }
 
     pub(crate) fn render_history(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -176,7 +174,7 @@ impl Desktop {
         };
         let view = div().w_full().min_w_0().flex().flex_col().gap_3()
             .child(div().flex().flex_wrap().items_center().justify_between().gap_2()
-                .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child("历史活动"))
+                .child(page_title("历史活动"))
                 .child(div().text_sm().text_color(p.muted).child(count)))
             .child(div().flex().flex_col().gap_2().p_3().rounded_lg().border_1()
                 .bg(p.panel).border_color(p.surface)

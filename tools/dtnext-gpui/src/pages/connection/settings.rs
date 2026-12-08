@@ -14,7 +14,7 @@ use gpui_component::Disableable;
 use super::Inspection;
 use crate::{
     Desktop, Field, Page,
-    window::{button, card, page_tabs, secondary_menu},
+    window::{button, card, page_tabs, page_title},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -103,18 +103,25 @@ impl Desktop {
                     ),
                 ),
             SettingsTab::Appearance => self.appearance_picker(cx),
-            SettingsTab::Maintenance => card(cx, "维护", "选择要管理的内容。")
-                .child(div().flex().flex_wrap().gap_2().children([
-                    ("maint-data-menu", "服务与数据 ▾", [
-                        (Page::Server, "服务端"), (Page::Releases, "本机资源"), (Page::Backups, "存档与备份"),
-                    ]),
-                    ("maint-client-menu", "客户端与构建 ▾", [
-                        (Page::Client, "客户端与插件"), (Page::Versions, "构建版本"), (Page::Maintenance, "项目维护"),
-                    ]),
-                ].map(|(id, label, entries)| {
-                    secondary_menu(id, label, entries.map(|(page, name)| (page, name.to_owned(), true)).into(),
-                        None, cx, |ui, page, _, cx| ui.navigate(page, cx))
-                }))),
+            SettingsTab::Maintenance => div().flex().flex_col().gap_3().children([
+                ("服务与数据", [
+                    ("maint-server", "服务端", Page::Server),
+                    ("maint-releases", "本机资源", Page::Releases),
+                    ("maint-backups", "备份与导入", Page::Backups),
+                ]),
+                ("客户端与构建", [
+                    ("maint-client", "客户端与插件", Page::Client),
+                    ("maint-versions", "构建版本", Page::Versions),
+                    ("maint-project", "项目维护", Page::Maintenance),
+                ]),
+            ].map(|(group, entries)| {
+                card(cx, group, "").child(div().flex().flex_wrap().gap_2().children(
+                    entries.map(|(id, label, page)| {
+                        button(id, label, false, true)
+                            .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(page, cx)))
+                    }),
+                ))
+            })),
         };
         div()
             .flex()
@@ -126,10 +133,11 @@ impl Desktop {
                 div()
                     .flex()
                     .flex_none()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().text_xl().child("设置"))
+                    .child(page_title("设置"))
                     .child(
                         button("settings-back-launch", "返回开始游戏", false, true)
                             .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Launch, cx))),
