@@ -1,19 +1,24 @@
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
-use gpui::{Context, Div, ParentElement, SharedString, Styled, div, prelude::FluentBuilder};
+use gpui::{
+    Context, Div, FontWeight, Hsla, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
+};
 use gpui_component::{
-    Disableable,
+    Disableable, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
 };
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    Desktop, backend,
+    Desktop,
+    appearance::Palette,
+    backend,
     reports::Report,
     tasks::TaskCommand,
-    window::{button, secondary_menu},
+    window::{bounded_results, button, page_tabs},
 };
 
 #[derive(Default)]
@@ -31,11 +36,25 @@ struct PluginView {
     change: String,
 }
 
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Section {
+    General,
+    Battle,
+    Diagnostics,
+}
+
+const SECTIONS: [(Section, &str, &str); 3] = [
+    (Section::General, "plugin-general", "显示与辅助"),
+    (Section::Battle, "plugin-battle", "战斗"),
+    (Section::Diagnostics, "plugin-diagnostics", "连接与诊断"),
+];
+
 #[derive(Deserialize)]
 struct PluginRow {
     id: String,
     label: String,
-    section: String,
+    section: Section,
     fields: Vec<PluginField>,
     explanation: String,
 }
@@ -49,13 +68,17 @@ impl PluginRow {
             == Some(true)
     }
 
-    fn status(&self, battle_enabled: bool) -> &'static str {
+    fn needs_battle(&self, battle_enabled: bool) -> bool {
+        self.section == Section::Battle && self.id != "battle" && !battle_enabled
+    }
+
+    fn status(&self, battle_enabled: bool, p: Palette) -> (&'static str, Hsla) {
         if !self.enabled() {
-            "已停用"
-        } else if self.section == "battle" && self.id != "battle" && !battle_enabled {
-            "等待启用战斗辅助"
+            ("已停用", p.muted)
+        } else if self.needs_battle(battle_enabled) {
+            ("等待启用战斗辅助", p.warning)
         } else {
-            "已启用"
+            ("已启用", p.good)
         }
     }
 }
@@ -158,7 +181,7 @@ impl Desktop {
             .iter()
             .any(|row| page.selected.as_ref() == Some(&row.id))
         {
-            page.selected = None;
+            page.selected = view.rows.first().map(|row| row.id.clone());
         }
         page.view = Some(view);
         Ok(lines)
@@ -168,31 +191,48 @@ impl Desktop {
         let page = &self.launch.plugins;
         let path = self.game_directory(cx);
         let p = self.appearance.palette();
-        let mut body = div().flex().flex_col().gap_2();
+        let mut body = div().min_w_0().flex().flex_col().gap_3();
         let Some(path) = path else {
-            return body.child(
-                div().flex().child(
-                    button("plugin-game-settings", "选择游戏安装", true, true)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
-                ),
-            );
+            return body
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child("选择游戏安装后即可查看它的插件配置。"),
+                )
+                .child(
+                    div().flex().child(
+                        button("plugin-game-settings", "选择游戏安装", true, true)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.open_game_settings(cx))),
+                    ),
+                );
         };
         let can_read = !self.tasks.busy();
         let view = page
             .view
             .as_ref()
             .filter(|v| path.eq_ignore_ascii_case(&v.path));
+        let running = view.is_some_and(|view| view.running);
+        let hint = if running {
+            "游戏正在运行，仅可查看。退出游戏后刷新即可修改。"
+        } else if view.is_some() {
+            "更改自动保存，下次启动游戏时生效。"
+        } else {
+            "读取所选游戏安装的插件配置。"
+        };
         body = body.child(
             div()
                 .flex()
+                .min_w_0()
                 .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap_2()
                 .child(
                     div()
                         .text_sm()
-                        .text_color(p.muted)
-                        .child("下次启动游戏时使用的插件配置"),
+                        .text_color(if running { p.warning } else { p.muted })
+                        .child(hint),
                 )
                 .child(
                     button(
@@ -209,105 +249,173 @@ impl Desktop {
                 ),
         );
         let Some(view) = view else { return body };
-        let can_edit = can_read && !view.running;
-        body = body
-            .when(view.running, |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child("游戏正在运行。退出后点刷新，即可修改。"),
-                )
-            })
-            .when(!view.change.is_empty(), |d| {
-                d.child(div().text_sm().child(view.change.clone()))
-            });
+        body = body.when(!view.change.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(p.good)
+                    .child(view.change.clone()),
+            )
+        });
+        let Some(row) = view
+            .rows
+            .iter()
+            .find(|row| page.selected.as_ref() == Some(&row.id))
+        else {
+            return body.child(
+                div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child("当前安装没有可显示的内置插件。"),
+            );
+        };
         let battle_enabled = view
             .rows
             .iter()
             .find(|row| row.id == "battle")
             .is_some_and(PluginRow::enabled);
-        let mut menus = div().flex().flex_wrap().gap_2();
-        for (section, menu_id, title) in [
-            ("general", "plugin-general", "显示与辅助"),
-            ("battle", "plugin-battle", "战斗"),
-            ("diagnostics", "plugin-diagnostics", "连接与诊断"),
-        ] {
-            let choices: Vec<_> = view
+        let section = row.section;
+        let tabs = SECTIONS.into_iter().filter_map(|(section, id, title)| {
+            let count = view
                 .rows
                 .iter()
                 .filter(|row| row.section == section)
-                .map(|row| {
-                    (
-                        row.id.clone(),
-                        format!("{} · {}", row.label, row.status(battle_enabled)),
-                        true,
+                .count();
+            (count > 0).then(|| (section, id, format!("{title}（{count}）")))
+        });
+        let nav = page_tabs(tabs, section, true, cx, move |ui, next, cx| {
+            if next != section {
+                let page = &mut ui.launch.plugins;
+                page.selected = page
+                    .view
+                    .as_ref()
+                    .and_then(|v| v.rows.iter().find(|r| r.section == next))
+                    .map(|r| r.id.clone());
+                cx.notify();
+            }
+        });
+        let mut list = div().flex().flex_col().gap_1();
+        for item in view.rows.iter().filter(|item| item.section == section) {
+            let selected = item.id == row.id;
+            let id = item.id.clone();
+            let (status, color) = item.status(battle_enabled, p);
+            list = list.child(
+                Button::new(SharedString::from(format!("plugin-select-{id}")))
+                    .ghost()
+                    .selected(selected)
+                    .w_full()
+                    .h_auto()
+                    .justify_start()
+                    .px_3()
+                    .py_2()
+                    .when(selected, |b| b.bg(p.selected).border_color(p.accent))
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(div().text_sm().text_color(p.text).child(item.label.clone()))
+                            .child(div().text_xs().text_color(color).child(status)),
                     )
-                })
-                .collect();
-            if !choices.is_empty() {
-                menus = menus.child(secondary_menu(
-                    menu_id,
-                    format!("{title} ▾"),
-                    choices,
-                    page.selected.clone(),
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.launch.plugins.selected = Some(id.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        let (status, color) = row.status(battle_enabled, p);
+        let mut detail = div()
+            .min_w_0()
+            .flex_grow()
+            .flex_basis(px(365.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(p.panel)
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(row.label.clone()),
+                    )
+                    .child(div().text_sm().text_color(color).child(status)),
+            );
+        if row.needs_battle(battle_enabled) {
+            detail = detail.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.muted)
+                            .child("此模块随「战斗辅助」启用。"),
+                    )
+                    .child(
+                        button("plugin-select-battle-parent", "查看战斗辅助", false, true)
+                            .small()
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.launch.plugins.selected = Some("battle".into());
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        if row.explanation.is_empty() {
+            let fields = row
+                .fields
+                .iter()
+                .filter(|field| field.key == "enabled")
+                .chain(row.fields.iter().filter(|field| field.key != "enabled"));
+            for field in fields {
+                detail = detail.child(self.render_plugin_field(
+                    view,
+                    row,
+                    field,
+                    can_read && !running,
                     cx,
-                    |ui, id, _, _| ui.launch.plugins.selected = Some(id),
                 ));
             }
+        } else {
+            detail = detail.child(
+                div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(row.explanation.clone()),
+            );
         }
-        body = body.child(menus);
-        if let Some(row) = view
-            .rows
-            .iter()
-            .find(|row| page.selected.as_ref() == Some(&row.id))
-        {
-            let mut inner = div()
+        body.child(nav).child(
+            div()
+                .min_w_0()
                 .flex()
-                .flex_col()
-                .gap_2()
-                .bg(p.selected)
-                .p_3()
-                .rounded_md()
-                .child(div().child(format!("{} · {}", row.label, row.status(battle_enabled))));
-            if row.section == "battle" && row.id != "battle" && !battle_enabled {
-                inner = inner.child(
+                .flex_wrap()
+                .items_start()
+                .gap_3()
+                .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(p.muted)
-                                .child("此模块随「战斗辅助」启用。"),
-                        )
-                        .child(
-                            button("plugin-select-battle", "查看战斗辅助", false, true).on_click(
-                                cx.listener(|ui, _, _, cx| {
-                                    ui.launch.plugins.selected = Some("battle".into());
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                );
-            }
-            if row.explanation.is_empty() {
-                for field in &row.fields {
-                    inner = inner.child(self.render_plugin_field(view, row, field, can_edit, cx));
-                }
-            } else {
-                inner = inner.child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child(row.explanation.clone()),
-                );
-            }
-            body = body.child(inner);
-        }
-        body
+                        .min_w_0()
+                        .flex_basis(px(190.))
+                        .flex_grow()
+                        .child(bounded_results(("plugin-modules", section as usize), list)),
+                )
+                .child(detail),
+        )
     }
 
     fn render_plugin_field(
@@ -323,24 +431,20 @@ impl Desktop {
             .as_deref()
             .unwrap_or("下次启动时启用")
             .to_owned();
-        let mut ui = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap_2()
-            .child(div().text_sm().child(label));
+        let p = self.appearance.palette();
+        let mut controls = div().min_w_0().flex().items_center().flex_wrap().gap_1();
         let action =
-            |name: &str, label: &str, desired: Value, active: bool, cx: &mut Context<Self>| {
+            |name: &str, label: &str, desired: Value, enabled: bool, cx: &mut Context<Self>| {
                 let id = row.id.clone();
                 let key = field.key.clone();
                 let revision = view.revision.clone();
                 let path = view.path.clone();
-                plugin_button(
-                    format!("plugin-option-{id}-{key}-{name}"),
-                    label.to_owned(),
-                    active,
-                    can_edit && !active,
-                )
+                Button::new(SharedString::from(format!(
+                    "plugin-option-{id}-{key}-{name}"
+                )))
+                .label(label.to_owned())
+                .small()
+                .disabled(!can_edit || !enabled)
                 .on_click(cx.listener(move |ui, _, _, cx| {
                     if ui
                         .game_directory(cx)
@@ -353,12 +457,23 @@ impl Desktop {
                     }
                 }))
             };
+        let choice =
+            |name: &str, label: &str, desired: Value, selected: bool, cx: &mut Context<Self>| {
+                action(name, label, desired, !selected, cx)
+                    .selected(selected)
+                    .when(selected, |b| b.icon(IconName::Check))
+            };
         match &field.rule {
             Rule::Bool { default } => {
                 let current = field.value.as_bool().unwrap_or(*default);
-                ui = ui
-                    .child(action("on", "启用", Value::Bool(true), current, cx))
-                    .child(action("off", "停用", Value::Bool(false), !current, cx));
+                let (on, off) = if field.key == "enabled" {
+                    ("启用", "停用")
+                } else {
+                    ("是", "否")
+                };
+                controls = controls
+                    .child(choice("on", on, Value::Bool(true), current, cx))
+                    .child(choice("off", off, Value::Bool(false), !current, cx));
             }
             Rule::Int {
                 default,
@@ -370,15 +485,21 @@ impl Desktop {
                 if *step > 0 {
                     let prev = current.saturating_sub(*step).max(*min);
                     let next = current.saturating_add(*step).min(*max);
-                    ui = ui
-                        .child(action("minus", "−", prev.into(), prev == current, cx))
-                        .child(div().text_sm().child(current.to_string()))
-                        .child(action("plus", "+", next.into(), next == current, cx))
+                    controls = controls
+                        .child(action("minus", "−", prev.into(), prev != current, cx))
+                        .child(
+                            div()
+                                .min_w(px(32.))
+                                .text_center()
+                                .text_sm()
+                                .child(current.to_string()),
+                        )
+                        .child(action("plus", "+", next.into(), next != current, cx))
                         .child(action(
                             "default",
-                            "默认值",
+                            &format!("默认 {default}"),
                             (*default).into(),
-                            *default == current,
+                            *default != current,
                             cx,
                         ));
                 }
@@ -386,7 +507,7 @@ impl Desktop {
             Rule::Enum { default, values } => {
                 let current = field.value.as_str().unwrap_or(default);
                 for value in values {
-                    ui = ui.child(action(
+                    controls = controls.child(choice(
                         value,
                         choice_label(value),
                         value.clone().into(),
@@ -396,13 +517,17 @@ impl Desktop {
                 }
             }
         }
-        ui
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(p.border)
+            .child(div().text_sm().child(label))
+            .child(controls)
     }
-}
-
-fn plugin_button(id: String, title: String, primary: bool, enabled: bool) -> Button {
-    let button = Button::new(SharedString::from(id))
-        .label(title)
-        .disabled(!enabled);
-    if primary { button.primary() } else { button }
 }
