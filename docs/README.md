@@ -18,7 +18,7 @@
 
 | 任务 | 入口 |
 | --- | --- |
-| 确定下一阶段先做什么 | [长期目标、实施顺序与完成条件](roadmap.md) |
+| 规划官服还原、选择下一批实现与验收场景 | [各业务与工程方向的实施顺序、版本依据和测试计划](roadmap.md) |
 | 改架构、请求执行或持久化 | [分层架构](design.md#2-分层架构) · [持久化设计](design.md#8-持久化日志即事实) |
 | 生成内容包或查表 | [内容包](data/01-tables.md) · [资源格式](data/04-assets.md) · [数据包工具](../tools/data-package/) |
 | 修改玩家状态或协议 | [玩家状态](data/02-player-state.md) · [存档样本](data/02b-save-shape.md) · [协议清单](data/03-protocol.md) · [契约源](../contracts/) |
