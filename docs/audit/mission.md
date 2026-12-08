@@ -166,7 +166,7 @@
 
 - 现象：80 枚 `Template` 为空的勋章没有通路；此前审计记作「活动纪念章、需要活动→勋章映射」。调研（`docs/research/activity-medal-spec.md`）证伪：空 `Template` 集合与内容包 `PreMedalIdList` 非空集合 **1:1 重合（80/80）**，与活动表无关（活动表 `medalGroupId`/`ungroupedMedalIds` 只是 UI 分组）。
 - 官方语义：真实档 17 枚已达成章的 `fts` == 「最后一张前置章 fts」（17/17 逐秒相等）；77 组中 16 组全达成 → 16/16 点亮，61 组未全 → 0/61；`stage_complete_02`（前置先达成、章后进表）至今 `fts=-1` ⇒ 只在「前置章达成事件」结算，登录不回溯。客户端无发章请求，属服务端权威副作用，**无阻塞端点**。
-- 修法：`refresh_medals` 维护 `newly_finished: HashSet<String>`（第一轮两处写 `fts` 分支插入），第二轮集齐章逐枚门控 `if !pre.iter().any(|id| newly_finished.contains(id.as_str())) { continue; }`；已达成条目不动。原实现每轮无条件跑第二轮，会导致真实档首次登录补建 `stage_complete_02`（与官服差 1 枚，`docs/perf` 早有记录）。
+- 修法：`refresh_medals` 维护 `newly_finished: HashSet<String>`（第一轮两处写 `fts` 分支插入），第二轮集齐章逐枚门控 `if !pre.iter().any(|id| newly_finished.contains(id.as_str())) { continue; }`；已达成条目不动。原实现每轮无条件跑第二轮，会导致真实档首次登录补建 `stage_complete_02`（与官服差 1 枚）。
 - 验证：真实档 80 枚逐键与官服一致（17 达成、`stage_complete_02` null、63 未达成）；删前置章 `fts` 后同轮点亮且 `fts==now`；后续 syncData 逐字节稳定、delta 无 medal；SIGKILL 重启一致、stderr 空（26 项断言全绿）。
 - 覆盖变化：集齐章 80 枚进入可达成通路，覆盖 1352 → **1432** 枚（85.3%）。
 - 已知边界：曾被旧逻辑补发过的存档不回滚（符合官服「已达成不动」）；WAL 重放不补发集齐章（未构造历史 WAL 用例）。

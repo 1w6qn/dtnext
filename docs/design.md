@@ -1,6 +1,6 @@
 # DoctorateNext 架构约束与源码导航
 
-开发流程、检查与提交约定见 [AGENTS.md](../AGENTS.md)。本项目不新增自动化测试。历史方案与基准见[设计归档](archive/common-docs-2026-11-17/design.md)和[性能实测](perf/)。
+开发流程、检查与提交约定见 [AGENTS.md](../AGENTS.md)。本项目不新增自动化测试。
 
 ## 1. 设计约束
 

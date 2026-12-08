@@ -64,7 +64,7 @@
 schemaVersion=2，不与旧脚本的同步 schemaVersion=1 混用：
 
 - capturedAtMs：hook 入口时间；采样和收尾记录可能没有这一字段。
-- observedTick / observedTime：队列消费时观察到的值，不能当作事件发生的精确逻辑 Tick。
+- observedTick / observedTime：队列消费时观察到的值。PC 2.7.91 的 `BattleController.fixedFrameCnt` 和 `fixedPlayTime` 为静态属性，实例读取可能返回 nil。
 - seq：当前记录流的顺序。
 - meta / meta_update：阶段、种子、编队、版本与是否中途启用；捕获 StartGame 后可更新 partial=false。
 - event：damage / heal / spawn / kill / leak / enemy_finish / skill_cast / char_finish / deploy / withdraw / skill_manual。
@@ -87,27 +87,3 @@ OnDestroy 后保留最多 10 秒等待迟到的汇总；关闭、下一场或超
 - BestHTTP 代理/替换证书验证：未把修改网络信任行为接入插件；本次采集保持只读。
 - RandomHook、CustomMapHook、dumpFlatBufferHook：参考 main 未安装的实验代码；含硬编码 Android 路径或重写随机数/关卡，不计为完成。
 - 旧通用 Frida trace/dump 封装不逐字搬运；当前桥已经提供元数据、字段与调用入口，未新增“全场景无界 dump”按钮。
-
-## 验证与部署
-
-运行命令：
-
-    cargo test -p il2cpp-bridge -- --test-threads=1
-    cargo build -p il2cpp-bridge
-    cargo fmt -p il2cpp-bridge -- --check
-
-迁移完成时：68 项测试通过，0 失败、0 忽略；build 与 fmt --check 通过。
-后续战斗功能已整合为一个入口，新增原生 UI 与血量定位修复；最新 72 项验证和部署状态
-见 [战斗 UI 修复记录](battle-ui-2026-11-14.md)。以下哈希/部署描述保留为迁移阶段历史。
-其中 30 项独立 IL2CPP/xLua 宿主测试完成于 41.40 秒。
-构建 DLL SHA256：f49899791b6e31037eb7b4295ef29bb0f4e15536fc2ea4c0a9fad88015c82c96。
-
-新增覆盖：Win64 DateTime/Decimal 按值复制、真实 by-ref Modifier 入口复制后修改原值并 GC、
-12 个当前版本采集挂点安装/撤销、网络过滤先于队列、JSON 转义与浮点/数组解码、
-帧模式/失焦/恢复、选敌/路线回收、Bloom 恢复、分页不分配新 UI、采集顺序与文件错误。
-独立宿主不初始化 Unity 引擎；其测试夹具替换 CS 前需要预注册要转换的游戏类型 wrapper。
-
-本次未终止正在运行的游戏，也未替换其已加载 DLL。当前运行进程仍是上一版。
-新 DLL 构建在 target/debug/il2cpp_bridge.dll；退出游戏后按 loader/install.ps1 更新并重启。
-原生 ABI 和 Lua 行为已做宿主/夹具验证；新增战斗 HUD 的实际场景视觉、倍速和路线效果仍需重启后真机验收。
-既有插件管理器上一轮的性能数据见 plugin-manager-2026-11-14.md，本次不冒用为新插件的实测性能。

@@ -409,4 +409,4 @@ TOP 遗留（按优先级）：
 - 推送和触发它的状态 delta 同响应返回，失败、无变化、WAL 重放不补发，也不写入存档。挑战已解锁到已完成不等于再次解锁。
 - 注册表共 **38** 个集成战略路径，服务端目前 **34** 个有发送代码。剩余 `rlv2BattleEventSimple`、`rlv2BattleEventSimpleEvilTemple` 缺少已核实的战斗事件输入；`rlv2FinishRelicMission` 依赖界园残识的 `node_finish_all_reward` 结算；`rlv2ItemRandMultiply` 依赖界园藏品 `rogue_5_relic_res_2` 的 `item_rand_multiply` 资源结算。后两条游戏机制尚未接线，不发不带真实效果的提示。旧常量 `rlv2TraderReturn` 不在 PC 2.7.91 注册表内。
 
-2026 年 11 月的集成战略招募记录见[第 184 切片](../archive/2026-11-04-m2-building-sync.md#rlv2-recruit)和[当期审计](../archive/route-audit-2026-11.md#rlv2-recruit)。
+2026 年 11 月的集成战略招募记录见[第 184 切片](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#rlv2-recruit)和[当期审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#rlv2-recruit)。

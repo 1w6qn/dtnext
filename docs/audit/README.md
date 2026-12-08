@@ -53,12 +53,10 @@
 | `/rlv2` | [规则概览](rlv2.md)；[端点与专题映射](../research/rlv2-endpoint-map.md) |
 | `/autoChessPerm`、`/activity/autochessSeason` | [卫戍协议版本证据与实施](../research/stronghold-spec.md) |
 
-按路径查当前实现状态可打开[端点清单](../../contracts/endpoints/)。表中基建、商店、危机合约、勋章与集成战略的专题页链接到 2026 年 11 月对应切片。其他早期问题可追溯[审计汇总](../archive/route-audit-2026-11.md)和[实施与性能原始记录](../archive/2026-11-04-m2-building-sync.md)。契约中的 `implemented` 不代表该路由已经过审计。
+按路径查当前实现状态可打开[端点清单](../../contracts/endpoints/)。契约中的 `implemented` 不代表该路由已经过审计。
 
 ## 记录结论
 
 `BUG` 表示明确错误，`DEV` 表示行为偏差，`MISSING` 表示所需语义缺失，`WEAK` 表示已知简化，`OK` 表示在已查范围与依据一致。
 
 新结论写入对应领域专题，引用原始证据的具体切片。只有任务要求报告时才新增或更新专题，写清问题、依据、改动和仍未确定的边界即可，不为凑覆盖重复列请求。用户只要求审查时保持只读；要求修复时完成对应代码修改。
-
-早期总表、覆盖数字和逐域状态的完整原文见[本次改写前快照](../archive/common-docs-2026-11-17/audit/README.md)。

@@ -151,14 +151,14 @@
 
 ### 4.3 本仓现状
 
-- slice116：`refresh_medals` 只对带奖励组的章收集 `finished_ids`，syncData 响应在 user 后追加 `medalFinish`；带推送响应不写 body cache；WAL 重放不重推（`docs/design.md:1653-1659`、`docs/archive/route-audit-2026-11.md:415-421`）。
+- slice116：`refresh_medals` 只对带奖励组的章收集 `finished_ids`，syncData 响应在 user 后追加 `medalFinish`；带推送响应不写 body cache；WAL 重放不重推（[勋章审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#L415-L421)）。
 - rewardMedal：`medal_reward_response` 在领取生效时推（`lib.rs:18330-18363`，契约字段先例）。
 - addonStory：`addon_story_unlock_response` 解锁返回 medal 时推（`lib.rs:18593-18627`）。
 - ⇒ **本仓同时存在"只推奖励组"（syncData）与"无奖励组也推"（addonStory）两种口径**；这不是新引入的矛盾，而是既有实现。
 
 ### 4.4 官方真机抓包
 
-- **查无。** `docs/audit/mission.md:195` 与 `docs/research/activity-medal-spec.md:228` 都标注"缺少真机抓包直接证据"。仓库现有 perf 文档只记录"syncData 的 pushMessage 只有 serverNotice"之类观察（`docs/archive/2026-11-04-m2-building-sync.md:6203`）。
+- **查无。** `docs/audit/mission.md:195` 与 `docs/research/activity-medal-spec.md:228` 都标注"缺少真机抓包直接证据"。当期性能记录只列出"syncData 的 pushMessage 只有 serverNotice"之类观察（[当期实测](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/2026-11-04-m2-building-sync.md#L6203)）。
 
 **口径结论：**
 - 客户端能力层面：任意事件响应都可以携带 `medalFinish`（已证实）。
@@ -250,7 +250,7 @@
 | 战斗达成列表 | `crates/dtnext-rules/src/combat/battle.rs:1536-1549`；`crates/dtnext-shard/src/lib.rs:4564-4584`（op210） |
 | 官方 Lua 口径 | `D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua:139-178`；`account.lua:49-75`；`lua/server/init.lua:400-491` |
 | Express 口径 | `D:/develop/DoctorateTs/app/game/modules/medal/medal.ts:102-222`；`app/game/kernel/player-data-manager.ts:147-260`；`app/game/modules/character/routes.ts:288-300` |
-| 既有审计 | `docs/audit/mission.md:195`；`docs/archive/route-audit-2026-11.md:415-421`；`docs/design.md:1653-1659`；`docs/research/activity-medal-spec.md:16,157,176,183-184,228` |
+| 既有审计 | `docs/audit/mission.md:195`；[勋章审计](https://github.com/1w6qn/dtnext/blob/ae8456a464d3056a534d90040aeadfb56d886c75/docs/archive/route-audit-2026-11.md#L415-L421)；`docs/research/activity-medal-spec.md:16,157,176,183-184,228` |
 
 ## 11. 实现清单（待下一轮执行）：Phase 1 招募奖励组章事件推送
 
