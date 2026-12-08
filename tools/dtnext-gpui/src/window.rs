@@ -471,7 +471,7 @@ impl Render for Desktop {
             Page::Tools => self.tools_home(cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
-            Page::History => self.render_history(cx),
+            Page::History => self.render_history(window, cx),
             Page::Replay => self.render_replay(cx),
             Page::Planner => self.render_planner(cx),
             Page::Story => self.render_story(cx),

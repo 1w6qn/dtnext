@@ -32,6 +32,8 @@ impl AssetSource for GameAssets {
             "game-ui/replay.svg" => "<path d='M8 9h24v22H8zM13 9v22m14-22v22m-10-17v12l8-6z'/>",
             "game-ui/tools.svg" => "<path d='M6 14h28v18H6zM14 14V9h12v5M6 21h28m-17 0v4h6v-4'/>",
             "game-ui/settings.svg" => "<path d='M6 13h6m8 0h14M6 27h15m8 0h5'/><circle cx='16' cy='13' r='4'/><circle cx='25' cy='27' r='4'/>",
+            "game-ui/story.svg" => "<path d='M20 11c-4-3-9-4-15-3v23c6-1 11 0 15 3 4-3 9-4 15-3V8c-6-1-11 0-15 3zm0 0v23'/>",
+            "game-ui/gift.svg" => "<path d='M5 16h30v6H5zm3 6v12h24V22M20 16v18m0-18c-10 0-13-8-7-9 4-1 6 4 7 9zm0 0c10 0 13-8 7-9-4-1-6 4-7 9z'/>",
             _ => return Ok(None),
         };
         let svg = format!(
@@ -67,15 +69,11 @@ pub(crate) fn event_cover(repo: &Path, id: &str) -> Option<PathBuf> {
     })
 }
 
-pub(crate) fn event_thumb(cover: Option<ImageSource>, p: Palette, width: f32, height: f32) -> Div {
-    artwork_tile(cover, "game-ui/history.svg", p, width, height)
-}
-
 pub(crate) fn operator_thumb(cover: Option<ImageSource>, p: Palette, size: f32) -> Div {
     artwork_tile(cover, "game-ui/operator.svg", p, size, size)
 }
 
-fn artwork_tile(cover: Option<ImageSource>, icon: &'static str, p: Palette, width: f32, height: f32) -> Div {
+pub(crate) fn artwork_tile(cover: Option<ImageSource>, icon: &'static str, p: Palette, width: f32, height: f32) -> Div {
     let tile = div()
         .w(px(width))
         .h(px(height))
