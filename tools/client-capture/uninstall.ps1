@@ -1,7 +1,4 @@
-# 从游戏目录卸载抓包代理，还原官方 d3dcompiler_47.dll。
-#
-# 用法：pwsh -File tools\client-capture\uninstall.ps1 -GameDir "D:\Game\Hypergryph Launcher\games\Arknights"
-
+# 卸载本工具记录的抓包代理，不覆盖其它工具或更新后的文件。
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$GameDir,
@@ -11,55 +8,44 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $here '../../scripts/lib/ClientUninstall.ps1')
 $stateFile = Join-Path $here 'install.state.json'
 $backupDir = Join-Path $here 'backup'
+$plan = Get-ClientUninstallPlan $stateFile $backupDir $GameDir
+$stateHash = $plan.StateHash
 
-$GameDir = (Resolve-Path -LiteralPath $GameDir).Path
-$target = Join-Path $GameDir 'd3dcompiler_47.dll'
-$orig = Join-Path $GameDir 'd3dcompiler_47_orig.dll'
-$ini = Join-Path $GameDir 'd3dcompiler_47.capture.ini'
-
-if (-not $NoKill) {
-    foreach ($name in @('Arknights', 'Hypergryph Launcher')) {
-        Get-Process -Name $name -ErrorAction SilentlyContinue | ForEach-Object {
-            Write-Host "结束进程 $($_.ProcessName) pid=$($_.Id)"
-            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-        }
+# NoKill/KeepIni 保留为旧命令兼容；卸载不结束进程，也不删除无安装摘要的配置。
+foreach ($name in @('Arknights', 'Hypergryph Launcher')) {
+    if (Get-Process -Name $name -ErrorAction SilentlyContinue) {
+        throw '游戏或启动器仍在运行，请手动关闭后重试；未修改任何文件。'
     }
 }
-
-$restored = $false
-if (Test-Path -LiteralPath $orig) {
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
-    Move-Item -LiteralPath $orig -Destination $target
-    $restored = $true
-    Write-Host "已用 d3dcompiler_47_orig.dll 还原官方 DLL。"
-} elseif (Test-Path -LiteralPath $stateFile -and (Test-Path -LiteralPath $backupDir)) {
-    # _orig 丢了：从 backup/ 里按 state 记录的 sha 找副本
-    $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
-    $sha = $state.originalSha256
-    $candidate = Get-ChildItem -LiteralPath $backupDir -Filter 'd3dcompiler_47.*.original.dll' -ErrorAction SilentlyContinue |
-        Where-Object { -not $sha -or $_.Name -like "*$($sha.Substring(0,12))*" } |
-        Select-Object -First 1
-    if ($candidate) {
-        Copy-Item -LiteralPath $candidate.FullName -Destination $target -Force
-        $restored = $true
-        Write-Host "已从备份还原官方 DLL：$($candidate.FullName)"
+$plan = Get-ClientUninstallPlan $stateFile $backupDir $GameDir
+if ($plan.StateHash -ne $stateHash) { throw '安装记录已变化，请重新核对后重试。' }
+if (-not $plan.AlreadyRestored) {
+    $pending = Join-Path $plan.GameDir ('d3dcompiler_47.restore.' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        $source = [IO.File]::OpenRead($plan.OriginalPath)
+        try {
+            $output = [IO.FileStream]::new($pending, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { $source.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+        } finally { $source.Dispose() }
+        if ((Get-ClientUninstallHash $pending) -ne $plan.OriginalHash -or
+            (Get-ClientUninstallHash $plan.Target) -ne $plan.TargetHash -or
+            (Get-ClientUninstallHash $stateFile) -ne $stateHash) { throw '恢复前文件或记录已变化；未替换 DLL。' }
+        [IO.File]::Replace($pending, $plan.Target, [System.Management.Automation.Language.NullString]::Value)
+    } finally {
+        if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending }
     }
 }
-
-if (-not $restored) {
-    Write-Warning "没找到可还原的官方 d3dcompiler_47.dll（既无 d3dcompiler_47_orig.dll，也无 backup/ 副本）。当前 $target 可能是代理 DLL，请用官方安装包修复客户端。"
-} else {
-    $sha = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
-    Write-Host "当前 d3dcompiler_47.dll sha256=$sha"
+if ((Get-ClientUninstallHash $plan.Target) -ne $plan.OriginalHash) { throw '恢复后的完整摘要不符，保留安装记录。' }
+if (Test-Path -LiteralPath $plan.Original) {
+    if ((Get-ClientUninstallHash $plan.Original) -ne $plan.OriginalHash) { throw '原 DLL 副本已变化，保留安装记录。' }
+    Remove-Item -LiteralPath $plan.Original
 }
-
-if (-not $KeepIni -and (Test-Path -LiteralPath $ini)) {
-    Remove-Item -LiteralPath $ini -Force
-    Write-Host "已删除 $ini"
-}
-if (Test-Path -LiteralPath $stateFile) {
-    Remove-Item -LiteralPath $stateFile -Force
-}
+# 旧安装记录没有配置摘要，不能证明 ini 的归属；保留供用户自行处理。
+if ((Get-ClientUninstallHash $stateFile) -ne $stateHash) { throw '安装记录已变化，未删除。' }
+Remove-Item -LiteralPath $stateFile
+Write-Host "已还原安装时记录的 DLL：$($plan.Target)"
+Write-Host "  sha256=$($plan.OriginalHash)"
 Write-Host '卸载完成。'
