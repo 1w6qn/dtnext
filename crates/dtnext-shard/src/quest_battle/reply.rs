@@ -117,10 +117,16 @@ impl ShardWorker {
         act36side::with_unlock_push(push_message, &outcome.act36side_unlock)
     }
 
-    pub(super) fn quest_continuous_delta(&mut self, uid: &str, cached: Option<&str>) -> String {
+    pub(super) fn quest_reply_delta(&mut self, uid: &str, cached: Option<&str>) -> String {
+        let player = self.players.get_mut(uid).expect("quest player was loaded");
         cached
+            .filter(|delta| {
+                dtnext_json::from_str::<Value>(delta).is_ok_and(|body| {
+                    receipt::cached_delta_current(&mut player.player, &body["playerDataDelta"])
+                })
+            })
             .and_then(player::delta_part)
-            .unwrap_or_else(|| self.tower_part(uid))
+            .unwrap_or_else(|| player.take_delta_part())
     }
 
     pub(super) fn quest_continue_reply(
@@ -130,7 +136,7 @@ impl ShardWorker {
         ap_fail_return: i64,
         cached_delta: Option<&str>,
     ) -> ShardResult {
-        let part = self.quest_continuous_delta(uid, cached_delta);
+        let part = self.quest_reply_delta(uid, cached_delta);
         let id = serde_json::to_vec(battle_id)
             .map_err(|error| ShardError::internal(error.to_string()))?;
         Self::tower_bytes(response::quest_battle_continue_body(
@@ -148,7 +154,7 @@ impl ShardWorker {
         push_message: Option<&[u8]>,
         cached_delta: Option<&str>,
     ) -> ShardResult {
-        let part = self.quest_continuous_delta(uid, cached_delta);
+        let part = self.quest_reply_delta(uid, cached_delta);
         Self::tower_bytes(Self::quest_finish_receipt_bytes(
             outcome,
             push_message,
