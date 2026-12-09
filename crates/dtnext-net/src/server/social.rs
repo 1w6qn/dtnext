@@ -900,10 +900,9 @@ pub(super) async fn dispatch(
             }
             let target_uid = req.uid;
             let Some(out) =
-                send_to_shard(&state, &target_uid, |reply| ShardRequest::SocialProfile {
+                send_to_shard(&state, &target_uid, |reply| ShardRequest::SocialNameCard {
                     uid: target_uid.clone(),
-                    context: None,
-                    sort_keys: Vec::new(),
+                    now: clock.server_time_seconds(),
                     reply,
                 })
                 .await

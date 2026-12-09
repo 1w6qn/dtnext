@@ -204,7 +204,11 @@ impl ShardWorker {
     }
 
     pub(super) fn social_profile(
-        &mut self, uid: &str, context: Option<&SocialProfileContext>, sort_keys: &[String],
+        &mut self,
+        uid: &str,
+        context: Option<&SocialProfileContext>,
+        sort_keys: &[String],
+        magazine_board_at: Option<i64>,
     ) -> ShardResult {
         let resources = Arc::clone(&self.resources);
         let package = resources.package.as_deref();
@@ -230,6 +234,12 @@ impl ShardWorker {
                     crate::team_quest::public_view(state, &resources, id, uid, context.now)
                 },
             );
+        }
+        if let Some(now) = magazine_board_at {
+            let board = package
+                .map(|pkg| dtnext_rules::gallery::public_magazine_board(state, pkg, now))
+                .unwrap_or_default();
+            profile["magazineBoard"] = serde_json::Value::Array(board);
         }
         let bytes = serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
         Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })

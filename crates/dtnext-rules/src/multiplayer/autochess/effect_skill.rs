@@ -100,7 +100,7 @@ impl EffectState {
                 context.round,
                 economy,
             );
-            if die.is_some() && active_skill(season, skill_id).is_none() {
+            if die.is_some() && !supported_random_directive(season, skill_id) {
                 if let Some(unlocked) = season["skillInfoDataDict"][skill_id]["unlockEffectId"]
                     .as_str().filter(|id| !id.is_empty())
                 {
@@ -109,11 +109,9 @@ impl EffectState {
                     );
                 }
             }
-            let skill = &season["skillInfoDataDict"][skill_id];
             if skill_id != current
                 && progress >= target
-                && (skill["skillType"] == 2 || skill["skillType"] == "ACTIVE")
-                && active_skill(season, skill_id).is_some()
+                && supported_random_directive(season, skill_id)
             {
                 pool.insert(skill_id);
             }
@@ -860,6 +858,19 @@ fn replace_shop_character(
     replacement.is_frozen = original.is_frozen;
     economy.goods.insert(slot, replacement);
     Ok(())
+}
+
+fn supported_random_directive(season: &Value, id: &str) -> bool {
+    let kind = &season["skillInfoDataDict"][id]["skillType"];
+    if *kind == 2 || *kind == "ACTIVE" {
+        return active_skill(season, id).is_some();
+    }
+    // PC 2.8.01 gathers the transmitted skill-status ID as a native rune
+    // even when the directive is passive. The client applies Field Medicine
+    // from that ID; emitting another battle effect could spawn it twice.
+    (*kind == 1 || *kind == "PASSIVE")
+        && id == "aceffect_band_61"
+        && buffs(season, id).any(|effect| effect.key == "auto_chess_change_map")
 }
 
 fn active_skill<'a>(season: &'a Value, id: &str) -> Option<Buff<'a>> {

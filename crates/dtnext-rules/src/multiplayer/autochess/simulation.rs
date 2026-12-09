@@ -1116,10 +1116,13 @@ fn end_round(
         .flat_map(|(instances, _)| instances)
         .filter(|id| unique.contains(&i64::from(*id)))
         .count() as i64;
-    // V3_1 solo caps the LP loss per normal round, while the original
-    // reported escapes still feed bounty and native report processing.
-    let charged = if run.version_id == super::data::VERSION_ID {
-        life_loss.min(10)
+    // The Regulation cap applies to both sequence I versions; keep the full
+    // reported escapes for bounty and native report processing.
+    let charged = if super::data::is_regulation_version(&run.version_id) {
+        let cap = season["constData"]["costPlayerHpLimit"].as_i64()
+            .filter(|&value| value > 0)
+            .unwrap_or(10);
+        life_loss.min(cap)
     } else {
         life_loss
     };

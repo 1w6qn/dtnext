@@ -453,8 +453,11 @@ pub(super) fn run_shard(
                 sort_keys,
                 reply,
             } => {
-                let out = worker.social_profile(&uid, context.as_deref(), &sort_keys);
+                let out = worker.social_profile(&uid, context.as_deref(), &sort_keys, None);
                 let _ = reply.send(out);
+            }
+            ShardRequest::SocialNameCard { uid, now, reply } => {
+                let _ = reply.send(worker.social_profile(&uid, None, &[], Some(now)));
             }
             ShardRequest::SocialFriendLimit { uid, reply } => {
                 let _ = reply.send(worker.social_friend_limit(&uid));

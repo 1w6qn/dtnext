@@ -565,6 +565,71 @@ fn change_squad(
     Ok(json!({}))
 }
 
+// 仅投影玩家主动选入展示区的封面；不返回整份 gallery、获得时间或缩略图版本。
+pub fn public_magazine_board(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Vec<Value> {
+    let Ok(data) = magazine_data(package) else {
+        return Vec::new();
+    };
+    let Some(maximum) = data
+        .table("ConstData")
+        .and_then(|const_data| const_data.i64("LeafDisplayMaxNum"))
+        .and_then(|value| usize::try_from(value).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(Value::Array(squad)) = state.get(&["gallery", "magazineSquad"]) else {
+        return Vec::new();
+    };
+    let mut seen = BTreeSet::new();
+    squad
+        .iter()
+        .take(maximum)
+        .filter_map(|value| {
+            let id = value.as_str()?;
+            if !seen.insert(id) {
+                return None;
+            }
+            let leaf = leaf_definition(package, id, now).ok()?;
+            let layout = state.get(&["gallery", "leafMap", id])?;
+            if layout.get("leafId").and_then(Value::as_str) != Some(id) {
+                return None;
+            }
+            let mut counts = BTreeMap::<String, i64>::new();
+            let decor: Vec<_> = layout
+                .get("decorList")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|element| {
+                    let (element, ty) = validate_element(state, package, now, element, false).ok()?;
+                    let limit = leaf_decor_limit(leaf, &ty)?;
+                    let count = counts.entry(ty).or_default();
+                    if *count >= limit {
+                        return None;
+                    }
+                    *count += 1;
+                    Some(element)
+                })
+                .collect();
+            let skin = layout
+                .get("charSkin")
+                .and_then(|value| validate_element(state, package, now, value, true).ok())
+                .map(|(element, _)| element);
+            Some(json!({"leafId": id, "decorList": decor, "charSkin": skin}))
+        })
+        .collect()
+}
+
+fn leaf_decor_limit(leaf: Record<'_>, ty: &str) -> Option<i64> {
+    dict_entry(leaf, "LeafDecorMaxNumMap", ty)
+        .and_then(|entry| entry.i64("Value"))
+        .filter(|value| *value >= 0)
+}
+
 fn save_magazine(
     state: &mut PlayerState,
     package: &Package,
@@ -586,9 +651,7 @@ fn save_magazine(
     let mut canonical = Vec::with_capacity(decor.len());
     for element in decor {
         let (element, ty) = validate_element(state, package, now, element, false)?;
-        let limit = dict_entry(leaf, "LeafDecorMaxNumMap", &ty)
-            .and_then(|entry| entry.i64("Value"))
-            .filter(|value| *value >= 0)
+        let limit = leaf_decor_limit(leaf, &ty)
             .ok_or_else(|| RuleError::bad_request("该封面不支持此类型装饰"))?;
         let count = counts.entry(ty).or_default();
         *count += 1;
