@@ -12,15 +12,14 @@ trap { [Console]::Error.WriteLine('DTNEXT-ERROR ' + $_.Exception.Message); exit 
 $root = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $root
 . (Join-Path $root 'lib/desktop/client.ps1')
+. (Join-Path $root 'lib/desktop/bridge-cli.ps1')
 . (Join-Path $root 'lib/desktop/runtime-checks.ps1')
 $install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
 $game = if ($GameDir) { Get-DesktopArknightsDirectory $GameDir } else { (Find-DesktopArknights $install).Path }
 if (-not $game -or (Get-DesktopBridgeStatus $game $install) -ne 'registered') { throw '请先安装受信任的客户端桥，再启动官服客户端。' }
 $processes = @(Get-Process Arknights -ErrorAction SilentlyContinue)
 if ($processes.Count -ne 1 -or $processes[0].Path -ine (Join-Path $game 'Arknights.exe')) { throw '请仅运行所选目录的官服客户端。' }
-$cli = @('target/client-service-build/debug/il2cpp-bridge.exe','target/debug/il2cpp-bridge.exe') |
-    ForEach-Object { Join-Path $repo $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-if (-not $cli) { throw '未找到本项目的桥命令行程序。' }
+$cli = (Resolve-DesktopBridgeCli -Repo $repo -GameDir $game -InstallStatePath $install).Path
 $parent = [IO.Path]::GetFullPath((Join-Path $repo 'run/native-gpui/reports')) + [IO.Path]::DirectorySeparatorChar
 $out = (Resolve-Path -LiteralPath $OutputDir).Path
 if ($out -notmatch '^[D-Z]:\\' -or -not $out.StartsWith($parent,[StringComparison]::OrdinalIgnoreCase) -or

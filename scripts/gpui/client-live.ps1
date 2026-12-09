@@ -7,6 +7,7 @@ trap { [Console]::Error.WriteLine('DTNEXT-ERROR ' + $_.Exception.Message); exit 
 $root = Split-Path -Parent $PSScriptRoot
 $repo = Split-Path -Parent $root
 . (Join-Path $root 'lib/desktop/client.ps1')
+. (Join-Path $root 'lib/desktop/bridge-cli.ps1')
 . (Join-Path $root 'lib/desktop/runtime-checks.ps1')
 Import-Module (Join-Path $root 'lib/ClientRuntimeAudit.psm1')
 $install = Join-Path $repo 'tools/il2cpp-bridge/loader/install.state.json'
@@ -69,8 +70,9 @@ if ($all.Count -gt 1) { $runtime.reason = '检测到多个客户端，为避免�
 elseif ($all.Count -eq 1 -and -not $client) { $runtime.reason = '运行中的客户端与已校验的安装目录不一致' }
 elseif ($client) {
     $runtime.reason = '客户端在运行，但未连接到已登记的桥'
-    $cli = @('target/client-service-build/debug/il2cpp-bridge.exe','target/debug/il2cpp-bridge.exe') |
-        ForEach-Object { Join-Path $repo $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    $cli = $null
+    try { $cli = (Resolve-DesktopBridgeCli -Repo $repo -GameDir $game -InstallStatePath $install).Path }
+    catch { $runtime.reason = $_.Exception.Message }
     if ($cli -and (Get-DesktopBridgeStatus $game $install) -eq 'registered') {
         try {
             $reply = Invoke-ClientAuditAutomation -BridgeExe $cli -Command game_state -TimeoutSeconds 2

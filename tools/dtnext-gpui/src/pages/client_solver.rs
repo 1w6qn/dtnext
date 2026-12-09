@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{path::{Path, PathBuf}, time::{Duration, SystemTime}};
 
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, Div, ParentElement, Styled, div};
@@ -62,12 +62,37 @@ impl State {
     }
 }
 
-fn command(repo: &Path, pid: u32, args: &[String]) -> Result<State> {
-    let binary = repo.join("target/debug/il2cpp-bridge.exe");
-    ensure!(binary.is_file(), "缺少最新版客户端桥工具，请先在设置中更新客户端桥。");
+#[derive(Clone)]
+struct BridgeTool {
+    path: PathBuf,
+    size: u64,
+    modified: SystemTime,
+}
+
+fn resolve_tool(repo: &Path, game_dir: &str) -> Result<BridgeTool> {
+    let output = backend::desktop_script(repo, "gpui/bridge-resolve.ps1")?
+        .args(["-GameDir", game_dir, "-Purpose", "solver"])
+        .output()
+        .context("无法核对客户端桥工具版本")?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("{}", message.chars().take(460).collect::<String>().trim());
+    }
+    ensure!(output.stdout.len() <= 16 * 1024, "桥工具路径结果超出上限");
+    let resolved: serde_json::Value = dtnext_json::from_slice(&output.stdout)
+        .context("桥工具路径结果无效")?;
+    let binary = Path::new(resolved["path"].as_str().context("未找到配套的客户端桥工具")?);
     let binary = binary.canonicalize()?;
     ensure!(binary.starts_with(repo), "客户端桥工具不在此项目目录中");
-    let output = backend::command(&binary, repo)
+    let metadata = binary.metadata()?;
+    Ok(BridgeTool { path: binary, size: metadata.len(), modified: metadata.modified()? })
+}
+
+fn command(repo: &Path, binary: &BridgeTool, pid: u32, args: &[String]) -> Result<State> {
+    let metadata = binary.path.metadata().context("已选客户端桥工具不存在，请重新操作")?;
+    ensure!(metadata.len() == binary.size && metadata.modified()? == binary.modified,
+        "客户端桥工具已变化，请重新操作以校验版本。");
+    let output = backend::command(&binary.path, repo)
         .args(["client-solver", "--expected-pid", &pid.to_string()])
         .args(args)
         .output()
@@ -92,7 +117,7 @@ impl Desktop {
 
     fn client_solver_action(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.client_solver.busy { return; }
-        let Some((pid, _)) = self.inspected_running_client(cx) else {
+        let Some((pid, game_dir)) = self.inspected_running_client(cx) else {
             self.client_solver.error = Some("请先启动游戏并连接本机私服。".into());
             cx.notify();
             return;
@@ -123,9 +148,14 @@ impl Desktop {
         let executor = cx.background_executor().clone();
         cx.notify();
         cx.spawn(async move |weak, cx| {
+            let mut tool: Option<BridgeTool> = None;
             loop {
-                let (repo, input) = (repo.clone(), args.clone());
-                let result = executor.spawn(async move { command(&repo, pid, &input) }).await;
+                let (repo, game_dir, input, cached) = (repo.clone(), game_dir.clone(), args.clone(), tool.clone());
+                let result: Result<(State, BridgeTool)> = executor.spawn(async move {
+                    let tool = match cached { Some(tool) => tool, None => resolve_tool(&repo, &game_dir)? };
+                    Ok((command(&repo, &tool, pid, &input)?, tool))
+                }).await;
+                if let Ok((_, resolved)) = &result { tool = Some(resolved.clone()); }
                 let Ok(keep) = weak.update(cx, |ui, cx| {
                     if ui.client_solver.revision != revision { return false; }
                     ui.client_solver.busy = false;
@@ -136,7 +166,7 @@ impl Desktop {
                         return false;
                     }
                     let active = match result {
-                        Ok(state) => {
+                        Ok((state, _)) => {
                             let active = state.active();
                             ui.client_solver.state = Some(state);
                             ui.client_solver.error = None;
