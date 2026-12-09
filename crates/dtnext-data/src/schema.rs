@@ -48,6 +48,20 @@ pub struct ClassDef {
 }
 
 impl ClassDef {
+    fn new(name: &str, mut fields: Vec<SchemaField>) -> Self {
+        fields.sort_by_key(|field| field.slot);
+        let by_name = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| (field.name.clone(), index))
+            .collect();
+        Self {
+            name: name.into(),
+            fields,
+            by_name,
+        }
+    }
+
     pub fn field(&self, name: &str) -> Option<&SchemaField> {
         self.by_name.get(name).map(|&i| &self.fields[i])
     }
@@ -169,7 +183,6 @@ impl Schema {
         if let Some(obj) = json.get("classes").and_then(|v| v.as_object()) {
             for (name, fields) in obj {
                 let mut list = Vec::new();
-                let mut by_name = HashMap::new();
                 if let Some(arr) = fields.as_array() {
                     for f in arr {
                         let fname = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -179,7 +192,6 @@ impl Schema {
                             continue;
                         }
                         let (kind, class) = parse_kind(fty);
-                        by_name.insert(fname.to_string(), list.len());
                         list.push(SchemaField {
                             name: fname.to_string(),
                             ty: fty.to_string(),
@@ -189,18 +201,7 @@ impl Schema {
                         });
                     }
                 }
-                list.sort_by_key(|f| f.slot);
-                for (i, f) in list.iter().enumerate() {
-                    by_name.insert(f.name.clone(), i);
-                }
-                classes.insert(
-                    name.clone(),
-                    ClassDef {
-                        name: name.clone(),
-                        fields: list,
-                        by_name,
-                    },
-                );
+                classes.insert(name.clone(), ClassDef::new(name, list));
             }
         }
 
@@ -224,17 +225,19 @@ impl Schema {
 
     /// 2.8.01 medal_table has three additional root fields; early V080 packages
     /// may still carry the V079 nested layout. Their MedalList key index is unchanged.
-    pub(crate) fn resolve_medal_layout(&mut self, fbo: &[u8]) -> Result<()> {
+    pub(crate) fn resolve_medal_layout(&mut self, fbo: &[u8]) {
         const ROOT: &str = "clz_Torappu_MedalData";
         if !self.class(ROOT).is_some_and(|root| root.field("MedalTypeData").is_some()
             && root.field("MedalLinkData").is_none()) {
-            return Ok(());
+            return;
         }
-        let Some(head) = fbo.get(..4) else { return Ok(()) };
+        let Some(head) = fbo.get(..4) else {
+            return;
+        };
         let pos = u32::from_le_bytes(head.try_into().expect("four byte slice")) as usize;
         let mut updated = Self::default();
         for &(name, entries) in MEDAL_LAYOUT_OVERLAY {
-            let fields: Vec<_> = entries
+            let fields = entries
                 .iter()
                 .map(|&(name, ty, slot)| {
                     let (kind, class) = parse_kind(ty);
@@ -247,19 +250,7 @@ impl Schema {
                     }
                 })
                 .collect();
-            let by_name = fields
-                .iter()
-                .enumerate()
-                .map(|(index, field)| (field.name.clone(), index))
-                .collect();
-            updated.classes.insert(
-                name.into(),
-                ClassDef {
-                    name: name.into(),
-                    fields,
-                    by_name,
-                },
-            );
+            updated.classes.insert(name.into(), ClassDef::new(name, fields));
         }
         let class = updated.class(ROOT).expect("compiled medal schema root");
         if crate::Record::new(fbo, pos, class, &updated).is_some_and(|root| {
@@ -268,7 +259,6 @@ impl Schema {
         }) {
             self.classes.extend(updated.classes);
         }
-        Ok(())
     }
 
     pub fn class(&self, name: &str) -> Option<&ClassDef> {
