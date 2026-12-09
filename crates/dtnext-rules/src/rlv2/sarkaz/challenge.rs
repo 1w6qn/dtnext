@@ -13,7 +13,10 @@ const ALCHEMY: i64 = 131_072;
 const DUEL: i64 = 262_144;
 
 pub(in crate::rlv2) fn id(current: &Value) -> Option<i64> {
-    let game = &current["game"];
+    challenge_id(&current["game"])
+}
+
+fn challenge_id(game: &Value) -> Option<i64> {
     (game["theme"].as_str() == Some(THEME) && game["mode"].as_str() == Some("CHALLENGE"))
         .then(|| {
             game["predefined"]
@@ -35,12 +38,16 @@ pub(in crate::rlv2) fn initialise(current: &mut Value) {
 }
 
 pub(in crate::rlv2) fn update(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
+    if state
+        .get(&["rlv2", "current", "game"])
+        .and_then(|game| challenge_id(&game))
+        .is_none()
+    {
+        return Ok(());
+    }
     let Some(current) = state.get(&["rlv2", "current"]) else {
         return Ok(());
     };
-    if id(&current).is_none() {
-        return Ok(());
-    }
     let brief = &current["record"]["brief"];
     let ending = (brief["success"].as_i64() == Some(1))
         .then(|| brief["ending"].as_str())

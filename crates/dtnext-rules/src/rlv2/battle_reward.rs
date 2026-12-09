@@ -967,6 +967,7 @@ pub fn finish_battle_reward(
     let pushes = finish_battle_reward_inner(&mut candidate, pkg, now)?;
     super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
+    super::sarkaz_challenge::update(&mut candidate, pkg)?;
     *state = candidate;
     Ok(pushes)
 }
