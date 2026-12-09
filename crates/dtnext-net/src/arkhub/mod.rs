@@ -28,7 +28,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Semaphore};
 use tokio::task::JoinSet;
 
-use crate::ServerState;
+use crate::{user_accounts::GameSession, AuthMode, ServerState};
 use messages::*;
 use wire::{Frame, ProtoBuilder, ProtoReader, ProtoValue};
 
@@ -75,22 +75,43 @@ impl Gateway {
         (self.port != 0 && !host.is_empty()).then_some((host, self.port))
     }
 
-    fn authenticate(&self, uid: &str, token: Option<&str>, login: bool) -> Option<Session> {
+    fn authenticate(
+        &self,
+        state: &ServerState,
+        uid: &str,
+        token: &str,
+        login: bool,
+    ) -> Option<Session> {
+        let initial = if login {
+            let source_session = if state.auth_mode() == AuthMode::Managed {
+                Some(state.accounts.as_ref()?.game_session(uid, token)?)
+            } else {
+                state.authenticate(Some(uid), Some(token))?;
+                None
+            };
+            Some(Session {
+                uid: uid.to_owned(),
+                source_session,
+                ..Session::default()
+            })
+        } else {
+            None
+        };
         let now = Instant::now();
         let mut reconnect = self.reconnect.lock().ok()?;
         reconnect.retain(|_, entry| entry.expires > now);
-        let mut session = if login {
-            Session {
-                uid: uid.to_owned(),
-                ..Session::default()
-            }
+        let mut session = if let Some(session) = initial {
+            session
         } else {
             let entry = reconnect.get(uid)?;
-            if Some(entry.session.token.as_str()) != token {
+            if entry.session.token != token {
                 return None;
             }
             entry.session.clone()
         };
+        if !session.source_session_active() {
+            return None;
+        }
         if !reconnect.contains_key(uid) && reconnect.len() >= MAX_CONNECTIONS * 2 {
             let expired_first = reconnect
                 .iter()
@@ -117,6 +138,9 @@ impl Gateway {
     }
 
     fn current(&self, session: &Session) -> bool {
+        if !session.source_session_active() {
+            return false;
+        }
         let Ok(mut reconnect) = self.reconnect.lock() else {
             return false;
         };
@@ -286,6 +310,7 @@ struct Context {
 struct Session {
     uid: String,
     token: String,
+    source_session: Option<Arc<GameSession>>,
     map_id: i32,
     state_mask: u64,
     entered: bool,
@@ -293,11 +318,18 @@ struct Session {
     scene: scene::SceneState,
 }
 
+impl Session {
+    fn source_session_active(&self) -> bool {
+        self.source_session.as_ref().is_none_or(|source| source.active())
+    }
+}
+
 impl Default for Session {
     fn default() -> Self {
         Self {
             uid: String::new(),
             token: String::new(),
+            source_session: None,
             map_id: scene::HALL_MAP_ID,
             state_mask: 0,
             entered: false,
@@ -444,19 +476,11 @@ async fn login(context: &Context, session: &mut Session, frame: &Frame) -> io::R
     };
     let body = fields(&frame.body)?;
     let mut response = ProtoBuilder::new();
-    let uid = if is_login {
-        context.state.authenticate(body.string(1), body.string(2))
-    } else {
-        body.string(1)
-            .filter(|uid| !uid.is_empty() && uid.len() <= 64)
-            .map(str::to_owned)
-    };
-    let authenticated = uid.as_deref().and_then(|uid| {
-        context
-            .state
-            .arkhub()
-            .authenticate(uid, body.string(2), is_login)
-    });
+    let authenticated = body.string(1).zip(body.string(2))
+        .filter(|(uid, _)| is_login || (!uid.is_empty() && uid.len() <= 64))
+        .and_then(|(uid, token)| {
+            context.state.arkhub().authenticate(&context.state, uid, token, is_login)
+        });
     if let Some(restored) = authenticated {
         *session = restored;
         response.varint(1, 100);

@@ -13,7 +13,10 @@ use std::{
     net::IpAddr,
     num::NonZeroU32,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
@@ -21,6 +24,7 @@ use zeroize::Zeroizing;
 
 const UNKNOWN: i32 = 65_535;
 const SESSION_TTL: u64 = 86_400;
+const GAME_NOT_ALLOWED: i64 = i64::MAX;
 const CODE_TTL: u64 = 300;
 const MAX_TRANSIENT: usize = 16_384;
 const PASSWORD_ROUNDS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
@@ -53,8 +57,28 @@ struct Inner {
 
 struct Session {
     uid: String,
+    game: Arc<GameSession>,
+}
+
+/// An ArkHub connection keeps this grant so it can check revocation without locking account storage.
+pub(crate) struct GameSession {
     issued: u64,
-    game_on: Option<i64>,
+    game_on: AtomicI64,
+}
+
+impl GameSession {
+    pub(crate) fn active(&self) -> bool {
+        self.active_at(now())
+    }
+
+    fn active_at(&self, at: u64) -> bool {
+        at.saturating_sub(self.issued) < SESSION_TTL
+            && self.game_on.load(Ordering::Acquire) <= china_day(at)
+    }
+
+    fn set_game_on(&self, day: Option<i64>) {
+        self.game_on.store(day.unwrap_or(GAME_NOT_ALLOWED), Ordering::Release);
+    }
 }
 
 struct Challenge {
@@ -359,13 +383,20 @@ impl Accounts {
     }
 
     pub(crate) fn game_uid(&self, token: &str) -> Option<String> {
+        self.with_game_session(token, |session| session.uid.clone())
+    }
+
+    pub(crate) fn game_session(&self, uid: &str, token: &str) -> Option<Arc<GameSession>> {
+        self.with_game_session(token, |session| {
+            (session.uid == uid).then(|| Arc::clone(&session.game))
+        }).flatten()
+    }
+
+    fn with_game_session<T>(&self, token: &str, read: impl FnOnce(&Session) -> T) -> Option<T> {
         let key = token_key(token)?;
         let lock = self.inner.lock().ok()?;
         let session = lock.sessions.get(&key)?;
-        let at = now();
-        (session.game_on.is_some_and(|day| day <= china_day(at))
-            && at.saturating_sub(session.issued) < SESSION_TTL)
-            .then(|| session.uid.clone())
+        session.game.active().then(|| read(session))
     }
 
     /// Login notification preserves the session; logout revokes only the
@@ -390,15 +421,14 @@ impl Accounts {
         let Ok(mut inner) = self.inner.lock() else {
             return false;
         };
-        let at = now();
-        if !inner.sessions.get(&sdk_key).is_some_and(|session| {
-            session.uid == uid
-                && session.game_on.is_some_and(|day| day <= china_day(at))
-                && at.saturating_sub(session.issued) < SESSION_TTL
-        }) {
+        let Some(session) = inner.sessions.get(&sdk_key) else {
+            return false;
+        };
+        if session.uid != uid || !session.game.active() {
             return false;
         }
         if logout {
+            session.game.set_game_on(None);
             inner.sessions.remove(&sdk_key);
         }
         true
@@ -412,7 +442,7 @@ impl Accounts {
         let session = inner
             .sessions
             .get(key)
-            .filter(|s| at.saturating_sub(s.issued) < SESSION_TTL)
+            .filter(|s| at.saturating_sub(s.game.issued) < SESSION_TTL)
             .ok_or_else(|| anyhow::anyhow!("invalid local session"))?;
         self.account(&session.uid)?.context("local account missing")
     }
@@ -430,7 +460,7 @@ impl Accounts {
     fn session_available(inner: &mut Inner, at: u64) -> Result<()> {
         inner
             .sessions
-            .retain(|_, s| at.saturating_sub(s.issued) < SESSION_TTL);
+            .retain(|_, s| at.saturating_sub(s.game.issued) < SESSION_TTL);
         ensure!(
             inner.sessions.len() < MAX_TRANSIENT,
             "too many active sessions"
@@ -444,8 +474,10 @@ impl Accounts {
             token_key(&token).expect("generated token"),
             Session {
                 uid: account.uid.clone(),
-                issued: at,
-                game_on: self.game_on(account),
+                game: Arc::new(GameSession {
+                    issued: at,
+                    game_on: AtomicI64::new(self.game_on(account).unwrap_or(GAME_NOT_ALLOWED)),
+                }),
             },
         );
         let mut fields = self.fields(account);
@@ -466,9 +498,10 @@ impl Accounts {
                 return true;
             }
             if keep.is_some_and(|same| same != key) {
+                session.game.set_game_on(None);
                 return false;
             }
-            session.game_on = game_on;
+            session.game.set_game_on(game_on);
             true
         });
     }
