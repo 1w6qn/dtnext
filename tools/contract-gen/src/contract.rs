@@ -98,9 +98,9 @@ fn handler_variant(name: &str) -> String {
         .collect()
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+fn read_json<T: DeserializeOwned + 'static>(path: &Path) -> Result<T> {
     let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))
+    dtnext_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))
 }
 
 /// 客户端 ServiceCode 面清单（contracts/service-codes.json）。

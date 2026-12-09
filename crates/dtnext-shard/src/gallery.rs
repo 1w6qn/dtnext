@@ -98,7 +98,7 @@ impl ShardWorker {
         let partitions = persist::changed_partitions(&mut current.player, &mut staged.player);
         let delta = staged.take_delta_part();
         let delta: Value =
-            serde_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())
+            dtnext_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())
                 .map_err(|error| ShardError::internal(error.to_string()))?;
         result
             .as_object_mut()

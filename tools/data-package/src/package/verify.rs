@@ -47,7 +47,7 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
                 bad += 1;
                 continue;
             }
-        } else if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+        } else if dtnext_json::from_slice::<serde_json::Value>(&bytes).is_err() {
             eprintln!("{name}: aes-json invalid");
             bad += 1;
             continue;

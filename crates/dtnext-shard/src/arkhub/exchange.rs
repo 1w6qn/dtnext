@@ -23,7 +23,7 @@ impl ExchangeJournal {
         let store = dtnext_store::AuxStore::open(path, 1024 * 1024)?;
         let mut pending = BTreeMap::new();
         for (key, bytes) in store.aux_scan(PREFIX)? {
-            let value: Value = serde_json::from_slice(&bytes)?;
+            let value: Value = dtnext_json::from_slice(&bytes)?;
             let players = exchange_players(&value)
                 .map_err(|_| anyhow::anyhow!("invalid ArkHub exchange {key}"))?;
             pending.insert(
@@ -194,7 +194,7 @@ impl ShardWorker {
                     .ok_or_else(exchange_invalid)?
                     .aux_get(&key)
                     .map_err(anyhow_to_shard)?
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|bytes| dtnext_json::from_slice::<Value>(&bytes).ok())
                     .filter(|row| row["id"] == id().unwrap_or_default())
                     .map(|row| row["result"].clone())
                     .unwrap_or(json!({}))
@@ -220,7 +220,7 @@ impl ShardWorker {
             .aux_get(&key)
             .map_err(anyhow_to_shard)?;
         if marker
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|bytes| dtnext_json::from_slice::<Value>(&bytes).ok())
             .is_some_and(|row| row["id"] == id)
         {
             journal.applied(&id, uid)?;

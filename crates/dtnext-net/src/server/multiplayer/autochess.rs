@@ -333,7 +333,7 @@ async fn assist_candidate(
     })
     .await;
     match result {
-        Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
+        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
         other => Err(shard_reply(other, 200)),
     }
 }

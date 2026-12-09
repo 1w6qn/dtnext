@@ -129,7 +129,7 @@ impl Catalog {
 pub(crate) fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../../data/multiplay/act17d1.json"))
+        dtnext_json::from_str(include_str!("../../../../../data/multiplay/act17d1.json"))
             .expect("invalid act17d1 catalog")
     })
 }

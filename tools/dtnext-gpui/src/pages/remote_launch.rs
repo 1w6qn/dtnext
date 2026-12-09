@@ -75,7 +75,7 @@ impl Connections {
             .ok()
             .and_then(|file| file.take(16_385).read_to_end(&mut bytes).ok())
             .filter(|size| *size <= 16_384)
-            .and_then(|_| serde_json::from_slice::<Vec<Profile>>(&bytes).ok())
+            .and_then(|_| dtnext_json::from_slice::<Vec<Profile>>(&bytes).ok())
             .unwrap_or_default()
             .into_iter()
             .take(LIMIT)

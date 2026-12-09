@@ -78,7 +78,7 @@ pub(super) async fn dispatch(
             )
             .await
             .and_then(Result::ok)
-            .and_then(|reply| serde_json::from_slice::<Value>(&reply.bytes).ok());
+            .and_then(|reply| dtnext_json::from_slice::<Value>(&reply.bytes).ok());
             if let Some(result) = result {
                 let mut credential = ProtoBuilder::new();
                 credential

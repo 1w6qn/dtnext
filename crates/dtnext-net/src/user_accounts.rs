@@ -345,7 +345,7 @@ impl Accounts {
     fn account(&self, uid: &str) -> Result<Option<Account>> {
         self.db
             .aux_get(&format!("account/uid/{uid}"))?
-            .map(|raw| serde_json::from_slice(&raw).map_err(Into::into))
+            .map(|raw| dtnext_json::from_slice(&raw).map_err(Into::into))
             .transpose()
     }
 
@@ -584,7 +584,7 @@ impl Accounts {
         }
         let payload = json!({"name":name,"idCardNum":id});
         let verdict: Verdict =
-            serde_json::from_slice(&self.gateway.post("identity/verify", &payload).await?)?;
+            dtnext_json::from_slice(&self.gateway.post("identity/verify", &payload).await?)?;
         ensure!(
             verdict.verified && verdict.is_minor == Some(minor),
             "identity could not be verified"

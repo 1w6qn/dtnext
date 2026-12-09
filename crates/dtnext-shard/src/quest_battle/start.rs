@@ -64,7 +64,7 @@ impl ShardWorker {
                         serde_json::from_value(pending["startOutcome"].clone())
                             .map_err(|err| ShardError::internal(err.to_string()))?;
                     let delta = pending["startDelta"].as_str().filter(|delta| {
-                        serde_json::from_str::<serde_json::Value>(delta).is_ok_and(|body| {
+                        dtnext_json::from_str::<serde_json::Value>(delta).is_ok_and(|body| {
                             receipt::cached_delta_current(
                                 &mut player.player,
                                 &body["playerDataDelta"],

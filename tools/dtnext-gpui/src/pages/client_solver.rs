@@ -78,7 +78,7 @@ fn command(repo: &Path, pid: u32, args: &[String]) -> Result<State> {
         anyhow::bail!("客户端未确认请求：{}", short.trim());
     }
     ensure!(output.stdout.len() <= 128 * 1024, "客户端结果超出读取上限");
-    let state: State = serde_json::from_slice(&output.stdout).context("客户端求解状态格式无效")?;
+    let state: State = dtnext_json::from_slice(&output.stdout).context("客户端求解状态格式无效")?;
     ensure!(state.operations.as_ref().is_none_or(|ops| ops.len() <= 128), "客户端操作条数超限");
     Ok(state)
 }

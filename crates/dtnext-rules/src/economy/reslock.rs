@@ -128,7 +128,7 @@ fn partition(state: &mut PlayerState, key: &str) -> Result<Option<Value>, RuleEr
     if !state.append_partition_json(key, &mut bytes) {
         return Ok(None);
     }
-    serde_json::from_slice(&bytes)
+    dtnext_json::from_slice(&bytes)
         .map(Some)
         .map_err(|_| RuleError::internal(format!("保险库相关分区 JSON 损坏：{key}")))
 }

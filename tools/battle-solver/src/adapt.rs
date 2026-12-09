@@ -69,7 +69,7 @@ impl Losses {
             .as_str()
             .or_else(|| result["report"].as_str())?;
         let raw = fs::read(stats).ok()?;
-        let stored: Value = serde_json::from_slice(&raw).ok()?;
+        let stored: Value = dtnext_json::from_slice(&raw).ok()?;
         let stats = stored.get("stats").unwrap_or(&stored);
         let mut leaks = BTreeMap::new();
         for row in stats["enemyStats"].as_array()? {

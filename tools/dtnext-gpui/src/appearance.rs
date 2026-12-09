@@ -281,7 +281,7 @@ pub(crate) fn save_custom(repo: &Path, colors: CustomColors) -> io::Result<()> {
     write_preference(repo.join("run/native-gpui/appearance-custom.json"), &colors)
 }
 
-fn read_preference<T: DeserializeOwned>(path: PathBuf) -> Option<T> {
+fn read_preference<T: DeserializeOwned + 'static>(path: PathBuf) -> Option<T> {
     let mut bytes = Vec::new();
     fs::File::open(path)
         .ok()?
@@ -291,7 +291,7 @@ fn read_preference<T: DeserializeOwned>(path: PathBuf) -> Option<T> {
     if bytes.len() >= 256 {
         return None;
     }
-    serde_json::from_slice(&bytes).ok()
+    dtnext_json::from_slice(&bytes).ok()
 }
 
 fn write_preference(path: PathBuf, value: &impl Serialize) -> io::Result<()> {

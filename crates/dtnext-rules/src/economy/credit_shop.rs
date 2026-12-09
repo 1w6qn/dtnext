@@ -71,7 +71,7 @@ impl CreditRows {
         let Some(bytes) = src.blob(FILE_ROWS) else {
             return Ok(Self::default());
         };
-        let value: Value = serde_json::from_slice(&bytes)
+        let value: Value = dtnext_json::from_slice(&bytes)
             .map_err(|err| RuleError::internal(format!("解析信用交易所候选池失败: {err}")))?;
         Ok(Self::from_value(&value))
     }

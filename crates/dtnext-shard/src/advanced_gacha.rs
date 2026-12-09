@@ -250,7 +250,7 @@ pub(super) fn replay(
     tables: Option<&GachaTables>,
     frame: &Record,
 ) -> Result<(), RuleError> {
-    let record: AdvancedGachaRecord = serde_json::from_slice(&frame.payload)
+    let record: AdvancedGachaRecord = dtnext_json::from_slice(&frame.payload)
         .map_err(|error| RuleError::bad_request(format!("无效的寻访日志：{error}")))?;
     if record.gacha_version != VERSION || record.tickets.op() != frame.op {
         return Err(RuleError::bad_request("寻访日志与操作或版本不匹配"));

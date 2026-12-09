@@ -138,8 +138,8 @@ impl ShardWorker {
         } else {
             String::from_utf8_lossy(EMPTY_DELTA).into_owned()
         };
-        let delta: serde_json::Value = serde_json::from_str(&format!("{{{delta}}}"))
-            .or_else(|_| serde_json::from_str(&delta))
+        let delta: serde_json::Value = dtnext_json::from_str(&format!("{{{delta}}}"))
+            .or_else(|_| dtnext_json::from_str(&delta))
             .map_err(|e| ShardError::internal(e.to_string()))?;
         let bytes = serde_json::to_vec(&serde_json::json!({"data":data,"delta":delta}))
             .map_err(|e| ShardError::internal(e.to_string()))?;

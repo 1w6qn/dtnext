@@ -28,7 +28,7 @@ impl SocialStore {
             .aux_get(SOCIAL_ROW)
             .map_err(|err| std::io::Error::other(err.to_string()))?
         {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|err| {
+            Some(bytes) => dtnext_json::from_slice(&bytes).map_err(|err| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("parse social state {}: {err}", path.display()),
@@ -59,7 +59,7 @@ impl SocialStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(err) => return Err(err),
         };
-        let state: SocialState = serde_json::from_slice(&bytes).map_err(|err| {
+        let state: SocialState = dtnext_json::from_slice(&bytes).map_err(|err| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("parse legacy social state {}: {err}", legacy.display()),

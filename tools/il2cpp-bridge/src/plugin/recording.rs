@@ -167,7 +167,7 @@ impl Recorder {
             bail!("记录行超限或包含换行");
         }
         // Validate shape at the boundary; the caller supplies only battle records.
-        if !serde_json::from_str::<Value>(&line)?.is_object() {
+        if !dtnext_json::from_str::<Value>(&line)?.is_object() {
             bail!("记录必须是 JSON 对象");
         }
         let s = self.state.lock().unwrap_or_else(|p| p.into_inner());

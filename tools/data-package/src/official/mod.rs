@@ -172,5 +172,5 @@ pub(crate) fn read_json(response: reqwest::blocking::Response, label: &str) -> R
     if !status.is_success() {
         anyhow::bail!("官服 HTTP {}：{label}", status.as_u16());
     }
-    serde_json::from_slice(&bytes).with_context(|| format!("官服响应不是 JSON：{label}"))
+    dtnext_json::from_slice(&bytes).with_context(|| format!("官服响应不是 JSON：{label}"))
 }

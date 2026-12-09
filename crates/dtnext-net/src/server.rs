@@ -343,7 +343,7 @@ async fn handle_inner(
 
     // 无字段的 buyAp/checkIn 也必须收到 JSON 对象；不能把 null 或损坏正文当成功请求。
     if path.starts_with("/user/")
-        && serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&body).is_err()
+        && dtnext_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&body).is_err()
     {
         return Ok(bad_request());
     }
@@ -3295,7 +3295,7 @@ async fn handle_inner(
                     "rewardCount": request.reward_count,
                 })
             } else {
-                let Some(body) = serde_json::from_slice::<serde_json::Value>(&body)
+                let Some(body) = dtnext_json::from_slice::<serde_json::Value>(&body)
                     .ok()
                     .filter(serde_json::Value::is_object)
                 else {
@@ -5922,7 +5922,7 @@ async fn load_assist_snapshot(
 ) -> Result<serde_json::Value, Response<Full<Bytes>>> {
     let profiles = social::social_profiles(state, &[identity.uid.to_owned()]).await?;
     let profile = profiles.first().ok_or_else(service_unavailable)?;
-    let profile: serde_json::Value = serde_json::from_slice(profile).map_err(|_| service_unavailable())?;
+    let profile: serde_json::Value = dtnext_json::from_slice(profile).map_err(|_| service_unavailable())?;
     profile["assistCharList"]
         .as_array()
         .and_then(|slots| slots.get(identity.slot))
@@ -5970,7 +5970,7 @@ async fn resolve_tower_assists(
         .into_iter()
         .zip(profiles)
         .map(|((provider, char_id, template_id), profile)| {
-            let profile: Value = serde_json::from_slice(&profile).map_err(|_| service_unavailable())?;
+            let profile: Value = dtnext_json::from_slice(&profile).map_err(|_| service_unavailable())?;
             let mut character = profile["assistCharList"]
                 .as_array()
                 .and_then(|entries| {
@@ -6031,7 +6031,7 @@ fn crisis_v1_stage_type(value: &serde_json::Value) -> Result<Option<i64>, ()> {
 
 /// 从原始请求读取客户端开战 DTO 的继承字段，兼容旧客户端的非空字符串形态。
 fn battle_assist_used(body: &[u8]) -> bool {
-    let Ok(raw) = serde_json::from_slice::<serde_json::Value>(body) else {
+    let Ok(raw) = dtnext_json::from_slice::<serde_json::Value>(body) else {
         return false;
     };
     match raw.get("assistFriend") {

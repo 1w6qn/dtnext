@@ -114,7 +114,7 @@ impl Bundle {
     pub fn load(dir: &Path) -> Result<Self> {
         metadata(dir, true)?;
         let manifest: Manifest =
-            serde_json::from_slice(&read(&dir.join("plugin.json"), MANIFEST_LIMIT)?)
+            dtnext_json::from_slice(&read(&dir.join("plugin.json"), MANIFEST_LIMIT)?)
                 .context("invalid plugin.json")?;
         manifest.validate()?;
         let main = String::from_utf8(read(&dir.join("main.lua"), SOURCE_LIMIT)?)

@@ -229,7 +229,7 @@ fn normalize_custom_layout_inner(raw: &Value, v2: bool) -> Value {
         return layout;
     }
     if let Value::String(text) = raw {
-        if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+        if let Ok(parsed) = dtnext_json::from_str::<Value>(text) {
             if let Some(layout) = shaped_layout(&parsed, v2) {
                 return layout;
             }

@@ -293,7 +293,7 @@ fn resolve_shop(
                 static CATALOG: OnceLock<Value> = OnceLock::new();
                 let mut shop = CATALOG
                     .get_or_init(|| {
-                        serde_json::from_str(include_str!(
+                        dtnext_json::from_str(include_str!(
                             "../../../../../data/autochess/permanent-shop.json"
                         ))
                         .expect("内置卫戍常规商店目录")

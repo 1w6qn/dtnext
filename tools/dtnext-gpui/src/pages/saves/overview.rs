@@ -523,7 +523,7 @@ impl Desktop {
             if !output.status.success() || output.stdout.len() > 4 * 1024 * 1024 {
                 return None;
             }
-            serde_json::from_slice::<DisplayCatalog>(&output.stdout).ok()
+            dtnext_json::from_slice::<DisplayCatalog>(&output.stdout).ok()
         });
         cx.spawn(async move |weak, cx| {
             if let Some(catalog) = task.await {

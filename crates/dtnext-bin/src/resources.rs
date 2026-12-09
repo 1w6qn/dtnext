@@ -135,7 +135,7 @@ pub async fn prepare_candidate(
     let (mut report, candidate) = tokio::task::spawn_blocking(move || {
         let output = command.output().with_context(|| format!("run {}", updater.display()))?;
         anyhow::ensure!(output.status.success(), "resource preparation failed ({})", output.status);
-        let report: Value = serde_json::from_slice(&output.stdout).context("parse updater preparation report")?;
+        let report: Value = dtnext_json::from_slice(&output.stdout).context("parse updater preparation report")?;
         let id = report["candidate"]["release"].as_str().context("updater did not report a candidate release")?;
         let candidate = resources::load_release(&root, id)
             .context("verify candidate in resource_update.root (must match the updater's root)")?;

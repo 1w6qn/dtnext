@@ -581,7 +581,7 @@ fn main() -> Result<()> {
                 request["object"] = json!(format!("{object:#x}"));
             }
             let values: Vec<Value> = if let Some(text) = args_json {
-                let parsed: Value = serde_json::from_str(text)
+                let parsed: Value = dtnext_json::from_str(text)
                     .map_err(|err| anyhow::anyhow!("--args JSON 解析失败：{err}"))?;
                 parsed
                     .as_array()
@@ -590,7 +590,7 @@ fn main() -> Result<()> {
             } else {
                 args.iter()
                     .map(|text| {
-                        serde_json::from_str(text)
+                        dtnext_json::from_str(text)
                             .map_err(|err| anyhow::anyhow!("--arg {text} 不是合法 JSON：{err}"))
                     })
                     .collect::<Result<Vec<_>>>()?
@@ -754,7 +754,7 @@ fn main() -> Result<()> {
             unreachable!("Host / MCP / 客户端求解在上面提前处理")
         }
         Command::Raw { json } => {
-            let mut value: Value = serde_json::from_str(json)
+            let mut value: Value = dtnext_json::from_str(json)
                 .map_err(|err| anyhow::anyhow!("请求不是合法 JSON：{err}"))?;
             if value.get("op").is_none() {
                 bail!("请求缺少 op");

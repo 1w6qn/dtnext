@@ -346,7 +346,7 @@ impl Room {
                         selection
                             .filter(|&index| member.squads.get(index).is_some_and(Option::is_some))
                     } else {
-                        let requested = serde_json::from_str::<Squad>(&squad).ok();
+                        let requested = dtnext_json::from_str::<Squad>(&squad).ok();
                         requested.and_then(|requested| {
                             member.squads.iter().position(|saved| {
                                 saved.as_ref().is_some_and(|saved| {

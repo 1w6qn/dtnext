@@ -207,7 +207,7 @@ fn aes_decrypt_json(payload: &[u8]) -> Result<Vec<u8>> {
         .decrypt_padded_mut::<Pkcs7>(&mut buf)
         .map_err(|e| anyhow::anyhow!("aes decrypt failed: {e}"))?;
     let bytes = plain.to_vec();
-    serde_json::from_slice::<serde_json::Value>(&bytes)
+    dtnext_json::from_slice::<serde_json::Value>(&bytes)
         .context("aes plaintext is not valid json")?;
     Ok(bytes)
 }

@@ -225,7 +225,7 @@ pub(crate) async fn send_invite(
     let result = request(state, target, clock.server_time_seconds(), command).await;
     match result {
         Some(Ok(reply)) => {
-            let result = serde_json::from_slice::<Value>(&reply.bytes)
+            let result = dtnext_json::from_slice::<Value>(&reply.bytes)
                 .ok()
                 .and_then(|value| value["result"].as_i64())
                 .unwrap_or(1);
@@ -322,7 +322,7 @@ async fn review(state: &ServerState, now: i64, body: &[u8]) -> Response<Full<Byt
             match out {
                 Some(Ok(reply)) => {
                     if !check_only {
-                        if let Ok(row) = serde_json::from_slice::<Value>(&reply.bytes) {
+                        if let Ok(row) = dtnext_json::from_slice::<Value>(&reply.bytes) {
                             if row["changed"] == true {
                                 super::pixel::notify_review(state, &item.uid, item.pixel_art_id, &row["image"]);
                             }
@@ -370,7 +370,7 @@ async fn read_pixel(
         .await
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     match result {
-        Ok(reply) => serde_json::from_slice(&reply.bytes)
+        Ok(reply) => dtnext_json::from_slice(&reply.bytes)
             .map(Some)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR),
         Err(error) if error.status == 404 => Ok(None),

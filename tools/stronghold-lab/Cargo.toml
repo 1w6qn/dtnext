@@ -13,6 +13,7 @@ required-features = ["stronghold-lab"]
 stronghold-lab = ["dep:dtnext-rules", "dtnext-rules/stronghold-lab"]
 
 [dependencies]
+dtnext-json = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 serde_json = { workspace = true }

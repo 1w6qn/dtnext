@@ -73,14 +73,14 @@ impl AutoChessData {
     }
 
     pub fn load_regulation_json(content_hash: String, bytes: &[u8]) -> Option<Self> {
-        let mut table: Value = serde_json::from_slice(bytes).ok()?;
+        let mut table: Value = dtnext_json::from_slice(bytes).ok()?;
         let shared = table.get_mut("autoChessData")?.take();
         let seasons = table.get_mut("activity")?.get_mut("AUTOCHESS")?.take();
         Self::from_current(content_hash, shared, seasons)
     }
 
     pub fn load_legacy_json(content_hash: String, bytes: &[u8]) -> Option<Self> {
-        let mut table: Value = serde_json::from_slice(bytes).ok()?;
+        let mut table: Value = dtnext_json::from_slice(bytes).ok()?;
         let shared = table.get_mut("autoChessData")?.take();
         let seasons = table.get_mut("activity")?.get_mut(LEGACY_TYPE)?.take();
         let basic = table.get("basicInfo")?;

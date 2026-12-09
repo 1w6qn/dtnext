@@ -24,7 +24,7 @@ pub fn parse(action: &str, content_type: &str, body: &[u8]) -> Option<(Value, Op
                     if json.is_some() {
                         return None;
                     }
-                    let v: Value = serde_json::from_slice(data).ok()?;
+                    let v: Value = dtnext_json::from_slice(data).ok()?;
                     json = Some(if name == "magazine" {
                         serde_json::json!({"magazine": v})
                     } else {
@@ -42,7 +42,7 @@ pub fn parse(action: &str, content_type: &str, body: &[u8]) -> Option<(Value, Op
         }
         json?.as_object()?.clone()
     } else {
-        serde_json::from_slice(body).ok()?
+        dtnext_json::from_slice(body).ok()?
     };
     if action.starts_with("saveDiyMagazine") {
         if let Some(value) = value.remove("thumbnail") {

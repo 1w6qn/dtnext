@@ -2233,8 +2233,8 @@ fn overlaps_quest_counters(quest: &Record, medal: &Record) -> bool {
     }
     use serde_json::Value;
     let (Ok(commit), Ok(event)) = (
-        serde_json::from_slice::<Value>(&quest.payload),
-        serde_json::from_slice::<Value>(&medal.payload),
+        dtnext_json::from_slice::<Value>(&quest.payload),
+        dtnext_json::from_slice::<Value>(&medal.payload),
     ) else {
         return false;
     };
@@ -2261,7 +2261,7 @@ fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
         return Ok(());
     };
     if let PendingFormat::JsonVersion(field, version) = format {
-        if serde_json::from_slice::<serde_json::Value>(&record.payload)
+        if dtnext_json::from_slice::<serde_json::Value>(&record.payload)
             .ok()
             .and_then(|payload| payload.get(field).and_then(serde_json::Value::as_u64))
             == Some(version)
@@ -2280,7 +2280,7 @@ fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
 }
 
 fn record_payload(record: &Record) -> Option<serde_json::Value> {
-    match serde_json::from_slice::<serde_json::Value>(&record.payload) {
+    match dtnext_json::from_slice::<serde_json::Value>(&record.payload) {
         Ok(payload) => Some(payload),
         Err(err) => {
             tracing::warn!(

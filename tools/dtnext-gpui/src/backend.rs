@@ -74,7 +74,7 @@ fn read_limit(path: &Path, limit: u64) -> Result<Vec<u8>> {
 pub fn read_json(path: &Path, limit: u64) -> Result<Value> {
     let bytes = read_limit(path, limit).with_context(|| format!("无法读取 {}", path.display()))?;
     Ok(
-        serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+        dtnext_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
             .context("JSON 文件无效")?,
     )
 }
@@ -152,7 +152,7 @@ fn read_release(entry: &Path, id: &str) -> Result<Release> {
     ensure!(entry.symlink_metadata()?.file_type().is_dir());
     let bytes = read_limit(&entry.join("release.json"), 2 * 1024 * 1024)?;
     ensure!(format!("{:x}", Sha256::digest(&bytes)) == id);
-    let m: Manifest = serde_json::from_slice(&bytes)?;
+    let m: Manifest = dtnext_json::from_slice(&bytes)?;
     ensure!(m.format_version == 1);
     ensure!(m.package.strip_prefix("pkg/").is_some_and(hex64));
     ensure!(
@@ -187,7 +187,7 @@ fn same_version(a: &Release, b: &Release) -> bool {
 fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
     let (ra, rb) = (&a.directory, &b.directory);
     let manifest = |root: &Path| -> Result<Manifest> {
-        Ok(serde_json::from_slice(&read_limit(
+        Ok(dtnext_json::from_slice(&read_limit(
             &root.join("release.json"),
             2 * 1024 * 1024,
         )?)?)
@@ -240,7 +240,7 @@ fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
             }
             // Preserve parsed JSON type and value semantics, not editorial whitespace.
             let raw = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-            values.push(serde_json::from_slice::<Value>(raw)?);
+            values.push(dtnext_json::from_slice::<Value>(raw)?);
         }
         if values[0] != values[1] {
             return Ok(false);
@@ -282,7 +282,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         "发布清单不在原目录"
     );
     let bytes = read_limit(&manifest_path, 2 * 1024 * 1024)?;
-    let manifest: Manifest = serde_json::from_slice(&bytes)?;
+    let manifest: Manifest = dtnext_json::from_slice(&bytes)?;
     ensure!(
         (1..=20_000).contains(&manifest.files.len()),
         "发布文件数无效"

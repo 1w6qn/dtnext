@@ -406,7 +406,7 @@ fn parse_json(bytes: &[u8]) -> Result<Value> {
     }
     let text = std::str::from_utf8(bytes).context("作业不是有效 UTF-8 文本")?;
     let text = text.trim_start_matches('\u{feff}');
-    let result: Value = serde_json::from_str(text).context("作业不是有效 JSON")?;
+    let result: Value = dtnext_json::from_str(text).context("作业不是有效 JSON")?;
     let mut stack = vec![(&result, 0)];
     let mut count = 0;
     while let Some((value, depth)) = stack.pop() {

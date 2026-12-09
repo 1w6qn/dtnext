@@ -139,7 +139,7 @@ pub(super) async fn quest_list(
         })
         .await
         {
-            Some(Ok(out)) => match serde_json::from_slice(&out.bytes) {
+            Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
                 Ok(context) => context,
                 Err(_) => return Ok(service_unavailable()),
             },
@@ -168,7 +168,7 @@ pub(super) async fn quest_list(
         })
         .await
         {
-            Some(Ok(out)) => match serde_json::from_slice(&out.bytes) {
+            Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
                 Ok(values) => values,
                 Err(_) => return Ok(service_unavailable()),
             },
@@ -297,7 +297,7 @@ async fn providers(
                 out => return Err(shard_reply(out, 200)),
             };
             let profile: Value =
-                serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable())?;
+                dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())?;
             if slots(&profile).next().is_none() {
                 continue;
             }

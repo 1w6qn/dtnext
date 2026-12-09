@@ -548,7 +548,7 @@ fn view_body(bytes: &[u8], limit: usize) -> BodyView {
 
 /// 文本 body：能解析成 JSON 就按 key 脱敏并重排，否则按 urlencoded 逐字段脱敏。
 fn redact_body_text(text: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(text) {
+    match dtnext_json::from_str::<serde_json::Value>(text) {
         Ok(mut value) => {
             redact_json(&mut value);
             serde_json::to_string(&value).unwrap_or_else(|_| text.to_string())

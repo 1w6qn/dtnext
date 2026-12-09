@@ -202,7 +202,7 @@ fn validate_snapshot(path: &Path, uid: &str) -> Result<()> {
 fn partition(rows: &[(String, Vec<u8>)], name: &str) -> Result<Value> {
     match rows.iter().find(|(key, _)| key == name) {
         Some((_, bytes)) => {
-            serde_json::from_slice(bytes).with_context(|| format!("无法读取 {name} 分区"))
+            dtnext_json::from_slice(bytes).with_context(|| format!("无法读取 {name} 分区"))
         }
         None => Ok(Value::Null),
     }
@@ -349,7 +349,7 @@ fn replay_journal(encoded: &str) -> Result<Vec<u8>> {
         (json.len() as u64) <= JOURNAL_LIMIT,
         "录像 Journal 超过读取限制"
     );
-    let value: Value = serde_json::from_slice(&json).context("录像 Journal 不是有效 JSON")?;
+    let value: Value = dtnext_json::from_slice(&json).context("录像 Journal 不是有效 JSON")?;
     ensure!(value.is_object(), "录像 Journal 必须是 JSON 对象");
     Ok(json)
 }

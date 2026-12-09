@@ -64,7 +64,7 @@ impl Session {
         if bytes.len() as u64 > MAX_SESSION_BYTES {
             bail!("官服会话文件超过 64 KiB");
         }
-        let document: Value = serde_json::from_slice(&bytes).context("官服会话不是有效 JSON")?;
+        let document: Value = dtnext_json::from_slice(&bytes).context("官服会话不是有效 JSON")?;
         Self::from_document(path, document, lock, true)
     }
 
@@ -224,7 +224,7 @@ impl Session {
             bail!("官服响应超过 32 MiB：{path}");
         }
         let value: Value =
-            serde_json::from_slice(&bytes).with_context(|| format!("官服响应不是 JSON：{path}"))?;
+            dtnext_json::from_slice(&bytes).with_context(|| format!("官服响应不是 JSON：{path}"))?;
         let object = value
             .as_object()
             .with_context(|| format!("官服响应必须是对象：{path}"))?;

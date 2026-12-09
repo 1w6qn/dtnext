@@ -92,7 +92,7 @@ pub(in crate::rlv2) fn decode(encoded: &str) -> Option<SkyBattleSnapshot> {
     if bytes.len() > MAX_JSON_SIZE {
         return None;
     }
-    let parsed: ClientSnapshot = serde_json::from_slice(&bytes).ok()?;
+    let parsed: ClientSnapshot = dtnext_json::from_slice(&bytes).ok()?;
     if parsed.action_kill.is_empty() || parsed.action_kill.len() > MAX_ACTIONS {
         return None;
     }

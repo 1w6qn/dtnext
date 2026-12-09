@@ -81,9 +81,9 @@ fn normalize(value: &mut Value, default: &Value) {
                     .parse::<i64>()
                     .ok()
                     .map(Value::from)
-                    .or_else(|| serde_json::from_str::<Value>(text).ok())
+                    .or_else(|| dtnext_json::from_str::<Value>(text).ok())
             } else {
-                serde_json::from_str::<Value>(text).ok()
+                dtnext_json::from_str::<Value>(text).ok()
             }
         });
         if let Some(decoded) = decoded.filter(|decoded| compatible(decoded, default)) {
@@ -382,7 +382,7 @@ fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
         let basis = json!({"troop":root["troop"], "dexNav":root["dexNav"]});
         let mut starter = PlayerState::from_save_json(&serde_json::to_vec(&basis)?)?;
         if crate::char_grant::seed_history_roster(&mut starter, package, unlock, [AMIYA].into_iter())? == 1 {
-            let new: Value = serde_json::from_slice(&starter.storage_bytes())?;
+            let new: Value = dtnext_json::from_slice(&starter.storage_bytes())?;
             for key in ["troop", "dexNav"] {
                 root.insert(key.into(), new[key].clone());
             }
@@ -398,10 +398,10 @@ pub fn prepare(
     uid: &str,
 ) -> Result<RepairPlan> {
     let original: Value =
-        serde_json::from_slice(&state.storage_bytes()).context("decode player for repair")?;
+        dtnext_json::from_slice(&state.storage_bytes()).context("decode player for repair")?;
     let mut repaired = original.clone();
     static SCHEMA: OnceLock<Value> = OnceLock::new();
-    let schema = SCHEMA.get_or_init(|| serde_json::from_str(DEFAULTS).expect("save repair schema"));
+    let schema = SCHEMA.get_or_init(|| dtnext_json::from_str(DEFAULTS).expect("save repair schema"));
     normalize(&mut repaired, schema);
     if let Some(package) = package {
         if let Some(current) = repaired.pointer_mut("/rlv2/current") {
@@ -556,7 +556,7 @@ pub fn prepare(
 
 /// 在加载候选态中重放；调用方必须传播错误，拒绝发布未恢复的玩家。
 pub fn replay(state: &mut PlayerState, payload: &[u8]) -> Result<()> {
-    let value: Value = serde_json::from_slice(payload)?;
+    let value: Value = dtnext_json::from_slice(payload)?;
     if value.get("version").and_then(Value::as_i64) != Some(1) {
         bail!("unsupported save repair version");
     }

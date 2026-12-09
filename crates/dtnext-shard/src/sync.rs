@@ -122,7 +122,7 @@ impl ShardWorker {
                     )?;
                 }
                 if !player.sent_server_notice {
-                    let notice: Vec<Value> = serde_json::from_slice(&resources.server_notice)
+                    let notice: Vec<Value> = dtnext_json::from_slice(&resources.server_notice)
                         .map_err(|error| ShardError::internal(error.to_string()))?;
                     messages.extend(notice);
                     player.sent_server_notice = true;

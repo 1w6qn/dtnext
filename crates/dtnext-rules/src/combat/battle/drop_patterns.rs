@@ -54,7 +54,7 @@ fn ordinary_stage_id(id: &str) -> bool {
 
 impl DropPatterns {
     pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
-        let snapshot: Snapshot = serde_json::from_slice(bytes)
+        let snapshot: Snapshot = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("掉落模式快照格式无效：{err}")))?;
         let mut out = Self::default();
         for row in snapshot.pattern_matrix {

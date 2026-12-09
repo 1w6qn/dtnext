@@ -322,7 +322,7 @@ impl ShardWorker {
             .aux_get(&format!("{PIXELS}{id}"))
             .map_err(anyhow_to_shard)?
             .map(|row| {
-                serde_json::from_slice::<Value>(&row)
+                dtnext_json::from_slice::<Value>(&row)
                     .map_err(|error| ShardError::internal(error.to_string()))
             })
             .transpose()

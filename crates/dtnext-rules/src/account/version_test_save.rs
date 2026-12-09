@@ -312,7 +312,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<Value, RuleError
         .filter(|(_, ap)| *ap > 0)
         .unwrap_or((120, 135));
     let mut seed = PlayerState::default_minimal();
-    let mut save: Value = serde_json::from_slice(&seed.to_bytes())
+    let mut save: Value = dtnext_json::from_slice(&seed.to_bytes())
         .map_err(|err| RuleError::internal(err.to_string()))?;
     save["status"].as_object_mut().expect("minimal seed status").extend(
         json!({"nickName":"版本测试博士","level":doctor_level,"exp":0,"maxAp":max_ap,"ap":max_ap,

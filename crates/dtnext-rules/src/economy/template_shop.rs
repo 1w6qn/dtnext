@@ -86,7 +86,7 @@ impl TemplateShopTables {
         let Some(bytes) = src.blob(FILE_TEMPLATE_SHOP) else {
             return Ok(Self::default());
         };
-        let raw: Value = serde_json::from_slice(&bytes).map_err(|err| {
+        let raw: Value = dtnext_json::from_slice(&bytes).map_err(|err| {
             RuleError::internal(format!("解析模板商店表失败 {FILE_TEMPLATE_SHOP}: {err}"))
         })?;
         Ok(Self::from_value(&raw))
@@ -129,7 +129,7 @@ impl TemplateShopTables {
             .entry(crate::act55side::SHOP)
             .or_insert_with(act55side::catalog);
         let historical: Map<String, Value> =
-            serde_json::from_str(include_str!("../../../../data/act9d0/shops.json"))
+            dtnext_json::from_str(include_str!("../../../../data/act9d0/shops.json"))
                 .expect("内置别传商店货单");
         for (shop_id, entry) in historical {
             let normalized = normalize_shop(&shop_id, &entry);

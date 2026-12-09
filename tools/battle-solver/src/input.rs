@@ -48,7 +48,7 @@ pub fn package(
 }
 
 pub fn read_json(path: &Path) -> Result<Value> {
-    read_json_with(path, |bytes| serde_json::from_slice(bytes))
+    read_json_with(path, |bytes| dtnext_json::from_slice(bytes))
 }
 
 fn read_json_with<T>(path: &Path, parse: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> Result<T> {
@@ -62,6 +62,8 @@ pub struct RosterInput {
     pub chars: Option<Map<String, Value>>,
 }
 
+// Snapshot envelopes borrow raw spans so large unrelated sections are never decoded.
+// Selected owned payloads below use the shared SIMD decoder.
 type Members<'a> = BTreeMap<String, &'a RawValue>;
 
 fn members(raw: &RawValue) -> serde_json::Result<Members<'_>> {
@@ -77,7 +79,7 @@ pub fn read_roster(path: &Path) -> Result<RosterInput> {
         let root: &RawValue = serde_json::from_slice(bytes)?;
         if root.get().starts_with('[') {
             return Ok(RosterInput {
-                explicit: Some(serde_json::from_str(root.get())?),
+                explicit: Some(dtnext_json::from_str(root.get())?),
                 chars: None,
             });
         }
@@ -90,7 +92,7 @@ pub fn read_roster(path: &Path) -> Result<RosterInput> {
                 let data = members(data)?;
                 if data
                     .get("key")
-                    .and_then(|key| serde_json::from_str::<String>(key.get()).ok())
+                    .and_then(|key| dtnext_json::from_str::<String>(key.get()).ok())
                     .as_deref()
                     == Some("troop")
                 {
@@ -104,12 +106,12 @@ pub fn read_roster(path: &Path) -> Result<RosterInput> {
             .unwrap_or(user)
             .get("chars")
             .filter(|raw| raw.get().starts_with('{'))
-            .map(|raw| serde_json::from_str(raw.get()))
+            .map(|raw| dtnext_json::from_str(raw.get()))
             .transpose()?;
         let explicit = root
             .get("roster")
             .filter(|raw| raw.get().starts_with('['))
-            .map(|raw| serde_json::from_str(raw.get()))
+            .map(|raw| dtnext_json::from_str(raw.get()))
             .transpose()?;
         Ok(RosterInput { explicit, chars })
     })

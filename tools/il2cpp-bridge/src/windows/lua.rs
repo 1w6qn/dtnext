@@ -1115,7 +1115,7 @@ fn call_automation(
                 bail!("自动化结果超过 1 MiB，请缩小查询范围");
             }
             let bytes = std::slice::from_raw_parts(ptr as *const u8, len);
-            serde_json::from_slice(bytes).context("自动化操作返回了无效 JSON")
+            dtnext_json::from_slice(bytes).context("自动化操作返回了无效 JSON")
         })();
         (ffi.settop)(state, top);
         result
@@ -2188,7 +2188,7 @@ unsafe extern "C" fn api_json_decode(state: LuaState) -> c_int {
             if (ffi.checkstack)(state, 256) == 0 {
                 bail!("Lua 栈空间不足");
             }
-            Ok(serde_json::from_str(&text)?)
+            Ok(dtnext_json::from_str(&text)?)
         })(),
     )
 }
@@ -2203,7 +2203,7 @@ unsafe extern "C" fn api_copilot_import(state: LuaState) -> c_int {
         if (ffi.checkstack)(state, 256) == 0 {
             bail!("Lua 栈空间不足");
         }
-        crate::plugin::copilot_import::dispatch(&action, serde_json::from_str(&payload)?)
+        crate::plugin::copilot_import::dispatch(&action, dtnext_json::from_str(&payload)?)
     })();
     config_result(state, result)
 }
@@ -2215,7 +2215,7 @@ unsafe extern "C" fn api_network(state: LuaState) -> c_int {
         if payload.len() > 512 * 1024 {
             bail!("网络记录超限");
         }
-        let payload = serde_json::from_str(&payload)?;
+        let payload = dtnext_json::from_str(&payload)?;
         if action == "clear" {
             super::tcp::clear_pending();
             super::hgsdk::clear_pending();
@@ -2244,7 +2244,7 @@ unsafe extern "C" fn api_tcp_capture(state: LuaState) -> c_int {
         if payload.len() > 4096 {
             bail!("TCP 采集配置超限");
         }
-        super::tcp::dispatch(&action, serde_json::from_str(&payload)?)
+        super::tcp::dispatch(&action, dtnext_json::from_str(&payload)?)
     })();
     config_result(state, result)
 }
@@ -2256,7 +2256,7 @@ unsafe extern "C" fn api_hgsdk_capture(state: LuaState) -> c_int {
         if payload.len() > 4096 {
             bail!("HGSDK 采集配置超限");
         }
-        super::hgsdk::dispatch(&action, serde_json::from_str(&payload)?)
+        super::hgsdk::dispatch(&action, dtnext_json::from_str(&payload)?)
     })();
     config_result(state, result)
 }
@@ -2271,7 +2271,7 @@ unsafe extern "C" fn api_hotkeys(state: LuaState) -> c_int {
         if (ffi.checkstack)(state, 256) == 0 {
             bail!("Lua 栈空间不足");
         }
-        crate::plugin::hotkeys::dispatch(&action, serde_json::from_str(&payload)?)
+        crate::plugin::hotkeys::dispatch(&action, dtnext_json::from_str(&payload)?)
     })();
     config_result(state, result)
 }

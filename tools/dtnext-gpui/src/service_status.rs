@@ -207,5 +207,5 @@ fn json(port: u16, route: &'static str) -> Result<Value> {
         .find(|(k, _)| k.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.trim()) {
         ensure!(declared.parse::<usize>()? == body.len(), "服务器状态响应不完整");
     }
-    Ok(serde_json::from_slice(body)?)
+    Ok(dtnext_json::from_slice(body)?)
 }

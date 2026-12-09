@@ -111,6 +111,7 @@ fn candidates(
 ) -> Vec<(String, usize)> {
     let available = random_pool(state, detail, current);
     let definitions = POOLS.get_or_init(|| {
+        // The static lookup borrows its unescaped keys and IDs from the embedded JSON.
         serde_json::from_str(include_str!("relics/pools.json"))
             .expect("embedded RL06 collectible pool data")
     });

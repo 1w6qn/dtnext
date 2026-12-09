@@ -156,7 +156,7 @@ impl ShardWorker {
         let receipt_key = format!("ops-mail:{key}:{uid}");
         let store = self.store.as_ref().ok_or(MailError::Unavailable)?;
         if let Some(bytes) = store.aux_get(&receipt_key).map_err(storage)? {
-            let receipt: Value = serde_json::from_slice(&bytes).map_err(storage)?;
+            let receipt: Value = dtnext_json::from_slice(&bytes).map_err(storage)?;
             if receipt["digest"].as_str() != Some(confirmed.as_str())
                 || receipt["replacesId"].as_i64() != replace_id
                 || confirmed != digest

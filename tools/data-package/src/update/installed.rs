@@ -65,7 +65,7 @@ impl Installed {
             Err(e) => return Err(e).context("无法读取本机热更新清单"),
         };
         let bytes = read_file(&manifest, MAX_JSON)?;
-        let list: Value = serde_json::from_slice(&bytes)?;
+        let list: Value = dtnext_json::from_slice(&bytes)?;
         let res = list["versionId"].as_str().context("本机资源清单缺少版本")?;
         anyhow::ensure!(
             (1..=96).contains(&res.len())
@@ -101,7 +101,7 @@ impl Installed {
         let game = game.canonicalize()?;
         let factory_manifest = inside(&game, &self.factory.join("hot_update_list.json"))?;
         let factory_bytes = read_file(&factory_manifest, MAX_JSON)?;
-        let factory: Value = serde_json::from_slice(&factory_bytes)?;
+        let factory: Value = dtnext_json::from_slice(&factory_bytes)?;
         let base: BTreeMap<_, _> = factory["abInfos"]
             .as_array()
             .context("安装包缺少资源目录")?

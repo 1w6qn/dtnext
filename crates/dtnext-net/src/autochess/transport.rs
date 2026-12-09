@@ -117,7 +117,7 @@ impl Ticket<'_> {
                 };
                 io::Error::new(kind, String::from_utf8_lossy(&error.body).into_owned())
             })?;
-        serde_json::from_slice(&response.bytes).map_err(io::Error::other)
+        dtnext_json::from_slice(&response.bytes).map_err(io::Error::other)
     }
 
     fn project(&self, snapshot: &Value, initial: bool) -> io::Result<Frame> {

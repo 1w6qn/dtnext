@@ -163,7 +163,7 @@ async fn ingest<B: Backend>(
 ) -> Result<Response<Full<Bytes>>, ApiError> {
     let caller = require_read(state, headers)?;
     verify_csrf(&caller, headers)?;
-    let batch: CaptureIngest = serde_json::from_slice(body)
+    let batch: CaptureIngest = dtnext_json::from_slice(body)
         .map_err(|_| ApiError::invalid_param("抓包上报体不是合法 JSON"))?;
     if batch.items.is_empty() {
         return Err(ApiError::invalid_param("items 不能为空"));

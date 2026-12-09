@@ -20,6 +20,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ahash"
+version = "0.8.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
+dependencies = [
+ "cfg-if",
+ "getrandom 0.4.3",
+ "once_cell",
+ "version_check",
+ "zerocopy",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -27,6 +40,12 @@ checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "allocator-api2"
+version = "0.2.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "anstream"
@@ -93,6 +112,7 @@ dependencies = [
  "clap",
  "crc32fast",
  "der",
+ "dtnext-json",
  "flate2",
  "hex",
  "pkcs8",
@@ -163,6 +183,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dtnext-data",
+ "dtnext-json",
  "serde",
  "serde_json",
 ]
@@ -352,6 +373,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dtnext-json",
  "serde",
  "serde_json",
 ]
@@ -418,6 +440,7 @@ dependencies = [
  "cbc",
  "clap",
  "dtnext-data",
+ "dtnext-json",
  "dtnext-unityfs",
  "fs2",
  "md-5",
@@ -497,6 +520,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dtnext-data",
+ "dtnext-json",
  "dtnext-rules",
  "dtnext-state",
  "dtnext-store",
@@ -511,6 +535,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "clap",
+ "dtnext-json",
  "hdrhistogram",
  "http-body-util",
  "hyper",
@@ -530,6 +555,7 @@ dependencies = [
  "clap",
  "dtnext-core",
  "dtnext-data",
+ "dtnext-json",
  "dtnext-manage",
  "dtnext-net",
  "dtnext-rules",
@@ -548,6 +574,7 @@ dependencies = [
 name = "dtnext-contract"
 version = "0.1.0"
 dependencies = [
+ "dtnext-json",
  "serde_json",
 ]
 
@@ -569,10 +596,20 @@ name = "dtnext-data"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dtnext-json",
  "memmap2",
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "dtnext-json"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "simd-json",
 ]
 
 [[package]]
@@ -583,6 +620,7 @@ dependencies = [
  "bytes",
  "clap",
  "dtnext-core",
+ "dtnext-json",
  "hex",
  "http",
  "http-body-util",
@@ -605,6 +643,7 @@ dependencies = [
  "bytes",
  "dtnext-contract",
  "dtnext-core",
+ "dtnext-json",
  "dtnext-rules",
  "dtnext-shard",
  "dtnext-store",
@@ -639,6 +678,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "dtnext-data",
+ "dtnext-json",
  "dtnext-state",
  "hex",
  "rand 0.8.8",
@@ -658,6 +698,7 @@ dependencies = [
  "dtnext-contract",
  "dtnext-core",
  "dtnext-data",
+ "dtnext-json",
  "dtnext-rules",
  "dtnext-state",
  "dtnext-store",
@@ -676,6 +717,7 @@ name = "dtnext-state"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dtnext-json",
  "lz4_flex",
  "serde_json",
 ]
@@ -698,6 +740,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dtnext-data",
+ "dtnext-json",
  "dtnext-rules",
  "serde_json",
 ]
@@ -765,6 +808,15 @@ dependencies = [
  "crc32fast",
  "miniz_oxide",
  "zlib-rs",
+]
+
+[[package]]
+name = "float-cmp"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
@@ -882,6 +934,26 @@ dependencies = [
  "r-efi",
  "rand_core 0.10.1",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "halfbrown"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8588661a8607108a5ca69cab034063441a0413a0b041c13618a7dd348021ef6f"
+dependencies = [
+ "hashbrown 0.14.5",
+ "serde",
+]
+
+[[package]]
+name = "hashbrown"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
+dependencies = [
+ "ahash",
+ "allocator-api2",
 ]
 
 [[package]]
@@ -1151,6 +1223,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "dtnext-core",
+ "dtnext-json",
  "jni",
  "reqwest",
  "serde",
@@ -1669,6 +1742,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ref-cast"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+dependencies = [
+ "ref-cast-impl",
+]
+
+[[package]]
+name = "ref-cast-impl"
+version = "1.0.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1976,6 +2069,27 @@ name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
+
+[[package]]
+name = "simd-json"
+version = "0.14.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa2bcf6c6e164e81bc7a5d49fc6988b3d515d9e8c07457d7b74ffb9324b9cd40"
+dependencies = [
+ "getrandom 0.2.17",
+ "halfbrown",
+ "ref-cast",
+ "serde",
+ "serde_json",
+ "simdutf8",
+ "value-trait",
+]
+
+[[package]]
+name = "simdutf8"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "slab"
@@ -2394,6 +2508,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dtnext-json",
  "serde",
  "serde_json",
 ]
@@ -2454,6 +2569,18 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "value-trait"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9170e001f458781e92711d2ad666110f153e4e50bfd5cbd02db6547625714187"
+dependencies = [
+ "float-cmp",
+ "halfbrown",
+ "itoa",
+ "ryu",
+]
 
 [[package]]
 name = "vcpkg"

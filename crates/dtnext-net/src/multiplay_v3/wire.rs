@@ -86,7 +86,7 @@ impl Settlement {
 }
 
 fn decode_stats(text: &str) -> Option<Value> {
-    if let Ok(value) = serde_json::from_str(text) {
+    if let Ok(value) = dtnext_json::from_str(text) {
         return Some(value);
     }
     let archive = STANDARD.decode(text).ok()?;
@@ -107,7 +107,7 @@ fn decode_stats(text: &str) -> Option<Value> {
     if decoded.len() as u64 > MAX_STATS_BYTES {
         return None;
     }
-    serde_json::from_slice(&decoded).ok()
+    dtnext_json::from_slice(&decoded).ok()
 }
 
 impl Message {
@@ -129,7 +129,7 @@ impl Message {
                 checksum: input.read_u32()?,
                 hp: input.read_i32()?,
                 kills: input.read_i32()?,
-                result_info: serde_json::from_str(input.read_string2()?).unwrap_or(Value::Null),
+                result_info: dtnext_json::from_str(input.read_string2()?).unwrap_or(Value::Null),
                 battle_stats: decode_stats(input.read_string2()?).unwrap_or(Value::Null),
             }),
             109 => Self::End,

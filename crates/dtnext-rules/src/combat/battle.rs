@@ -2050,7 +2050,7 @@ pub(crate) fn merge_activity_battle_stats(report: &mut Value, battle_data: Optio
             let decoded = match value {
                 Value::Null => None,
                 Value::String(text) => {
-                    Some(serde_json::from_str(text).unwrap_or_else(|_| value.clone()))
+                    Some(dtnext_json::from_str(text).unwrap_or_else(|_| value.clone()))
                 }
                 _ => Some(value.clone()),
             };

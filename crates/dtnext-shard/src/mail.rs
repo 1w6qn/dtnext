@@ -39,7 +39,7 @@ impl ShardWorker {
         let Some(bytes) = bytes else {
             return Ok(None);
         };
-        match serde_json::from_slice::<Vec<MailItem>>(&bytes) {
+        match dtnext_json::from_slice::<Vec<MailItem>>(&bytes) {
             Ok(list) => Ok(Some(list)),
             Err(err) => Err(ShardError::internal(format!("邮件存储损坏：{err}"))),
         }
@@ -59,7 +59,7 @@ impl ShardWorker {
         let store = self.store.as_ref()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
         let sequence = store.aux_get(MAIL_SEQ_KEY).map_err(anyhow_to_shard)?
-            .map(|bytes| serde_json::from_slice::<i64>(&bytes))
+            .map(|bytes| dtnext_json::from_slice::<i64>(&bytes))
             .transpose().map_err(|err| ShardError::internal(format!("decode mail sequence: {err}")))?;
         Ok(sequence.unwrap_or(999_999).max(999_999))
     }
@@ -174,7 +174,7 @@ impl ShardWorker {
                 return;
             }
         };
-        let state: MailState = match serde_json::from_slice(&bytes) {
+        let state: MailState = match dtnext_json::from_slice(&bytes) {
             Ok(state) => state,
             Err(err) => {
                 tracing::warn!(path = %path.display(), error = %err, "parse legacy mail store failed; leaving file");
@@ -472,7 +472,7 @@ impl ShardWorker {
         let bytes = if newly_unlocked.is_empty() {
             encoded
         } else {
-            let mut body: serde_json::Value = serde_json::from_slice(&encoded)
+            let mut body: serde_json::Value = dtnext_json::from_slice(&encoded)
                 .map_err(|err| ShardError::internal(err.to_string()))?;
             body["pushMessage"] = serde_json::json!(newly_unlocked
                 .iter()

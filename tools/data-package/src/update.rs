@@ -374,7 +374,7 @@ fn valid_bundle(path: &Path, size: u64, stamp: &str) -> Result<bool> {
             let sidecar = path.with_extension("json");
             let saved: Value = match fs::read(sidecar)
                 .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
+                .and_then(|b| dtnext_json::from_slice(&b).ok())
             {
                 Some(saved) => saved,
                 None => return Ok(false),

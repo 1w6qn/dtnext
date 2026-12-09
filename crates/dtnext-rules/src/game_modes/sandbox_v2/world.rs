@@ -18,7 +18,7 @@ const ARCHIVE_COOLDOWN: i64 = 30;
 // unstarted 2024-12-15 sync supply wire-format defaults missing from mapData.
 // The static map contains client node metadata, while battles load level assets.
 static MAIN_LAYOUT: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("world/main_layout.json")).expect("sandbox V2 main layout")
+    dtnext_json::from_str(include_str!("world/main_layout.json")).expect("sandbox V2 main layout")
 });
 
 pub(super) fn apply(ctx: &mut Context<'_>, action: Action, req: &Value) -> Result<Value> {

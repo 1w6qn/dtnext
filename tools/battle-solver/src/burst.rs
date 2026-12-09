@@ -183,7 +183,7 @@ impl<'a> BurstPool<'a> {
         let ranges = pkg
             .table("range_table")
             .and_then(|t| t.json.as_ref())
-            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+            .and_then(|bytes| dtnext_json::from_slice(bytes).ok())
             .unwrap_or_default();
         let kit = units.iter().map(|o| kit(pkg, o, &ranges)).collect();
         let mut air = Vec::new();
@@ -877,7 +877,7 @@ impl<'a> BurstPool<'a> {
             .or_else(|| native["report"].as_str());
         let stats: Value = path
             .and_then(|p| fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| dtnext_json::from_slice(&b).ok())
             .unwrap_or_default();
         let stats = stats.get("stats").unwrap_or(&stats);
         let dead: BTreeSet<_> = stats["charStats"]

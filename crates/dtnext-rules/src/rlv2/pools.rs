@@ -40,7 +40,7 @@ pub enum PoolKind {
 
 impl PoolConfig {
     pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
-        let config: Self = serde_json::from_slice(bytes)
+        let config: Self = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("集成战略池配置 JSON：{err}")))?;
         for (theme, run) in &config.0 {
             if !matches!(

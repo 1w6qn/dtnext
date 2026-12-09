@@ -70,7 +70,7 @@ impl Transaction<'_> {
         format!("{}:{family}:{id}", self.activity)
     }
 
-    fn get<T: DeserializeOwned>(&self, family: &str, id: &str) -> Result<Option<T>, ShardError> {
+    fn get<T: DeserializeOwned + 'static>(&self, family: &str, id: &str) -> Result<Option<T>, ShardError> {
         let key = self.key(family, id);
         let bytes = match self.changes.get(&key) {
             Some(value) => value.clone(),
@@ -81,7 +81,7 @@ impl Transaction<'_> {
         };
         bytes
             .as_deref()
-            .map(serde_json::from_slice)
+            .map(dtnext_json::from_slice)
             .transpose()
             .map_err(super::json_error)
     }

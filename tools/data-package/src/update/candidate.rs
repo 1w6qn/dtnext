@@ -61,7 +61,7 @@ pub(super) fn matching_installed(update: &Update, game: &installed::Installed) -
             Ok(text) => text,
             Err(_) => continue,
         };
-        let Ok(manifest) = serde_json::from_slice::<Manifest>(&text) else { continue };
+        let Ok(manifest) = dtnext_json::from_slice::<Manifest>(&text) else { continue };
         if manifest.client_version.as_deref() == game.version["clientVersion"].as_str()
             && manifest.res_version.as_deref() == game.version["resVersion"].as_str()
             && manifest.files.get("hot_update_list.json") == Some(&hot_hash)
@@ -98,7 +98,7 @@ fn stage_package(
             game.version.clone()
         } else {
             eprintln!("DTNEXT-PHASE 正在检查官方资源版本。");
-            serde_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?
+            dtnext_json::from_slice(&get(client, &cfg.version_url, MAX_JSON, cfg.retries)?)?
         };
         let observed = version["clientVersion"].as_str();
         if let Some(expected) = &cfg.client_version {
@@ -128,7 +128,7 @@ fn stage_package(
             eprintln!("DTNEXT-PHASE 正在读取资源清单。");
             get(client, &format!("{}/hot_update_list.json", assets.trim_end_matches('/')), MAX_JSON, cfg.retries)?
         };
-        let hot: Value = serde_json::from_slice(&hot_bytes)?;
+        let hot: Value = dtnext_json::from_slice(&hot_bytes)?;
         if let Some(v) = hot["versionId"].as_str() {
             if v != res {
                 bail!("hot_update_list version does not match resVersion");
@@ -275,7 +275,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             }
             let key = format!("{}/{}", source.prefix, entry.file_name().to_string_lossy());
             resources::validate_key(&key)?;
-            let value = serde_json::from_slice::<Value>(&fs::read(&path)?)
+            let value = dtnext_json::from_slice::<Value>(&fs::read(&path)?)
                 .with_context(|| format!("invalid resource source {}", path.display()))?;
             if configs.insert(key, value).is_some() {
                 bail!("duplicate directory resource key");
@@ -293,7 +293,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             .as_ref()
             .and_then(|release| release.configs.get(GACHA_DETAIL_KEY))
         {
-            merge_gacha_details(&mut configs, serde_json::from_slice(bytes)?, true)?;
+            merge_gacha_details(&mut configs, dtnext_json::from_slice(bytes)?, true)?;
         }
     }
 
@@ -337,7 +337,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
                 bail!("JSON source hash mismatch: {}", source.key);
             }
         }
-        let value: Value = serde_json::from_slice(&bytes)
+        let value: Value = dtnext_json::from_slice(&bytes)
             .with_context(|| format!("invalid JSON source: {}", source.key))?;
         if source.merge_missing {
             resources::validate_config(GACHA_DETAIL_KEY, &value)?;

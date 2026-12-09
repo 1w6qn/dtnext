@@ -100,7 +100,7 @@ impl Tables {
         if day.is_some_and(|day| !(1..=LAST_SHOP_DAY).contains(&day)) {
             bail!("初代危机合约归档日必须为 1..={LAST_SHOP_DAY}");
         }
-        let catalog: Catalog = serde_json::from_str(CATALOG).context("解析初代危机合约归档目录")?;
+        let catalog: Catalog = dtnext_json::from_str(CATALOG).context("解析初代危机合约归档目录")?;
         if catalog.schema_version != 2
             || catalog.activity_id != ACTIVITY_ID
             || catalog.key_kind != "prtsSemantic"

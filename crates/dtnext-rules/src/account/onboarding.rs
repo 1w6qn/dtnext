@@ -54,7 +54,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
                 .tables
                 .get(battle::GAME_DATA_TABLE)
                 .and_then(|table| table.json.as_deref())
-                .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+                .and_then(|bytes| dtnext_json::from_slice::<Value>(bytes).ok())
                 .and_then(|root| root["playerApMap"][0].as_i64())
                 .filter(|ap| *ap > 0)
         })

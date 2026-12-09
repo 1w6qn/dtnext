@@ -559,7 +559,7 @@ impl Context<'_> {
 
     fn clear_construction_slot(&self, state: &mut PlayerState, record: &Record) {
         let package = self.package();
-        let payload = serde_json::from_slice::<serde_json::Value>(&record.payload);
+        let payload = dtnext_json::from_slice::<serde_json::Value>(&record.payload);
         let slot = payload
             .as_ref()
             .ok()

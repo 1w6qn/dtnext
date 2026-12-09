@@ -96,7 +96,7 @@ impl Obj {
             let key_start = *i;
             scan_string_end(b, i)?;
             let raw_key = &b[key_start..*i];
-            let key: String = serde_json::from_slice(raw_key)?;
+            let key: String = dtnext_json::from_slice(raw_key)?;
             let key_json = if raw_key.contains(&b'\\') {
                 serde_json::to_vec(&key)?
             } else {
@@ -282,7 +282,7 @@ impl Val {
         }
         match serde_json::from_slice::<&str>(bytes) {
             Ok(text) => Some(std::borrow::Cow::Borrowed(text)),
-            Err(_) => serde_json::from_slice::<String>(bytes).ok().map(std::borrow::Cow::Owned),
+            Err(_) => dtnext_json::from_slice::<String>(bytes).ok().map(std::borrow::Cow::Owned),
         }
     }
 
@@ -310,7 +310,7 @@ impl Val {
         match self {
             Val::Int(n) => Value::from(*n),
             Val::Float(v) => Value::from(*v),
-            Val::Raw(bytes) => serde_json::from_slice(bytes).unwrap_or(Value::Null),
+            Val::Raw(bytes) => dtnext_json::from_slice(bytes).unwrap_or(Value::Null),
             Val::Obj(obj) => obj.to_value(),
         }
     }
@@ -470,7 +470,7 @@ impl Obj {
     /// 读直接子键的字符串值（字符串叶子以原始字节保存，仅这里解析一次）。
     pub(crate) fn leaf_str(&self, key: &str) -> Option<String> {
         match self.get(key)? {
-            Val::Raw(bytes) => serde_json::from_slice(bytes).ok(),
+            Val::Raw(bytes) => dtnext_json::from_slice(bytes).ok(),
             _ => None,
         }
     }
@@ -691,7 +691,7 @@ pub(crate) fn split_top_object(bytes: &[u8]) -> Result<Vec<SplitPart>> {
             let key_start = i;
             scan_string_end(bytes, &mut i)?;
             let raw_key = &bytes[key_start..i];
-            let key: String = serde_json::from_slice(raw_key)?;
+            let key: String = dtnext_json::from_slice(raw_key)?;
             skip_ws(bytes, &mut i);
             if bytes.get(i) != Some(&b':') {
                 bail!("expected ':' after partition key");
@@ -703,7 +703,7 @@ pub(crate) fn split_top_object(bytes: &[u8]) -> Result<Vec<SplitPart>> {
             scan_value(bytes, &mut i, &mut info)?;
             let value_end = i;
             let data = if info.ws || info.string_exotic || info.floatish {
-                let value: Value = serde_json::from_slice(&bytes[value_start..value_end])?;
+                let value: Value = dtnext_json::from_slice(&bytes[value_start..value_end])?;
                 SplitData::Owned(serde_json::to_vec(&value)?)
             } else {
                 SplitData::Slice(value_start..value_end)

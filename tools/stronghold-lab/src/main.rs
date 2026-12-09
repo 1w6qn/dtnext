@@ -29,7 +29,7 @@ fn main() -> Result<()> {
                 std::fs::read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
             anyhow::ensure!(body.len() <= 256 * 1024, "波次文件过大");
             levels.push(
-                serde_json::from_slice(&body)
+                dtnext_json::from_slice(&body)
                     .with_context(|| format!("无效关卡 {}", path.display()))?,
             );
         }
@@ -40,7 +40,7 @@ fn main() -> Result<()> {
     for line in stdin.lock().lines() {
         let line = line?;
         anyhow::ensure!(line.len() <= 4096, "训练请求超过 4096 字节");
-        let result = serde_json::from_str(&line)
+        let result = dtnext_json::from_str(&line)
             .map_err(anyhow::Error::from)
             .and_then(|request| command(&mut lab, &request));
         let response = match result {

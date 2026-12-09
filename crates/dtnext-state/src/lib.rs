@@ -217,7 +217,7 @@ impl PlayerState {
     /// 从旧存档 JSON（user 全量对象）导入；先经 serde 规范化再拆分区。
     pub fn from_save_json(bytes: &[u8]) -> Result<Self> {
         let value: Value =
-            serde_json::from_slice(bytes).map_err(|err| anyhow!("parse save json: {err}"))?;
+            dtnext_json::from_slice(bytes).map_err(|err| anyhow!("parse save json: {err}"))?;
         let compact =
             serde_json::to_vec(&value).map_err(|err| anyhow!("normalize save json: {err}"))?;
         Self::from_save_shared(Arc::new(compact))

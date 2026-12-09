@@ -244,7 +244,7 @@ fn goods(package: &Package) -> Cow<'static, [ShopGood]> {
     let goods = &DATA
         .get_or_init(|| {
             let mut data: ShopData =
-                serde_json::from_str(include_str!("../../../../../data/default-activity/shop.json"))
+                dtnext_json::from_str(include_str!("../../../../../data/default-activity/shop.json"))
                     .expect("骑兵与猎人首开货单");
             for good in &mut data.goods {
                 good.good_id = format!("{ID}_{:02}", good.slot);

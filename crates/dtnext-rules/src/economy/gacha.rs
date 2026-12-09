@@ -391,7 +391,7 @@ impl GachaTables {
     pub fn load(package: &Package, detail_path: Option<&Path>) -> Self {
         let detail = detail_path.and_then(|path| {
             let text = std::fs::read_to_string(path).ok()?;
-            serde_json::from_str::<Value>(&text).ok()
+            dtnext_json::from_str::<Value>(&text).ok()
         });
         Self::load_with_detail(package, detail.as_ref())
     }

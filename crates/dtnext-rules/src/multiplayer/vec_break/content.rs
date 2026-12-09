@@ -83,7 +83,7 @@ struct OriginalMilestone {
 fn original_season() -> Season<'static> {
     static CATALOG: OnceLock<OriginalSeason> = OnceLock::new();
     let data = CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../../data/vec-break/act1vecb.json"))
+        dtnext_json::from_str(include_str!("../../../../../data/vec-break/act1vecb.json"))
             .expect("valid act1vecb catalog")
     });
     let stages = data

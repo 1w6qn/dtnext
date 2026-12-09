@@ -445,7 +445,7 @@ pub(super) async fn dispatch(
                 Err(response) => return Ok(response),
             };
             let Some(profile) = profiles.pop().and_then(|profile| {
-                serde_json::from_slice::<serde_json::Value>(&profile).ok()
+                dtnext_json::from_slice::<serde_json::Value>(&profile).ok()
             }) else {
                 return Ok(service_unavailable());
             };
@@ -694,7 +694,7 @@ pub(super) async fn dispatch(
                         profiles
                             .iter()
                             .filter_map(|bytes| {
-                                serde_json::from_slice::<serde_json::Value>(bytes).ok()
+                                dtnext_json::from_slice::<serde_json::Value>(bytes).ok()
                             })
                             .filter(|profile| {
                                 profile_text(profile, "nickName") == nick_name
@@ -721,7 +721,7 @@ pub(super) async fn dispatch(
                         .collect();
                     profiles
                         .iter()
-                        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+                        .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
                         .map(|mut profile| {
                             project_multiplay_presence(
                                 &state,
@@ -761,7 +761,7 @@ pub(super) async fn dispatch(
                     };
                     profiles
                         .iter()
-                        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+                        .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
                         .collect()
                 }
                 _ => return Ok(social_bad_request("未知社交排序类型")),
@@ -938,7 +938,7 @@ pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>
             Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
         };
         let shard_ids: Vec<String> =
-            serde_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
+            dtnext_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
         ids.extend(shard_ids);
     }
     Ok(ids.into_iter().collect())
@@ -952,7 +952,7 @@ async fn social_friend_limit(
         uid: uid.to_string(),
         reply,
     }).await?;
-    serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
+    dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
 }
 
 pub(super) async fn social_profiles(
@@ -989,7 +989,7 @@ async fn social_command(
         take_delta,
         reply,
     }).await?;
-    serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
+    dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
 }
 pub(super) async fn social_drain(
     state: &ServerState,
@@ -1081,7 +1081,7 @@ async fn building_visitor_profiles(
         .into_iter()
         .zip(visitors)
         .map(|(profile, (_, ts))| {
-            serde_json::from_slice(&profile)
+            dtnext_json::from_slice(&profile)
                 .map(|profile| (profile, *ts))
                 .map_err(|_| service_unavailable())
         })
@@ -1216,7 +1216,7 @@ async fn social_friend_profiles(state: &ServerState, uid: &str) -> Vec<serde_jso
         return Vec::new();
     };
     raw.into_iter()
-        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter_map(|bytes| dtnext_json::from_slice(&bytes).ok())
         .collect()
 }
 
@@ -1416,7 +1416,7 @@ pub async fn admin_friend_edit(
     if status.is_client_error() {
         use http_body_util::BodyExt;
         let payload = response.into_body().collect().await.map_err(|never| -> Option<String> { match never {} })?.to_bytes();
-        let body: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
+        let body: serde_json::Value = dtnext_json::from_slice(&payload).unwrap_or_default();
         return Err(Some(body["msg"].as_str().unwrap_or("好友操作未通过校验").to_owned()));
     }
     Err(None)
@@ -1434,7 +1434,7 @@ pub async fn admin_friend_list(state: &ServerState, uid: &str) -> serde_json::Va
     let names: std::collections::BTreeMap<_, _> = tokio::time::timeout(
         std::time::Duration::from_millis(750), social_profiles_with(state, &ids, None, &[], true),
     ).await.ok().and_then(Result::ok).into_iter().flatten().filter_map(|(id, profile)| {
-        let doc: serde_json::Value = serde_json::from_slice(&profile).ok()?;
+        let doc: serde_json::Value = dtnext_json::from_slice(&profile).ok()?;
         let name = doc["nickName"].as_str()?.trim();
         (!name.is_empty()).then(|| (id, name.to_owned()))
     }).collect();

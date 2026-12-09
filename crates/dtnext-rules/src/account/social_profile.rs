@@ -563,7 +563,7 @@ fn medal_board(state: &mut PlayerState) -> Value {
 fn custom_medal_layout(state: &mut PlayerState, index: &str) -> Value {
     match state.get(&["medal", "custom", "customs", index]) {
         Some(value @ Value::Object(_)) => value,
-        Some(Value::String(text)) => serde_json::from_str::<Value>(&text).ok()
+        Some(Value::String(text)) => dtnext_json::from_str::<Value>(&text).ok()
             .filter(Value::is_object).unwrap_or(Value::Null),
         _ => Value::Null,
     }

@@ -63,7 +63,7 @@ struct Args {
 fn load_options(path: Option<&Path>) -> Result<Options> {
     if let Some(path) = path {
         let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-        serde_json::from_slice::<Options>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+        dtnext_json::from_slice::<Options>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
             .with_context(|| format!("parse {}", path.display()))
     } else {
         Ok(Options::default())
@@ -104,7 +104,7 @@ fn load_snapshot(args: &Args) -> Result<serde_json::Value> {
             .context("这个存档还没有本机玩家数据，进入游戏后再试")?;
         let mut user = serde_json::Map::new();
         for (name, bytes) in rows {
-            let row = serde_json::from_slice(&bytes)
+            let row = dtnext_json::from_slice(&bytes)
                 .with_context(|| format!("无法读取存档分区 {name}"))?;
             user.insert(name, row);
         }
@@ -124,7 +124,7 @@ fn load_snapshot(args: &Args) -> Result<serde_json::Value> {
     let bytes = std::fs::read(save).with_context(|| format!("read {}", save.display()))?;
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
     let mut json: serde_json::Value =
-        serde_json::from_slice(bytes).context("parse save snapshot")?;
+        dtnext_json::from_slice(bytes).context("parse save snapshot")?;
     Ok(match json.get_mut("user") {
         Some(value) if value.is_object() => value.take(),
         _ => json,

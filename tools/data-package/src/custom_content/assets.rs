@@ -97,7 +97,7 @@ pub(super) fn collect(project: &Path, records: &[CustomContentEntry]) -> Result<
         MAX_ASSET_MANIFEST_BYTES,
     )? {
         let supplied: Vec<SuppliedAsset> =
-            serde_json::from_slice(strip_bom(&bytes)).context("解析 assets.json")?;
+            dtnext_json::from_slice(strip_bom(&bytes)).context("解析 assets.json")?;
         for (index, asset) in supplied.into_iter().enumerate() {
             collector
                 .add_supplied(asset)
@@ -332,7 +332,7 @@ fn is_link(metadata: &Metadata) -> bool {
 }
 
 fn validate_level(bytes: &[u8], id: &str) -> Result<()> {
-    let level: Value = serde_json::from_slice(strip_bom(bytes)).context("解析 LevelData JSON")?;
+    let level: Value = dtnext_json::from_slice(strip_bom(bytes)).context("解析 LevelData JSON")?;
     if let Some(level_id) = level.get("levelId") {
         ensure!(
             level_id.as_str() == Some(id),

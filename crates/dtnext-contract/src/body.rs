@@ -66,7 +66,7 @@ impl Body {
                 _ => Ok(Self::default()),
             };
         }
-        let value: Value = match serde_json::from_str(trimmed) {
+        let value: Value = match dtnext_json::from_str(trimmed) {
             Ok(value) => value,
             Err(_) => {
                 if mode == BodyMode::Lenient {

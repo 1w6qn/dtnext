@@ -227,7 +227,7 @@ async fn assist_candidate(
     args: &Value,
 ) -> Result<Value, HttpResponse> {
     match send(state, uid, now, "assistCandidate", args.clone()).await {
-        Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
+        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
         other => Err(shard_reply(other, 200)),
     }
 }
