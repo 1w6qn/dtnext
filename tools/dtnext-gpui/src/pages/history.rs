@@ -256,6 +256,8 @@ struct Verification {
     time: i64,
     saved_time: Option<i64>,
     version: String,
+    content_hash: String,
+    manifest_sha256: String,
 }
 
 impl Desktop {
@@ -446,12 +448,22 @@ impl Desktop {
         let time = r["time"].as_i64().context("缺少漫游时钟")?;
         let version = r["assets"]["resVersion"].as_str().context("缺少资源版本")?;
         ensure!(history_key(version), "漫游资源版本无效");
+        let content_hash = r["contentHash"]
+            .as_str()
+            .filter(|hash| backend::hex64(hash))
+            .context("缺少有效的漫游内容包摘要")?;
+        let manifest_sha256 = r["assets"]["manifestSha256"]
+            .as_str()
+            .filter(|hash| backend::hex64(hash))
+            .context("缺少有效的历史资源清单摘要")?;
         let saved_time =
             Option::<i64>::deserialize(r.get("savedTime").context("缺少存档时钟状态")?)?;
         plan.verified = Some(Verification {
             time,
             saved_time,
             version: version.to_owned(),
+            content_hash: content_hash.to_owned(),
+            manifest_sha256: manifest_sha256.to_owned(),
         });
         self.history.launch = Some(plan);
         Ok(preview(r, 120))
@@ -464,6 +476,12 @@ impl Desktop {
         Ok(vec![format!("找到 {count} 个已结束活动。")])
     }
 
+    fn history_roster_service(&self) -> Option<&crate::service::LocalService> {
+        self.service.as_ref().filter(|service| {
+            !service.stopping && service.work == self.profiles.active().work_dir(&self.repo)
+        })
+    }
+
     pub(crate) fn enter_history(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
@@ -473,6 +491,7 @@ impl Desktop {
             let game = self.require_game_directory(cx)?;
             let mut cmd = backend::desktop_script(&self.repo, "start-history.ps1")?;
             cmd.args([
+                "-DesktopLaunch",
                 "-EnterActivity",
                 &p.activity,
                 "-Slot",
@@ -481,6 +500,10 @@ impl Desktop {
                 &verified.version,
                 "-ExpectedHistoryTime",
                 &verified.time.to_string(),
+                "-ExpectedContentHash",
+                &verified.content_hash,
+                "-ExpectedManifestSha256",
+                &verified.manifest_sha256,
             ])
             .arg("-Package")
             .arg(path_text(&p.package))
@@ -491,10 +514,18 @@ impl Desktop {
             for (key, flag) in [
                 ("INSTALLSTATEPATH", "-InstallStatePath"),
                 ("ASSETROOT", "-AssetRoot"),
-                ("MAINWORKDIR", "-MainWorkDir"),
             ] {
                 if let Some(path) = launch_path(key)? {
                     cmd.arg(flag).arg(path_text(&path));
+                }
+            }
+            if verified.saved_time.is_none() && !self.history.starting_roster {
+                if let Some(path) = launch_path("MAINWORKDIR")? {
+                    cmd.arg("-MainWorkDir").arg(path_text(&path));
+                } else {
+                    let service = self.history_roster_service()
+                        .context("请从本窗口启动所选存档的本机服务，或在存档与启动设置中选择初始干员。")?;
+                    service.bind_manage_command(&mut cmd);
                 }
             }
             let seconds = launch_value("STARTUPTIMEOUTSECONDS");
@@ -515,7 +546,9 @@ impl Desktop {
                 backend::report_dir(&self.repo, "history-session")?,
             ))
         })();
-        self.history.launch = None;
+        if result.is_ok() {
+            self.history.launch = None;
+        }
         self.start_task(result, cx);
     }
 }

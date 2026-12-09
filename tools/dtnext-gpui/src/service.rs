@@ -181,6 +181,8 @@ pay_orders_path = "state/pay-orders.json"
 mail_path = "state/mails.json"
 {account}
 {regulation}
+[storage]
+require_shard_storage_on_start = true
 [resource_update]
 root = {root}
 required = true
@@ -236,13 +238,18 @@ health_public = true
             ManageScript::Save => "gpui/save-action.ps1",
         };
         let mut cmd = backend::desktop_script(repo, name)?;
-        cmd.args(["-Kind", kind, "-ServiceId"])
+        cmd.args(["-Kind", kind]);
+        self.bind_manage_command(&mut cmd);
+        Ok(cmd)
+    }
+
+    pub(crate) fn bind_manage_command(&self, cmd: &mut Command) {
+        cmd.arg("-ServiceId")
             .arg(self.id().to_string())
             .arg("-ManagePort")
             .arg(self.manage_port.to_string())
             .arg("-ServiceWork")
             .arg(crate::path_text(&self.work));
-        Ok(cmd)
     }
 
     pub(crate) fn status_probe(&self) -> crate::service_status::Probe {

@@ -170,6 +170,7 @@ impl<'a> History<'a> {
         cfg.listen = address.to_string();
         cfg.shards = 1;
         cfg.log_dir = Some(under("players"));
+        cfg.storage.require_shard_storage_on_start = true;
         cfg.config_path = Some(under("config.redb"));
         cfg.social_path = Some(under("social.redb"));
         // 缺席时视为无旧数据；绝不从常规服务的可变文件导入。

@@ -58,7 +58,7 @@ pub fn local(path: &str) -> Result<PathBuf> {
     ensure!(safe_path(&path), "路径实际指向 C 盘或网络目录。");
     Ok(path)
 }
-fn hex64(s: &str) -> bool {
+pub(crate) fn hex64(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))

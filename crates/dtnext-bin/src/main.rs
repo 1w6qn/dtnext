@@ -131,6 +131,12 @@ struct Args {
     /// 在归档中指定确切的历史 CDN 版本，不允许晚于所选期次。
     #[arg(long, requires = "history_assets")]
     history_resource_version: Option<String>,
+    /// 启动时核对预检选定的内容包哈希。
+    #[arg(long, requires = "history_activity")]
+    history_content_hash: Option<String>,
+    /// 启动时核对预检选定的资源清单 SHA-256。
+    #[arg(long, requires = "history_resource_version")]
+    history_manifest_sha256: Option<String>,
     /// 检查漫游期次、存档时钟和清单，不启动服务。
     #[arg(long, requires_all = ["history_activity", "history_assets"], conflicts_with_all = ["listen", "seed_save", "history_roster", "history_parent_stdin"])]
     history_check: bool,
@@ -253,7 +259,14 @@ async fn main() -> anyhow::Result<()> {
     }
     let history_package = if args.history_list || args.history_activity.is_some() {
         let dir = args.package.as_deref().context("历史活动需要 --package")?;
-        Some(Arc::new(dtnext_data::Package::open(dir).with_context(|| format!("open package: {dir}"))?))
+        let package = dtnext_data::Package::open(dir).with_context(|| format!("open package: {dir}"))?;
+        if let Some(expected) = &args.history_content_hash {
+            anyhow::ensure!(
+                package.content_hash.eq_ignore_ascii_case(expected),
+                "漫游内容包已变化，请重新检查"
+            );
+        }
+        Some(Arc::new(package))
     } else {
         None
     };
@@ -469,6 +482,13 @@ async fn main() -> anyhow::Result<()> {
         if let Some(selection) = history_selection(&args, history, time) {
             let activity = selection.activity;
             let distribution = dtnext_net::assets::history::load(selection).await?;
+            if let Some(expected) = &args.history_manifest_sha256 {
+                let report = distribution.preparation_report()?;
+                anyhow::ensure!(
+                    report["manifestSha256"].as_str().is_some_and(|hash| hash.eq_ignore_ascii_case(expected)),
+                    "历史资源清单已变化，请重新检查"
+                );
+            }
             tracing::info!(%activity, version = %distribution.active, "historical assets ready");
             assets = Some(Arc::new(distribution));
         }
