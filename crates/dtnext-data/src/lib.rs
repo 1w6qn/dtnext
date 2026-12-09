@@ -135,7 +135,7 @@ impl Package {
         };
 
         if let Some(fbo) = tables.get("medal_table").and_then(|table| table.fbo.as_deref()) {
-            schema.resolve_medal_layout(fbo).context("resolve medal_table schema")?;
+            schema.resolve_medal_layout(fbo);
         }
         Ok(Package {
             root,
