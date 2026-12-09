@@ -3,6 +3,7 @@
 param(
     [string]$GameDir, [string]$InstallStatePath, [string]$Package, [string]$ServerExe,
     [string]$AssetRoot, [string]$HistoryRoot, [string]$MainWorkDir,
+    [switch]$DesktopLaunch, [int]$ServiceId, [int]$ManagePort, [string]$ServiceWork,
     [ValidateRange(5,180)][int]$StartupTimeoutSeconds = 45,
     [switch]$List, [string]$CheckActivity, [string]$EnterActivity, [string]$VerifyActivityService,
     [switch]$UseStartingRoster, [string]$ExpectedResourceVersion, [long]$ExpectedHistoryTime,
@@ -24,7 +25,7 @@ if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService
 }
 if (-not $AssetRoot) { $AssetRoot = Join-Path $repo 'data/resource-cache/resource-history' }
 if (-not $HistoryRoot) { $HistoryRoot = Join-Path $repo 'run/activity-history' }
-if (-not $MainWorkDir) { $MainWorkDir = Join-Path $repo 'run/client-service' }
+if (-not $MainWorkDir -and -not $DesktopLaunch) { $MainWorkDir = Join-Path $repo 'run/client-service' }
 $AssetRoot = [IO.Path]::GetFullPath($AssetRoot)
 $HistoryRoot = [IO.Path]::GetFullPath($HistoryRoot)
 if (-not $ServerExe) {
@@ -136,7 +137,16 @@ function Assert-Client($Plan) {
     }
 }
 
-function Get-MainRoster {
+function Get-MainTroop {
+    if ($DesktopLaunch -and -not $MainWorkDir) {
+        if (-not $ServiceWork -or -not $ManagePort -or -not $ServiceId) {
+            throw '请从本窗口启动所选存档的本机服务，或选择初始干员。'
+        }
+        . (Join-Path $PSScriptRoot 'lib/desktop/management.ps1')
+        $session = Open-DesktopManageSession $ServiceWork $ManagePort $ServiceId
+        try { return (Invoke-DesktopManageRequest $session 'players/1/partitions/troop').json }
+        finally { $session.Client.Dispose() }
+    }
     $launch = [IO.File]::ReadAllText((Join-Path $MainWorkDir 'launch.state.json')) | ConvertFrom-Json
     $base = [uri]$launch.manageUrl
     if ($launch.authMode -ne 'single' -or $base.Scheme -ne 'http' -or $base.Host -ne '127.0.0.1' -or
@@ -150,11 +160,17 @@ function Get-MainRoster {
         $token = [IO.File]::ReadAllText((Join-Path $MainWorkDir 'state/admin-token')).Trim()
         $url = [uri]::new($base, '/admin/v1/players/1/partitions/troop')
         $reply = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 3 -NoProxy -MaximumRedirection 0
-        if (-not $reply.ok -or $null -eq $reply.data.json.chars) { throw '未读取到主档拥有干员。' }
-        foreach ($char in $reply.data.json.chars.PSObject.Properties.Value) {
-            if ($char.charId -cmatch '^char_[a-zA-Z0-9_]{1,99}$') { [string]$char.charId }
-        }
+        if (-not $reply.ok) { throw '未读取到主档拥有干员。' }
+        $reply.data.json
     } finally { $owner.Dispose() }
+}
+
+function Get-MainRoster {
+    $troop = Get-MainTroop
+    if ($null -eq $troop.chars) { throw '未读取到主档拥有干员。' }
+    foreach ($char in $troop.chars.PSObject.Properties.Value) {
+        if ($char.charId -cmatch '^char_[a-zA-Z0-9_]{1,99}$') { [string]$char.charId }
+    }
 }
 
 function Stop-RoamServer($Process) {
@@ -185,6 +201,8 @@ function Start-Roam($Plan, [string[]]$Roster, [switch]$VerifyOnly) {
         '--history-asset-root', $AssetRoot, '--history-root', $HistoryRoot, '--history-slot', [string]$Plan.slot,
         '--history-at', [string]$Plan.time, '--history-resource-version', [string]$Plan.assets.resVersion,
         '--listen', "127.0.0.1:$port", '--history-parent-stdin')
+    if ($ExpectedContentHash) { $cmd += @('--history-content-hash', $ExpectedContentHash) }
+    if ($ExpectedManifestSha256) { $cmd += @('--history-manifest-sha256', $ExpectedManifestSha256) }
     $rosterFile = $null
     $child = $null
     try {

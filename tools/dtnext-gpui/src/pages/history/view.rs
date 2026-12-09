@@ -343,18 +343,27 @@ impl Desktop {
         launch = launch.child(div().text_sm().text_color(p.muted).child(save_summary));
         let game_ready = self.game_directory(cx).is_some();
         let action = if let Some(result) = verified {
+            let roster_ready = result.saved_time.is_some()
+                || self.history.starting_roster
+                || !crate::launch_value("MAINWORKDIR").is_empty()
+                || self.history_roster_service().is_some();
             launch = launch.child(div().text_color(p.text).child(format!(
                 "将进入 {}（北京时间）", date(result.time, "%Y-%m-%d %H:%M")
             )));
             if !game_ready {
                 launch = launch.child(self.render_game_source(cx));
             }
+            if !roster_ready {
+                launch = launch.child(div().text_sm().text_color(p.muted).child(
+                    "请从本窗口启动所选存档的本机服务，或在存档与启动设置中选择初始干员。",
+                ));
+            }
             let label = if self.history.phase == Phase::Resume && result.saved_time.is_some() {
                 "继续活动"
             } else {
                 "进入活动"
             };
-            button("history-enter", label, true, !busy && game_ready)
+            button("history-enter", label, true, !busy && game_ready && roster_ready)
                 .on_click(cx.listener(|this, _, _, cx| this.enter_history(cx)))
         } else {
             button("history-check", "检查资源与存档", true, !busy)
