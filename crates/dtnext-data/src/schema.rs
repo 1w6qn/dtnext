@@ -70,6 +70,87 @@ pub struct Schema {
     enums: HashMap<String, EnumDef>,
 }
 
+/// Embedded overlay for medal tables with the expanded 2.8.01 layout.
+const MEDAL_LAYOUT_OVERLAY: &[(&str, &[(&str, &str, usize)])] = &[
+    ("clz_Torappu_MedalData", &[
+        ("MedalList", "vec:clz_Torappu_MedalPerData", 4),
+        ("MedalTypeData", "vec:dict__string__clz_Torappu_MedalTypeData", 6),
+        ("MedalLinkData", "vec:dict__string__clz_Torappu_MedalLinkData", 8),
+        ("MedalGroupTypeData", "vec:dict__int__clz_Torappu_MedalGroupTypeData", 10),
+        ("ConstData", "clz_Torappu_MedalConstData", 12),
+    ]),
+    ("clz_Torappu_MedalTypeData", &[
+        ("TypeId", "string", 4),
+        ("SortId", "enum", 6),
+        ("MedalName", "string", 8),
+        ("SubTypeDatas", "vec:clz_Torappu_MedalSubTypeData", 10),
+        ("GroupData", "vec:clz_Torappu_MedalGroupData", 12),
+    ]),
+    ("clz_Torappu_MedalGroupData", &[
+        ("GroupId", "string", 4),
+        ("GroupName", "string", 6),
+        ("GroupDesc", "string", 8),
+        ("GroupType", "enum", 10),
+        ("MedalId", "vec:string", 12),
+        ("SortId", "enum", 14),
+        ("GroupBackColor", "string", 16),
+        ("GroupGetTime", "long", 18),
+        ("SharedExpireTimes", "vec:clz_Torappu_MedalExpireTime", 20),
+        ("LinkedActIds", "vec:string", 22),
+    ]),
+    ("clz_Torappu_MedalPerData", &[
+        ("MedalId", "string", 4),
+        ("MedalName", "string", 6),
+        ("MedalType", "string", 8),
+        ("MedalSubType", "string", 10),
+        ("LinkId", "string", 12),
+        ("SlotId", "enum", 14),
+        ("PreMedalIdList", "vec:string", 16),
+        ("Rarity", "enum", 18),
+        ("Template", "string", 20),
+        ("UnlockParam", "vec:string", 22),
+        ("GetMethod", "string", 24),
+        ("Description", "string", 26),
+        ("AdvancedMedal", "string", 28),
+        ("OriginMedal", "string", 30),
+        ("DisplayTime", "long", 32),
+        ("ExpireTimes", "vec:clz_Torappu_MedalExpireTime", 34),
+        ("MedalRewardGroup", "vec:clz_Torappu_MedalRewardGroupData", 36),
+        ("IsHidden", "bool", 38),
+    ]),
+    ("clz_Torappu_MedalSubTypeData", &[
+        ("MedalSubType", "string", 4),
+        ("SortId", "int", 6),
+        ("MedalSubTypeName", "string", 8),
+        ("MedalParentType", "string", 10),
+        ("MedalIds", "vec:string", 12),
+    ]),
+    ("clz_Torappu_MedalLinkData", &[
+        ("LinkId", "string", 4),
+        ("MedalIds", "vec:string", 6),
+    ]),
+    ("clz_Torappu_MedalGroupTypeData", &[
+        ("GroupType", "enum", 4),
+        ("GroupTypeName", "string", 6),
+        ("SortId", "int", 8),
+    ]),
+    ("clz_Torappu_MedalConstData", &[
+        ("MedalRemakeCountDownTime", "int", 4),
+    ]),
+    ("dict__string__clz_Torappu_MedalLinkData", &[
+        ("Key", "string", 4),
+        ("Value", "clz_Torappu_MedalLinkData", 6),
+    ]),
+    ("dict__int__clz_Torappu_MedalGroupTypeData", &[
+        ("Key", "int", 4),
+        ("Value", "clz_Torappu_MedalGroupTypeData", 6),
+    ]),
+    ("dict__string__clz_Torappu_MedalTypeData", &[
+        ("Key", "string", 4),
+        ("Value", "clz_Torappu_MedalTypeData", 6),
+    ]),
+];
+
 impl Schema {
     pub fn load(path: &Path) -> Result<Self> {
         let bytes =
@@ -151,7 +232,35 @@ impl Schema {
         }
         let Some(head) = fbo.get(..4) else { return Ok(()) };
         let pos = u32::from_le_bytes(head.try_into().expect("four byte slice")) as usize;
-        let updated = Self::from_bytes(include_bytes!("medal-v080-schema.json"))?;
+        let mut updated = Self::default();
+        for &(name, entries) in MEDAL_LAYOUT_OVERLAY {
+            let fields: Vec<_> = entries
+                .iter()
+                .map(|&(name, ty, slot)| {
+                    let (kind, class) = parse_kind(ty);
+                    SchemaField {
+                        name: name.into(),
+                        ty: ty.into(),
+                        slot,
+                        kind,
+                        class,
+                    }
+                })
+                .collect();
+            let by_name = fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| (field.name.clone(), index))
+                .collect();
+            updated.classes.insert(
+                name.into(),
+                ClassDef {
+                    name: name.into(),
+                    fields,
+                    by_name,
+                },
+            );
+        }
         let class = updated.class(ROOT).expect("compiled medal schema root");
         if crate::Record::new(fbo, pos, class, &updated).is_some_and(|root| {
             root.has("MedalLinkData") && root.has("MedalGroupTypeData") && root.has("ConstData")
