@@ -154,6 +154,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
     if theme == "rogue_1" {
         crate::ext::ext_set_i64(state, &["rlv2", "run", "exploring"], 1)?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "items"], 0)?;
+        super::phantom_opening::refresh_mission(state, pkg, &mut player);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if special {
