@@ -1,5 +1,7 @@
 # rlv2 /rerollNode 语义审计（2026-11-16）
 
+> **当前对照（2026-12-09）**：旧报告所述次数、费用与强制商店不再全缺；当前[萨卡兹刷新规则](../../crates/dtnext-rules/src/rlv2/sarkaz/refresh.rs)已处理。完整权重及其它强制类型仍须分开核对。
+
 ## 结论
 
 `/rlv2/rerollNode` 已接通契约、规则、WAL、shard 与 net。当前只开放内容证据最完整的

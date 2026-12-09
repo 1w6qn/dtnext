@@ -1,5 +1,7 @@
 # rlv2 招募 / 骰子 / 商店等交互端点取证
 
+> **当前对照（2026-12-09）**：下文的「TAKE_OUT 尚未接入」是历史判断；当前[通宝规则](../../crates/dtnext-rules/src/rlv2/jiyuan/copper.rs)已有投出状态筛选和战斗 `change_reward` 入口，不等于逐件实测或概率已校准。
+
 > task-136（只读调研）。唯一写入：本文件。取证日期：2026-11-13。
 > 证据分级：**[抓包]** D:/develop/DoctorateTs/reference/tmp 官方请求/响应；**[读码]** DoctorateTs 参考实现/本仓 Rust；**[内容包]** roguelike_topic_table.json；**[CS]** 客户端类注解；**[推断]** 外推；**[WEAK]** 单源、样本矛盾或不足。
 > 相关：rlv2-combat-loop.md、rlv2-battle-reward.md、rlv2-move-scene.md（BATTLE_SHOP 生成）、rlv2-game-settle.md（结算全量）。本文不重复。

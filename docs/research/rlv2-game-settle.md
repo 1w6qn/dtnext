@@ -1,5 +1,7 @@
 # rlv2/gameSettle 结算取证（只读调研）
 
+> **当前对照（2026-12-09）**：旧「尚未接网」已过时。`/rlv2/gameSettle` 已接，并有[放弃→结算→重启读回的实测](https://github.com/1w6qn/dtnext/issues/14#issuecomment-7524527997)。以下切片保留原始条件，不代表所有终局和客户端画面均已验收。
+
 > 范围：<code>POST /rlv2/gameSettle</code> 的 wire、状态机、pending <code>GAME_SETTLE</code> 形状、<code>brief/record/score</code> 字段来源、<code>detailStr</code>、结算奖励与现有 Rust 接入点。
 > 证据分级：**[抓包]** 官方 2.7.71 真实客户端响应；**[读码]** 本仓或参考实现源码；**[内容包]** 2.7.71 内容包字段；**[推断]** 由上述证据推导；**[WEAK]** 只有单一来源或样本不足。
 > 抓包目录：<code>D:/develop/DoctorateTs/reference/tmp/</code>。本文只读取证，不涉及代码改动。
