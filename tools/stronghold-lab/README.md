@@ -113,6 +113,18 @@ python -B tools/stronghold-lab/native_worker.py --work-dir $work --wave-dir $wav
 
 在隔离的本机单人卫戍协议中，可开启[卫戍协议辅助插件的自动训练数据采集](../il2cpp-bridge/docs/stronghold-helper-2026-11-17.md#自动采集本机单人训练数据)。插件只记录，不替玩家操作或改写结算。它导出的 JSONL 与上文服务端战报的 JSONL 是两种格式，不要交叉用于旧的战报导入器。
 
+用原生 Rust 工具只读检查自动采集文件，不需要内容包或 Python：
+
+```powershell
+. ./scripts/env.ps1
+cargo build --locked -p dtnext-stronghold-env --features stronghold-lab
+target/debug/dtnext-stronghold-env.exe validate-capture "<capture.jsonl>"
+```
+
+检查器限制为 32 MiB、20,000 行、每行 256 KiB，核对版本、连续序号、首行身份、已知单人模式、单调时间与轮次、结束计数和钩子缺口。stdout 为单个 JSON；损坏或格式不支持时非零退出且诊断写 stderr；格式正确但没有 `end`、从中途开始或有缺口时仍输出报告，`streamComplete=false` 并逐项说明原因，不修改输入文件。
+
+`sourceSha256` 只标识该文件，不是跨暂停／重连的整局身份。当前格式没有可验证的关卡、种子或稳定跨片段 ID，所以无论文件是否完整，`trainingEligible=false`、`successLabels=0`。请求仍是 `accepted="unknown"`；不能把 HTTP 请求、单个回合结果或结束枚举直接转换成成功操作、整局胜率、旧训练器的原生认证或训练／评估切分。这是自动采集流的读取与质量检查入口，不是旧战报导入器的格式别名。
+
 旧的独立 Unity 首轮诊断已退役。历史诊断曾在 V079 / Windows 2.7.91 验证 M01 多场景初始化与首回合本队战斗；它没有产生完整对局胜负，也不作为当前训练覆盖的证据。已有记录和 Rust 休整期实验环境不受影响。
 
 ## 训练目标：多模式整局通关率

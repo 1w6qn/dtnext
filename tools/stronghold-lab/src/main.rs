@@ -2,24 +2,41 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use dtnext_rules::autochess::preparation_lab::PreparationLab;
 use serde_json::{json, Value};
 
+mod capture;
+
 #[derive(Parser)]
-#[command(about = "DoctorateNext 规程休整期离线训练环境（JSONL）")]
+#[command(
+    about = "DoctorateNext 规程休整期离线训练环境（JSONL）",
+    subcommand_negates_reqs = true
+)]
 struct Args {
-    #[arg(long)]
-    package: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command>,
+    #[arg(long, required = true)]
+    package: Option<PathBuf>,
     /// 固定版本的 level_act3autochess_01..03.json 所在目录。
     #[arg(long)]
     wave_dir: Option<PathBuf>,
 }
 
+#[derive(Subcommand)]
+enum Command {
+    /// 只读校验游戏内自动采集的 JSONL；不导入旧训练器，不伪造成功标签。
+    ValidateCapture { input: PathBuf },
+}
+
 fn main_inner() -> Result<()> {
     let args = Args::parse();
-    let package = dtnext_data::Package::open(&args.package)
-        .with_context(|| format!("无法读取内容包 {}", args.package.display()))?;
+    if let Some(Command::ValidateCapture { input }) = args.command {
+        return capture::run(&input);
+    }
+    let path = args.package.context("缺少 --package")?;
+    let package = dtnext_data::Package::open(&path)
+        .with_context(|| format!("无法读取内容包 {}", path.display()))?;
     let mut lab = PreparationLab::new(&package)?;
     if let Some(dir) = args.wave_dir {
         let mut levels = Vec::new();
