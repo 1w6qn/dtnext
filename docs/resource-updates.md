@@ -83,7 +83,7 @@ $plan | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 run/resource-plan.
 - 清单 `totalSize` 是 ZIP 长度，`abSize` 是解压后的 bundle 长度。完整 MD5 存在且 `meta&1 == 0` 时校验 MD5；anon 的四位短令牌不是完整 MD5。文件名中的 32hex 也不是下载内容 MD5。
 - 所有下载校验 ZIP 单条目、大小及 CRC；缓存 sidecar 同时绑定清单条目的元数据和本地 SHA-256。缓存不完整或摘要不符时重新下载。
 - 必须包含工具白名单全部 63 张表，FBO 表必须有匹配 schema 并成功生成容器索引，之后执行 `verify` 和实际 `Package::open`。缺表／缺 schema 不发布半个包。
-- 清单和 schema 摘要都未变化时复用已校验包，不重新生成索引；资源发布 ID 由完整 manifest 的 SHA-256 决定，相同输入得到相同发布。
+- 清单和 schema 摘要都未变化时复用已校验的 Excel 内容包。准备候选时仍会读取并校验本次的辅助 JSON。资源发布 ID 由完整 manifest 的 SHA-256 决定，相同输入得到相同发布。
 
 Windows 2.8.01 / V080 已对资源版本 `26-11-27-15-08-30-14016618` 验证：63 张表、257 个索引通过校验；隔离服用明确的候选发布 ID 验证了 Windows 版本接口、清单摘要、测试账号登录和 `syncData`。这不代表已在真实客户端验证新 UI、桥接或所有协议。
 

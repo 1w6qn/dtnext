@@ -22,6 +22,9 @@ pub(super) fn build(
     stage_package(update, &stage, &mut manifest, expected_res, installed)?;
     eprintln!("DTNEXT-PHASE 正在核对配置与资源指纹…");
     stage_configs(update, &stage, &mut manifest)?;
+    if let Some((_, game)) = installed {
+        game.ensure_unchanged()?;
+    }
     if manifest.package.is_none() && manifest.config_keys.is_empty() {
         bail!("no resources configured; enable Excel or configure JSON/official sources");
     }
@@ -40,11 +43,14 @@ fn excel_inputs(schemas: &Path, manifest: &[u8]) -> Result<Vec<u8>> {
     }))?)
 }
 
-pub(super) fn matching_installed(update: &Update, game: &installed::Installed) -> Result<Option<resources::Release>> {
+fn matching_installed(
+    update: &Update,
+    game: &installed::Installed,
+    inputs: &[u8],
+) -> Option<resources::Release> {
     let dir = update.root.join("releases");
-    let Ok(entries) = fs::read_dir(&dir) else { return Ok(None) };
-    let schemas = relative(&update.base, &update.config.schemas);
-    let fingerprint = resources::sha256(&excel_inputs(&schemas, &game.bytes)?);
+    let entries = fs::read_dir(&dir).ok()?;
+    let fingerprint = resources::sha256(inputs);
     let hot_hash = resources::sha256(&game.bytes);
     let mut paths = entries.take(256).filter_map(|entry| {
         let entry = entry.ok()?;
@@ -69,11 +75,11 @@ pub(super) fn matching_installed(update: &Update, game: &installed::Installed) -
             && manifest.package.is_some()
         {
             if let Ok(release) = resources::load_release(&update.root, id) {
-                return Ok(Some(release));
+                return Some(release);
             }
         }
     }
-    Ok(None)
+    None
 }
 
 fn stage_package(
@@ -137,7 +143,12 @@ fn stage_package(
         let inputs = excel_inputs(&schemas, &hot_bytes)?;
         let hot_path = stage.join("hot_update_list.json");
         fs::write(&hot_path, &hot_bytes)?;
-        let reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
+        let mut reused = reuse_excel(update.baseline.as_ref(), stage, &inputs, manifest)?;
+        if !reused {
+            if let Some(previous) = installed.and_then(|(_, game)| matching_installed(update, game, &inputs)) {
+                reused = reuse_excel(Some(&previous), stage, &inputs, manifest)?;
+            }
+        }
         if !reused {
             if let Some((dir, game)) = installed {
                 game.build(dir, &hot_path, stage)?;
