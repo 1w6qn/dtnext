@@ -241,20 +241,15 @@ async fn handle_inner(
         return Ok(not_found(&method, path));
     };
 
-    if method == Method::GET {
-        return Ok(handlers::read_routes::dispatch_get(
-            handler,
-            &state,
-            clock,
-            &method,
-            path,
-            req.uri().query().unwrap_or_default(),
-        ).await);
-    }
-
-    if method != Method::POST {
-        return Ok(not_found(&method, path));
-    }
+    let post = match handlers::classify(handler) {
+        handlers::Route::Read(read) if method == Method::GET => {
+            return Ok(read
+                .dispatch(&state, clock, path, req.uri().query().unwrap_or_default())
+                .await);
+        }
+        handlers::Route::Post(post) if method == Method::POST => post,
+        _ => return Ok(not_found(&method, path)),
+    };
 
     let uid = if endpoint.auth {
         let Some(uid) = authenticate(&req, &state) else {
@@ -338,11 +333,10 @@ async fn handle_inner(
         return Ok(bad_request());
     }
 
-    handlers::dispatch_post(handlers::PostContext {
+    post.dispatch(handlers::PostContext {
         handler,
         endpoint,
         path,
-        method,
         clock,
         state,
         uid,

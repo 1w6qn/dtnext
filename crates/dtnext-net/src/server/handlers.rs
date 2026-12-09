@@ -23,7 +23,6 @@ pub(super) struct PostContext<'a> {
     pub(super) handler: Handler,
     pub(super) endpoint: &'static dtnext_contract::Endpoint,
     pub(super) path: &'static str,
-    pub(super) method: Method,
     pub(super) clock: Clock,
     pub(super) state: Arc<ServerState>,
     pub(super) uid: String,
@@ -37,10 +36,56 @@ pub(super) struct PostContext<'a> {
     pub(super) loginout_secret: Option<hyper::header::HeaderValue>,
 }
 
-pub(super) async fn dispatch_post(
-    ctx: PostContext<'_>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    match ctx.handler {
+pub(super) enum Route {
+    Read(read_routes::ReadRoute),
+    Post(PostRoute),
+}
+
+pub(super) enum PostRoute {
+    Account,
+    BaseRoutes,
+    Combat,
+    ChallengeModes,
+    Economy,
+    EventRoutes,
+    Expeditions,
+    Mail,
+    MultiplayerRoutes,
+    Operators,
+    Payments,
+    Profile,
+    Progression,
+    Tower,
+}
+
+impl PostRoute {
+    pub(super) async fn dispatch(
+        self,
+        ctx: PostContext<'_>,
+    ) -> Result<Response<Full<Bytes>>, Infallible> {
+        match self {
+            Self::Account => account::dispatch(ctx).await,
+            Self::BaseRoutes => base_routes::dispatch(ctx).await,
+            Self::Combat => combat::dispatch(ctx).await,
+            Self::ChallengeModes => challenge_modes::dispatch(ctx).await,
+            Self::Economy => economy::dispatch(ctx).await,
+            Self::EventRoutes => event_routes::dispatch(ctx).await,
+            Self::Expeditions => expeditions::dispatch(ctx).await,
+            Self::Mail => mail::dispatch(ctx).await,
+            Self::MultiplayerRoutes => multiplayer_routes::dispatch(ctx).await,
+            Self::Operators => operators::dispatch(ctx).await,
+            Self::Payments => payments::dispatch(ctx).await,
+            Self::Profile => profile::dispatch(ctx).await,
+            Self::Progression => progression::dispatch(ctx).await,
+            Self::Tower => tower::dispatch(ctx).await,
+        }
+    }
+}
+
+pub(super) fn classify(handler: Handler) -> Route {
+    use Route::{Post, Read};
+
+    match handler {
         Handler::Login
         | Handler::CaptchaRegister
         | Handler::UserAuth
@@ -61,7 +106,7 @@ pub(super) async fn dispatch_post(
         | Handler::OnlinePing
         | Handler::OnlineLoginout
         | Handler::AdminCheat
-        | Handler::AdminGetVersion => account::dispatch(ctx).await,
+        | Handler::AdminGetVersion => Post(PostRoute::Account),
         Handler::SendClue
         | Handler::SendClueAuto
         | Handler::StartInfoShare
@@ -143,7 +188,7 @@ pub(super) async fn dispatch_post(
         | Handler::UseOnePresetQueue
         | Handler::AddPresetQueue
         | Handler::DeletePresetQueue
-        | Handler::EditPresetQueue => base_routes::dispatch(ctx).await,
+        | Handler::EditPresetQueue => Post(PostRoute::BaseRoutes),
         Handler::QuestBattleStart
         | Handler::Act25sideBattleStart
         | Handler::QuestBattleContinue
@@ -157,7 +202,7 @@ pub(super) async fn dispatch_post(
         | Handler::CampaignV2BattleFinish
         | Handler::TrainingGroundBattleStart
         | Handler::TrainingGroundBattleFinish
-        | Handler::BattleSweep => combat::dispatch(ctx).await,
+        | Handler::BattleSweep => Post(PostRoute::Combat),
         Handler::VecBreakV2GetSeasonRecord
         | Handler::CrisisGetInfo
         | Handler::CrisisBattleStart
@@ -190,7 +235,7 @@ pub(super) async fn dispatch_post(
         | Handler::VecBreakV2BattleFinish
         | Handler::RecalRuneBattleStart
         | Handler::RecalRuneBattleFinish
-        | Handler::RecalRuneGainSeasonReward => challenge_modes::dispatch(ctx).await,
+        | Handler::RecalRuneGainSeasonReward => Post(PostRoute::ChallengeModes),
         Handler::ReslockLockInventory
         | Handler::ReslockUnlockInventory
         | Handler::ReslockLockConsumable
@@ -250,7 +295,7 @@ pub(super) async fn dispatch_post(
         | Handler::BoostNormalGacha
         | Handler::CancelNormalGacha
         | Handler::BuyRecruitSlot
-        | Handler::RefreshTags => economy::dispatch(ctx).await,
+        | Handler::RefreshTags => Post(PostRoute::Economy),
         Handler::DefaultActivityShopInfo
         | Handler::DefaultActivityExchangeShop
         | Handler::TypeAct9d0ReadNews
@@ -404,7 +449,7 @@ pub(super) async fn dispatch_post(
         | Handler::HalfidleUpgradeSkill
         | Handler::HalfidleEvolveChar
         | Handler::HalfidleReplaceRate
-        | Handler::HalfidleSetAssistChar => event_routes::dispatch(ctx).await,
+        | Handler::HalfidleSetAssistChar => Post(PostRoute::EventRoutes),
         Handler::SandboxV2ChangeTopic
         | Handler::SandboxV2PinTopic
         | Handler::SandboxV2Alchemy
@@ -537,13 +582,13 @@ pub(super) async fn dispatch_post(
         | Handler::Rlv2GridZoneMoveTo
         | Handler::Rlv2GridZoneMoveAndBattleStart
         | Handler::Rlv2GridZoneEmptyStep
-        | Handler::Rlv2GridZoneReadStepZero => expeditions::dispatch(ctx).await,
+        | Handler::Rlv2GridZoneReadStepZero => Post(PostRoute::Expeditions),
         Handler::GetMetaInfoList
         | Handler::ListMailBox
         | Handler::ReceiveMail
         | Handler::ReceiveAllMail
         | Handler::RemoveAllReceivedMail
-        | Handler::MailCollectionGetList => mail::dispatch(ctx).await,
+        | Handler::MailCollectionGetList => Post(PostRoute::Mail),
         Handler::EnemyDuelSingleBattleStart
         | Handler::EnemyDuelSingleBattleFinish
         | Handler::EnemyDuelStartMatch
@@ -666,7 +711,7 @@ pub(super) async fn dispatch_post(
         | Handler::InterlockFinalBattleStart
         | Handler::InterlockFinalBattleFinish
         | Handler::ActivityFootballBattleStart
-        | Handler::ActivityFootballBattleFinish => multiplayer_routes::dispatch(ctx).await,
+        | Handler::ActivityFootballBattleFinish => Post(PostRoute::MultiplayerRoutes),
         Handler::SetDefaultSkill
         | Handler::UpgradeSkill
         | Handler::ChangeCharSkin
@@ -691,7 +736,7 @@ pub(super) async fn dispatch_post(
         | Handler::CharBuildGetSpCharMissionReward
         | Handler::CharBuildAddonStoryUnlock
         | Handler::CharBuildUpgradeSpecialization
-        | Handler::CharBuildCompleteUpgradeSpecialization => operators::dispatch(ctx).await,
+        | Handler::CharBuildCompleteUpgradeSpecialization => Post(PostRoute::Operators),
         Handler::PayExternalCreate
         | Handler::PayExternalStatus
         | Handler::PayExternalNotifyWechat
@@ -701,7 +746,7 @@ pub(super) async fn dispatch_post(
         | Handler::PayConfirmOrder
         | Handler::PayCreateOrderAppstore
         | Handler::PayConfirmOrderAppstore
-        | Handler::PayConfirmOrderAppstoreNew => payments::dispatch(ctx).await,
+        | Handler::PayConfirmOrderAppstoreNew => Post(PostRoute::Payments),
         Handler::UseItem
         | Handler::ChangeSecretary
         | Handler::ChangeAvatar
@@ -728,7 +773,7 @@ pub(super) async fn dispatch_post(
         | Handler::GallerySaveDiyMagazineV1
         | Handler::GallerySaveDiyMagazineV2
         | Handler::GalleryGetThumbnailUrl
-        | Handler::GalleryGetCollectionRewards => profile::dispatch(ctx).await,
+        | Handler::GalleryGetCollectionRewards => Post(PostRoute::Profile),
         Handler::ConfirmShareMission
         | Handler::QuestSquadFormation
         | Handler::QuestChangeSquadName
@@ -778,7 +823,7 @@ pub(super) async fn dispatch_post(
         | Handler::ExchangeMissionRewards
         | Handler::RetroUnlockBlock
         | Handler::RetroTrailReward
-        | Handler::RetroPassReward => progression::dispatch(ctx).await,
+        | Handler::RetroPassReward => Post(PostRoute::Progression),
         Handler::TowerCreateGame
         | Handler::TowerInitGodCard
         | Handler::TowerInitGame
@@ -790,10 +835,10 @@ pub(super) async fn dispatch_post(
         | Handler::TowerSettleGame
         | Handler::TowerLayerReward
         | Handler::TowerSeasonMissonsAward
-        | Handler::TowerSweepGame => tower::dispatch(ctx).await,
-        Handler::ServerTime
-        | Handler::ServerTimeAuth
-        | Handler::GalleryThumbnail
-        | Handler::ArkhubPixel => Ok(not_found(&ctx.method, ctx.path)),
+        | Handler::TowerSweepGame => Post(PostRoute::Tower),
+        Handler::ServerTime => Read(read_routes::ReadRoute::ServerTime),
+        Handler::ServerTimeAuth => Read(read_routes::ReadRoute::ServerTimeAuth),
+        Handler::GalleryThumbnail => Read(read_routes::ReadRoute::GalleryThumbnail),
+        Handler::ArkhubPixel => Read(read_routes::ReadRoute::ArkhubPixel),
     }
 }
