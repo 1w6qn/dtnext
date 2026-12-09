@@ -1312,6 +1312,7 @@ fn advance_after_exit(
     }
     if theme == "rogue_1" && !returning_to_castle {
         super::phantom_battle::cross_zone(state, player)?;
+        super::phantom_opening::refresh_mission(state, pkg, player);
     }
     if theme == "rogue_1" && !returning_to_castle
         && current["buff"].get("capsule").is_some_and(|capsule| !capsule.is_null()) {
@@ -2644,6 +2645,9 @@ fn select_choice_inner(
         if current.get("troop") != troop_before.as_ref() {
             state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
         }
+    }
+    if theme == "rogue_1" {
+        super::phantom_opening::refresh_mission(state, pkg, &mut player);
     }
     state.set_value(&["rlv2", "current", "player"], player)?;
     if map_changed {
