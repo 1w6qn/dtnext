@@ -67,6 +67,6 @@ if (Test-Path -LiteralPath $probeExe) {
 }
 
 Write-Host ''
-Write-Host 'next: double-click target\release\dtnext.exe (or target\debug\dtnext.exe);'
+Write-Host 'next: double-click start-gui.vbs in the repository root;'
 Write-Host '      the security warning should no longer appear.'
 Write-Host 'note: only this tree is fixed; the parent D:\develop keeps its own label.'

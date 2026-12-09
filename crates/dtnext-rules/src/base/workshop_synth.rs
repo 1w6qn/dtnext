@@ -40,6 +40,7 @@
 //! 任务事件（workshopSynthesis / WorkshopExBonus）已由分片层在实时与 WAL 重放路径派发（见 dtnext-shard）。
 
 use std::collections::{HashMap, HashSet};
+use crate::random::fnv1a_add;
 
 use dtnext_data::{record::Record, Package};
 use dtnext_state::PlayerState;
@@ -814,13 +815,6 @@ impl SeededRng {
 impl WorkshopRng for SeededRng {
     fn next_f64(&mut self) -> f64 {
         crate::random::next_f64(&mut self.state)
-    }
-}
-
-fn fnv1a_add(hash: &mut u64, bytes: &[u8]) {
-    for byte in bytes {
-        *hash ^= u64::from(*byte);
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
     }
 }
 

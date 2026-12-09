@@ -226,11 +226,6 @@ impl Obj {
         Value::Object(map)
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn get_i64(&self, key: &str) -> Option<i64> {
-        self.get(key).and_then(Val::as_i64)
-    }
-
     /// 沿路径取当前值的编码字节（delta 投影用；路径不存在返回 None）。
     pub(crate) fn value_bytes(&self, segments: &[String]) -> Option<Vec<u8>> {
         let (head, rest) = segments.split_first()?;

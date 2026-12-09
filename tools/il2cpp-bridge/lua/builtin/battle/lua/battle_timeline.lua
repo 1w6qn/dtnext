@@ -59,7 +59,6 @@ function M:clear()
   self.points={}; self.message=nil; self.saveBlocked=false
 end
 
-function M:configure() end
 function M:enable() self.enabled=true; self:clear() end
 
 function M:context()

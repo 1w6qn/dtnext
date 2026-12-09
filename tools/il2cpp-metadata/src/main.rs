@@ -1277,17 +1277,7 @@ fn methods(
         Some(name) => Some(resolve_type(md, name)?),
         None => None,
     };
-    let needle = filter.map(|f| f.to_ascii_lowercase());
-    let found = md.find_methods(needle.as_deref().unwrap_or(""), ty);
-    let found: Vec<_> = found
-        .into_iter()
-        .filter(|r| {
-            needle
-                .as_ref()
-                .map(|n| md.method_name(r.method).to_ascii_lowercase().contains(n))
-                .unwrap_or(true)
-        })
-        .collect();
+    let found = md.find_methods(filter.unwrap_or(""), ty);
     let total = found.len();
     let page: Vec<_> = found.into_iter().skip(offset).take(limit).collect();
 
@@ -1335,17 +1325,7 @@ fn fields(
         Some(name) => Some(resolve_type(md, name)?),
         None => None,
     };
-    let needle = filter.map(|f| f.to_ascii_lowercase());
-    let found = md.find_fields(needle.as_deref().unwrap_or(""), ty);
-    let found: Vec<_> = found
-        .into_iter()
-        .filter(|r| {
-            needle
-                .as_ref()
-                .map(|n| md.field_name(r.field).to_ascii_lowercase().contains(n))
-                .unwrap_or(true)
-        })
-        .collect();
+    let found = md.find_fields(filter.unwrap_or(""), ty);
     let total = found.len();
     let page: Vec<_> = found.into_iter().skip(offset).take(limit).collect();
 

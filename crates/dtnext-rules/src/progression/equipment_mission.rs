@@ -23,6 +23,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
+use super::str_list;
 
 const UNIEQUIP_TABLE: &str = "uniequip_table";
 const MISSION_CONTAINER: &str = "MissionList";
@@ -83,16 +84,6 @@ struct MissionIndex {
 }
 
 static MISSION_INDEX: Mutex<Option<(usize, Arc<MissionIndex>)>> = Mutex::new(None);
-
-fn str_list(rec: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
-    let Some(list) = rec.list(name) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|i| list.str(i))
-        .map(str::to_string)
-        .collect()
-}
 
 /// 取（或构建）模组任务索引：任务 id → 模板/参数/所属干员。
 fn mission_index(package: &Package) -> Arc<MissionIndex> {

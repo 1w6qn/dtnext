@@ -3,6 +3,14 @@
 //! 有状态接口每次先累加固定步长，再混合输出，不以输出覆盖状态。WAL 重放依赖
 //! 这一推进方式，以及调用方在空池、单元素池等分支中的取值次数。
 
+/// Fold bytes into an existing FNV-1a hash without changing seed framing or field order.
+pub(crate) fn fnv1a_add(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes {
+        *hash ^= u64::from(*byte);
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+}
+
 /// 推进一次 SplitMix64 状态，返回完整的 64 位输出。
 pub(crate) fn next_u64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);

@@ -4,6 +4,24 @@ use dtnext_data::{Package, Record};
 
 use super::{RLV2_DETAILS, RLV2_TABLE};
 
+/// Filter Stages keys without sorting: package order is part of deterministic generation.
+pub(super) fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(list) = detail.list("Stages") else {
+        return out;
+    };
+    for i in 0..list.len() {
+        let Some(entry) = list.table(i) else { continue };
+        let Some(key) = entry.str("Key") else {
+            continue;
+        };
+        if key.starts_with(prefix) {
+            out.push(key.to_string());
+        }
+    }
+    out
+}
+
 /// 内容包 Relics 条目里的一个 buff：Key 是效果名，Blackboard 是键值对表。
 pub(super) struct RelicBuff {
     pub(super) key: String,

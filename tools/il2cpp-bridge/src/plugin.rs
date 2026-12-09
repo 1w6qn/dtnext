@@ -242,16 +242,6 @@ impl PluginHost {
         }
     }
 
-    #[allow(dead_code)]
-    fn register_builtin(&self, plugin: &dyn BuiltinPlugin) {
-        let mut builtin = self
-            .builtin
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        builtin.push(plugin.name());
-        counters_inc(&self.counters[0]);
-    }
-
     pub fn api(&self) -> *const PluginApi {
         &self.api
     }

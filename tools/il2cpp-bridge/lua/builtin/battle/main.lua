@@ -16,7 +16,7 @@ function M:configure(options)
   for _,id in ipairs(DTNEXT_MANAGER.battleChildren) do
     local child=DTNEXT_PLUGINS[id]
     if child then
-      child:configure(options)
+      if child.configure then child:configure(options) end
       if self.enabled and options[DTNEXT_MANAGER.battleEnableKeys[id]] then
         if not child.enabled then child:enable() end
       elseif child.enabled or child.installed then child:disable() end
@@ -59,7 +59,6 @@ function M:update()
       local config=DTNEXT_MANAGER:Get(id) or {}
       self.nextRun[id]=now+(child.intervalMs or config.scanIntervalMs or 2000)/1000
       child:update()
-      if child.error then self.error=id..': '..tostring(child.error) end
     end
   end
   self.error=nil

@@ -18,10 +18,12 @@ function Invoke-VersionedCargo {
             $dirty = $LASTEXITCODE -ne 0 -or $changes.Count -gt 0
         }
     } catch { } # Detached source archives still have an exact binary fingerprint and package version.
-    $names = @{
-        'dtnext.exe'='server'; 'data-package.exe'='data-package'; 'dtnext-base-plan.exe'='base-plan'
-        'battle-solver.exe'='battle-solver'; 'il2cpp-bridge.exe'='bridge-cli'
-        'il2cpp_bridge.dll'='bridge-dll'; 'dtnext-gpui.exe'='gui'
+    . (Join-Path $repo 'scripts/lib/tool-catalog.ps1')
+    $catalog = Get-DtnextToolCatalog
+    $names = @{}
+    foreach ($id in $catalog.Keys) {
+        $spec = $catalog[$id]
+        if ($spec['Versioned'] -eq $true) { $names[[IO.Path]::GetFileName($spec.WindowsPath)] = $id }
     }
     $artifacts = @{}; $reported = @{}
     & $Cargo @CargoArguments '--message-format=json-render-diagnostics' | ForEach-Object {

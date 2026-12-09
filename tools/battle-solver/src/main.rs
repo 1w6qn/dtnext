@@ -396,7 +396,6 @@ fn run(args: Args) -> Result<ExitCode> {
     } else {
         match level::load_stage(&pkg, &raw_level) {
             Ok(stage) => Some(stage),
-            Err(_) if exact_native => None,
             Err(error) if error.is::<level::NativeOnly>() => {
                 deferred = Some(format!(
                     "{error:#}，仅生成候选；可在匹配版本的客户端 Lua 演习中另行求解"
@@ -407,7 +406,7 @@ fn run(args: Args) -> Result<ExitCode> {
         }
     };
     let skills = roster::skill_options(&pkg, &save, &roster)?;
-    let report = if let Some(stage) = static_stage.as_ref().filter(|_| !exact_native) {
+    let report = if let Some(stage) = static_stage.as_ref() {
         lightweight_report(
             &pkg,
             stage,

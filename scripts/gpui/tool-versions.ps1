@@ -19,14 +19,14 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if (-not $IsWindows -or $repo -notmatch '^[D-Z]:\\') { throw '版本库要求非 C 盘的 Windows 本机仓库。' }
 $store = Join-Path $repo 'run/native-gpui/tool-versions'
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
-$bins = [ordered]@{
-    'server'        = @{label='服务端';group='server';name='dtnext.exe';rel='target/debug/dtnext.exe'}
-    'data-package'  = @{label='资源打包器';group='server';name='data-package.exe';rel='target/debug/data-package.exe'}
-    'base-plan'     = @{label='基建规划器';group='base-plan';name='dtnext-base-plan.exe';rel='target/debug/dtnext-base-plan.exe'}
-    'battle-solver' = @{label='原生战斗求解器';group='battle-solver';name='battle-solver.exe';rel='target/release/battle-solver.exe'}
-    'bridge-cli'    = @{label='客户端桥工具';group=$null;name='il2cpp-bridge.exe';rel='target/debug/il2cpp-bridge.exe'}
-    'bridge-dll'    = @{label='客户端桥 DLL（构建产物）';group=$null;name='il2cpp_bridge.dll';rel='target/debug/il2cpp_bridge.dll'}
-    'gui'           = @{label='Windows 桌面控制台';group=$null;name='dtnext-gpui.exe';rel='target/gpui/x86_64-pc-windows-msvc/debug/dtnext-gpui.exe'}
+. (Join-Path $repo 'scripts/lib/tool-catalog.ps1')
+$catalog = Get-DtnextToolCatalog
+$bins = [ordered]@{}
+foreach ($id in $catalog.Keys) {
+    $spec = $catalog[$id]
+    if ($spec['Versioned'] -eq $true) {
+        $bins[$id] = @{label=$spec.Label;group=$spec.Group;name=[IO.Path]::GetFileName($spec.WindowsPath);rel=$spec.WindowsPath}
+    }
 }
 function Assert-LocalPath([string]$Path) {
     $path = [IO.Path]::GetFullPath($Path)

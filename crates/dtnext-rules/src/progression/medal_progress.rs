@@ -59,6 +59,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::RuleError;
+use super::str_list;
 
 mod act38side;
 mod act42d0;
@@ -118,16 +119,6 @@ pub struct MedalRefresh {
     pub finished_ids: Vec<String>,
     /// 定向结算中首次点亮的所有勋章 id。
     event_finished: Vec<String>,
-}
-
-fn str_list(rec: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
-    let Some(list) = rec.list(name) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|i| list.str(i))
-        .map(str::to_string)
-        .collect()
 }
 
 fn param_num(param: &[String], index: usize, default: i64) -> i64 {

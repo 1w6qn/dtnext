@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::grant::{grant_rewards_with_chars, GrantOutcome, RewardBundle};
 use crate::item::{deduct, is_consumable_type, item_type_name, status_field, GrantedItem};
+use crate::random::fnv1a_add;
 use crate::RuleError;
 
 
@@ -263,13 +264,6 @@ impl VoucherRng {
             return 0;
         }
         (crate::random::next_u64(&mut self.state) % n as u64) as usize
-    }
-}
-
-fn fnv1a_add(hash: &mut u64, bytes: &[u8]) {
-    for byte in bytes {
-        *hash ^= u64::from(*byte);
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
     }
 }
 

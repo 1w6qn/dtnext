@@ -875,14 +875,7 @@ fn parse_next_stat_tag(text: &str) -> Option<(&'static str, f64)> {
 ///
 /// 热路径注意：本函数在每次换班类请求后调用，因此只做路径级读取（不克隆
 /// building.chars / troop.chars 整棵子树），在岗干员的技能行也只解析一次。
-pub fn recompute_char_scales(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-) -> Result<MoodOutcome, RuleError> {
-    recompute_char_scales_at(state, package, 0)
-}
-
-/// 带业务时钟的重算入口；`now > 0` 时同步刷新训练剩余 ETA。
+/// `now > 0` 时同步刷新训练剩余 ETA。
 pub fn recompute_char_scales_at(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -898,6 +891,27 @@ pub fn refresh_trade_solution_mood(
     now: i64,
 ) -> Result<MoodOutcome, RuleError> {
     recompute_char_scales_inner(state, Some(package), now, false)
+}
+
+/// Shared room facts; preserve slot order and exclude non-positive operator instances.
+fn room_staffing(state: &mut PlayerState, slot_id: &str) -> (String, i64, Vec<i64>) {
+    let room_type = state
+        .get_str(&["building", "roomSlots", slot_id, "roomId"])
+        .unwrap_or_default();
+    let level = state
+        .get_i64(&["building", "roomSlots", slot_id, "level"])
+        .unwrap_or(1);
+    let members = state
+        .get(&["building", "roomSlots", slot_id, "charInstIds"])
+        .and_then(|value| value.as_array().cloned())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_i64())
+                .filter(|id| *id > 0)
+                .collect()
+        })
+        .unwrap_or_default();
+    (room_type, level, members)
 }
 
 fn recompute_char_scales_inner(
@@ -922,22 +936,7 @@ fn recompute_char_scales_inner(
     let mut slots: Vec<(String, SlotInfo)> = Vec::with_capacity(slot_keys.len());
     let mut assigned: HashMap<i64, usize> = HashMap::new();
     for slot_id in slot_keys {
-        let room_type = state
-            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
-            .unwrap_or_default();
-        let level = state
-            .get_i64(&["building", "roomSlots", slot_id.as_str(), "level"])
-            .unwrap_or(1);
-        let members: Vec<i64> = state
-            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| id.as_i64())
-                    .filter(|id| *id > 0)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (room_type, level, members) = room_staffing(state, &slot_id);
         let index = slots.len();
         for inst in members.iter().copied() {
             assigned.insert(inst, index);
@@ -3488,7 +3487,7 @@ pub fn apply_room_ap_cost_projection(
     write_room_ap_cost(state, &slots, &active, Some(package))
 }
 
-/// 单独重算控制中枢线格式投影（测试/工具入口；`recompute_char_scales` 内部走同一路径）。
+/// 单独重算控制中枢线格式投影（测试/工具入口；`recompute_char_scales_at` 内部走同一路径）。
 ///
 /// 只读算投影需要的成员事实，不重算 changeScale。
 pub fn recompute_control_projection(
@@ -3505,22 +3504,7 @@ pub fn recompute_control_projection(
     };
     let mut room_slots: Vec<(String, String, i64, Vec<i64>)> = Vec::new();
     for slot_id in slot_keys {
-        let room_type = state
-            .get_str(&["building", "roomSlots", slot_id.as_str(), "roomId"])
-            .unwrap_or_default();
-        let level = state
-            .get_i64(&["building", "roomSlots", slot_id.as_str(), "level"])
-            .unwrap_or(1);
-        let members: Vec<i64> = state
-            .get(&["building", "roomSlots", slot_id.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| id.as_i64())
-                    .filter(|id| *id > 0)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let (room_type, level, members) = room_staffing(state, &slot_id);
         let mut chars = Vec::with_capacity(members.len());
         for inst in members.iter().copied() {
             let key = inst.to_string();

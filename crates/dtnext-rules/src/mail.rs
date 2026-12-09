@@ -402,29 +402,6 @@ impl MailState {
         (max + 1).max(1_000_000)
     }
 
-    /// 首次访问某账号时按模板发种子邮件；已存在（哪怕空邮箱）则不重复发。
-    pub fn ensure_user(&mut self, uid: &str, seed: &[MailTemplate], now: i64) -> bool {
-        if self.user.contains_key(uid) {
-            return false;
-        }
-        let mut list: Vec<MailItem> = Vec::new();
-        for template in seed {
-            let next_id = self
-                .user
-                .values()
-                .flat_map(|l| l.iter())
-                .map(|m| m.mail_id)
-                .chain(list.iter().map(|mail| mail.mail_id))
-                .max()
-                .unwrap_or(0)
-                .max(999_999)
-                + 1;
-            list.push(MailItem::from_template(uid, next_id, template, now));
-        }
-        self.user.insert(uid.to_string(), list);
-        true
-    }
-
     /// 保留历史元信息；原生元信息没有 expireAt，不把过期附件标为可领。
     pub fn meta_list(&self, uid: &str, now: i64) -> Vec<MailMetaInfo> {
         self.user
@@ -520,25 +497,6 @@ impl MailState {
             claim.items.extend(mail.items.iter().cloned());
         }
         claim
-    }
-
-    /// 回滚本次领取标记（发放失败时调用；只复位值未被后续改动过的邮件）。
-    pub fn revert_claim(&mut self, uid: &str, claims: &[(i64, i64)]) -> usize {
-        let Some(list) = self.user.get_mut(uid) else {
-            return 0;
-        };
-        let mut reverted = 0;
-        for (mail_id, receive_at) in claims {
-            if let Some(mail) = list
-                .iter_mut()
-                .find(|mail| mail.mail_id == *mail_id && mail.receive_at == *receive_at)
-            {
-                mail.receive_at = -1;
-                mail.state = 0;
-                reverted += 1;
-            }
-        }
-        reverted
     }
 
     /// 一键删除已读/已领邮件；保留未读空信及未领取附件。
