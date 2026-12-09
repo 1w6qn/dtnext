@@ -104,7 +104,7 @@ mod imp {
 
     pub fn log(text: &str) {
         // Never pass arbitrary content as a printf format string.
-        if let Ok(text) = CString::new(text.replace('\0', "")) {
+        if let Ok(text) = CString::new(dtnext_log::sanitize(text)) {
             unsafe {
                 __android_log_write(4, b"DTNextBridge\0".as_ptr().cast(), text.as_ptr());
             }

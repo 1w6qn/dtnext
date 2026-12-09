@@ -449,7 +449,7 @@ fn parse_ptr(text: &str) -> Result<u64, String> {
     result.map_err(|_| format!("不是合法指针：{text}"))
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let cli = Cli::parse();
     if let Command::PluginRepo { action } = cli.command {
         return il2cpp_bridge::plugin::repository::run(action);
@@ -787,4 +787,8 @@ fn main() -> Result<()> {
         bail!("{message}");
     }
     Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("il2cpp-bridge", main_inner)
 }

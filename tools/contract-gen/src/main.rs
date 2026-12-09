@@ -35,7 +35,7 @@ struct Args {
     report: bool,
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let args = Args::parse();
     let contracts = Contracts::load(
         &args.manifest,
@@ -70,4 +70,8 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("contract-gen", main_inner)
 }

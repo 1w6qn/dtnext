@@ -40,7 +40,7 @@ pub(crate) fn scan(input: &Path, hot_update: Option<&Path>, limit_bundles: Optio
             Ok(b) => b,
             Err(err) => {
                 failures += 1;
-                eprintln!("{dat_name}: read error: {err:#}");
+                dtnext_log::diagnostic!("{dat_name}: read error: {err:#}");
                 continue;
             }
         };
@@ -48,7 +48,7 @@ pub(crate) fn scan(input: &Path, hot_update: Option<&Path>, limit_bundles: Optio
             Ok(a) => a,
             Err(err) => {
                 failures += 1;
-                eprintln!("{dat_name}: parse error: {err:#}");
+                dtnext_log::diagnostic!("{dat_name}: parse error: {err:#}");
                 continue;
             }
         };

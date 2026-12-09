@@ -195,8 +195,27 @@ fn with_custom_content(package: dtnext_data::Package, custom_content_path: Optio
     }
 }
 
+fn main() -> std::process::ExitCode {
+    match run_server() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) if error.is::<LoggedFailure>() => std::process::ExitCode::FAILURE,
+        Err(error) => {
+            dtnext_log::report_error("server", &format!("{error:#}"));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[derive(Debug)]
+struct LoggedFailure;
+
+impl std::fmt::Display for LoggedFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("server runtime failed (recorded in diagnostic log)")
+    }
+}
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run_server() -> anyhow::Result<()> {
     let args = Args::parse();
     anyhow::ensure!(
         args.snapshot_uid.is_none() || args.inspect_save_snapshot.is_some() || args.export_save_replay.is_some(),
@@ -240,6 +259,7 @@ async fn main() -> anyhow::Result<()> {
     }
     if args.check_config {
         validate_auth(&cfg)?;
+        dtnext_log::validate_config(cfg.log.clone())?;
         println!("配置校验通过（未加载运行数据或启动服务）");
         return Ok(());
     }
@@ -339,9 +359,12 @@ async fn main() -> anyhow::Result<()> {
             cfg.asset_distribution.as_ref(),
         ).await;
     }
-    if !args.asset_conflicts {
-        init_tracing(&cfg.log.filter);
-    }
+    let _logging = if args.asset_conflicts {
+        None
+    } else {
+        Some(dtnext_log::init(cfg.log.clone(), "server")?)
+    };
+    let runtime_result = async {
     let release_config = cfg.resource_update.as_ref().cloned().map(|mut config| {
         if args.check_asset_distribution {
             config.on_start = false;
@@ -722,13 +745,12 @@ async fn main() -> anyhow::Result<()> {
     }).await.context("shard shutdown task failed");
     tracing::info!("dtnext stopped");
     http_result.and(shutdown)
-}
-
-fn init_tracing(filter: &str) {
-    use tracing_subscriber::filter::EnvFilter;
-    let filter = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .try_init();
+    }.await;
+    match runtime_result {
+        Err(error) if _logging.is_some() => {
+            tracing::error!(error = %dtnext_log::sanitize(&format!("{error:#}")), "server runtime failed");
+            Err(error.context(LoggedFailure))
+        }
+        other => other,
+    }
 }

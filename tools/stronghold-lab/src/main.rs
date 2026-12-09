@@ -16,7 +16,7 @@ struct Args {
     wave_dir: Option<PathBuf>,
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let args = Args::parse();
     let package = dtnext_data::Package::open(&args.package)
         .with_context(|| format!("无法读取内容包 {}", args.package.display()))?;
@@ -65,4 +65,8 @@ fn command(lab: &mut PreparationLab, request: &Value) -> Result<Value> {
         Some("reportBattle") => Ok(lab.report_battle(request)?),
         _ => anyhow::bail!("未知训练请求"),
     }
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("stronghold-lab", main_inner)
 }

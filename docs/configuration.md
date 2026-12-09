@@ -70,6 +70,32 @@
 
 旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。 `[manage].audit_path`、`[manage].control_db` 当前未接线，旧文件仍可读，但校验及启动会提示移除。操作自身的审计或持久化由对应业务实现负责，不受这两个旧字段控制。
 
+## 诊断日志
+
+`dtnext-log` 统一服务端、原生工具、GPUI 与客户端桥的诊断格式及脱敏。HTTP、TCP、分片与管理面现有 tracing 事件都由服务入口收集；不改变玩家 WAL、管理审计、网络抓包、战斗采集或 RPC 数据。工具结果仍写 stdout；诊断写 stderr，`DTNEXT-PHASE` 进度行保留原协议。
+
+```toml
+[log]
+filter = "info,dtnext_net=debug"
+format = "text"         # text 或 json；JSON 每行一个完整事件
+console = "stderr"      # stderr 或 off
+ansi = "auto"           # auto / always / never；文件与 JSON 始终无 ANSI
+# file = "run/diagnostics/server.log"
+rotate_bytes = 10485760 # 单个活动文件默认 10 MiB，最小 65536
+keep_files = 5          # 轮转归档数量 1..100，不含活动文件
+queue_capacity = 1024   # 文件队列上限 1..65536
+```
+
+时间为 UTC RFC3339；文本和 JSON 都包含级别、组件、目标、消息与结构化字段（有 span 时保留 span 字段）。默认不落文件、不写 stdout；文本只在 stderr 是终端时自动着色，`NO_COLOR` 可关闭自动颜色。非法过滤器或输出参数会报错，不会悄悄回退。
+
+`DTNEXT_LOG_FILTER`（优先于 `RUST_LOG`）、`DTNEXT_LOG_FORMAT=text|json` 和 `DTNEXT_LOG_FILE` 可覆盖服务与工具默认值。环境由子进程继承，因此环境指定的文件名会追加 `.<component>.<pid>`，避免父子进程共用轮转文件。配置中的 `[log].file` 使用精确路径，并通过 sidecar 独占锁拒绝第二个写者。Windows 文件输出只允许非 C 盘的本机路径，并检查现有父目录的真实指向。
+
+文件通过有界后台队列写入；拥塞不阻塞业务线程，丢弃数可通过 Guard 查询且会在 stderr 限频报告。正常退出会停止接收、排空已接受队列并 flush 后等待写线程结束。flush 不是 fsync，断电或强杀不保证最后一批诊断日志。轮转失败会保留活动文件、可写时继续追加并延后重试；I/O 失败会报告，不会把文件问题当成业务 WAL 成功。
+
+GPUI 自身写 `run/native-gpui/logs/gui-<pid>.log`，日志不可写时提示并继续启动；服务页继续读本次服务的 stderr 文件。启动脚本的 `diagnosticLog` 指向 `server.stderr.log`，stdout 单独保留。客户端桥和插件诊断共用游戏目录 `dtnext-recordings/logs/bridge-<pid>.log`；Android 使用应用私有日志目录，logcat 也使用相同脱敏文本。桥内不安装宿主全局 subscriber，也不遗留额外日志线程。各文件最多保留上述数量的轮转归档，**不代表所有 PID、运行会话或旧运行报告的全局数量上限**。
+
+结构化敏感字段会替换为 `[REDACTED]`；消息中的凭据赋值、Bearer/Basic、JWT 形态、URL 用户信息也会隐藏，控制序列和换行会清理，超长记录截断。GUI 复用同一日志解析、等级与脱敏规则，兼容旧文本以及 JSON 行。此保护不是任意秘密识别器，调用方仍不得记录密码、令牌、请求正文或完整账号响应。
+
 ## 启动覆盖
 
 - `--listen`、`--seed-save`、`--frozen-time` 优先于主配置对应字段；没有 `--admin-listen` 参数。

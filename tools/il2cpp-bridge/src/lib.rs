@@ -33,6 +33,7 @@ compile_error!(
     "The Android client bridge currently supports only arm64-v8a (aarch64-linux-android)"
 );
 
+mod diagnostics;
 pub mod android;
 #[cfg(target_os = "android")]
 pub mod android_native;

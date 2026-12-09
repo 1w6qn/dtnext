@@ -110,7 +110,7 @@ enum Cmd {
     },
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let args = Args::parse();
     match args.cmd {
         Cmd::Story { command } => story::run(command),
@@ -150,4 +150,8 @@ fn main() -> Result<()> {
             limit_bundles,
         } => bundles::extract(&input, &output, limit_bundles),
     }
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("data-package", main_inner)
 }

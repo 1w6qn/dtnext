@@ -19,7 +19,7 @@ serde_json = { workspace = true }
 dtnext-json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
+dtnext-log = { workspace = true, features = ["runtime"] }
 zip = { workspace = true }
 dtnext-core = { path = "../dtnext-core" }
 dtnext-data = { path = "../dtnext-data" }

@@ -113,7 +113,16 @@ $logs = @(if (-not $ConnectionOnly) {
     (Read-Log 'unity' 'Unity 当前日志' @((Join-Path $gameData 'Player.log')))
     (Read-Log 'previous' 'Unity 上次运行' @((Join-Path $gameData 'Player-prev.log')))
     (Read-Log 'loader' '桥加载器' @($temps | ForEach-Object { Join-Path $_ 'dtnext-il2cpp-loader.log' }))
-    (Read-Log 'bridge' '客户端桥' @($temps | ForEach-Object { Join-Path $_ 'dtnext-il2cpp-bridge.log' }))
+    $bridgeLogs = @()
+    if ($game) {
+        $bridgeDirectory = Join-Path $game 'dtnext-recordings/logs'
+        if ($client) { $bridgeLogs = @(Join-Path $bridgeDirectory ("bridge-{0}.log" -f $client.Id)) }
+        elseif (Test-Path -LiteralPath $bridgeDirectory -PathType Container) {
+            $bridgeLogs = @(Get-ChildItem -LiteralPath $bridgeDirectory -Filter 'bridge-*.log' -File |
+                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1 -ExpandProperty FullName)
+        }
+    }
+    (Read-Log 'bridge' '客户端桥' $bridgeLogs)
     (Read-Log 'download' 'SDK 下载日志' @((Join-Path $gameData 'sdklogs/HGDownloadLog.log')))
     [ordered]@{id='events';label='Unity 实时事件';available=$runtime.state -eq 'ready';updated=$null;info=$eventState;lines=$unityEvents}
     [ordered]@{id='network';label='本机网络摘要';available=$runtime.state -eq 'ready';updated=$null;info=$networkState;lines=$networkRows}

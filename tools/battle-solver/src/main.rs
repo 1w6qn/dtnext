@@ -453,6 +453,10 @@ fn run(args: Args) -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    let _logging = match dtnext_log::init(dtnext_log::Config::default(), "battle-solver") {
+        Ok(guard) => guard,
+        Err(error) => { dtnext_log::report_error("battle-solver", &error); return ExitCode::from(2); }
+    };
     let mut args = std::env::args_os().skip(1);
     let sub = args.next();
     let result = if sub.as_deref().is_some_and(|sub| sub == "export") {
@@ -477,7 +481,7 @@ fn main() -> ExitCode {
         run(Args::parse())
     };
     result.unwrap_or_else(|e| {
-        eprintln!("battle-solver · {e:#}");
+        dtnext_log::diagnostic!("battle-solver · {e:#}");
         ExitCode::from(2)
     })
 }

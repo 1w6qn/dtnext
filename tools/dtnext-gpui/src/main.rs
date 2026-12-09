@@ -43,7 +43,7 @@ use reports::preview;
 use smoke::Smoke;
 use tasks::{TaskCommand, Tasks, Update};
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Launch,
     Tools,
@@ -759,11 +759,30 @@ fn main() -> Result<()> {
     let diagnostic = std::env::args()
         .nth(1)
         .is_some_and(|arg| arg.starts_with("--smoke-"));
+    let _logging = find_repo().ok().and_then(|repo| {
+        match dtnext_log::init(dtnext_log::Config {
+            file: Some(repo.join("run/native-gpui/logs").join(format!("gui-{}.log", std::process::id()))),
+            console: dtnext_log::Console::Off,
+            ..Default::default()
+        }, "gui") {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                dtnext_log::report_error("gui-log", &error);
+                #[cfg(windows)]
+                if !diagnostic {
+                    show_startup_dialog("DoctorateNext · 日志提示", &format!("日志文件不可用，桌面仍将继续启动：{}", dtnext_log::sanitize(&error.to_string())), 0x30);
+                }
+                None
+            }
+        }
+    });
+    dtnext_log::info!("desktop started");
     let result = run();
     #[cfg(windows)]
     if !diagnostic {
         if let Err(error) = result {
-            show_startup_error(&format!("{error:#}"));
+            dtnext_log::error!(error = %dtnext_log::sanitize(&format!("{error:#}")), "desktop startup failed");
+            show_startup_error(&dtnext_log::sanitize(&format!("{error:#}")));
             return Err(error);
         }
     }
@@ -774,6 +793,11 @@ fn main() -> Result<()> {
 
 #[cfg(windows)]
 fn show_startup_error(message: &str) {
+    show_startup_dialog("DoctorateNext · 启动失败", message, 0x10);
+}
+
+#[cfg(windows)]
+fn show_startup_dialog(title: &str, message: &str, flags: u32) {
     use std::ffi::c_void;
 
     #[link(name = "user32")]
@@ -786,9 +810,9 @@ fn show_startup_error(message: &str) {
         ) -> i32;
     }
     let message: Vec<u16> = message.encode_utf16().chain([0]).collect();
-    let title: Vec<u16> = "DoctorateNext · 启动失败".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     // The strings remain alive for the synchronous dialog; no main window exists yet.
-    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), 0x10) };
+    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), flags) };
 }
 
 fn run() -> Result<()> {
@@ -880,7 +904,7 @@ fn run() -> Result<()> {
             if let Err(e) = result {
                 result_flag.store(true, Ordering::Relaxed);
                 if testing {
-                    eprintln!("打开 GPUI 控制台失败：{e:#}");
+                    dtnext_log::diagnostic!("打开 GPUI 控制台失败：{e:#}");
                 } else {
                     #[cfg(windows)]
                     show_startup_error(&format!("打开桌面窗口失败：{e:#}"));

@@ -57,14 +57,14 @@ pub(crate) fn build_from_bundles(
         let bundle_bytes = match read_bundle(dat) {
             Ok(b) => b,
             Err(err) => {
-                eprintln!("{dat_name}: read error: {err:#}");
+                dtnext_log::diagnostic!("{dat_name}: read error: {err:#}");
                 continue;
             }
         };
         let assets = match unityfs::extract_text_assets(&bundle_bytes) {
             Ok(a) => a,
             Err(err) => {
-                eprintln!("{dat_name}: parse error: {err:#}");
+                dtnext_log::diagnostic!("{dat_name}: parse error: {err:#}");
                 continue;
             }
         };
@@ -102,7 +102,7 @@ pub(crate) fn build_from_bundles(
     let mut pending: Vec<(String, String, Vec<u8>)> = Vec::new();
     for (table, best) in entries {
         if best.script.len() <= 128 {
-            eprintln!("{table}: too short ({} B), skipped", best.script.len());
+            dtnext_log::diagnostic!("{table}: too short ({} B), skipped", best.script.len());
             continue;
         }
         let payload = &best.script[128..];
@@ -111,7 +111,7 @@ pub(crate) fn build_from_bundles(
         } else if let Ok(json) = aes_decrypt_json(payload) {
             ("aes-json", json)
         } else {
-            eprintln!("{table}: unsupported payload ({} B)", payload.len());
+            dtnext_log::diagnostic!("{table}: unsupported payload ({} B)", payload.len());
             continue;
         };
         let mut hasher = Sha256::new();
@@ -169,7 +169,7 @@ pub(crate) fn build_from_bundles(
         .filter(|t| !manifest.tables.iter().any(|x| x.name == **t))
         .copied()
         .collect();
-    eprintln!(
+    dtnext_log::diagnostic!(
         "built: tables={}/{} bundles_scanned={} skipped_not_in_hot_update={} content_hash={}",
         manifest.tables.len(),
         TABLE_NAMES.len(),
@@ -178,7 +178,7 @@ pub(crate) fn build_from_bundles(
         content_hash
     );
     if !missing.is_empty() {
-        eprintln!("missing: {}", missing.join(", "));
+        dtnext_log::diagnostic!("missing: {}", missing.join(", "));
     }
     Ok(())
 }

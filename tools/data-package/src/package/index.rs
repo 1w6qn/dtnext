@@ -48,7 +48,7 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         let schema = match schemas.get(name) {
             Some(s) => s,
             None => {
-                eprintln!("{name}: no schema, skipped");
+                dtnext_log::diagnostic!("{name}: no schema, skipped");
                 report.tables.push((name.clone(), FboIndexes::MissingSchema));
                 continue;
             }
@@ -57,7 +57,7 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
         let containers = match containers::build_containers(&fbo, schema) {
             Ok(c) => c,
             Err(err) => {
-                eprintln!("{name}: index build failed: {err:#}");
+                dtnext_log::diagnostic!("{name}: index build failed: {err:#}");
                 report.tables.push((name.clone(), FboIndexes::Failed(err)));
                 continue;
             }
@@ -111,7 +111,7 @@ pub(crate) fn index_package(package: &Path, schemas_dir: &Path) -> Result<IndexR
     });
     let skipped = manifest.tables.len() - built.clone().count();
     let tables_indexed = built.filter(|count| *count > 0).count();
-    eprintln!(
+    dtnext_log::diagnostic!(
         "indexed: tables={} containers={} entries={} skipped={} schema_classes={} schema_enums={}",
         tables_indexed, containers_total, entries_total, skipped, classes, enums
     );

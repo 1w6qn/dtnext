@@ -1,6 +1,4 @@
 use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -83,75 +81,8 @@ fn reveal_log(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn strip_log_controls(line: &str) -> String {
-    let mut clean = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        let csi = match ch {
-            '\u{1b}' if chars.peek() == Some(&'[') => {
-                chars.next();
-                true
-            }
-            '\u{9b}' => true,
-            _ => false,
-        };
-        if csi {
-            // A CSI is parameters, optional intermediates, then one final byte.
-            while chars.next_if(|c| ('\x30'..='\x3f').contains(c)).is_some() {}
-            while chars.next_if(|c| ('\x20'..='\x2f').contains(c)).is_some() {}
-            chars.next_if(|c| ('\x40'..='\x7e').contains(c));
-        } else if !ch.is_control() {
-            clean.push(ch);
-        }
-    }
-    clean
-}
-
 fn tail(path: &Path) -> std::io::Result<Vec<String>> {
-    let mut file = File::open(path)?;
-    let length = file.metadata()?.len();
-    const LIMIT: u64 = 64 * 1024;
-    let start = length.saturating_sub(LIMIT);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::new();
-    file.take(LIMIT).read_to_end(&mut bytes)?;
-    if start > 0 {
-        let complete = bytes
-            .iter()
-            .position(|&ch| ch == b'\n')
-            .map_or(bytes.len(), |i| i + 1);
-        bytes.drain(..complete);
-    }
-    Ok(String::from_utf8_lossy(&bytes)
-        .lines()
-        .rev()
-        .map(strip_log_controls)
-        .filter(|line| !line.trim().is_empty())
-        .take(50)
-        .map(|line| {
-            let lower = line.to_ascii_lowercase();
-            if [
-                "token",
-                "secret",
-                "authorization",
-                "password",
-                "cookie",
-                "sessionkey",
-                "session=",
-                "accesskey",
-                "credential",
-                "jwt",
-                "bearer",
-            ]
-            .iter()
-            .any(|key| lower.contains(key))
-            {
-                "（包含可能的凭据信息，已隐藏）".to_owned()
-            } else {
-                line.chars().take(640).collect()
-            }
-        })
-        .collect())
+    dtnext_log::tail(path, 64 * 1024, 50, 640)
 }
 
 impl Desktop {

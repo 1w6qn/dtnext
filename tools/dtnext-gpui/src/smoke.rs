@@ -139,7 +139,7 @@ impl Smoke {
                             dir.expect("report directory").display()
                         );
                     } else {
-                        eprintln!("GPUI native smoke: {status} ({dir:?})");
+                        dtnext_log::diagnostic!("GPUI native smoke: {status} ({dir:?})");
                     }
                     let _ = cx.update(|cx| cx.quit());
                     break;

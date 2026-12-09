@@ -131,7 +131,7 @@ fn load_snapshot(args: &Args) -> Result<serde_json::Value> {
     })
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let args = Args::parse();
     let user = load_snapshot(&args)?;
     let state =
@@ -155,4 +155,8 @@ fn main() -> Result<()> {
     serde_json::to_writer_pretty(std::io::stdout().lock(), &report)?;
     println!();
     Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("dtnext-base-plan", main_inner)
 }
