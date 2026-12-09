@@ -641,6 +641,25 @@ pub(in crate::rlv2) fn record_battle(
     }
 }
 
+pub(in crate::rlv2) fn refresh_investigation_tasks(
+    state: &mut PlayerState,
+    pkg: &Package,
+) -> Result<(), RuleError> {
+    if state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() != Some(INVESTIGATION)
+        || current_theme(state).as_deref() != Some(THEME)
+    {
+        return Ok(());
+    }
+    let Some(current) = state.get(&["rlv2", "current"]) else { return Ok(()) };
+    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else { return Ok(()) };
+    record_vision(state, &current)?;
+    let tasks = json!(challenge_tasks(state, pkg, &current, &detail));
+    if tasks != current["player"]["innerMission"] {
+        state.set_value(&["rlv2", "current", "player", "innerMission"], tasks)?;
+    }
+    Ok(())
+}
+
 fn challenge_tasks(
     state: &mut PlayerState,
     pkg: &Package,

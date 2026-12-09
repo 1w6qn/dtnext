@@ -486,6 +486,17 @@ pub(super) fn grant_reward_item(
                 }
                 if theme == "rogue_5" && count > 0 {
                     super::jiyuan_mechanics::on_story_relic(current, player, id);
+                    for (resource, extra, multiplier) in
+                        super::jiyuan_mechanics::random_item_multipliers(pkg, detail, current, player, id, now)
+                    {
+                        pushes.extend(grant_reward_item(
+                            state, pkg, theme, detail, player, current,
+                            &json!({"id":resource,"count":extra}), now,
+                        )?);
+                        pushes.push(super::push::message(
+                            "rlv2ItemRandMultiply", json!({"id":resource,"mult":multiplier}),
+                        ));
+                    }
                 }
                 if theme == "rogue_1" && count > 0 {
                     if phantom_exploring {
@@ -937,6 +948,7 @@ pub fn choose_battle_reward(
     refresh_cursor_fog(state, &mut current)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current"], current)?;
+    super::sami_modes::refresh_investigation_tasks(state, pkg)?;
     super::jiyuan_progress::update_challenge(state, pkg)?;
     super::sarkaz_challenge::update(state, pkg)?;
     Ok((true, pushes))
@@ -953,6 +965,7 @@ pub fn finish_battle_reward(
 ) -> Result<Vec<Value>, RuleError> {
     let mut candidate = state.fork();
     let pushes = finish_battle_reward_inner(&mut candidate, pkg, now)?;
+    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(pushes)
@@ -1065,7 +1078,7 @@ fn finish_battle_reward_inner(
         if current.get("module") != module_before.as_ref() {
             state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
         }
-        if map_changed && current.get("inventory").is_some() {
+        if current.get("inventory") != inventory_before.as_ref() {
             state.set_value(&["rlv2", "current", "inventory"], current["inventory"].clone())?;
         }
     }

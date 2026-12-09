@@ -845,19 +845,25 @@ pub(in crate::rlv2) fn leave_trial(
     Ok(true)
 }
 
+// Mark the node complete before looking at the mission: the final candle can
+// be restored here, before the exhaustion check sends the player back.
 pub(in crate::rlv2) fn finish(
     state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
     current: &mut Value,
-    player: &Value,
+    player: &mut Value,
     zone: i64,
     index: &str,
-) -> Result<(), RuleError> {
+    now: i64,
+) -> Result<Vec<Value>, RuleError> {
     let path = zone_path(zone);
     let Some(node) = current.pointer_mut(&format!("{path}/nodes/{index}")) else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let kind = node["type"].as_i64().unwrap_or_default();
-    if !is_repeatable(kind) {
+    let newly_completed = node["state"].as_i64() == Some(SKY_UNLOCK) && !is_repeatable(kind);
+    if newly_completed {
         node["state"] = json!(SKY_CLOSE);
     }
     if kind == TRIAL_GATE.value
@@ -878,7 +884,86 @@ pub(in crate::rlv2) fn finish(
         }
     }
     run_counter_add(state, &["skyUnlockedNodes"], unlocked);
-    Ok(())
+    if !newly_completed {
+        return Ok(Vec::new());
+    }
+    let Some(kind) = KINDS.into_iter().find(|entry| entry.value == kind) else {
+        return Ok(Vec::new());
+    };
+    node_completion_rewards(state, pkg, detail, current, player, &path, kind, now)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn node_completion_rewards(
+    state: &mut PlayerState,
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &mut Value,
+    player: &mut Value,
+    zone_path: &str,
+    completed: NodeKind,
+    now: i64,
+) -> Result<Vec<Value>, RuleError> {
+    let held: BTreeSet<_> = current.pointer("/inventory/relic").and_then(Value::as_object)
+        .into_iter().flat_map(|slots| slots.values())
+        .filter_map(|item| item["id"].as_str().map(str::to_owned)).collect();
+    let mut pushes = Vec::new();
+    for id in held {
+        let used = ["rlv2", "run", "sky", "nodeFinishRewards", &id];
+        if crate::ext::ext_get(state, &used).is_some() {
+            continue;
+        }
+        for buff in relic_buffs(pkg, "rogue_5", &id).into_iter().flatten() {
+            if buff.key != "node_finish_all_reward" {
+                continue;
+            }
+            let (Some(resource), Some(types), Some(count)) =
+                (buff.text("id"), buff.text("node_sky"), buff.num("count")) else { continue };
+            if !count.is_finite() || count.fract() != 0.0 || !(1.0..=f64::from(i32::MAX)).contains(&count) {
+                continue;
+            }
+            // Named relic pools do not identify concrete items in this package.
+            if !matches!(roguelike_item_type(pkg, detail, &resource).as_deref(),
+                Some("SPECIAL_ZONE_AP" | "DIVINATION_KIT"))
+            {
+                continue;
+            }
+            let names = types.split(',').map(str::trim).collect::<BTreeSet<_>>();
+            let all_complete = names.contains(completed.name)
+                && current.pointer(&format!("{zone_path}/nodes")).and_then(Value::as_object)
+                    .is_some_and(|nodes| {
+                        // 普通与首领变体属于同一可见类别「传说」；不把完全没有
+                        // 拾遗或传说节点的特殊布局当作完成了那个类别。
+                        let family = |name: &str| match name {
+                            "INCIDENT" | "INCIDENT_BOSS" => INCIDENT.value,
+                            name => KINDS.iter().find(|entry| entry.name == name)
+                                .map_or(0, |entry| entry.value),
+                        };
+                        let mut remaining: BTreeSet<_> = names.iter().map(|name| family(name)).collect();
+                        for node in nodes.values() {
+                            let Some(kind) = KINDS.iter().find(|entry|
+                                node["type"].as_i64() == Some(entry.value) && names.contains(entry.name)
+                            ) else { continue };
+                            if node["state"].as_i64() != Some(SKY_CLOSE) {
+                                return false;
+                            }
+                            remaining.remove(&family(kind.name));
+                        }
+                        remaining.is_empty()
+                    });
+            if !all_complete {
+                continue;
+            }
+            pushes.extend(super::super::battle_reward::grant_reward_item(
+                state, pkg, "rogue_5", detail, player, current,
+                &json!({"id":resource,"count":count as i64}), now,
+            )?);
+            crate::ext::ext_set_i64(state, &used, 1)?;
+            pushes.push(super::super::push::message("rlv2FinishRelicMission", json!({"relicId":id})));
+            break;
+        }
+    }
+    Ok(pushes)
 }
 
 pub(in crate::rlv2) fn leave_if_exhausted(

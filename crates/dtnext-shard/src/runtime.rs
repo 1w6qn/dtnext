@@ -2001,6 +2001,20 @@ pub(super) fn run_shard(
                     response::backflow_claim_body,
                 ));
             }
+            ShardRequest::BackflowV2ShopPreview { now, shop_ids, reply } => {
+                let preview = dtnext_rules::backflow::news_shop_preview(
+                    worker.resources.package.as_deref(),
+                    worker.resources.template_shop.as_deref(),
+                    now,
+                    &shop_ids,
+                );
+                let out = serde_json::to_vec(&preview)
+                    .map_err(|err| ShardError::internal(err.to_string()))
+                    .and_then(|body| ShardWorker::tower_bytes(
+                        response::backflow_v2_get_show_detail_body(0, &body),
+                    ));
+                let _ = reply.send(out);
+            }
             ShardRequest::BackflowNativeReward { uid, now, action, reply } => {
                 let _ = reply.send(worker.backflow_claim(
                     &uid, now,

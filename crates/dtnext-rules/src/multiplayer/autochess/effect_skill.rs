@@ -56,9 +56,26 @@ impl EffectState {
             return Ok(());
         };
         let id = effect.text("choice_event")?;
+        self.open_skill_choice(context, economy, id, 2, None)
+    }
+
+    pub(super) fn open_die_choice(
+        &mut self, context: &EffectContext<'_>, economy: &Economy, id: &str, inst_id: i32,
+    ) -> Result<(), RuleError> {
+        if self.directive_choice.is_some() {
+            return Err(RuleError::bad_request("请先完成当前卫戍协议指令选择"));
+        }
+        self.open_skill_choice(context, economy, id, 3, Some(inst_id))
+    }
+
+    fn open_skill_choice(
+        &mut self, context: &EffectContext<'_>, economy: &Economy, id: &str,
+        count: usize, die: Option<i32>,
+    ) -> Result<(), RuleError> {
+        let season = context.season;
         let choice = &season["effectChoiceInfoDict"][id];
         if choice["choiceEventId"] != id || choice["choiceType"] != 5 {
-            return Err(effect.invalid_parameter("choice_event"));
+            return Err(RuleError::internal("无效的卫戍协议指令选择事件"));
         }
         let bands = season["bandDataListDict"]
             .as_object()
@@ -69,7 +86,7 @@ impl EffectState {
         let multi = context.mode_id.starts_with("mode_multi_");
         let mut pool = BTreeSet::new();
         for (band_id, band) in bands {
-            if band_id == context.band_id
+            if (die.is_none() && band_id == context.band_id)
                 || (!multi && band_id == "band_protect")
                 || band["inactiveModeIdList"]
                     .as_array()
@@ -77,12 +94,21 @@ impl EffectState {
             {
                 continue;
             }
-            let (skill_id, progress, target) = self.resolve_skill_from(
+            let (mut skill_id, mut progress, mut target) = self.resolve_skill_from(
                 season,
                 band_effect(season, band_id),
                 context.round,
                 economy,
             );
+            if die.is_some() && active_skill(season, skill_id).is_none() {
+                if let Some(unlocked) = season["skillInfoDataDict"][skill_id]["unlockEffectId"]
+                    .as_str().filter(|id| !id.is_empty())
+                {
+                    (skill_id, progress, target) = self.resolve_skill_from(
+                        season, unlocked, context.round, economy,
+                    );
+                }
+            }
             let skill = &season["skillInfoDataDict"][skill_id];
             if skill_id != current
                 && progress >= target
@@ -94,15 +120,16 @@ impl EffectState {
         }
         let mut pool: Vec<_> = pool.into_iter().collect();
         let seed = (u64::from(self.seed as u32) << 8) | u64::from(context.round);
-        pool.shuffle(&mut StdRng::seed_from_u64(seed ^ 0x736b_696c_6c32));
-        if pool.len() < 2 {
-            return Err(RuleError::internal("卫戍协议随机指令不足两个"));
+        let seed = seed ^ 0x736b_696c_6c32 ^ die.map_or(0, |id| u64::from(id as u32) << 32);
+        pool.shuffle(&mut StdRng::seed_from_u64(seed));
+        if pool.len() < count {
+            return Err(RuleError::bad_request("卫戍协议可替换的随机指令不足"));
         }
         self.directive_choice = Some(DirectiveChoice {
             id: id.to_owned(),
             options: pool
                 .into_iter()
-                .take(2)
+                .take(count)
                 .enumerate()
                 .map(|(slot, id)| PreparationSlot {
                     unit_id: id.to_owned(),
@@ -479,7 +506,11 @@ impl EffectState {
                 }
                 for slot in slots {
                     let good = economy.goods.remove(&slot).ok_or_else(unavailable)?;
-                    grant(context, economy, &good)?;
+                    if effect.key == "skill_gain_all_shop_char" {
+                        self.grant_or_defer_character(context, economy, &good.chess_id)?;
+                    } else {
+                        grant(context, economy, &good)?;
+                    }
                 }
             }
             "skill_refresh_shop_high_tier"

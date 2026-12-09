@@ -793,7 +793,7 @@ pub(in crate::rlv2) fn settle_battle_loot(
     outcome: &BattleOutcome,
     player: &mut Value,
     earn: &mut Value,
-) -> (i64, i64) {
+) -> ((i64, i64), bool) {
     let relics = held_buffs(pkg, current);
     let active = super::super::jiyuan_copper::active_buffs(pkg, current);
     let facts = &outcome.jiyuan;
@@ -843,14 +843,15 @@ pub(in crate::rlv2) fn settle_battle_loot(
         })
         .map(|buff| buff.num("count").unwrap_or(0.0) as i64)
         .sum::<i64>();
-    if cost > 0 && facts.sculptures_alive > 0 {
-        let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
-        let loss = (hp - 1).max(0).min(facts.sculptures_alive * cost);
+    let hp = player["property"]["hp"]["current"].as_i64().unwrap_or(0);
+    let loss = hp.saturating_sub(1).max(0)
+        .min(facts.sculptures_alive.saturating_mul(cost).max(0));
+    if loss > 0 {
         add_hp(player, "current", -loss);
-        earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0) - loss);
-        earn["damage"] = json!(earn["damage"].as_i64().unwrap_or(0) + loss);
+        earn["hp"] = json!(earn["hp"].as_i64().unwrap_or(0).saturating_sub(loss));
+        earn["damage"] = json!(earn["damage"].as_i64().unwrap_or(0).saturating_add(loss));
     }
-    (gold.max(0), facts.sculpture_loot * 4)
+    ((gold.max(0), facts.sculpture_loot * 4), loss > 0)
 }
 
 pub(in crate::rlv2) fn tag_rewards(

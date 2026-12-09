@@ -3,6 +3,54 @@ use super::super::*;
 use std::collections::BTreeSet;
 
 const THEME: &str = "rogue_5";
+
+/// On acquisition, multiply one resource from the content-pack list. Hope is
+/// the spendable remainder, not total historical capacity.
+pub(in crate::rlv2) fn random_item_multipliers(
+    pkg: &Package,
+    detail: &Record<'_>,
+    current: &Value,
+    player: &Value,
+    relic_id: &str,
+    now: i64,
+) -> Vec<(String, i64, i64)> {
+    let property = &player["property"];
+    let slots = current["inventory"]["relic"].as_object().map_or(0, serde_json::Map::len);
+    let mut rng = SeededRng::new(seed(now, THEME, &format!("item-multiplier|{relic_id}|{slots}")));
+    relic_buffs(pkg, THEME, relic_id)
+        .into_iter()
+        .flatten()
+        .filter(|buff| buff.key == "item_rand_multiply")
+        .filter_map(|buff| {
+            let ids = buff.text("ids")?;
+            let multiplier = buff.num("multiplier")?;
+            if !multiplier.is_finite() || multiplier.fract() != 0.0
+                || !(2.0..=f64::from(i32::MAX)).contains(&multiplier)
+            {
+                return None;
+            }
+            let options: Vec<_> = ids.split(',').map(str::trim)
+                .filter_map(|id| {
+                    let value = match roguelike_item_type(pkg, detail, id).as_deref() {
+                        Some("GOLD") => property["gold"].as_i64()?,
+                        Some("SHIELD") => property["shield"].as_i64()?,
+                        Some("POPULATION") => property["population"]["max"].as_i64()?
+                            .saturating_sub(property["population"]["cost"].as_i64()?),
+                        _ => return None,
+                    };
+                    Some((id, value.max(0)))
+                })
+                .collect();
+            if options.is_empty() {
+                return None;
+            }
+            let (id, value) = options[rng_below(&mut rng, options.len())];
+            let multiplier = multiplier as i64;
+            let extra = value.saturating_mul(multiplier - 1);
+            (extra > 0).then(|| (id.to_owned(), extra, multiplier))
+        })
+        .collect()
+}
 pub(in crate::rlv2) const CANDLE: &str = "rogue_5_candle_1";
 const INK: &str = "rogue_5_relic_final_3";
 const STELE: &str = "rogue_5_relic_final_4";

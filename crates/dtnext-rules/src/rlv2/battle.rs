@@ -85,6 +85,7 @@ pub fn move_and_battle_start(
     }
     let mut candidate = state.fork();
     let id = start_battle_at_node(&mut candidate, pkg, now, to)?;
+    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::caerula_modes::record_squad(&mut candidate, squad)?;
     super::caerula_progress::record_squad(&mut candidate, squad)?;
     super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
@@ -914,6 +915,7 @@ pub fn battle_finish(
 ) -> Result<BattleFinishOutcome, RuleError> {
     let mut candidate = state.fork();
     let result = battle_finish_inner(&mut candidate, pkg, now, outcome)?;
+    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(result)
@@ -1631,9 +1633,13 @@ fn battle_finish_inner(
                 if !jiyuan_duel {
                     super::jiyuan_combat::battle_recovery(pkg, &current, &mut player, &mut earn);
                 }
-                rl05_loot = super::jiyuan_combat::settle_battle_loot(
+                let (loot, sculpture_damage) = super::jiyuan_combat::settle_battle_loot(
                     state, pkg, &current, outcome, &mut player, &mut earn,
                 );
+                rl05_loot = loot;
+                if sculpture_damage {
+                    push_messages.push(super::push::message("rlv2BattleEventSimpleEvilTemple", json!({})));
+                }
             }
         }
         let sarkaz_rewards = if theme == super::sarkaz_mechanics::THEME {

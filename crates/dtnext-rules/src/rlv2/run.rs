@@ -587,8 +587,12 @@ pub fn choose_initial_relic(
                         }
                     } else if id.ends_with("_vision") {
                         // 抗干扰指数（分队开局 vision=3，官方 1045/1651 抓包）。
-                        let max = vision_max(pkg, &theme);
-                        let value = vision_value(&module) + amount as i64;
+                        let max = if theme == "rogue_3" {
+                            Some(super::sami_chaos::effective_vision_max(pkg, &inventory))
+                        } else {
+                            vision_max(pkg, &theme)
+                        };
+                        let value = vision_value(&module).saturating_add(amount as i64);
                         set_vision_value(&mut module, value, max);
                     } else if theme == "rogue_2" && id == "rogue_2_hpmax" {
                         for key in ["max", "current"] {

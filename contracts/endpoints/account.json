@@ -762,6 +762,23 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
+    "body": {
+      "mode": "strict-object",
+      "fields": [
+        {
+          "name": "token",
+          "wire": ["token"],
+          "ty": "string",
+          "required": true
+        },
+        {
+          "name": "transition",
+          "wire": ["type"],
+          "ty": "i64",
+          "required": true
+        }
+      ]
+    },
     "handler": "online-loginout",
     "auth": true
   },

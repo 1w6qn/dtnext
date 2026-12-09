@@ -132,6 +132,14 @@ pub struct Economy {
     pub special_goods: BTreeMap<i32, ShopGood>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     pending_promotion_shops: VecDeque<BTreeMap<i32, ShopGood>>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pending_special_choices: VecDeque<u8>,
+    #[serde(default)]
+    special_choices_remaining: u8,
+    #[serde(default)]
+    deployment_limit: u8,
+    #[serde(skip)]
+    equipment_bonds_dirty: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     promotion_bonus: Option<RoundPromotionBonus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,6 +178,10 @@ impl Economy {
             goods: BTreeMap::new(),
             special_goods: BTreeMap::new(),
             pending_promotion_shops: VecDeque::new(),
+            pending_special_choices: VecDeque::new(),
+            special_choices_remaining: 0,
+            deployment_limit: 0,
+            equipment_bonds_dirty: false,
             promotion_bonus: None,
             equipment_promotion_bonus: None,
             preferential_refreshes: VecDeque::new(),
@@ -259,6 +271,8 @@ impl Economy {
         self.goods.retain(|_, good| good.is_frozen);
         self.special_goods.clear();
         self.pending_promotion_shops.clear();
+        self.pending_special_choices.clear();
+        self.special_choices_remaining = 0;
     }
 
     pub fn use_solo_boss_board(&mut self, legacy_season: bool) -> bool {
@@ -316,6 +330,21 @@ impl Economy {
             .values()
             .filter(|position| self.board_cells.battlefield.contains(&position.position))
             .count()
+    }
+
+    pub(super) fn max_deployment(&self, season: &Value) -> usize {
+        self.deployment_limit
+            .max(season["constData"]["maxBattleChessCnt"].as_u64()
+                .and_then(|value| u8::try_from(value).ok()).unwrap_or_default())
+            .into()
+    }
+
+    pub(super) fn increase_deployment(&mut self, season: &Value, count: u8) -> Result<(), RuleError> {
+        if self.max_deployment(season) >= usize::from(count) {
+            return Err(RuleError::bad_request("卫戍协议部署上限已达到"));
+        }
+        self.deployment_limit = count;
+        Ok(())
     }
 
     fn reserve_count(&self, season: &Value) -> usize {
@@ -423,6 +452,58 @@ impl Economy {
         next.restock(&shop, false, preferred)?;
         *self = next;
         Ok(())
+    }
+
+    pub(super) fn refresh_for_equipment_bond(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        mode_id: &str,
+        squad: &Value,
+        bond: &str,
+    ) -> Result<(), RuleError> {
+        self.check_regular_shop()?;
+        let shop = Shop::new(data, season, mode_id, squad)?;
+        let candidates: Vec<_> = shop.characters(self.shop_level, false)?
+            .into_iter()
+            .filter(|good| shop.character_has_bond(&good.chess_id, bond))
+            .collect();
+        let mut next = self.clone();
+        let count = number(shop.level(self.shop_level)?, "charChessCount")?;
+        let mut preferred = Vec::new();
+        for _ in 0..count {
+            let Some(index) = next.sample(candidates.len()) else { break };
+            preferred.push(candidates[index].clone());
+        }
+        next.goods.clear();
+        next.restock(&shop, false, &preferred)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub(super) fn special_equipment_offers(
+        &mut self, season: &Value, count: u8,
+    ) -> Result<BTreeMap<i32, ShopGood>, RuleError> {
+        let mut pool = equipment_candidates(season, self.shop_level)?;
+        let mut offers = BTreeMap::new();
+        for slot in 0..i32::from(count) {
+            let Some(index) = self.sample(pool.len()) else { break };
+            let mut good = pool.swap_remove(index);
+            good.slot_id = slot;
+            good.price = 0;
+            offers.insert(slot, good);
+        }
+        Ok(offers)
+    }
+
+    pub(super) fn sacrifice_character(
+        &mut self, season: &Value, mode_id: &str, inst_id: i32,
+    ) -> Result<(), RuleError> {
+        self.characters.remove(&inst_id)
+            .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+        self.positions.remove(&inst_id);
+        self.fill_bench();
+        self.refresh_bonds(season, &season["modeDataDict"][mode_id])
     }
 
     pub(super) fn refresh_equipment_for_skill(
@@ -810,9 +891,34 @@ impl Economy {
         Ok(())
     }
 
+    pub(super) fn character_bond_ids<'a>(&self, season: &'a Value, unit: &Character) -> BTreeSet<&'a str> {
+        let mut bonds: BTreeSet<_> = season["charChessDataDict"][&unit.chess_id]["bondIds"]
+            .as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let equipped: Vec<_> = unit.equip_inst_ids.iter()
+            .filter_map(|id| self.equipment.get(id))
+            .map(|item| &season["trapChessDataDict"][&item.chess_id])
+            .collect();
+        if equipped.iter().any(|item| item["canGiveBond"] == true) {
+            bonds.extend(equipped.into_iter()
+                .filter_map(|item| item["giveBondId"].as_str())
+                .filter(|id| !id.is_empty() && season["bondInfoDict"].get(id).is_some()));
+        }
+        bonds
+    }
+
+    pub(super) fn refresh_item_bonds(&mut self, season: &Value, mode_id: &str) -> Result<(), RuleError> {
+        if self.equipment_bonds_dirty {
+            self.refresh_bonds(season, &season["modeDataDict"][mode_id])?;
+        }
+        Ok(())
+    }
+
     fn refresh_bonds(&mut self, season: &Value, mode: &Value) -> Result<(), RuleError> {
         let catalogue = object(&season["bondInfoDict"])?;
         let disabled = mode["inactiveBondIdList"].as_array();
+        let memberships: BTreeMap<_, _> = self.characters.values()
+            .map(|unit| (unit.inst_id, self.character_bond_ids(season, unit)))
+            .collect();
         let mut bonds = BTreeMap::new();
         for (id, record) in catalogue {
             if self.opening_bans.contains(id)
@@ -844,9 +950,7 @@ impl Economy {
                 if golden {
                     chess["isGolden"].as_bool() == Some(true)
                 } else {
-                    chess["bondIds"]
-                        .as_array()
-                        .is_some_and(|ids| ids.iter().any(|bond| bond.as_str() == Some(id)))
+                    memberships[&unit.inst_id].contains(id.as_str())
                 }
             });
             let char_cnt = if golden {
@@ -897,6 +1001,7 @@ impl Economy {
             );
         }
         self.bonds = bonds;
+        self.equipment_bonds_dirty = false;
         Ok(())
     }
 
@@ -1057,7 +1162,11 @@ impl Economy {
         .ok_or_else(|| RuleError::bad_request("卫戍协议商店商品已不存在"))?;
         self.spend(good.price)?;
         if special {
-            self.special_goods = self.pending_promotion_shops.pop_front().unwrap_or_default();
+            self.special_choices_remaining = self.special_choices_remaining.saturating_sub(1);
+            if self.special_choices_remaining == 0 || self.special_goods.is_empty() {
+                self.special_goods = self.pending_promotion_shops.pop_front().unwrap_or_default();
+                self.special_choices_remaining = self.pending_special_choices.pop_front().unwrap_or(0);
+            }
         }
         match good.chess_type {
             CHAR => self.acquire_character(shop, &good.chess_id).map(|_| ()),
@@ -1148,13 +1257,20 @@ impl Economy {
     }
 
     pub(super) fn enqueue_special_goods(&mut self, offers: BTreeMap<i32, ShopGood>) {
-        if offers.is_empty() {
+        self.enqueue_special_choices(offers, 1);
+    }
+
+    pub(super) fn enqueue_special_choices(&mut self, offers: BTreeMap<i32, ShopGood>, choices: u8) {
+        if offers.is_empty() || choices == 0 {
             return;
         }
         if self.special_goods.is_empty() {
             self.special_goods = offers;
+            self.special_choices_remaining = choices;
         } else {
+            self.pending_special_choices.resize(self.pending_promotion_shops.len(), 1);
             self.pending_promotion_shops.push_back(offers);
+            self.pending_special_choices.push_back(choices);
         }
     }
 
@@ -1301,7 +1417,9 @@ impl Economy {
         self.equipment.remove(&inst_id);
         self.positions.remove(&inst_id);
         for unit in self.characters.values_mut() {
+            let equipped_before = unit.equip_inst_ids.len();
             unit.equip_inst_ids.retain(|id| *id != inst_id);
+            self.equipment_bonds_dirty |= equipped_before != unit.equip_inst_ids.len();
         }
     }
 
@@ -1349,10 +1467,58 @@ impl Economy {
         {
             return Err(RuleError::bad_request("卫戍协议装备实例不可用"));
         }
+        let changing = flag(args, "isChangeEquip")?;
         let unit = self
             .characters
-            .get_mut(&char_id)
+            .get(&char_id)
             .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+        let replaced = if changing {
+            let replaced = argument(args, "unloadInstId")?;
+            if !unit.equip_inst_ids.contains(&replaced) {
+                return Err(RuleError::bad_request("指定卫戍协议装备未佩戴"));
+            }
+            Some(replaced)
+        } else {
+            None
+        };
+        let items = &season["trapChessDataDict"];
+        let incoming = &self.equipment[&equip_id].chess_id;
+        let incoming_row = &items[incoming];
+        if !data.is_legacy() && incoming_row["canFuse"] == true {
+            if let Some((mate_id, result)) = incoming_row["fuseWith"].as_str()
+                .zip(incoming_row["fuseResult"].as_str())
+                .and_then(|(mate, result)| {
+                    let row = &items[mate];
+                    if row["canFuse"] != true || row["fuseWith"] != *incoming
+                        || row["fuseResult"] != result || result == incoming || result == mate {
+                        return None;
+                    }
+                    unit.equip_inst_ids.iter().copied()
+                        .find(|id| replaced.is_none_or(|replaced| replaced == *id)
+                            && self.equipment.get(id).is_some_and(|item| item.chess_id == mate))
+                        .map(|id| (id, result))
+                })
+            {
+                let identifier = number(&items[result], "identifier")?;
+                let fused_inst = self.allocate_id()?;
+                self.equipment.remove(&mate_id);
+                self.equipment.remove(&equip_id);
+                self.positions.remove(&equip_id);
+                self.equipment.insert(fused_inst, Equipment {
+                    inst_id: fused_inst, chess_id: result.to_owned(),
+                    chess_identifier: identifier, coin_jar_rounds: 0,
+                });
+                let unit = self.characters.get_mut(&char_id).expect("validated carrier");
+                if let Some(index) = unit.equip_inst_ids.iter_mut().find(|id| **id == mate_id) {
+                    *index = fused_inst;
+                }
+                if let Some(counters) = &mut self.title_counters {
+                    counters.equipment_uses = counters.equipment_uses.saturating_add(1);
+                }
+                return Ok(());
+            }
+        }
+        let unit = self.characters.get_mut(&char_id).expect("validated carrier");
         let row = &season["charChessDataDict"][&unit.chess_id];
         if !data.is_legacy()
             && is_round_projection(season, &self.equipment[&equip_id].chess_id)
@@ -1361,8 +1527,7 @@ impl Economy {
             return Err(RuleError::bad_request("卫戍协议博士投影的目标无法晋升"));
         }
         let capacity = number(row, "equipSlotNum")? as usize;
-        if flag(args, "isChangeEquip")? {
-            let replaced = argument(args, "unloadInstId")?;
+        if let Some(replaced) = replaced {
             let index = unit
                 .equip_inst_ids
                 .iter()
@@ -1391,7 +1556,7 @@ impl Economy {
     ) -> Result<(), RuleError> {
         let positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
-        let max_deployed = limit(season, "maxBattleChessCnt")?;
+        let max_deployed = limit(season, "maxBattleChessCnt")?.max(usize::from(self.deployment_limit));
         let max_bench = limit(season, "maxDeckChessCnt")?;
         let max_equipment = if season.get("baseRewardDataList").is_some() {
             0

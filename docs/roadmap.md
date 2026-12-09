@@ -67,20 +67,34 @@
 
 | 域 | 核实到的现状 |
 | --- | --- |
-| 卫戍规程策略与道具 | [逐项清单](research/stronghold-v3-1-strategies-items.md#实际缺口)：确实未接 2 项策略和 9 个道具实例；另有 5 组跨道具配方、Boss/联防增层等部分缺口。原文误标的 4 项固定发放策略和 10 个道具实例已修正。 |
+| 卫戍规程策略与道具 | [逐项清单与本轮改动](research/stronghold-v3-1-strategies-items.md#后续接入)：装备和合成已有服务端路径；信标仅单人；外勤医疗已有原生改图函数及现有策略投影，但实际是否触发仍待实机。神秘顾客和 Boss／联防专属增层仍缺可核对的链路。 |
 | 集成战略契约 | [/rlv2 契约](../contracts/endpoints/roguelike.json)现有 63 条 implemented；旧端点研究中的 `gameSettle`、`moveTo`、`diceChoice`、`shopAction`、`buyGoods`、`leaveShop`、`refreshShop` 不是当前空路由。结算已用[隔离档验证放弃、结算与重启读回](https://github.com/1w6qn/dtnext/issues/14#issuecomment-7524527997)；其它主题分支与 UI 不从契约数推定。 |
-| 集成战略 Push | 当前未找到 `rlv2BattleEventSimple`、`rlv2BattleEventSimpleEvilTemple` 两个有可信战斗事件输入的发送路径；`rlv2FinishRelicMission`、`rlv2ItemRandMultiply` 仍缺对应的残识全奖和藏品资源倍增链路。未用空提示模拟。 |
+| 集成战略 Push | 已接三个有确定触发的子路径：界园雕伥确实造成结算伤害时的 `rlv2BattleEventSimpleEvilTemple`、木疙瘩／亥食灶满足节点条件的 `rlv2FinishRelicMission`、三足金雏实际倍增时的 `rlv2ItemRandMultiply`。通用 `rlv2BattleEventSimple` 和剩余命名奖励池仍缺依据。 |
 | 集成战略的旧规则标记 | 萨卡兹的刷新次数、费用（`add_node_refresh_count`、`set_node_refresh_cost`）及强制商店已有[规则](../crates/dtnext-rules/src/rlv2/sarkaz/refresh.rs)；不能把所有权重和强制类型一并判通过。界园通宝已有 [TAKE_OUT 状态和战斗改券入口](../crates/dtnext-rules/src/rlv2/jiyuan/copper.rs)，具体铜钱、触发窗口和掉券分布待核。旧报告中“Rogue 1–4 一概没有基础金币奖励”已过时，至少傀影已有[基础金币生成](../crates/dtnext-rules/src/rlv2/phantom/battle.rs)；不外推所有主题和关卡。 |
 | 危机与活动勋章 | `CrisisUseAssist` 与 `CrisisV2UseAssist` 已有结算写入；`ActivityFinishCharCardTask`、`ActivityHoldTaichi`、`ActivityReachPrestigeLevel` 查到[专用规则](../crates/dtnext-rules/src/progression/medal_progress.rs)。旧参考实现占位不是本仓现状；未确认模板不整批称已实现。 |
-| App Store 与官服支付 SDK | [三个 App Store 路由](../crates/dtnext-net/src/server.rs)有固定成功兼容响应，不验收据、不发货。显式启用的自有微信/支付宝和本地测试订单是独立路径，不等于原版客户端 SDK 已接。 |
-| 回归公告商店预览 | `/backflowv2/getShowDetail` 仍固定返回空 `shopInfo`，缺生息演算回归商店实际奖励预览。这个缺口不涉及已接的欢迎礼、签到、任务和积分领取。 |
-| 旧游戏接口兼容 | `/admin/getVersion` 不提供版本；`/admin/cheat` 不执行命令（刻意禁用）；`/captcha/v1/register` 不签发验证码；`/online/v1/loginout` 不撤销会话，`/online/v1/ping` 不执行时长策略。均是固定兼容响应，独立管理端、账号验证和版本工具不受此结论影响。 |
+| App Store 与官服支付 SDK | 三个旧 App Store 入口从固定成功改为明确 HTTP 503，不验单、不建／确认订单、不发货，并排除直接和导入抓包。Apple 支付仍未接；独立微信／支付宝和本地测试订单不受此变更影响。 |
+| 回归公告商店预览 | `/backflowv2/getShowDetail` 按资源包回归公告映射读取生息演算目录，仅返回匹配且有内容的商店预览，不写存档、不刷新领奖状态。非空原生预览 UI 尚未验证。 |
+| 旧游戏接口兼容 | `/admin/getVersion` 返回当前构建版本；托管账号 `/online/v1/loginout` 仅在合法登出通知时使该会话失效，固定账号／开发模式维持兼容。`/admin/cheat` 刻意禁用；`/captcha/v1/register` 尚无可信签发入口，`/online/v1/ping` 不实现时长策略。 |
 | 邀请与基建缩略图 | `/invite/refreshInviteList` 已分派卫戍、团队任务、ARKHUB 和多人 V3；其它邀请类型才返空增量。`/building/getThumbnailUrl` 已按配置 ID 查存档，缺项填空字符串并保持请求顺序，旧「固定空列表」过时。 |
-| 集成战略视野与局内任务 | 萨卡兹 `vision_limitation_up` 没找到提高视野上限的消费路径，现有上限仍来自内容表；局内任务并非全空，水月有 `nodeMission` 委托和 `innerMission` 进度，界园等有独立实现，不能外推所有 `selectChoice` 分支已对齐。 |
+| 集成战略视野与局内任务 | `vision_limitation_up` 属萨米而非萨卡兹；原有单一路径硬编码已改为从内容表读取，在各相关读写路径统一处理。萨米调查局内任务现在按实际行动刷新；其他主题及 `selectChoice` 分支仍须分别核实。 |
 | 管理配置 | [`manage.audit_path` / `manage.control_db`](../crates/dtnext-core/src/config.rs) 仅兼容解析，配置校验提示移除；真实业务审计、持久化各自由对应实现负责。 |
 | 训练、辅助和组合资源 | 规程人类样本工具能采集/拟合，不提供重置、执行动作、原生战斗奖励的在线训练闭环；[训练工具边界](../tools/stronghold-lab/README.md)不等于现有客户端 Lua 演习不能用。MAA 不提供 OCR/ADB/坐标兜底；资源叠加不自动移植新条目、业务数据或历史活动。属于范围限制，不归为已有按钮失效。 |
 
 已登记者与已实测者分开：[路由复核总表](https://github.com/1w6qn/dtnext/issues/1)。未从原生触发的 UI 仍标待验，不用 HTTP 200 替代。
+
+本轮验证用 V080 内容包及隔离合成存档：回归预览返回两份含实际奖励的目录并保持存档不变；托管会话、版本、邀请、App Store 拒绝与抓包排除走本机 HTTP。集成战略与卫戍通过服务端规则入口验收；未验证同版原生客户端界面。
+
+### 后续路由复核
+
+本轮对照 828 条已登记契约和 827 条旧客户端索引：仅 `POST /charRotation/setPresetRandom` 不在旧索引，当前网络和分片已有实现。`implemented` 只表示已分发；本节只据源码与现有数据，不作原生界面验收。
+
+| 路由或流程 | 本轮确认 |
+| --- | --- |
+| `/quest/battleFinish` | [普通成功响应](../crates/dtnext-shard/src/quest_battle/reply.rs)实际包含掉落、首次奖励和解锁列表；`suggestFriend` 恒为 `false`，`alert`、`pryResult` 恒空。无同版本的非空原生样本，先不猜何时发送。 |
+| `/crisisV2/confirmMissions` | [奖励处理](../crates/dtnext-rules/src/game_modes/crisis/v2/rewards.rs)会拒绝 `CHAR`，且只支持有永久期限依据的 `itempack_mod_4` 消耗礼包；仓库现有五季数据均有该礼包，未发现干员任务奖励。这是分支范围限制，不是现有任务无法领奖的证据。 |
+| 控制中枢对生产效率的加成 | [条件匹配](../crates/dtnext-rules/src/base/mood.rs)专用外势／实地二选一已实现；未识别的阈值、指定干员等条件变体可能落入零加成。需要用真实技能配置逐例核实，不把整个技能家族判为失效。 |
+
+排除三个旧误报：[`/building/settleRecycleRoom`](../crates/dtnext-rules/src/base/recycle.rs)有生产结算和回收产出勋章计数；[会客室留言板](../crates/dtnext-rules/src/base/meeting_board/history.rs)从历史读出访客与当天人数；[`/sandboxPerm/sandboxV3/homeEnter`](../crates/dtnext-rules/src/game_modes/sandbox_v3/world/progress.rs)的局部响应虽为空对象，公共后处理会刷新地图、任务、难度和基地。
 
 ## 测试怎样执行
 

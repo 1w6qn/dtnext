@@ -267,7 +267,7 @@ impl Run {
             "boss": self.boss.as_ref().map(|boss| json!({
                 "history": boss.history, "lastSavedStep": boss.last_saved_step(),
             })),
-            "maxDeployment": season.map_or(0, |row| int(&row["constData"], "maxBattleChessCnt")),
+            "maxDeployment": season.map_or(0, |row| self.economy.max_deployment(row)),
         });
         if let (Some(draft), Some(season)) = (&self.opening_bonds, season) {
             let mode = &season["modeDataDict"][&self.mode_id];
@@ -954,6 +954,7 @@ fn complete_special(
     if let Some(effect) = reward {
         add_bounty(run, effect, None);
     }
+    run.economy.refresh_item_bonds(season, &run.mode_id)?;
     run.phase = Phase::Preparation;
     run.deadline = preparation_deadline(run, now, run.rounds[&run.round].preparation_seconds);
     Ok(())

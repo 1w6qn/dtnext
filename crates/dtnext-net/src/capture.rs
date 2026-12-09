@@ -324,6 +324,7 @@ impl Capture {
             let path = path.trim_end_matches('/');
             if dtnext_core::ops_gold::is_credential_path(path)
                 || crate::server::is_account_capture_path(path)
+                || crate::server::is_appstore_payment_path(path)
                 || path.strip_prefix("/auth").is_some_and(crate::server::is_account_capture_path)
             {
                 continue;

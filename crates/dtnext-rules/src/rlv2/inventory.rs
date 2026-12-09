@@ -171,6 +171,9 @@ pub(super) fn gain_exploration_relic(
 ) -> Result<(), RuleError> {
     if !id.is_empty() {
         add_inventory_relic(current, id, now);
+        if theme == "rogue_3" {
+            super::sami_chaos::sync_vision_cap(current, pkg);
+        }
         if theme == "rogue_2" && matches!(id, caerula_combat::SURVIVOR_CONTRACT | caerula_combat::BATTLE_KILL_RELIC) {
             caerula_combat::update_battle_layers(pkg, current, None);
         }

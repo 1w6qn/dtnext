@@ -134,6 +134,23 @@ pub async fn serve(
     }
 }
 
+fn is_appstore_payment(handler: Handler) -> bool {
+    matches!(
+        handler,
+        Handler::PayCreateOrderAppstore
+            | Handler::PayConfirmOrderAppstore
+            | Handler::PayConfirmOrderAppstoreNew
+    )
+}
+
+/// App Store SDK 请求可能携带支付收据及账号 token，整个请求不入抓包环。
+pub(crate) fn is_appstore_payment_path(path: &str) -> bool {
+    path.starts_with("/pay/")
+        && dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
+            .and_then(|endpoint| endpoint.handler)
+            .is_some_and(is_appstore_payment)
+}
+
 /// 请求入口：先记抓包草稿，路由完成后回填状态码/耗时/响应体。
 async fn handle(
     req: Request<Incoming>,
@@ -142,6 +159,7 @@ async fn handle(
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     if dtnext_core::ops_gold::is_credential_path(req.uri().path())
         || is_account_capture_path(req.uri().path())
+        || is_appstore_payment_path(req.uri().path())
         || req.uri().path().starts_with("/pay/external/")
         || req.uri().path() == "/pay/createOrder"
         || matches!(req.uri().path(), "/pixelArt/review" | "/activity/arkhub/getPixelArt" | "/activity/arkhub/pixel")
@@ -284,10 +302,13 @@ async fn handle_inner(
     let external_headers = payment_request.then(|| req.headers().clone());
     let pixel_reviewer = handler == Handler::ArkhubReviewPixelArt && state.arkhub_pixel_reviewer(req.headers());
     let multiplay_log = handler == Handler::MultiplayUploadClientLog;
-    let sdk_sensitive = is_user_sdk_handler(handler) || handler == Handler::Login;
+    let sdk_sensitive = is_account_handler(handler);
+    let loginout_secret = (handler == Handler::OnlineLoginout && state.auth_mode() == crate::AuthMode::Managed)
+        .then(|| req.headers().get("secret").cloned())
+        .flatten();
     let limit = if sdk_sensitive {
         Some(8 * 1024)
-    } else if payment_request {
+    } else if payment_request || is_appstore_payment(handler) {
         Some(external_pay::BODY_LIMIT)
     } else if arkhub {
         Some(crate::arkhub::BODY_LIMIT)
@@ -2423,7 +2444,27 @@ async fn handle_inner(
         Handler::OnlinePing => Ok(json_ok(
             br#"{"alertTime":600,"interval":120,"message":"OK","result":0,"timeLeft":-1}"#.to_vec(),
         )),
-        Handler::OnlineLoginout => Ok(json_ok(br#"{"result":0}"#.to_vec())),
+        Handler::OnlineLoginout => {
+            if state.auth_mode() == crate::AuthMode::Managed {
+                let Ok(request) = dtnext_contract::request::OnlineLoginoutRequest::parse(&body) else {
+                    return Ok(bad_request());
+                };
+                // HGSDK sends type=1 on login and type=0 on logout.
+                let logout = match request.transition {
+                    0 => true,
+                    1 => false,
+                    _ => return Ok(bad_request()),
+                };
+                let Some(accounts) = &state.accounts else {
+                    return Ok(service_unavailable());
+                };
+                let secret = loginout_secret.as_ref().and_then(|value| value.to_str().ok());
+                if !secret.is_some_and(|secret| accounts.notify_game_session(&uid, secret, &request.token, logout)) {
+                    return Ok(unauthorized());
+                }
+            }
+            Ok(json_ok(br#"{"result":0}"#.to_vec()))
+        }
         Handler::GetMetaInfoList => {
             let Some(_req) = dtnext_contract::request::GetMetaInfoListRequest::parse(&body).ok()
             else {
@@ -3145,7 +3186,17 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::BackflowV2GetShowDetail => Ok(backflow_news_show_detail(&body)),
+        Handler::BackflowV2GetShowDetail => {
+            let Ok(req) = dtnext_contract::request::BackflowV2GetShowDetailRequest::parse(&body) else {
+                return Ok(bad_request());
+            };
+            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowV2ShopPreview {
+                now: clock.server_time_seconds(),
+                shop_ids: req.shop_id_list,
+                reply,
+            }).await;
+            Ok(shard_reply(out, endpoint.status))
+        }
         Handler::BackflowV2GetDisposableReward
         | Handler::BackflowV2GetSignInReward
         | Handler::BackflowV2GetMissionReward
@@ -3349,7 +3400,10 @@ async fn handle_inner(
             };
             Ok(json_ok(br#"{"status":0,"result":0}"#.to_vec()))
         }
-        Handler::AdminGetVersion => Ok(json_ok(br#"{"status":0,"result":0}"#.to_vec())),
+        Handler::AdminGetVersion => Ok(json_ok(
+            concat!(r#"{"status":0,"result":0,"version":""#, env!("CARGO_PKG_VERSION"), r#""}"#)
+                .as_bytes().to_vec(),
+        )),
         Handler::VecBreakV2GetSeasonRecord => {
             let Some(_req) =
                 dtnext_contract::request::VecBreakV2SeasonRecordRequest::parse(&body).ok()
@@ -3947,29 +4001,18 @@ async fn handle_inner(
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::PayCreateOrderAppstore => {
-            let Some(_req) =
-                dtnext_contract::request::PayCreateOrderAppstoreRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
-        }
-        Handler::PayConfirmOrderAppstore => {
-            let Some(_req) =
-                dtnext_contract::request::PayConfirmOrderAppstoreRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
-        }
-        Handler::PayConfirmOrderAppstoreNew => {
-            let Some(_req) =
-                dtnext_contract::request::PayConfirmOrderAppstoreNewRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            Ok(json_ok(PAY_APPSTORE_STUB.to_vec()))
+        Handler::PayCreateOrderAppstore
+        | Handler::PayConfirmOrderAppstore
+        | Handler::PayConfirmOrderAppstoreNew => {
+            // The native confirmation DTO uses status, not result. Don't return a
+            // success envelope when there is no provider to verify the receipt.
+            Ok(json_status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                dtnext_contract::errors::body_with_msg(
+                    dtnext_contract::errors::SHARD_ERROR,
+                    "本机服务不支持 App Store 支付",
+                ),
+            ))
         }
         Handler::QuestBattleStart | Handler::Act25sideBattleStart => {
             let Some(req) = dtnext_contract::request::DefaultStartBattleRequest::parse(&body).ok()
@@ -5535,8 +5578,13 @@ pub(crate) fn service_unavailable() -> Response<Full<Bytes>> {
 pub(crate) fn is_account_capture_path(path: &str) -> bool {
     dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
         .is_some_and(|endpoint| {
-            endpoint.handler.is_some_and(|handler| handler == Handler::Login || is_user_sdk_handler(handler))
+            endpoint.handler.is_some_and(is_account_handler)
         })
+}
+
+fn is_account_handler(handler: Handler) -> bool {
+    matches!(handler, Handler::Login | Handler::OnlineLoginout | Handler::OnlinePing)
+        || is_user_sdk_handler(handler)
 }
 
 fn is_user_sdk_handler(handler: Handler) -> bool {
@@ -6005,18 +6053,6 @@ async fn read_body(req: Request<Incoming>) -> Bytes {
     }
 }
 
-
-fn backflow_news_show_detail(body: &[u8]) -> Response<Full<Bytes>> {
-    if dtnext_contract::request::BackflowV2GetShowDetailRequest::parse(body).is_err() {
-        return bad_request();
-    }
-    // Only preview metadata is requested. Unknown sandbox shops are absent;
-    // the native callback requires the map itself even when it has no entries.
-    json_ok(dtnext_contract::response::backflow_v2_get_show_detail_body(0, b"{}"))
-}
-
-/// Appstore 支付三端点（客户端不走，参考实现同样回固定体）。
-const PAY_APPSTORE_STUB: &[u8] = br#"{"result":0,"playerDataDelta":{"modified":{},"deleted":{}}}"#;
 
 fn json_ok(body: Vec<u8>) -> Response<Full<Bytes>> {
     Response::builder()

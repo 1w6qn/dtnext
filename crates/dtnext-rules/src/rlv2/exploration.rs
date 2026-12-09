@@ -118,7 +118,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             .ok_or_else(|| RuleError::internal("对局状态缺失"))?;
         current["player"] = player;
         super::sami_chaos::enter_zone(&mut current, pkg, 1);
-        super::sami_progress::enter_zone(state, pkg, &mut current["module"], 1);
+        super::sami_progress::enter_zone(state, pkg, &mut current, 1);
         super::sami_chaos::record_changes(state, pkg, &current, now)?;
         player = current["player"].take();
         module = current["module"].take();
@@ -186,6 +186,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
             state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
         }
     }
+    super::sami_modes::refresh_investigation_tasks(state, pkg)?;
     Ok(Vec::new())
 }
 
@@ -534,9 +535,10 @@ pub fn move_to(
 ) -> Result<(), RuleError> {
     match current_theme(state).as_deref() {
         Some("rogue_6") => Err(RuleError::bad_request("黑流树海必须使用网格移动")),
-        Some("rogue_2" | "rogue_5" | super::sarkaz_mechanics::THEME) => {
+        Some("rogue_2" | "rogue_3" | "rogue_5" | super::sarkaz_mechanics::THEME) => {
             let mut candidate = state.fork();
             move_to_event(&mut candidate, pkg, now, to)?;
+            super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
             *state = candidate;
             Ok(())
         }

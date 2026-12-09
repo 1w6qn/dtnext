@@ -13547,6 +13547,25 @@ pub mod request {
         }
     }
 
+    /// /online/v1/loginout 的请求体（OnlineLoginoutRequest；body mode strict-object）。
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct OnlineLoginoutRequest {
+        pub token: String,
+        pub transition: i64,
+    }
+
+    impl OnlineLoginoutRequest {
+        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+
+        pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
+            let body = Body::parse(bytes, Self::BODY_MODE)?;
+            Ok(Self {
+                token: body.required_string(&["token"])?,
+                transition: body.required_i64(&["type"])?,
+            })
+        }
+    }
+
     /// /openServerV3/getCheckInReward 的请求体（OpenServerV3GetCheckInRewardRequest；body mode strict-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct OpenServerV3GetCheckInRewardRequest {
