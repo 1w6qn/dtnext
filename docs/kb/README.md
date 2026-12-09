@@ -4,10 +4,12 @@
 
 ## 检索
 
-在仓库根目录运行。首次检索前，如果本地没有快照索引，用 PowerShell 7.5+ 从已提交的单页快照离线重建，不访问 Wiki：
+在仓库根目录运行。PowerShell 7.5+ 通过原生读取器使用官方 simdjson（固定版本 3.12.3）扫描快照。首次需要 GNU C++17 编译器（g++，也可用 CXX 指定）以及准备固定源码：
 
 ```powershell
-if (!(Test-Path data/prts/index.json)) { pwsh -NoProfile -File tools/prts-kb/rebuild-index.ps1 }
+pwsh -NoProfile -File tools/prts-kb/rebuild-index.ps1 -PrepareSimdjson
+# 已缓存源码后，重建完全离线
+pwsh -NoProfile -File tools/prts-kb/rebuild-index.ps1
 ```
 
 下面是现有检索命令，使用 Python 3.10+，无需安装依赖：
