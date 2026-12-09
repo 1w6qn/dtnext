@@ -63,14 +63,7 @@ impl ShardWorker {
                     let outcome: dtnext_rules::StandardBattleStartOutcome =
                         serde_json::from_value(pending["startOutcome"].clone())
                             .map_err(|err| ShardError::internal(err.to_string()))?;
-                    let delta = pending["startDelta"].as_str().filter(|delta| {
-                        dtnext_json::from_str::<serde_json::Value>(delta).is_ok_and(|body| {
-                            receipt::cached_delta_current(
-                                &mut player.player,
-                                &body["playerDataDelta"],
-                            )
-                        })
-                    });
+                    let delta = pending["startDelta"].as_str();
                     return self.quest_battle_start_receipt(uid, &outcome, false, delta);
                 }
                 if !stale_assist && (!settled || (same_start && start_ts.is_some())) {
@@ -223,7 +216,7 @@ impl ShardWorker {
         act24: bool,
         cached_delta: Option<&str>,
     ) -> ShardResult {
-        let part = self.quest_continuous_delta(uid, cached_delta);
+        let part = self.quest_reply_delta(uid, cached_delta);
         let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
         if act24 {
             return Self::tower_bytes(response::act24side_battle_start_body(

@@ -124,6 +124,9 @@ pub(super) fn cached_delta_current(
         deleted: bool,
     ) -> bool {
         if let Some(map) = patch.as_object() {
+            if !deleted && map.is_empty() && !path.is_empty() {
+                return state.get(path).as_ref() == Some(patch);
+            }
             return map.iter().all(|(key, value)| {
                 path.push(key);
                 let ok = matches_patch(state, path, value, deleted);
