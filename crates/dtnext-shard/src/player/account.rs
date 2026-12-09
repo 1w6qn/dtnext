@@ -302,7 +302,7 @@ impl PlayerWorker {
     /// 模块 #3：/user/changeResume 响应（result 恒 0 + delta）。
     pub(crate) fn change_resume_response(&mut self, resume: &str) -> ShardResult {
         dtnext_rules::change_resume(&mut self.player, resume).map_err(ShardError::from)?;
-        tracing::info!(resume = resume, "changeResume");
+        tracing::info!("changeResume");
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::change_resume_body(0, part.as_bytes())),
@@ -314,7 +314,7 @@ impl PlayerWorker {
     pub(crate) fn bind_nick_name_response(&mut self, nick_name: &str) -> ShardResult {
         let result =
             dtnext_rules::bind_nick_name(&mut self.player, nick_name).map_err(ShardError::from)?;
-        tracing::info!(result = result, nick_name = nick_name, "bindNickName");
+        tracing::info!(result, "bindNickName");
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::bind_nick_name_body(result, part.as_bytes())),
@@ -342,7 +342,7 @@ impl PlayerWorker {
             nick_name,
         )
         .map_err(ShardError::from)?;
-        tracing::info!(item_id = item_id, nick_name = nick_name, "useRenameCard");
+        tracing::info!(item_id, result = outcome.result, "useRenameCard");
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::use_rename_card_body(
