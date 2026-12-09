@@ -377,9 +377,7 @@ async fn create_checkout(
     if !tokenized(&req.request_id, 64) || !tokenized(&req.good_id, 100) || uid_shard > 0xffff {
         return Err(bad_request());
     }
-    let (Some(merchant), Some(cents)) =
-        (gateway.get(&req.channel), gateway.prices.get(&req.store_id))
-    else {
+    let Some(merchant) = gateway.get(&req.channel) else {
         return Err(bad_request());
     };
     let checkout_now = now();
@@ -391,7 +389,7 @@ async fn create_checkout(
             uid: uid.to_string(),
             store_id: req.store_id,
             good_id: req.good_id,
-            cents: *cents,
+            configured_cents: gateway.prices.get(&req.store_id).copied(),
             order_id: format!("{uid_shard:04x}{}", random_hex::<14>()),
             checkout_now,
             external: ExternalPayOrder {
