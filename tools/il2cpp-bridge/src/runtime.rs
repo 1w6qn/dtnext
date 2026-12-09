@@ -1680,12 +1680,6 @@ impl Host for RuntimeHost {
     }
 }
 
-/// 十六进制编码供调试输出使用。
-#[allow(dead_code)]
-pub(crate) fn debug_bytes(bytes: &[u8]) -> String {
-    hex_encode(bytes)
-}
-
 // ---- trace hook（拦截任意静态方法的前 4 个参数）----------------------------
 
 /// `attach()` 之后解析出的 API 表；没有 attach 过时为 `None`。

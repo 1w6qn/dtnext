@@ -237,7 +237,7 @@ pub use mood::{
     active_buffs, apply_dorm_mood_exchange, apply_room_ap_cost_projection, buff_group_key,
     classify_dorm_scope, headcount_relief, normalize_room_type, parse_control_dorm_points,
     parse_mood_cost_points, parse_mood_eliminate, parse_room_wide_relief_points, parse_vup_values,
-    points_to_scale, recompute_char_scales, recompute_char_scales_at, recompute_control_projection,
+    points_to_scale, recompute_char_scales_at, recompute_control_projection,
     split_dorm_buffs, sum_by_group_max, work_consumes, ActiveBuff, ControlProjection,
     DormBuffEntry, DormBuffSplit, DormScope, MoodOutcome, DORM_BASE_POINTS,
     DORM_PER_COMFORT_POINTS, DORM_PER_LEVEL_POINTS, MAX_AP, WORK_BASE_SCALE,
@@ -351,7 +351,7 @@ pub use template_shop::{
     TemplateShopTables,
 };
 pub use trading::{
-    accelerate_order, accrue_trading, accrue_trading_with_package, change_sale_solution,
+    accelerate_order, accrue_trading_with_package, change_sale_solution,
     change_strategy, delete_order, delivery_batch, delivery_order, load_trading_constants,
     refresh_trading_timeline,
     settle_sale, AccelerateOutcome, Bundle, DeleteOrderOutcome, DeliveryOutcome,

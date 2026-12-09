@@ -3,6 +3,7 @@ use super::exploration::{
     HIDE_BATTLE,
 };
 use super::*;
+use super::content::stage_pool;
 
 // 移动开战与战斗结算（切片 177）
 // ---------------------------------------------------------------------------
@@ -2106,24 +2107,6 @@ fn pick_battle_stage(
         return Err(RuleError::bad_request("该战斗关卡池没有启用的候选"));
     };
     Ok(pool[index].clone())
-}
-
-/// 内容包 Stages 的 Key 向量按前缀过滤（保持内容包顺序）。
-fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(list) = detail.list("Stages") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else { continue };
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
-        if key.starts_with(prefix) {
-            out.push(key.to_string());
-        }
-    }
-    out
 }
 
 /// 顶层 battleId：官方是 UUID 文本；本实现用 (now,theme,层,坐标) 的确定性哈希，

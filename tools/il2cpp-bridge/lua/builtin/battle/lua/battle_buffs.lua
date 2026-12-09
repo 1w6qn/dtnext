@@ -122,7 +122,6 @@ local function snapshot(c)
   if #brief>0 then s.preview=table.concat(brief,'  ·  ') end
   return s
 end
-function M:configure() end
 function M:enable() self.enabled=true;self.error=nil end
 function M:disable()
   self.enabled=false;self.controller=nil;self.data=nil;self.untilTime=nil

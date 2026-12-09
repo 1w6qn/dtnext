@@ -252,11 +252,11 @@ impl<'a> RuntimeView<'a> {
         &self.modules
     }
 
-    /// 方法的本地代码 RVA（`methodPointers[row-1]`）。
-    ///
-    /// `method_index` 是 `Metadata::methods()` 里的全局下标；映射方式是按声明类型的
-    /// 镜像序号选模块，再用方法 token 的低 24 位当模块内行号。
-    pub fn method_pointer(&self, metadata: &Metadata, method_index: usize) -> Option<u32> {
+    fn method_module_row(
+        &self,
+        metadata: &Metadata,
+        method_index: usize,
+    ) -> Option<(&CodeGenModule, u32)> {
         let method = metadata.methods().get(method_index)?;
         if method.declaring_type < 0 {
             return None;
@@ -274,6 +274,15 @@ impl<'a> RuntimeView<'a> {
         if row == 0 || row > module.method_pointer_count {
             return None;
         }
+        Some((module, row))
+    }
+
+    /// 方法的本地代码 RVA（`methodPointers[row-1]`）。
+    ///
+    /// `method_index` 是 `Metadata::methods()` 里的全局下标；映射方式是按声明类型的
+    /// 镜像序号选模块，再用方法 token 的低 24 位当模块内行号。
+    pub fn method_pointer(&self, metadata: &Metadata, method_index: usize) -> Option<u32> {
+        let (module, row) = self.method_module_row(metadata, method_index)?;
         let slot = module
             .method_pointers_rva
             .checked_add((row - 1).checked_mul(8)?)?;
@@ -284,23 +293,7 @@ impl<'a> RuntimeView<'a> {
     /// 方法对应的 invoker 函数 RVA（通过模块的 `invokerIndices` + 代码注册表）。
     pub fn invoker_pointer(&self, metadata: &Metadata, method_index: usize) -> Option<u32> {
         let code = self.code.as_ref()?;
-        let method = metadata.methods().get(method_index)?;
-        if method.declaring_type < 0 {
-            return None;
-        }
-        let image_pos = metadata.images().iter().position(|img| {
-            let start = img.type_start;
-            method.declaring_type >= start
-                && (method.declaring_type - start) < img.type_count as i32
-        })?;
-        let module = self
-            .modules
-            .iter()
-            .find(|m| m.image_index == Some(image_pos))?;
-        let row = method.token & 0x00ff_ffff;
-        if row == 0 || row > module.method_pointer_count {
-            return None;
-        }
+        let (module, row) = self.method_module_row(metadata, method_index)?;
         let invoker_index_rva = module
             .invoker_indices_rva?
             .checked_add((row - 1).checked_mul(4)?)?;

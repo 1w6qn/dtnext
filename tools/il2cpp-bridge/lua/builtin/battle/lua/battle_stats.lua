@@ -235,7 +235,6 @@ function M:modifier(logger,m,at)
   s[field]=s[field]+n
   if not record(row[field],n,at) then s.missingTiming=s.missingTiming+1 end
 end
-function M:configure() end
 function M:enable()
   if self.enabled then return end
   self.enabled=true;self.error=nil

@@ -17,8 +17,6 @@
 //! 商品数据源是 `data/shop/*.json` 静态售卖表（与只读列表端点同一份）。限定商店（LMTGS）
 //! 例外：商品按当期 LIMITED 池运行时生成（`limited_shop`），购买与列表共用同一份清单。
 
-#[allow(dead_code)]
-
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -92,18 +90,6 @@ fn item_type_of(package: Option<&Package>, item_id: &str) -> Option<String> {
     package.enum_name(ITEM_TYPE_ENUM, ty).map(str::to_string)
 }
 
-/// 当前持有量（status 字段 / consumable / inventory 三分支，与 item::deduct 同口径）。
-fn balance(state: &mut PlayerState, ty: &str, item_id: &str) -> i64 {
-    if let Some(field) = status_field(ty) {
-        return state.get_i64(&["status", field]).unwrap_or(0);
-    }
-    if is_consumable_type(ty) {
-        let path = ["consumable", item_id, "", "count"];
-        return state.get_i64(&path).unwrap_or(0);
-    }
-    state.inventory_count(item_id)
-}
-
 /// 扣费：余额不足返回 false（业务拒绝，不写存档）；足够则按同一来源扣减。
 fn charge(
     state: &mut PlayerState,
@@ -130,7 +116,10 @@ fn charge(
             if is_consumable_type(ty) {
                 return charge_consumable(state, now, id, None, amount);
             }
-            let held = balance(state, ty, id);
+            // Consumables were handled above; remaining balances are scalar status or inventory.
+            let held = status_field(ty)
+                .map(|field| state.get_i64(&["status", field]).unwrap_or(0))
+                .unwrap_or_else(|| state.inventory_count(id));
             if held < amount {
                 return Ok(false);
             }

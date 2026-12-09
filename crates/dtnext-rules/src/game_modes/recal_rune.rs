@@ -310,9 +310,6 @@ fn pending_context(state: &mut PlayerState) -> Result<(String, String, Vec<Strin
 // 端点
 // ---------------------------------------------------------------------------
 
-/// /recalRune/battleStart 结果（响应额外字段只有 result/battleId，固定值由调用方给）。
-pub struct RecalBattleStart;
-
 /// /recalRune/battleFinish 的结算结果。
 #[derive(Debug, Clone)]
 pub struct RecalBattleFinish {

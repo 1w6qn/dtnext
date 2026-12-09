@@ -37,7 +37,7 @@ use serde_json::{Map, Value, json};
 
 use crate::RuleError;
 use super::common::{default_ending, mode_id};
-use super::{RLV2_DETAILS, RLV2_MODULES, RLV2_TABLE};
+use super::{RLV2_DETAILS, RLV2_TABLE};
 
 /// 通过层数档位分（下标 = 通过层数，>7 按 7 截取）。rogue_6 第 1 档为 40（参考实现实测）。
 const ZONE_SCORES: [i64; 8] = [0, 30, 80, 150, 270, 400, 550, 650];
@@ -911,10 +911,6 @@ fn no_run() -> RuleError {
 fn invalid() -> RuleError {
     RuleError::bad_request("结算数据无效")
 }
-
-// RLV2_MODULES 暂未使用（vision/上限读取在 rlv2.rs 侧），保留常量便于阶段 2 增补。
-#[allow(dead_code)]
-const _RLV2_MODULES: &str = RLV2_MODULES;
 
 // ---------------------------------------------------------------------------
 // 阶段 2：结算摘要（battleFinish 失败/终战、giveUpGame 写 GAME_SETTLE 用）

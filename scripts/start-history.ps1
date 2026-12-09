@@ -14,6 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'lib/ClientLaunch.psm1') -Scope Local
+. (Join-Path $PSScriptRoot 'lib/desktop/runtime-checks.ps1')
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not ($List -or $CheckActivity -or $EnterActivity -or $VerifyActivityService)) {
     $gpui = @{ History = $true }
@@ -123,17 +124,9 @@ if ($GameDir -ne (Resolve-Path -LiteralPath $install.gameDir).Path) { throw '游
 }
 
 function Assert-Client($Plan) {
-    # PE ProductVersion 是 Unity 版本。仅识别已知 PC PlayerSettings 布局，未知布局拒绝猜测。
-    $path = Join-Path $GameDir 'Arknights_Data/globalgamemanagers'
-    if ((Get-Item -LiteralPath $path).Length -gt 16MB) { throw '无法识别客户端版本。' }
-    $raw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($path))
-    $versions = @([regex]::Matches($raw,
-        '\x01\x00\x01\x01\x01\x00\x00\x00(?<len>[\x05-\x10])\x00\x00\x00(?<ver>[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5})\x00*\x01\x00\x00\x00') |
-        Where-Object { $_.Groups['ver'].Length -eq [int][char]$_.Groups['len'].Value } |
-        ForEach-Object { $_.Groups['ver'].Value } | Sort-Object -Unique)
-    if ($versions.Count -ne 1) { throw '无法从此客户端识别唯一版本；未切换。' }
-    if ($versions[0] -cne $Plan.assets.clientVersion) {
-        throw "此期需要客户端 $($Plan.assets.clientVersion)，当前为 $($versions[0])。不会自动更新或降级。"
+    $version = Get-DesktopClientVersion $GameDir
+    if ($version -cne $Plan.assets.clientVersion) {
+        throw "此期需要客户端 $($Plan.assets.clientVersion)，当前为 $($version)。不会自动更新或降级。"
     }
 }
 

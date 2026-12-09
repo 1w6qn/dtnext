@@ -759,6 +759,9 @@ def write_doc_index(index: dict, config: dict) -> None:
 def cmd_index(args: argparse.Namespace) -> int:
     config = load_config()
     index = load_index()
+    if not index.get("pages"):
+        eprint("缺少本地索引。请先运行 pwsh -File tools/prts-kb/rebuild-index.ps1 从快照重建；现有文档未修改。")
+        return 2
     write_doc_index(index, config)
     print(f"已生成 {DOC_INDEX.relative_to(ROOT)}")
     return 0

@@ -7,7 +7,7 @@ param(
     [switch]$ServiceOnly,
     [switch]$EnableSaveImport,
     [string]$GameDir,
-    [string]$SeedSave = 'D:/develop/DoctorateTs/data/user/databases/1.json',
+    [string]$SeedSave,
     [string]$Package,
     [string]$VoucherPath,
     [string]$AutoChessRegulationPath,
@@ -70,7 +70,6 @@ if (-not $install.originalSha256 -or
     (Get-ClientFileHash (Join-Path $GameDir 'd3dcompiler_47_orig.dll')) -ne $install.originalSha256) {
     throw '客户端原始转发 DLL 与安装记录不符，拒绝启动未确认的客户端。'
 }
-if ($EnableSaveImport -and -not $PSBoundParameters.ContainsKey('SeedSave')) { $SeedSave = $null }
 $seedConfig = if ($SeedSave) { 'seed_save = ' + (Toml-String (Resolve-Path -LiteralPath $SeedSave).Path) }
 $customContentConfig = if ($CustomContent) {
     'custom_content_path = ' + (Toml-String (Resolve-Path -LiteralPath $CustomContent).Path)

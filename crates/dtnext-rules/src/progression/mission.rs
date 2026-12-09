@@ -39,6 +39,7 @@ use serde_json::{json, Map, Value};
 
 use crate::grant::{merge_items, RewardBundle};
 use crate::{GrantedItem, RuleError};
+use super::str_list;
 
 #[path = "mission_rewards_v2.rs"]
 mod mission_rewards_v2;
@@ -368,16 +369,6 @@ fn enum_name(pkg: &Package, enum_name: &str, value: i64) -> String {
     pkg.enum_name(enum_name, value)
         .unwrap_or("NONE")
         .to_string()
-}
-
-fn str_list(rec: &Record<'_>, name: &str) -> Vec<String> {
-    let Some(list) = rec.list(name) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|i| list.str(i))
-        .map(str::to_string)
-        .collect()
 }
 
 fn rewards_of(pkg: &Package, rec: &Record<'_>) -> Vec<RewardBundle> {

@@ -1129,15 +1129,7 @@ pub(crate) fn apply_trade_limit_projection(
 /// serde_json 克隆/重建约 15-25µs/间，而绝大多数 tick 只推进 processPoint 与
 /// lastUpdateTime。只有真的需要生成新订单（进度到阈值且库存未满）时才回落到
 /// 对象级慢路径，最终状态与旧实现一致。
-pub fn accrue_trading(
-    state: &mut PlayerState,
-    constants: &TradingConstants,
-    now: i64,
-) -> Result<TradingAccrual, RuleError> {
-    accrue_trading_with_package(state, constants, None, now)
-}
-
-/// 带内容包的贸易推进入口：生成订单时可读取特殊订单技能。
+/// 生成订单时可从内容包读取特殊订单技能。
 pub fn accrue_trading_with_package(
     state: &mut PlayerState,
     constants: &TradingConstants,

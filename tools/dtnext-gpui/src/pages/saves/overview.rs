@@ -1162,16 +1162,6 @@ impl Desktop {
                                 },
                             ))
                             .child(picker(
-                                "operator-phase",
-                                format!("精英：{} ▾", match lib.operator_phase {
-                                    Some(0) => "未精英", Some(1) => "精英一", Some(2) => "精英二", _ => "全部",
-                                }),
-                                [(None, "全部"), (Some(0), "未精英"), (Some(1), "精英一"), (Some(2), "精英二")]
-                                    .map(|(phase, title)| (phase, title.to_owned())).into(),
-                                lib.operator_phase, cx,
-                                |lib, value| { lib.operator_phase = value; lib.operator_page = 0; },
-                            ))
-                            .child(picker(
                                 "operator-subprofession",
                                 format!(
                                     "子职业：{} ▾",
@@ -1187,16 +1177,6 @@ impl Desktop {
                                     lib.branch = key;
                                     lib.operator_page = 0;
                                 },
-                            ))
-                            .child(picker(
-                                "operator-phase",
-                                format!("精英：{} ▾", match lib.operator_phase {
-                                    Some(0) => "未精英", Some(1) => "精英一", Some(2) => "精英二", _ => "全部",
-                                }),
-                                [(None, "全部"), (Some(0), "未精英"), (Some(1), "精英一"), (Some(2), "精英二")]
-                                    .map(|(phase, title)| (phase, title.to_owned())).into(),
-                                lib.operator_phase, cx,
-                                |lib, value| { lib.operator_phase = value; lib.operator_page = 0; },
                             ))
                             .child(picker(
                                 "operator-sort",

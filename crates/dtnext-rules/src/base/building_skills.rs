@@ -183,23 +183,24 @@ fn room_type_matches(flags: i64, room_type: &str) -> bool {
     flags == flag || flags & flag != 0
 }
 
+const ROOM_TYPES: &[(i64, &str)] = &[
+    (1, "CONTROL"),
+    (2, "POWER"),
+    (4, "MANUFACTURE"),
+    (8, "SHOP"),
+    (16, "DORMITORY"),
+    (32, "MEETING"),
+    (64, "HIRE"),
+    (128, "ELEVATOR"),
+    (256, "CORRIDOR"),
+    (512, "TRADING"),
+    (1024, "WORKSHOP"),
+    (2048, "TRAINING"),
+    (4096, "PRIVATE"),
+    (8192, "RECYCLE"),
+];
+
 pub fn room_flag_of(room_type: &str) -> Option<i64> {
-    const ROOM_TYPES: &[(i64, &str)] = &[
-        (1, "CONTROL"),
-        (2, "POWER"),
-        (4, "MANUFACTURE"),
-        (8, "SHOP"),
-        (16, "DORMITORY"),
-        (32, "MEETING"),
-        (64, "HIRE"),
-        (128, "ELEVATOR"),
-        (256, "CORRIDOR"),
-        (512, "TRADING"),
-        (1024, "WORKSHOP"),
-        (2048, "TRAINING"),
-        (4096, "PRIVATE"),
-        (8192, "RECYCLE"),
-    ];
     ROOM_TYPES
         .iter()
         .find(|(_, name)| *name == room_type)
@@ -218,22 +219,6 @@ pub fn normalize_room_type(raw: &str) -> String {
 }
 
 fn room_type_of_flag(flag: i64) -> Option<&'static str> {
-    const ROOM_TYPES: &[(i64, &str)] = &[
-        (1, "CONTROL"),
-        (2, "POWER"),
-        (4, "MANUFACTURE"),
-        (8, "SHOP"),
-        (16, "DORMITORY"),
-        (32, "MEETING"),
-        (64, "HIRE"),
-        (128, "ELEVATOR"),
-        (256, "CORRIDOR"),
-        (512, "TRADING"),
-        (1024, "WORKSHOP"),
-        (2048, "TRAINING"),
-        (4096, "PRIVATE"),
-        (8192, "RECYCLE"),
-    ];
     ROOM_TYPES
         .iter()
         .find(|(value, _)| *value == flag)

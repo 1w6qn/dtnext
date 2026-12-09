@@ -16,3 +16,14 @@ pub mod sp_char;
 pub mod special_operator;
 pub mod story_collection;
 pub mod story_review;
+
+/// Read an ordered content string vector; missing fields and non-string entries are skipped.
+fn str_list(record: &dtnext_data::Record<'_>, name: &str) -> Vec<String> {
+    let Some(list) = record.list(name) else {
+        return Vec::new();
+    };
+    (0..list.len())
+        .filter_map(|i| list.str(i))
+        .map(str::to_string)
+        .collect()
+}

@@ -18,7 +18,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.
 
 省略 `-Package` 时优先使用 `data/resources/current.json` 指向的已发布内容包及配套配置。没有发布时从 `data/pkg` 选择最近修改的内容包。显式指定 `-Package` 可使用独立内容包。
 
-原私服入口 `pwsh -NoProfile -File scripts/start-client-service.ps1` 仍可用，但它带有本机默认种子路径；换环境时显式传入 `-SeedSave`，不要依赖该路径。
+内部私服脚本 `pwsh -NoProfile -File scripts/start-client-service.ps1` 仍可用。未指定 `-SeedSave` 时，新建档使用内置初始进度；仅在需要导入指定进度时显式传入种子，不会自动读取其它仓库的个人存档。
 
 ## 游戏内切换与恢复官服
 
@@ -36,7 +36,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 
 | 参数 | 用途 |
 | --- | --- |
-| `SeedSave`、`Package` | 玩家种子和内容包。未指定包时优先使用当前资源发布，缺少发布时从 `data/pkg` 选择 |
+| `SeedSave`、`Package` | 可选玩家种子和内容包；省略种子时，新建档使用内置初始进度。未指定包时优先使用当前资源发布，缺少发布时从 `data/pkg` 选择 |
 | `CustomContent` | 为本机私服加载[自定义干员、关卡和剧情](data/01-tables.md#自定义内容)，使用配套客户端资产 |
 | `VoucherPath` | 凭证配置源文件，在新配置库首次导入。调试自定义凭证时可与显式 `Package` 一起使用，当前资源发布会覆盖发布中同名的配置 |
 | `WorkDir` | 隔离目录，默认 `run/client-service`；切换到另一份存档时使用新目录 |
@@ -45,7 +45,7 @@ pwsh -NoProfile -File scripts/start-client.ps1 -Mode Official
 | `ServiceOnly` | 只启动隔离服务的游戏 API 和管理面，用于准备场景夹具 |
 | `FrozenTime` | 固定隔离服务的时间，传 Unix 秒。核对历史开放窗口时同时指定新的 `WorkDir` 和对应种子。 |
 | `AutoChessRegulationPath` | 传给 `start-client-service.ps1` 的可选 V3_1 活动表 JSON。当发布包未映射规程活动结构时，只补充服务器的规程数据，不替换客户端资源或旧盟约数据。 |
-| `EnableSaveImport` | 开启管理面的[存档导入](data/02-player-state.md#官服存档导入)。未传 `SeedSave` 时使用内置初始存档 |
+| `EnableSaveImport` | 开启管理面的[存档导入](data/02-player-state.md#官服存档导入)。未传 `SeedSave` 时，新建档使用内置初始进度 |
 | `GameDir`、`InstallStatePath` | 匹配的游戏目录与桥安装状态 |
 | `BuildTargetDir` | 构建输出，默认 `target/client-service-build` |
 | `SkipBuild`、`ServerExe`、`BridgeDll`、`BridgeExe` | 复用指定产物 |

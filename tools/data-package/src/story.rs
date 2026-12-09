@@ -119,21 +119,22 @@ impl Inventory {
             read_local(&root, &base_path, MAX_MANIFEST).context("无法读取游戏安装资源清单")?;
         let factory: Manifest =
             dtnext_json::from_slice(&base_bytes).context("游戏安装资源清单格式无效")?;
-        let (manifest_path, manifest_bytes, active, prefer_hot) = match hot_path.symlink_metadata()
+        let (manifest_path, manifest_bytes, hot_manifest) = match hot_path.symlink_metadata()
         {
             Ok(_) => {
                 let bytes =
                     read_local(&root, &hot_path, MAX_MANIFEST).context("无法读取热更新资源清单")?;
                 let list: Manifest =
                     dtnext_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
-                (hot_path, bytes, list, true)
+                (hot_path, bytes, Some(list))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let list: Manifest = dtnext_json::from_slice(&base_bytes)?;
-                (base_path, base_bytes, list, false)
+                (base_path, base_bytes, None)
             }
             Err(error) => return Err(error.into()),
         };
+        let prefer_hot = hot_manifest.is_some();
+        let active = hot_manifest.as_ref().unwrap_or(&factory);
         let factory: BTreeMap<_, _> = factory
             .ab_infos
             .iter()
@@ -194,7 +195,7 @@ impl Inventory {
             root,
             manifest_path,
             manifest_bytes,
-            version_id: active.version_id,
+            version_id: active.version_id.clone(),
             bundles,
             missing_bundles,
         })

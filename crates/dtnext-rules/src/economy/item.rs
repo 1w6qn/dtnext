@@ -6,7 +6,6 @@
 //! - AP_SUPPLY 按 ApSupplies.Ap 折算理智，先计自然恢复，再校验 ApBuyThreshold；
 //! - 公开入口成功后才提交隔离状态，失败不留下扣物品或部分发奖。
 
-use std::collections::HashMap;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -543,6 +542,3 @@ pub fn item_type_name(pkg: &Package, item_id: &str) -> Option<String> {
 pub fn pack_rewards(pkg: &Package, item_id: &str, uses: i64) -> Vec<GrantedItem> {
     pack_content(pkg, item_id, uses).unwrap_or_default()
 }
-
-#[allow(dead_code)]
-type Map = HashMap<String, i64>;

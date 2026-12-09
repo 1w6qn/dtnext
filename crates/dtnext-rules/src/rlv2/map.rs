@@ -23,6 +23,7 @@ use dtnext_data::{Package, Record};
 use serde_json::{Map, Value, json};
 
 use crate::RuleError;
+use super::content::stage_pool;
 use super::event_kind::*;
 use super::pools::{PoolKind, RunPoolConfig};
 use super::{RLV2_DETAILS, RLV2_TABLE};
@@ -833,24 +834,6 @@ impl Grid {
         zones.insert(self.key.clone(), Value::Object(zone));
         json!({ "zones": zones })
     }
-}
-
-/// 内容包 Stages 的 Key 向量按前缀过滤（保持内容包顺序，禁止排序）。
-fn stage_pool(detail: &Record<'_>, prefix: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let Some(list) = detail.list("Stages") else {
-        return out;
-    };
-    for i in 0..list.len() {
-        let Some(entry) = list.table(i) else { continue };
-        let Some(key) = entry.str("Key") else {
-            continue;
-        };
-        if key.starts_with(prefix) {
-            out.push(key.to_string());
-        }
-    }
-    out
 }
 
 fn pick_stage(rng: &mut Rng, pool: &[String]) -> Option<String> {

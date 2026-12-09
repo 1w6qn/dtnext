@@ -4,10 +4,7 @@ param([string]$Reference = $env:ARKNIGHTS_REF, [switch]$Check)
 . (Join-Path $PSScriptRoot 'env.ps1')
 $proj = Split-Path -Parent $PSScriptRoot
 Set-Location $proj
-if (-not $Reference) {
-  $Reference = 'D:\develop\DoctorateTs\reference\arknights-2.7.71-csharp'
-}
-if (-not (Test-Path $Reference)) {
+if ([string]::IsNullOrWhiteSpace($Reference) -or -not (Test-Path -LiteralPath $Reference -PathType Container)) {
   Write-Error "reference tree not found: $Reference (pass -Reference or set `$env:ARKNIGHTS_REF)"
   exit 2
 }

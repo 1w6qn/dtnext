@@ -10,7 +10,7 @@
 #   is defined on cache hits.
 #
 # Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench-multi.ps1
+#   pwsh -NoProfile -File scripts/bench-multi.ps1 -SeedSave "<test-player.json>"
 #   ... -Players 500 -Warmup 5 -Duration 10 -Connections 64
 #   ... -Mix config/bench/building-mixed.json -ThresholdMs 20 -BuildingThresholdMs 20
 #   ... -Mix config/bench/building-realtime.json -RealTime -Rate 1000
@@ -26,7 +26,7 @@ param(
     [int]$MaxPlayersPerShard = 512,
     [int]$ThresholdMs = 20,
     [int]$BuildingThresholdMs = 20,
-    [string]$SeedSave = "D:/develop/DoctorateTs/data/user/databases/1.json",
+    [string]$SeedSave,
     [string]$LogDir = "tmp/logs-bench-multi",
     [string]$Mix = "config/bench/account-sync.json",
     [switch]$RealTime,
@@ -40,7 +40,7 @@ Set-Location $root
 if (-not (Test-Path $Exe)) { throw "server exe not found: $Exe" }
 if (-not (Test-Path $BenchExe)) { throw "bench exe not found: $BenchExe" }
 if (-not (Test-Path $Mix)) { throw "mix spec not found: $Mix" }
-if (-not (Test-Path $SeedSave)) { throw "seed save not found: $SeedSave" }
+if ([string]::IsNullOrWhiteSpace($SeedSave) -or -not (Test-Path -LiteralPath $SeedSave -PathType Leaf)) { throw 'Pass -SeedSave with an explicit disposable test save; no personal save is selected automatically.' }
 $mixRequests = @((Get-Content -Raw -Encoding UTF8 -LiteralPath $Mix | ConvertFrom-Json).requests)
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 Get-ChildItem $LogDir -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue | Out-Null

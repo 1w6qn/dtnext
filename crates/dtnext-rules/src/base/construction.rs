@@ -952,22 +952,12 @@ pub struct UpgradeOutcome {
     /// 请求后的实际等级（被拒绝时为当前等级）。
     pub level: i64,
 }
-pub fn upgrade_room(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, target_level: i64) -> Result<UpgradeOutcome, RuleError> {
-    upgrade_room_inner(state, package, now, room_slot_id, target_level, true)
-}
-
-#[doc(hidden)]
-pub fn replay_pre_lifecycle_upgrade_room(state: &mut PlayerState, package: Option<&Package>, now: i64, room_slot_id: &str, target_level: i64) -> Result<UpgradeOutcome, RuleError> {
-    upgrade_room_inner(state, package, now, room_slot_id, target_level, false)
-}
-
-fn upgrade_room_inner(
+pub fn upgrade_room(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     room_slot_id: &str,
     target_level: i64,
-    strict: bool,
 ) -> Result<UpgradeOutcome, RuleError> {
     let slots = slots(state);
     let Some(slot) = slots.get(room_slot_id).and_then(Value::as_object) else {
@@ -988,7 +978,7 @@ fn upgrade_room_inner(
         .and_then(Value::as_i64)
         .unwrap_or(1)
         .max(1);
-    if strict && slot["state"].as_i64() != Some(2) {
+    if slot["state"].as_i64() != Some(2) {
         return Ok(UpgradeOutcome {
             upgraded: false, reject: Some(UpgradeReject::NotBuilt), level: current_level,
         });
@@ -1041,7 +1031,7 @@ fn upgrade_room_inner(
             level: current_level,
         });
     };
-    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, strict.then(|| count_room_id(&slots, &room_id, None))) {
+    if !unlock_satisfied(&slots, package, &phase.unlock_cond_id, Some(count_room_id(&slots, &room_id, None))) {
         tracing::warn!(
             slot = room_slot_id,
             room = room_id,
@@ -1096,14 +1086,10 @@ fn upgrade_room_inner(
     apply_cost(state, package, now, &phase.build_cost)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "level"], target)?;
     state.set_i64(&["building", "roomSlots", room_slot_id, "state"], 1)?;
-    if strict {
-        state.set_i64(
-            &["building", "roomSlots", room_slot_id, "completeConstructTime"],
-            now.saturating_add(phase.build_cost.time.max(1)),
-        )?;
-    } else {
-        touch_max_level(state, &room_id, target)?;
-    }
+    state.set_i64(
+        &["building", "roomSlots", room_slot_id, "completeConstructTime"],
+        now.saturating_add(phase.build_cost.time.max(1)),
+    )?;
     tracing::info!(
         slot = room_slot_id,
         room = room_id,
