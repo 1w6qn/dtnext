@@ -20,3 +20,4 @@ clap = { workspace = true }
 serde_json = { workspace = true }
 dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-rules = { path = "../../crates/dtnext-rules", optional = true }
+sha2 = { workspace = true }

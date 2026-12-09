@@ -31,13 +31,23 @@ local function list(rows,cap,convert,quality,key)
   end
   return result
 end
+local function knownSoloMode(mode)
+  if mode=='mode_single_funny' then return true end
+  local index=type(mode)=='string' and mode:match('^mode_single_(%d+)$')
+  local n=index and tonumber(index)
+  return n and n>=1 and n<=20 and tostring(n)==index
+end
 local function scope(center)
   local service=(DTNEXT_PLUGINS or {})['local-service']
   return center and service and service.localLicense==true and service.phase=='synced'
     and type(service.endpoint)=='string' and service.endpoint:match('^http://127%.0%.0%.1:%d+$')
-    and S.localSession() and flag(center,'isMultiPlayerBattle')==false
+    and S.localSession() and code(center,'actId')=='act3autochess'
+    -- The native client no longer has isMultiPlayerBattle. A known solo mode
+    -- positively identifies the scope, including preparation and settlement.
+    and knownSoloMode(get(center,'modeId'))
     and flag(center,'isMultiPlayerHelp')==false and flag(center,'inObMode')==false
-    and num(center,'selfPlayerIndex')~=nil and num(center,'selfPlayerIndex')==num(center,'playerViewIndex')
+    and num(center,'selfPlayerIndex')~=nil and num(center,'selfPlayerIndex')>=0
+    and num(center,'selfPlayerIndex')%1==0 and num(center,'selfPlayerIndex')==num(center,'playerViewIndex')
 end
 local function phase(ctx) return phases[id(ctx.phase,'currentState')] end
 local function collect(ctx,round,stage)
