@@ -750,7 +750,7 @@ fn find_repo() -> Result<PathBuf> {
     let dir = here
         .ancestors()
         .chain(executable.ancestors().skip(1))
-        .find(|p| p.join("start-gui.cmd").is_file())
+        .find(|p| p.join("start-gui.vbs").is_file())
         .context("请从 DoctorateNext 仓库启动")?;
     backend::local(&path_text(dir))
 }

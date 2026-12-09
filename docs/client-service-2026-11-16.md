@@ -4,11 +4,11 @@
 
 ## 从游戏外启动
 
-桌面操作从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，用 `start-gui.cmd`。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `pwsh -NoProfile -File scripts/start-gpui.ps1 -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
+桌面操作从仓库根目录的 [start-gui.vbs](../start-gui.vbs) 进入，不打开命令行窗口。需要查看构建错误或传入调试参数时，在仓库根目录用 PowerShell 7 执行 `pwsh -NoProfile -File scripts/start-gpui.ps1`，并按需加上参数。首次构建需要 x64 MSVC Rust、VC 工具和 Windows SDK。用 `pwsh -NoProfile -File scripts/start-gpui.ps1 -BuildOnly -Offline` 可用本地缓存构建桌面程序。桌面存档、资源发布与诊断见[原生桌面控制台](gui-design.md#windows-原生桌面控制台)。
 
 可从[鹰角官网下载页](https://ak.hypergryph.com/download)安装国服 PC 游戏。GUI 打开后自动检测安装目录。检测依次查看已登记安装、运行中的游戏、鹰角启动器注册信息和常见非 C 盘路径，仅接受文件完整且主程序签名有效的安装。在「设置 → 游戏安装」可查看命中结果、重新检测或选目录；同一来源命中多个安装时不会擅自选择。
 
-通过命令行启动时先正常退出游戏，在仓库根目录使用 PowerShell 7。PC 客户端需要匹配的运行时桥与代理。指定内容包和种子存档后启动私服，也可双击 [start-private.cmd](../start-private.cmd) 将参数交给同一脚本。
+通过命令行启动时先正常退出游戏，在仓库根目录使用 PowerShell 7。PC 客户端需要匹配的运行时桥与代理。例如，指定内容包和种子存档后启动私服：
 
 ```powershell
 pwsh -NoProfile -File scripts/start-client.ps1 -Mode Private -SeedSave "<player.json>" -Package "data/pkg/<content_hash>"

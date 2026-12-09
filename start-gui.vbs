@@ -15,7 +15,8 @@ If Not fs.FileExists(bin) Then
     If Err.Number <> 0 Then Fail "Could not start PowerShell 7: " & Err.Description
     On Error GoTo 0
     If code <> 0 Or Not fs.FileExists(bin) Then
-        Fail "Could not build the desktop app. Open start-gui.cmd for build details."
+        Fail "Could not build the desktop app. Run this in PowerShell from the repository root:" & vbCrLf & _
+            "pwsh -NoProfile -File scripts/start-gpui.ps1 -BuildOnly"
     End If
 End If
 
