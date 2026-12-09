@@ -70,7 +70,7 @@ impl PayTables {
                 "读取支付商品表失败: {FILE_PRODUCTS}"
             )));
         };
-        let raw: Value = serde_json::from_slice(&bytes).map_err(|err| {
+        let raw: Value = dtnext_json::from_slice(&bytes).map_err(|err| {
             RuleError::internal(format!("解析支付商品表失败 {FILE_PRODUCTS}: {err}"))
         })?;
         Ok(Self::from_value(&raw))
@@ -81,7 +81,7 @@ impl PayTables {
         let text = std::fs::read_to_string(path).map_err(|err| {
             RuleError::internal(format!("读取支付商品表失败 {}: {err}", path.display()))
         })?;
-        let raw: Value = serde_json::from_str(&text).map_err(|err| {
+        let raw: Value = dtnext_json::from_str(&text).map_err(|err| {
             RuleError::internal(format!("解析支付商品表失败 {}: {err}", path.display()))
         })?;
         Ok(Self::from_value(&raw))

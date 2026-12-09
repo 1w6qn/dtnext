@@ -283,7 +283,7 @@ impl<'a> Tables<'a> {
             .table("range_table")
             .and_then(|table| table.json.as_ref())
             .context("内容包缺少 range_table JSON")?;
-        let ranges = serde_json::from_slice(bytes).context("读取 range_table")?;
+        let ranges = dtnext_json::from_slice(bytes).context("读取 range_table")?;
         let frames = pkg
             .root_record("favor_table", "clz_Torappu_FavorTable")
             .and_then(|table| table.list("FavorFrames"))

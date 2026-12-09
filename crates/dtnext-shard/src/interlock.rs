@@ -135,7 +135,7 @@ fn finish_reply(
     if !outcome.medals.is_empty() {
         let mut messages: Vec<serde_json::Value> = push
             .as_deref()
-            .map(serde_json::from_slice)
+            .map(dtnext_json::from_slice)
             .transpose()
             .map_err(json_error)?
             .unwrap_or_default();

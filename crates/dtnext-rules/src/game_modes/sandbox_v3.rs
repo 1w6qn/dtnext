@@ -68,7 +68,7 @@ impl Content {
             return Ok(None);
         };
         let (topics, basic, mut items) = if let Some(bytes) = &table.json {
-            let mut root: Value = serde_json::from_slice(bytes)?;
+            let mut root: Value = dtnext_json::from_slice(bytes)?;
             (
                 root["detail"]["sandboxV3TemplateData"].take(),
                 root["basicInfo"].take(),

@@ -224,7 +224,7 @@ fn serve<R: Read + Send + 'static, W: Write>(
             }
             Event::Line(line) => line,
         };
-        let message: Value = match serde_json::from_str(&line) {
+        let message: Value = match dtnext_json::from_str(&line) {
             Ok(value) => value,
             Err(err) => {
                 send(

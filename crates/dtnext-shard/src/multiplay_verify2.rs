@@ -44,7 +44,7 @@ impl ShardWorker {
                 )?;
                 if !matches!(action, Action::RecordOutcome | Action::QueryMatch) {
                     let delta: Value =
-                        serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))
+                        dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
                             .map_err(|error| ShardError::internal(error.to_string()))?;
                     response["playerDataDelta"] = delta;
                 }

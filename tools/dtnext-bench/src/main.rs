@@ -229,7 +229,7 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
     };
 
     let text = std::fs::read_to_string(path)?;
-    let spec: MixSpec = serde_json::from_str(&text)?;
+    let spec: MixSpec = dtnext_json::from_str(&text)?;
     anyhow::ensure!(!spec.requests.is_empty(), "mix spec has no requests");
     let base = args.base_url.trim_end_matches('/');
     let mut ops = Vec::with_capacity(spec.requests.len());

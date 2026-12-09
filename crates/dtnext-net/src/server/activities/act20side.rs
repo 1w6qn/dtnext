@@ -193,6 +193,6 @@ async fn exhibition_profile(state: &ServerState, uid: &str, id: &str, now: i64) 
     })
     .await?
     .ok()?;
-    let profile = serde_json::from_slice::<Value>(&result.bytes).ok()?;
+    let profile = dtnext_json::from_slice::<Value>(&result.bytes).ok()?;
     profile.is_object().then_some(profile)
 }

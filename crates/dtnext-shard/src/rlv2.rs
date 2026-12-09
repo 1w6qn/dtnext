@@ -1506,7 +1506,7 @@ pub(super) fn attach_transition_pushes(
     let Some(snapshot) = snapshot else { return Ok(reply) };
     let additions = snapshot.after(state, package);
     if additions.is_empty() { return Ok(reply) }
-    let mut body: serde_json::Value = serde_json::from_slice(&reply.bytes)
+    let mut body: serde_json::Value = dtnext_json::from_slice(&reply.bytes)
         .map_err(|e| ShardError::internal(e.to_string()))?;
     let target = body.get_mut("pushMessage").and_then(serde_json::Value::as_array_mut);
     if let Some(existing) = target {

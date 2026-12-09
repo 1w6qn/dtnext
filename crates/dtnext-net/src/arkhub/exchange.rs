@@ -292,7 +292,7 @@ async fn apply(context: &Context, uid: &str, id: &str) -> Option<Packet> {
 async fn shard(context: &Context, uid: &str, action: &'static str, args: Value) -> Option<Value> {
     let request = exchange_request(context, uid, action, args);
     let result = tokio::time::timeout(IO_TIMEOUT, request).await.ok()?.ok()?.ok()?;
-    serde_json::from_slice(&result.bytes).ok()
+    dtnext_json::from_slice(&result.bytes).ok()
 }
 
 async fn exchange_request(

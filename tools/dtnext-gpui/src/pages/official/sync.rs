@@ -88,7 +88,7 @@ impl Desktop {
                             "读取未完成。可用「刷新账号数据」查看原因；必要时重新登录。"
                         );
                         ensure!(output.stdout.len() <= 2 * 1024 * 1024, "账号摘要超过限制。");
-                        let result: Value = serde_json::from_slice(&output.stdout)?;
+                        let result: Value = dtnext_json::from_slice(&output.stdout)?;
                         ensure!(result["kind"] == "sync", "账号摘要格式无效。");
                         Ok::<_, anyhow::Error>(result)
                     })

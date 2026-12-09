@@ -48,7 +48,7 @@ struct Tier {
 
 impl PermanentCatalog {
     pub(super) fn load(document: &Document) -> Result<Self, RuleError> {
-        let catalog: Self = serde_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
+        let catalog: Self = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
         if catalog.sources.is_empty()
             || !catalog.sources.iter().all(|source| valid_text(source))
             || catalog.available_from <= 0

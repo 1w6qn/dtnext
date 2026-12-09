@@ -75,7 +75,7 @@ impl Default for Request {
 impl Request {
     /// 从一行 JSON 解析；指针字段接受字符串（`"0x..."`）或整数。
     pub fn from_line(line: &str) -> Result<Request> {
-        let value: serde_json::Value = serde_json::from_str(line).context("请求不是合法 JSON")?;
+        let value: serde_json::Value = dtnext_json::from_str(line).context("请求不是合法 JSON")?;
         Self::from_value(value)
     }
 

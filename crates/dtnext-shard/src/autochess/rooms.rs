@@ -52,7 +52,7 @@ impl RoomJournal {
             dtnext_store::AuxStore::open(&log_dir.join("autochess-rooms.redb"), 8 * 1024 * 1024)?;
         let mut switches = BTreeMap::new();
         for (key, bytes) in store.aux_scan(SINGLE_SWITCH)? {
-            switches.insert(key[SINGLE_SWITCH.len()..].to_owned(), serde_json::from_slice(&bytes)?);
+            switches.insert(key[SINGLE_SWITCH.len()..].to_owned(), dtnext_json::from_slice(&bytes)?);
         }
         Ok(Self {
             store,
@@ -72,7 +72,7 @@ impl RoomJournal {
             .aux_get(&format!("{ROOM}{room_id}"))
             .map_err(anyhow_to_shard)?
             .map(|bytes| {
-                serde_json::from_slice(&bytes)
+                dtnext_json::from_slice(&bytes)
                     .map_err(|error| ShardError::internal(error.to_string()))
             })
             .transpose()
@@ -92,7 +92,7 @@ impl RoomJournal {
                 let next = (rows.len() > limit)
                     .then(|| rows[limit - 1].0.trim_start_matches(ROOM).to_owned());
                 let rooms = rows.into_iter().take(limit).map(|(_, bytes)| {
-                    let room: Room = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
+                    let room: Room = dtnext_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
                     Ok(room.admin_summary(now))
                 }).collect::<Result<Vec<_>, Error>>()?;
                 json!({"rooms": rooms, "nextCursor": next})

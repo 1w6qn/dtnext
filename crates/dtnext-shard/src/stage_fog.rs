@@ -61,7 +61,7 @@ impl ShardWorker {
 }
 
 pub(super) fn replay(state: &mut PlayerState, payload: &[u8]) -> anyhow::Result<()> {
-    let receipt: UnlockReceipt = serde_json::from_slice(payload)?;
+    let receipt: UnlockReceipt = dtnext_json::from_slice(payload)?;
     let mut staged = state.fork();
     receipt.apply(&mut staged)?;
     *state = staged;

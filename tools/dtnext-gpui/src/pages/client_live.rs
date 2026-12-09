@@ -99,7 +99,7 @@ impl Desktop {
                         let mut cmd = backend::desktop_script(&repo, "gpui/client-live.ps1").ok()?;
                         let out = cmd.arg("-ConnectionOnly").arg("-GameDir").arg(path).output().ok()?;
                         if !out.status.success() || out.stdout.len() > 16384 { return None; }
-                        let state: Snapshot = serde_json::from_slice(&out.stdout).ok()?;
+                        let state: Snapshot = dtnext_json::from_slice(&out.stdout).ok()?;
                         (state.schema == 1).then_some(state)
                     }).await;
                     let Ok(keep) = weak.update(cx, |ui, cx| {

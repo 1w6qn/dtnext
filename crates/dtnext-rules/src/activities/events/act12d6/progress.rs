@@ -45,7 +45,7 @@ struct Milestone {
 fn history() -> &'static History {
     static HISTORY: OnceLock<History> = OnceLock::new();
     HISTORY.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../../../data/act12d6/activity.json"))
+        dtnext_json::from_str(include_str!("../../../../../../data/act12d6/activity.json"))
             .expect("灰蕈迷境历史活动配置无效")
     })
 }

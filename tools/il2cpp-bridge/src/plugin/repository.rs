@@ -125,7 +125,7 @@ fn signed_index(origin: &Origin) -> Result<repo::Verified> {
 
 fn read_record(path: &Path, id: &str) -> Result<Installed> {
     metadata(path, false)?;
-    let state: Installed = serde_json::from_slice(&read(path, RECORD_LIMIT)?)?;
+    let state: Installed = dtnext_json::from_slice(&read(path, RECORD_LIMIT)?)?;
     state.validate(id)?;
     Ok(state)
 }
@@ -159,7 +159,7 @@ fn read_snapshot(store: &Path) -> Result<Option<Store>> {
         result => result?,
     };
     metadata(&path, false)?;
-    let state: Store = serde_json::from_slice(&read(&path, STORE_LIMIT)?)?;
+    let state: Store = dtnext_json::from_slice(&read(&path, STORE_LIMIT)?)?;
     ensure!(state.format == 1, "unknown plugin store format");
     ensure!(
         state.packages.len() <= MAX_PACKAGES,
@@ -403,7 +403,7 @@ fn fetch_record(
         r.bytes,
     )?;
     r.verify_bytes(&artifact).map_err(anyhow::Error::msg)?;
-    let bundle: Bundle = serde_json::from_slice(&artifact).context("invalid Lua bundle")?;
+    let bundle: Bundle = dtnext_json::from_slice(&artifact).context("invalid Lua bundle")?;
     bundle.validate()?;
     bundle.check_id(&r.id)?;
     ensure!(

@@ -159,7 +159,7 @@ impl Schema {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let json: serde_json::Value = serde_json::from_slice(bytes).context("schema json")?;
+        let json: serde_json::Value = dtnext_json::from_slice(bytes).context("schema json")?;
         let version = json.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
         if version != 1 {
             bail!("unsupported schema version {version}");

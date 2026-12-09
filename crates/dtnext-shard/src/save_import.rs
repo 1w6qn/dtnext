@@ -44,7 +44,7 @@ impl ShardWorker {
         }
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         let mut input: Value =
-            serde_json::from_slice(bytes).map_err(|_| Invalid("存档 JSON 无效"))?;
+            dtnext_json::from_slice(bytes).map_err(|_| Invalid("存档 JSON 无效"))?;
         if input.get("user").is_some() {
             if input
                 .get("result")

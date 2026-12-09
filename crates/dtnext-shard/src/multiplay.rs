@@ -45,7 +45,7 @@ impl ShardWorker {
                     | Action::BattleFinish
                     | Action::StartMatch
             ) {
-                let delta = serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))
+                let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
                     .map_err(|error| ShardError::internal(error.to_string()))?;
                 response["playerDataDelta"] = delta;
             }

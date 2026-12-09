@@ -23,7 +23,7 @@ pub use config_import::import_startup_configs;
 const SWITCH_RELEASES_KEY: &str = "activity/switch-releases.json";
 
 fn parse_switch_releases(bytes: &[u8]) -> anyhow::Result<SwitchReleases> {
-    let releases: SwitchReleases = serde_json::from_slice(bytes)?;
+    let releases: SwitchReleases = dtnext_json::from_slice(bytes)?;
     anyhow::ensure!(
         releases.iter().all(|(id, rows)| !id.trim().is_empty()
             && rows.iter().all(|(id, ts)| !id.trim().is_empty() && *ts > 0)),
@@ -126,7 +126,7 @@ impl ShardResources {
             .unwrap_or_default();
         let system_marquee = load_blobs("system/")?
             .blob("marquee.json")
-            .map(|bytes| serde_json::from_slice(&bytes).context("解析 system/marquee.json"))
+            .map(|bytes| dtnext_json::from_slice(&bytes).context("解析 system/marquee.json"))
             .transpose()?;
         let shop_source = load_blobs("shop/")?;
         let depot_source = load_blobs("depot/")?;
@@ -223,7 +223,7 @@ impl ShardResources {
         let gacha = match (options.package.as_deref(), config_store) {
             (Some(package), Some(store)) => {
                 let detail = match store.config_get("gacha/gacha_detail_table.json") {
-                    Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes).ok(),
+                    Ok(Some(bytes)) => dtnext_json::from_slice::<serde_json::Value>(&bytes).ok(),
                     Ok(None) => None,
                     Err(err) => {
                         tracing::warn!(error = %err, "read gacha detail row failed");

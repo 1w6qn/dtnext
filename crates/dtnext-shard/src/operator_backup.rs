@@ -69,7 +69,7 @@ impl ShardWorker {
         let snapshot_key = |id: &str| format!("ops-backup:{id}:{uid}");
         let store = self.store.as_ref().ok_or(BackupError::Storage)?;
         let mut index: Vec<Backup> = match store.aux_get(&index_key).map_err(storage)? {
-            Some(raw) => serde_json::from_slice(&raw).map_err(storage)?,
+            Some(raw) => dtnext_json::from_slice(&raw).map_err(storage)?,
             None => Vec::new(),
         };
         let action = match op {
@@ -153,8 +153,8 @@ impl ShardWorker {
                     return Err(BackupError::Storage);
                 }
                 let live = make_live(self)?;
-                let before: Value = serde_json::from_slice(&live).map_err(storage)?;
-                let after: Value = serde_json::from_slice(&raw).map_err(storage)?;
+                let before: Value = dtnext_json::from_slice(&live).map_err(storage)?;
+                let after: Value = dtnext_json::from_slice(&raw).map_err(storage)?;
                 let old = before.as_object().ok_or(BackupError::Storage)?;
                 let new = after.as_object().ok_or(BackupError::Storage)?;
                 let added: Vec<_> = new.keys().filter(|key| !old.contains_key(*key)).collect();

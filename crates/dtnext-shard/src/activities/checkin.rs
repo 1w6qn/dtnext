@@ -34,7 +34,7 @@ impl CheckinTotals {
     pub(crate) fn load(&self, shard_id: usize, store: &ShardStore) -> anyhow::Result<()> {
         let counters = store
             .aux_get(COUNTERS_KEY)?
-            .map(|bytes| serde_json::from_slice(&bytes))
+            .map(|bytes| dtnext_json::from_slice(&bytes))
             .transpose()?
             .unwrap_or_default();
         self.lock()[shard_id] = Some(counters);

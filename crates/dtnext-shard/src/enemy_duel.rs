@@ -81,7 +81,7 @@ fn reply_with_delta(player: &mut PlayerWorker, mut result: Value) -> Result<Vec<
     let fields = result
         .as_object_mut()
         .ok_or_else(|| ShardError::internal("无效的争锋频道响应"))?;
-    let delta = serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))
+    let delta = dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
         .map_err(|error| ShardError::internal(error.to_string()))?;
     fields.insert("playerDataDelta".into(), delta);
     let push = dtnext_rules::system_push::take_activity(&mut player.player, |path| path == "enemyDuelUnlockMode")?;

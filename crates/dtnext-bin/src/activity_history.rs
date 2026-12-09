@@ -254,7 +254,7 @@ impl SlotStart {
 
 fn prepare_roster(path: &Path, package: &Package, time: i64) -> Result<Vec<u8>> {
     ensure!(std::fs::metadata(path)?.len() <= 256 * 1024, "漫游阵容文件过大");
-    let ids: std::collections::BTreeSet<String> = serde_json::from_slice(&std::fs::read(path)?)?;
+    let ids: std::collections::BTreeSet<String> = dtnext_json::from_slice(&std::fs::read(path)?)?;
     let mut player = dtnext_state::PlayerState::default_minimal();
     let imported = dtnext_rules::seed_history_roster(&mut player, package, time, ids.iter().map(String::as_str))
         .map_err(|error| anyhow::anyhow!("准备历史阵容：{error:?}"))?;

@@ -358,7 +358,7 @@ fn favor_chars<'a>(id: &str, detail: Record<'a>, now: i64) -> Vec<&'a str> {
         .is_none_or(|entries| entries.is_empty())
     {
         return HISTORICAL
-            .get_or_init(|| serde_json::from_str(FAVORS).expect("内置别传信赖名单"))
+            .get_or_init(|| dtnext_json::from_str(FAVORS).expect("内置别传信赖名单"))
             .get(id)
             .into_iter()
             .flatten()
@@ -637,7 +637,7 @@ pub(crate) fn adjust_drops(
     }
     static NORMAL_COUNTS: OnceLock<StageCoins> = OnceLock::new();
     let count = coin_count(
-        NORMAL_COUNTS.get_or_init(|| serde_json::from_str(NORMAL_COIN).expect("内置别传常规代币")),
+        NORMAL_COUNTS.get_or_init(|| dtnext_json::from_str(NORMAL_COIN).expect("内置别传常规代币")),
         id,
         &stage.stage_id,
     )
@@ -665,7 +665,7 @@ fn coin_count(counts: &StageCoins, id: &str, stage: &str) -> Option<i64> {
 pub(crate) fn first_coin_count(id: &str, stage: &str) -> Option<i64> {
     static COUNTS: OnceLock<StageCoins> = OnceLock::new();
     coin_count(
-        COUNTS.get_or_init(|| serde_json::from_str(FIRST_CLEAR).expect("内置别传首通代币")),
+        COUNTS.get_or_init(|| dtnext_json::from_str(FIRST_CLEAR).expect("内置别传首通代币")),
         id,
         stage,
     )

@@ -597,7 +597,7 @@ fn load_source(src: &dyn BlobSource, name: &str) -> Result<Value, RuleError> {
     let Some(bytes) = src.blob(name) else {
         return Ok(json!({}));
     };
-    match serde_json::from_slice(&bytes) {
+    match dtnext_json::from_slice(&bytes) {
         Ok(value @ Value::Object(_)) => Ok(value),
         Ok(_) => Err(RuleError::internal(format!(
             "商店静态表不是 JSON 对象：{name}"
@@ -612,7 +612,7 @@ fn load_schedule(src: &dyn BlobSource) -> Result<Option<ShopSchedule>, RuleError
     let Some(bytes) = src.blob(FILE_SCHEDULE) else {
         return Ok(None);
     };
-    serde_json::from_slice(&bytes).map(Some).map_err(|err| {
+    dtnext_json::from_slice(&bytes).map(Some).map_err(|err| {
         RuleError::internal(format!("解析商店窗口配置失败 {FILE_SCHEDULE}: {err}"))
     })
 }

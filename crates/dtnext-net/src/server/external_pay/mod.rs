@@ -339,7 +339,7 @@ async fn shard(
         .await
         .map_err(|_| service_unavailable())?;
     match result {
-        Ok(out) => serde_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
+        Ok(out) => dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable()),
         Err(error) => Err(shard_reply(Some(Err(error)), 200)),
     }
 }
@@ -487,7 +487,7 @@ pub(super) async fn authenticated(
     }
     let uid_shard = state.handle_for(uid).id;
     if create {
-        let Ok(req) = serde_json::from_slice::<Create>(body) else {
+        let Ok(req) = dtnext_json::from_slice::<Create>(body) else {
             return bad_request();
         };
         return match create_checkout(state, gateway, game_now, uid, req).await {
@@ -495,7 +495,7 @@ pub(super) async fn authenticated(
             Err(response) => response,
         };
     }
-    let Ok(req) = serde_json::from_slice::<Status>(body) else {
+    let Ok(req) = dtnext_json::from_slice::<Status>(body) else {
         return bad_request();
     };
     if order_shard(&req.order_id) != Some(uid_shard) {

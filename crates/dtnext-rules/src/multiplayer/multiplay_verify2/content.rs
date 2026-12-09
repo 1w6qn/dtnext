@@ -172,7 +172,7 @@ pub(super) fn load() -> Result<&'static Content, RuleError> {
     static CONTENT: OnceLock<Result<Content, serde_json::Error>> = OnceLock::new();
     CONTENT
         .get_or_init(|| {
-            serde_json::from_str(include_str!(
+            dtnext_json::from_str(include_str!(
                 "../../../../../data/multiplay-verify2/act2vmulti.json"
             ))
         })

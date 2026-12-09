@@ -87,7 +87,7 @@ fn token_matches(expected: &str, presented: &str) -> bool {
 }
 
 fn authenticated_line(frame: &[u8], token: &str) -> Option<String> {
-    let mut value: serde_json::Value = serde_json::from_slice(frame).ok()?;
+    let mut value: serde_json::Value = dtnext_json::from_slice(frame).ok()?;
     let object = value.as_object_mut()?;
     if !token_matches(token, object.get("auth")?.as_str()?) {
         return None;
@@ -547,7 +547,7 @@ pub fn exchange_timeout(endpoint: &str, request_line: &str, timeout: Duration) -
                 // Validate the original framing before JSON reserialization.
                 request_bytes(request_line)?;
                 let mut value: serde_json::Value =
-                    serde_json::from_str(request_line).context("鉴权 TCP 请求不是合法 JSON")?;
+                    dtnext_json::from_str(request_line).context("鉴权 TCP 请求不是合法 JSON")?;
                 value
                     .as_object_mut()
                     .context("鉴权 TCP 请求必须是 JSON 对象")?
@@ -756,6 +756,6 @@ pub fn exchange_json_timeout(
     timeout: Duration,
 ) -> Result<serde_json::Value> {
     let line = exchange_timeout(pipe_name, request_line, timeout).context("管道交换失败")?;
-    let value: serde_json::Value = serde_json::from_str(&line).context("管道响应不是合法 JSON")?;
+    let value: serde_json::Value = dtnext_json::from_str(&line).context("管道响应不是合法 JSON")?;
     Ok(value)
 }

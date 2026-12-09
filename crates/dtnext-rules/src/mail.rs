@@ -602,10 +602,10 @@ fn matches_filters(
 
 /// 解析种子字节（`{"mails": [...]}` 或裸数组）；配置库/文件同一条解析路径。
 pub fn load_seed_bytes(bytes: &[u8]) -> std::io::Result<Vec<MailTemplate>> {
-    if let Ok(seed) = serde_json::from_slice::<MailSeed>(bytes) {
+    if let Ok(seed) = dtnext_json::from_slice::<MailSeed>(bytes) {
         return Ok(seed.mails);
     }
-    serde_json::from_slice::<Vec<MailTemplate>>(bytes).map_err(|err| {
+    dtnext_json::from_slice::<Vec<MailTemplate>>(bytes).map_err(|err| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("parse mail seed: {err}"),

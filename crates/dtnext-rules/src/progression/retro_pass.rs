@@ -113,7 +113,7 @@ pub fn retro_pass_reward(
     if !state.append_partition_json("retro", &mut bytes) {
         return Ok(Vec::new());
     }
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = dtnext_json::from_slice(&bytes)
         .map_err(|_| RuleError::internal("retro partition JSON is malformed"))?;
     let object = value
         .as_object()

@@ -413,7 +413,7 @@ fn resolve_medal_board(
             .ok_or_else(|| RuleError::bad_request("名片自定义勋章布局不存在"))?;
         // 兼容旧档把布局保存为 JSON 字符串的情况，不把无效布局静默转换为空布局。
         let layout = match saved {
-            Value::String(text) => serde_json::from_str::<Value>(&text)
+            Value::String(text) => dtnext_json::from_str::<Value>(&text)
                 .map_err(|_| RuleError::bad_request("名片自定义勋章布局无效"))?,
             value => value,
         };

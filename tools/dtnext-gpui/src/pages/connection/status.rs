@@ -49,7 +49,7 @@ impl Desktop {
         let scan = executor.spawn(async move {
             let out = cmd.output().ok()?;
             if !out.status.success() || out.stdout.len() > 8192 { return None; }
-            let mut list = serde_json::from_slice::<Vec<External>>(&out.stdout).ok()?;
+            let mut list = dtnext_json::from_slice::<Vec<External>>(&out.stdout).ok()?;
             if list.len() != 1 { return None; }
             let server = list.pop()?;
             let probe = server.probe()?;

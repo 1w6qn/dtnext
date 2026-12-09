@@ -472,7 +472,7 @@ pub fn repair_pressure(
     let ranges = pkg
         .table("range_table")
         .and_then(|table| table.json.as_ref())
-        .and_then(|json| serde_json::from_slice(json).ok())
+        .and_then(|json| dtnext_json::from_slice(json).ok())
         .unwrap_or_default();
     let skills: Vec<_> = units
         .iter()

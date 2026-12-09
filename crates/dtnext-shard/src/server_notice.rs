@@ -27,7 +27,7 @@ impl Default for Notice {
 
 fn parse(bytes: &[u8]) -> Result<Notice> {
     ensure!(bytes.len() <= 8192, "serverNotice 配置不能超过 8 KiB");
-    let notice: Notice = serde_json::from_slice(bytes)?;
+    let notice: Notice = dtnext_json::from_slice(bytes)?;
     let plain = |s: &str, limit: usize, multiline: bool| {
         !s.trim().is_empty()
             && s.len() <= limit

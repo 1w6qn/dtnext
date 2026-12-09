@@ -64,7 +64,7 @@ pub async fn request(
                 .await
                 .map_err(|_| anyhow::anyhow!("admin response too large or incomplete"))?
                 .to_bytes();
-            let value: Value = serde_json::from_slice(&data).with_context(|| {
+            let value: Value = dtnext_json::from_slice(&data).with_context(|| {
                 format!("admin server returned {status} without a valid JSON response")
             })?;
             ensure!(

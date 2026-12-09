@@ -65,7 +65,7 @@ pub(in crate::server) async fn dispatch(
             match command(state, uid, now, "mode", json!({
                 "activityId":$activity,"modeId":$mode
             })).await {
-                Some(Ok(reply)) => match serde_json::from_slice::<Admission>(&reply.bytes) {
+                Some(Ok(reply)) => match dtnext_json::from_slice::<Admission>(&reply.bytes) {
                     Ok(admission) => admission,
                     Err(error) => {
                         tracing::error!(%error, "Invalid EnemyDuel admission reply");

@@ -150,7 +150,7 @@ pub(in crate::server) async fn dispatch(
     let Some(Ok(answer)) = out else {
         return Ok(shard_reply(out, 200));
     };
-    let Ok(fields) = serde_json::from_slice::<Value>(&answer.bytes) else {
+    let Ok(fields) = dtnext_json::from_slice::<Value>(&answer.bytes) else {
         return Ok(service_unavailable());
     };
     let activity = args["activityId"].as_str().unwrap_or_default();

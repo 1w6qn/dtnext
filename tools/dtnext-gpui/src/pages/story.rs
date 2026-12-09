@@ -138,9 +138,9 @@ impl Desktop {
             }
             ensure!(result.stdout.len() <= 24 * 1024 * 1024, "剧情读取结果过大");
             if entry.is_some() {
-                Ok(Reply::Transcript(serde_json::from_slice(&result.stdout)?))
+                Ok(Reply::Transcript(dtnext_json::from_slice(&result.stdout)?))
             } else {
-                Ok(Reply::Catalog(serde_json::from_slice(&result.stdout)?))
+                Ok(Reply::Catalog(dtnext_json::from_slice(&result.stdout)?))
             }
         });
         cx.spawn(async move |weak, cx| {

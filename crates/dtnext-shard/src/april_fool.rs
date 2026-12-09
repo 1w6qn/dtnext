@@ -48,7 +48,7 @@ impl ShardWorker {
         } else {
             staged.take_delta_part()
         };
-        let delta: Value = serde_json::from_str(&format!("{{{delta}}}"))
+        let delta: Value = dtnext_json::from_str(&format!("{{{delta}}}"))
             .map_err(|error| ShardError::internal(error.to_string()))?;
         result
             .as_object_mut()

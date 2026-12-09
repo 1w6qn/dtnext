@@ -93,7 +93,7 @@ impl CrisisTables {
             .map(|data| {
                 if data["data"]["seasonInfo"].get(0).is_some() {
                     if let Some(bytes) = v1_src.blob("training.json") {
-                        let training = serde_json::from_slice(&bytes)?;
+                        let training = dtnext_json::from_slice(&bytes)?;
                         v1::Rules::attach_training(data, &training)?;
                     }
                 }
@@ -196,7 +196,7 @@ impl CrisisTables {
 /// 读一个赛季文件 `<season>.json`；缺失或非法 JSON 返回 None。
 fn read_season(src: &dyn BlobSource, season: &str) -> Option<Value> {
     let bytes = src.blob(&format!("{season}.json"))?;
-    serde_json::from_slice::<Value>(&bytes).ok()
+    dtnext_json::from_slice::<Value>(&bytes).ok()
 }
 
 // ==================== 通用 JSON/状态辅助 ====================

@@ -399,7 +399,7 @@ pub(super) fn build_errors(file: &ErrorsFile) -> Result<Vec<ErrorRow>> {
             .clone()
             .unwrap_or_else(|| def.body.clone())
             .replace("{msg}", "x");
-        let parsed: serde_json::Value = serde_json::from_str(&filled)
+        let parsed: serde_json::Value = dtnext_json::from_str(&filled)
             .with_context(|| format!("error {} body is not JSON: {}", def.code, def.body))?;
         let Some(object) = parsed.as_object() else {
             bail!("error {} body must be a JSON object", def.code);
@@ -455,7 +455,7 @@ pub(super) fn build_results(file: &ResultsFile) -> Result<Vec<ResultDefJson>> {
         if def.note.trim() != def.note {
             bail!("result {} note has stray whitespace", def.code);
         }
-        let parsed: serde_json::Value = serde_json::from_str(&def.body)
+        let parsed: serde_json::Value = dtnext_json::from_str(&def.body)
             .with_context(|| format!("result {} body is not JSON: {}", def.code, def.body))?;
         let Some(object) = parsed.as_object() else {
             bail!("result {} body must be a JSON object", def.code);

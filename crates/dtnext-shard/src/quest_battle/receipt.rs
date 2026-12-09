@@ -99,13 +99,13 @@ fn cached_finish(
         .as_str()
         .ok_or_else(|| ShardError::internal("战斗结算回执无效"))?;
     let mut body: Value =
-        serde_json::from_str(reply).map_err(|error| ShardError::internal(error.to_string()))?;
+        dtnext_json::from_str(reply).map_err(|error| ShardError::internal(error.to_string()))?;
     let bytes = if cached_delta_current(&mut player.player, &body["playerDataDelta"]) {
         reply.as_bytes().to_vec()
     } else {
         // 奖励保留原回执，只替换已过期的绝对值增量。
         body["playerDataDelta"] =
-            serde_json::from_str(&format!("{{{}}}", player.take_delta_part()))
+            dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))
                 .map_err(|error| ShardError::internal(error.to_string()))?;
         serde_json::to_vec(&body).map_err(|error| ShardError::internal(error.to_string()))?
     };

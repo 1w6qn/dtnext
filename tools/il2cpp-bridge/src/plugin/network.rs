@@ -748,7 +748,7 @@ fn message(p: &Value, capture: bool, limit: usize) -> Message {
     };
     let safe = if raw.is_empty() {
         Some(String::new())
-    } else if let Ok(mut json) = serde_json::from_str::<Value>(raw) {
+    } else if let Ok(mut json) = dtnext_json::from_str::<Value>(raw) {
         redact_json(&mut json);
         Some(json.to_string())
     } else if raw.contains('=') && !raw.contains(['\r', '\n', '{', '}']) {

@@ -145,7 +145,7 @@ impl Profiles {
             file.is_file() && file.len() <= MAX_CATALOG_BYTES && path.canonicalize()? == path,
             "存档库目录指向外部或目录清单格式无效"
         );
-        let data: Self = serde_json::from_slice(&fs::read(path)?)?;
+        let data: Self = dtnext_json::from_slice(&fs::read(path)?)?;
         ensure!(data.valid(), "存档库清单无效；未覆盖原清单");
         Ok(data)
     }

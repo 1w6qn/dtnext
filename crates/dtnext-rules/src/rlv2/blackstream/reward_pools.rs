@@ -25,7 +25,7 @@ pub(in crate::rlv2) struct ScrapPool {
 fn weights() -> &'static Weights {
     static WEIGHTS: OnceLock<Weights> = OnceLock::new();
     WEIGHTS.get_or_init(|| {
-        serde_json::from_str(include_str!("reward_pools_v1.json"))
+        dtnext_json::from_str(include_str!("reward_pools_v1.json"))
             .expect("embedded RL06 rarity weights")
     })
 }

@@ -39,83 +39,83 @@ const THANK_YOU_2026_SUPPLY: &str = "randomMaterial_7d5";
 
 // PRTS r430419 确认候选材料及数量。官服权重未公开，私服缺省配置显式等权。
 static ARKODC_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/arkodc_supply_pack.json"))
+    dtnext_json::from_str(include_str!("depot/arkodc_supply_pack.json"))
         .expect("旅行小记补给包内置配置无效")
 });
 
 // 参考池列出候选材料和数量，缺省权重采用等权，可由运营配置覆盖。
 static FIREWORK_BUCKET_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/firework_bucket.json"))
+    dtnext_json::from_str(include_str!("depot/firework_bucket.json"))
         .expect("狂欢烟花桶内置配置无效")
 });
 
 // PRTS r431456 列出 19 种候选材料。缺少官服权重，部署侧 materialGacha 可覆盖等权默认值。
 static FIREARM_WORKSHOP_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/firearm_workshop_giftbox.json"))
+    dtnext_json::from_str(include_str!("depot/firearm_workshop_giftbox.json"))
         .expect("铳械工坊赠品盒内置配置无效")
 });
 
 // 查访补给候选见 PRTS r431157。官服权重未公开，私服缺省等权。
 static TUNING_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/act29side_supply_pack.json"))
+    dtnext_json::from_str(include_str!("depot/act29side_supply_pack.json"))
         .expect("查访补给内置配置无效")
 });
 
 // 企鹅物流国服首开与复刻合并样本。部署侧 materialGacha 可覆盖该权重。
 static LONE_TRAIL_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/act25side_supply_pack.json"))
+    dtnext_json::from_str(include_str!("depot/act25side_supply_pack.json"))
         .expect("技术调查补给内置配置无效")
 });
 
 // 权重取企鹅物流记录的 488 份国服开箱样本频数，官服配置未公开。
 static SIESTA_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/act27side_supply_pack.json"))
+    dtnext_json::from_str(include_str!("depot/act27side_supply_pack.json"))
         .expect("峯联贸易物流补给内置配置无效")
 });
 
 // PRTS r430726 列出 19 种候选材料。缺省等权，部署侧 materialGacha 可覆盖。
 static REBUILD_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/act46side_rescue_pack.json"))
+    dtnext_json::from_str(include_str!("depot/act46side_rescue_pack.json"))
         .expect("应急救援包内置配置无效")
 });
 
 // 官服公告只确认随机养成素材，暂无国服开箱样本。默认采用当期常规 T3 精英材料单件等权。
 static URSUS_COMPILATION_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/act55side_ursus_compilation.json"))
+    dtnext_json::from_str(include_str!("depot/act55side_ursus_compilation.json"))
         .expect("乌萨斯汇编集内置配置无效")
 });
 
 // PRTS r430519 列出 19 种候选材料。官服权重未公开，默认等权。
 static AMIYA_GIFTBOX_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/amiya_giftbox.json"))
+    dtnext_json::from_str(include_str!("depot/amiya_giftbox.json"))
         .expect("兔兔礼品盒内置配置无效")
 });
 
 // 候选与排序来自 2024 年官服详情抓包。VII 官服权重未公开。
 // 按企鹅物流同系列历史样本拟合为 T3 25%、T2 75%，组内等权。
 static YEAR5_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/year5_supply_pack.json"))
+    dtnext_json::from_str(include_str!("depot/year5_supply_pack.json"))
         .expect("罗德岛物资补给VII 内置配置无效")
 });
 
 // PRTS r431358/r431359/r431360 列出候选。IX 采用企鹅物流国服 3838 次开箱的频数。
 // VIII/X 暂无开箱样本，复用 IX 的档位比例（T2 2839、T3 999），档内等权。
 static RHODES_SUPPLY_VIII_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/rhodes_supply_viii.json"))
+    dtnext_json::from_str(include_str!("depot/rhodes_supply_viii.json"))
         .expect("罗德岛物资补给VIII内置配置无效")
 });
 static RHODES_SUPPLY_IX_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/rhodes_supply_ix.json"))
+    dtnext_json::from_str(include_str!("depot/rhodes_supply_ix.json"))
         .expect("罗德岛物资补给IX内置配置无效")
 });
 static RHODES_SUPPLY_X_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/rhodes_supply_x.json"))
+    dtnext_json::from_str(include_str!("depot/rhodes_supply_x.json"))
         .expect("罗德岛物资补给X内置配置无效")
 });
 
 // 捕获只证实详情候选及顺序，没有权重；无运营配置时仅可预览。
 static THANK_YOU_2026_SUPPLY_POOL: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("depot/thank_you_2026_supply.json"))
+    dtnext_json::from_str(include_str!("depot/thank_you_2026_supply.json"))
         .expect("2026感谢庆典物资补给详情无效")
 });
 
@@ -156,7 +156,7 @@ pub struct VoucherTable {
 impl VoucherTable {
     /// 解析 voucher.json；条目级容错（坏条目跳过），整文件非法才报错。
     pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
-        let value: Value = serde_json::from_slice(bytes)
+        let value: Value = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("凭证表解析失败：{err}")))?;
         let Some(root) = value.as_object() else {
             return Err(RuleError::internal("凭证表不是 JSON 对象"));

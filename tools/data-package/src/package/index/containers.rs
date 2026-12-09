@@ -43,7 +43,7 @@ pub fn load_schemas(dir: &Path) -> Result<HashMap<String, Schema>> {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let text = std::fs::read_to_string(&path)?;
-        let json: serde_json::Value = serde_json::from_str(&text)
+        let json: serde_json::Value = dtnext_json::from_str(&text)
             .with_context(|| format!("parse schema {}", path.display()))?;
         let root = json
             .get("root")

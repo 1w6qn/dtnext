@@ -67,7 +67,7 @@ impl Store {
             error: None,
         };
         match std::fs::read_to_string(&store.path) {
-            Ok(text) => match serde_json::from_str::<Value>(&text)
+            Ok(text) => match dtnext_json::from_str::<Value>(&text)
                 .context("配置不是有效 JSON")
                 .and_then(merge)
             {
@@ -114,7 +114,7 @@ pub fn check_file(path: &Path) -> Result<Value> {
     let file = std::fs::File::open(path)?;
     let raw =
         dtnext_core::plugin_catalog::read_limited(file, 1024 * 1024).map_err(anyhow::Error::msg)?;
-    merge(serde_json::from_slice(&raw).context("配置不是有效 JSON")?)
+    merge(dtnext_json::from_slice(&raw).context("配置不是有效 JSON")?)
 }
 
 fn merge(input: Value) -> Result<Value> {

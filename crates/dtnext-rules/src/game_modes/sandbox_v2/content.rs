@@ -18,7 +18,7 @@ impl Content {
             return Ok(None);
         };
         if let Some(bytes) = &table.json {
-            let root: Value = serde_json::from_slice(bytes)?;
+            let root: Value = dtnext_json::from_slice(bytes)?;
             return Ok(Some(Self {
                 topics: root["detail"]["sandboxV2TemplateData"].clone(),
                 basic: root["basicInfo"].clone(),

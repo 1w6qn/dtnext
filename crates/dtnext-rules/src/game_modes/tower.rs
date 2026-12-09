@@ -1332,7 +1332,7 @@ pub(crate) fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, 
     let plain = cbc::Decryptor::<aes::Aes128>::new(key, iv)
         .decrypt_padded_mut::<Pkcs7>(&mut buffer)
         .map_err(|_| ())?;
-    serde_json::from_slice(plain).map_err(|_| ())
+    dtnext_json::from_slice(plain).map_err(|_| ())
 }
 
 /// MD5（RFC 1321）——只用于推导战斗数据的 AES key，不用于安全用途。

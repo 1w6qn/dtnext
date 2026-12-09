@@ -68,7 +68,7 @@ impl Reward {
 }
 
 static DATA: LazyLock<BTreeMap<String, Investigation>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../../data/act25side/investigation.json"))
+    dtnext_json::from_str(include_str!("../../../../../data/act25side/investigation.json"))
         .expect("孤星专项调查数据无效")
 });
 

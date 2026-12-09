@@ -121,5 +121,5 @@ pub fn write(path: &Path, report: &BuildReport) -> Result<()> {
 pub fn read(path: &Path) -> Result<BuildReport> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("read report {}", path.display()))?;
-    serde_json::from_str(&text).with_context(|| format!("parse report {}", path.display()))
+    dtnext_json::from_str(&text).with_context(|| format!("parse report {}", path.display()))
 }

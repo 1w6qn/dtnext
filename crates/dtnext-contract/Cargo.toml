@@ -10,3 +10,4 @@ catalog = ["routes"]
 
 [dependencies]
 serde_json = { workspace = true }
+dtnext-json = { workspace = true }

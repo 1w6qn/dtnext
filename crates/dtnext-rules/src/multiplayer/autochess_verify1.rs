@@ -34,7 +34,7 @@ impl Catalog {
         static CATALOG: OnceLock<Result<Catalog, String>> = OnceLock::new();
         CATALOG
             .get_or_init(|| {
-                serde_json::from_str(include_str!(
+                dtnext_json::from_str(include_str!(
                     "../../../../data/autochess-verify1/act1vautochess.json"
                 ))
                 .map_err(|error| error.to_string())

@@ -315,7 +315,7 @@ impl Desktop {
             if !out.status.success() || out.stdout.len() > 2 * 1024 * 1024 {
                 return None;
             }
-            let result: Value = serde_json::from_slice(&out.stdout).ok()?;
+            let result: Value = dtnext_json::from_slice(&out.stdout).ok()?;
             serde_json::from_value::<Vec<Activity>>(result.get("activities")?.clone()).ok()
         });
         cx.spawn(async move |weak, cx| {

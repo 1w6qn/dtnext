@@ -14,7 +14,7 @@ use std::{
 // The current CN content exposes these item ranges in the choice and expedition
 // descriptions. Keep the normalized item IDs and counts independent of locale.
 static EFFECT_ITEMS: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("event_items.json")).expect("sandbox V2 choice items")
+    dtnext_json::from_str(include_str!("event_items.json")).expect("sandbox V2 choice items")
 });
 
 pub(super) fn spawn(

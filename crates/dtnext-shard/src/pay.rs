@@ -38,7 +38,7 @@ impl ShardWorker {
         let Some(bytes) = store.aux_get(PAY_ORDERS_KEY).map_err(anyhow_to_shard)? else {
             return Ok(Vec::new());
         };
-        serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes)
+        dtnext_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes)
             .map_err(|err| ShardError::internal(format!("decode pay orders row: {err}")))
     }
 
@@ -95,7 +95,7 @@ impl ShardWorker {
         }
         let orders = match std::fs::read(path) {
             Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Vec::new(),
-            Ok(bytes) => match serde_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes) {
+            Ok(bytes) => match dtnext_json::from_slice::<Vec<dtnext_rules::PayOrder>>(&bytes) {
                 Ok(orders) => orders,
                 Err(err) => {
                     tracing::warn!(path = %path.display(), error = %err, "parse legacy pay orders failed; leaving file");

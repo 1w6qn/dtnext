@@ -165,7 +165,7 @@ where
 impl Catalog {
     /// 只解析编译时嵌入的有来源目录；无 IO，无缺省价格或 panic。
     pub fn load() -> Result<Self, RuleError> {
-        let document: Document = serde_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
+        let document: Document = dtnext_json::from_str(CATALOG).map_err(|_| invalid_catalog())?;
         if document.version != 1
             || document.sources.is_empty()
             || document

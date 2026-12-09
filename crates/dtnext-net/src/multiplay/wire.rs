@@ -191,7 +191,7 @@ fn decode_stats(encoded: &str) -> Option<Value> {
     if decoded.len() as u64 > MAX_STATS_BYTES {
         return None;
     }
-    serde_json::from_slice(&decoded).ok()
+    dtnext_json::from_slice(&decoded).ok()
 }
 
 pub(super) async fn read<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<Message>> {

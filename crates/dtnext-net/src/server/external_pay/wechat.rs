@@ -223,7 +223,7 @@ impl Wechat {
         if status != StatusCode::OK {
             return Err(PayError::Upstream);
         }
-        let payload: NativeReply = serde_json::from_slice(&body).map_err(|_| PayError::Upstream)?;
+        let payload: NativeReply = dtnext_json::from_slice(&body).map_err(|_| PayError::Upstream)?;
         if !(payload.code_url.starts_with("weixin://wxpay/bizpayurl/up?")
             || payload.code_url.starts_with("weixin://wxpay/bizpayurl?"))
             || payload.code_url.len() > 2048
@@ -244,7 +244,7 @@ impl Wechat {
         );
         let (status, body) = self.request(Method::GET, &path, String::new()).await?;
         if status == StatusCode::NOT_FOUND
-            && serde_json::from_slice::<Failure>(&body)
+            && dtnext_json::from_slice::<Failure>(&body)
                 .is_ok_and(|reply| reply.code == "ORDER_NOT_EXIST")
         {
             return Ok(None);
@@ -253,7 +253,7 @@ impl Wechat {
             return Err(PayError::Upstream);
         }
         let transaction: Transaction =
-            serde_json::from_slice(&body).map_err(|_| PayError::Upstream)?;
+            dtnext_json::from_slice(&body).map_err(|_| PayError::Upstream)?;
         if transaction.out_trade_no != order_id {
             return Err(PayError::Upstream);
         }
@@ -262,7 +262,7 @@ impl Wechat {
 
     pub(super) fn notify(&self, headers: &HeaderMap, body: &[u8]) -> Result<Paid, PayError> {
         self.verify(headers, body)?;
-        let payload: Notice = serde_json::from_slice(body).map_err(|_| PayError::Invalid)?;
+        let payload: Notice = dtnext_json::from_slice(body).map_err(|_| PayError::Invalid)?;
         let resource = payload.resource;
         if payload.event_type != "TRANSACTION.SUCCESS"
             || payload.resource_type != "encrypt-resource"
@@ -284,7 +284,7 @@ impl Wechat {
                 &mut data,
             )
             .map_err(|_| PayError::Invalid)?;
-        let transaction = serde_json::from_slice(plain).map_err(|_| PayError::Invalid)?;
+        let transaction = dtnext_json::from_slice(plain).map_err(|_| PayError::Invalid)?;
         self.paid(transaction)?.ok_or(PayError::Invalid)
     }
 

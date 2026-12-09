@@ -249,7 +249,7 @@ async fn command_json(
     args: Value,
 ) -> Result<Map<String, Value>, HttpResponse> {
     match command(state, uid, now, action, args).await {
-        Some(Ok(reply)) => serde_json::from_slice(&reply.bytes).map_err(|error| {
+        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|error| {
             tracing::error!(%error, "无效的促融共竞分片响应");
             service_unavailable()
         }),

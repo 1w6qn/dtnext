@@ -336,7 +336,7 @@ impl OpenedRelease {
     }
 
     fn current(root: &Path) -> Result<Self> {
-        let pointer: Current = serde_json::from_slice(
+        let pointer: Current = dtnext_json::from_slice(
             &fs::read(root.join("current.json")).context("read resource current pointer")?,
         )?;
         Self::open(root, &pointer.release)
@@ -437,7 +437,7 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     if sha256(&bytes) != id {
         bail!("resource release manifest hash mismatch");
     }
-    let manifest: Manifest = serde_json::from_slice(&bytes)?;
+    let manifest: Manifest = dtnext_json::from_slice(&bytes)?;
     if manifest.format_version != 1 || manifest.files.is_empty() {
         bail!("unsupported or empty resource release");
     }
@@ -480,7 +480,7 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
             bail!("missing or duplicate resource config: {key}");
         }
         let bytes = fs::read(root.join(name))?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
         validate_config(key, &value)?;
         configs.insert(key.clone(), bytes);
     }

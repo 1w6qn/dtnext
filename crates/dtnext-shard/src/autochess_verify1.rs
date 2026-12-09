@@ -87,7 +87,7 @@ impl ShardWorker {
                     autochess_verify1::ID,
                 ]]);
                 reply["playerDataDelta"] =
-                    serde_json::from_str(&format!("{{{delta}}}")).map_err(json_error)?;
+                    dtnext_json::from_str(&format!("{{{delta}}}")).map_err(json_error)?;
                 Self::tower_bytes(encode(&reply)?)
             },
         )

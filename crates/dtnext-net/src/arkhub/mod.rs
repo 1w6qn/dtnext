@@ -527,7 +527,7 @@ async fn command(context: &Context, uid: &str, action: &'static str, args: Value
     )
     .await?
     .ok()?;
-    serde_json::from_slice(&reply.bytes).ok()
+    dtnext_json::from_slice(&reply.bytes).ok()
 }
 
 async fn request(

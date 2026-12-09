@@ -83,7 +83,7 @@ pub(crate) fn replay(
         bail!("官服录像不是可识别的原生 ZIP");
     }
     let journal = read_entry(&bytes, "default_entry")?;
-    let record: Value = serde_json::from_slice(&journal).context("录像内容不是可检查的 JSON")?;
+    let record: Value = dtnext_json::from_slice(&journal).context("录像内容不是可检查的 JSON")?;
     let squad = record["journal"]["squad"]
         .as_array()
         .map(Vec::len)

@@ -56,7 +56,7 @@ pub(super) struct Manifest {
 impl Manifest {
     pub(super) fn parse(version: &str, bytes: Vec<u8>) -> Result<Self> {
         let json: Value =
-            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?;
+            dtnext_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?;
         ensure!(
             json["versionId"].as_str() == Some(version),
             "manifest versionId differs from {version}"
@@ -615,12 +615,12 @@ impl Distribution {
             .map(read_small)
             .transpose()?
             .map(|data| -> Result<Bytes> {
-                let envelope: Value = serde_json::from_slice(&data)?;
+                let envelope: Value = dtnext_json::from_slice(&data)?;
                 ensure!(
                     envelope["sign"].as_str().is_some_and(|s| !s.is_empty())
                         && envelope["content"]
                             .as_str()
-                            .is_some_and(|s| serde_json::from_str::<Value>(s).is_ok()),
+                            .is_some_and(|s| dtnext_json::from_str::<Value>(s).is_ok()),
                     "network_config must be an existing signed client network configuration"
                 );
                 Ok(Bytes::from(data))
@@ -651,7 +651,7 @@ impl Distribution {
     }
 
     pub fn preparation_report(&self) -> Result<Value> {
-        let versions: Value = serde_json::from_slice(&self.version)?;
+        let versions: Value = dtnext_json::from_slice(&self.version)?;
         let manifest = &self.releases.get(&self.active).context("active asset manifest missing")?.bytes;
         Ok(json!({
             "clientVersion": versions["clientVersion"],

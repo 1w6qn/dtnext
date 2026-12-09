@@ -12,7 +12,7 @@ pub(crate) fn attach(
     if push.is_empty() {
         return Ok(bytes);
     }
-    let mut body: Value = serde_json::from_slice(&bytes).map_err(json_error)?;
+    let mut body: Value = dtnext_json::from_slice(&bytes).map_err(json_error)?;
     merge(&mut body, push)?;
     serde_json::to_vec(&body).map_err(json_error)
 }
@@ -43,7 +43,7 @@ pub(crate) fn append_encoded(
     }
     let mut messages: Vec<Value> = push
         .as_deref()
-        .map(serde_json::from_slice)
+        .map(dtnext_json::from_slice)
         .transpose()
         .map_err(json_error)?
         .unwrap_or_default();

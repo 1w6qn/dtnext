@@ -60,6 +60,8 @@
 
 `PlayerState` 保留实际 JSON 形状和未知字段，共享原始分区字节，按需解析。准备态按分区写时复制。状态修改走 `dtnext-state` 接口，同时维护 delta、投影缓存和独立的持久化脏位。`dnExt` 保存服务端扩展，从客户端全量和 delta 中排除。大响应复用分区字节和缓存，全量与基建缓存还受时间和版本影响。见[玩家状态](data/02-player-state.md)。
 
+拥有数据的 JSON 文本解码统一走 [dtnext-json](../crates/dtnext-json/src/lib.rs)，由 Rust 移植版 `simd-json` 解析；PRTS 快照工具仍使用独立的官方 C++ simdjson。解码使用临时缓冲，不改抓包、验签或持久化可能复用的原始字节。涉及浮点舍入、部分转义、深度限制、类型及错误位置兼容时回退原解码器。序列化、`Value` 数据模型、正式签名解析及借用原片的路径继续使用 `serde_json`；浏览器、Lua 与脚本的原生 JSON 接口不接入这一 Rust 层。不能由选用 SIMD 推断整条路由响应变快。
+
 ## 5. 协议与契约生成
 
 在 `contracts/endpoints/` 的对应领域文件更新声明，新增领域文件登记在 `contracts/endpoints.json`。`tools/contract-gen` 对合并后的端点校验并生成 `dtnext-contract/src/generated.rs`。端点变更也需更新分发、规则及写操作的恢复分支。见[协议文档](data/03-protocol.md)。

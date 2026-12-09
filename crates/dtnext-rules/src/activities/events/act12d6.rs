@@ -183,7 +183,7 @@ fn content(package: &Package) -> Result<Arc<Value>, RuleError> {
         .get("roguelike_table")
         .and_then(|table| table.json.as_deref())
         .ok_or_else(|| RuleError::internal("缺少 roguelike_table"))?;
-    let table: Value = serde_json::from_slice(bytes)
+    let table: Value = dtnext_json::from_slice(bytes)
         .map_err(|err| RuleError::internal(format!("读取 roguelike_table：{err}")))?;
     for field in [
         "constTable",

@@ -2354,7 +2354,7 @@ impl ShardWorker {
             )
             .unwrap_or_default();
             *wal_payload = Some(
-                serde_json::from_slice(&payload)
+                dtnext_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
             tracing::info!(slot_id, tags = tags.len(), "cancelNormalGacha");
@@ -2385,7 +2385,7 @@ impl ShardWorker {
             )
             .unwrap_or_default();
             *wal_payload = Some(
-                serde_json::from_slice(&payload)
+                dtnext_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
             tracing::info!(slot_id, "buyRecruitSlot");
@@ -2437,7 +2437,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             *wal_payload = Some(
-                serde_json::from_slice(&payload)
+                dtnext_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
             tracing::info!(slot_id, duration, tags = start_record.tags.len(), "normalGacha");
@@ -2462,7 +2462,7 @@ impl ShardWorker {
                 serde_json::to_vec(&serde_json::json!({ "gachaVersion": 3, "slotId": slot_id }))
                     .unwrap_or_default();
             *wal_payload = Some(
-                serde_json::from_slice(&payload)
+                dtnext_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
             tracing::info!(slot_id, "boostNormalGacha");
@@ -2504,7 +2504,7 @@ impl ShardWorker {
             }))
             .unwrap_or_default();
             *wal_payload = Some(
-                serde_json::from_slice(&payload)
+                dtnext_json::from_slice(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
             tracing::info!(
@@ -2515,7 +2515,7 @@ impl ShardWorker {
             );
             let items = PlayerWorker::granted_items_json(&outcome.char_get.items)?;
             let item_get: serde_json::Value =
-                serde_json::from_slice(&items).unwrap_or(serde_json::Value::Null);
+                dtnext_json::from_slice(&items).unwrap_or(serde_json::Value::Null);
             let mut char_get = serde_json::Map::new();
             char_get.insert(
                 "charInstId".to_string(),
@@ -2755,7 +2755,7 @@ impl ShardWorker {
     /// 手拼 depot 详情响应：凭证体 + playerDataDelta（详情端点没有可展开的 response layout）。
     fn depot_merged_body(body: serde_json::Value, part: &str) -> Result<Vec<u8>, ShardError> {
         let mut body = body;
-        let delta: serde_json::Value = serde_json::from_str(&format!("{{{part}}}"))
+        let delta: serde_json::Value = dtnext_json::from_str(&format!("{{{part}}}"))
             .unwrap_or_else(|_| serde_json::json!({ "modified": {}, "deleted": {} }));
         let map = body
             .as_object_mut()
@@ -3943,7 +3943,7 @@ impl ShardWorker {
                 }))
                 .unwrap_or_default();
                 *wal_payload = Some(
-                    serde_json::from_slice(&payload)
+                    dtnext_json::from_slice(&payload)
                         .map_err(|error| ShardError::internal(error.to_string()))?,
                 );
             }
@@ -3995,7 +3995,7 @@ impl ShardWorker {
                 )
                 .unwrap_or_default();
                 *wal_payload = Some(
-                    serde_json::from_slice(&payload)
+                    dtnext_json::from_slice(&payload)
                         .map_err(|error| ShardError::internal(error.to_string()))?,
                 );
             }

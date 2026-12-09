@@ -61,7 +61,7 @@ pub(crate) fn load_hot_update(path: &Path) -> Result<std::collections::HashMap<S
     let text = fs::read_to_string(path)
         .with_context(|| format!("read hot update list {}", path.display()))?;
     let json: serde_json::Value =
-        serde_json::from_str(&text).context("parse hot update list json")?;
+        dtnext_json::from_str(&text).context("parse hot update list json")?;
     let ab = json
         .get("abInfos")
         .and_then(|v| v.as_array())
