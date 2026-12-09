@@ -70,7 +70,6 @@ mod battle;
 mod edition_params;
 
 pub use battle::{
-    apply_battle_counters, apply_battle_medal_vals, apply_battle_medals, prepare_battle_medal_replay,
     record_battle_stats, BattleMedalOutcome, BattleMedalStats,
 };
 pub(crate) use battle::stat_number;

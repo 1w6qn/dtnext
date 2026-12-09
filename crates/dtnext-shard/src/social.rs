@@ -255,7 +255,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "key": key, "value": value });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_PUSH_FLAG, &payload);
+        self.log_record(now, uid, OP_SET_PUSH_FLAG, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -276,7 +276,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "friendId": friend_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_VISIT_BUILDING, &payload);
+        self.log_record(now, uid, OP_VISIT_BUILDING, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players

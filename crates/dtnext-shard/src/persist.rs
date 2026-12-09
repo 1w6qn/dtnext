@@ -176,7 +176,7 @@ pub const OP_EXCHANGE_MISSION_REWARDS: u16 = 62;
 
 /// 模块 #5：/charBuild/setDefaultSkill（payload {charInstId, defaultSkillIndex}）。
 pub const OP_SET_DEFAULT_SKILL: u16 = 63;
-/// 模块 #5：/charBuild/upgradeSkill（payload {charInstId, targetLevel}）。
+/// /charBuild/upgradeSkill 的分区提交标识；旧输入帧已退役。
 pub const OP_UPGRADE_SKILL: u16 = 64;
 /// 模块 #5：/charBuild/changeCharSkin（payload {charInstId, skinId}）。
 pub const OP_CHANGE_CHAR_SKIN: u16 = 65;
@@ -492,11 +492,11 @@ pub const OP_GACHA_CHOOSE_POOL_UP: u16 = 184;
 /// /gacha/getFreeChar（限定池 300 抽赠送；payload {poolId}）。
 pub const OP_GACHA_FREE_CHAR: u16 = 185;
 
-/// /recalRune/battleStart（重构符文战斗上下文；payload {seasonId,stageId,runes}）。
+/// /recalRune/battleStart 的分区提交标识；旧输入帧已退役。
 pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
-/// /recalRune/battleFinish（计分/通关/最高分；payload {seasonId,stageId,state,score,runes,hp}）。
+/// /recalRune/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
-/// /recalRune/gainSeasonReward（赛季奖励；payload {seasonId,senior,items}）。
+/// /recalRune/gainSeasonReward 的分区提交标识；旧领奖帧已退役。
 pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
 /// 退役：旧模板商店读列表补币记录，编号保留。
 pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
@@ -510,7 +510,7 @@ pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
 pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
 /// /campaignV2/battleStart（通用战斗内核）。
 pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
-/// /campaignV2/battleFinish（通用战斗内核）。
+/// /campaignV2/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_CAMPAIGN_V2_BATTLE_FINISH: u16 = 195;
 /// /quest/battleStart 是分区提交的操作标识。原事件帧已退役。
 pub const OP_QUEST_BATTLE_START: u16 = 196;
@@ -523,17 +523,15 @@ pub const OP_RUNE_BATTLE_START: u16 = 200;
 /// 退役：旧符文结算日志，编号保留。
 pub const OP_RUNE_BATTLE_FINISH: u16 = 201;
 
-/// /charBuild/addonStage/battleStart（标准 start payload；悖论模拟 mem_ 关卡）。
+/// /charBuild/addonStage/battleStart 的分区提交标识；旧开战帧已退役。
 pub const OP_CHAR_BUILD_ADDON_START: u16 = 208;
-/// /charBuild/addonStage/battleFinish（标准 finish payload + addon 进度条目）。
+/// /charBuild/addonStage/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
 
-/// 战斗结算新达成的勋章与累计计数增量（payload {medalIds:[...],counters:[[key,delta],...],
-/// vals:[[id,progress,target],...]}；重放补写 medal.medals[id].fts/val 与 dnExt.medal.counters）。
+/// 退役的独立战斗勋章帧，编号保留。
 pub const OP_MEDAL_BATTLE_ACHIEVE: u16 = 210;
 
-/// 战斗结算推进的模组（uniequip）任务 (missionId,value,target) 列表
-/// （payload `{missions:[[id,value,target],...]}`；重放写 `equipment.missions`）。
+/// 退役的独立模组任务进度帧，编号保留。
 pub const OP_EQUIP_MISSION_PROGRESS: u16 = 211;
 
 /// 凭证区月度轮转（payload 空，ts=请求 now；重放按同一 `dnExt.shop.lsResetMonth`
@@ -609,9 +607,10 @@ pub const OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL: u16 = 259;
 pub const OP_RLV2_CONFIRM_ZONE_REWARD: u16 = 260;
 /// /rlv2/rerollNode（payload {nodeIndex}；rogue_4 节点变化）。
 pub const OP_RLV2_REROLL_NODE: u16 = 261;
-/// /social 原生校验规则版本；46/47/48 保留历史 WAL 解释。
+/// /social/setAssistCharList 的分区提交标识；旧名单帧已退役。
 pub const OP_SET_ASSIST_CHAR_LIST_V2: u16 = 262;
 pub const OP_SET_CARD_SHOW_MEDAL_V2: u16 = 263;
+/// /social/receiveSocialPoint 的分区提交标识；旧领取帧已退役。
 pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
 /// 已校验并编码成功的玩家状态提交（payload {operation,partitions}）。
 /// 保存实际改变的分区，旧 op 继续按旧规则重放；拒绝请求不进入此日志。

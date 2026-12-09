@@ -3,6 +3,7 @@
 //! 该模块只解释已持久化记录；实时请求的提交策略仍由分片工作线程负责。
 
 use super::*;
+use anyhow::Context as _;
 use dtnext_store::wal::Record;
 use crate::persist::OP_PAY_CONFIRM;
 use crate::resources::ShardResources;
@@ -75,21 +76,18 @@ fn replay_gacha_record(
     gacha: Option<&dtnext_rules::GachaTables>,
     state: &mut PlayerState,
     record: &Record,
-) {
-    let Some(package) = package else { return };
+) -> anyhow::Result<()> {
+    let package = package.context("gacha WAL requires a content package")?;
     let mut prepared = state.fork();
     let result = if matches!(record.op, OP_GACHA_ADVANCED | OP_GACHA_TEN_ADVANCED) {
         advanced_gacha::replay(&mut prepared, package, gacha, record)
     } else {
-        let Some(payload) = record_payload(record) else { return };
+        let payload = read_payload(record)?;
         replay_recruit_or_pool(&mut prepared, package, gacha, record, payload)
     };
-    match result {
-        Ok(()) => *state = prepared,
-        Err(error) => {
-            tracing::warn!(seq = record.seq, uid = %record.uid, op = record.op, %error, "replay gacha failed; state unchanged")
-        }
-    }
+    result?;
+    *state = prepared;
+    Ok(())
 }
 
 fn replay_recruit_or_pool(
@@ -204,8 +202,7 @@ fn replay_recruit_or_pool(
 
 /// 重放一条 WAL 记录到玩家状态。
 ///
-/// 注意：WAL 是 write-ahead（先记录后执行），极端情况下会记录一条执行失败的操作；
-/// 重放时规则错误按"原请求未生效"处理（规则均为先校验后扣减，失败不落状态）。
+/// 分区收据和已校验操作失败时保留待重放记录；先写入再校验的旧操作保留空操作语义。
 /// 同一玩家的日志按序调用 `apply`，该上下文中的规则资源始终只读。
 #[derive(Clone, Copy)]
 pub(super) struct Context<'a> {
@@ -221,63 +218,33 @@ impl<'a> Context<'a> {
         self.resources.package.as_ref()
     }
 
-    /// 解释单条 WAL 记录；错误策略由对应操作分支保持原有语义。
-    pub(super) fn apply(&self, state: &mut PlayerState, record: &Record) {
-        if building::apply(self, state, record) {
-            return;
+    pub(super) fn apply(&self, state: &mut PlayerState, record: &Record) -> anyhow::Result<()> {
+        if building::apply(self, state, record)? {
+            return Ok(());
         }
         if let Some(receipt) = shop::Receipt::for_op(record.op) {
-            receipt.apply(state, record);
-            return;
+            return receipt.apply(state, record);
         }
         let package = self.package();
         if record.op == persist::OP_APRIL_FOOL_COMMIT {
-            if let Some(payload) = record_payload(record) {
-                if let Err(error) = april_fool::replay(state, &payload) {
-                    tracing::error!(seq = record.seq, %error, "replay april receipt failed");
-                }
-            }
-            return;
+            return april_fool::replay(state, &read_payload(record)?);
         }
         if record.op == persist::OP_GALLERY_COMMIT {
-            if let Some(payload) = record_payload(record) {
-                if let Err(error) = gallery::replay(state, &payload) {
-                    tracing::error!(seq = record.seq, %error, "replay gallery receipt failed");
-                }
-            }
-            return;
+            return gallery::replay(state, &read_payload(record)?);
         }
         if is_quest_commit(record.op) {
-            let Some(payload) = record_payload(record) else { return; };
-            let Some(parts) = payload
-                .get("partitions")
-                .and_then(serde_json::Value::as_object)
-            else {
-                return;
-            };
-            if let Err(error) = persist::apply_partitions(state, parts) {
-                tracing::error!(seq = record.seq, op = record.op, %error, "replay quest result failed");
-            }
-            return;
+            let payload = read_payload(record)?;
+            let parts = payload["partitions"].as_object().context("quest WAL missing partitions")?;
+            return persist::apply_partitions(state, parts);
         }
         if record.op == persist::OP_UNLOCK_STAGE_FOG {
-            if let Err(error) = stage_fog::replay(state, &record.payload) {
-                tracing::error!(seq = record.seq, %error, "stage fog replay failed");
-            }
-            return;
+            return stage_fog::replay(state, &record.payload);
         }
         if record.op == persist::OP_RUNE_ARCHIVE_COMMIT {
-            if let Some(payload) = record_payload(record) {
-                if let Err(error) = rune::replay(state, &payload) {
-                    tracing::error!(seq=record.seq, %error, "rune archive replay failed; state unchanged");
-                }
-            }
-            return;
+            return rune::replay(state, &read_payload(record)?);
         }
         if let Some(kind) = persist::MedalRecord::for_op(record.op) {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
+            let payload = read_payload(record)?;
             let mut staged = PlayerWorker::new(state.fork(), package.cloned());
             let result = match kind {
                 persist::MedalRecord::Reward => staged.medal_reward_response(
@@ -290,40 +257,23 @@ impl<'a> Context<'a> {
                     payload["index"].as_str(), &payload["data"],
                 ),
             };
-            match result {
-                Ok(_) => *state = staged.player,
-                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, ?error,
-                    "replay medal request failed; state unchanged"),
-            }
-            return;
+            result.map_err(|error| anyhow::anyhow!("{error:?}"))?;
+            *state = staged.player;
+            return Ok(());
         }
         if record.op == persist::OP_GACHA_FRESH_ORIGIN {
+            let proof = read_payload(record)?;
+            anyhow::ensure!(
+                proof["version"].as_i64() == Some(3) && proof["source"].as_str() == Some("minimal"),
+                "invalid fresh gacha origin record",
+            );
             let mut prepared = state.fork();
-            let proof = record_payload(record).filter(|payload| {
-                payload.get("version").and_then(serde_json::Value::as_i64) == Some(3)
-                    && payload.get("source").and_then(serde_json::Value::as_str) == Some("minimal")
-            });
-            if let Some(proof) = proof {
-                let result = dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut prepared)
-                    .and_then(|()| {
-                        if proof.get("onboarding").and_then(serde_json::Value::as_bool) == Some(true) {
-                            dtnext_rules::onboarding::mark_new(&mut prepared)?;
-                        }
-                        Ok(())
-                    });
-                match result {
-                    Ok(()) => *state = prepared,
-                    Err(error) => {
-                        tracing::warn!(seq = record.seq, %error, "replay fresh gacha origin failed; state unchanged")
-                    }
-                }
-            } else {
-                tracing::warn!(
-                    seq = record.seq,
-                    "invalid fresh gacha origin record; state unchanged"
-                );
+            dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut prepared)?;
+            if proof["onboarding"].as_bool() == Some(true) {
+                dtnext_rules::onboarding::mark_new(&mut prepared)?;
             }
-            return;
+            *state = prepared;
+            return Ok(());
         }
         if matches!(
             record.op,
@@ -339,11 +289,10 @@ impl<'a> Context<'a> {
                 | OP_GACHA_CHOOSE_POOL_UP
                 | OP_GACHA_FREE_CHAR
         ) {
-            replay_gacha_record(package, self.resources.gacha.as_deref(), state, record);
-            return;
+            return replay_gacha_record(package, self.resources.gacha.as_deref(), state, record);
         }
         if is_story_review_commit(record.op) {
-            let Some(payload) = record_payload(record) else { return; };
+            let payload = read_payload(record)?;
             let mut prepared = state.fork();
             let package = package.map(|package| package.as_ref());
             let story_id = payload
@@ -399,165 +348,27 @@ impl<'a> Context<'a> {
                 }
                 _ => unreachable!(),
             };
-            match result {
-                Ok(()) => *state = prepared,
-                Err(error) => {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay story v2 failed; state unchanged")
-                }
-            }
-            return;
+            result?;
+            *state = prepared;
+            return Ok(());
         }
         if rlv2::is_op(record.op) {
-            rlv2::apply(self, state, record);
-            return;
+            return rlv2::apply(self, state, record);
         }
         match record.op {
             persist::OP_USER_COMMIT_V2 | persist::OP_RETRO_REFRESH | persist::OP_SOCIAL_COMMIT => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                if record.op == persist::OP_SOCIAL_COMMIT
-                    && payload.get("version").and_then(serde_json::Value::as_i64) != Some(1)
-                {
-                    tracing::error!(seq = record.seq, "unsupported social commit version");
-                    return;
+                let payload = read_payload(record)?;
+                if record.op == persist::OP_SOCIAL_COMMIT {
+                    anyhow::ensure!(payload["version"].as_i64() == Some(1), "unsupported social commit version");
                 }
-                if record.op == persist::OP_RETRO_REFRESH
-                    && payload
-                        .get("retroVersion")
-                        .and_then(serde_json::Value::as_i64)
-                        != Some(1)
-                {
-                    tracing::error!(seq = record.seq, "unsupported retro refresh WAL version");
-                    return;
+                if record.op == persist::OP_RETRO_REFRESH {
+                    anyhow::ensure!(payload["retroVersion"].as_i64() == Some(1), "unsupported retro refresh WAL version");
                 }
-                let Some(parts) = payload
-                    .get("partitions")
-                    .and_then(serde_json::Value::as_object)
-                else {
-                    return;
-                };
-                if let Err(error) = persist::apply_partitions(state, parts) {
-                    tracing::error!(seq = record.seq, op = record.op, %error, "replay partition commit failed");
-                }
-            }
-            OP_RECAL_RUNE_BATTLE_START => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let season_id = payload
-                    .get("seasonId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let stage_id = payload
-                    .get("stageId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let runes: Vec<String> = payload
-                    .get("runes")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::recal_rune_battle_start_replay(
-                    state, record.ts, season_id, stage_id, &runes,
-                ) {
-                    tracing::warn!(error = %err, "replay recalRune battleStart failed");
-                }
-            }
-            OP_RECAL_RUNE_BATTLE_FINISH => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let season_id = payload
-                    .get("seasonId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let stage_id = payload
-                    .get("stageId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let state_value = payload
-                    .get("state")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let score = payload
-                    .get("score")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let hp = payload
-                    .get("hp")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let runes: Vec<String> = payload
-                    .get("runes")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::recal_rune_battle_finish_replay(
-                    state,
-                    record.ts,
-                    season_id,
-                    stage_id,
-                    state_value == 1,
-                    score,
-                    &runes,
-                    hp,
-                ) {
-                    tracing::warn!(error = %err, "replay recalRune battleFinish failed");
-                }
-            }
-            OP_RECAL_RUNE_SEASON_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let season_id = payload
-                    .get("seasonId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let senior = payload
-                    .get("senior")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                let items: Vec<dtnext_rules::RewardBundle> = payload
-                    .get("items")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|entry| {
-                                let id = entry.get("id").and_then(serde_json::Value::as_str)?;
-                                let count = entry
-                                    .get("count")
-                                    .and_then(serde_json::Value::as_i64)
-                                    .unwrap_or(0);
-                                let ty = entry
-                                    .get("type")
-                                    .and_then(serde_json::Value::as_str)
-                                    .unwrap_or("ITEM");
-                                Some(dtnext_rules::RewardBundle::new(id, count, ty))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::recal_rune_gain_season_reward_replay(
-                    state, record.ts, season_id, senior, &items,
-                ) {
-                    tracing::warn!(error = %err, "replay recalRune gainSeasonReward failed");
-                }
+                let parts = payload["partitions"].as_object().context("partition commit WAL missing partitions")?;
+                persist::apply_partitions(state, parts)?;
             }
             OP_TRAINING_GROUND_BATTLE_START => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let stage_id = payload
                     .get("stageId")
                     .and_then(serde_json::Value::as_str)
@@ -566,20 +377,16 @@ impl<'a> Context<'a> {
                     .get("battleId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                if let Err(err) = dtnext_rules::training_ground_battle_start_replay(
+                dtnext_rules::training_ground_battle_start_replay(
                     state,
                     record.ts,
                     stage_id,
                     battle_id,
                     payload.get("loginTime").and_then(serde_json::Value::as_i64),
-                ) {
-                    tracing::warn!(error = %err, "replay trainingGround battleStart failed");
-                }
+                )?;
             }
             OP_TRAINING_GROUND_BATTLE_FINISH => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let stage_id = payload
                     .get("stageId")
                     .and_then(serde_json::Value::as_str)
@@ -603,16 +410,12 @@ impl<'a> Context<'a> {
                             .collect()
                     })
                     .unwrap_or_default();
-                if let Err(err) = dtnext_rules::training_ground_battle_finish_replay(
+                dtnext_rules::training_ground_battle_finish_replay(
                     state, record.ts, stage_id, first, &items,
-                ) {
-                    tracing::warn!(error = %err, "replay trainingGround battleFinish failed");
-                }
+                )?;
             }
-            OP_CAMPAIGN_V2_BATTLE_START | OP_CHAR_BUILD_ADDON_START => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+            OP_CAMPAIGN_V2_BATTLE_START => {
+                let payload = read_payload(record)?;
                 let stage_id = payload
                     .get("stageId")
                     .and_then(serde_json::Value::as_str)
@@ -659,14 +462,10 @@ impl<'a> Context<'a> {
                     .and_then(serde_json::Value::as_i64)
                     .is_some()
                 {
-                    if let Some(package) = package {
-                        if let Err(err) = dtnext_rules::campaign::refresh(state, package, record.ts)
-                        {
-                            tracing::warn!(error = %err, "replay campaign refresh failed");
-                        }
-                    }
+                    let package = package.context("campaign WAL requires a content package")?;
+                    dtnext_rules::campaign::refresh(state, package, record.ts)?;
                 }
-                if let Err(err) = dtnext_rules::standard_battle_start_replay(
+                dtnext_rules::standard_battle_start_replay(
                     state,
                     package,
                     record.ts,
@@ -680,321 +479,41 @@ impl<'a> Context<'a> {
                     &squad,
                     assist_friend.as_deref(),
                     is_replay,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay campaignV2 battleStart failed; skipping"
-                    );
-                } else if let Some(provider) = payload
+                )?;
+                if let Some(provider) = payload
                     .get("providerUid")
                     .and_then(serde_json::Value::as_str)
                     .filter(|value| !value.is_empty())
                 {
-                    if let Err(err) = dtnext_rules::ext::ext_set(
+                    dtnext_rules::ext::ext_set(
                         state,
                         &["battle", "pendingBattle", "providerUid"],
                         serde_json::json!(provider),
-                    ) {
-                        tracing::warn!(error = %err, "replay assist provider failed");
-                    }
+                    )?;
                     if let Some(is_friend) = payload
                         .get("providerIsFriend")
                         .and_then(serde_json::Value::as_bool)
                     {
-                        if let Err(err) = dtnext_rules::ext::ext_set(
+                        dtnext_rules::ext::ext_set(
                             state,
                             &["battle", "pendingBattle", "providerIsFriend"],
                             serde_json::json!(is_friend),
-                        ) {
-                            tracing::warn!(error = %err, "replay assist provider relation failed");
-                        }
+                        )?;
                     }
                 }
                 if let Some(kind) = payload
                     .get("campaignKind")
                     .and_then(serde_json::Value::as_i64)
                 {
-                    if let Err(err) = dtnext_rules::ext::ext_set(
+                    dtnext_rules::ext::ext_set(
                         state,
                         &["battle", "pendingBattle", "campaignKind"],
                         serde_json::json!(kind),
-                    ) {
-                        tracing::warn!(error = %err, "replay campaign kind failed");
-                    }
-                }
-            }
-            OP_CAMPAIGN_V2_BATTLE_FINISH | OP_CHAR_BUILD_ADDON_FINISH => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let stage_id = payload
-                    .get("stageId")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let complete_state = payload
-                    .get("completeState")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let is_practice = payload
-                    .get("isPractice")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                let campaign = payload
-                    .get("campaign")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                let ap_fail_return = payload
-                    .get("apFailReturn")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let exp_gain = payload
-                    .get("expGain")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let gold_gain = payload
-                    .get("goldGain")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let first_clear = payload
-                    .get("firstClear")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                let state_after = payload
-                    .get("stateAfter")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let complete_times_delta = payload
-                    .get("completeTimesDelta")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let no_cost_cnt = payload.get("noCostCnt").and_then(serde_json::Value::as_i64);
-                let favor_gain = payload
-                    .get("favorGain")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let kills = payload
-                    .get("kills")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let squad = payload
-                    .get("squad")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                let enemies: Vec<String> = payload
-                    .get("enemies")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let write_dex = payload
-                    .get("writeDex")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-                let first_rewards = payload_reward_list(payload.get("firstRewards"));
-                let drop_rewards = payload_reward_list(payload.get("dropRewards"));
-                let unusual_rewards = payload_reward_list(payload.get("unusualRewards"));
-                let additional_rewards = payload_reward_list(payload.get("additionalRewards"));
-                let furniture_rewards = payload_reward_list(payload.get("furnitureRewards"));
-                let addon = payload.get("addon").and_then(|value| {
-                    let char_id = value.get("charId").and_then(serde_json::Value::as_str)?;
-                    let stage_id = value.get("stageId").and_then(serde_json::Value::as_str)?;
-                    let entry = value
-                        .get("value")
-                        .cloned()
-                        .unwrap_or(serde_json::Value::Null);
-                    Some(dtnext_rules::ParadoxAddon {
-                        char_id: char_id.to_string(),
-                        stage_id: stage_id.to_string(),
-                        value: entry,
-                    })
-                });
-                let package = package.map(|value| &**value);
-                if let Err(err) = dtnext_rules::standard_battle_finish_replay(
-                    state,
-                    package,
-                    record.ts,
-                    &dtnext_rules::StandardBattleFinishReplay {
-                        stage_id,
-                        complete_state,
-                        is_practice,
-                        campaign,
-                        campaign_kind: payload
-                            .get("campaignKind")
-                            .and_then(serde_json::Value::as_i64),
-                        ap_fail_return,
-                        exp_gain,
-                        gold_gain,
-                        first_clear,
-                        state_after,
-                        complete_times_delta,
-                        no_cost_cnt,
-                        first_rewards: &first_rewards,
-                        drop_rewards: &drop_rewards,
-                        unusual_rewards: &unusual_rewards,
-                        additional_rewards: &additional_rewards,
-                        furniture_rewards: &furniture_rewards,
-                        favor_gain,
-                        squad: &squad,
-                        kills,
-                        enemies: &enemies,
-                        write_dex,
-                        assist_friend: payload
-                            .get("assistFriend")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false),
-                        is_replay: payload
-                            .get("isReplay")
-                            .map(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1))
-                            .unwrap_or(false),
-                        auto_replay_cancelled: payload
-                            .get("autoReplayCancelled")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false),
-                        addon: addon.as_ref(),
-                    },
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay campaignV2 battleFinish failed; skipping"
-                    );
-                    return;
-                }
-                if let Some(social) = payload.get("socialPatch").and_then(serde_json::Value::as_object) {
-                    let paths: [(&str, &[&str]); 3] = [
-                        ("credit", &["dnExt", "socialCredit"]),
-                        ("outbox", &["dnExt", "socialOutbox"]),
-                        ("yesterdayReward", &["social", "yesterdayReward"]),
-                    ];
-                    let mut prepared = state.fork();
-                    for (key, path) in paths {
-                        if let Some(value) = social.get(key) {
-                            if let Err(error) = prepared.set_value(path, value.clone()) {
-                                tracing::error!(seq = record.seq, %error, "replay battle social patch failed");
-                                return;
-                            }
-                        }
-                    }
-                    *state = prepared;
-                }
-            }
-            OP_MEDAL_BATTLE_ACHIEVE => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let medal_ids: Vec<String> = payload
-                    .get("medalIds")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let counters: Vec<(String, i64)> = payload
-                    .get("counters")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|row| {
-                                let row = row.as_array()?;
-                                let key = row.first()?.as_str()?.to_string();
-                                let delta = row.get(1)?.as_i64()?;
-                                Some((key, delta))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let vals: Vec<(String, i64, i64)> = payload
-                    .get("vals")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|row| {
-                                let row = row.as_array()?;
-                                Some((
-                                    row.first()?.as_str()?.to_string(),
-                                    row.get(1)?.as_i64()?,
-                                    row.get(2)?.as_i64()?,
-                                ))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Some(pkg) = package.map(|value| &**value) {
-                    dtnext_rules::medal_progress::prepare_battle_medal_replay(state, pkg, record.ts);
-                }
-                dtnext_rules::apply_battle_counters(state, &counters);
-                // 先补 fts 再补 val：累计型的 val 一旦先落地（progress>=target），entry_done
-                // 就会把勋章判成已达成的达成态，导致 fts 不再被补写。
-                match dtnext_rules::apply_battle_medals(state, &medal_ids, record.ts) {
-                    Ok(applied) if !applied.is_empty() => {
-                        // 同 syncData 重放：补状态但不推，推送时机只在 live 结算/同步响应里。
-                        tracing::info!(
-                            seq = record.seq,
-                            uid = %record.uid,
-                            count = applied.len(),
-                            "replay battle medals backfilled (no push)"
-                        );
-                    }
-                    Ok(_) => {}
-                    Err(err) => tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay battle medals failed; skipping"
-                    ),
-                }
-                if let Err(err) = dtnext_rules::apply_battle_medal_vals(state, &vals) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay battle medal vals failed; skipping"
-                    );
-                }
-            }
-            OP_EQUIP_MISSION_PROGRESS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let advances: Vec<dtnext_rules::EquipMissionAdvance> = payload
-                    .get("missions")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|row| {
-                                let row = row.as_array()?;
-                                Some(dtnext_rules::EquipMissionAdvance {
-                                    mission_id: row.first()?.as_str()?.to_string(),
-                                    value: row.get(1)?.as_i64()?,
-                                    target: row.get(2)?.as_i64()?,
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::apply_equip_mission_progress(state, &advances) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay equip mission progress failed; skipping"
-                    );
+                    )?;
                 }
             }
             OP_SET_DEFAULT_SKILL => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
@@ -1007,45 +526,18 @@ impl<'a> Context<'a> {
                     tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay setDefaultSkill failed; skipping");
                 }
             }
-            OP_UPGRADE_SKILL => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let char_inst_id = payload
-                    .get("charInstId")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(-1);
-                let target_level = payload
-                    .get("targetLevel")
-                    .and_then(serde_json::Value::as_i64)
-                    .unwrap_or(0);
-                let Some(package) = package else {
-                    return;
-                };
-                if let Err(err) = dtnext_rules::upgrade_skill(
-                    state,
-                    Some(&**package),
-                    record.ts,
-                    char_inst_id,
-                    target_level,
-                ) {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay upgradeSkill failed; skipping");
-                }
-            }
             OP_CHANGE_CHAR_SKIN => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(-1);
                 let Some(skin_id) = payload.get("skinId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) =
                     dtnext_rules::change_char_skin(state, Some(&**package), char_inst_id, skin_id)
@@ -1054,9 +546,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_CHANGE_CHAR_TEMPLATE => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
@@ -1065,13 +555,13 @@ impl<'a> Context<'a> {
                     .get("templateId")
                     .and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 let Some(mut candidate) = self.prepare_building_skill_scope(state, record, &payload) else {
-                    return;
+                    return Ok(());
                 };
                 match player::apply_char_template(&mut candidate, Some(package), char_inst_id, template_id) {
                     Ok(_) => *state = candidate,
@@ -1079,19 +569,17 @@ impl<'a> Context<'a> {
                 }
             }
             OP_CHANGE_SKIN_SP_STATE => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(skin_id) = payload.get("skinId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let is_special = payload
                     .get("isSpecial")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) =
                     dtnext_rules::change_skin_sp_state(state, Some(&**package), skin_id, is_special)
@@ -1100,23 +588,21 @@ impl<'a> Context<'a> {
                 }
             }
             OP_BOOST_POTENTIAL => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(-1);
                 let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let target_rank = payload
                     .get("targetRank")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::boost_potential(
                     state,
@@ -1130,9 +616,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_SET_CHAR_VOICE_LAN => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_list: Vec<i64> = payload
                     .get("charList")
                     .and_then(serde_json::Value::as_array)
@@ -1140,7 +624,7 @@ impl<'a> Context<'a> {
                     .unwrap_or_default();
                 let Some(voice_lan) = payload.get("voiceLan").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::set_char_voice_lan(
                     state,
@@ -1152,12 +636,10 @@ impl<'a> Context<'a> {
                 }
             }
             OP_BATCH_SET_CHAR_VOICE_LAN => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(voice_lan) = payload.get("voiceLan").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::batch_set_char_voice_lan(
                     state,
@@ -1168,9 +650,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_CHANGE_MARK_STAR => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let marks = payload
                     .get("set")
                     .and_then(serde_json::Value::as_object)
@@ -1181,9 +661,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_UPGRADE_CHAR => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
@@ -1209,7 +687,7 @@ impl<'a> Context<'a> {
                     })
                     .unwrap_or_default();
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::upgrade_char(
                     state,
@@ -1222,9 +700,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_EVOLVE_CHAR => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
@@ -1234,7 +710,7 @@ impl<'a> Context<'a> {
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::evolve_char(
                     state,
@@ -1247,24 +723,22 @@ impl<'a> Context<'a> {
                 }
             }
             OP_EVOLVE_CHAR_USE_ITEM => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(-1);
                 let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let inst_id = match payload.get("instId") {
                     None => None, // 旧 WAL 只从 inventory 扣券。
                     Some(serde_json::Value::String(id)) => Some(id.as_str()),
-                    Some(_) => return,
+                    Some(_) => anyhow::bail!("invalid evolution voucher instance in WAL"),
                 };
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::evolve_char_use_item(
                     state,
@@ -1278,24 +752,22 @@ impl<'a> Context<'a> {
                 }
             }
             OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(-1);
                 let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let inst_id = match payload.get("instId") {
                     None => None,
                     Some(serde_json::Value::String(id)) => Some(id.as_str()),
-                    Some(_) => return,
+                    Some(_) => anyhow::bail!("invalid level voucher instance in WAL"),
                 };
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::upgrade_char_level_max_use_item(
                     state,
@@ -1309,9 +781,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let char_inst_id = payload
                     .get("charInstId")
                     .and_then(serde_json::Value::as_i64)
@@ -1322,15 +792,15 @@ impl<'a> Context<'a> {
                     .unwrap_or(-1);
                 let Some(item_id) = payload.get("itemId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let inst_id = match payload.get("instId") {
                     None => None,
                     Some(serde_json::Value::String(id)) => Some(id.as_str()),
-                    Some(_) => return,
+                    Some(_) => anyhow::bail!("invalid specialization voucher instance in WAL"),
                 };
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::upgrade_specialized_skill_use_item(
                     state,
@@ -1354,13 +824,11 @@ impl<'a> Context<'a> {
                 replay_equipment(record, state, package, false, true);
             }
             OP_SET_HOME_THEME => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(theme_id) = payload.get("themeId").and_then(serde_json::Value::as_str)
                 else {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay homeThemeChange has no themeId; skipping");
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) =
                     dtnext_rules::set_home_theme(state, package.map(|value| &**value), theme_id)
@@ -1369,12 +837,10 @@ impl<'a> Context<'a> {
                 }
             }
             OP_SET_BACKGROUND => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(bg_id) = payload.get("bgId").and_then(serde_json::Value::as_str) else {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay setBackground has no bgId; skipping");
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) =
                     dtnext_rules::set_background(state, package.map(|value| &**value), bg_id)
@@ -1383,9 +849,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_SET_LOW_POWER => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let new_value = payload
                     .get("newValue")
                     .and_then(serde_json::Value::as_i64)
@@ -1395,13 +859,11 @@ impl<'a> Context<'a> {
                 }
             }
             OP_NPC_AUDIO_CHANGE_LAN => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(char_id) = payload.get("charId").and_then(serde_json::Value::as_str)
                 else {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay npcAudioChangeLan has no charId; skipping");
-                    return;
+                    return Ok(());
                 };
                 let voice_lan = payload
                     .get("voiceLan")
@@ -1417,18 +879,16 @@ impl<'a> Context<'a> {
                 }
             }
             OP_CHAR_ROTATION_SET_CURRENT => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(inst_id) = payload.get("instId").and_then(serde_json::Value::as_str)
                 else {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationSetCurrent has no instId; skipping");
-                    return;
+                    return Ok(());
                 };
                 // 旧记录在校验前落盘；当时没有 profile 的预设不会生效。
                 if !state.get(&["charRotation", "preset", inst_id, "profile"])
                     .is_some_and(|value| value.is_string()) {
-                    return;
+                    return Ok(());
                 }
                 if let Err(err) =
                     dtnext_rules::set_current(state, package.map(|value| &**value), inst_id)
@@ -1443,26 +903,22 @@ impl<'a> Context<'a> {
                 }
             }
             OP_CHAR_ROTATION_DELETE_PRESET => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(inst_id) = payload.get("instId").and_then(serde_json::Value::as_str)
                 else {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationDeletePreset has no instId; skipping");
-                    return;
+                    return Ok(());
                 };
                 if let Err(err) = dtnext_rules::delete_preset(state, inst_id) {
                     tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay charRotationDeletePreset failed; skipping");
                 }
             }
             OP_CHAR_ROTATION_UPDATE_PRESET => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(inst_id) = payload.get("instId").and_then(serde_json::Value::as_str)
                 else {
                     tracing::warn!(seq = record.seq, uid = %record.uid, "replay charRotationUpdatePreset has no instId; skipping");
-                    return;
+                    return Ok(());
                 };
                 let data = payload
                     .get("data")
@@ -1510,16 +966,14 @@ impl<'a> Context<'a> {
                 }
             }
             OP_GRANT_MAIL_ITEMS => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(items) = payload.get("items").and_then(serde_json::Value::as_array) else {
                     tracing::warn!(
                         seq = record.seq,
                         uid = %record.uid,
                         "replay mailGrantItems has no items; skipping"
                     );
-                    return;
+                    return Ok(());
                 };
                 let rewards: Vec<dtnext_rules::RewardBundle> = items
                     .iter()
@@ -1548,15 +1002,13 @@ impl<'a> Context<'a> {
                 }
             }
             OP_RESLOCK => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(kind) = payload
                     .get("op")
                     .and_then(serde_json::Value::as_str)
                     .and_then(dtnext_rules::ReslockKind::from_wire)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let item_id = payload
                     .get("itemId")
@@ -1591,9 +1043,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_EDIT_NAME_CARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let flag = payload
                     .get("flag")
                     .and_then(serde_json::Value::as_i64)
@@ -1617,12 +1067,8 @@ impl<'a> Context<'a> {
                 }
             }
             OP_RETRO_UNLOCK_BLOCK => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let retro_id = payload
                     .get("retroId")
                     .and_then(serde_json::Value::as_str)
@@ -1632,22 +1078,11 @@ impl<'a> Context<'a> {
                     .map(|_| {
                         *state = prepared;
                     });
-                if let Err(err) = result {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay unlockRetroBlock failed; skipping"
-                    );
-                }
+                result?;
             }
             OP_RETRO_TRAIL_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let retro_id = payload
                     .get("retroId")
                     .and_then(serde_json::Value::as_str)
@@ -1668,22 +1103,11 @@ impl<'a> Context<'a> {
                     *state = prepared;
                     items
                 });
-                if let Err(err) = result {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getRetroTrailReward failed; skipping"
-                    );
-                }
+                result?;
             }
             OP_CAMPAIGN_BREAK_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let stage_id = payload
                     .get("stageId")
                     .and_then(serde_json::Value::as_str)
@@ -1696,22 +1120,11 @@ impl<'a> Context<'a> {
                 let mut staged = state.fork();
                 let result = dtnext_rules::break_reward(&mut staged, package, record.ts, stage_id, &index_list)
                     .map(|_| *state = staged);
-                if let Err(err) = result {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getBreakReward failed; skipping"
-                    );
-                }
+                result?;
             }
             OP_CAMPAIGN_EX_MISSION_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let mission_id = payload
                     .get("missionId")
                     .and_then(serde_json::Value::as_str)
@@ -1719,22 +1132,11 @@ impl<'a> Context<'a> {
                 let mut staged = state.fork();
                 let result = dtnext_rules::ex_mission_reward(&mut staged, package, record.ts, mission_id)
                     .map(|_| *state = staged);
-                if let Err(err) = result {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay getExMissionReward failed; skipping"
-                    );
-                }
+                result?;
             }
             OP_CAMPAIGN_BATTLE_SWEEP => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let stage_id = payload
                     .get("stageId")
                     .and_then(serde_json::Value::as_str)
@@ -1749,19 +1151,10 @@ impl<'a> Context<'a> {
                     &mut staged, package, record.ts, stage_id, item_id, inst_id,
                 )
                 .map(|_| *state = staged);
-                if let Err(err) = result {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay battleSweep failed; skipping"
-                    );
-                }
+                result?;
             }
             OP_INVITE_SWITCH_ACCEPT => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let invite_type = payload
                     .get("inviteType")
                     .and_then(serde_json::Value::as_str)
@@ -1774,21 +1167,10 @@ impl<'a> Context<'a> {
                     .get("operate")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
-                if let Err(err) =
-                    dtnext_rules::switch_invite_accept(state, invite_type, invite_id, operate)
-                {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay switchInviteAccept failed; skipping"
-                    );
-                }
+                dtnext_rules::switch_invite_accept(state, invite_type, invite_id, operate)?;
             }
             OP_TEMPLATE_TRAP_SET_SQUAD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let domain_id = payload
                     .get("trapDomainId")
                     .and_then(serde_json::Value::as_str);
@@ -1805,9 +1187,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_PERFORMANCE_STORY_START => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let story_id = payload
                     .get("storyId")
                     .and_then(serde_json::Value::as_str)
@@ -1824,9 +1204,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_DEPOT_VOUCHER_GACHA => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let item_id = payload
                     .get("itemId")
                     .and_then(serde_json::Value::as_str)
@@ -1836,7 +1214,7 @@ impl<'a> Context<'a> {
                     .get("charId")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                if let Err(err) = dtnext_rules::voucher_gacha(
+                dtnext_rules::voucher_gacha(
                     state,
                     package.map(|value| &**value),
                     self.resources.voucher.as_deref(),
@@ -1844,22 +1222,11 @@ impl<'a> Context<'a> {
                     item_id,
                     inst_id,
                     char_id,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay depot voucherGacha failed; skipping"
-                    );
-                }
+                )?;
             }
             OP_DEPOT_USE_CHAR_VOUCHER => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let item_id = payload
                     .get("itemId")
                     .and_then(serde_json::Value::as_str)
@@ -1867,7 +1234,7 @@ impl<'a> Context<'a> {
                 let inst_id = payload.get("instId").and_then(serde_json::Value::as_str);
                 let Some(char_id) = payload.get("charId").and_then(serde_json::Value::as_str)
                 else {
-                    return;
+                    return Ok(());
                 };
                 let picked = dtnext_rules::VoucherItem {
                     id: char_id.to_string(),
@@ -1877,22 +1244,11 @@ impl<'a> Context<'a> {
                 let applied = dtnext_rules::depot::replay_char_voucher(
                     state, package, record.ts, item_id, inst_id, &picked,
                 );
-                if let Err(err) = applied {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay depot useCharGachaVoucher failed; skipping"
-                    );
-                }
+                applied?;
             }
             OP_DEPOT_USE_MATERIAL_VOUCHER => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let Some(package) = package else {
-                    return;
-                };
+                let payload = read_payload(record)?;
+                let package = package.context("WAL operation requires a content package")?;
                 let item_id = payload
                     .get("itemId")
                     .and_then(serde_json::Value::as_str)
@@ -1913,24 +1269,15 @@ impl<'a> Context<'a> {
                             .collect()
                     });
                 let Some(picks) = picks else {
-                    return;
+                    return Ok(());
                 };
                 let applied = dtnext_rules::depot::replay_material_voucher(
                     state, package, record.ts, item_id, inst_id, &picks,
                 );
-                if let Err(err) = applied {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay depot useMaterialVoucher failed; skipping"
-                    );
-                }
+                applied?;
             }
             OP_DEPOT_USE_FULL_POTENTIAL => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let item_id = payload
                     .get("itemId")
                     .and_then(serde_json::Value::as_str)
@@ -1954,9 +1301,7 @@ impl<'a> Context<'a> {
                 }
             }
             OP_DEPOT_USE_OPTION_VOUCHER => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let item_id = payload
                     .get("itemId")
                     .and_then(serde_json::Value::as_str)
@@ -1969,7 +1314,7 @@ impl<'a> Context<'a> {
                     .get("choices")
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
-                if let Err(err) = dtnext_rules::use_option_voucher(
+                dtnext_rules::use_option_voucher(
                     state,
                     package.map(|value| &**value),
                     self.resources.voucher.as_deref(),
@@ -1978,21 +1323,12 @@ impl<'a> Context<'a> {
                     inst_id,
                     voucher_count,
                     &choices,
-                ) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay depot useOptionVoucher failed; skipping"
-                    );
-                }
+                )?;
             }
             OP_SP_CHAR_MISSION_REWARD => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 let char_id = payload
                     .get("charId")
@@ -2014,11 +1350,9 @@ impl<'a> Context<'a> {
                 }
             }
             OP_ADDON_STORY_UNLOCK => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(package) = package else {
-                    return;
+                    return Ok(());
                 };
                 let char_id = payload
                     .get("charId")
@@ -2040,11 +1374,9 @@ impl<'a> Context<'a> {
                 }
             }
             OP_SET_PUSH_FLAG => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let Some(key) = payload.get("key").and_then(serde_json::Value::as_str) else {
-                    return;
+                    return Ok(());
                 };
                 let value = payload
                     .get("value")
@@ -2059,28 +1391,8 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            persist::OP_SET_ASSIST_CHAR_LIST_V2 => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
-                let entries: Vec<serde_json::Value> = payload
-                    .get("assistCharList")
-                    .and_then(serde_json::Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                if let Err(err) = dtnext_rules::set_assist_char_list(state, package.map(|value| &**value), &entries) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay setAssistCharList failed; skipping (original request did not apply)"
-                    );
-                }
-            }
             persist::OP_SET_CARD_SHOW_MEDAL_V2 => {
-                let Some(payload) = record_payload(record) else {
-                    return;
-                };
+                let payload = read_payload(record)?;
                 let board_type = payload
                     .get("type")
                     .and_then(serde_json::Value::as_str)
@@ -2108,42 +1420,10 @@ impl<'a> Context<'a> {
                     );
                 }
             }
-            persist::OP_RECEIVE_SOCIAL_POINT_V2 => {
-                if let Err(err) = dtnext_rules::receive_social_point(state, package.map(|value| &**value)) {
-                    tracing::warn!(
-                        seq = record.seq,
-                        uid = %record.uid,
-                        error = %err,
-                        "replay receiveSocialPoint failed; skipping (original request did not apply)"
-                    );
-                }
-            }
-            op => tracing::warn!(
-                seq = record.seq,
-                op,
-                uid = %record.uid,
-                "unknown wal op ignored during replay"
-            ),
+            op => anyhow::bail!("unknown WAL operation {op}"),
         }
+        Ok(())
     }
-}
-
-/// 从 WAL payload 的奖励数组还原奖励定义（battleFinish 重放用）。
-fn payload_reward_list(value: Option<&serde_json::Value>) -> Vec<dtnext_rules::RewardBundle> {
-    value
-        .and_then(serde_json::Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|item| {
-                    Some(dtnext_rules::RewardBundle::new(
-                        item.get("id")?.as_str()?,
-                        item.get("count")?.as_i64()?,
-                        item.get("type")?.as_str()?,
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn is_quest_commit(op: u16) -> bool {
@@ -2179,7 +1459,11 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         3 | 170 | 280 | OP_PAY_CONFIRM | OP_RUNE_BATTLE_START | OP_RUNE_BATTLE_FINISH
         | OP_TEMPLATE_SHOP_GET | OP_USE_ITEM | OP_USE_ITEMS | OP_TEAM_COLLECTION_REWARD
         | OP_CHANGE_SECRETARY | OP_CHANGE_AVATAR | OP_CHANGE_RESUME | OP_BIND_NICK_NAME
-        | OP_USE_RENAME_CARD | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD
+        | OP_USE_RENAME_CARD | OP_BUY_AP | OP_EXCHANGE_DIAMOND_SHARD | OP_UPGRADE_SKILL
+        | OP_RECAL_RUNE_BATTLE_START | OP_RECAL_RUNE_BATTLE_FINISH | OP_RECAL_RUNE_SEASON_REWARD
+        | OP_CAMPAIGN_V2_BATTLE_FINISH | OP_CHAR_BUILD_ADDON_START | OP_CHAR_BUILD_ADDON_FINISH
+        | OP_MEDAL_BATTLE_ACHIEVE | OP_EQUIP_MISSION_PROGRESS
+        | persist::OP_SET_ASSIST_CHAR_LIST_V2 | persist::OP_RECEIVE_SOCIAL_POINT_V2
         | OP_SET_ASSIST_CHAR_LIST | OP_SET_CARD_SHOW_MEDAL | OP_RECEIVE_SOCIAL_POINT
         | OP_QUEST_BATTLE_START | OP_QUEST_BATTLE_FINISH | OP_SYNC_DATA | persist::OP_MISSION_PERIOD_REFRESH
         | OP_CONFIRM_MISSION | OP_CONFIRM_MISSION_LIST | OP_AUTO_CONFIRM_MISSIONS
@@ -2210,13 +1494,13 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
 pub(super) fn validate_pending_formats(records: &[Record]) -> anyhow::Result<()> {
     let mut previous: Option<&Record> = None;
     for record in records {
-        validate_pending_format(record)?;
         if let Some(quest) = previous.filter(|quest| overlaps_quest_counters(quest, record)) {
             anyhow::bail!(
                 "overlapping quest medal WAL for uid {} at seq {} and {}; restore a verified player checkpoint",
                 record.uid, quest.seq, record.seq
             );
         }
+        validate_pending_format(record)?;
         previous = Some(record);
     }
     Ok(())
@@ -2279,8 +1563,12 @@ fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
     );
 }
 
+fn read_payload(record: &Record) -> anyhow::Result<serde_json::Value> {
+    dtnext_json::from_slice(&record.payload).context("invalid WAL JSON payload")
+}
+
 fn record_payload(record: &Record) -> Option<serde_json::Value> {
-    match dtnext_json::from_slice::<serde_json::Value>(&record.payload) {
+    match read_payload(record) {
         Ok(payload) => Some(payload),
         Err(err) => {
             tracing::warn!(

@@ -1,6 +1,6 @@
 //! 商店结算收据。危机合约记录将同一份收据放在 receipt 字段。
 
-use super::{record_payload, PendingFormat};
+use super::{read_payload, PendingFormat};
 use crate::persist::*;
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_state::PlayerState;
@@ -37,25 +37,11 @@ impl Receipt {
         }
     }
 
-    pub(super) fn apply(self, state: &mut PlayerState, record: &Record) {
-        let Some(payload) = record_payload(record) else {
-            return;
-        };
+    pub(super) fn apply(self, state: &mut PlayerState, record: &Record) -> Result<()> {
+        let payload = read_payload(record)?;
         match self {
-            Self::Shop => {
-                if let Err(error) = replay(state, &payload) {
-                    tracing::error!(seq = record.seq, %error, "shop receipt replay failed; state unchanged");
-                }
-            }
-            Self::Crisis => {
-                let result = payload
-                    .get("receipt")
-                    .context("missing crisis receipt")
-                    .and_then(|receipt| replay(state, receipt));
-                if let Err(error) = result {
-                    tracing::error!(seq = record.seq, %error, "replay crisis receipt failed; state unchanged");
-                }
-            }
+            Self::Shop => replay(state, &payload),
+            Self::Crisis => replay(state, payload.get("receipt").context("missing crisis receipt")?),
         }
     }
 }

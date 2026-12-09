@@ -30,7 +30,7 @@ impl ShardWorker {
         } else {
             AppendDurability::Flush
         };
-        self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY_V3, Some(durability), |player, package| {
+        self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY_V3, durability, |player, package| {
             let package = package.ok_or_else(|| RuleError::internal("缺少促融共竞内容包"))?;
             let mut response =
                 multiplay_v3::execute(&mut player.player, package, uid, now, action, args)?;

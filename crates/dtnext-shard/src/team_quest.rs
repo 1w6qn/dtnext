@@ -175,7 +175,7 @@ impl ShardWorker {
             uid,
             now,
             persist::OP_TEAM_QUEST,
-            Some(durability),
+            durability,
             |player, package| {
                 if !rules::eligible(&mut player.player, content) {
                     return Err(RuleError::bad_request("共竞目标活动尚未解锁").into());

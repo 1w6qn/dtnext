@@ -53,29 +53,30 @@ impl ShardStore {
             }
         }
 
+        let redb = present(&dir.join(dtnext_store::PLAYER_DB_FILE))?;
         let sqlite = present(&dir.join(dtnext_store::SQLITE_SHARD_FILE))?;
         let sidecar = present(&dir.join("state.sqlite3-wal"))? || present(&dir.join("state.sqlite3-shm"))?;
         match backend {
             ShardDatabase::Redb => anyhow::ensure!(!sqlite && !sidecar,
                 "SQLite shard exists at {}; refusing to open it as redb", dir.display()),
             ShardDatabase::Sqlite => {
-                anyhow::ensure!(!present(&dir.join(dtnext_store::PLAYER_DB_FILE))?,
+                anyhow::ensure!(!redb,
                     "redb shard exists at {}; SQLite requires a new or explicitly migrated log_dir", dir.display());
-                if !sqlite {
-                    anyhow::ensure!(!sidecar, "SQLite baseline missing at {}", dir.display());
-                    match std::fs::read_dir(dir) {
-                        Ok(entries) => {
-                            for row in entries {
-                                let name = row?.file_name();
-                                let name = name.to_string_lossy();
-                                anyhow::ensure!(!(name.starts_with("wal-") && name.ends_with(".log")),
-                                    "existing application WAL without SQLite baseline: {}", dir.display());
-                            }
-                        }
-                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(err) => return Err(err).with_context(|| format!("inspect {}", dir.display())),
+                anyhow::ensure!(sqlite || !sidecar, "SQLite baseline missing at {}", dir.display());
+            }
+        }
+        if !redb && !sqlite {
+            match std::fs::read_dir(dir) {
+                Ok(entries) => {
+                    for row in entries {
+                        let name = row?.file_name();
+                        let name = name.to_string_lossy();
+                        anyhow::ensure!(!(name.starts_with("wal-") && name.ends_with(".log")),
+                            "existing application WAL without {backend:?} baseline: {}", dir.display());
                     }
                 }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err).with_context(|| format!("inspect {}", dir.display())),
             }
         }
         Ok(())
@@ -160,16 +161,6 @@ impl ShardStore {
 
     pub(super) fn aux_apply_durable(&self, upserts: &[(String, Vec<u8>)]) -> Result<()> {
         self.db.aux_apply_durable(upserts, &[])
-    }
-
-    pub(super) fn append(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
-        if let Err(err) = self.append_checked(ts, uid, op, payload) {
-            tracing::warn!(
-                shard = self.shard_id,
-                error = %err,
-                "append wal failed"
-            );
-        }
     }
 
     /// 候选态提交不能吞掉追加错误：只有写入成功才能发布状态或确认待投递事件。
@@ -472,7 +463,9 @@ impl ShardStore {
                     })?;
                 continue;
             }
-            context.apply(&mut state, &record);
+            context.apply(&mut state, &record).with_context(|| {
+                format!("replay WAL op {} at seq {} for uid {uid}", record.op, record.seq)
+            })?;
         }
         let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
         if !repair.is_empty() {

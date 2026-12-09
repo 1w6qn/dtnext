@@ -435,11 +435,11 @@ impl ShardWorker {
         worker
     }
 
-    /// 先写 WAL 再改状态；持久化不可用时静默跳过。
-    fn log_record(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) {
+    fn log_record(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Result<(), ShardError> {
         if let Some(store) = self.store.as_mut() {
-            store.append(ts, uid, op, payload);
+            store.append_checked(ts, uid, op, payload).map_err(anyhow_to_shard)?;
         }
+        Ok(())
     }
 
     /// 周期重置有独立 WAL，确保跨日后的第一个业务事件写入新桶且恢复顺序一致。
@@ -455,48 +455,6 @@ impl ShardWorker {
             Self::tower_bytes(Vec::new())
         })?;
         Ok(())
-    }
-
-    /// 记下本场战斗的勋章结算结果（WAL op=210）：新达成 id + 累计计数增量 + 冻结的目标进度。
-    /// 勋章与计数器已在战斗结算里写进存档，这条记录只为崩溃恢复补写 fts、计数器与 val。
-    fn log_battle_medals(
-        &mut self,
-        ts: i64,
-        uid: &str,
-        medal_ids: &[String],
-        counters: &[(String, i64)],
-        vals: &[(String, i64, i64)],
-    ) {
-        if medal_ids.is_empty() && counters.is_empty() && vals.is_empty() {
-            return;
-        }
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "medalIds": medal_ids,
-            "counters": counters,
-            "vals": vals,
-        }))
-        .unwrap_or_default();
-        self.log_record(ts, uid, OP_MEDAL_BATTLE_ACHIEVE, &payload);
-    }
-
-    /// 记下本场战斗推进的模组（uniequip）任务（WAL op=211）：
-    /// payload `{missions:[[missionId,value,target],...]}`；重放写 `equipment.missions`。
-    fn log_equip_missions(
-        &mut self,
-        ts: i64,
-        uid: &str,
-        missions: &[dtnext_rules::EquipMissionAdvance],
-    ) {
-        if missions.is_empty() {
-            return;
-        }
-        let rows: Vec<serde_json::Value> = missions
-            .iter()
-            .map(|mission| serde_json::json!([mission.mission_id, mission.value, mission.target]))
-            .collect();
-        let payload =
-            serde_json::to_vec(&serde_json::json!({ "missions": rows })).unwrap_or_default();
-        self.log_record(ts, uid, OP_EQUIP_MISSION_PROGRESS, &payload);
     }
 
     fn equipment_mission_push(missions: &[dtnext_rules::EquipMissionAdvance]) -> Option<Vec<u8>> {
@@ -806,7 +764,7 @@ impl ShardWorker {
             payload.insert("charInstIdList".into(), serde_json::json!(ids));
         }
         let payload = serde_json::to_vec(&serde_json::Value::Object(payload)).unwrap_or_default();
-        self.log_record(now, uid, OP_ADD_PRESET_QUEUE, &payload);
+        self.log_record(now, uid, OP_ADD_PRESET_QUEUE, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -828,7 +786,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "slotId": room_slot_id, "index": index });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_DELETE_PRESET_QUEUE, &payload);
+        self.log_record(now, uid, OP_DELETE_PRESET_QUEUE, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -855,7 +813,7 @@ impl ShardWorker {
             "queue": queue,
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EDIT_PRESET_QUEUE, &payload);
+        self.log_record(now, uid, OP_EDIT_PRESET_QUEUE, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -929,7 +887,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "musicId": music_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_BGM, &payload);
+        self.log_record(now, uid, OP_CHANGE_BGM, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -978,7 +936,7 @@ impl ShardWorker {
         let payload =
             serde_json::json!({ "version": 2, "slotId": slot_id, "charInstId": char_inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_PRIVATE_DORM_OWNER, &payload);
+        self.log_record(now, uid, OP_SET_PRIVATE_DORM_OWNER, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1042,7 +1000,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "version":2,"maxFavor":self.resources.max_favor,"charInstId": char_inst_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_GAIN_INTIMACY, &payload);
+        self.log_record(now, uid, OP_GAIN_INTIMACY, &payload)?;
         let basic = self.resources.max_favor;
         let player = self
             .players
@@ -1083,7 +1041,7 @@ impl ShardWorker {
         let payload =
             serde_json::json!({ "version":2,"charInstId": char_inst_id, "maxFavor": max_favor });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CONFIRM_PRIVATE_DORM_INTIMACY, &payload);
+        self.log_record(now, uid, OP_CONFIRM_PRIVATE_DORM_INTIMACY, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1114,7 +1072,7 @@ impl ShardWorker {
     /// 模块 #2：/building/upgradeDiyLevel（刷装修事件时间，不扣费）。
     fn upgrade_diy_level(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_UPGRADE_DIY_LEVEL, &[]);
+        self.log_record(now, uid, OP_UPGRADE_DIY_LEVEL, &[])?;
         let player = self
             .players
             .get_mut(uid)
@@ -1161,7 +1119,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "version": 2, "furniId": furni_id, "times": times });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_WORKSHOP_DECOMPOSITION, &payload);
+        self.log_record(now, uid, OP_WORKSHOP_DECOMPOSITION, &payload)?;
         let furniture = self.resources.furniture.clone();
         let player = self
             .players
@@ -1180,7 +1138,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "slotId": slot_id, "name": name });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_PRESET_NAME, &payload);
+        self.log_record(now, uid, OP_CHANGE_PRESET_NAME, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1197,7 +1155,7 @@ impl ShardWorker {
     ) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let bytes = serde_json::to_vec(payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &bytes);
+        self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &bytes)?;
         let furniture = self.resources.furniture.clone();
         let player = self
             .players
@@ -1240,7 +1198,7 @@ impl ShardWorker {
             "locked": locked,
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EDIT_LOCK_QUEUE, &payload);
+        self.log_record(now, uid, OP_EDIT_LOCK_QUEUE, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1421,7 +1379,7 @@ impl ShardWorker {
             "defaultSkillIndex": default_skill_index
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_DEFAULT_SKILL, &payload);
+        self.log_record(now, uid, OP_SET_DEFAULT_SKILL, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1437,11 +1395,7 @@ impl ShardWorker {
         char_inst_id: i64,
         target_level: i64,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "targetLevel": target_level,
-        });
-        self.commit_prepared_request_checked(uid, now, OP_UPGRADE_SKILL, payload, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_UPGRADE_SKILL, |player, package| {
             player.upgrade_skill_response(now, char_inst_id, target_level, package)
         })
     }
@@ -1457,7 +1411,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "charInstId": char_inst_id, "skinId": skin_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_CHAR_SKIN, &payload);
+        self.log_record(now, uid, OP_CHANGE_CHAR_SKIN, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1497,7 +1451,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "skinId": skin_id, "isSpecial": is_special });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_SKIN_SP_STATE, &payload);
+        self.log_record(now, uid, OP_CHANGE_SKIN_SP_STATE, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1522,7 +1476,7 @@ impl ShardWorker {
             "targetRank": target_rank
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BOOST_POTENTIAL, &payload);
+        self.log_record(now, uid, OP_BOOST_POTENTIAL, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1542,7 +1496,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "charList": char_list, "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_CHAR_VOICE_LAN, &payload);
+        self.log_record(now, uid, OP_SET_CHAR_VOICE_LAN, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1556,7 +1510,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BATCH_SET_CHAR_VOICE_LAN, &payload);
+        self.log_record(now, uid, OP_BATCH_SET_CHAR_VOICE_LAN, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1575,7 +1529,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "set": marks });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_MARK_STAR, &payload);
+        self.log_record(now, uid, OP_CHANGE_MARK_STAR, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1683,7 +1637,7 @@ impl ShardWorker {
             "instId": inst_id
         });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, &payload);
+        self.log_record(now, uid, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1717,7 +1671,7 @@ impl ShardWorker {
             payload["templateId"] = serde_json::Value::String(template.to_string());
         }
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_EQUIPMENT, &payload);
+        self.log_record(now, uid, OP_SET_EQUIPMENT, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1789,7 +1743,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "themeId": theme_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_HOME_THEME, &payload);
+        self.log_record(now, uid, OP_SET_HOME_THEME, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1803,7 +1757,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "bgId": bg_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_BACKGROUND, &payload);
+        self.log_record(now, uid, OP_SET_BACKGROUND, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1845,7 +1799,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "newValue": new_value });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_LOW_POWER, &payload);
+        self.log_record(now, uid, OP_SET_LOW_POWER, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1864,7 +1818,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "charId": char_id, "voiceLan": voice_lan });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_NPC_AUDIO_CHANGE_LAN, &payload);
+        self.log_record(now, uid, OP_NPC_AUDIO_CHANGE_LAN, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1891,7 +1845,7 @@ impl ShardWorker {
     /// 模块 #7：/charRotation/createPreset（先写 WAL，再新建默认预设）。
     fn char_rotation_create_preset(&mut self, uid: &str, now: i64) -> ShardResult {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_CHAR_ROTATION_CREATE_PRESET, b"{}");
+        self.log_record(now, uid, OP_CHAR_ROTATION_CREATE_PRESET, b"{}")?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -1905,7 +1859,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "instId": preset_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHAR_ROTATION_DELETE_PRESET, &payload);
+        self.log_record(now, uid, OP_CHAR_ROTATION_DELETE_PRESET, &payload)?;
         let player = self
             .players
             .get_mut(uid)
@@ -1925,7 +1879,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "instId": preset_id, "flag": flag, "data": data });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload);
+        self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -2051,7 +2005,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "flag": flag, "content": content });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EDIT_NAME_CARD, &payload);
+        self.log_record(now, uid, OP_EDIT_NAME_CARD, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -2088,7 +2042,7 @@ impl ShardWorker {
     }
 
     fn cg_add_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CG_COLLECTION, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_CG_COLLECTION, |player, package| {
             let package =
                 package.ok_or_else(|| ShardError::internal("内容包未加载，无法校验 CG"))?;
             let list = dtnext_rules::add_cg_collection(&mut player.player, package, cg_id)
@@ -2104,7 +2058,7 @@ impl ShardWorker {
     }
 
     fn cg_remove_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CG_COLLECTION, |player, _package| {
+        self.commit_user_request_checked(uid, now, OP_CG_COLLECTION, |player, _package| {
             let list = dtnext_rules::remove_cg_collection(&mut player.player, cg_id)
                 .map_err(ShardError::from)?;
             let cg_list =
@@ -2202,7 +2156,7 @@ impl ShardWorker {
     }
 
     fn pin_special_operator(&mut self, uid: &str, now: i64, inst_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_PIN_SPECIAL_OPERATOR, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_PIN_SPECIAL_OPERATOR, |player, package| {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
             let changed = dtnext_rules::special_operator::pin(&mut player.player, package, inst_id)
                 .map_err(ShardError::from)?;
@@ -2216,7 +2170,7 @@ impl ShardWorker {
     }
 
     fn team_collection_reward(&mut self, uid: &str, now: i64, reward_id: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_TEAM_COLLECTION_REWARD, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_TEAM_COLLECTION_REWARD, |player, package| {
             player.team_collection_reward_response(now, reward_id, package)
         })
     }
@@ -2652,34 +2606,27 @@ impl ShardWorker {
         invite_id: &str,
         operate: i64,
     ) -> ShardResult {
-        let changed = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::switch_invite_accept(&mut player.player, invite_type, invite_id, operate)
-                .map_err(ShardError::from)?
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "inviteType": invite_type,
-            "inviteId": invite_id,
-            "operate": operate,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_INVITE_SWITCH_ACCEPT, &payload);
-        tracing::info!(
-            invite_type,
-            invite_id,
-            operate,
-            changed,
-            "switchInviteAccept"
-        );
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let part = player.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::invite_switch_accept_body(0, part.as_bytes())),
-            gzip: false,
-        })
+        self.commit_prepared_request_checked(
+            uid, now, OP_INVITE_SWITCH_ACCEPT,
+            serde_json::json!({"inviteType": invite_type, "inviteId": invite_id, "operate": operate}),
+            |player, _| {
+                let changed = dtnext_rules::switch_invite_accept(
+                    &mut player.player, invite_type, invite_id, operate,
+                )?;
+                tracing::info!(
+                    invite_type,
+                    invite_id,
+                    operate,
+                    changed,
+                    "switchInviteAccept"
+                );
+                let part = player.take_delta_part();
+                Ok(ShardReply {
+                    bytes: Bytes::from(response::invite_switch_accept_body(0, part.as_bytes())),
+                    gzip: false,
+                })
+            },
+        )
     }
 
     fn template_trap_set_trap_squad(
@@ -4201,7 +4148,7 @@ impl ShardWorker {
         ))
     }
 
-    /// 通用战斗内核：/campaignV2/battleFinish（WAL op=195；命中凭证才记）。
+    /// /campaignV2/battleFinish 将战果、勋章与模组进度合并提交。
     fn campaign_v2_battle_finish(
         &mut self,
         uid: &str,
@@ -4211,132 +4158,64 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.campaign_v2_battle_finish_shell(uid, 1);
         };
-        let package = self.resources.package.clone();
-        let (outcome, social_patch, prepared) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let mut prepared = player.player.fork();
-            let pending = dtnext_rules::ext::ext_get(&mut prepared, &["battle", "pendingBattle"]);
-            let outcome = dtnext_rules::battle::campaign_battle_finish(
-                &mut prepared,
-                package.as_deref(),
-                now,
-                data,
-            )
-            .map_err(ShardError::from)?;
-            let mut social_patch = serde_json::Map::new();
-            if social::record_battle_assist(&mut prepared, package.as_deref(), uid, now, pending.as_ref(), &outcome)? {
-                let paths: [(&str, &[&str]); 3] = [
-                    ("credit", &["dnExt", "socialCredit"]),
-                    ("outbox", &["dnExt", "socialOutbox"]),
-                    ("yesterdayReward", &["social", "yesterdayReward"]),
-                ];
-                for (key, path) in paths {
-                    if let Some(value) = prepared.get(path) {
-                        social_patch.insert(key.to_string(), value);
-                    }
-                }
+        let store_available = self.store.is_some();
+        self.commit_user_request_checked(uid, now, OP_CAMPAIGN_V2_BATTLE_FINISH, |player, package| {
+            let state = &mut player.player;
+            let pending = dtnext_rules::ext::ext_get(state, &["battle", "pendingBattle"]);
+            let outcome = dtnext_rules::battle::campaign_battle_finish(state, package, now, data)?;
+            social::record_battle_assist(state, package, uid, now, pending.as_ref(), &outcome)?;
+            if outcome.applied && !store_available {
+                return Err(ShardError::unavailable("战斗持久化不可用"));
             }
-            (outcome, serde_json::Value::Object(social_patch), prepared)
-        };
-        if outcome.applied {
-            let first_rewards: Vec<serde_json::Value> = outcome
-                .first_rewards
-                .iter()
-                .map(|item| item.to_json())
-                .collect();
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": outcome.stage_id.clone().unwrap_or_default(),
-                "completeState": outcome.complete_state,
-                "isPractice": outcome.is_practice,
-                "campaign": outcome.campaign,
-                "campaignKind": outcome.campaign_kind,
-                "apFailReturn": outcome.ap_fail_return,
-                "expGain": outcome.exp_gain,
-                "goldGain": outcome.gold_gain,
-                "firstClear": outcome.first_clear,
-                "stateAfter": outcome.state_after,
-                "completeTimesDelta": outcome.complete_times_delta,
-                "noCostCnt": outcome.no_cost_cnt,
-                "firstRewards": first_rewards,
-                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
-                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
-                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
-                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
-                "favorGain": outcome.favor_gain,
-                "squad": &outcome.squad,
-                "kills": outcome.kills,
-                "enemies": outcome.enemies,
-                "writeDex": outcome.write_dex,
-                "assistFriend": outcome.assist_friend,
-                "isReplay": outcome.is_replay,
-                "autoReplayCancelled": outcome.auto_replay_cancelled,
-                "socialPatch": social_patch,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-                .append_checked(now, uid, OP_CAMPAIGN_V2_BATTLE_FINISH, &payload)
-                .map_err(anyhow_to_shard)?;
-            let player = self.players.get_mut(uid).expect("prepared battle player");
-            player.publish_state(prepared);
-            self.log_battle_medals(
-                now,
-                uid,
-                &outcome.medals,
-                &outcome.medal_counters,
-                &outcome.medal_vals,
+            let part = player.take_delta_part();
+            let rewards = Self::granted_items_json(&outcome.rewards)?;
+            let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+            let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+            let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+            let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
+            let unlock_stages =
+                serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+            let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+            let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+            let diamonds = if outcome.campaign_gained > 0 {
+                serde_json::to_vec(&serde_json::json!([{
+                    "id": "4003", "count": outcome.campaign_gained, "type": "DIAMOND_SHD"
+                }]))
+                .unwrap_or_default()
+            } else {
+                b"[]".to_vec()
+            };
+            tracing::info!(
+                stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+                applied = outcome.applied,
+                result = outcome.result,
+                complete_state = outcome.complete_state,
+                "campaignV2 battleFinish"
             );
-            self.log_equip_missions(now, uid, &outcome.equip_missions);
-        }
-        let part = self.tower_part(uid);
-        let rewards = Self::granted_items_json(&outcome.rewards)?;
-        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
-        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
-        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
-        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages =
-            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
-        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
-        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
-        let diamonds = if outcome.campaign_gained > 0 {
-            serde_json::to_vec(&serde_json::json!([{
-                "id": "4003", "count": outcome.campaign_gained, "type": "DIAMOND_SHD"
-            }]))
-            .unwrap_or_default()
-        } else {
-            b"[]".to_vec()
-        };
-        tracing::info!(
-            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
-            applied = outcome.applied,
-            result = outcome.result,
-            complete_state = outcome.complete_state,
-            "campaignV2 battleFinish"
-        );
-        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-        Self::tower_bytes(response::campaign_v2_battle_finish_body(
-            outcome.result,
-            outcome.ap_fail_return,
-            &exp_scale,
-            &gold_scale,
-            &rewards,
-            &first_rewards,
-            &unlock_stages,
-            &unusual_rewards,
-            &additional_rewards,
-            &furniture_rewards,
-            b"[]",
-            false,
-            b"[]",
-            b"[]",
-            b"[]",
-            &diamonds,
-            outcome.campaign_fee_before,
-            outcome.campaign_fee_after,
-            push_message.as_deref(),
-            part.as_bytes(),
-        ))
+            let push_message = Self::equipment_mission_push(&outcome.equip_missions);
+            Self::tower_bytes(response::campaign_v2_battle_finish_body(
+                outcome.result,
+                outcome.ap_fail_return,
+                &exp_scale,
+                &gold_scale,
+                &rewards,
+                &first_rewards,
+                &unlock_stages,
+                &unusual_rewards,
+                &additional_rewards,
+                &furniture_rewards,
+                b"[]",
+                false,
+                b"[]",
+                b"[]",
+                b"[]",
+                &diamonds,
+                outcome.campaign_fee_before,
+                outcome.campaign_fee_after,
+                push_message.as_deref(),
+                part.as_bytes(),
+            ))
+        })
     }
 
     /// /campaignV2/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
@@ -4366,7 +4245,7 @@ impl ShardWorker {
         ))
     }
 
-    /// /charBuild/addonStage/battleStart（WAL op=208；开战成功才记）。
+    /// /charBuild/addonStage/battleStart 提交开战凭证。
     fn char_build_addon_battle_start(
         &mut self,
         uid: &str,
@@ -4375,56 +4254,33 @@ impl ShardWorker {
         stage_id: Option<&str>,
         squad: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let mini = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            dtnext_rules::battle::paradox_battle_start(
-                &mut player.player,
-                package.as_deref(),
-                now,
-                char_id,
-                stage_id,
-                squad,
+        self.commit_user_request_checked(uid, now, OP_CHAR_BUILD_ADDON_START, |player, package| {
+            let mini = dtnext_rules::battle::paradox_battle_start(
+                &mut player.player, package, now, char_id, stage_id, squad, &battle_id,
+            )?;
+            let outcome = &mini.outcome;
+            let part = player.take_delta_part();
+            let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+            tracing::info!(
+                stage_id = stage_id.unwrap_or(""),
+                result = outcome.result,
+                wrote = mini.wrote,
+                "charBuild addonStage battleStart"
+            );
+            Self::tower_bytes(response::char_build_addon_battle_start_body(
+                outcome.result,
                 &battle_id,
-            )
-            .map_err(ShardError::from)?
-        };
-        if mini.wrote {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": &mini.outcome.stage_id,
-                "battleId": &mini.outcome.battle_id,
-                "isPractice": false,
-                "apCharged": mini.outcome.ap_charged,
-                "apFailReturn": mini.outcome.ap_fail_return,
-                "practiceCost": mini.outcome.practice_cost,
-                "loginTime": mini.outcome.login_time,
-                "squad": squad,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_CHAR_BUILD_ADDON_START, &payload);
-        }
-        let outcome = &mini.outcome;
-        let part = self.tower_part(uid);
-        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-        tracing::info!(
-            stage_id = stage_id.unwrap_or(""),
-            result = outcome.result,
-            wrote = mini.wrote,
-            "charBuild addonStage battleStart"
-        );
-        Self::tower_bytes(response::char_build_addon_battle_start_body(
-            outcome.result,
-            &battle_id,
-            outcome.ap_fail_return,
-            outcome.is_ap_protect,
-            outcome.in_ap_protect_period,
-            outcome.notify_power_score_not_enough_if_failed,
-            part.as_bytes(),
-        ))
+                outcome.ap_fail_return,
+                outcome.is_ap_protect,
+                outcome.in_ap_protect_period,
+                outcome.notify_power_score_not_enough_if_failed,
+                part.as_bytes(),
+            ))
+        })
     }
 
-    /// /charBuild/addonStage/battleFinish（WAL op=209；悖论模拟进度条目同帧记录）。
+    /// /charBuild/addonStage/battleFinish 将悖论模拟进度与奖励合并提交。
     fn char_build_addon_battle_finish(
         &mut self,
         uid: &str,
@@ -4434,104 +4290,46 @@ impl ShardWorker {
         let Some(data) = data.map(str::trim).filter(|value| !value.is_empty()) else {
             return self.char_build_addon_battle_finish_shell(uid, 1);
         };
-        let package = self.resources.package.clone();
-        let (outcome, part) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.commit_user_request_checked(uid, now, OP_CHAR_BUILD_ADDON_FINISH, |player, package| {
             let outcome = dtnext_rules::battle::paradox_battle_finish(
-                &mut player.player,
-                package.as_deref(),
-                now,
-                data,
-            )
-            .map_err(ShardError::from)?;
+                &mut player.player, package, now, data,
+            )?;
             let part = player.take_delta_part();
-            (outcome, part)
-        };
-        if outcome.applied {
-            let first_rewards: Vec<serde_json::Value> = outcome
-                .first_rewards
-                .iter()
-                .map(|item| item.to_json())
-                .collect();
-            let addon = outcome.addon.as_ref().map(|addon| {
-                serde_json::json!({
-                    "charId": &addon.char_id,
-                    "stageId": &addon.stage_id,
-                    "value": addon.value,
-                })
-            });
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": outcome.stage_id.clone().unwrap_or_default(),
-                "completeState": outcome.complete_state,
-                "isPractice": outcome.is_practice,
-                "campaign": outcome.campaign,
-                "apFailReturn": outcome.ap_fail_return,
-                "expGain": outcome.exp_gain,
-                "goldGain": outcome.gold_gain,
-                "firstClear": outcome.first_clear,
-                "stateAfter": outcome.state_after,
-                "completeTimesDelta": outcome.complete_times_delta,
-                "noCostCnt": outcome.no_cost_cnt,
-                "firstRewards": first_rewards,
-                "dropRewards": Self::finish_reward_json(&outcome.drop_rewards),
-                "unusualRewards": Self::finish_reward_json(&outcome.unusual_rewards),
-                "additionalRewards": Self::finish_reward_json(&outcome.additional_rewards),
-                "furnitureRewards": Self::finish_reward_json(&outcome.furniture_rewards),
-                "favorGain": outcome.favor_gain,
-                "squad": &outcome.squad,
-                "kills": outcome.kills,
-                "enemies": outcome.enemies,
-                "writeDex": outcome.write_dex,
-                "assistFriend": outcome.assist_friend,
-                "isReplay": outcome.is_replay,
-                "autoReplayCancelled": outcome.auto_replay_cancelled,
-                "addon": addon,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_CHAR_BUILD_ADDON_FINISH, &payload);
-            self.log_battle_medals(
-                now,
-                uid,
-                &outcome.medals,
-                &outcome.medal_counters,
-                &outcome.medal_vals,
+            let rewards = Self::granted_items_json(&outcome.rewards)?;
+            let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
+            let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
+            let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
+            let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
+            let unlock_stages =
+                serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
+            let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
+            let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
+            tracing::info!(
+                stage_id = outcome.stage_id.as_deref().unwrap_or(""),
+                applied = outcome.applied,
+                result = outcome.result,
+                complete_state = outcome.complete_state,
+                "charBuild addonStage battleFinish"
             );
-            self.log_equip_missions(now, uid, &outcome.equip_missions);
-        }
-        let rewards = Self::granted_items_json(&outcome.rewards)?;
-        let first_rewards = Self::granted_items_json(&outcome.first_rewards)?;
-        let unusual_rewards = Self::granted_items_json(&outcome.unusual_rewards)?;
-        let additional_rewards = Self::granted_items_json(&outcome.additional_rewards)?;
-        let furniture_rewards = Self::granted_items_json(&outcome.furniture_rewards)?;
-        let unlock_stages =
-            serde_json::to_vec(&outcome.unlock_stages).unwrap_or_else(|_| b"[]".to_vec());
-        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
-        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
-        tracing::info!(
-            stage_id = outcome.stage_id.as_deref().unwrap_or(""),
-            applied = outcome.applied,
-            result = outcome.result,
-            complete_state = outcome.complete_state,
-            "charBuild addonStage battleFinish"
-        );
-        let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-        Self::tower_bytes(response::char_build_addon_battle_finish_body(
-            outcome.result,
-            outcome.ap_fail_return,
-            &exp_scale,
-            &gold_scale,
-            &rewards,
-            &first_rewards,
-            &unlock_stages,
-            &unusual_rewards,
-            &additional_rewards,
-            &furniture_rewards,
-            b"[]",
-            false,
-            b"[]",
-            push_message.as_deref(),
-            part.as_bytes(),
-        ))
+            let push_message = Self::equipment_mission_push(&outcome.equip_missions);
+            Self::tower_bytes(response::char_build_addon_battle_finish_body(
+                outcome.result,
+                outcome.ap_fail_return,
+                &exp_scale,
+                &gold_scale,
+                &rewards,
+                &first_rewards,
+                &unlock_stages,
+                &unusual_rewards,
+                &additional_rewards,
+                &furniture_rewards,
+                b"[]",
+                false,
+                b"[]",
+                push_message.as_deref(),
+                part.as_bytes(),
+            ))
+        })
     }
 
     /// /charBuild/addonStage/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
@@ -4695,7 +4493,6 @@ impl ShardWorker {
         ))
     }
 
-    /// 模块 #22：/recalRune/battleStart（WAL op=186）。
     fn recal_rune_battle_start(
         &mut self,
         uid: &str,
@@ -4705,91 +4502,58 @@ impl ShardWorker {
         runes: &[String],
     ) -> ShardResult {
         let tables = self.resources.recal_rune.clone();
-        {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.commit_user_request_checked(uid, now, OP_RECAL_RUNE_BATTLE_START, |player, _| {
             dtnext_rules::recal_rune_battle_start(
-                &mut player.player,
-                &tables,
+                &mut player.player, &tables, season_id, stage_id, runes, now,
+            )?;
+            let part = player.take_delta_part();
+            tracing::info!(
                 season_id,
                 stage_id,
-                runes,
-                now,
-            )
-            .map_err(ShardError::from)?;
-        }
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "seasonId": season_id,
-            "stageId": stage_id,
-            "runes": runes,
-        }))
-        .unwrap_or_default();
-        let part = self.tower_part(uid);
-        self.log_record(now, uid, OP_RECAL_RUNE_BATTLE_START, &payload);
-        tracing::info!(
-            season_id,
-            stage_id,
-            runes = runes.len(),
-            "recalRune battleStart"
-        );
-        let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
-        Self::tower_bytes(response::recal_rune_battle_start_body(
-            0,
-            &battle_id,
-            part.as_bytes(),
-        ))
+                runes = runes.len(),
+                "recalRune battleStart"
+            );
+            let battle_id = serde_json::to_vec(Self::CRISIS_BATTLE_ID).unwrap_or_default();
+            Self::tower_bytes(response::recal_rune_battle_start_body(
+                0,
+                &battle_id,
+                part.as_bytes(),
+            ))
+        })
     }
 
-    /// 模块 #22：/recalRune/battleFinish（WAL op=187）。
     fn recal_rune_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
         let tables = self.resources.recal_rune.clone();
-        let (outcome, part) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.commit_user_request_checked(uid, now, OP_RECAL_RUNE_BATTLE_FINISH, |player, _| {
             let login_time = dtnext_rules::login_time_of(&mut player.player);
             let outcome = dtnext_rules::recal_rune_battle_finish(
-                &mut player.player,
-                &tables,
-                login_time,
-                data,
-                now,
-            )
-            .map_err(ShardError::from)?;
+                &mut player.player, &tables, login_time, data, now,
+            )?;
             let part = player.take_delta_part();
-            (outcome, part)
-        };
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "seasonId": &outcome.season_id,
-            "stageId": &outcome.stage_id,
-            "state": outcome.state,
-            "score": outcome.score,
-            "runes": &outcome.runes,
-            "hp": outcome.hp,
-        }))
-        .unwrap_or_default();
-        self.log_record(now, uid, OP_RECAL_RUNE_BATTLE_FINISH, &payload);
-        tracing::info!(
-            season_id = %outcome.season_id,
-            stage_id = %outcome.stage_id,
-            score = outcome.score,
-            new_record = outcome.new_record,
-            "recalRune battleFinish"
-        );
-        let season_id = serde_json::to_vec(&outcome.season_id).unwrap_or_default();
-        let stage_id = serde_json::to_vec(&outcome.stage_id).unwrap_or_default();
-        let runes = serde_json::to_vec(&outcome.runes).unwrap_or_default();
-        Self::tower_bytes(response::recal_rune_battle_finish_body(
-            &season_id,
-            &stage_id,
-            outcome.state,
-            outcome.score,
-            outcome.new_record,
-            &runes,
-            outcome.hp,
-            outcome.ts,
-            part.as_bytes(),
-        ))
+            tracing::info!(
+                season_id = %outcome.season_id,
+                stage_id = %outcome.stage_id,
+                score = outcome.score,
+                new_record = outcome.new_record,
+                "recalRune battleFinish"
+            );
+            let season_id = serde_json::to_vec(&outcome.season_id).unwrap_or_default();
+            let stage_id = serde_json::to_vec(&outcome.stage_id).unwrap_or_default();
+            let runes = serde_json::to_vec(&outcome.runes).unwrap_or_default();
+            Self::tower_bytes(response::recal_rune_battle_finish_body(
+                &season_id,
+                &stage_id,
+                outcome.state,
+                outcome.score,
+                outcome.new_record,
+                &runes,
+                outcome.hp,
+                outcome.ts,
+                part.as_bytes(),
+            ))
+        })
     }
 
-    /// 模块 #22：/recalRune/gainSeasonReward（WAL op=188；只在真领取时记）。
     fn recal_rune_gain_season_reward(
         &mut self,
         uid: &str,
@@ -4798,44 +4562,24 @@ impl ShardWorker {
         reward_type: i64,
     ) -> ShardResult {
         let tables = self.resources.recal_rune.clone();
-        let package = self.resources.package.clone();
-        let (outcome, part) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
+        self.commit_user_request_checked(uid, now, OP_RECAL_RUNE_SEASON_REWARD, |player, package| {
             let outcome = dtnext_rules::recal_rune_gain_season_reward(
-                &mut player.player,
-                &tables,
-                package.as_deref(),
-                now,
+                &mut player.player, &tables, package, now, season_id, reward_type,
+            )?;
+            let part = player.take_delta_part();
+            tracing::info!(
                 season_id,
                 reward_type,
-            )
-            .map_err(ShardError::from)?;
-            let part = player.take_delta_part();
-            (outcome, part)
-        };
-        if outcome.changed {
-            let items_json: Vec<serde_json::Value> =
-                outcome.items.iter().map(|item| item.to_json()).collect();
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "seasonId": season_id,
-                "senior": reward_type == 1,
-                "items": items_json,
-            }))
-            .unwrap_or_default();
-            self.log_record(now, uid, OP_RECAL_RUNE_SEASON_REWARD, &payload);
-        }
-        tracing::info!(
-            season_id,
-            reward_type,
-            items = outcome.items.len(),
-            changed = outcome.changed,
-            "recalRune gainSeasonReward"
-        );
-        let items = Self::granted_items_json(&outcome.items)?;
-        Self::tower_bytes(response::recal_rune_gain_season_reward_body(
-            &items,
-            part.as_bytes(),
-        ))
+                items = outcome.items.len(),
+                changed = outcome.changed,
+                "recalRune gainSeasonReward"
+            );
+            let items = Self::granted_items_json(&outcome.items)?;
+            Self::tower_bytes(response::recal_rune_gain_season_reward_body(
+                &items,
+                part.as_bytes(),
+            ))
+        })
     }
 
     /// 凭证详情使用原生 plain 响应，不消费玩家 delta。
@@ -5127,10 +4871,6 @@ impl ShardWorker {
         let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
         serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
     }
-    /// 结算奖励列表 → JSON 值（battleFinish 的 WAL payload 用）。
-    fn finish_reward_json(items: &[dtnext_rules::GrantedItem]) -> Vec<serde_json::Value> {
-        items.iter().map(|item| item.to_json()).collect()
-    }
     fn retro_pass_reward(
         &mut self,
         uid: &str,
@@ -5323,7 +5063,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "charId": char_id, "missionId": mission_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SP_CHAR_MISSION_REWARD, &payload);
+        self.log_record(now, uid, OP_SP_CHAR_MISSION_REWARD, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -5343,7 +5083,7 @@ impl ShardWorker {
         self.player_mut(uid).map_err(anyhow_to_shard)?;
         let payload = serde_json::json!({ "charId": char_id, "storyId": story_id });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_ADDON_STORY_UNLOCK, &payload);
+        self.log_record(now, uid, OP_ADDON_STORY_UNLOCK, &payload)?;
         let package = self.resources.package.clone();
         let player = self
             .players
@@ -5434,23 +5174,15 @@ impl ShardWorker {
         player.sell_char_response(char_inst_ids)
     }
 
-    /// 社交：/social/setAssistCharList（校验成功才记录 v2 WAL）。
     fn set_assist_char_list(
         &mut self,
         uid: &str,
         now: i64,
         assist_char_list: &[serde_json::Value],
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "assistCharList": assist_char_list });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let response = player.set_assist_char_list_response(assist_char_list)?;
-        self.log_record(now, uid, persist::OP_SET_ASSIST_CHAR_LIST_V2, &payload);
-        Ok(response)
+        self.commit_user_request_checked(uid, now, persist::OP_SET_ASSIST_CHAR_LIST_V2, |player, _| {
+            player.set_assist_char_list_response(assist_char_list)
+        })
     }
 
     /// 冻结实际社交分区，重放不按新内容包重新校验已提交选择。
@@ -5465,16 +5197,10 @@ impl ShardWorker {
         })
     }
 
-    /// 社交：/social/receiveSocialPoint（成功领取后记录 v2 WAL）。
     fn receive_social_point(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        let response = player.receive_social_point_response()?;
-        self.log_record(now, uid, persist::OP_RECEIVE_SOCIAL_POINT_V2, b"");
-        Ok(response)
+        self.commit_user_request_checked(uid, now, persist::OP_RECEIVE_SOCIAL_POINT_V2, |player, _| {
+            player.receive_social_point_response()
+        })
     }
 
     /// /user 写操作先完成规则和编码，再写 WAL 并整体提交。
@@ -5485,7 +5211,7 @@ impl ShardWorker {
         char_inst_id: i64,
         skin_id: Option<&str>,
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CHANGE_SECRETARY, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_CHANGE_SECRETARY, |player, _| {
             player.change_secretary_response(char_inst_id, skin_id)
         })
     }
@@ -5497,13 +5223,13 @@ impl ShardWorker {
         avatar_type: &str,
         avatar_id: &str,
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CHANGE_AVATAR, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_CHANGE_AVATAR, |player, package| {
             player.change_avatar_response(avatar_type, avatar_id, package)
         })
     }
 
     fn change_resume(&mut self, uid: &str, now: i64, resume: &str) -> ShardResult {
-        self.commit_user_request(uid, now, OP_CHANGE_RESUME, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_CHANGE_RESUME, |player, _| {
             player.change_resume_response(resume)
         })
     }
@@ -5523,25 +5249,25 @@ impl ShardWorker {
         nick_name: &str,
     ) -> ShardResult {
         let inst = inst_id.map(|value| value.to_string());
-        self.commit_user_request(uid, now, OP_USE_RENAME_CARD, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_USE_RENAME_CARD, |player, package| {
             player.use_rename_card_response(now, item_id, inst.as_deref(), nick_name, package)
         })
     }
 
     fn buy_ap(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_BUY_AP, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_BUY_AP, |player, package| {
             player.buy_ap_response(now, package)
         })
     }
 
     fn exchange_diamond_shard(&mut self, uid: &str, now: i64, count: i64) -> ShardResult {
-        self.commit_user_request(uid, now, OP_EXCHANGE_DIAMOND_SHARD, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_EXCHANGE_DIAMOND_SHARD, |player, package| {
             player.exchange_diamond_shard_response(count, package)
         })
     }
 
     fn use_items(&mut self, uid: &str, now: i64, items: &serde_json::Value) -> ShardResult {
-        self.commit_user_request(uid, now, OP_USE_ITEMS, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_USE_ITEMS, |player, package| {
             player.use_items_response(items, now, package)
         })
     }
@@ -5554,7 +5280,7 @@ impl ShardWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
-        self.commit_user_request(uid, now, OP_USE_ITEM, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_USE_ITEM, |player, _| {
             player.use_item_response(now, item_id, inst_id, count)
         })
     }

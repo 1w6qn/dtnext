@@ -285,9 +285,14 @@ impl ShardWorker {
         };
         let mut settled = None;
         use dtnext_store::wal::AppendDurability;
-        let durability = if action == "createTeam" { AppendDurability::Sync } else { AppendDurability::Flush };
+        // 房间库确认席位后会删除结算来源，玩家回执必须先同步落盘。
+        let durability = if action == "createTeam" || (action == "settleGame" && rooms.is_some()) {
+            AppendDurability::Sync
+        } else {
+            AppendDurability::Flush
+        };
         let result =
-            self.commit_user_partitions(uid, now, persist::OP_AUTOCHESS, Some(durability), |player, package| {
+            self.commit_user_partitions(uid, now, persist::OP_AUTOCHESS, durability, |player, package| {
                 if matches!(action, "inviteRefresh" | "inviteReceive" | "inviteProcess" | "inviteSwitch") {
                     let activity = route_activity.ok_or_else(|| RuleError::bad_request("缺少卫戍协议活动 ID"))?;
                     let room = match (rooms.as_ref(), args["fromUid"].as_str()) {

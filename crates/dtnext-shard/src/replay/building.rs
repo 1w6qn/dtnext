@@ -1,6 +1,7 @@
 //! 基建 WAL 的时钟、生产、排班、房间与家具操作。
 
-use super::{record_payload, Context, PendingFormat};
+use super::{read_payload, record_payload, Context, PendingFormat};
+use anyhow::Context as _;
 use crate::building::timed::{Kind, TimedAction};
 use crate::building::{is_stationed_instance, tick_elapsed, BuildingTickResources};
 use crate::persist::*;
@@ -21,10 +22,10 @@ pub(super) fn pending_format(op: u16) -> Option<PendingFormat> {
     Some(PendingFormat::JsonVersion("version", version))
 }
 
-pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) -> bool {
+pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) -> anyhow::Result<bool> {
     match record.op {
-        OP_BUILDING_ELAPSED_RECYCLE => context.replay_elapsed(state, record),
-        OP_SETTLE_RECYCLE_ROOM | OP_BOOST_RECYCLE_ROOM => context.recycle(state, record),
+        OP_BUILDING_ELAPSED_RECYCLE => context.replay_elapsed(state, record)?,
+        OP_SETTLE_RECYCLE_ROOM | OP_BOOST_RECYCLE_ROOM => context.recycle(state, record)?,
         OP_WORKSHOP_SYNTHESIS => context.workshop_synthesis(state, record),
         OP_ASSIGN_CHAR => context.assign_char(state, record),
         OP_BATCH_CHANGE_WORK_CHAR => context.batch_change_work_char(state, record),
@@ -59,11 +60,11 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
         OP_COMPLETE_UPGRADE_ROOM => context.complete_upgrade_room(state, record),
         OP_DEGRADE_ROOM => context.degrade_room(state, record),
         op => match Kind::from_op(op) {
-            Some(kind) => context.replay_timed(state, record, kind),
-            None => return false,
+            Some(kind) => context.replay_timed(state, record, kind)?,
+            None => return Ok(false),
         },
     }
-    true
+    Ok(true)
 }
 
 impl Context<'_> {
@@ -77,19 +78,15 @@ impl Context<'_> {
         }
     }
 
-    fn replay_elapsed(&self, state: &mut PlayerState, record: &Record) {
-        let version = match record.payload.as_slice() {
-            [version] => *version,
-            _ => 0,
+    fn replay_elapsed(&self, state: &mut PlayerState, record: &Record) -> anyhow::Result<()> {
+        let [version] = record.payload.as_slice() else {
+            anyhow::bail!("invalid building clock WAL version");
         };
         let mut prepared = state.fork();
-        match tick_elapsed(&mut prepared, self.tick_resources(), record.ts, version) {
-            Ok(true) => *state = prepared,
-            Ok(false) => {}
-            Err(err) => {
-                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay building elapsed failed")
-            }
+        if tick_elapsed(&mut prepared, self.tick_resources(), record.ts, *version)? {
+            *state = prepared;
         }
+        Ok(())
     }
 
     /// 基建时钟与业务操作在同一候选态完成，调用方仅在业务成功后发布。
@@ -128,34 +125,22 @@ impl Context<'_> {
         Some(candidate)
     }
 
-    fn replay_timed(&self, state: &mut PlayerState, record: &Record, kind: Kind) {
-        let Some(payload) = record_payload(record) else {
-            return;
-        };
-        let Some(candidate) = self.prepare_building_skill_scope(state, record, &payload)
-        else {
-            return;
-        };
+    fn replay_timed(&self, state: &mut PlayerState, record: &Record, kind: Kind) -> anyhow::Result<()> {
+        let payload = read_payload(record)?;
+        let candidate = self.prepare_building_skill_scope(state, record, &payload)
+            .context("could not restore building skill clock before timed operation")?;
         let mut staged = PlayerWorker::new(candidate, self.resources.package.clone());
-        let result = decode_timed(kind, &payload)
-            .and_then(|action| action.apply(&mut staged, record.ts, self.resources));
-        match result {
-            Ok(_) => *state = staged.player,
-            Err(error) => {
-                tracing::warn!(seq = record.seq, uid = %record.uid, ?error, "replay timed building action failed")
-            }
-        }
+        decode_timed(kind, &payload)
+            .and_then(|action| action.apply(&mut staged, record.ts, self.resources))
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        *state = staged.player;
+        Ok(())
     }
 
-    fn recycle(&self, state: &mut PlayerState, record: &Record) {
-        let package = self.package();
-        let result = match package {
-            Some(package) => replay_recycle_record(record, state, package),
-            None => Err(RuleError::internal("回收站重放需要内容包")),
-        };
-        if let Err(error) = result {
-            tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay recycle room failed; skipping");
-        }
+    fn recycle(&self, state: &mut PlayerState, record: &Record) -> anyhow::Result<()> {
+        let package = self.package().context("recycling WAL requires a content package")?;
+        replay_recycle_record(record, state, package)?;
+        Ok(())
     }
 
     fn workshop_synthesis(&self, state: &mut PlayerState, record: &Record) {

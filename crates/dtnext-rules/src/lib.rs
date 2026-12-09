@@ -88,13 +88,13 @@ pub use accrue::{
 };
 pub use battle::{
     battle_finish_with_stats as standard_battle_finish_with_stats,
-    battle_finish as standard_battle_finish, battle_finish_replay as standard_battle_finish_replay,
+    battle_finish as standard_battle_finish,
     battle_start as standard_battle_start, battle_start_replay as standard_battle_start_replay,
     load_battle_replay as quest_get_battle_replay,
     paradox_meta, replay_stage_for_battle as quest_replay_stage_for_battle,
     resolve_stage as resolve_battle_stage, save_battle_replay as quest_save_battle_replay,
     BattleStartOptions,
-    FinishReplay as StandardBattleFinishReplay, MiniBattleStart, ParadoxAddon, ParadoxMeta,
+    MiniBattleStart, ParadoxMeta,
     StandardBattleFinishOutcome, StandardBattleStage, StandardBattleStartOutcome,
     StartWrites as StandardBattleStartWrites,
 };
@@ -152,7 +152,7 @@ pub use diy::{
 };
 pub use equip::{set_equipment, unlock_equipment, upgrade_equipment, EquipOutcome};
 pub use equipment_mission::{
-    apply_equip_mission_progress, record_battle_progress as record_equip_mission_progress,
+    record_battle_progress as record_equip_mission_progress,
     EquipBattleInput, EquipMissionAdvance,
 };
 pub use ext::{ext_get, ext_object_keys, ext_remove, ext_set, migrate as migrate_extensions, EXT};
@@ -192,7 +192,7 @@ pub use mainline_clue::{
 };
 pub use medal::{normalize_custom_layout, reward_medal, set_custom_data, MedalRewardOutcome};
 pub use medal_progress::{
-    apply_battle_counters, apply_battle_medal_vals, apply_battle_medals, record_battle_stats,
+    record_battle_stats,
     record_checkin, refresh_medals, BattleMedalOutcome, BattleMedalStats, MedalRefresh,
 };
 pub use meeting_board::{
@@ -262,10 +262,9 @@ pub use quest::{
 };
 pub use recal_rune::{
     battle_finish as recal_rune_battle_finish,
-    battle_finish_replay as recal_rune_battle_finish_replay,
-    battle_start as recal_rune_battle_start, battle_start_replay as recal_rune_battle_start_replay,
+    battle_start as recal_rune_battle_start,
     gain_season_reward as recal_rune_gain_season_reward,
-    gain_season_reward_replay as recal_rune_gain_season_reward_replay, RecalBattleFinish,
+    RecalBattleFinish,
     RecalRuneTables, RecalSeasonReward,
 };
 pub use recruit::{

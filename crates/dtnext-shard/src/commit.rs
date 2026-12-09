@@ -53,25 +53,10 @@ impl ShardWorker {
     ) -> Result<(), ShardError> {
         let bytes =
             serde_json::to_vec(payload).map_err(|error| ShardError::internal(error.to_string()))?;
-        if let Some(store) = self.store.as_mut() {
-            store
-                .append_checked(now, uid, op, &bytes)
-                .map_err(anyhow_to_shard)?;
-        }
-        Ok(())
+        self.log_record(now, uid, op, &bytes)
     }
 
     /// 低频写操作先在副本完成校验和响应编码，成功后才记录 WAL 并提交。
-    pub(super) fn commit_user_request(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
-    ) -> ShardResult {
-        self.commit_user_partitions(uid, now, operation, None, action)
-    }
-
     pub(super) fn commit_user_request_checked(
         &mut self,
         uid: &str,
@@ -79,7 +64,7 @@ impl ShardWorker {
         operation: u16,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
-        self.commit_user_partitions(uid, now, operation, Some(AppendDurability::Flush), action)
+        self.commit_user_partitions(uid, now, operation, AppendDurability::Flush, action)
     }
 
     pub(super) fn commit_operator_growth_request(
@@ -132,7 +117,7 @@ impl ShardWorker {
         uid: &str,
         now: i64,
         operation: u16,
-        durability: Option<AppendDurability>,
+        durability: AppendDurability,
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
@@ -142,13 +127,9 @@ impl ShardWorker {
                 let payload = serde_json::json!({"operation": operation, "partitions": partitions});
                 let bytes = serde_json::to_vec(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?;
-                if let Some(durability) = durability {
-                    if let Some(store) = worker.store.as_mut() {
-                        store.append_with_durability(now, uid, persist::OP_USER_COMMIT_V2, &bytes, durability)
-                            .map_err(anyhow_to_shard)?;
-                    }
-                } else {
-                    worker.log_record(now, uid, persist::OP_USER_COMMIT_V2, &bytes);
+                if let Some(store) = worker.store.as_mut() {
+                    store.append_with_durability(now, uid, persist::OP_USER_COMMIT_V2, &bytes, durability)
+                        .map_err(anyhow_to_shard)?;
                 }
             }
             Ok(reply)
@@ -330,7 +311,7 @@ impl ShardWorker {
         self.commit_staged_request(uid, action, |worker, _, reply| {
             let bytes = serde_json::to_vec(&payload)
                 .map_err(|error| ShardError::internal(error.to_string()))?;
-            worker.log_record(now, uid, op, &bytes);
+            worker.log_record(now, uid, op, &bytes)?;
             Ok(reply)
         })
     }
@@ -346,6 +327,22 @@ impl ShardWorker {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
             let player = worker.players.get(uid).expect("player was prepared");
             if staged.version() != player.player.version() {
+                worker.append_optional_checked_json(uid, now, op, &payload)?;
+            }
+            Ok(reply)
+        })
+    }
+
+    pub(super) fn commit_changed_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        payload: serde_json::Value,
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> Result<(bool, ShardReply), ShardError>,
+    ) -> ShardResult {
+        self.commit_staged_request(uid, action, |worker, _, (changed, reply)| {
+            if changed {
                 worker.append_optional_checked_json(uid, now, op, &payload)?;
             }
             Ok(reply)
@@ -464,7 +461,7 @@ impl ShardWorker {
                 }
                 let bytes = serde_json::to_vec(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?;
-                worker.log_record(now, uid, op, &bytes);
+                worker.log_record(now, uid, op, &bytes)?;
                 Ok(reply)
             },
         )
