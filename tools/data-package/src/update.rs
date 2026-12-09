@@ -209,13 +209,6 @@ fn update_once(path: &Path, mode: Mode<'_>) -> Result<()> {
         eprintln!("DTNEXT-PHASE 正在核对已安装的游戏资源。");
         Some((dir, installed::Installed::open(dir, version, expected_res)?))
     } else { None };
-    if let Some((_, game)) = &installed {
-        if let Some(release) = candidate::matching_installed(&update, game)? {
-            game.ensure_unchanged()?;
-            eprintln!("DTNEXT-PHASE 资源未变，使用已校验的本机版本。");
-            return report_candidate(update.baseline.as_ref(), &release);
-        }
-    }
     let candidate = candidate::build(&update, expected_res, installed.as_ref().map(|(dir, game)| (*dir, game)))?;
     let release = install_candidate(&update.root, candidate)?;
     match mode {
