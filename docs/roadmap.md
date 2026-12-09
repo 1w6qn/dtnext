@@ -67,7 +67,7 @@
 
 | 域 | 核实到的现状 |
 | --- | --- |
-| 卫戍规程策略与道具 | [逐项清单与本轮改动](research/stronghold-v3-1-strategies-items.md#后续接入)：装备和合成已有服务端路径；信标仅单人；外勤医疗已有原生改图函数及现有策略投影，但实际是否触发仍待实机。神秘顾客和 Boss／联防专属增层仍缺可核对的链路。 |
+| 卫戍规程策略与道具 | [逐项清单与本轮改动](research/stronghold-v3-1-strategies-items.md#后续接入)：装备和合成已有服务端路径；信标支持单人及双方登记同配置非自编干员的双人赠送；外勤医疗已有原生改图函数及现有策略投影，但实际是否触发仍待实机。神秘顾客和 Boss／联防专属增层仍缺可核对的链路。 |
 | 集成战略契约 | [/rlv2 契约](../contracts/endpoints/roguelike.json)现有 63 条 implemented；旧端点研究中的 `gameSettle`、`moveTo`、`diceChoice`、`shopAction`、`buyGoods`、`leaveShop`、`refreshShop` 不是当前空路由。结算已用[隔离档验证放弃、结算与重启读回](https://github.com/1w6qn/dtnext/issues/14#issuecomment-7524527997)；其它主题分支与 UI 不从契约数推定。 |
 | 集成战略 Push | 已接三个有确定触发的子路径：界园雕伥确实造成结算伤害时的 `rlv2BattleEventSimpleEvilTemple`、木疙瘩／亥食灶满足节点条件的 `rlv2FinishRelicMission`、三足金雏实际倍增时的 `rlv2ItemRandMultiply`。通用 `rlv2BattleEventSimple` 和剩余命名奖励池仍缺依据。 |
 | 集成战略的旧规则标记 | 萨卡兹的刷新次数、费用（`add_node_refresh_count`、`set_node_refresh_cost`）及强制商店已有[规则](../crates/dtnext-rules/src/rlv2/sarkaz/refresh.rs)；不能把所有权重和强制类型一并判通过。界园通宝已有 [TAKE_OUT 状态和战斗改券入口](../crates/dtnext-rules/src/rlv2/jiyuan/copper.rs)，具体铜钱、触发窗口和掉券分布待核。旧报告中“Rogue 1–4 一概没有基础金币奖励”已过时，至少傀影已有[基础金币生成](../crates/dtnext-rules/src/rlv2/phantom/battle.rs)；不外推所有主题和关卡。 |
