@@ -9,7 +9,7 @@ pub enum ExternalPayCommand {
         uid: String,
         store_id: i64,
         good_id: String,
-        cents: i64,
+        configured_cents: Option<i64>,
         order_id: String,
         checkout_now: i64,
         external: dtnext_rules::pay::ExternalPayOrder,
@@ -471,7 +471,7 @@ impl ShardWorker {
                 uid,
                 store_id,
                 good_id,
-                cents,
+                configured_cents,
                 order_id,
                 checkout_now,
                 external,
@@ -494,7 +494,6 @@ impl ShardWorker {
                     let order = &orders[index];
                     if order.store_id != store_id
                         || order.good_id != good_id
-                        || order.amount != cents
                         || !order.external.as_ref().is_some_and(|prior| {
                             prior.channel == external.channel && prior.merchant == external.merchant
                         })
@@ -506,6 +505,9 @@ impl ShardWorker {
                     index
                 } else {
                     self.require_purchase_allowed(&uid, &good_id, false)?;
+                    let cents = configured_cents.ok_or_else(|| {
+                        ShardError::from(RuleError::bad_request("商品未配置核价"))
+                    })?;
                     if orders.iter().any(|order| order.order_id == order_id) {
                         return Err(ShardError::internal("外部订单号冲突"));
                     }
