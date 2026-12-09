@@ -49,11 +49,26 @@ pub struct Room {
     help: Option<HelpRound>,
     #[serde(default)]
     pending_protection: BTreeMap<usize, i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending_beacon_gifts: Vec<BeaconGift>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    delivered_beacon_gifts: Vec<BeaconGift>,
     #[serde(default)]
     special_queue: Option<SpecialPreparation>,
     disbanded: bool,
     last_chat: Option<Chat>,
     first_leave: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BeaconGift {
+    sender: usize,
+    recipient: usize,
+    source_item: i32,
+    due_round: u8,
+    code: i16,
+    chess_id: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -373,6 +388,8 @@ impl Room {
             boss: None,
             help: None,
             pending_protection: BTreeMap::new(),
+            pending_beacon_gifts: Vec::new(),
+            delivered_beacon_gifts: Vec::new(),
             special_queue: None,
             disbanded: false,
             last_chat: None,
@@ -848,6 +865,7 @@ impl Room {
             seat.reconnect_checkpoint = None;
             seat.waiting_after_self_report = false;
         }
+        self.deliver_beacon_gifts(data, season)?;
         self.help = None;
         self.special_queue = None;
         if special {
@@ -885,6 +903,96 @@ impl Room {
         } else {
             self.finalize(now);
         }
+        Ok(())
+    }
+
+    fn queue_beacon_gift(
+        &mut self,
+        sender: usize,
+        source_item: i32,
+        data: &AutoChessData,
+        season: &Value,
+        args: &Value,
+    ) -> Result<(), RuleError> {
+        // Do not guess the target-selection rule for larger rooms or grant an
+        // unregistered chess ID that would not render on the receiver.
+        let recipient = if self.seats.len() == 2 {
+            1 - sender
+        } else {
+            return Err(RuleError::bad_request("信标赠送目前仅支持双人同盟模拟"));
+        };
+        let to = &self.seats[recipient];
+        let from = &self.seats[sender].run;
+        let carrier = args["charChessInstId"].as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(|id| from.economy.characters.get(&id))
+            .ok_or_else(|| RuleError::bad_request("卫戍协议干员实例不存在"))?;
+        let chess_id = carrier.chess_id.as_str();
+        let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
+        let a = &from.squad[normal];
+        let b = &to.run.squad[normal];
+        const NATIVE_FIELDS: &[&str] = &[
+            "chessId", "charId", "tmplId", "skillIndex", "currentEquip",
+            "cultivateEffect", "potentialRank", "bonds", "skin", "type",
+        ];
+        if !to.alive()
+            || !season["diyChessDict"][normal].is_null()
+            || (chess_id != normal && season["charChessDataDict"][normal]["upgradeChessId"] != chess_id)
+            || a["chessId"] != normal
+            || text(a, "charId").is_empty()
+            || a["banned"] == true || b["banned"] == true
+            || NATIVE_FIELDS.iter().any(|&field| a[field] != b[field])
+        {
+            return Err(RuleError::bad_request("信标需要队友棋库内已登记同配置的非自编干员"));
+        }
+        let due_round = from.round.checked_add(1)
+            .filter(|round| from.rounds.contains_key(round) && to.run.rounds.contains_key(round))
+            .ok_or_else(|| RuleError::bad_request("信标无法在最后一回合赠送"));
+        let due_round = due_round?;
+        let code = data.shared["broadcastList"].as_array().into_iter().flatten()
+            .find(|row| row["id"] == "comment_char_gift" && row["type"] == 5)
+            .and_then(|row| row["idCode"].as_i64())
+            .and_then(|code| i16::try_from(code).ok())
+            .ok_or_else(|| RuleError::bad_request("当前资源缺少信标赠送的客户端消息"));
+        let code = code?;
+        if self.pending_beacon_gifts.len() >= 32 {
+            return Err(RuleError::bad_request("待发放的信标赠送已满"));
+        }
+        let gift = BeaconGift {
+            sender, recipient, source_item, due_round, code, chess_id: chess_id.to_owned(),
+        };
+        let from = &mut self.seats[sender].run;
+        let context = EffectContext {
+            data, season, mode_id: &from.mode_id, squad: &from.squad,
+            band_id: &from.band_id, round: from.round,
+        };
+        from.effects.use_team_beacon(&context, &mut from.economy, args)?;
+        self.pending_beacon_gifts.push(gift);
+        Ok(())
+    }
+
+    fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> Result<(), RuleError> {
+        self.delivered_beacon_gifts.clear();
+        let mut pending = Vec::new();
+        for gift in std::mem::take(&mut self.pending_beacon_gifts) {
+            let Some(seat) = self.seats.get_mut(gift.recipient).filter(|seat| seat.alive()) else {
+                // The gift is scoped to the verified recipient, not a survivor or another match.
+                continue;
+            };
+            let run = &mut seat.run;
+            let context = EffectContext {
+                data, season, mode_id: &run.mode_id, squad: &run.squad,
+                band_id: &run.band_id, round: run.round,
+            };
+            if run.round >= gift.due_round
+                && run.effects.receive_team_beacon(&context, &mut run.economy, &gift.chess_id)?
+            {
+                self.delivered_beacon_gifts.push(gift);
+            } else {
+                pending.push(gift);
+            }
+        }
+        self.pending_beacon_gifts = pending;
         Ok(())
     }
 
@@ -1642,7 +1750,16 @@ impl Room {
                 | "destroyChess" | "changePosition",
                 RoomPhase::Preparation,
             ) if self.seats[index].alive() && !self.seats[index].ready => {
-                operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
+                let beacon = (action == "useEquip" && !data.is_legacy())
+                    .then(|| args["equipChessInstId"].as_i64().and_then(|id| i32::try_from(id).ok()))
+                    .flatten()
+                    .filter(|id| self.seats[index].run.economy.equipment.get(id)
+                        .is_some_and(|item| EffectState::is_beacon(season, &item.chess_id)));
+                if let Some(source_item) = beacon {
+                    self.queue_beacon_gift(index, source_item, data, season, args)?;
+                } else {
+                    operate_economy(&mut self.seats[index].run, package, data, season, action, args)?;
+                }
             }
             (_, "chat", _) => {
                 let group = text(args, "emojiGroup");
@@ -1973,6 +2090,14 @@ impl Room {
         view["revision"] = json!(self.revision);
         view["cooperative"] = json!(true);
         view["chat"] = json!(self.last_chat);
+        if !team && !self.delivered_beacon_gifts.is_empty() {
+            let gifts: Vec<_> = self.delivered_beacon_gifts.iter()
+                .filter(|gift| gift.recipient == index)
+                .collect();
+            if !gifts.is_empty() {
+                view["beaconGifts"] = json!(gifts);
+            }
+        }
         view["strategyUid"] = json!(
             self.seats[self.strategy_cursor.min(self.seats.len() - 1)]
                 .run

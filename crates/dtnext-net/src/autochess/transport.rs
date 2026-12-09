@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     io,
     sync::Arc,
     time::Duration,
@@ -231,6 +232,10 @@ async fn connection(
     };
     ticket.legacy_season = snapshot["legacySeason"] == true;
     send(&mut writer, ticket.project(&snapshot, true)?).await?;
+    // A fresh/rejoined scene already receives current holdings via the
+    // full-state packet. Only events after that baseline need a toast.
+    let mut seen_gifts: BTreeSet<_> = snapshot["beaconGifts"].as_array()
+        .into_iter().flatten().filter_map(gift_key).collect();
 
     let mut ticks = time::interval(Duration::from_secs(1));
     ticks.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -273,6 +278,7 @@ async fn connection(
                         } else {
                             finish_boss_frames(&mut writer, &snapshot, next_step).await?;
                             send(&mut writer, ticket.project(&snapshot, false)?).await?;
+                            send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
                             next_step = 0;
                         }
                     }
@@ -293,6 +299,7 @@ async fn connection(
                             };
                             if !ticket.cooperative || updated["revision"] != snapshot["revision"] {
                                 send_update(&mut writer, &ticket, &snapshot, &updated).await?;
+                                send_beacon_gifts(&mut writer, &ticket, &updated, &mut seen_gifts).await?;
                             }
                             if !is_boss_battle(&snapshot) && is_boss_battle(&updated) {
                                 next_step = 0;
@@ -525,6 +532,9 @@ async fn connection(
                     if let Some(frame) = frame {
                         send(&mut writer, frame).await?;
                     }
+                    if changed {
+                        send_beacon_gifts(&mut writer, &ticket, &snapshot, &mut seen_gifts).await?;
+                    }
                 }
                 Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
                     if loading_ready {
@@ -652,6 +662,42 @@ async fn send_update(
     } else {
         Ok(())
     }
+}
+
+fn gift_key(gift: &Value) -> Option<(u8, i32)> {
+    Some((
+        u8::try_from(gift["sender"].as_u64()?).ok()?,
+        i32::try_from(gift["sourceItem"].as_i64()?).ok()?,
+    ))
+}
+
+async fn send_beacon_gifts(
+    writer: &mut (impl AsyncWrite + Unpin),
+    ticket: &Ticket<'_>,
+    current: &Value,
+    seen: &mut BTreeSet<(u8, i32)>,
+) -> io::Result<()> {
+    if ticket.team || !ticket.cooperative || ticket.legacy_season || current["phase"] != "preparation" {
+        return Ok(());
+    }
+    let seat = number(current, "seat");
+    for gift in current["beaconGifts"].as_array().into_iter().flatten() {
+        if gift["recipient"].as_i64() != Some(seat) {
+            continue;
+        }
+        let Some(key) = gift_key(gift) else { continue };
+        let Ok(code) = i16::try_from(number(gift, "code")) else { continue };
+        if code <= 0 || !seen.insert(key) {
+            continue;
+        }
+        send(writer, Frame {
+            message_id: wire::BATTLE_SCENE_BROADCAST_DN,
+            body: battle_protocol::encode_beacon_gift(
+                seat as u8, code, string(gift, "chessId"), key.0,
+            )?,
+        }).await?;
+    }
+    Ok(())
 }
 
 async fn send_chat(

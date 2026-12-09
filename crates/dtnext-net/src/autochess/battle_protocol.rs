@@ -989,6 +989,18 @@ fn write_positions(
     Ok(())
 }
 
+// PC 2.8.01 AutoChessBroadcast.Read (0x214c110): the two managed int
+// fields are byte and signed short on the wire, then the two standard lists.
+pub(super) fn encode_beacon_gift(
+    recipient: u8, code: i16, chess_id: &str, sender: u8,
+) -> io::Result<Vec<u8>> {
+    let mut writer = Writer::new();
+    writer.write_u8(wire_player_index(recipient, false)).write_i16(code);
+    write_strings(&mut writer, &[chess_id])?;
+    write_ints(&mut writer, &[i32::from(wire_player_index(sender, false))])?;
+    Ok(writer.into_inner())
+}
+
 fn write_strings(writer: &mut Writer, strings: &[&str]) -> io::Result<()> {
     writer.write_list2(strings, |writer, value| {
         writer.write_string2(value)?;

@@ -53,6 +53,7 @@ pub mod message_id {
     pub const BATTLE_CANCEL_OBSERVE_UP: u32 = 357;
     pub const BATTLE_CHAT_UP: u32 = 363;
     pub const BATTLE_CHAT_DN: u32 = 364;
+    pub const BATTLE_SCENE_BROADCAST_DN: u32 = 366;
     pub const BATTLE_PAUSE_UP: u32 = 372;
     pub const BATTLE_RESUME_UP: u32 = 374;
     pub const BATTLE_USE_PLAYER_SKILL_UP: u32 = 376;

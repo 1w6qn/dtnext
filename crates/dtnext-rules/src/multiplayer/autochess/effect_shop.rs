@@ -26,6 +26,32 @@ impl EffectState {
         action: &str,
         args: &Value,
     ) -> Result<(), RuleError> {
+        self.operate_economy_with_beacon(context, economy, action, args, false)
+    }
+
+    pub(in crate::multiplayer::autochess) fn is_beacon(season: &Value, chess_id: &str) -> bool {
+        season["trapChessDataDict"][chess_id]["effectId"].as_str().is_some_and(|id| {
+            buffs(season, id).any(|effect| effect.key == "equip_tier_recr_gift")
+        })
+    }
+
+    pub(in crate::multiplayer::autochess) fn use_team_beacon(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        args: &Value,
+    ) -> Result<(), RuleError> {
+        self.operate_economy_with_beacon(context, economy, "useEquip", args, true)
+    }
+
+    fn operate_economy_with_beacon(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        action: &str,
+        args: &Value,
+        team_beacon: bool,
+    ) -> Result<(), RuleError> {
         let mut next = economy.clone();
         let mut effects = self.clone();
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
@@ -37,7 +63,7 @@ impl EffectState {
             && args["chessType"].as_i64() == Some(0)
             && effects.try_sale_swap(context, &mut next, args)?;
         if !swapped
-            && (action != "useEquip" || !effects.use_consumable(context, &mut next, args)?)
+            && (action != "useEquip" || !effects.use_consumable(context, &mut next, args, team_beacon)?)
         {
             next.apply(
                 context.data,
@@ -506,6 +532,28 @@ impl EffectState {
         Ok(())
     }
 
+    pub(in crate::multiplayer::autochess) fn receive_team_beacon(
+        &mut self,
+        context: &EffectContext<'_>,
+        economy: &mut Economy,
+        chess_id: &str,
+    ) -> Result<bool, RuleError> {
+        let mut next = economy.clone();
+        if !next.try_grant_character(
+            context.data, context.season, context.mode_id, context.squad, chess_id,
+        )? {
+            return Ok(false);
+        }
+        let mut effects = self.clone();
+        effects.on_new_characters(context, economy, &mut next)?;
+        effects.retry_reward_equipment(context.season, &mut next)?;
+        next.refresh_item_bonds(context.season, context.mode_id)?;
+        effects.reprice_shop(context.season, context.band_id, &mut next)?;
+        *economy = next;
+        *self = effects;
+        Ok(true)
+    }
+
     pub(super) fn grant_or_defer_character(
         &mut self,
         context: &EffectContext<'_>,
@@ -581,6 +629,7 @@ impl EffectState {
         context: &EffectContext<'_>,
         economy: &mut Economy,
         args: &Value,
+        team_beacon: bool,
     ) -> Result<bool, RuleError> {
         let Some(inst_id) = argument(args, "equipChessInstId") else {
             return Ok(false);
@@ -775,12 +824,10 @@ impl EffectState {
                 self.open_die_choice(context, economy, effect.text("choice_event")?, inst_id)?;
             }
             "equip_tier_recr_gift" => {
-                // One-seat simulation has no recipient. The multiplayer gift is
-                // a room-wide next-round operation and must not consume the item
-                // until it can be delivered to the correct teammate.
+                // Only the room may authorize a verified multiplayer recipient.
                 let mode = &context.season["modeDataDict"][context.mode_id]["modeType"];
-                if *mode == "MULTI" || *mode == 2 {
-                    return Err(RuleError::bad_request("同盟模拟的信标赠送尚不可用"));
+                if (*mode == "MULTI" || *mode == 2) && !team_beacon {
+                    return Err(RuleError::bad_request("同盟模拟的信标需要可接收此干员的队友"));
                 }
                 let normal = context.season["chessNormalIdLookupDict"][&target_chess]
                     .as_str().unwrap_or(&target_chess);

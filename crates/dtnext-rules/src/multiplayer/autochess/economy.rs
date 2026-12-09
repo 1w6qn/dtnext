@@ -9,6 +9,7 @@ use super::{
 };
 use crate::RuleError;
 
+const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
 const CHAR: u8 = 0;
 const EQUIP: u8 = 1;
 const SOLO_BOSS_FIRST_ROW: i32 = 17;
@@ -704,6 +705,22 @@ impl Economy {
         Ok(())
     }
 
+    // A full reserve leaves a room-owned gift pending, without a hidden unit.
+    pub(super) fn try_grant_character(
+        &mut self,
+        data: &AutoChessData,
+        season: &Value,
+        mode_id: &str,
+        squad: &Value,
+        chess_id: &str,
+    ) -> Result<bool, RuleError> {
+        match self.grant_character(data, season, mode_id, squad, chess_id) {
+            Ok(()) => Ok(true),
+            Err(RuleError::BadRequest(message)) if message == CHARACTER_RESERVE_FULL => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn grant_character(
         &mut self,
         data: &AutoChessData,
@@ -1198,7 +1215,7 @@ impl Economy {
             }
             self.reward_promotion(shop)?;
         } else if self.reserve_count(shop.season) >= limit(shop.season, "maxDeckChessCnt")? {
-            return Err(RuleError::bad_request("卫戍协议干员整备区已满"));
+            return Err(RuleError::bad_request(CHARACTER_RESERVE_FULL));
         }
         let inst_id = self.allocate_id()?;
         let price = shop.char_price(chess_id)?;
