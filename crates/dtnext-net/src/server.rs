@@ -1,8 +1,9 @@
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Body as HttpBody, Incoming};
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -67,6 +68,10 @@ pub(crate) mod external_pay;
 mod shop;
 mod social;
 pub use social::{admin_friend_edit, admin_friend_list};
+
+// JSON battle reports and replays need room for their wire encoding and envelope.
+const POST_BODY_LIMIT: usize = 16 * 1024 * 1024;
+const POST_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 启动 HTTP 服务：接受连接并为每个连接起一个 task。
 pub async fn serve(
@@ -251,13 +256,20 @@ async fn handle_inner(
         return Ok(not_found(&method, path));
     }
 
-    // HTTP/1.1 keep-alive 要求请求体被读完；hyper 1.x 在 body 未消费时会关闭连接，
-    // 复用连接的客户端（包括真实游戏客户端）会看到 connection closed 抖动。
-    // 因此所有 POST 分支统一先取凭据/压缩偏好，再一次性读完 body，最后鉴权 + 分发。
     let uid = if endpoint.auth {
-        authenticate(&req, &state)
+        let Some(uid) = authenticate(&req, &state) else {
+            let mut response = unauthorized();
+            if !req.body().is_end_stream() {
+                response.headers_mut().insert(
+                    hyper::header::CONNECTION,
+                    hyper::header::HeaderValue::from_static("close"),
+                );
+            }
+            return Ok(response);
+        };
+        uid
     } else {
-        None
+        String::new()
     };
     let accept_gzip = req
         .headers()
@@ -292,23 +304,27 @@ async fn handle_inner(
         .then(|| req.headers().get("secret").cloned())
         .flatten();
     let limit = if sdk_sensitive {
-        Some(8 * 1024)
+        8 * 1024
     } else if payment_request || is_appstore_payment(handler) {
-        Some(external_pay::BODY_LIMIT)
+        external_pay::BODY_LIMIT
     } else if arkhub {
-        Some(crate::arkhub::BODY_LIMIT)
+        crate::arkhub::BODY_LIMIT
     } else if gallery {
-        Some(crate::gallery::BODY_LIMIT)
+        crate::gallery::BODY_LIMIT
     } else if multiplay_log {
-        Some(multiplayer::multiplay::UPLOAD_BODY_LIMIT)
+        multiplayer::multiplay::UPLOAD_BODY_LIMIT
     } else {
-        None
+        POST_BODY_LIMIT
     };
-    let body = if let Some(limit) = limit {
-        match http_body_util::Limited::new(req.into_body(), limit).collect().await {
-            Ok(body) => body.to_bytes(), Err(_) => return Ok(bad_request()),
-        }
-    } else { read_body(req).await };
+    // 完整消费正常请求体以保留 HTTP/1.1 keep-alive。
+    let Some(body) = read_body(req.into_body(), limit).await else {
+        let mut response = bad_request();
+        response.headers_mut().insert(
+            hyper::header::CONNECTION,
+            hyper::header::HeaderValue::from_static("close"),
+        );
+        return Ok(response);
+    };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
     if payment_request || sdk_sensitive || handler == Handler::ArkhubSavePixelArt || multiplay_log {
         draft.omit_request_body(body.len());
@@ -316,14 +332,6 @@ async fn handle_inner(
         draft.set_request_body(&body);
     }
 
-    let uid = if endpoint.auth {
-        match uid {
-            Some(uid) => uid,
-            None => return Ok(unauthorized()),
-        }
-    } else {
-        String::new()
-    };
     draft.set_uid(&uid);
 
     if !handlers::account::valid_user_body(path, &body) {
@@ -425,11 +433,12 @@ fn json_encoded_status(status: StatusCode, body: Bytes, gzip: bool) -> Response<
     builder.body(Full::new(body)).expect("valid response")
 }
 
-async fn read_body(req: Request<Incoming>) -> Bytes {
-    match req.into_body().collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(_) => Bytes::new(),
+async fn read_body(body: Incoming, limit: usize) -> Option<Bytes> {
+    if body.size_hint().lower() > limit as u64 {
+        return None;
     }
+    let result = tokio::time::timeout(POST_BODY_TIMEOUT, Limited::new(body, limit).collect()).await;
+    Some(result.ok()?.ok()?.to_bytes())
 }
 
 
