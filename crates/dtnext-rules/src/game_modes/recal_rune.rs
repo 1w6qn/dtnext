@@ -374,17 +374,6 @@ pub fn battle_start(
     write_pending(state, season_id, stage_id, runes, now)
 }
 
-/// WAL 重放：只恢复战斗上下文（不再校验静态表，live 请求已校验过）。
-pub fn battle_start_replay(
-    state: &mut PlayerState,
-    now: i64,
-    season_id: &str,
-    stage_id: &str,
-    runes: &[String],
-) -> Result<(), RuleError> {
-    write_pending(state, season_id, stage_id, runes, now)
-}
-
 fn write_pending(
     state: &mut PlayerState,
     season_id: &str,
@@ -443,21 +432,6 @@ pub fn battle_finish(
     apply_finish(
         state, now, &season_id, &stage_id, completed, score, &runes, hp,
     )
-}
-
-/// WAL 重放：直接按记录结论落档，不再解密。
-#[allow(clippy::too_many_arguments)]
-pub fn battle_finish_replay(
-    state: &mut PlayerState,
-    now: i64,
-    season_id: &str,
-    stage_id: &str,
-    completed: bool,
-    score: i64,
-    runes: &[String],
-    hp: i64,
-) -> Result<RecalBattleFinish, RuleError> {
-    apply_finish(state, now, season_id, stage_id, completed, score, runes, hp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -572,26 +546,4 @@ pub fn gain_season_reward(
         claimed: true,
         changed,
     })
-}
-
-/// WAL 重放：按记录直接写领取标记并补发记录里的物品（不再查静态表）。
-pub fn gain_season_reward_replay(
-    state: &mut PlayerState,
-    now: i64,
-    season_id: &str,
-    senior: bool,
-    items: &[RewardBundle],
-) -> Result<bool, RuleError> {
-    let key = if senior { "senior" } else { "junior" };
-    let mut root = read_root(state);
-    if reward_claimed(&root, season_id, key) {
-        return Ok(false);
-    }
-    let seasons = ensure_obj_child(&mut root, "seasons");
-    let season_value = ensure_obj_child(seasons, season_id);
-    let reward_value = ensure_obj_child(season_value, "reward");
-    reward_value[key] = json!(1);
-    let changed = store_root(state, &root)?;
-    let _ = grant_rewards(state, None, now, items)?;
-    Ok(changed)
 }

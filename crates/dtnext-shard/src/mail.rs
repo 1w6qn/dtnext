@@ -527,7 +527,7 @@ impl ShardWorker {
             .collect();
         let payload = serde_json::json!({ "items": payload_items });
         let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_GRANT_MAIL_ITEMS, &payload);
+        self.log_record(now, uid, OP_GRANT_MAIL_ITEMS, &payload)?;
         let rewards: Vec<dtnext_rules::RewardBundle> = items
             .iter()
             .map(|item| {

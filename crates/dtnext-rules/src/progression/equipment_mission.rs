@@ -1327,11 +1327,3 @@ pub fn record_battle_progress(
     apply_advances(state, &advances)?;
     Ok(advances)
 }
-
-/// WAL 重放：按 payload 里记录的推进结果写回 `equipment.missions`（只前移、不重复累加）。
-pub fn apply_equip_mission_progress(
-    state: &mut PlayerState,
-    advances: &[EquipMissionAdvance],
-) -> Result<(), RuleError> {
-    apply_advances(state, advances)
-}

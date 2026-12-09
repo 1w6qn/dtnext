@@ -176,15 +176,6 @@ pub struct ParadoxMeta {
     pub unlock_ts: i64,
 }
 
-/// 干员密录关卡通关后写入 `troop.addon.<charId>.stage.<stageId>` 的进度条目
-/// （同时作为 WAL 重放载荷，重放不查静态表）。
-#[derive(Debug, Clone, Default)]
-pub struct ParadoxAddon {
-    pub char_id: String,
-    pub stage_id: String,
-    pub value: Value,
-}
-
 impl StandardBattleStage {
     /// 剿灭关判定：关卡 id 或区域 id 以 camp 开头（StageType 字段常为 null，不依赖它）。
     pub fn is_campaign(&self) -> bool {
@@ -260,16 +251,7 @@ pub struct StandardBattleFinishOutcome {
     pub write_dex: bool,
     /// battleStart 快照的编队（重放信赖结算用）。
     pub squad: Value,
-    /// 悖论模拟（干员密录）关卡通关后写入的 troop.addon 进度条目；非手册关卡为 None。
-    pub addon: Option<ParadoxAddon>,
-    /// 本场战斗新达成的勋章 id（单场战斗统计类 + 累计型跨过目标；WAL 重放单独记 op）。
     pub medals: Vec<String>,
-    /// 本场累计型勋章的计数增量 (counter_key, delta)（WAL 重放补记账）。
-    pub medal_counters: Vec<(String, i64)>,
-    /// 本场累计型勋章达成时冻结的 (medal_id, progress, target)（WAL 重放恢复 val）。
-    pub medal_vals: Vec<(String, i64, i64)>,
-    /// 本场推进的模组（uniequip）任务 (missionId, value, target)：WAL op 211 重放补写
-    /// `equipment.missions`（见 crate::equipment_mission）。
     pub equip_missions: Vec<crate::equipment_mission::EquipMissionAdvance>,
     /// 本次通关新解锁的关卡 id（响应 unlockStages）。
     pub unlock_stages: Vec<String>,
@@ -314,42 +296,6 @@ pub struct StartWrites<'a> {
     pub is_replay: bool,
     pub obsidian_entry: Option<ObsidianBattleEntry>,
     pub escort_task: Option<&'a str>,
-}
-
-/// battleFinish 的 WAL 重放参数（不含静态表查询；经验曲线按 package 复算升级）。
-pub struct FinishReplay<'a> {
-    pub stage_id: &'a str,
-    pub complete_state: i64,
-    pub is_practice: bool,
-    pub campaign: bool,
-    /// None preserves pre-audit WAL economics; Some pins the start-time campaign kind.
-    pub campaign_kind: Option<i64>,
-    pub ap_fail_return: i64,
-    pub exp_gain: i64,
-    pub gold_gain: i64,
-    pub first_clear: bool,
-    pub state_after: i64,
-    pub complete_times_delta: i64,
-    pub no_cost_cnt: Option<i64>,
-    pub first_rewards: &'a [RewardBundle],
-    /// 本场掉落（WAL payload 记录的实际入账结果；重放不再掷概率）。
-    pub drop_rewards: &'a [RewardBundle],
-    pub unusual_rewards: &'a [RewardBundle],
-    pub additional_rewards: &'a [RewardBundle],
-    pub furniture_rewards: &'a [RewardBundle],
-    pub favor_gain: i64,
-    pub squad: &'a Value,
-    pub kills: i64,
-    pub enemies: &'a [String],
-    pub write_dex: bool,
-    /// 悖论模拟进度（重放直接写回 payload 原值，不再查静态表）。
-    pub addon: Option<&'a ParadoxAddon>,
-    /// 本场是否带助战干员（任务事件用）。
-    pub assist_friend: bool,
-    /// 本场是否代理作战（任务事件重放用）。
-    pub is_replay: bool,
-    /// 战报是否标记手动接管代理（任务事件重放用）。
-    pub auto_replay_cancelled: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,7 +1217,7 @@ fn write_paradox_addon(
     now: i64,
     meta: &ParadoxMeta,
     complete_state: i64,
-) -> Result<(Value, bool), RuleError> {
+) -> Result<(), RuleError> {
     let path = [
         "troop",
         "addon",
@@ -1297,8 +1243,8 @@ fn write_paradox_addon(
         "state": complete_state,
         "startTime": start_time,
     });
-    state.set_value(&path, value.clone())?;
-    Ok((value, true))
+    state.set_value(&path, value)?;
+    Ok(())
 }
 /// 玩家等级曲线：PlayerExpMap[i] = 从 Lv(i+1) 升到 Lv(i+2) 所需经验，
 /// PlayerApMap[i] = Lv(i+1) 的 maxAp。
@@ -3133,12 +3079,7 @@ fn battle_finish_checked(
                 let granted = grant_rewards(state, Some(package), now, &meta.rewards)?;
                 outcome.first_rewards.extend(granted);
             }
-            let (value, _) = write_paradox_addon(state, now, &meta, complete_state)?;
-            outcome.addon = Some(ParadoxAddon {
-                char_id: meta.char_id,
-                stage_id: meta.stage_id,
-                value,
-            });
+            write_paradox_addon(state, now, &meta, complete_state)?;
         }
     }
     if outcome.complete_times_delta > 0 && !campaign_entry && !outcome.campaign {
@@ -3315,8 +3256,6 @@ fn battle_finish_checked(
         },
     )?;
     outcome.medals = medal_outcome.achieved;
-    outcome.medal_counters = medal_outcome.counters;
-    outcome.medal_vals = medal_outcome.vals;
     if complete_state >= 2 {
         if stage.zone_id == year5::ZONE_ID {
             outcome.fifth_anniv_settled = crate::fifth_anniv::on_battle_clear(
@@ -3355,244 +3294,8 @@ fn battle_finish_checked(
     Ok(outcome)
 }
 
-// ---------------------------------------------------------------------------
-// battleFinish 的 WAL 重放
-// ---------------------------------------------------------------------------
-
 fn pending_obsidian(pending: &Value) -> Option<ObsidianBattleEntry> {
     serde_json::from_value(pending.get("obsidian")?.clone()).ok()
-}
-
-/// battleFinish 的 WAL 重放：恢复实际奖励、退款、信赖与关卡进度。
-pub fn battle_finish_replay(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    replay: &FinishReplay<'_>,
-) -> Result<(), RuleError> {
-    ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
-    if replay.is_practice {
-        let mut entry = read_stage_entry(state, replay.stage_id);
-        let state_before = get_i64_in(&entry, "state");
-        if state_before == 0 {
-            set_i64_in(&mut entry, "state", FAIL_STATE);
-        }
-        write_stage_entry(state, replay.stage_id, &entry)?;
-        // 演习同样推进任务事件（与 live 路径一致）。
-        if replay.complete_state >= 2 {
-            if let Some(package) = package {
-                crate::mission::on_battle_finish(
-                    state,
-                    package,
-                    now,
-                    &crate::mission::BattleMissionCtx {
-                        stage_id: replay.stage_id.to_string(),
-                        complete_state: replay.complete_state,
-                        kills: replay.kills,
-                        is_practice: true,
-                        is_replay: replay.is_replay,
-                        assist_friend: replay.assist_friend,
-                        auto_replay_cancelled: replay.auto_replay_cancelled,
-                        campaign: replay.campaign,
-                        complete_times: replay.complete_times_delta,
-                    },
-                )?;
-            }
-        }
-        return Ok(());
-    }
-    let pending = ext_get(state, &["battle", PENDING_BATTLE]).unwrap_or(Value::Null);
-    let started_at = pending
-        .get("ts")
-        .and_then(Value::as_i64)
-        .unwrap_or(now);
-    {
-        let mut entry = read_stage_entry(state, replay.stage_id);
-        set_i64_in(&mut entry, "state", replay.state_after);
-        if replay.complete_times_delta != 0 {
-            let times = get_i64_in(&entry, "completeTimes") + replay.complete_times_delta;
-            set_i64_in(&mut entry, "completeTimes", times);
-        }
-        if let Some(next) = replay.no_cost_cnt {
-            set_i64_in(&mut entry, "noCostCnt", next);
-        }
-        write_stage_entry(state, replay.stage_id, &entry)?;
-    }
-    if let Some(package) = package {
-        let ap_charged = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
-        crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
-            stage_id: replay.stage_id,
-            started_at,
-            ap_spent: ap_charged.saturating_sub(replay.ap_fail_return),
-            rank: replay.complete_state,
-            kills: replay.kills,
-            campaign: replay.campaign,
-            squad: replay.squad,
-        })?;
-        let crystal_arrow_battle = act32side::stage_belongs(replay.stage_id);
-        if crystal_arrow_battle {
-            crystal_arrow::record_campaign(state, package, replay.stage_id, started_at, replay.kills)?;
-        }
-        if replay.stage_id == "act20side_tr01" && replay.complete_state >= 2 {
-            act20side::refresh_workshop(state, package, now)?;
-        }
-        crate::mission::on_act3d0_enemy_kills(state, package, now, replay.kills)?;
-        if let Some(entry) = ext_get(state, &["battle", PENDING_BATTLE])
-            .as_ref()
-            .and_then(pending_obsidian)
-            .filter(|entry| entry.edition == ObsidianEdition::Original)
-        {
-            crate::mission::on_act3d0_battle(
-                state,
-                package,
-                now,
-                replay.stage_id,
-                replay.complete_times_delta,
-                entry.ticket_cost,
-            )?;
-        }
-        if replay.complete_state >= 2 || replay.campaign_kind.is_some() {
-            crate::act35side::refresh(state, package, now, Some((replay.stage_id, replay.kills)))?;
-        }
-        if replay.complete_state >= 2 {
-            crate::act13d5::on_stage_clear(state, package, now, replay.stage_id)?;
-            crate::act44side::refresh(state, package, now, Some(replay.stage_id))?;
-            crate::act55side::refresh(state, package, now, Some(replay.stage_id))?;
-            if crystal_arrow_battle {
-                crystal_arrow::record_clear(state, package, replay.stage_id, started_at, replay.complete_state)?;
-            }
-            if snow_mountain::stage_belongs(replay.stage_id) {
-                snow_mountain::record_trap_clear(state, package, started_at, replay.stage_id)?;
-                crate::mission::record_act46side_battle(
-                    state, package, started_at, replay.stage_id, replay.complete_state,
-                )?;
-            }
-        }
-        if replay.complete_state == 2 || replay.complete_state == COMPLETE_STATE {
-            stage_progress::on_stage_clear(state, package, replay.stage_id, replay.complete_state, now)?;
-            if replay.stage_id == act32side::MAIN_ENTRY {
-                crate::act21side::on_public_stage_clear(state, package, replay.stage_id, started_at)?;
-                act32side::refresh(state, package, now)?;
-            }
-        }
-        if !replay.campaign {
-            let selected = six_star_selected_tags(state, &pending, replay.stage_id);
-            crate::six_star::accrue_six_star_point(
-                state,
-                package,
-                replay.stage_id,
-                replay.complete_state,
-                replay.is_practice,
-                &selected,
-            )?;
-        }
-    }
-    if replay.write_dex && !replay.enemies.is_empty() {
-        let enemies: Vec<Value> = replay.enemies.iter().cloned().map(Value::String).collect();
-        write_dex_enemy(state, replay.stage_id, enemies)?;
-    }
-    if replay.ap_fail_return > 0 {
-        grant_ap(state, now, replay.ap_fail_return)?;
-    }
-    if replay.gold_gain > 0 {
-        let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-        state.set_i64(&["status", "gold"], gold.saturating_add(replay.gold_gain))?;
-    }
-    grant_player_exp(state, package, replay.exp_gain)?;
-    if replay.first_clear && !replay.first_rewards.is_empty() {
-        grant_rewards(state, package, now, replay.first_rewards)?;
-    }
-    if !replay.drop_rewards.is_empty() {
-        grant_rewards(state, package, now, replay.drop_rewards)?;
-    }
-    for bundles in [
-        replay.unusual_rewards,
-        replay.additional_rewards,
-        replay.furniture_rewards,
-    ] {
-        if !bundles.is_empty() {
-            grant_rewards(state, package, now, bundles)?;
-        }
-    }
-    let boosted_chars = crate::act13d5::battle_favor(package, now, replay.stage_id);
-    let deepsea = ext_get(state, &["battle", PENDING_BATTLE, "deepSea"]);
-    let deepsea_group = deepsea.as_ref().and_then(|facts| facts.get("group")).and_then(Value::as_str);
-    if let Some(group) = deepsea_group {
-        apply_deepsea_favor(state, replay.squad, group, replay.favor_gain);
-    } else {
-        apply_battle_favor(
-            state, package, started_at, replay.stage_id, replay.squad, replay.favor_gain,
-            &[], &boosted_chars, None, None, &[],
-        );
-    }
-    if let Some(addon) = replay.addon {
-        state.set_value(
-            &[
-                "troop",
-                "addon",
-                addon.char_id.as_str(),
-                "stage",
-                addon.stage_id.as_str(),
-            ],
-            addon.value.clone(),
-        )?;
-    }
-    if replay.complete_state >= 2 {
-        if let Some(package) = package {
-            let ap_charged = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
-            crate::mission::mission_only::record_battle(
-                state,
-                package,
-                now,
-                ap_charged.saturating_sub(replay.ap_fail_return),
-                replay.kills,
-            )?;
-            crate::mission::on_newcomer_unlock(state, package, replay.stage_id, now)?;
-            crate::mission::on_battle_finish(
-                state,
-                package,
-                now,
-                &crate::mission::BattleMissionCtx {
-                    stage_id: replay.stage_id.to_string(),
-                    complete_state: replay.complete_state,
-                    kills: replay.kills,
-                    is_practice: replay.is_practice,
-                    is_replay: replay.is_replay,
-                    assist_friend: replay.assist_friend,
-                    auto_replay_cancelled: replay.auto_replay_cancelled,
-                    campaign: replay.campaign,
-                    complete_times: replay.complete_times_delta,
-                },
-            )?;
-        }
-    }
-    if replay.campaign && (replay.campaign_kind.is_some() || replay.complete_state >= 2) {
-        if let Some(package) = package {
-            let ap = pending.get("apCharged").and_then(Value::as_i64).unwrap_or(0);
-            crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap.saturating_sub(replay.ap_fail_return))?;
-            let gained = if let Some(kind) = replay.campaign_kind.and_then(crate::campaign::CampaignStageKind::from_i64) {
-                crate::campaign::accrue_campaign_result(
-                    state, package, now, replay.stage_id, kind, replay.kills,
-                    !replay.assist_friend && !replay.auto_replay_cancelled,
-                )?
-            } else {
-                crate::campaign::legacy::accrue_kills(state, package, now, replay.stage_id, replay.kills)?
-            };
-            if gained > 0 {
-                grant_rewards(
-                    state,
-                    Some(package),
-                    now,
-                    &[RewardBundle::new(
-                        CAMPAIGN_DIAMOND_ID,
-                        gained,
-                        CAMPAIGN_DIAMOND_TYPE,
-                    )],
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

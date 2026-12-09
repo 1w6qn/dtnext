@@ -1,6 +1,7 @@
 //! 集成战略 V2 WAL 重放。
 
-use super::{record_payload, Context};
+use super::{read_payload, Context};
+use anyhow::Context as _;
 use crate::persist::OP_RLV2_COPPER;
 use dtnext_store::wal::Record;
 use crate::persist::{
@@ -42,40 +43,31 @@ pub(super) fn is_op(op: u16) -> bool {
     )
 }
 
-pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) {
+pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Record) -> anyhow::Result<()> {
     let package = context.package();
     match record.op {
         OP_RLV2_COPPER => {
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
-            let Ok(command) = serde_json::from_value(payload) else { return };
-            if let Err(err) = dtnext_rules::rlv2::copper_command(state, package, record.ts, &command) {
-                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 copper failed");
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
+            let command = serde_json::from_value(payload)?;
+            dtnext_rules::rlv2::copper_command(state, package, record.ts, &command)?;
         }
         crate::persist::OP_RLV2_NODE_MISSION => {
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
-            let Ok(action) = serde_json::from_value(payload["action"].clone()) else { return };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
+            let action = serde_json::from_value(payload["action"].clone())?;
             let mut candidate = state.fork();
-            match dtnext_rules::rlv2::node_mission(&mut candidate, package, record.ts, action) {
-                Ok(_) => *state = candidate,
-                Err(error) => tracing::warn!(seq = record.seq, uid = %record.uid, %error, "replay rlv2 nodeMission failed"),
-            }
+            dtnext_rules::rlv2::node_mission(&mut candidate, package, record.ts, action)?;
+            *state = candidate;
         }
         OP_RLV2_CREATE_GAME => {
             // 建局重放：用记录时间戳作 now（pending 里的确定性随机由此与实时一致），
             // 规则层整段重写 current，幂等。
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let pool_revision = match payload.get("blackstreamPoolRevision").cloned().map(serde_json::from_value).transpose() {
                 Ok(revision) => revision.unwrap_or(dtnext_rules::rlv2::BlackstreamPoolRevision::Legacy),
-                Err(error) => {
-                    tracing::warn!(seq = record.seq, uid = %record.uid, %error, "invalid blackstream pool revision");
-                    return;
-                }
+                Err(error) => return Err(error).context("invalid blackstream pool revision"),
             };
             let args = dtnext_rules::rlv2::CreateGameArgs {
                 theme: payload
@@ -136,125 +128,57 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     pool_config.as_ref(),
                 )
             })();
-            if let Err(err) = replay {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 createGame failed"
-                );
-            } else {
-                *state = candidate;
-            }
+            replay?;
+            *state = candidate;
         }
         OP_RLV2_CHOOSE_INITIAL_RELIC => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let select = payload
                 .get("select")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::choose_initial_relic(state, package, record.ts, select)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 chooseInitialRelic failed"
-                );
-            }
+            dtnext_rules::rlv2::choose_initial_relic(state, package, record.ts, select)?;
         }
         OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let select = payload
                 .get("select")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::choose_initial_recruit_set(state, package, record.ts, select)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 chooseInitialRecruitSet failed"
-                );
-            }
+            dtnext_rules::rlv2::choose_initial_recruit_set(state, package, record.ts, select)?;
         }
         OP_RLV2_GIVE_UP_GAME => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::give_up_game(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 giveUpGame failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::give_up_game(state, package, record.ts)?;
         }
         OP_RLV2_FINISH_EVENT => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::finish_event(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 finishEvent failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::finish_event(state, package, record.ts)?;
         }
         OP_RLV2_CONFIRM_PREDICT => {
-            if let Err(err) = dtnext_rules::rlv2::confirm_predict(state) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 confirmPredict failed"
-                );
-            }
+            dtnext_rules::rlv2::confirm_predict(state)?;
         }
         OP_RLV2_USE_TOTEM => {
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else {
-                return;
-            };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
             #[derive(serde::Deserialize)]
             #[serde(rename_all = "camelCase")]
             struct UseTotem {
                 totem_index: Vec<String>,
                 node_index: Vec<String>,
             }
-            let Ok(args) = serde_json::from_value::<UseTotem>(payload) else {
-                return;
-            };
+            let args = serde_json::from_value::<UseTotem>(payload)?;
             let mut candidate = state.fork();
-            match dtnext_rules::rlv2::use_totem(
+            dtnext_rules::rlv2::use_totem(
                 &mut candidate, package, record.ts, &args.totem_index, &args.node_index,
-            ) {
-                Ok(_) => *state = candidate,
-                Err(err) => tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 useTotem failed"),
-            }
+            )?;
+            *state = candidate;
         }
         OP_RLV2_MOVE_AND_BATTLE_START => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let to = payload
                 .get("to")
                 .cloned()
@@ -272,22 +196,11 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 dtnext_rules::rlv2::move_and_battle_start(state, package, record.ts, &to, &payload["squad"])
                     .map(|_| ())
             };
-            if let Err(err) = replay {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 moveAndBattleStart failed"
-                );
-            }
+            replay?;
         }
         OP_RLV2_BATTLE_FINISH => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let outcome = dtnext_rules::rlv2::BattleOutcome {
                 complete_state: payload
                     .get("completeState")
@@ -327,24 +240,12 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 caerula_relic_kills: payload["caerulaRelicKills"].as_i64().unwrap_or(0),
                 sami_box_gold: payload["samiBoxGold"].as_i64().unwrap_or(0),
             };
-            if let Err(err) = dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 battleFinish failed"
-                );
-            }
+            dtnext_rules::rlv2::battle_finish(state, package, record.ts, &outcome)?;
         }
         OP_RLV2_CHOOSE_BATTLE_REWARD => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::choose_battle_reward(
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::choose_battle_reward(
                 state,
                 package,
                 record.ts,
@@ -356,94 +257,41 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     .get("sub")
                     .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0),
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 chooseBattleReward failed"
-                );
-            }
+            )?;
         }
         OP_RLV2_FINISH_BATTLE_REWARD => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::finish_battle_reward(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 finishBattleReward failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::finish_battle_reward(state, package, record.ts)?;
         }
         OP_RLV2_MOVE_TO => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let to = payload
                 .get("to")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!({}));
-            if let Err(err) = dtnext_rules::rlv2::move_to(state, package, record.ts, &to) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 moveTo failed"
-                );
-            }
+            dtnext_rules::rlv2::move_to(state, package, record.ts, &to)?;
         }
         OP_RLV2_SELECT_CHOICE => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let choice = payload
                 .get("choice")
                 .and_then(|value| value.as_str())
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::select_choice(state, package, record.ts, choice) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 selectChoice failed"
-                );
-            }
+            dtnext_rules::rlv2::select_choice(state, package, record.ts, choice)?;
         }
         OP_RLV2_ACTIVE_RECRUIT_TICKET => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let id = payload
                 .get("id")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::active_recruit_ticket(state, package, record.ts, id)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 activeRecruitTicket failed"
-                );
-            }
+            dtnext_rules::rlv2::active_recruit_ticket(state, package, record.ts, id)?;
         }
         OP_RLV2_RECRUIT_CHAR => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
+            let payload = read_payload(record)?;
             let ticket_index = payload
                 .get("ticketIndex")
                 .and_then(serde_json::Value::as_str)
@@ -452,40 +300,20 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 .get("optionId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            let Some(package) = package else { return };
-            if let Err(err) = dtnext_rules::rlv2::recruit_char(state, package, record.ts, ticket_index, option_id) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 recruitChar failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::recruit_char(state, package, record.ts, ticket_index, option_id)?;
         }
         OP_RLV2_CLOSE_RECRUIT_TICKET => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
+            let payload = read_payload(record)?;
             let id = payload
                 .get("id")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::close_recruit_ticket(state, id) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 closeRecruitTicket failed"
-                );
-            }
+            dtnext_rules::rlv2::close_recruit_ticket(state, id)?;
         }
         OP_RLV2_RECRUIT_ASSIST_CHAR => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let ticket_index = payload
                 .get("ticketIndex")
                 .and_then(serde_json::Value::as_str)
@@ -502,7 +330,7 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 .get("assistCharId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::recruit_assist_char(
+            dtnext_rules::rlv2::recruit_assist_char(
                 state,
                 package,
                 record.ts,
@@ -510,98 +338,43 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 profession,
                 assist_uid,
                 assist_char_id,
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 recruitAssistChar failed"
-                );
-            }
+            )?;
         }
         OP_RLV2_STASH_RECRUIT_TICKET => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let index = payload
                 .get("index")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::stash_recruit_ticket(state, package, index) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 stashRecruitTicket failed"
-                );
-            }
+            dtnext_rules::rlv2::stash_recruit_ticket(state, package, index)?;
         }
         OP_RLV2_USE_STASHED_TICKET => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let id = payload
                 .get("id")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::use_stashed_ticket(state, package, record.ts, id)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 useStashedTicket failed"
-                );
-            }
+            dtnext_rules::rlv2::use_stashed_ticket(state, package, record.ts, id)?;
         }
 
         OP_RLV2_DICE_CHOICE => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let choice = payload
                 .get("choice")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::dice_choice(state, package, record.ts, choice) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 diceChoice failed"
-                );
-            }
+            dtnext_rules::rlv2::dice_choice(state, package, record.ts, choice)?;
         }
         OP_RLV2_GAME_SETTLE => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::settle::game_settle(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 gameSettle failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::settle::game_settle(state, package, record.ts)?;
         }
         OP_RLV2_SHOP_ACTION => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let strings = |key: &str| {
                 payload
                     .get(key)
@@ -621,233 +394,100 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 .get("leave")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            if let Err(err) =
-                dtnext_rules::rlv2::shop_action(state, package, record.ts, &buy, &recycle, leave)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 shopAction failed"
-                );
-            }
+            dtnext_rules::rlv2::shop_action(state, package, record.ts, &buy, &recycle, leave)?;
         }
         OP_RLV2_REFRESH_SHOP => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::refresh_shop(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 refreshShop failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::refresh_shop(state, package, record.ts)?;
         }
         OP_RLV2_BANK_PUT => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::bank_put(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 bankPut failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::bank_put(state, package, record.ts)?;
         }
         OP_RLV2_BANK_WITHDRAW => {
-            let Some(package) = package else {
-                return;
-            };
-            let count = record_payload(record)
-                .and_then(|payload| payload.get("count").and_then(serde_json::Value::as_i64));
-            if let Err(err) = dtnext_rules::rlv2::bank_withdraw(state, package, count) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 bankWithdraw failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
+            let count = payload["count"].as_i64();
+            dtnext_rules::rlv2::bank_withdraw(state, package, count)?;
         }
         OP_RLV2_CONFIRM_TRADER_RETURN => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::confirm_trader_return(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 confirmTraderReturn failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::confirm_trader_return(state, package, record.ts)?;
         }
         OP_RLV2_SHOP_BATTLE_START => {
-            let Some(package) = package else {
-                return;
-            };
-            if let Err(err) = dtnext_rules::rlv2::shop_battle_start(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 shopBattleStart failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::shop_battle_start(state, package, record.ts)?;
         }
         OP_RLV2_READ_ENDING_CHANGE => {
-            if let Err(err) = dtnext_rules::rlv2::read_ending_change(state) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 readEndingChange failed"
-                );
-            }
+            dtnext_rules::rlv2::read_ending_change(state)?;
         }
         OP_RLV2_SET_PINNED => {
-            let Some(package) = package else {
-                return;
-            };
-            let id = record_payload(record).and_then(|payload| {
-                payload
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-            });
-            if let Err(err) = dtnext_rules::rlv2::set_pinned(state, package, id.as_deref()) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 setPinned failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
+            dtnext_rules::rlv2::set_pinned(state, package, payload["id"].as_str())?;
         }
         OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL => {
-            let select = record_payload(record)
-                .and_then(|payload| {
-                    payload
-                        .get("select")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::choose_initial_explore_tool(state, record.ts, &select)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 chooseInitialExploreTool failed"
-                );
-            }
+            let payload = read_payload(record)?;
+            let select = payload["select"].as_str().context("RLV2 explore WAL missing select")?;
+            dtnext_rules::rlv2::choose_initial_explore_tool(state, record.ts, select)?;
         }
         OP_RLV2_CONFIRM_ZONE_REWARD => {
-            let item_type = record_payload(record)
-                .and_then(|payload| {
-                    payload
-                        .get("itemType")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::confirm_zone_reward(state, &item_type) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 confirmZoneReward failed"
-                );
-            }
+            let payload = read_payload(record)?;
+            let item_type = payload["itemType"].as_str().context("RLV2 zone WAL missing reward type")?;
+            dtnext_rules::rlv2::confirm_zone_reward(state, item_type)?;
         }
         OP_RLV2_REROLL_NODE => {
-            let Some(package) = package else {
-                return;
-            };
-            let node_index = record_payload(record)
-                .and_then(|payload| {
-                    payload
-                        .get("nodeIndex")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            if let Err(err) =
-                dtnext_rules::rlv2::reroll_node(state, package, record.ts, &node_index)
-            {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 rerollNode failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
+            let node_index = payload["nodeIndex"].as_str().context("RLV2 reroll WAL missing node")?;
+            dtnext_rules::rlv2::reroll_node(state, package, record.ts, node_index)?;
         }
         OP_RLV2_EXPEDITION_CHOICE => {
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return; };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
             let choice = payload.get("choice").and_then(serde_json::Value::as_str);
             let leave = payload.get("leave").and_then(serde_json::Value::as_bool).unwrap_or(false);
             let mut candidate = state.fork();
-            match dtnext_rules::rlv2::expedition_choice(&mut candidate, package, record.ts, choice, leave) {
-                Ok(_) => *state = candidate,
-                Err(err) => tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 expeditionChoice failed"),
-            }
+            dtnext_rules::rlv2::expedition_choice(&mut candidate, package, record.ts, choice, leave)?;
+            *state = candidate;
         }
         OP_RLV2_CONFIRM_EXPEDITION_RETURN => {
-            let Some(package) = package else { return };
+            let package = package.context("RLV2 WAL requires a content package")?;
             let mut candidate = state.fork();
-            match dtnext_rules::rlv2::confirm_expedition_return(&mut candidate, package, record.ts) {
-                Ok(_) => *state = candidate,
-                Err(err) => tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 confirmExpeditionReturn failed"),
-            }
+            dtnext_rules::rlv2::confirm_expedition_return(&mut candidate, package, record.ts)?;
+            *state = candidate;
         }
         OP_RLV2_REFRESH_MONTH_MISSION => {
-            let (Some(payload), Some(package)) = (record_payload(record), package) else { return };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
             let theme = payload["theme"].as_str().unwrap_or_default();
             let index = payload["index"].as_i64().unwrap_or(-1);
-            if let Err(err) = dtnext_rules::rlv2::refresh_month_mission(state, package, record.ts, theme, index) {
-                tracing::warn!(seq = record.seq, ?err, "replay rlv2 refreshMission failed");
-            }
+            dtnext_rules::rlv2::refresh_month_mission(state, package, record.ts, theme, index)?;
         }
         OP_RLV2_CLAIM_SAMPLES | OP_RLV2_PURCHASE_LEVELS => {
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else { return };
-            let Some(theme) = payload["theme"].as_str() else { return };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
+            let Some(theme) = payload["theme"].as_str() else { anyhow::bail!("invalid RLV2 WAL fields") };
             let result = if record.op == OP_RLV2_CLAIM_SAMPLES {
-                let Some(ids) = payload["rewards"].as_array() else { return };
+                let Some(ids) = payload["rewards"].as_array() else { anyhow::bail!("invalid RLV2 WAL fields") };
                 let ids: Vec<_> = ids.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect();
                 dtnext_rules::rlv2::claim_samples(state, package, record.ts, theme, &ids)
             } else {
-                let (Some(target), Some(cost)) = (payload["reward"].as_str(), payload["cost"].as_i64()) else { return };
+                let (Some(target), Some(cost)) = (payload["reward"].as_str(), payload["cost"].as_i64()) else { anyhow::bail!("invalid RLV2 WAL fields") };
                 dtnext_rules::rlv2::purchase_levels(state, package, record.ts, theme, target, cost)
             };
-            if let Err(err) = result {
-                tracing::warn!(seq=record.seq, uid=%record.uid, error=%err, "replay rlv2 battle pass failed");
-            }
+            result?;
         }
         OP_RLV2_UNLOCK_BUFF => {
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else {
-                return;
-            };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
             let (Some(theme), Some(buff)) = (
                 payload.get("theme").and_then(serde_json::Value::as_str),
                 payload.get("buff").and_then(serde_json::Value::as_str),
             ) else {
-                return;
+                anyhow::bail!("invalid RLV2 WAL fields");
             };
-            if let Err(err) = dtnext_rules::rlv2::unlock_buff(state, package, theme, buff, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 unlockBuff failed"
-                );
-            }
+            dtnext_rules::rlv2::unlock_buff(state, package, theme, buff, record.ts)?;
         }
         OP_RLV2_SCRAP_CHANGE_VEHICLE
         | OP_RLV2_SCRAP_DISCARD
@@ -856,27 +496,26 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
             use dtnext_rules::rlv2;
             use serde_json::Value;
 
-            let (Some(package), Some(payload)) = (package, record_payload(record)) else {
-                return;
-            };
+            let package = package.context("RLV2 WAL requires a content package")?;
+            let payload = read_payload(record)?;
             let result = match record.op {
                 OP_RLV2_SCRAP_CHANGE_VEHICLE => {
                     let inst_id = match payload.get("instId") {
                         Some(Value::Null) => None,
                         Some(Value::String(id)) => Some(id.as_str()),
-                        _ => return,
+                        _ => anyhow::bail!("invalid RLV2 WAL fields"),
                     };
                     rlv2::scrap_change_vehicle(state, package, inst_id).map(drop)
                 }
                 OP_RLV2_SCRAP_DISCARD => {
                     let Some(inst_id) = payload.get("instId").and_then(Value::as_str) else {
-                        return;
+                        anyhow::bail!("invalid RLV2 WAL fields");
                     };
                     rlv2::scrap_discard(state, package, record.ts, inst_id).map(drop)
                 }
                 OP_RLV2_SCRAP_IDENTIFY => {
                     let Some(count) = payload.get("count").and_then(Value::as_i64) else {
-                        return;
+                        anyhow::bail!("invalid RLV2 WAL fields");
                     };
                     rlv2::scrap_identify(state, package, record.ts, count).map(drop)
                 }
@@ -884,58 +523,33 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                     let choice = match payload.get("choice") {
                         Some(Value::Null) => None,
                         Some(Value::String(id)) => Some(id.as_str()),
-                        _ => return,
+                        _ => anyhow::bail!("invalid RLV2 WAL fields"),
                     };
                     let Some(leave) = payload.get("leave").and_then(Value::as_bool) else {
-                        return;
+                        anyhow::bail!("invalid RLV2 WAL fields");
                     };
                     rlv2::scrap_sacrifice_choice(state, package, record.ts, choice, leave).map(drop)
                 }
                 _ => unreachable!(),
             };
-            if let Err(err) = result {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    op = record.op,
-                    error = %err,
-                    "replay rlv2 scrap operation failed"
-                );
-            }
+            result?;
         }
         OP_RLV2_SPECIAL_ZONE_LEAVE => {
-            let Some(package) = package else { return; };
-            if let Err(err) = dtnext_rules::rlv2::leave_special_zone(state, package, record.ts) {
-                tracing::warn!(seq = record.seq, uid = %record.uid, error = %err, "replay rlv2 specialZone/leave failed");
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::leave_special_zone(state, package, record.ts)?;
         }
         OP_RLV2_GRID_ZONE_MOVE_TO => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let route = payload
                 .get("route")
                 .cloned()
                 .unwrap_or_else(|| serde_json::json!([]));
-            if let Err(err) = dtnext_rules::rlv2::grid_move_to(state, package, record.ts, &route) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 gridZone/moveTo failed"
-                );
-            }
+            dtnext_rules::rlv2::grid_move_to(state, package, record.ts, &route)?;
         }
         OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START => {
-            let Some(payload) = record_payload(record) else {
-                return;
-            };
-            let Some(package) = package else {
-                return;
-            };
+            let payload = read_payload(record)?;
+            let package = package.context("RLV2 WAL requires a content package")?;
             let route = payload
                 .get("route")
                 .cloned()
@@ -952,39 +566,19 @@ pub(super) fn apply(context: &Context<'_>, state: &mut PlayerState, record: &Rec
                 .get("battleId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
-            if let Err(err) = dtnext_rules::rlv2::grid_move_and_battle_start(
+            dtnext_rules::rlv2::grid_move_and_battle_start(
                 state, package, record.ts, &route, stage_id, &squad, battle_id,
-            ) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 gridZone/moveAndBattleStart failed"
-                );
-            }
+            )?;
         }
         OP_RLV2_GRID_ZONE_EMPTY_STEP => {
-            let Some(package) = package else { return; };
-            if let Err(err) = dtnext_rules::rlv2::grid_empty_step(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 gridZone/emptyStep failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::grid_empty_step(state, package, record.ts)?;
         }
         OP_RLV2_GRID_ZONE_READ_STEP_ZERO => {
-            let Some(package) = package else { return; };
-            if let Err(err) = dtnext_rules::rlv2::grid_read_step_zero(state, package, record.ts) {
-                tracing::warn!(
-                    seq = record.seq,
-                    uid = %record.uid,
-                    error = %err,
-                    "replay rlv2 gridZone/readStepZero failed"
-                );
-            }
+            let package = package.context("RLV2 WAL requires a content package")?;
+            dtnext_rules::rlv2::grid_read_step_zero(state, package, record.ts)?;
         }
-        _ => unreachable!("RLV2 op guard rejected non-RLV2 record"),
+        _ => anyhow::bail!("unknown RLV2 WAL operation {}", record.op),
     }
+    Ok(())
 }
