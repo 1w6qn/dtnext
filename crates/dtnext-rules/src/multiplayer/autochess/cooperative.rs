@@ -64,11 +64,21 @@ pub struct Room {
 #[serde(rename_all = "camelCase")]
 struct BeaconGift {
     sender: usize,
-    recipient: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recipient: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<BeaconSelection>,
     source_item: i32,
     due_round: u8,
     code: i16,
     chess_id: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BeaconSelection {
+    bond: String,
+    seats: Vec<usize>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -914,14 +924,12 @@ impl Room {
         season: &Value,
         args: &Value,
     ) -> Result<(), RuleError> {
-        // Do not guess the target-selection rule for larger rooms or grant an
-        // unregistered chess ID that would not render on the receiver.
-        let recipient = if self.seats.len() == 2 {
-            1 - sender
-        } else {
-            return Err(RuleError::bad_request("信标赠送目前仅支持双人同盟模拟"));
-        };
-        let to = &self.seats[recipient];
+        let peers: Vec<_> = self.seats.iter().enumerate()
+            .filter_map(|(index, seat)| (index != sender && seat.alive()).then_some(index))
+            .collect();
+        if peers.is_empty() {
+            return Err(RuleError::bad_request("信标没有仍在作战的队友"));
+        }
         let from = &self.seats[sender].run;
         let carrier = args["charChessInstId"].as_i64()
             .and_then(|id| i32::try_from(id).ok())
@@ -930,25 +938,38 @@ impl Room {
         let chess_id = carrier.chess_id.as_str();
         let normal = season["chessNormalIdLookupDict"][chess_id].as_str().unwrap_or(chess_id);
         let a = &from.squad[normal];
-        let b = &to.run.squad[normal];
         const NATIVE_FIELDS: &[&str] = &[
             "chessId", "charId", "tmplId", "skillIndex", "currentEquip",
             "cultivateEffect", "potentialRank", "bonds", "skin", "type",
         ];
-        if !to.alive()
-            || !season["diyChessDict"][normal].is_null()
+        if !season["diyChessDict"][normal].is_null()
             || (chess_id != normal && season["charChessDataDict"][normal]["upgradeChessId"] != chess_id)
             || a["chessId"] != normal
             || text(a, "charId").is_empty()
-            || a["banned"] == true || b["banned"] == true
-            || NATIVE_FIELDS.iter().any(|&field| a[field] != b[field])
+            || a["banned"] == true
+            || peers.iter().any(|&index| {
+                let b = &self.seats[index].run.squad[normal];
+                b["banned"] == true || NATIVE_FIELDS.iter().any(|&field| a[field] != b[field])
+            })
         {
-            return Err(RuleError::bad_request("信标需要队友棋库内已登记同配置的非自编干员"));
+            return Err(RuleError::bad_request("信标需要存活队友棋库内已登记同配置的非自编干员"));
         }
         let due_round = from.round.checked_add(1)
-            .filter(|round| from.rounds.contains_key(round) && to.run.rounds.contains_key(round))
-            .ok_or_else(|| RuleError::bad_request("信标无法在最后一回合赠送"));
-        let due_round = due_round?;
+            .filter(|round| from.rounds.contains_key(round)
+                && peers.iter().all(|&index| self.seats[index].run.rounds.contains_key(round)))
+            .ok_or_else(|| RuleError::bad_request("信标无法在最后一回合赠送"))?;
+        let (recipient, selection) = if let [only] = peers.as_slice() {
+            (Some(*only), None)
+        } else {
+            // The catalogue says greatest matching-bond headcount, random on
+            // a tie. A multi-bond transfer's aggregation rule is unverified.
+            let bonds = from.economy.character_bond_ids(season, carrier);
+            if bonds.len() != 1 {
+                return Err(RuleError::bad_request("多个存活队友时，信标需使用单一盟约的干员"));
+            }
+            let bond = bonds.into_iter().next().expect("one bond").to_owned();
+            (None, Some(BeaconSelection { bond, seats: peers }))
+        };
         let code = data.shared["broadcastList"].as_array().into_iter().flatten()
             .find(|row| row["id"] == "comment_char_gift" && row["type"] == 5)
             .and_then(|row| row["idCode"].as_i64())
@@ -959,7 +980,7 @@ impl Room {
             return Err(RuleError::bad_request("待发放的信标赠送已满"));
         }
         let gift = BeaconGift {
-            sender, recipient, source_item, due_round, code, chess_id: chess_id.to_owned(),
+            sender, recipient, selection, source_item, due_round, code, chess_id: chess_id.to_owned(),
         };
         let from = &mut self.seats[sender].run;
         let context = EffectContext {
@@ -974,9 +995,24 @@ impl Room {
     fn deliver_beacon_gifts(&mut self, data: &AutoChessData, season: &Value) -> Result<(), RuleError> {
         self.delivered_beacon_gifts.clear();
         let mut pending = Vec::new();
-        for gift in std::mem::take(&mut self.pending_beacon_gifts) {
-            let Some(seat) = self.seats.get_mut(gift.recipient).filter(|seat| seat.alive()) else {
-                // The gift is scoped to the verified recipient, not a survivor or another match.
+        let mut gifts = std::mem::take(&mut self.pending_beacon_gifts);
+        let current_round = self.seats.iter().find(|seat| seat.alive()).map(|seat| seat.run.round);
+        // Resolve all eligible selections before a grant can change the board
+        // and only after this round's preparation has started for every seat.
+        for gift in &mut gifts {
+            if current_round.is_some_and(|round| round >= gift.due_round) {
+                if let Some(selection) = gift.selection.take() {
+                    gift.recipient = self.pick_beacon_receiver(gift, &selection);
+                }
+            }
+        }
+        for gift in gifts {
+            if gift.selection.is_some() {
+                pending.push(gift);
+                continue;
+            }
+            let Some(seat) = gift.recipient.and_then(|index| self.seats.get_mut(index)).filter(|seat| seat.alive()) else {
+                // A selected receiver is never changed on full-reserve retries.
                 continue;
             };
             let run = &mut seat.run;
@@ -994,6 +1030,33 @@ impl Room {
         }
         self.pending_beacon_gifts = pending;
         Ok(())
+    }
+
+    fn pick_beacon_receiver(&self, gift: &BeaconGift, selection: &BeaconSelection) -> Option<usize> {
+        let mut best = None;
+        let mut tied = Vec::new();
+        for &index in &selection.seats {
+            let Some(seat) = self.seats.get(index).filter(|seat| seat.alive()) else { continue };
+            let count = seat.run.economy.bonds.get(&selection.bond).map_or(0, |bond| bond.char_cnt);
+            if best.is_none_or(|value| count > value) {
+                best = Some(count);
+                tied.clear();
+            }
+            if best == Some(count) {
+                tied.push(index);
+            }
+        }
+        if tied.is_empty() {
+            return None;
+        }
+        // Uniform seeded draw, isolated from the shop's random stream; reload
+        // before first delivery sees the same recipient for the same board.
+        let seed = self.seed
+            ^ (u64::from(gift.source_item as u32) << 16)
+            ^ (u64::from(gift.due_round) << 8)
+            ^ gift.sender as u64
+            ^ 0x6368_6769_6674;
+        Some(tied[StdRng::seed_from_u64(seed).gen_range(0..tied.len())])
     }
 
     fn pick_special(
@@ -2092,7 +2155,7 @@ impl Room {
         view["chat"] = json!(self.last_chat);
         if !team && !self.delivered_beacon_gifts.is_empty() {
             let gifts: Vec<_> = self.delivered_beacon_gifts.iter()
-                .filter(|gift| gift.recipient == index)
+                .filter(|gift| gift.recipient == Some(index))
                 .collect();
             if !gifts.is_empty() {
                 view["beaconGifts"] = json!(gifts);

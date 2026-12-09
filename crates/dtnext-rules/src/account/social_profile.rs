@@ -201,15 +201,10 @@ pub fn social_profile_with_package(
     .unwrap_or_else(|| json!({ "month": 0, "day": 0 }));
     let friend_private = profile_bool(state, &["setting", "friendPrivate"]);
     let last_online = int(state, &["status", "lastOnlineTs"]);
-    let char_cnt = int(state, &["troop", "curCharInstId"]).max(1) - 1;
-    let furn_cnt = state
-        .object_keys(&["building", "furniture"])
-        .map(|keys| keys.len() as i64)
-        .unwrap_or(0);
-    let skin_cnt = state
-        .object_keys(&["skin", "characterSkins"])
-        .map(|keys| keys.len() as i64)
-        .unwrap_or(0);
+    // 自己的原生名片取 troop.chars.Count；下一实例号并不是名单总数。
+    let char_cnt = state.object_len(&["troop", "chars"]).unwrap_or(0);
+    let furn_cnt = state.object_len(&["building", "furniture"]).unwrap_or(0);
+    let skin_cnt = state.object_len(&["skin", "characterSkins"]).unwrap_or(0);
     let assist_char_list = assist_char_list(state);
     let (board, info_share) = meeting_board(state);
     let team_v2 = team_v2(state);

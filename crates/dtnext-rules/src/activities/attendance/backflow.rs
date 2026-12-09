@@ -29,6 +29,7 @@ const OWNED: &[&str] = &["backflow", "managedStart"];
 const LOGIN_DAY: &[&str] = &["backflow", "loginDay"];
 const SEEN: &[&str] = &["backflow", "lastSeen"];
 const OPEN_DAY: &[&str] = &["backflow", "openDay"];
+const RESOURCE_OPEN_REFRESH_AT: &[&str] = &["backflow", "resourceOpenRefreshAt"];
 
 fn table(pkg: &Package) -> Option<Record<'_>> {
     pkg.root_record(OPEN_SERVER_TABLE, OPEN_SERVER_ROOT_CLASS)?
@@ -343,12 +344,28 @@ fn refresh_open(
     if previous > day {
         return Ok(());
     }
+    let resource_periods = if value_i64(&current["fullOpen"]["remain"]) > 0 {
+        crate::open_server::v3::force_open_periods(pkg, None)
+    } else {
+        Vec::new()
+    };
     for field in ["fullOpen", "campaignFullOpen"] {
         let slot = &mut current[field];
+        let periods = (field == "fullOpen").then_some(resource_periods.as_slice());
         let (remaining, today) =
-            open_remaining(pkg, now, previous, field, value_i64(&slot["remain"]));
+            open_remaining(pkg, now, previous, periods, value_i64(&slot["remain"]));
         slot["remain"] = json!(remaining);
         slot["today"] = json!(today);
+        if let Some(periods) = periods {
+            // 全服全开也会在游戏日内切换；只在这里查表，状态同步用存档提示判断。
+            let next = if remaining > 0 {
+                periods.iter().flat_map(|&(start, end)| [start, end.saturating_add(1)])
+                    .filter(|&ts| ts > now).min().unwrap_or(0)
+            } else {
+                0
+            };
+            ext_set_i64(state, RESOURCE_OPEN_REFRESH_AT, next)?;
+        }
     }
     ext_set_i64(state, OPEN_DAY, day)?;
     Ok(())
@@ -358,7 +375,7 @@ fn open_remaining(
     pkg: &Package,
     now: i64,
     previous: i64,
-    field: &str,
+    public_resource: Option<&[(i64, i64)]>,
     remaining: i64,
 ) -> (i64, bool) {
     let mut remaining = remaining.clamp(0, 90);
@@ -366,10 +383,8 @@ fn open_remaining(
         return (0, false);
     }
     let day = game_day_key(now);
-    let public_resource =
-        (field == "fullOpen").then(|| crate::open_server::v3::force_open_periods(pkg, None));
     let paused = |ts| {
-        if let Some(periods) = &public_resource {
+        if let Some(periods) = public_resource {
             crate::open_server::v3::force_open_at(periods, ts)
         } else {
             crate::campaign::training_publicly_open(pkg, ts)
@@ -449,7 +464,11 @@ pub fn needs_status_refresh(state: &mut PlayerState, now: i64) -> bool {
     needs_mission_status_upgrade(state)
         || (last > 0 && now >= last && now - hidden >= 3600)
         || owned_current(state).is_some_and(|cur| {
-            now >= value_i64(&cur["start"]) && ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now))
+            now >= value_i64(&cur["start"])
+                && (ext_get_i64(state, LOGIN_DAY) != Some(game_day_key(now))
+                    || value_i64(&cur["fullOpen"]["remain"]) > 0
+                        && ext_get_i64(state, RESOURCE_OPEN_REFRESH_AT)
+                            .is_none_or(|ts| ts > 0 && now >= ts))
         })
 }
 
@@ -586,17 +605,13 @@ fn open_status(state: &mut PlayerState, pkg: &Package, now: i64, field: &str) ->
     }
     let day = game_day_key(now);
     let previous = ext_get_i64(state, OPEN_DAY).unwrap_or(day);
-    Some(
-        previous <= day
-            && open_remaining(
-                pkg,
-                now,
-                previous,
-                field,
-                value_i64(&current[field]["remain"]),
-            )
-            .1,
-    )
+    let remaining = value_i64(&current[field]["remain"]);
+    if remaining <= 0 || previous > day {
+        return Some(false);
+    }
+    let periods = (field == "fullOpen")
+        .then(|| crate::open_server::v3::force_open_periods(pkg, None));
+    Some(open_remaining(pkg, now, previous, periods.as_deref(), remaining).1)
 }
 
 pub(crate) fn gacha_available(state: &mut PlayerState, pool: &str, now: i64) -> bool {

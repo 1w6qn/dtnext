@@ -1452,6 +1452,7 @@ pub fn select_choice(
     let outcome = select_choice_inner(&mut candidate, pkg, now, choice)?;
     super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
+    super::sarkaz_challenge::update(&mut candidate, pkg)?;
     *state = candidate;
     Ok(outcome)
 }
@@ -1819,7 +1820,7 @@ fn select_choice_inner(
                     pkg, &mut current, scrap::Kind::Move, 1, now, None,
                 )?);
             } else if !grid_entry
-                && !super::caerula_story::choice_cost(&mut current, &mut player, choice)
+                && !super::caerula_story::choice_cost(pkg, &mut current, &mut player, choice)
                 && !super::sarkaz_story::uses_idea(choice) && !(phantom_node == 128 && super::phantom_battle::drama_id(&current) == 13) {
                 apply_choice_cost(state, pkg, &theme, &mut current, &mut player, &data, now, &mut push_messages)?;
             }

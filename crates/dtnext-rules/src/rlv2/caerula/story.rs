@@ -105,7 +105,12 @@ pub(in crate::rlv2) fn choice_available(current: &Value, player: &Value, choice:
     Some(super::super::caerula_combat::light(current) >= minimum)
 }
 
-pub(in crate::rlv2) fn choice_cost(current: &mut Value, player: &mut Value, choice: &str) -> bool {
+pub(in crate::rlv2) fn choice_cost(
+    pkg: &Package,
+    current: &mut Value,
+    player: &mut Value,
+    choice: &str,
+) -> bool {
     match choice {
         "choice_ro2_bossa1_1" => {
             let population = &mut player["property"]["population"]["max"];
@@ -119,7 +124,10 @@ pub(in crate::rlv2) fn choice_cost(current: &mut Value, player: &mut Value, choi
             super::super::caerula_combat::add_light(current, -20);
         }
         "choice_ro2_bossb2_6" => {}
-        "choice_ro2_teleport_1" => consumable_add(current, "rogue_2_key", -1),
+        "choice_ro2_teleport_1" => {
+            consumable_add(current, "rogue_2_key", -1);
+            super::super::caerula_modes::progress(pkg, current, player, "ITEM_COST", "KEY_POINT", 1);
+        }
         _ => return false,
     }
     true

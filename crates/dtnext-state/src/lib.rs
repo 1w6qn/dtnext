@@ -538,6 +538,18 @@ impl PlayerState {
         })
     }
 
+    /// 读取对象中的成员数，不克隆对象、键名或内容。
+    pub fn object_len(&mut self, path: &[&str]) -> Option<usize> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let tree = self.parts[idx].tree_ref().ok()?;
+        if rest.is_empty() {
+            return Some(tree.len());
+        }
+        let Val::Obj(object) = tree.get_at(rest)? else { return None };
+        Some(object.len())
+    }
+
     /// 对象路径下的键名列表（返回排序后的键；避免为取键名克隆整棵子树）。
     pub fn object_keys(&mut self, path: &[&str]) -> Option<Vec<String>> {
         let (head, rest) = path.split_first()?;
