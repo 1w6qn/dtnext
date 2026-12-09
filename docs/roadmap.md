@@ -74,7 +74,7 @@
 | 危机与活动勋章 | `CrisisUseAssist` 与 `CrisisV2UseAssist` 已有结算写入；`ActivityFinishCharCardTask`、`ActivityHoldTaichi`、`ActivityReachPrestigeLevel` 查到[专用规则](../crates/dtnext-rules/src/progression/medal_progress.rs)。旧参考实现占位不是本仓现状；未确认模板不整批称已实现。 |
 | App Store 与官服支付 SDK | 三个旧 App Store 入口从固定成功改为明确 HTTP 503，不验单、不建／确认订单、不发货，并排除直接和导入抓包。Apple 支付仍未接；独立微信／支付宝和本地测试订单不受此变更影响。 |
 | 回归公告商店预览 | `/backflowv2/getShowDetail` 按资源包回归公告映射读取生息演算目录，仅返回匹配且有内容的商店预览，不写存档、不刷新领奖状态。非空原生预览 UI 尚未验证。 |
-| 旧游戏接口兼容 | `/admin/getVersion` 返回当前构建版本；托管账号 `/online/v1/loginout` 仅在合法登出通知时使该会话失效，固定账号／开发模式维持兼容。`/admin/cheat` 刻意禁用；`/captcha/v1/register` 尚无可信签发入口，`/online/v1/ping` 不实现时长策略。 |
+| 旧游戏接口兼容 | `/admin/getVersion` 返回当前构建版本；托管账号 `/online/v1/loginout` 仅在合法登出通知时使该会话失效，固定账号／开发模式维持兼容。`/admin/cheat` 刻意禁用；`/captcha/v1/register` 未配置挑战提供方时明确返回 HTTP 503，不再返回固定成功，`/online/v1/ping` 不实现时长策略。 |
 | 邀请与基建缩略图 | `/invite/refreshInviteList` 已分派卫戍、团队任务、ARKHUB 和多人 V3；其它邀请类型才返空增量。`/building/getThumbnailUrl` 已按配置 ID 查存档，缺项填空字符串并保持请求顺序，旧「固定空列表」过时。 |
 | 集成战略视野与局内任务 | `vision_limitation_up` 属萨米而非萨卡兹；原有单一路径硬编码已改为从内容表读取，在各相关读写路径统一处理。萨米调查局内任务现在按实际行动刷新；其他主题及 `selectChoice` 分支仍须分别核实。 |
 | 管理配置 | [`manage.audit_path` / `manage.control_db`](../crates/dtnext-core/src/config.rs) 仅兼容解析，配置校验提示移除；真实业务审计、持久化各自由对应实现负责。 |

@@ -906,7 +906,14 @@ async fn handle_inner(
             Ok(json_ok(state.login_body(&token)))
         }
         // SDK 兼容端点只提供本地开发会话，不接管官方账号、短信、实名或协议状态。
-        Handler::CaptchaRegister => Ok(json_ok(br#"{"status":0,"msg":"OK"}"#.to_vec())),
+        // HGSDK/XDSDK require a real challenge in data on success.
+        Handler::CaptchaRegister => Ok(json_status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            dtnext_contract::errors::body_with_msg(
+                dtnext_contract::errors::SHARD_ERROR,
+                "本机服务未配置游客注册人机验证",
+            ),
+        )),
         Handler::UserAuth
         | Handler::UserLogin
         | Handler::UserAuthenticateIdentity
@@ -5583,7 +5590,7 @@ pub(crate) fn is_account_capture_path(path: &str) -> bool {
 }
 
 fn is_account_handler(handler: Handler) -> bool {
-    matches!(handler, Handler::Login | Handler::OnlineLoginout | Handler::OnlinePing)
+    matches!(handler, Handler::CaptchaRegister | Handler::Login | Handler::OnlineLoginout | Handler::OnlinePing)
         || is_user_sdk_handler(handler)
 }
 
