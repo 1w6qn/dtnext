@@ -1,6 +1,6 @@
 //! 萨米局外文化比较、分队资格与冬夜展览馆。
 
-use super::super::{buff_unlocked, development, exploration, mode_id, scrap, RLV2_DETAILS, RLV2_TABLE};
+use super::super::{buff_unlocked, development, mode_id, scrap, RLV2_DETAILS, RLV2_TABLE};
 use crate::ext::{ext_get, ext_get_i64, ext_set};
 use crate::{
     char_ops::{CHARACTER_TABLE, CHARS_CONTAINER},
@@ -148,10 +148,9 @@ pub(in crate::rlv2) fn perfect_battle(
     }
 }
 
-pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, pkg: &Package, module: &mut Value, zone: i64) {
+pub(in crate::rlv2) fn enter_zone(state: &mut PlayerState, pkg: &Package, current: &mut Value, zone: i64) {
     if zone == 3 && unlocked(state, 21) {
-        let vision = exploration::vision_value(module);
-        exploration::set_vision_value(module, vision + 1, exploration::vision_max(pkg, THEME));
+        super::chaos::change_vision(current, pkg, 1);
     }
 }
 

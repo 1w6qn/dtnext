@@ -1536,6 +1536,7 @@ pub fn recruit_assist_char(
         assist_char_id,
     )?;
     if outcome.changed {
+        super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
         *state = candidate;
     }
     Ok(outcome)
@@ -2969,6 +2970,7 @@ pub fn recruit_char(
     let mut candidate = state.fork();
     let outcome = recruit_char_inner(&mut candidate, pkg, now, ticket_index, option_id)?;
     if outcome.changed {
+        super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
         *state = candidate;
     }
     Ok(outcome)

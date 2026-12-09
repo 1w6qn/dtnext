@@ -35,6 +35,43 @@ fn table(pkg: &Package) -> Option<Record<'_>> {
         .table("PlayerReturn")
 }
 
+/// Only the reward catalogues linked by Sandbox return news may appear here.
+/// This is a catalogue projection; it never opens a shop, reads purchase
+/// state, or consumes any player delta.
+pub fn news_shop_preview(
+    package: Option<&Package>,
+    shops: Option<&crate::TemplateShopTables>,
+    now: i64,
+    requested: &[String],
+) -> Value {
+    let mut preview = serde_json::Map::new();
+    if requested.is_empty() {
+        return Value::Object(preview);
+    }
+    let (Some(news), Some(shops)) = (
+        package.and_then(table).and_then(|data| data.list("NewsDataMap")),
+        shops,
+    ) else {
+        return Value::Object(preview);
+    };
+    const SANDBOX_NEWS: i64 = 3; // Torappu.ReturnNewsType.SANDBOX
+    for entry in (0..news.len()).filter_map(|index| news.table(index)?.table("Value")) {
+        if entry.i64("JumpType") != Some(SANDBOX_NEWS) {
+            continue;
+        }
+        let Some(id) = entry.str("JumpPlace").filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if preview.contains_key(id) || !requested.iter().any(|requested| requested == id) {
+            continue;
+        }
+        if let Ok(outcome) = shops.get_good_list(id, now) {
+            preview.insert(id.to_owned(), outcome.data);
+        }
+    }
+    Value::Object(preview)
+}
+
 fn value_i64(value: &Value) -> i64 {
     value.as_i64().unwrap_or(0)
 }

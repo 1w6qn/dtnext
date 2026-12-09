@@ -1,5 +1,8 @@
 # misc 族审计（9 路由：reslock / admin / templateTrap / performanceStory / survey）
 
+> **2026-12-09 补充**：旧表的 `/admin/getVersion` 固定回执已过时。当前端点返回构建版本；PC 调试面板 `UIDebugVersionInfo.Show` 通过原生 `PlayerRawJsonResponse` 读取，而非独立 DTO。还没有验证调试面板实际渲染。
+
+
 > `/reslock` 四条于 2026-11-16 完成修复、原生及新旧 WAL 复核，见[保险库／回溯报告](reslock-retro-2026-11-16.md)。新增分类、int32、有效期和形状门控，准备态提交防止失败污染状态；下文相关实现说明保留为历史证据。
 
 > `/survey` 于 2026-11-16 再次复核，已修复恒 `{}` 成功体，服务未配置时明确拒绝，并通过原生拒绝回调验证；见[联合报告](setting-survey-story-2026-11-16.md)。下文的问卷 stub 行为保留为历史证据，不能据此声称问卷服务已实现。

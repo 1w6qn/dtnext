@@ -245,7 +245,7 @@ pub(in crate::server) async fn switch_accept(
             }
             "ACTIVITY".to_owned()
         }
-        Mode::Other => req.invite_type.unwrap_or_default(),
+        Mode::Other => return json_ok(response::invite_switch_accept_body(1, EMPTY_DELTA)),
     };
     let out = send_to_shard(state, uid, |reply| ShardRequest::InviteSwitchAccept {
         uid: uid.to_owned(),

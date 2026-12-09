@@ -1078,11 +1078,18 @@ fn advance_after_exit(
             player.pointer("/cursor/position/x").and_then(Value::as_i64),
             player.pointer("/cursor/position/y").and_then(Value::as_i64),
         ) {
-            super::portal::finish_sky(state, current, player, zone, &(x * 100 + y).to_string())?;
+            unchanged.pushes = super::portal::finish_sky(
+                state, pkg, detail, current, player, zone, &(x * 100 + y).to_string(), now,
+            )?;
         }
-        return Ok(sky_return_if_exhausted(
+        if let Some(mut advance) = sky_return_if_exhausted(
             state, pkg, now, detail, current, player, seed_event_index,
-        )?.unwrap_or(unchanged));
+        )? {
+            unchanged.pushes.append(&mut advance.pushes);
+            advance.pushes = unchanged.pushes;
+            return Ok(advance);
+        }
+        return Ok(unchanged);
     }
     let Some((zone_key, node)) = cursor_node(current) else {
         return Ok(unchanged);
@@ -1338,7 +1345,7 @@ fn advance_after_exit(
                 super::battle_reward::gain_sami_totem(state, pkg, current, &id, now)?;
             }
             super::sami_chaos::enter_zone(current, pkg, next_zone);
-            super::sami_progress::enter_zone(state, pkg, &mut current["module"], next_zone);
+            super::sami_progress::enter_zone(state, pkg, current, next_zone);
             super::sami_chaos::record_changes(state, pkg, current, now)?;
             super::sami_story::prepare_expedition_return(state, current, next_zone, now)?;
             state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
@@ -1442,6 +1449,7 @@ pub fn select_choice(
 ) -> Result<SelectChoiceOutcome, RuleError> {
     let mut candidate = state.fork();
     let outcome = select_choice_inner(&mut candidate, pkg, now, choice)?;
+    super::sami_modes::refresh_investigation_tasks(&mut candidate, pkg)?;
     super::jiyuan_progress::update_challenge(&mut candidate, pkg)?;
     *state = candidate;
     Ok(outcome)
@@ -1785,6 +1793,9 @@ fn select_choice_inner(
     } else {
         if let Some(relic) = super::sami_story::relic_cost(choice) {
             super::sami_story::consume_relic(state, &mut current, relic)?;
+            if theme == super::sami_story::THEME {
+                super::sami_chaos::sync_vision_cap(&mut current, pkg);
+            }
         } else if theme == "rogue_5" && choice == "choice_ro5_market_32" {
             let remaining = player["property"]["hp"]["max"].as_i64().unwrap_or(1);
             player["property"]["hp"]["max"] = json!(remaining.saturating_sub(5).max(1));

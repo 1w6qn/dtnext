@@ -436,6 +436,7 @@ pub fn use_totem(
     if synergy {
         run_counter_add(state, &["totemResonance"], 1);
     }
+    super::modes::refresh_investigation_tasks(state, pkg)?;
     Ok(UseTotemOutcome { targets, pushes })
 }
 

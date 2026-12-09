@@ -246,13 +246,34 @@ pub(in crate::rlv2) fn record_changes(
     Ok(())
 }
 
+pub(in crate::rlv2) fn effective_vision_max(pkg: &Package, inventory: &Value) -> i64 {
+    let base = exploration::vision_max(pkg, THEME).unwrap_or(6).max(0);
+    inventory["relic"].as_object().into_iter().flat_map(|held| held.values())
+        .filter_map(|relic| relic["id"].as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|id| {
+            let buffs = relic_buffs(pkg, THEME, id)?;
+            if !buffs.iter().any(|buff| buff.key == "vision_limitation_up") {
+                return None;
+            }
+            buffs.iter().filter(|buff| buff.key == "layer_vision")
+                .filter_map(|buff| buff.num("max"))
+                .filter(|&max| max.is_finite() && max.fract() == 0.0 && max <= f64::from(i32::MAX))
+                .map(|max| max as i64)
+                .max()
+        })
+        .fold(base, i64::max)
+}
+
+pub(in crate::rlv2) fn sync_vision_cap(current: &mut Value, pkg: &Package) {
+    let max = effective_vision_max(pkg, &current["inventory"]);
+    let value = exploration::vision_value(&current["module"]);
+    exploration::set_vision_value(&mut current["module"], value, Some(max));
+}
+
 pub(in crate::rlv2) fn change_vision(current: &mut Value, pkg: &Package, delta: i64) {
-    let limited = exploration::vision_max(pkg, THEME).unwrap_or(6);
-    let max = if has_relic(current, "rogue_3_relic_res_12") {
-        999
-    } else {
-        limited
-    };
+    let max = effective_vision_max(pkg, &current["inventory"]);
     let before = exploration::vision_value(&current["module"]);
     let value = before.saturating_add(delta).clamp(0, max);
     exploration::set_vision_value(&mut current["module"], value, Some(max));

@@ -83,6 +83,7 @@ impl EffectState {
         effects.on_new_characters(context, economy, &mut next)?;
         effects.reveal_special_recruit(context, &mut next)?;
         effects.retry_reward_equipment(context.season, &mut next)?;
+        next.refresh_item_bonds(context.season, context.mode_id)?;
         effects.reprice_shop(context.season, context.band_id, &mut next)?;
         *economy = next;
         *self = effects;
@@ -604,20 +605,13 @@ impl EffectState {
                     | "use_equip_reward_same_tier"
                     | "use_equip_upgrade_char"
                     | "use_equip_spe_goods_first_bond"
+                    | "use_equip_spe_goods_equip"
+                    | "equip_use_main_bond"
+                    | "equip_use_deploy"
+                    | "equip_destory_skill_pool"
+                    | "equip_tier_recr_gift"
             )
         }) else {
-            // 这些道具需要专用逻辑；不能当普通装备挂接或替换掉原装备。
-            if regulation && buffs(context.season, item_effect).any(|row| matches!(
-                row.key,
-                "equip_destory_skill_pool"
-                    | "equip_tier_recr_gift"
-                    | "equip_use_deploy"
-                    | "equip_use_main_bond"
-                    | "prep_end_act_bond"
-                    | "use_equip_spe_goods_equip"
-            )) {
-                return Err(RuleError::bad_request("此卫戍协议道具的专用效果暂不可用"));
-            }
             return Ok(false);
         };
         let unit = argument(args, "charChessInstId")
@@ -756,6 +750,64 @@ impl EffectState {
                 }
                 economy.enqueue_special_goods(offers);
             }
+            "use_equip_spe_goods_equip" => {
+                let options = special_count(&effect, "option_count")?;
+                let choices = special_count(&effect, "select_count")?;
+                let offers = economy.special_equipment_offers(context.season, options)?;
+                if offers.len() < usize::from(choices) {
+                    return Err(RuleError::bad_request("卫戍协议可供特招的装备不足"));
+                }
+                economy.enqueue_special_choices(offers, choices);
+            }
+            "equip_use_main_bond" => {
+                let bond = target_bonds[0].as_str().filter(|id| !id.is_empty())
+                    .ok_or_else(|| RuleError::bad_request("卫戍协议目标干员没有第一盟约"))?;
+                economy.refresh_for_equipment_bond(
+                    context.data, context.season, context.mode_id, context.squad, bond,
+                )?;
+            }
+            "equip_use_deploy" => {
+                let count = u8::try_from(effect.number("count")?).ok()
+                    .filter(|count| *count > 0).ok_or_else(|| effect.invalid_parameter("count"))?;
+                economy.increase_deployment(context.season, count)?;
+            }
+            "equip_destory_skill_pool" => {
+                self.open_die_choice(context, economy, effect.text("choice_event")?, inst_id)?;
+            }
+            "equip_tier_recr_gift" => {
+                // One-seat simulation has no recipient. The multiplayer gift is
+                // a room-wide next-round operation and must not consume the item
+                // until it can be delivered to the correct teammate.
+                let mode = &context.season["modeDataDict"][context.mode_id]["modeType"];
+                if *mode == "MULTI" || *mode == 2 {
+                    return Err(RuleError::bad_request("同盟模拟的信标赠送尚不可用"));
+                }
+                let normal = context.season["chessNormalIdLookupDict"][&target_chess]
+                    .as_str().unwrap_or(&target_chess);
+                if !context.season["diyChessDict"][normal].is_null() {
+                    return Err(RuleError::bad_request("信标不能用于自编干员"));
+                }
+                let tier = character_tier(context.season, normal)?;
+                let count = special_count(&effect, "refresh_cnt")?;
+                let choices = special_count(&effect, "choice_cnt")?;
+                let mut pool = character_candidates(
+                    context.data, context.season, context.mode_id, context.squad, tier,
+                )?;
+                pool.retain(|good| character_tier(context.season, &good.chess_id).ok() == Some(tier));
+                if pool.len() < usize::from(count) || choices > count {
+                    return Err(RuleError::bad_request("卫戍协议信标的同阶干员不足"));
+                }
+                let mut offers = std::collections::BTreeMap::new();
+                for slot in 0..i32::from(count) {
+                    let pick = economy.sample(pool.len()).expect("validated candidate count");
+                    let mut offer = pool.swap_remove(pick);
+                    offer.slot_id = slot;
+                    offer.price = 0;
+                    offers.insert(slot, offer);
+                }
+                economy.sacrifice_character(context.season, context.mode_id, target_inst)?;
+                economy.enqueue_special_choices(offers, choices);
+            }
             "use_equip_upgrade_char" => {
                 economy.promote_character(context.data, context.season, context.mode_id, context.squad, target_inst)?;
             }
@@ -775,6 +827,12 @@ impl EffectState {
         }
         Ok(true)
     }
+}
+
+fn special_count(effect: &super::Buff<'_>, key: &str) -> Result<u8, RuleError> {
+    u8::try_from(effect.number(key)?)
+        .ok().filter(|count| (1..=16).contains(count))
+        .ok_or_else(|| effect.invalid_parameter(key))
 }
 
 fn consumable_count(effect: &super::Buff<'_>) -> Result<usize, RuleError> {

@@ -368,6 +368,42 @@ impl Accounts {
             .then(|| session.uid.clone())
     }
 
+    /// Login notification preserves the session; logout revokes only the
+    /// authenticated token, never another session belonging to that player.
+    pub(crate) fn notify_game_session(
+        &self,
+        uid: &str,
+        game_secret: &str,
+        sdk_token: &str,
+        logout: bool,
+    ) -> bool {
+        let Some(game_key) = token_key(game_secret) else {
+            return false;
+        };
+        let Some(sdk_key) = token_key(sdk_token) else {
+            return false;
+        };
+        if !bool::from(game_key.ct_eq(&sdk_key)) {
+            return false;
+        }
+
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let at = now();
+        if !inner.sessions.get(&sdk_key).is_some_and(|session| {
+            session.uid == uid
+                && session.game_on.is_some_and(|day| day <= china_day(at))
+                && at.saturating_sub(session.issued) < SESSION_TTL
+        }) {
+            return false;
+        }
+        if logout {
+            inner.sessions.remove(&sdk_key);
+        }
+        true
+    }
+
     pub(crate) fn has_account(&self, uid: &str) -> bool {
         crate::state::valid_dev_uid(uid) && self.account(uid).ok().flatten().is_some()
     }

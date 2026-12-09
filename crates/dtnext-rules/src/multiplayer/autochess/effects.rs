@@ -228,6 +228,7 @@ impl EffectState {
         effects.retry_reward_characters(&context, &mut prepared)?;
         effects.retry_reward_equipment(season, &mut prepared)?;
         effects.on_new_characters(&context, economy, &mut prepared)?;
+        prepared.refresh_item_bonds(season, mode_id)?;
         let mut bonds = prepared.bonds.clone();
         garrison::preparation_bonds(season, &prepared, &mut bonds, "SERVER_PREP_START", &effects)?;
         prepared.bonds = bonds;
@@ -256,6 +257,24 @@ impl EffectState {
         }
 
         let mut bonds = economy.bonds.clone();
+        for carrier in economy.characters.values() {
+            let mut layers = 0;
+            for item in carrier.equip_inst_ids.iter().filter_map(|id| economy.equipment.get(id)) {
+                if let Some(effect) = buffs(season,
+                    season["trapChessDataDict"][&item.chess_id]["effectId"].as_str().unwrap_or(""))
+                    .find(|effect| effect.key == "prep_end_act_bond")
+                {
+                    layers += effect.number("count")?;
+                }
+            }
+            if layers > 0 {
+                for id in economy.character_bond_ids(season, carrier) {
+                    if let Some(status) = bonds.get_mut(id) {
+                        add_activated_bond_layer(season, id, status, layers);
+                    }
+                }
+            }
+        }
         let strategy = shop_level_effect(season, band_id, economy.shop_level)?;
         for buff in
             buffs(season, strategy).filter(|row| row.key == "prep_finish_char_bond_add_layer")

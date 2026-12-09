@@ -1805,6 +1805,12 @@ pub enum ShardRequest {
         now: i64,
         reply: oneshot::Sender<ShardResult>,
     },
+    /// /backflowv2/getShowDetail (catalogue preview, no player state).
+    BackflowV2ShopPreview {
+        now: i64,
+        shop_ids: Vec<String>,
+        reply: oneshot::Sender<ShardResult>,
+    },
     BackflowNativeReward {
         uid: String,
         now: i64,
@@ -2641,7 +2647,7 @@ impl ShardRequest {
             ShopCheckForbidden, CrisisGetInfo, CrisisBattleFinish, CrisisGetGoodList,
             CrisisGetAllItems, CrisisV2GetInfo, CrisisV2GetSnapshot, CrisisV2GetGoodList,
             GachaPoolDetail, Act5D1, RuneArchiveBattleStart, RuneArchiveBattleFinish,
-            CgGetCollection, Shutdown
+            CgGetCollection, BackflowV2ShopPreview, Shutdown
             ]
         }
         Some(self)
