@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 use crate::{
     RuleError,
-    ext::{ext_get_i64, ext_set_i64},
+    ext::{ext_get, ext_get_i64, ext_remove, ext_set, ext_set_i64},
     grant::{RewardBundle, grant_rewards_with_chars, merge_items},
     open_server::{OPEN_SERVER_ROOT_CLASS, OPEN_SERVER_TABLE, v3::lookup},
     reset::{game_day_key, latest_game_day_start, next_daily_boundary},
 };
 
 const DAY: i64 = 86_400;
+const MIN_OFFLINE: i64 = 30 * DAY;
 const UPGRADE: i64 = 1_773_115_200; // 2026-03-10 12:00 CST
 pub use crate::grant::GrantOutcome;
 
@@ -28,6 +29,7 @@ const OPEN: &[&str] = &["backflow", "open"];
 const OWNED: &[&str] = &["backflow", "managedStart"];
 const LOGIN_DAY: &[&str] = &["backflow", "loginDay"];
 const SEEN: &[&str] = &["backflow", "lastSeen"];
+const SESSION_RETURN: &[&str] = &["backflow", "sessionReturn"];
 const OPEN_DAY: &[&str] = &["backflow", "openDay"];
 const RESOURCE_OPEN_REFRESH_AT: &[&str] = &["backflow", "resourceOpenRefreshAt"];
 
@@ -494,21 +496,47 @@ pub fn refresh_online(
         && state
             .get_i64(&["backflow", "currentV2", "finishTs"])
             .is_none_or(|end| now < end);
-    if login
+    // 状态同步可能先于全量同步到达。先记下首次回线时判定的离线时长，
+    // 不让在线心跳吞掉资格，也不让等待全量同步的时间计入离线。
+    let previous_session = ext_get(state, SESSION_RETURN);
+    let saved_session = previous_session
+        .as_ref()
+        .filter(|_| now.saturating_sub(last) < MIN_OFFLINE)
+        .and_then(|entry| {
+            let last_online = entry["lastOnlineTs"].as_i64()?;
+            let observed = entry["observedAt"].as_i64()?;
+            (last_online > 0 && observed <= last && observed.saturating_sub(last_online) >= MIN_OFFLINE)
+                .then_some((last_online, observed))
+        });
+    let (last_online, observed) = saved_session.unwrap_or((last, now));
+    let offline = observed.saturating_sub(last_online);
+    let eligible = (login || saved_session.is_none())
         && !imported
-        && current.as_ref().is_none_or(|entry| finish(entry, now))
-        && last > 0
-        && now >= UPGRADE
-        && now - last >= 30 * DAY
-        && guide_done(state, pkg)
-    {
-        if let Some((data, cfg)) =
-            table(pkg).and_then(|data| select_group(data, now - last).map(|cfg| (data, cfg)))
-        {
-            initialize(state, pkg, data, cfg, now, last)?;
-        }
+        && current.as_ref().is_none_or(|entry| finish(entry, observed))
+        && last_online > 0
+        && observed >= UPGRADE
+        && offline >= MIN_OFFLINE
+        && guide_done(state, pkg);
+    let offer = eligible
+        .then(|| {
+            let data = table(pkg)?;
+            Some((data, select_group(data, offline)?))
+        })
+        .flatten();
+
+    if let (true, Some((data, cfg))) = (login, offer) {
+        initialize(state, pkg, data, cfg, now, last_online)?;
     } else if current.is_some() {
         refresh(state, pkg, now, true)?;
+    }
+    if !login && offer.is_some() {
+        ext_set(
+            state,
+            SESSION_RETURN,
+            json!({"lastOnlineTs":last_online, "observedAt":observed}),
+        )?;
+    } else if previous_session.is_some() && (login || saved_session.is_none()) {
+        ext_remove(state, SESSION_RETURN)?;
     }
     if login || (last > 0 && now - hidden >= 3600) {
         ext_set_i64(state, SEEN, now)?;

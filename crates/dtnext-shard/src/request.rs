@@ -624,6 +624,11 @@ pub enum ShardRequest {
         sort_keys: Vec<String>,
         reply: oneshot::Sender<ShardResult>,
     },
+    SocialNameCard {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<ShardResult>,
+    },
     SocialFriendLimit {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
@@ -2639,7 +2644,7 @@ impl ShardRequest {
             skip [
             AutoChess, AutoChessVerify1, EnemyDuelCommand, MultiplayV3, Multiplay, MultiplayVerify2,
             Arkhub, GalleryCommand, GalleryThumbnail, GetThumbnailUrl, SocialPlayerIds, ExternalPay,
-            BuildingVisitSnapshot, SocialOutbox, SocialContext, SocialCommand, SocialProfile,
+            BuildingVisitSnapshot, SocialOutbox, SocialContext, SocialCommand, SocialProfile, SocialNameCard,
             SocialFriendLimit, MessageBoardSnapshot, LockChar, SellChar, QuestAssistContext,
             QuestCharProfessions, MedalSetCustomData, QuestGetBattleReplay,
             Act20SideExhibitionProfile, Act3D0GachaInfo, MailCollectionSnapshot, DepotVoucherDetail,

@@ -807,6 +807,9 @@ pub fn alchemy(
         }),
     );
     write_current(state, current)?;
+    if extra > 0 {
+        super::super::sarkaz_challenge::update(state, pkg)?;
+    }
     Ok(Vec::new())
 }
 
