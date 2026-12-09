@@ -1,5 +1,7 @@
 # 集成战略 rlv2（27 条路由）语义审计
 
+> **当前对照（2026-12-09）**：以下切片统计有历史口径。`gameSettle` 已接且有隔离结算记录，界园 TAKE_OUT 已有状态与改券入口，傀影已有基础金币奖励；四类未接 Push 与现存证据见[复核索引](../roadmap.md#文档未接项复核)。
+
 > 范围：集成战略已实现路由的行为审计。2026-11-23 新增助战列表、助战招募、存票与取票四条招募券操作，见细节 18。机制按 PRTS Wiki《集成战略》r448680（2026-11-08）校核；助战招募抓包 response102 含 `chars` 与 `playerDataDelta`，优先于反编译类的 delta-only 形状；本次未执行真实客户端回归。
 > 方法（五源对照）：契约 `contracts/endpoints.json` + 2.7.71 客户端反编译类（wire 权威）+ 内容包 `roguelike_topic_table` 实测（数据权威）+ 官方真实客户端抓包 `D:/develop/DoctorateTs/reference/tmp/rlv2_*.json`（行为权威）+ 参考实现 `D:/develop/DoctorateTs/app/game/modules/roguelike/`（只作线索）；实现侧读 `crates/dtnext-rules/src/rlv2.rs`、`crates/dtnext-shard/src/lib.rs`、`crates/dtnext-net/src/server.rs`；行为证据来自切片172 探针 `tmp/s174/probe.mjs` 54 断言与本切片 `tmp/s176/probe.mjs`、切片176 `tmp/s178/probe.mjs` 43 断言、切片177 `tmp/s179/probe.mjs` 90 断言、切片178 `tmp/s181/probe.mjs` 37 断言、切片181 `tmp/s182/probe.mjs` 94 断言、切片182 `tmp/s183/probe.mjs` 66 断言、切片183 `tmp/s184/probe.mjs` 71 断言、切片186 `tmp/s187/probe.mjs` 109 断言。
 > 判据优先级：**内容包数据 ≈ 官方抓包 > 客户端 wire > 参考实现**。参考实现的错误注释与「官服抓包校准」记录可作为抓包结论的旁证，但不算独立证据。

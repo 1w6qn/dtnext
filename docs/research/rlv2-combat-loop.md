@@ -1,5 +1,7 @@
 # rlv2 战斗闭环只读取证（moveAndBattleStart / battleFinish / chooseBattleReward / finishBattleReward）
 
+> **当前对照（2026-12-09）**：以下切片所称 `moveTo`、商店与 `gameSettle` 未接是历史状态；当前端点已在[契约](../../contracts/endpoints/roguelike.json)登记，战斗奖励与主题覆盖分开验。[复核索引](../roadmap.md#文档未接项复核)。
+
 > 任务：task-124（只读调研）。唯一写文件：本文件；临时脚本/摘录在 tmp/rlv2combat。
 > 取证日期：2026-11-13。范围：官方真实客户端抓包、客户端 Il2Cpp dump、DoctorateTs 参考实现、内容包 roguelike_topic_table、本仓现有 Rust。
 > 证据分级：**读码**=本仓/参考实现源码；**抓包**=D:/develop/DoctorateTs/reference/tmp 下原始请求/响应；**内容包**=data/excel/roguelike_topic_table.json；**推断**=由前三者外推、未逐值验证。

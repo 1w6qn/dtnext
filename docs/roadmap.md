@@ -61,6 +61,27 @@
 | PC、移动端与本机工具 | 按平台覆盖冷启动、热更、登录、正常操作、网络切换和重连。历史客户端须配同区服同平台的实物资源。GPUI、管理台、CLI、回放工具、基建规划器、求解器和插件可准备或查看隔离场景。对照局使用正常规则、关闭会改变战斗或经济的辅助功能。管理命令和直接请求标明来源。切换服务器后核对实际连接与账号归属。[客户端接入](client-service-2026-11-16.md) · [切换记录](client-server-switching.md) |
 | 运维、权限、可观测性与性能 | 将游戏、管理和供应商凭据隔离。检验玩家与管理读写的授权范围、日志脱敏、备份／恢复与发布回退。用请求、战斗、房间或订单标识关联原生操作、服务端提交和恢复。负载变化涉及的登录峰值、全量同步、写入、快照或双人房间，用固定硬件和档规模比较延迟分位、错误率及内存。测试 redb／SQLite 时分别使用独立数据目录。阈值记录为本部署目标。[生产配置](operations/production.md) · [现有压力工具](../scripts/bench-multi.ps1) |
 
+## 文档未接项复核
+
+截至 2026-12-09，按当前源码 `43ffc35f` 和可定位的既有实测区分：**无玩法路径**、**只有兼容或部分路径**、**已实现但文档过时**、**没有同版实测**。以下是核实的条目；日期报告中的“待验”、采样不足、刻意禁用、外部服务依赖不能直接计为未接。旧调研记录不作为当前未实现总账。
+
+| 域 | 核实到的现状 |
+| --- | --- |
+| 卫戍规程策略与道具 | [逐项清单](research/stronghold-v3-1-strategies-items.md#实际缺口)：确实未接 2 项策略和 9 个道具实例；另有 5 组跨道具配方、Boss/联防增层等部分缺口。原文误标的 4 项固定发放策略和 10 个道具实例已修正。 |
+| 集成战略契约 | [/rlv2 契约](../contracts/endpoints/roguelike.json)现有 63 条 implemented；旧端点研究中的 `gameSettle`、`moveTo`、`diceChoice`、`shopAction`、`buyGoods`、`leaveShop`、`refreshShop` 不是当前空路由。结算已用[隔离档验证放弃、结算与重启读回](https://github.com/1w6qn/dtnext/issues/14#issuecomment-7524527997)；其它主题分支与 UI 不从契约数推定。 |
+| 集成战略 Push | 当前未找到 `rlv2BattleEventSimple`、`rlv2BattleEventSimpleEvilTemple` 两个有可信战斗事件输入的发送路径；`rlv2FinishRelicMission`、`rlv2ItemRandMultiply` 仍缺对应的残识全奖和藏品资源倍增链路。未用空提示模拟。 |
+| 集成战略的旧规则标记 | 萨卡兹的刷新次数、费用（`add_node_refresh_count`、`set_node_refresh_cost`）及强制商店已有[规则](../crates/dtnext-rules/src/rlv2/sarkaz/refresh.rs)；不能把所有权重和强制类型一并判通过。界园通宝已有 [TAKE_OUT 状态和战斗改券入口](../crates/dtnext-rules/src/rlv2/jiyuan/copper.rs)，具体铜钱、触发窗口和掉券分布待核。旧报告中“Rogue 1–4 一概没有基础金币奖励”已过时，至少傀影已有[基础金币生成](../crates/dtnext-rules/src/rlv2/phantom/battle.rs)；不外推所有主题和关卡。 |
+| 危机与活动勋章 | `CrisisUseAssist` 与 `CrisisV2UseAssist` 已有结算写入；`ActivityFinishCharCardTask`、`ActivityHoldTaichi`、`ActivityReachPrestigeLevel` 查到[专用规则](../crates/dtnext-rules/src/progression/medal_progress.rs)。旧参考实现占位不是本仓现状；未确认模板不整批称已实现。 |
+| App Store 与官服支付 SDK | [三个 App Store 路由](../crates/dtnext-net/src/server.rs)有固定成功兼容响应，不验收据、不发货。显式启用的自有微信/支付宝和本地测试订单是独立路径，不等于原版客户端 SDK 已接。 |
+| 回归公告商店预览 | `/backflowv2/getShowDetail` 仍固定返回空 `shopInfo`，缺生息演算回归商店实际奖励预览。这个缺口不涉及已接的欢迎礼、签到、任务和积分领取。 |
+| 旧游戏接口兼容 | `/admin/getVersion` 不提供版本；`/admin/cheat` 不执行命令（刻意禁用）；`/captcha/v1/register` 不签发验证码；`/online/v1/loginout` 不撤销会话，`/online/v1/ping` 不执行时长策略。均是固定兼容响应，独立管理端、账号验证和版本工具不受此结论影响。 |
+| 邀请与基建缩略图 | `/invite/refreshInviteList` 已分派卫戍、团队任务、ARKHUB 和多人 V3；其它邀请类型才返空增量。`/building/getThumbnailUrl` 已按配置 ID 查存档，缺项填空字符串并保持请求顺序，旧「固定空列表」过时。 |
+| 集成战略视野与局内任务 | 萨卡兹 `vision_limitation_up` 没找到提高视野上限的消费路径，现有上限仍来自内容表；局内任务并非全空，水月有 `nodeMission` 委托和 `innerMission` 进度，界园等有独立实现，不能外推所有 `selectChoice` 分支已对齐。 |
+| 管理配置 | [`manage.audit_path` / `manage.control_db`](../crates/dtnext-core/src/config.rs) 仅兼容解析，配置校验提示移除；真实业务审计、持久化各自由对应实现负责。 |
+| 训练、辅助和组合资源 | 规程人类样本工具能采集/拟合，不提供重置、执行动作、原生战斗奖励的在线训练闭环；[训练工具边界](../tools/stronghold-lab/README.md)不等于现有客户端 Lua 演习不能用。MAA 不提供 OCR/ADB/坐标兜底；资源叠加不自动移植新条目、业务数据或历史活动。属于范围限制，不归为已有按钮失效。 |
+
+已登记者与已实测者分开：[路由复核总表](https://github.com/1w6qn/dtnext/issues/1)。未从原生触发的 UI 仍标待验，不用 HTTP 200 替代。
+
 ## 测试怎样执行
 
 按仓库约定采用手工场景、已有工具及按需专项。一个用例记录目标版本、前置存档、业务时间、玩家操作、独立依据给出的期望、客户端与服务端实得、差异及证据位置。官服侧优先复用已有样本，补采限于获授权账号和允许的操作。故障注入、并发重试、改钟和支付负例都在本地副本或渠道沙箱进行。原始响应保存于隔离环境，专题只留脱敏片段和定位信息。历史专题只有结论而原包不可取得时，引用原记录并注明其复核限制。领域报告已有同版本同分支结论时直接引用。
