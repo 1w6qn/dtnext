@@ -97,4 +97,4 @@ $state = [ordered]@{
 Set-Content -LiteralPath $stateFile -Value ($state | ConvertTo-Json -Depth 4) -Encoding utf8NoBOM
 Write-Host "已安装代理：$target"
 Write-Host "已复制桥 DLL：$bridgeTarget"
-Write-Host '启动游戏后看 %TEMP%\dtnext-il2cpp-loader.log 与 %TEMP%\dtnext-il2cpp-bridge.log；用完跑 uninstall.ps1。'
+Write-Host '启动游戏后看 %TEMP%\dtnext-il2cpp-loader.log 与游戏目录 dtnext-recordings/logs/bridge-<pid>.log；用完跑 uninstall.ps1。'

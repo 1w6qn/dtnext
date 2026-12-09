@@ -177,7 +177,7 @@ enum Command {
     },
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let cli = Cli::parse();
     match &cli.command {
         Command::Runtime { .. } => return runtime_command(cli),
@@ -976,9 +976,9 @@ fn type_detail(md: &Metadata, name: &str, json: bool, dll: Option<&Path>) -> Res
         if candidates.is_empty() {
             bail!("找不到类型 {name}（按全名精确匹配）");
         }
-        eprintln!("找不到类型 {name}，相近候选：");
+        dtnext_log::diagnostic!("找不到类型 {name}，相近候选：");
         for cand in candidates.iter().take(10) {
-            eprintln!("  {}", type_full_name(md, cand));
+            dtnext_log::diagnostic!("  {}", type_full_name(md, cand));
         }
         bail!("可以用 `types --filter <子串>` 进一步确认");
     };
@@ -1641,6 +1641,10 @@ fn dump(md: &Metadata, out: &std::path::Path, limit: Option<usize>) -> Result<()
     }
     writer.write_all(b"\n  ]\n}\n")?;
     writer.flush()?;
-    eprintln!("已导出 {take} 个类型到 {}", out.display());
+    dtnext_log::diagnostic!("已导出 {take} 个类型到 {}", out.display());
     Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("il2cpp-metadata", main_inner)
 }

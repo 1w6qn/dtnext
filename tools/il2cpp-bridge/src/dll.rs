@@ -5,7 +5,7 @@
 //! 如果注入方式不方便直接 LoadLibrary（例如代理 DLL 转发），也可以在被转发的
 //! 导出里调用 [`start_bridge`] 手动启动（幂等）。
 //!
-//! 调试日志：`%TEMP%\dtnext-il2cpp-bridge.log`（每次启动/错误追加一行）。
+//! 诊断日志：游戏目录 dtnext-recordings/logs/bridge-<pid>.log。
 
 #[cfg(windows)]
 use anyhow::Result;
@@ -33,71 +33,15 @@ mod imp {
             thread_id: *mut u32,
         ) -> *mut c_void;
         fn GetEnvironmentVariableW(name: *const u16, buffer: *mut u16, size: u32) -> u32;
-        fn CreateFileW(
-            name: *const u16,
-            access: u32,
-            share: u32,
-            security: *mut c_void,
-            disposition: u32,
-            flags: u32,
-            template: *mut c_void,
-        ) -> *mut c_void;
-        fn WriteFile(
-            file: *mut c_void,
-            buffer: *const u8,
-            to_write: u32,
-            written: *mut u32,
-            overlapped: *mut c_void,
-        ) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
     }
 
     const PROCESS_ATTACH: u32 = 1;
-    const FILE_APPEND_DATA: u32 = 0x0000_0004;
-    const OPEN_ALWAYS: u32 = 4;
-    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 
     static STARTED: OnceLock<()> = OnceLock::new();
 
     pub fn log(message: &str) {
-        let mut path = std::env::temp_dir();
-        path.push("dtnext-il2cpp-bridge.log");
-        let line = format!(
-            "[{}] {}\r\n",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0),
-            message
-        );
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-        unsafe {
-            let file = CreateFileW(
-                wide.as_ptr(),
-                FILE_APPEND_DATA,
-                0,
-                std::ptr::null_mut(),
-                OPEN_ALWAYS,
-                FILE_ATTRIBUTE_NORMAL,
-                std::ptr::null_mut(),
-            );
-            if file as isize != -1 {
-                let mut written = 0u32;
-                WriteFile(
-                    file,
-                    line.as_ptr(),
-                    line.len() as u32,
-                    &mut written,
-                    std::ptr::null_mut(),
-                );
-                CloseHandle(file);
-            }
-        }
+        crate::diagnostics::log("bridge", message);
     }
 
     /// 启动管道服务线程（幂等；重复调用只启动一次）。
@@ -105,9 +49,8 @@ mod imp {
         if STARTED.set(()).is_err() {
             return;
         }
-        log("bridge: start requested");
         unsafe {
-            CreateThread(
+            let thread = CreateThread(
                 std::ptr::null_mut(),
                 0,
                 thread_main,
@@ -115,10 +58,12 @@ mod imp {
                 0,
                 std::ptr::null_mut(),
             );
+            if !thread.is_null() { CloseHandle(thread); }
         }
     }
 
     unsafe extern "system" fn thread_main(_: *mut c_void) -> u32 {
+        log("bridge: start requested");
         match run() {
             Ok(()) => log("bridge: pipe server exited"),
             Err(err) => log(&format!("bridge: 启动失败：{err:#}")),

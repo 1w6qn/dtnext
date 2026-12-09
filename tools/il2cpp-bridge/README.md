@@ -62,8 +62,8 @@ cargo run -q -p il2cpp-bridge -- plugins                # 列出插件
 cargo run -q -p il2cpp-bridge -- events --limit 20 --plugin unity-log --kind error
 ```
 
-DLL 被加载后只做两件事：写一行日志到 `%TEMP%\dtnext-il2cpp-bridge.log`，然后
-起一个线程等管道连接。日志会记录 attach 结果（是否找到 `GameAssembly.dll`、
+DLL 加载入口只创建桥线程，随后用统一日志模块写入游戏目录下的
+`dtnext-recordings/logs/bridge-<pid>.log`；Android 写应用私有目录。日志会记录 attach 结果（是否找到 `GameAssembly.dll`、
 解析到多少个 API）。
 
 ## 独立宿主（无需注入的验证环境）

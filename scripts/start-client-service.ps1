@@ -193,6 +193,7 @@ $state = [ordered]@{
     gameExe = $gameExe
     stdoutLog = Join-Path $WorkDir 'logs/server.stdout.log'
     stderrLog = Join-Path $WorkDir 'logs/server.stderr.log'
+    diagnosticLog = Join-Path $WorkDir 'logs/server.stderr.log'
     serverPid = $null
     gamePid = $null
     configBackup = $null

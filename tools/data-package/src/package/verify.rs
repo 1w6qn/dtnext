@@ -18,7 +18,7 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
         let name = &table.name;
         let rel = &table.file;
         if rel.is_empty() {
-            eprintln!("{name}: missing file field");
+            dtnext_log::diagnostic!("{name}: missing file field");
             bad += 1;
             continue;
         }
@@ -28,7 +28,7 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
         let bytes = match fs::read(&path) {
             Ok(b) => b,
             Err(err) => {
-                eprintln!("{name}: read {rel} failed: {err}");
+                dtnext_log::diagnostic!("{name}: read {rel} failed: {err}");
                 bad += 1;
                 continue;
             }
@@ -37,18 +37,18 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
         hasher.update(&bytes);
         let actual = hex::encode(&hasher.finalize());
         if actual != want_sha {
-            eprintln!("{name}: sha256 mismatch");
+            dtnext_log::diagnostic!("{name}: sha256 mismatch");
             bad += 1;
             continue;
         }
         if decode == "fbo" {
             if let Err(err) = validate_fbo(&bytes) {
-                eprintln!("{name}: fbo invalid: {err:#}");
+                dtnext_log::diagnostic!("{name}: fbo invalid: {err:#}");
                 bad += 1;
                 continue;
             }
         } else if dtnext_json::from_slice::<serde_json::Value>(&bytes).is_err() {
-            eprintln!("{name}: aes-json invalid");
+            dtnext_log::diagnostic!("{name}: aes-json invalid");
             bad += 1;
             continue;
         }
@@ -61,19 +61,19 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
                     Ok(index_bytes) => match dtnext_data::index::validate_index(&index_bytes) {
                         Ok((count, _kind)) => {
                             if count != want_count {
-                                eprintln!("{name}: index {rel} count {count} != {want_count}");
+                                dtnext_log::diagnostic!("{name}: index {rel} count {count} != {want_count}");
                                 index_failed = true;
                             } else {
                                 index_ok += 1;
                             }
                         }
                         Err(err) => {
-                            eprintln!("{name}: index {rel} invalid: {err:#}");
+                            dtnext_log::diagnostic!("{name}: index {rel} invalid: {err:#}");
                             index_failed = true;
                         }
                     },
                     Err(err) => {
-                        eprintln!("{name}: index {rel} read failed: {err}");
+                        dtnext_log::diagnostic!("{name}: index {rel} read failed: {err}");
                         index_failed = true;
                     }
                 }
@@ -87,7 +87,7 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
     }
 
     let missing = expected.saturating_sub(manifest.tables.len());
-    eprintln!(
+    dtnext_log::diagnostic!(
         "verify: tables_ok={} tables_bad={} tables_present={} expected={} missing={} indexes_ok={}",
         ok,
         bad,

@@ -297,19 +297,7 @@ impl Default for ResourceUpdateConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct LogConfig {
-    pub filter: String,
-}
-
-impl Default for LogConfig {
-    fn default() -> Self {
-        Self {
-            filter: default_log_filter(),
-        }
-    }
-}
+pub use dtnext_log::Config as LogConfig;
 
 /// 管理面默认不监听且只读。路径相对于进程工作目录。
 #[derive(Debug, Clone, Deserialize)]
@@ -507,9 +495,6 @@ fn default_max_players_per_shard() -> usize {
 }
 fn default_snapshot_interval_ms() -> u64 {
     60_000
-}
-fn default_log_filter() -> String {
-    "info".to_string()
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]

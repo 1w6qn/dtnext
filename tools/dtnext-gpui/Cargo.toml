@@ -9,6 +9,7 @@ publish = false
 [workspace]
 
 [dependencies]
+dtnext-log = { path = "../../crates/dtnext-log" }
 dtnext-json = { path = "../../crates/dtnext-json" }
 bcdec_rs = "=0.2.0"
 dtnext-data = { path = "../../crates/dtnext-data" }

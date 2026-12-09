@@ -287,22 +287,9 @@ impl PluginHost {
         counters_inc(&self.counters[1]);
     }
 
-    /// 插件日志：追加到桥的同名日志文件。
+    /// 插件诊断与桥共用日志格式及文件。
     pub fn log(&self, text: &str) {
-        use std::io::Write;
-        #[cfg(target_os = "android")]
-        let mut path = crate::android::data_dir();
-        #[cfg(not(target_os = "android"))]
-        let mut path = std::env::temp_dir();
-        path.push("dtnext-il2cpp-bridge.log");
-        let line = format!("[{}] [plugin] {}\r\n", now_ms(), text);
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = file.write_all(line.as_bytes());
-        }
+        crate::diagnostics::log("plugin", text);
     }
 
     pub fn events(&self, filter: EventFilter) -> (Vec<Event>, u64, u64, u64) {

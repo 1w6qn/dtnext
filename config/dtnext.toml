@@ -58,6 +58,8 @@ required = false              # 更新失败可继续用更新前已验证的发
 
 [log]
 filter = "info"
+# format = "json"
+# file = "run/diagnostics/server.log"  # 诊断文件，与顶层 log_dir 的业务 WAL 分开
 
 [manage]
 listen = "127.0.0.1:8444"     # 注释此行关闭管理监听；不影响游戏端

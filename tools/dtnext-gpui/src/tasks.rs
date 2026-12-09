@@ -185,6 +185,7 @@ impl Tasks {
         if self.busy() {
             return false;
         }
+        dtnext_log::info!(page = ?page, directory = %spec.directory.display(), "tool task started");
         let path = spec.directory.join(spec.output.file_name());
         let job = spawn_process(spec.command, path.clone(), spec.cancellation, spec.timeout);
         self.running = Some(Running {
@@ -226,6 +227,7 @@ impl Tasks {
                     update = Update::Changed;
                 }
                 Event::Finished(Ok(status)) => {
+                    dtnext_log::info!(success = status.success(), code = status.code(), "tool task finished");
                     let task = self.running.take().expect("polled task");
                     return Update::Complete {
                         output: task.output,
@@ -234,11 +236,13 @@ impl Tasks {
                     };
                 }
                 Event::Finished(Err(error)) => {
+                    dtnext_log::error!(error = %dtnext_log::sanitize(&format!("{error:#}")), "tool task failed");
                     self.status = format!("任务错误：{error:#}");
                     self.running = None;
                     return Update::Changed;
                 }
                 Event::Cancelled => {
+                    dtnext_log::info!("tool task cancelled");
                     self.status = "已取消，已生成的文件保留。".into();
                     self.running = None;
                     return Update::Changed;
@@ -311,10 +315,11 @@ fn spawn_process(
                     .map_while(std::result::Result::ok)
                 {
                     use std::io::Write as _;
+                    let clean = dtnext_log::sanitize(&String::from_utf8_lossy(&raw));
                     let _ = stderr_file
-                        .write_all(&raw)
+                        .write_all(clean.as_bytes())
                         .and_then(|_| stderr_file.write_all(b"\n"));
-                    let msg = String::from_utf8_lossy(&raw);
+                    let msg = clean;
                     if logger
                         .send(Event::Line(msg.trim_end().chars().take(1800).collect()))
                         .is_err()

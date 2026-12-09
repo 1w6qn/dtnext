@@ -150,7 +150,7 @@ struct Latency {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main_inner() -> anyhow::Result<()> {
     let args = Args::parse();
     let (ops, schedule) = build_ops(&args)?;
     let ops = Arc::new(ops);
@@ -423,4 +423,8 @@ async fn run_phase(
         rps: ok as f64 / elapsed_seconds,
         operations,
     }
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("dtnext-bench", main_inner)
 }

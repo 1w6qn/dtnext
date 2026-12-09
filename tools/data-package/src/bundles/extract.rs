@@ -51,7 +51,7 @@ pub(crate) fn extract(input: &Path, output: &Path, limit_bundles: Option<usize>)
             Ok(b) => b,
             Err(err) => {
                 failures += 1;
-                eprintln!("{}: read error: {err:#}", dat.display());
+                dtnext_log::diagnostic!("{}: read error: {err:#}", dat.display());
                 continue;
             }
         };
@@ -59,7 +59,7 @@ pub(crate) fn extract(input: &Path, output: &Path, limit_bundles: Option<usize>)
             Ok(a) => a,
             Err(err) => {
                 failures += 1;
-                eprintln!("{}: parse error: {err:#}", dat.display());
+                dtnext_log::diagnostic!("{}: parse error: {err:#}", dat.display());
                 continue;
             }
         };

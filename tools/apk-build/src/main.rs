@@ -140,11 +140,8 @@ struct InspectArgs {
     apk: PathBuf,
 }
 
-fn main() {
-    if let Err(err) = run() {
-        eprintln!("error: {err:#}");
-        std::process::exit(1);
-    }
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("apk-build", run)
 }
 
 fn run() -> Result<()> {
@@ -263,7 +260,7 @@ fn run_build(args: BuildArgs) -> Result<()> {
     let report_path = build::report_path_for(&opts.output_apk);
     println!("report: {}", report_path.display());
     if let Err(err) = built.require_all_checks() {
-        eprintln!("warning: {err:#}");
+        dtnext_log::diagnostic!("warning: {err:#}");
         std::process::exit(1);
     }
     Ok(())

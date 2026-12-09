@@ -9,6 +9,7 @@ name = "contract-gen"
 path = "src/main.rs"
 
 [dependencies]
+dtnext-log = { workspace = true, features = ["runtime"] }
 dtnext-json = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }

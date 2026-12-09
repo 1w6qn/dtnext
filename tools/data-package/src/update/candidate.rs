@@ -158,7 +158,7 @@ fn stage_package(
                 let (count, cached) = cache_bundles(client, &bundle_dir, &hot, &assets, cfg.retries)?;
                 eprintln!("DTNEXT-PHASE 下载和缓存校验完成，正在构建和校验内容包。");
                 crate::package::build(&bundle_dir, &hot_path, stage)?;
-                eprintln!("excel: downloaded={count} cached={cached} res_version={res}");
+                dtnext_log::diagnostic!("excel: downloaded={count} cached={cached} res_version={res}");
             }
             let mut packages: Vec<_> =
                 fs::read_dir(stage.join("pkg"))?.collect::<std::io::Result<Vec<_>>>()?;
@@ -175,7 +175,7 @@ fn stage_package(
                 package.file_name().unwrap().to_string_lossy()
             ));
         } else {
-            eprintln!("excel: unchanged res_version={res}; reused verified package");
+            dtnext_log::diagnostic!("excel: unchanged res_version={res}; reused verified package");
         }
         manifest.res_version = Some(res.into());
         manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);

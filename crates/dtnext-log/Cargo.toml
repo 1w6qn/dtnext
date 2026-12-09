@@ -1,0 +1,17 @@
+[package]
+name = "dtnext-log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["runtime"]
+runtime = ["dep:tracing", "dep:tracing-subscriber", "dep:fs2"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+dtnext-json = { workspace = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+fs2 = { version = "0.4", optional = true }

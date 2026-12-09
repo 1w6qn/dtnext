@@ -9,6 +9,7 @@ name = "data-package"
 path = "src/main.rs"
 
 [dependencies]
+dtnext-log = { workspace = true, features = ["runtime"] }
 aes = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }

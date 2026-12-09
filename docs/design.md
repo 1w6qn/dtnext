@@ -47,6 +47,8 @@
 
 服务端先打开各分片的状态库并验证 WAL 恢复范围，再把存储交给对应的分片线程。网络与管理投递走有界通道，共用 UID 分片选择。内容包、基建配方、家具索引和邮件种子等只读数据在启动分片前加载，实时请求和重放共享资源。见 [resources.rs](../crates/dtnext-shard/src/resources.rs)。
 
+诊断输出由 dtnext-log 统一：服务入口安装一次 subscriber，既有 HTTP/TCP/分片事件继续使用 tracing；独立工具保留 stdout 结果和进度协议。共享格式、脱敏及轮转适配不负责业务 WAL 或玩家审计。配置与退出边界见[诊断日志](configuration.md#诊断日志)。
+
 ## 3. 请求生命周期
 
 1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。普通请求异步等待有界队列容量。卫戍 TCP 在同一截止时间内分别等待入队和回执，ArkHub 交换区分未入队与受理后丢失回执。基建同步、制造、贸易与回收的[路由](../crates/dtnext-net/src/server/building.rs)共用 [BuildingCommand](../crates/dtnext-shard/src/request/building.rs)，业务时间与回复通道随请求送达一次。

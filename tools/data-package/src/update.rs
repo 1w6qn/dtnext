@@ -128,7 +128,7 @@ pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
         let result = update_once(path, Mode::Publish);
         match (result, watch) {
             (Err(err), None) => return Err(err),
-            (Err(err), Some(_)) => eprintln!("resource update failed; current unchanged: {err:#}"),
+            (Err(err), Some(_)) => dtnext_log::diagnostic!("resource update failed; current unchanged: {err:#}"),
             (Ok(_), _) => {}
         }
         match watch {

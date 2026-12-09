@@ -196,7 +196,7 @@ struct TypeMapFile {
     mappings: Vec<Mapping>,
 }
 
-fn main() -> Result<()> {
+fn main_inner() -> Result<()> {
     let args = Args::parse();
     let text = std::fs::read_to_string(&args.service_codes)
         .with_context(|| format!("read service codes {}", args.service_codes.display()))?;
@@ -822,4 +822,8 @@ fn render(manifest: &ServiceCodeManifest, scan: &Scan, overrides: &OverrideFile)
     let mut text = serde_json::to_string_pretty(&out)?;
     text.push('\n');
     Ok(text)
+}
+
+fn main() -> std::process::ExitCode {
+    dtnext_log::cli("type-map-gen", main_inner)
 }
