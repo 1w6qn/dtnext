@@ -42,27 +42,9 @@ function Invoke-DesktopPluginValidator([string]$Validator, [string[]]$Arguments 
     throw '插件配置未通过客户端桥的校验；未改写配置。'
 }
 
-function Find-DesktopPluginValidator([string]$Repo, [int]$Version, [switch]$RequireBattleChildren) {
-    :candidate foreach ($relative in 'target/client-service-build/debug/il2cpp-bridge.exe','target/debug/il2cpp-bridge.exe') {
-        $file = Get-Item -LiteralPath (Join-Path $Repo $relative) -ErrorAction SilentlyContinue
-        if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-        for ($parent = $file.Directory; $parent; $parent = $parent.Parent) {
-            if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue candidate }
-        }
-        try {
-            $schema = Invoke-DesktopPluginValidator $file.FullName
-            # v1 版本号不随新增字段变化；只有管理页需要战斗子模块的分组信息。
-            if ($schema.version -ne $Version -or $schema.plugins['local-service'].historyResources.type -cne 'bool') { continue }
-            if ($RequireBattleChildren) {
-                if ($schema.battleChildren -isnot [array] -or $schema.battleChildren.Count -eq 0) { continue }
-                foreach ($child in $schema.battleChildren) {
-                    if ($child.id -isnot [string] -or -not $child.id -or
-                        $child.enabledKey -isnot [string] -or -not $child.enabledKey) { continue candidate }
-                }
-            }
-            return [pscustomobject]@{ Path=$file.FullName; Schema=$schema }
-        } catch { continue }
-    }
+function Find-DesktopPluginValidator([string]$Repo, [int]$Version, [switch]$RequireBattleChildren, [string]$GameDir) {
+    . (Join-Path $PSScriptRoot 'bridge-cli.ps1')
+    Resolve-DesktopBridgeCli -Repo $Repo -GameDir $GameDir -Purpose plugins -SchemaVersion $Version -RequireBattleChildren:$RequireBattleChildren
 }
 
 function Get-DesktopPluginValue($Values, [string]$Key, $Rule) {

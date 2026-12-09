@@ -18,7 +18,7 @@ if ((Get-DesktopBridgeStatus $dir (Join-Path $repo 'tools/il2cpp-bridge/loader/i
     throw '当前游戏没有通过校验的客户端桥，不能读取或修改插件配置。'
 }
 $config = Get-DesktopPluginConfig $dir
-$validator = Find-DesktopPluginValidator $repo $config.Doc.version -RequireBattleChildren
+$validator = Find-DesktopPluginValidator $repo $config.Doc.version -RequireBattleChildren -GameDir $dir
 if (-not $validator) { throw '未找到当前格式的客户端桥配置工具，请更新或构建客户端桥工具。' }
 if ($null -ne $config.Bytes) { $null = Invoke-DesktopPluginValidator $validator.Path @('--check',$config.Path) }
 $change = ''
