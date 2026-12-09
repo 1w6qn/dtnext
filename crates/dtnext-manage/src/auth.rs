@@ -28,20 +28,19 @@ pub fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-/// Origin 允许判定：带 Origin 时必须命中 allowed_origins；
-/// 空 allowed_origins 时只允许同源（Host 相同，http）。
+/// 允许 HTTP 同源与显式配置的额外 Origin。
 pub fn origin_allowed(headers: &HeaderMap, allowed: &str) -> bool {
-    let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
+    let Some(origin) = headers.get("origin") else {
         return true; // 非浏览器/同源导航不带 Origin
     };
-    if allowed.trim().is_empty() {
-        let Some(host) = headers.get("host").and_then(|v| v.to_str().ok()) else {
-            return false;
-        };
-        let expected = format!("http://{host}");
-        return origin == expected;
-    }
-    allowed
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    let same_origin = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|host| origin.strip_prefix("http://") == Some(host));
+    same_origin || allowed
         .split(',')
         .map(|s| s.trim())
         .any(|s| !s.is_empty() && s == origin)
