@@ -1,6 +1,6 @@
 //! 下载到缓存 -> 构建暂存发布 -> 全量校验 -> 原子切 current；任何中途失败均不动 current。
 mod candidate;
-mod installed;
+pub(crate) mod installed;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -138,6 +138,29 @@ pub fn run(path: &Path, watch: Option<u64>) -> Result<()> {
     }
 }
 
+pub fn inspect_installed(game: &Path) -> Result<()> {
+    println!("{}", serde_json::json!({"resVersion": installed::resource_version(game)?}));
+    Ok(())
+}
+
+pub fn inspect_release(root: &Path, id: Option<&str>) -> Result<()> {
+    let opened = match id {
+        Some(id) => Some(resources::OpenedRelease::open(root, id)?),
+        None => resources::OpenedRelease::current_if_present(root)?,
+    };
+    let summary = if let Some(opened) = opened {
+        let release = &opened.release;
+        let mut summary = release_summary(release);
+        summary["packagePath"] = serde_json::to_value(
+            release.package_path().map(std::path::absolute).transpose()?,
+        )?;
+        summary
+    } else {
+        Value::Null
+    };
+    println!("{summary}");
+    Ok(())
+}
 pub fn prepare(path: &Path, expected_res: Option<&str>, expected_root: Option<&Path>, game: Option<(&Path, &str)>) -> Result<()> {
     update_once(path, Mode::Prepare { expected_res, expected_root, game })
 }

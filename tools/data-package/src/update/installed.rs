@@ -46,8 +46,14 @@ pub(super) fn read_file(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-impl Installed {
-    pub(super) fn open(game: &Path, client: &str, expected: Option<&str>) -> Result<Self> {
+pub(crate) struct ResourcePaths {
+    pub(crate) root: PathBuf,
+    pub(crate) factory: PathBuf,
+    pub(crate) hot: PathBuf,
+}
+
+impl ResourcePaths {
+    pub(crate) fn open(game: &Path) -> Result<Self> {
         let game = game.canonicalize().context("本机游戏安装目录不可读")?;
         anyhow::ensure!(
             inside(&game, &game.join("Arknights.exe"))?.is_file(),
@@ -56,24 +62,50 @@ impl Installed {
         let data = game.join("Arknights_Data");
         let factory = data.join("StreamingAssets/AB/Windows");
         let hot = data.join("PersistentData/Bundles");
-        let hot_list = hot.join("hot_update_list.json");
-        let manifest = match hot_list.symlink_metadata() {
-            Ok(_) => inside(&game, &hot_list)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                inside(&game, &factory.join("hot_update_list.json"))?
-            }
-            Err(e) => return Err(e).context("无法读取本机热更新清单"),
-        };
+        Ok(Self { root: game, factory, hot })
+    }
+
+    // An unreadable or invalid hot manifest must not silently fall back to factory.
+    pub(crate) fn hot_manifest(&self) -> Result<Option<PathBuf>> {
+        let path = self.hot.join("hot_update_list.json");
+        match path.symlink_metadata() {
+            Ok(_) => Ok(Some(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).context("cannot inspect installed hot-update manifest"),
+        }
+    }
+
+    fn active_manifest(&self) -> Result<PathBuf> {
+        let path = self.hot_manifest()?.unwrap_or_else(|| self.factory.join("hot_update_list.json"));
+        inside(&self.root, &path)
+    }
+}
+
+fn resource_id(list: &Value) -> Result<&str> {
+    let res = list["versionId"].as_str().context("installed manifest is missing versionId")?;
+    anyhow::ensure!(
+        (1..=96).contains(&res.len())
+            && res
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "本机资源版本格式无效"
+    );
+    Ok(res)
+}
+
+pub(super) fn resource_version(game: &Path) -> Result<String> {
+    let path = ResourcePaths::open(game)?.active_manifest()?;
+    let list = dtnext_json::from_slice(&read_file(&path, MAX_JSON)?)?;
+    Ok(resource_id(&list)?.to_owned())
+}
+
+impl Installed {
+    pub(super) fn open(game: &Path, client: &str, expected: Option<&str>) -> Result<Self> {
+        let paths = ResourcePaths::open(game)?;
+        let manifest = paths.active_manifest()?;
         let bytes = read_file(&manifest, MAX_JSON)?;
-        let list: Value = dtnext_json::from_slice(&bytes)?;
-        let res = list["versionId"].as_str().context("本机资源清单缺少版本")?;
-        anyhow::ensure!(
-            (1..=96).contains(&res.len())
-                && res
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-            "本机资源版本格式无效"
-        );
+        let list = dtnext_json::from_slice(&bytes)?;
+        let res = resource_id(&list)?;
         anyhow::ensure!(
             expected.is_none_or(|x| x == res),
             "本机资源版本与请求不一致"
@@ -81,8 +113,8 @@ impl Installed {
         let version = serde_json::json!({"clientVersion": client, "resVersion": res});
         Ok(Self {
             manifest,
-            factory,
-            hot,
+            factory: paths.factory,
+            hot: paths.hot,
             bytes,
             version,
             list,

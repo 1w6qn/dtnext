@@ -19,14 +19,19 @@ const BATTLE_TABLES: &[&str] = &[
     "battle_equip_table",
 ];
 
-pub fn package_path(path: Option<&Path>) -> Result<PathBuf> {
-    Ok(match path {
-        Some(path) => path.to_path_buf(),
-        None => resources::load_current(Path::new("data/resources"))
-            .context("读取当前资源发布失败，可用 --package 指定本机内容包")?
-            .package_path()
-            .context("当前资源发布没有内容包，请指定 --package")?,
-    })
+fn current_package() -> Result<Package> {
+    resources::OpenedRelease::current_if_present(Path::new("data/resources"))
+        .context("读取当前资源发布失败，请用 --package 指定本地数据包")?
+        .context("没有当前资源发布，请指定 --package")?
+        .package
+        .context("当前资源发布没有数据包，请指定 --package")
+}
+
+pub fn package_tables(path: Option<&Path>, tables: &[&str]) -> Result<Package> {
+    match path {
+        Some(path) => Package::open_tables(path, tables),
+        None => current_package(),
+    }
 }
 
 pub fn package(
@@ -34,19 +39,20 @@ pub fn package(
     custom_content: Option<&Path>,
     matrix: bool,
 ) -> Result<Package> {
-    let root = package_path(path)?;
-    match custom_content {
-        Some(path) => Package::open(root)?.with_custom_content(path),
-        None => {
-            let mut tables = BATTLE_TABLES.to_vec();
-            if matrix {
-                tables.push(crate::matrix::TABLE);
-            }
-            Package::open_tables(root, &tables)
-        }
+    if let Some(content) = custom_content {
+        let package = match path {
+            Some(path) => Package::open(path)?,
+            None => current_package()?,
+        };
+        return package.with_custom_content(content);
     }
-}
 
+    let mut tables = BATTLE_TABLES.to_vec();
+    if matrix {
+        tables.push(crate::matrix::TABLE);
+    }
+    package_tables(path, &tables)
+}
 pub fn read_json(path: &Path) -> Result<Value> {
     read_json_with(path, |bytes| dtnext_json::from_slice(bytes))
 }

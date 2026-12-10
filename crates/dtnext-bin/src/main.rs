@@ -1,7 +1,6 @@
 use anyhow::Context;
 use clap::Parser;
 use dtnext_core::{Clock, Config};
-use std::path::Path;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -187,14 +186,6 @@ fn validate_auth(cfg: &Config) -> anyhow::Result<dtnext_net::AuthMode> {
     Ok(mode)
 }
 
-fn with_custom_content(package: dtnext_data::Package, custom_content_path: Option<&Path>) -> anyhow::Result<dtnext_data::Package> {
-    match custom_content_path {
-        Some(path) => package.with_custom_content(path)
-            .with_context(|| format!("load custom content: {}", path.display())),
-        None => Ok(package),
-    }
-}
-
 fn main() -> std::process::ExitCode {
     match run_server() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -268,7 +259,7 @@ async fn run_server() -> anyhow::Result<()> {
         let dir = args.package.as_deref().context("--check-custom-content 需要 --package")?;
         let path = custom_content_path.as_deref()
             .context("--check-custom-content 需要 --custom-content 或 custom_content_path")?;
-        let package = with_custom_content(dtnext_data::Package::open(dir)?, Some(path))?;
+        let package = resources::with_custom_content(resources::open_package(dir)?, Some(path))?;
         let (hash, rows) = package.custom_content_summary().context("自定义内容未加载")?;
         println!("{}", serde_json::json!({
             "contentHash": package.content_hash,
@@ -279,7 +270,7 @@ async fn run_server() -> anyhow::Result<()> {
     }
     let history_package = if args.history_list || args.history_activity.is_some() {
         let dir = args.package.as_deref().context("历史活动需要 --package")?;
-        let package = dtnext_data::Package::open(dir).with_context(|| format!("open package: {dir}"))?;
+        let package = resources::open_package(dir)?;
         if let Some(expected) = &args.history_content_hash {
             anyhow::ensure!(
                 package.content_hash.eq_ignore_ascii_case(expected),
@@ -371,13 +362,11 @@ async fn run_server() -> anyhow::Result<()> {
         }
         config
     });
-    let (resource_release, verified_package) =
-        match resources::prepare(release_config.as_ref(), args.resource_release.as_deref()).await? {
-            Some(opened) => (Some(opened.release), opened.package),
-            None => (None, None),
-        };
+    let mut opened_release =
+        resources::prepare(release_config.as_ref(), args.resource_release.as_deref()).await?;
     let mut assets = cfg.asset_distribution.as_ref().map(|asset_config| {
-        resources::distribution(asset_config, resource_release.as_ref()).map(Arc::new)
+        resources::distribution(asset_config, opened_release.as_ref().map(|value| &value.release))
+            .map(Arc::new)
     }).transpose()?;
     if let Some(distribution) = &assets {
         tracing::info!(version = %distribution.active, patched = distribution.patched, decisions = distribution.conflict_count(), "asset distribution ready");
@@ -391,6 +380,16 @@ async fn run_server() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    let package = match &history_package {
+        Some(package) => Some(Arc::clone(package)),
+        None => resources::load_runtime_package(
+            args.package.as_deref(),
+            cfg.package.as_deref(),
+            &mut opened_release,
+            custom_content_path.as_deref(),
+        )?,
+    };
+    let resource_release = opened_release.map(|value| value.release);
     if let Some(root) = &test_root {
         let release = resource_release.as_ref().context("版本测试账号需要已验证的完整资源发布")?;
         let res_version = release.manifest.res_version.as_deref().filter(|v| !v.is_empty())
@@ -447,39 +446,6 @@ async fn run_server() -> anyhow::Result<()> {
         cfg.shards.max(1)
     };
     let log_dir = cfg.log_dir.clone().map(std::path::PathBuf::from);
-    let package_dir = resources::package_path(
-        args.package.as_deref(),
-        cfg.package.as_deref(),
-        resource_release.as_ref(),
-    )?;
-    let package = match (&package_dir, history_package.clone()) {
-        (_, Some(package)) => Some(package),
-        (Some(dir), None) => {
-            let base = match verified_package {
-                Some(package) => package,
-                None => dtnext_data::Package::open(dir)
-                    .with_context(|| format!("open package: {}", dir.display()))?,
-            };
-            let pkg = with_custom_content(base, custom_content_path.as_deref())?;
-            let (classes, enums) = pkg.schema_stats();
-            tracing::info!(
-                tables = pkg.table_count(),
-                classes,
-                enums,
-                content_hash = %pkg.content_hash,
-                "package loaded"
-            );
-            if let Some((hash, rows)) = pkg.custom_content_summary() {
-                tracing::info!(custom_content_hash = %hash, rows, "custom content loaded");
-            }
-            Some(Arc::new(pkg))
-        }
-        (None, None) => {
-            anyhow::ensure!(custom_content_path.is_none(),
-                "自定义内容需要基础内容包，请指定 --package、配置 package 或使用含内容包的资源发布");
-            None
-        }
-    };
     // 配置库：data/ 下的非内容包配置（商店/危机/凭证/寻访详情/邮件种子）首次启动一次性
     // 导入 redb，之后以库为准；外置 JSON 仅作为迁移来源保留。
     let config_path = cfg

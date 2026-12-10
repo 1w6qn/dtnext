@@ -4,6 +4,23 @@
 
 `data-package update` 将官方 Excel 与辅助 JSON 构建成不可变资源发布，全部校验后原子切换 `current.json`。服务端启动时更新并校验发布，再把商店、卡池等资源以一笔事务导入配置库。运行中的服务继续使用启动时的数据，重启后应用新发布。
 
+## 发布发现与内容包读取
+
+资源库根目录含 `current.json` 和 `releases/`；一份发布由 `releases/<发布ID>/release.json` 标识。给只读表工具的 `--package` 是实际内容包目录 `pkg/<content_hash>`，不是资源库、发布目录或游戏安装目录。相同内容包可被不同发布引用；不能只用 `content_hash` 判定商店、卡池等辅助数据也相同。
+
+- **列版本**：桌面资源列表校验发布描述文件与目录 ID，仅用于筛选候选，不代表载荷可用。
+- **用版本**：导入发布或启动服务须验证被引用的实际文件。固定发布不会切换资源库的 `current.json`；独立内容包也不能覆盖带包发布而继续使用另一发布的辅助数据。
+- **读表**：选定包后，服务端及离线工具使用同一内容包读表器；部分工具只加载自己的业务表。玩家存档不在内容包中，普通档不会因换资源而自动切换。
+
+本地检查用新版 `data-package`。两条命令只读，不启动服务或更新资源；输出为 JSON。
+
+```powershell
+data-package inspect-release --root data/resources
+data-package inspect-installed --game-dir "<Windows 游戏目录>"
+```
+
+`inspect-release` 默认选 `current.json`，也可用 `--release <发布ID>` 检查明确的发布。指针不存在时返回 `null`，指针或载荷损坏则报错，不把损坏当作没有安装。适用于脚本检查；桌面列表不会对每份候选都做完整载荷校验。
+
 ## 版本变化时的服务端行为
 
 先区分三条独立的版本线：

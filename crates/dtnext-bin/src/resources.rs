@@ -1,10 +1,11 @@
 //! 启动前资源更新与不可变发布选择；运行期不启动后台更新任务。
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use dtnext_core::config::{AssetDistributionConfig, AssetMode, AssetPlatform, AssetRegion, ResourceUpdateConfig};
-use dtnext_data::resources::{self, OpenedRelease, Release};
+use dtnext_data::{resources::{self, OpenedRelease, Release}, Package};
 use dtnext_net::assets::Distribution;
 use serde_json::{json, Value};
 
@@ -142,7 +143,7 @@ pub async fn prepare_candidate(
         Ok::<_, anyhow::Error>((report, candidate))
     }).await.context("join resource preparation worker")??;
 
-    package_path(cli_package, configured_package, Some(&candidate))?;
+    PackageSource::select(cli_package, configured_package, Some(&candidate))?;
     report["assetDistribution"] = if let Some(config) = assets {
         let assets = distribution(config, Some(&candidate))?;
         let mut summary = assets.preparation_report()?;
@@ -167,27 +168,81 @@ pub async fn prepare_candidate(
     Ok(())
 }
 
-/// 显式 CLI > 当前发布 > 旧配置；CLI 与发布内容包不一致时拒绝混用发布配置。
-pub fn package_path(
+enum PackageSource {
+    Released,
+    Standalone(PathBuf),
+}
+
+impl PackageSource {
+    /// Explicit CLI input wins over config but must resolve to the same package
+    /// when the selected release also contributes configs or assets.
+    fn select(
+        cli: Option<&str>,
+        configured: Option<&str>,
+        release: Option<&Release>,
+    ) -> Result<Option<Self>> {
+        if let Some(released) = release.and_then(Release::package_path) {
+            if let Some(cli) = cli {
+                let selected = std::fs::canonicalize(cli)
+                    .with_context(|| format!("resolve explicit --package {cli}"))?;
+                let expected = std::fs::canonicalize(&released)
+                    .with_context(|| format!("resolve resource package {}", released.display()))?;
+                if selected != expected {
+                    bail!(
+                        "explicit --package {cli} differs from resource release package {}; refusing to apply release configs with another package",
+                        released.display()
+                    );
+                }
+            }
+            // Keep the package already opened by the release verifier; do not
+            // reopen a path supplied through an alias after it was checked.
+            return Ok(Some(Self::Released));
+        }
+        Ok(cli.or(configured).map(|path| Self::Standalone(PathBuf::from(path))))
+    }
+}
+
+pub fn open_package(path: impl AsRef<Path>) -> Result<Package> {
+    let path = path.as_ref();
+    Package::open(path).with_context(|| format!("open package: {}", path.display()))
+}
+
+pub fn with_custom_content(package: Package, custom_content_path: Option<&Path>) -> Result<Package> {
+    match custom_content_path {
+        Some(path) => package.with_custom_content(path)
+            .with_context(|| format!("load custom content: {}", path.display())),
+        None => Ok(package),
+    }
+}
+
+pub fn load_runtime_package(
     cli: Option<&str>,
     configured: Option<&str>,
-    release: Option<&Release>,
-) -> Result<Option<PathBuf>> {
-    let released = release.and_then(Release::package_path);
-    if let Some(cli) = cli {
-        if let Some(released) = &released {
-            let selected = std::fs::canonicalize(cli)
-                .with_context(|| format!("resolve explicit --package {cli}"))?;
-            let expected = std::fs::canonicalize(released)
-                .with_context(|| format!("resolve resource package {}", released.display()))?;
-            if selected != expected {
-                bail!(
-                    "explicit --package {cli} differs from resource release package {}; refusing to apply release configs with another package",
-                    released.display()
-                );
-            }
+    opened: &mut Option<OpenedRelease>,
+    custom_content_path: Option<&Path>,
+) -> Result<Option<Arc<Package>>> {
+    let source = PackageSource::select(cli, configured, opened.as_ref().map(|value| &value.release))?;
+    let base = match source {
+        Some(PackageSource::Released) => opened.as_mut().and_then(|value| value.package.take())
+            .context("verified resource release package is missing")?,
+        Some(PackageSource::Standalone(path)) => open_package(path)?,
+        None => {
+            anyhow::ensure!(custom_content_path.is_none(),
+                "自定义内容需要基础内容包，请指定 --package、配置 package 或使用含内容包的资源发布");
+            return Ok(None);
         }
-        return Ok(Some(PathBuf::from(cli)));
+    };
+    let package = with_custom_content(base, custom_content_path)?;
+    let (classes, enums) = package.schema_stats();
+    tracing::info!(
+        tables = package.table_count(),
+        classes,
+        enums,
+        content_hash = %package.content_hash,
+        "package loaded"
+    );
+    if let Some((hash, rows)) = package.custom_content_summary() {
+        tracing::info!(custom_content_hash = %hash, rows, "custom content loaded");
     }
-    Ok(released.or_else(|| configured.map(PathBuf::from)))
+    Ok(Some(Arc::new(package)))
 }

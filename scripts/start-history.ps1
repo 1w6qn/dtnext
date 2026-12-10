@@ -36,24 +36,8 @@ if (-not $ServerExe) {
 }
 if (-not $ServerExe) { throw '找不到 dtnext.exe，请先构建 dtnext-bin。' }
 $ServerExe = (Resolve-Path -LiteralPath $ServerExe).Path
-if (-not $Package) {
-    $releaseRoot = Join-Path $repo 'data/resources'
-    $pointer = Join-Path $releaseRoot 'current.json'
-    if ([IO.File]::Exists($pointer)) {
-        $release = ([IO.File]::ReadAllText($pointer) | ConvertFrom-Json).release
-        if ($release -cnotmatch '^[0-9a-f]{64}$') { throw '发布 ID 无效；可用 -Package 指定内容包。' }
-        $folder = Join-Path $releaseRoot "releases/$release"
-        $manifest = Join-Path $folder 'release.json'
-        if ((Get-FileHash -LiteralPath $manifest).Hash -ne $release) { throw '发布描述摘要不匹配。' }
-        $relative = ([IO.File]::ReadAllText($manifest) | ConvertFrom-Json).package
-        if ($relative -cmatch '^pkg/[0-9a-f]{64}$') { $Package = Join-Path $folder $relative }
-    }
-    if (-not $Package) {
-        $Package = Get-ChildItem -LiteralPath (Join-Path $repo 'data/pkg') -Directory -ErrorAction SilentlyContinue |
-            Where-Object { [IO.File]::Exists((Join-Path $_.FullName 'manifest.json')) } |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-    }
-}
+. (Join-Path $PSScriptRoot 'lib/desktop/content-package.ps1')
+if (-not $Package) { $Package = Get-CurrentHistoryContentPackage $repo }
 if (-not $Package) { throw '找不到内容包，请先准备资源或用 -Package 指定内容包。' }
 $Package = (Resolve-Path -LiteralPath $Package).Path
 
