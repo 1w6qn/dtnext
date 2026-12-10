@@ -183,6 +183,34 @@ impl RecalRuneTables {
     pub fn senior_reward_medals(&self) -> i64 {
         self.senior_reward_medals
     }
+
+    /// 客户端需要玩家分区和关卡条目才能显示全息作战矩阵批次。
+    pub fn sync_progress(&self, state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+        let mut seasons = self
+            .seasons
+            .values()
+            .filter(|season| season.start_ts <= now && !season.stages.is_empty())
+            .peekable();
+        if seasons.peek().is_none() {
+            return Ok(());
+        }
+        let mut root = read_root(state);
+        for season in seasons {
+            for stage_id in season.stages.keys() {
+                ensure_stage_entry(&mut root, &season.season_id, stage_id);
+            }
+            let entries = ensure_obj_child(&mut root, "seasons");
+            let entry = ensure_obj_child(entries, &season.season_id);
+            let reward = ensure_obj_child(entry, "reward")
+                .as_object_mut()
+                .expect("reward object");
+            for key in ["junior", "senior"] {
+                reward.entry(key).or_insert(json!(0));
+            }
+        }
+        store_root(state, &root)?;
+        Ok(())
+    }
 }
 
 /// FlatBuffers dict（[{Key,Value}] 列表）逐条展开。

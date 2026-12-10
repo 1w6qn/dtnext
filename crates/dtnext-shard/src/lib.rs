@@ -1919,19 +1919,15 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #12：/gacha/syncNormalGacha（WAL op=110）。
     fn recruit_sync(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_gacha_request(uid, now, OP_RECRUIT_SYNC, |staged, wal_payload| {
-            let changed = {
-                let player = &mut *staged;
-                dtnext_rules::sync_normal_gacha(&mut player.player, now)
-                    .map_err(ShardError::from)?
-            };
-            if changed {
-                *wal_payload = Some(serde_json::json!({ "gachaVersion": 3 }));
-            }
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_SYNC, |player, package| {
+            let changed = dtnext_rules::sync_normal_gacha(
+                &mut player.player,
+                package,
+                now,
+                rand::random(),
+            )?;
             tracing::info!(changed, "syncNormalGacha");
-            let player = &mut *staged;
             let part = player.take_delta_part();
             Ok(ShardReply {
                 bytes: Bytes::from(response::sync_normal_gacha_body(part.as_bytes())),

@@ -116,6 +116,7 @@ impl ShardWorker {
             let state = &mut player.player;
             let mut messages = Vec::new();
             if matches!(kind, AccountSync::Data { .. }) {
+                resources.recal_rune.sync_progress(state, ts)?;
                 if let Some(package) = package {
                     dtnext_rules::activity_checkin::refresh(state, package, ts,
                         |id| resources.checkin_totals.totals(id), &resources.switch_releases,

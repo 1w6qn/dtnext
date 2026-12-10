@@ -6,7 +6,6 @@
 //! - normalGacha 开招：写 state=2、selectTags、startTs/maxFinishTs/realFinishTs/durationInSec、
 //!   刷新 tags，并消耗 1 张招聘许可 7001（TKT_RECRUIT）及数据表对应费用；
 //! - boostNormalGacha：仅当 state=2 时把 realFinishTs 置 now、state=3，并消耗 1 张加急许可 7002；
-//! - syncNormalGacha：把已完成（realFinishTs<=now）的 state=2 槽位推到 3；
 //! - normalGacha 冻结干员与划词结果；加急或自然完成时才投影 selectTags.pick。
 //! - finishNormalGacha：校验 started / 已完成，领取已冻结的结果，
 //!   重置槽位（同 cancel）并发干员（char_grant::grant_char，from=NORMAL）；
@@ -570,13 +569,34 @@ fn tags_from_record_or_draw(
     }
 }
 
-/// 把已到时间的招募中槽位推到「可领取」。
-pub fn sync_normal_gacha(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
-    let Some(keys) = state.object_keys(&["recruit", "normal", "slots"]) else {
-        return Ok(false);
-    };
+/// 发放达到解锁条件的槽位，并推进已到期的招募。
+pub fn sync_normal_gacha(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    seed: u64,
+) -> Result<bool, RuleError> {
     let mut changed = false;
-    for raw_key in keys {
+    if let Some(package) = package {
+        let unlocked: Vec<_> = (0..MAX_RECRUIT_SLOTS)
+            .filter(|&id| {
+                matches!(read_slot_i64(state, id, "state"), None | Some(0))
+                    && check_recruit_slot_unlock(state, id).is_ok()
+            })
+            .collect();
+        if !unlocked.is_empty() {
+            let data = load(package)?;
+            let mut rng = Rng::new(seed);
+            for id in unlocked {
+                let tags = refresh_tags(&data, &mut rng)?;
+                changed |= write_empty_slot(state, id, &tags)?;
+            }
+        }
+    }
+    for raw_key in state
+        .object_keys(&["recruit", "normal", "slots"])
+        .unwrap_or_default()
+    {
         let Ok(slot_id) = raw_key.parse::<i64>() else {
             continue;
         };
@@ -636,7 +656,11 @@ fn hire_room_level(state: &mut PlayerState) -> i64 {
     };
     map.values()
         .filter(|slot| slot.get("roomId").and_then(Value::as_str) == Some("HIRE"))
-        .map(|slot| slot.get("level").and_then(Value::as_i64).unwrap_or(0))
+        .map(|slot| {
+            let level = slot["level"].as_i64().unwrap_or(0);
+            let slot_state = slot["state"].as_i64().unwrap_or(0);
+            crate::construction::completed_slot_level(slot_state, level)
+        })
         .max()
         .unwrap_or(0)
 }
