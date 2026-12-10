@@ -1455,6 +1455,7 @@ dependencies = [
  "dtnext-json",
  "dtnext-log",
  "dtnext-unityfs",
+ "embed-resource",
  "gpui",
  "gpui-component",
  "image",
