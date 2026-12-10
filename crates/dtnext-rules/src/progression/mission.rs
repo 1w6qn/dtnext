@@ -4491,6 +4491,9 @@ fn auto_confirm_missions_version(
     mission_type: &str,
     v2: bool,
 ) -> Result<MissionOutcome, RuleError> {
+    if mission_type == "MAIN" {
+        return auto_confirm_main_missions(state, pkg, now, v2);
+    }
     let mut out = MissionOutcome::default();
     if mission_type.is_empty() {
         return Ok(out);
@@ -4498,21 +4501,41 @@ fn auto_confirm_missions_version(
     if mission_type == guide_v3::BUCKET {
         guide_v3::refresh(state, pkg, now)?;
     }
-    let mut ids = state
+    let ids = state
         .object_keys(&["mission", "missions", mission_type])
         .unwrap_or_default();
-    // 主线任务页同时显示主线和支线，两类奖励共用 MAIN 批领请求。
-    if mission_type == "MAIN" {
-        ids.extend(
-            state
-                .object_keys(&["mission", "missions", "SUB"])
-                .unwrap_or_default(),
-        );
-    }
     for mission_id in ids {
         confirm_one_version(state, pkg, now, &mission_id, &mut out, v2, true)?;
     }
     Ok(out)
+}
+
+fn auto_confirm_main_missions(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    v2: bool,
+) -> Result<MissionOutcome, RuleError> {
+    let mut out = MissionOutcome::default();
+    // 主线任务页共用一次批领。每轮重新取任务键，以纳入领奖时创建或激活的后继。
+    loop {
+        let mut claimed = false;
+        for bucket in ["MAIN", "SUB"] {
+            let ids = state
+                .object_keys(&["mission", "missions", bucket])
+                .unwrap_or_default();
+            for mission_id in ids {
+                if state_of(state, bucket, &mission_id) != MISSION_STATE_ACTIVE {
+                    continue;
+                }
+                confirm_one_version(state, pkg, now, &mission_id, &mut out, v2, true)?;
+                claimed |= state_of(state, bucket, &mission_id) == MISSION_STATE_CLAIMED;
+            }
+        }
+        if !claimed {
+            return Ok(out);
+        }
+    }
 }
 
 /// /mission/confirmMissionGroup。
