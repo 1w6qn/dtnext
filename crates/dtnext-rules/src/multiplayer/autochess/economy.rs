@@ -1657,11 +1657,11 @@ impl Economy {
                 continue;
             }
             let count = token_counts.entry(token.inst_id).or_insert(0);
-            let char_id = shop.squad.get(shop.normal_id(&host.chess_id))
-                .and_then(|slot| text_opt(slot, "charId"));
-            if char_id != Some("char_4162_cathy")
-                || !self.is_deployed(token.inst_id)
-                || *count >= shop.data.catherine_device_limit
+            let status = &season["charChessDataDict"][&host.chess_id]["status"];
+            let limit = shop.squad.get(shop.normal_id(&host.chess_id))
+                .and_then(|slot| shop.data.devices.limit(slot, status));
+            if !self.is_deployed(token.inst_id)
+                || limit.is_none_or(|limit| *count >= limit)
                 || !self.board_cells.battlefield.contains(&token.position)
                 || token.direction >= 4
                 || !cells.insert((CHAR, token.position))

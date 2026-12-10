@@ -31,7 +31,7 @@ pub struct AutoChessData {
     pub versions: Value,
     pub seasons: Value,
     pub hidden_boss_gate: super::hidden_boss::HiddenBossGate,
-    pub(super) catherine_device_limit: usize,
+    pub(super) devices: super::device::DeviceCatalog,
     legacy_reward_ends: Option<BTreeMap<String, i64>>,
 }
 
@@ -100,19 +100,14 @@ impl AutoChessData {
 
     fn from_current(package: &Package, content_hash: String, shared: Value, seasons: Value) -> Option<Self> {
         let versions = shared.get("versionInfoDict")?.clone();
-        let catherine_device_limit = package
-            .record("character_table", "Characters", "token_10041_cathy_catsld")
-            .and_then(|token| token.list("Phases")?.table(0)?
-                .list("AttributesKeyFrames")?.table(0)?.table("Data")?.i64("MaxDeployCount"))
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or(2);
+        let devices = super::device::DeviceCatalog::load(package, &shared);
         let data = Self {
             content_hash,
             shared,
             versions,
             seasons,
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::regulation_default(),
-            catherine_device_limit,
+            devices,
             legacy_reward_ends: None,
         };
         for id in [VERSION_ID, REGULATION_EXPANSION_ID] {
@@ -222,7 +217,7 @@ impl AutoChessData {
             versions: Value::Object(versions),
             seasons,
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::default(),
-            catherine_device_limit: 0,
+            devices: Default::default(),
             legacy_reward_ends: Some(reward_ends),
         })
     }
