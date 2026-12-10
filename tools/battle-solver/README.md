@@ -35,5 +35,9 @@ $gamePid = 1234 # 换成已加载 DTNext 客户端桥的实际游戏 PID
 ## 计划与历史证据导出
 
 - `--export-dir <新目录>` 默认导出文字操作和 MAA 作业，也可用 `--export-format text,maa` 明确指定。文字坐标从左下角起算，MAA 坐标从左上角起算。
-- `battle-solver export <旧求解报告或目录> --out <新目录>` 可以重新导出已有报告。历史 `battleReplay.b64` 仍要求匹配的原生通关证据；证据另存时用 `--proof-dir`。未验证的报告请用 `--format text,maa`，不会伪造录像。导出格式和历史报告读取器目前沿用原有 Python 实现，不参与客户端执行。
+- `battle-solver export <求解报告或目录> --out <新目录>` 可以重新导出已有报告，也支持 `-` 从标准输入读取。产品 CLI 的文字、MAA 和 BattleReplay 导出全部使用 Rust，不依赖 Python；格式可用逗号分隔或重复 `--format`，独立导出默认全部格式。
+- 历史 `battleReplay.b64` 仍要求匹配的原生通关证据；证据另存时用 `--proof-dir`。导出前核对请求／结果摘要、种子、编队、操作序列、原生结算及 pending/retry 队列；严格复放还须逐条匹配生成阶段的原生 Journal。未验证的报告请用 `--format text,maa`，不会生成冒充原生录像的文件。只验证既有证据，不启动游戏或重放。
+- 三种产物仍为 UTF-8 `operations.txt`、MAA `maa.json` 和含 `default_entry` 的 Base64 ZIP `battleReplay.b64`。JSON 键顺序、ZIP 压缩字节可能与旧导出器不同，字段语义不变。外部报告、角色表、关卡及证据 JSON 每文件最多 20 MiB，操作最多 10,000 条；所有格式先验证成功后再发布新目录，不覆盖既有目录。
 - 已有完整原生证据时，可用 [mainline_report.py](mainline_report.py) 汇总各关成绩。
+
+`mainline_report.py`、`corpus_problem.py` 及其共用的 `archived_report.py`、`replay_format.py`、`replay_input.py` 等脚本仅保留作历史证据取证和离线资料整理，未接入产品 CLI，不参与当前 Lua 演习求解与复验。它们仍是独立 Python 工具，不代表已迁移或恢复旧独立战斗进程。

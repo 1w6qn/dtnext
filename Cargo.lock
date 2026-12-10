@@ -182,12 +182,15 @@ name = "battle-solver"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",
  "serde",
  "serde_json",
+ "sha2",
+ "zip",
 ]
 
 [[package]]

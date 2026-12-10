@@ -26,7 +26,7 @@ impl Direction {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActionKind<'a> {
     Deploy,
     Skill,
@@ -35,6 +35,16 @@ pub enum ActionKind<'a> {
     TokenRetreat,
     StageDeploy,
     Other(&'a str),
+}
+
+pub fn stage_card_name(id: &str) -> Option<&'static str> {
+    match id {
+        "trap_049_candle" => Some("骑士之徽"),
+        "trap_012_mine" => Some("干扰地雷"),
+        "trap_006_antidr" => Some("干扰装置"),
+        "trap_087_allady" => Some("阿勒黛的卫护"),
+        _ => None,
+    }
 }
 
 pub struct ReportAction<'a> {
@@ -58,9 +68,10 @@ impl<'a> ReportAction<'a> {
             other => ActionKind::Other(other),
         };
         let id = raw["charId"].as_str();
-        let name = raw["name"].as_str().or(match (kind, id) {
-            (ActionKind::StageDeploy, Some("trap_049_candle")) => Some("骑士之徽"),
-            _ => id,
+        let name = raw["name"].as_str().or_else(|| {
+            id.and_then(stage_card_name)
+                .filter(|_| matches!(kind, ActionKind::StageDeploy))
+                .or(id)
         });
         Self {
             at: raw["at"].as_f64().unwrap_or_default(),
