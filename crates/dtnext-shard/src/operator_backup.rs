@@ -1,7 +1,7 @@
 //! 玩家备份保存在所属分片的 aux 中，不暴露内部存档或使用路径作为备份 ID。
 
 use crate::{PlayerState, ShardWorker};
-use dtnext_core::ops_backup::{BackupAction, BackupError, BackupOperation, BackupResult};
+use dtnext_core::operations::backup::{BackupAction, BackupError, BackupOperation, BackupResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

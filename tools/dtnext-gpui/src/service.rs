@@ -1,4 +1,5 @@
-use crate::backend::{self, Release};
+use crate::backend;
+use crate::catalog::resources::Release;
 use anyhow::{Context, Result, ensure};
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;

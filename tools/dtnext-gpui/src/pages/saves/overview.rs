@@ -1,3 +1,5 @@
+mod read_model;
+use read_model::*;
 mod details;
 mod squads;
 mod rogue;
@@ -15,6 +17,7 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement,
 };
+
 use serde::Deserialize;
 use serde_json::Value;
 use std::{cell::RefCell, rc::Rc};
@@ -328,106 +331,8 @@ impl Library {
     }
 }
 
-#[derive(Default, Deserialize)]
-struct DisplayCatalog {
-    items: std::collections::BTreeMap<String, String>,
-    #[serde(default, rename = "itemIcons")]
-    item_icons: std::collections::BTreeMap<String, String>,
-    operators: std::collections::BTreeMap<String, String>,
-    #[serde(default, rename = "itemTypes")]
-    item_types: std::collections::BTreeMap<String, String>,
-    #[serde(default, rename = "operatorDetails")]
-    operator_details: std::collections::BTreeMap<String, OperatorDetails>,
-    #[serde(default, rename = "stageNames")]
-    stage_names: std::collections::BTreeMap<String, String>,
-    #[serde(default, rename = "skillNames")]
-    skill_names: std::collections::BTreeMap<String, String>,
-    #[serde(default, rename = "moduleNames")]
-    module_names: std::collections::BTreeMap<String, String>,
-}
-
 fn label<'a>(catalog: &'a std::collections::BTreeMap<String, String>, id: &'a str) -> &'a str {
     catalog.get(id).map_or(id, String::as_str)
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Overview {
-    found: bool,
-    source: String,
-    #[serde(skip)]
-    read_at: Option<chrono::DateTime<chrono::Local>>,
-    name: Option<String>,
-    level: Option<i64>,
-    exp: Option<i64>,
-    gold: Option<i64>,
-    orundum: Option<i64>,
-    ap: Option<i64>,
-    max_ap: Option<i64>,
-    social_point: Option<i64>,
-    recruit_license: Option<i64>,
-    stage: Option<String>,
-    operator_count: Option<usize>,
-    #[serde(default)]
-    operators: Vec<Operator>,
-    items: Option<Vec<Item>>,
-    squads: Option<Vec<Squad>>,
-    #[serde(default)]
-    squad_defaults: bool,
-    draw_history: Option<Vec<DrawBatch>>,
-    replays: Option<Vec<SavedReplay>>,
-    shop_status: Option<Value>,
-    rogue: Option<rogue::Run>,
-    building: Option<Value>,
-    stronghold: Option<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Operator {
-    id: String,
-    level: Option<i64>,
-    phase: Option<i64>,
-    instance_id: Option<u64>,
-    current_tmpl: Option<String>,
-    exp: Option<i64>,
-    potential: Option<i64>,
-    favor_point: Option<f64>,
-    skill_level: Option<i64>,
-    gain_time: Option<i64>,
-    skin: Option<String>,
-    current_equip: Option<String>,
-    #[serde(default)]
-    skills: Vec<OwnedSkill>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OwnedSkill {
-    id: String,
-    unlock: Option<bool>,
-    specialize_level: Option<i64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SavedReplay {
-    stage_id: String,
-}
-
-#[derive(Deserialize)]
-struct Item {
-    id: String,
-    count: i64,
-}
-
-#[derive(Deserialize)]
-struct Squad {
-    id: String,
-    name: Option<String>,
-    members: Vec<Option<String>>,
-    #[serde(rename = "memberInstances")]
-    member_instances: Option<Vec<Option<u64>>>,
 }
 
 struct SquadDraft {
@@ -435,32 +340,6 @@ struct SquadDraft {
     original: Vec<Option<u64>>,
     slots: Vec<Option<u64>>,
     active: Option<usize>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DrawBatch {
-    ts: i64,
-    pool_id: String,
-    pool_name: String,
-    chars: Vec<DrawOperator>,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DrawOperator {
-    id: String,
-    name: String,
-    stars: Option<i64>,
-    is_new: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct OperatorDetails {
-    profession: Option<String>,
-    branch: Option<String>,
-    branch_name: Option<String>,
-    stars: Option<i64>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -741,15 +620,8 @@ impl Desktop {
     }
 
     fn apply_save_overview(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
-        let mut overview: Overview = serde_json::from_value(result.clone())?;
-        overview.read_at = Some(chrono::Local::now());
-        let info = if overview.source == "template" {
-            "满配开局预览已生成，尚未写入存档"
-        } else if overview.found {
-            "存档已读取"
-        } else {
-            "新存档 · 尚未开始"
-        };
+        let overview = Overview::from_report(result)?;
+        let info = overview.receipt();
         if self.page == Page::SaveLibrary {
             self.saves.library.overview = Some(overview);
             self.saves.library.list_cache.get_mut().clear();

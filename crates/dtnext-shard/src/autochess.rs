@@ -13,10 +13,10 @@ fn encode(value: &Value) -> Result<Vec<u8>, ShardError> {
 
 impl ShardWorker {
     pub(super) fn control_stronghold_save(
-        &mut self, uid: &str, now: i64, edit: Option<dtnext_core::ops_stronghold::SaveEdit>,
+        &mut self, uid: &str, now: i64, edit: Option<dtnext_core::operations::stronghold::SaveEdit>,
         request_id: &str,
-    ) -> dtnext_core::ops_stronghold::SaveResult {
-        use dtnext_core::ops_stronghold::{SaveError, valid_key};
+    ) -> dtnext_core::operations::stronghold::SaveResult {
+        use dtnext_core::operations::stronghold::{SaveError, valid_key};
         use autochess::save_inspection;
 
         if crate::validate_control_token(uid, "uid").is_err() {

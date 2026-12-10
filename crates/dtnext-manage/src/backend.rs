@@ -113,23 +113,23 @@ pub trait Backend: Send + Sync {
     async fn stronghold_admin(
         &self,
         now: i64,
-        command: dtnext_core::ops_stronghold::Command,
-    ) -> dtnext_core::ops_stronghold::Result;
+        command: dtnext_core::operations::stronghold::Command,
+    ) -> dtnext_core::operations::stronghold::Result;
 
     async fn stronghold_save(
-        &self, uid: &str, now: i64, edit: Option<dtnext_core::ops_stronghold::SaveEdit>,
+        &self, uid: &str, now: i64, edit: Option<dtnext_core::operations::stronghold::SaveEdit>,
         request_id: &str,
-    ) -> dtnext_core::ops_stronghold::SaveResult {
+    ) -> dtnext_core::operations::stronghold::SaveResult {
         let _ = (uid, now, edit, request_id);
-        Err(dtnext_core::ops_stronghold::SaveError::Unavailable)
+        Err(dtnext_core::operations::stronghold::SaveError::Unavailable)
     }
 
     async fn operator_gold(
         &self,
         uid: &str,
-        edit: dtnext_core::ops_gold::GoldEdit,
+        edit: dtnext_core::operations::gold::GoldEdit,
         request_id: &str,
-    ) -> dtnext_core::ops_gold::GoldResult;
+    ) -> dtnext_core::operations::gold::GoldResult;
 
     /// Read and manipulate the social graph through the game's existing state machine.
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
@@ -158,24 +158,24 @@ pub trait Backend: Send + Sync {
         &self,
         uid: &str,
         now: i64,
-        edit: dtnext_core::ops_building::FastForward,
-    ) -> dtnext_core::ops_building::FastForwardResult;
+        edit: dtnext_core::operations::building::FastForward,
+    ) -> dtnext_core::operations::building::FastForwardResult;
 
     async fn operator_backup(
         &self,
         uid: &str,
         now: i64,
-        operation: dtnext_core::ops_backup::BackupOperation,
+        operation: dtnext_core::operations::backup::BackupOperation,
         request_id: &str,
-    ) -> dtnext_core::ops_backup::BackupResult;
+    ) -> dtnext_core::operations::backup::BackupResult;
 
     async fn operator_mail(
         &self,
         uid: &str,
         now: i64,
-        operation: dtnext_core::ops_mail::MailOperation,
+        operation: dtnext_core::operations::mail::MailOperation,
         request_id: &str,
-    ) -> dtnext_core::ops_mail::MailResult;
+    ) -> dtnext_core::operations::mail::MailResult;
 
     async fn import_save(
         &self,

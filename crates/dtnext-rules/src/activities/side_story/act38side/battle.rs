@@ -1,7 +1,8 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use super::{content, edition_at, entry_unlocked, shop_currency, ORIGINAL, RERUN, RETRO};
+use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
+use crate::activities::shared::sidestory;
 use crate::battle::{self, StandardBattleStage};
 use crate::{RewardBundle, RuleError};
 
@@ -20,11 +21,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage)
         && edition_at(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
-        && package.record("retro_table", "StageList", stage).is_some()
+        && sidestory::archived_stage(package, RETRO, stage, now)
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
@@ -34,24 +31,13 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<boo
     let Some(edition) = edition_at(package, now, false) else {
         return Some(retro_stage(package, stage, now));
     };
-    Some(
-        package
-            .record("stage_table", "Stages", stage)
-            .and_then(|row| row.str("ZoneId"))
-            .and_then(zone_suffix)
-            .and_then(|suffix| {
-                package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
-            })
-            .is_some_and(|zone| {
-                matches!((zone.i64("StartTs"), zone.i64("EndTs")),
-                (Some(start), Some(end)) if (start..=end).contains(&now))
-            }),
-    )
+    Some(sidestory::edition_zone_open(
+        package, stage, edition, ORIGINAL, RERUN, now,
+    ))
 }
 
 fn zone_suffix(zone: &str) -> Option<&str> {
-    zone.strip_prefix(ORIGINAL)
-        .or_else(|| zone.strip_prefix(RERUN))
+    sidestory::edition_suffix(zone, ORIGINAL, RERUN)
 }
 
 pub(crate) fn player_stage_open(

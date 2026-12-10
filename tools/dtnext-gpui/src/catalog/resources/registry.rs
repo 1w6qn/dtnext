@@ -13,7 +13,8 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::backend::{self, Release};
+use crate::backend;
+use super::Release;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]

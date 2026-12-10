@@ -1,8 +1,33 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use std::io::Write;
+
+use serde_json::json;
+
 use super::*;
 
 impl Contracts {
+    pub(crate) fn write_route_index(&self, mut out: impl Write) -> Result<()> {
+        let endpoints: Vec<_> = self.rows.iter().map(|row| json!({
+            "method": row.method.as_str(),
+            "path": row.path,
+            "service": row.service,
+            "handler": row.handler,
+            "implemented": row.implemented,
+            "envelope": row.envelope.as_str(),
+            "request": row.request,
+            "response": row.response,
+            "clientSurface": row.client_surface,
+        })).collect();
+        serde_json::to_writer(&mut out, &json!({
+            "schemaVersion": 1,
+            "contractVersion": self.manifest_version,
+            "endpoints": endpoints,
+        }))?;
+        writeln!(out)?;
+        Ok(())
+    }
+
     pub(crate) fn print_report(&self) {
         let surface = &self.surface;
         let rows = &self.rows;

@@ -2,19 +2,17 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 
-use crate::activities::shared::sidestory::{self, ActivityPeriod, ActivityWindow};
+use crate::RuleError;
 use crate::activities::shared::milestone::Milestone;
+use crate::activities::shared::sidestory::{self, ActivityPeriod, ActivityWindow};
 use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
-use crate::RuleError;
 
 const ACTIVITY_TYPE: &str = "TYPE_ACT44SIDE";
 const BEGINNER_CUSTOMER: &str = "citizen_beginner";
 
 pub(super) struct Activity {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
+    pub window: ActivityWindow,
     pub entry_stage: String,
     pub token_id: String,
     pub token_cost: i64,
@@ -40,7 +38,7 @@ pub(super) struct Choice {
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
     let schedule =
-        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的相谈室·御影活动"))?.bounds();
+        schedule(package, id).ok_or_else(|| RuleError::bad_request("未知的相谈室·御影活动"))?;
     detail(package, id)
         .and_then(|row| read_activity(package, schedule, row))
         .ok_or_else(|| RuleError::bad_request(format!("相谈室·御影活动配置无效：{id}")))
@@ -77,11 +75,7 @@ fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     details(package).find_map(|(key, row)| (key == id).then_some(row))
 }
 
-fn read_activity(
-    package: &Package,
-    (start, end, reward_end): (i64, i64, i64),
-    row: Record<'_>,
-) -> Option<Activity> {
+fn read_activity(package: &Package, window: ActivityWindow, row: Record<'_>) -> Option<Activity> {
     let constants = row.table("ConstData")?;
     let (token_id, _) = token_fields(package, constants)?;
     let (mut customers, known_specials) = categories(row.list("CustomerDataMap")?)?;
@@ -139,9 +133,7 @@ fn read_activity(
     milestones.sort_by(|a, b| (a.points, &a.id).cmp(&(b.points, &b.id)));
 
     Some(Activity {
-        start,
-        end,
-        reward_end,
+        window,
         entry_stage: nonempty(constants, "InformantUnlockStageId")?.to_owned(),
         token_id: token_id.to_owned(),
         token_cost: positive(constants, "InformantItemCount")?,

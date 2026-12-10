@@ -14,7 +14,7 @@ use crate::{
     Desktop, Field, backend,
     commands::Tool,
     input, path_text,
-    resource_registry::Registry,
+    catalog::resources::registry::Registry,
     window::{button, card, page_tabs},
 };
 
@@ -29,7 +29,7 @@ pub(crate) enum ResourceTab {
 pub(crate) struct ResourcePage {
     pub registry: Registry,
     pub scanned_root: Option<PathBuf>,
-    pub recycled: Vec<backend::Release>,
+    pub recycled: Vec<crate::catalog::resources::Release>,
     query: Entity<InputState>,
     name: Entity<InputState>,
     edit: Option<(String, bool)>,
@@ -151,7 +151,7 @@ impl Desktop {
     fn edit_resource_entry(&mut self, id: &str, action: &str, cx: &mut Context<Self>) {
         let result = (|| {
             let root = self.resource_root_for_edit(cx)?;
-            let rows = backend::releases(&root)?.all;
+            let rows = crate::catalog::resources::releases(&root)?.all;
             let release = rows
                 .iter()
                 .find(|row| row.id == id)
@@ -217,7 +217,7 @@ impl Desktop {
                             let root = requested_root.clone();
                             Some(cx.background_executor().spawn(async move {
                                 let source = backend::local(&path_text(&path))?;
-                                backend::import_release(&root, &source)
+                                crate::catalog::resources::import_release(&root, &source)
                             }))
                         })
                     })
@@ -239,7 +239,7 @@ impl Desktop {
                                         root == requested_root,
                                         "导入已完成；资源库目录已切换，请返回原目录查看"
                                     );
-                                    let rows = backend::releases(&root)?.all;
+                                    let rows = crate::catalog::resources::releases(&root)?.all;
                                     let row = rows
                                         .iter()
                                         .find(|row| row.id == id)

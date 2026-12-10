@@ -6,7 +6,7 @@ use smallvec::smallvec;
 
 use crate::{
     Desktop, Page, game_ui,
-    installed_art::{self, Kind},
+    assets::{self, Kind},
 };
 
 type Images = HashMap<String, Arc<RenderImage>>;
@@ -70,7 +70,7 @@ impl Desktop {
     fn load_artwork(&self, root: PathBuf, kind: Kind, cx: &mut Context<Self>) {
         let generation = self.artwork.generation;
         let pending = cx.background_executor().spawn(async move {
-            installed_art::read(&root, kind)
+            assets::read(&root, kind)
                 .into_iter()
                 .map(|(name, image)| (name, to_render_image(image)))
                 .collect::<Images>()

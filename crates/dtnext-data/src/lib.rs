@@ -5,12 +5,13 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, ensure, Context, Result};
 use memmap2::Mmap;
 
 mod custom_content;
+mod projection;
 pub mod fbo;
 pub mod index;
 pub mod manifest;
@@ -34,7 +35,7 @@ pub struct Package {
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
-    voucher_relations: OnceLock<HashMap<String, Vec<VoucherRelation>>>,
+    projections: projection::ProjectionCache,
 }
 
 /// 顶层容器（dict/vec 字段）的元信息：manifest 里每条索引登记一份。
@@ -61,10 +62,6 @@ pub struct RecordRef<'a> {
     pub record_offset: u32,
 }
 
-pub struct VoucherRelation {
-    pub item_id: String,
-    pub voucher_item_type: i64,
-}
 
 impl Package {
     pub fn stage_ids_with_prefix(&self, prefix: &'static str) -> Arc<[String]> {
@@ -80,24 +77,14 @@ impl Package {
         }))
     }
 
-    pub fn voucher_relations(&self, voucher_id: &str) -> &[VoucherRelation] {
-        self.voucher_relations.get_or_init(|| {
-            let mut by_voucher = HashMap::<String, Vec<VoucherRelation>>::new();
-            for item_id in self.keys("item_table", "Items").unwrap_or_default() {
-                let Some(list) = self.record("item_table", "Items", &item_id)
-                    .and_then(|item| item.list("VoucherRelateList")) else { continue };
-                for i in 0..list.len() {
-                    let Some(entry) = list.table(i) else { continue };
-                    let (Some(id), Some(voucher_item_type)) =
-                        (entry.str("VoucherId"), entry.i64("VoucherItemType"))
-                    else { continue };
-                    by_voucher.entry(id.to_owned()).or_default().push(VoucherRelation {
-                        item_id: item_id.clone(), voucher_item_type,
-                    });
-                }
-            }
-            by_voucher
-        }).get(voucher_id).map_or(&[], Vec::as_slice)
+    /// Cache a consumer-owned, immutable projection for this exact package instance.
+    /// The data layer owns its lifetime; the consumer owns its type and interpretation.
+    /// A builder may request other projection types, but must not recursively request itself.
+    pub fn cached_projection<T: Send + Sync + 'static>(
+        &self,
+        build: impl FnOnce() -> T,
+    ) -> Arc<T> {
+        self.projections.get_or_init(build)
     }
 
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
@@ -185,7 +172,7 @@ impl Package {
             schema,
             custom_content: None,
             prefix_stage_ids: RwLock::default(),
-            voucher_relations: OnceLock::new(),
+            projections: projection::ProjectionCache::default(),
         })
     }
 
@@ -204,7 +191,7 @@ impl Package {
         let content = custom_content::CustomContent::load(&self, bytes)?;
         self.custom_content = Some(content);
         self.prefix_stage_ids = RwLock::default();
-        self.voucher_relations = OnceLock::new();
+        self.projections = projection::ProjectionCache::default();
         if let Some(content) = &self.custom_content {
             content
                 .validate_references(&self)

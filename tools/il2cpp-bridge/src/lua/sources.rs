@@ -74,13 +74,13 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/network-monitor/lua/ui_network.lua"
     ),
     chunk!("ui-battle", "lua/builtin/battle/lua/ui_rng.lua"),
-    chunk!("ui-combat-stats", "lua/builtin/battle/lua/ui_combat_stats.lua"),
+    chunk!("ui-combat-stats", "lua/builtin/battle/presentation/stats.lua"),
     chunk!("ui-battle-buffs", "lua/builtin/battle/lua/ui_battle_buffs.lua"),
     chunk!(
         "ui-battle-timeline",
-        "lua/builtin/battle/lua/ui_battle_timeline.lua"
+        "lua/builtin/battle/presentation/timeline.lua"
     ),
-    chunk!("ui-battle-video", "lua/builtin/battle/lua/ui_battle_video.lua"),
+    chunk!("ui-battle-video", "lua/builtin/battle/presentation/video.lua"),
     chunk!("ui-maa", "lua/builtin/maa/lua/ui_maa.lua"),
     chunk!(
         "ui-stronghold",
@@ -99,9 +99,9 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "enemy-inspector",
         "lua/builtin/battle/lua/enemy_inspector.lua"
     ),
-    chunk!("combat-feed", "lua/builtin/battle/lua/combat_feed.lua"),
-    chunk!("battle-truth", "lua/builtin/battle/lua/battle_truth.lua"),
-    chunk!("battle-stats", "lua/builtin/battle/lua/battle_stats.lua"),
+    chunk!("combat-feed", "lua/builtin/battle/telemetry/feed.lua"),
+    chunk!("battle-truth", "lua/builtin/battle/telemetry/truth.lua"),
+    chunk!("battle-stats", "lua/builtin/battle/telemetry/stats.lua"),
     chunk!("battle-buffs", "lua/builtin/battle/lua/battle_buffs.lua"),
     plugin!("postprocess"),
     chunk!(
@@ -121,14 +121,15 @@ pub(super) const LUA_SOURCES: &[Source] = &[
         "lua/builtin/battle/lua/battle_training.lua"
     ),
     chunk!("battle-rng", "lua/builtin/battle/lua/battle_rng.lua"),
-    chunk!("battle-frame-preview", "lua/builtin/battle/lua/battle_frame_preview.lua"),
-    chunk!("battle-video", "lua/builtin/battle/lua/battle_video.lua"),
-    chunk!("battle-timeline", "lua/builtin/battle/lua/battle_timeline.lua"),
+    chunk!("battle-frame-preview", "lua/builtin/battle/checkpoints/frame_preview.lua"),
+    chunk!("battle-video", "lua/builtin/battle/capture/video.lua"),
+    chunk!("battle-timeline", "lua/builtin/battle/checkpoints/timeline.lua"),
     chunk!("battle-camera", "lua/builtin/battle/lua/battle_camera.lua"),
     chunk!("battle-tick-policy", "lua/builtin/battle/lua/client_solver_policy.lua"),
     chunk!("client-solver-speed", "lua/builtin/battle/lua/client_solver_speed.lua"),
-    chunk!("client-solver-replay", "lua/builtin/battle/lua/client_solver_replay.lua"),
+    chunk!("client-solver-replay", "lua/builtin/battle/replay/operation_replay.lua"),
     chunk!("client-solver", "lua/builtin/battle/lua/client_solver.lua"),
+    chunk!("battle-session", "lua/runtime/battle/session.lua"),
     plugin!("battle"),
     plugin!("network-monitor"),
     chunk!("maa-fight", "lua/builtin/maa/lua/maa_fight.lua"),

@@ -4,12 +4,14 @@ mod appearance;
 mod backend;
 mod commands;
 mod game_ui;
-mod installed_art;
-mod artwork;
+mod assets;
+mod presentation;
+mod features;
+mod flows;
 mod log_view;
 mod pages;
 mod reports;
-mod resource_registry;
+mod catalog;
 mod save_profiles;
 mod search_select;
 mod service;
@@ -37,7 +39,7 @@ use gpui_component::{
     input::{InputEvent, InputState},
 };
 
-use backend::Release;
+use catalog::resources::Release;
 use commands::Tool;
 use reports::preview;
 use smoke::Smoke;
@@ -100,7 +102,7 @@ struct Desktop {
     page: Page,
     subpage_return: Option<Page>,
     launch: pages::connection::LaunchPage,
-    artwork: artwork::Artwork,
+    artwork: presentation::artwork::Artwork,
     client_live: pages::client_live::ClientLive,
     client_panel: pages::client_live::ClientPanel,
     solve_import: bool,
@@ -135,7 +137,7 @@ struct Desktop {
     connections: pages::remote_launch::Connections,
     release_root: Entity<InputState>,
     asset_profile: Entity<InputState>,
-    history: pages::history::HistoryPage,
+    history: features::history::HistoryPage,
     player_uid: Entity<InputState>,
     room_key: Entity<InputState>,
     room_cursor: Option<String>,
@@ -260,7 +262,7 @@ impl Desktop {
                 std::env::var("DTNEXT_GUI_RELEASEROOT").unwrap_or_else(|_| path_text(&releases)),
             ),
             asset_profile: input(window, cx, "可选：现有分发 TOML，不应用", empty.clone()),
-            history: pages::history::HistoryPage::new(window, cx),
+            history: features::history::HistoryPage::new(window, cx),
             player_uid: input(window, cx, "玩家 UID", empty.clone()),
             room_key: input(window, cx, "卫戍房间号或玩家 UID", empty.clone()),
             room_cursor: None,
@@ -420,7 +422,7 @@ impl Desktop {
         self.resources.scanned_root = None;
         self.resources.recycled.clear();
         let root = backend::local(&self.value(Field::ReleaseRoot, cx))?;
-        let index = backend::releases(&root)?;
+        let index = crate::catalog::resources::releases(&root)?;
         let library = self.resources.registry.library(&root);
         let hidden = library.hidden_groups(&index.all);
         let default = index.all.get(index.selected).map(|r| r.id.clone());

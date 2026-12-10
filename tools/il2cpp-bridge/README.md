@@ -728,9 +728,15 @@ F8 宿主管理画布、触屏和鼠标输入、导航、设置及刷新。页�
 界面外壳放在 `lua/ui/overlay.lua`；通用战斗求解和复验走[原生客户端 Lua](docs/client-solver.md)。
 `lua/` 根目录不直接执行 Lua；内置插件从各自的 `main.lua` 启动。
 
-`src/windows/lua_sources.rs` 是 Windows 与 Android 共用的编译期加载清单；
+`src/lua/sources.rs` 是 Windows 与 Android 共用的编译期加载清单；
 入口和模块显式标记，依赖按清单顺序加载，`plugins` 只把入口登记为内置 Lua 插件。
 这些源码随桥库发布，不走下面的本地目录包加载器，也不需要为每个内置插件复制一份 `plugin.json`。
+
+战斗入口由 `lua/runtime/battle/session.lua` 统一持有子模块调度与停止顺序。
+`builtin/battle/replay/` 是操作重放，`checkpoints/` 是会话内帧检查点与预览，
+`telemetry/` 是观测事件和统计，`capture/` 是导出视频，`presentation/` 只管相应界面。
+这些产物不互相冒充；此次整理不改变已有全局 API、插件 ID、回放和文件格式。
+底层原生加载与平台接口保持原位置，跨平台源码清单不再归入 Windows 目录。
 
 ### 本地 Lua 包 v1
 

@@ -6,12 +6,13 @@ mod game;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::ext::{ext_get, ext_set};
-use crate::grant::RewardBundle;
 use crate::RuleError;
 use crate::activities::shared::milestone;
+use crate::activities::shared::sidestory::ActivityPeriod;
+use crate::ext::{ext_get, ext_set};
+use crate::grant::RewardBundle;
 
 pub use battle::stage_belongs;
 pub(crate) use battle::{
@@ -134,7 +135,7 @@ pub fn apply(
     action: Action,
 ) -> Result<(), RuleError> {
     let activity = content::load(package, activity_id)?;
-    if !(activity.start..=activity.end).contains(&now) {
+    if !activity.window.allows(ActivityPeriod::Play, now) {
         return Err(RuleError::bad_request("相谈室当前未营业"));
     }
     if !passed(state, MAIN_ENTRY) {
@@ -346,7 +347,7 @@ pub fn claim(
     milestone_id: Option<&str>,
 ) -> Result<Claim, RuleError> {
     let activity = content::load(package, activity_id)?;
-    if !(activity.start..=activity.reward_end).contains(&now) || !passed(state, MAIN_ENTRY) {
+    if !activity.window.allows(ActivityPeriod::Claim, now) || !passed(state, MAIN_ENTRY) {
         return Err(RuleError::bad_request("成交回馈未开放"));
     }
     let points = milestone_points(state, activity_id).unwrap_or(0);

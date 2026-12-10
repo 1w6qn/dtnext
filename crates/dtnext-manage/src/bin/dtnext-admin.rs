@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-use dtnext_core::ops_stronghold::{Close, MAX_ROOMS, valid_key};
+use dtnext_core::operations::stronghold::{Close, MAX_ROOMS, valid_key};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, path::PathBuf};
 
