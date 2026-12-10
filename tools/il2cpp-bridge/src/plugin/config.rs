@@ -113,7 +113,7 @@ impl Store {
 pub fn check_file(path: &Path) -> Result<Value> {
     let file = std::fs::File::open(path)?;
     let raw =
-        dtnext_core::plugin_catalog::read_limited(file, 1024 * 1024).map_err(anyhow::Error::msg)?;
+        dtnext_plugins::catalog::read_limited(file, 1024 * 1024).map_err(anyhow::Error::msg)?;
     merge(dtnext_json::from_slice(&raw).context("配置不是有效 JSON")?)
 }
 

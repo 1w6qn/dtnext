@@ -3,7 +3,7 @@ mod wechat;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
-use dtnext_core::config::ExternalPayConfig;
+use dtnext_config::ExternalPayConfig;
 use dtnext_rules::PayOrder;
 use dtnext_rules::pay::{ExternalPayOrder, STATUS_CREATED};
 use dtnext_shard::{ExternalPayCommand, ShardRequest};

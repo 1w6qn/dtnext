@@ -1,6 +1,6 @@
 use super::next_mail_id;
 use crate::ShardWorker;
-use dtnext_core::operations::mail::{MailError, MailOperation};
+use dtnext_ops::mail::{MailError, MailOperation};
 use dtnext_rules::mail::{MailItem, MailReward, MailTemplate, TYPE_FROM_SYSTEM};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

@@ -1,3 +1,5 @@
+//! Minimal process-shared business clock, without configuration or runtime dependencies.
+
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// 业务时钟。

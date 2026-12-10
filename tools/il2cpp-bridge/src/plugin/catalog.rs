@@ -1,5 +1,5 @@
 use anyhow::{ensure, Context, Result};
-use dtnext_core::plugin_catalog as catalog;
+use dtnext_plugins::catalog;
 use std::io::Write;
 use std::path::Path;
 

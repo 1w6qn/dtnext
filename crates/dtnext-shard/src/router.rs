@@ -94,21 +94,21 @@ pub enum ControlRequest {
     },
     StrongholdAdmin {
         now: i64,
-        command: dtnext_core::operations::stronghold::Command,
-        reply: oneshot::Sender<dtnext_core::operations::stronghold::Result>,
+        command: dtnext_ops::stronghold::Command,
+        reply: oneshot::Sender<dtnext_ops::stronghold::Result>,
     },
     StrongholdSave {
         uid: String,
         now: i64,
-        edit: Option<dtnext_core::operations::stronghold::SaveEdit>,
+        edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: String,
-        reply: oneshot::Sender<dtnext_core::operations::stronghold::SaveResult>,
+        reply: oneshot::Sender<dtnext_ops::stronghold::SaveResult>,
     },
     OperatorGold {
         uid: String,
-        edit: dtnext_core::operations::gold::GoldEdit,
+        edit: dtnext_ops::gold::GoldEdit,
         request_id: String,
-        reply: oneshot::Sender<dtnext_core::operations::gold::GoldResult>,
+        reply: oneshot::Sender<dtnext_ops::gold::GoldResult>,
     },
     ReadReplay {
         uid: String,
@@ -119,34 +119,34 @@ pub enum ControlRequest {
         uid: String,
         now: i64,
         squad_id: i64,
-        edit: dtnext_core::operations::squad::EditSquad,
-        reply: oneshot::Sender<dtnext_core::operations::squad::EditResult>,
+        edit: dtnext_ops::squad::EditSquad,
+        reply: oneshot::Sender<dtnext_ops::squad::EditResult>,
     },
     EditBuildingRoom {
         uid: String,
         now: i64,
-        edit: dtnext_core::operations::building_room::EditRoom,
-        reply: oneshot::Sender<dtnext_core::operations::building_room::EditResult>,
+        edit: dtnext_ops::building_room::EditRoom,
+        reply: oneshot::Sender<dtnext_ops::building_room::EditResult>,
     },
     BuildingFastForward {
         uid: String,
         now: i64,
-        edit: dtnext_core::operations::building::FastForward,
-        reply: oneshot::Sender<dtnext_core::operations::building::FastForwardResult>,
+        edit: dtnext_ops::building::FastForward,
+        reply: oneshot::Sender<dtnext_ops::building::FastForwardResult>,
     },
     OperatorBackup {
         uid: String,
         now: i64,
-        operation: dtnext_core::operations::backup::BackupOperation,
+        operation: dtnext_ops::backup::BackupOperation,
         request_id: String,
-        reply: oneshot::Sender<dtnext_core::operations::backup::BackupResult>,
+        reply: oneshot::Sender<dtnext_ops::backup::BackupResult>,
     },
     OperatorMail {
         uid: String,
         now: i64,
-        operation: dtnext_core::operations::mail::MailOperation,
+        operation: dtnext_ops::mail::MailOperation,
         request_id: String,
-        reply: oneshot::Sender<dtnext_core::operations::mail::MailResult>,
+        reply: oneshot::Sender<dtnext_ops::mail::MailResult>,
     },
     ImportSave {
         uid: String,
@@ -277,7 +277,7 @@ impl ShardRouter {
         seed.load().context("validate player seed")?;
         let resources = Arc::new(ShardResources::load(&options, shards)?);
         let require_storage = options.require_storage_on_start
-            || options.shard_database == dtnext_core::config::ShardDatabase::Sqlite;
+            || options.shard_database == dtnext_config::ShardDatabase::Sqlite;
         let settings = ShardSettings::from(options);
         anyhow::ensure!((1..=1024).contains(&settings.cache_mib), "invalid shard cache size");
         // 先检查所有分片，避免旧档被当成空档或因降级而进入无持久化模式。

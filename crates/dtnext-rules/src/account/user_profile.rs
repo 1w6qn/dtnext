@@ -289,7 +289,7 @@ pub fn buy_ap(
     if !unlimited {
         state.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
     }
-    state.set_i64(&["status", "androidDiamond"], diamond - cost)?;
+    state.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamond - cost)?;
     let ap = grant_ap(state, now, one_diamond_ap)?;
     Ok(BuyApOutcome { allowed: true, ap })
 }
@@ -322,8 +322,8 @@ pub fn exchange_diamond_shard(
     let shard = state.get_i64(&["status", "diamondShard"]).unwrap_or(0);
     let added = count.checked_mul(rate).and_then(|amount| shard.checked_add(amount))
         .ok_or_else(|| RuleError::bad_request("兑换数量超出上限"))?;
-    state.set_i64(&["status", "androidDiamond"], diamond - count)?;
-    state.set_i64(&["status", "diamondShard"], added)?;
+    state.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamond - count)?;
+    state.wallet_set(dtnext_state::WalletCurrency::DiamondShard, added)?;
     Ok(DiamondShardOutcome::Ok { shard: added })
 }
 

@@ -44,7 +44,7 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use super::stage_progress;
@@ -1292,7 +1292,7 @@ pub(crate) fn grant_player_exp(
         level += 1;
         if let Some(max_ap) = ap_map.get(level.saturating_sub(1) as usize) {
             state.set_i64(&["status", "maxAp"], *max_ap)?;
-            state.set_i64(&["status", "ap"], *max_ap)?;
+            state.wallet_set(dtnext_state::WalletCurrency::Ap, *max_ap)?;
         }
     }
     state.set_i64(&["status", "level"], level)?;
@@ -1362,14 +1362,13 @@ fn apply_start(
                 .get_i64(&["status", "practiceTicket"])
                 .unwrap_or(0)
                 .max(0);
-            state.set_i64(
-                &["status", "practiceTicket"],
+            state.wallet_set(dtnext_state::WalletCurrency::PracticeTicket,
                 (current - writes.practice_cost).max(0),
             )?;
         }
     } else if ap_debit > 0 {
         let current = state.get_i64(&["status", "ap"]).unwrap_or(0).max(0);
-        state.set_i64(&["status", "ap"], (current - ap_debit).max(0))?;
+        state.wallet_set(dtnext_state::WalletCurrency::Ap, (current - ap_debit).max(0))?;
     }
     Ok(())
 }
@@ -1816,7 +1815,7 @@ fn battle_start_checked(
         if deferred_ap { 0 } else { ap_debit },
     )?;
     if ap_mode == ApMode::Sequential && no_cost {
-        state.set_i64(&[DUNGEON, "stages", &stage.stage_id, "noCostCnt"], 0)?;
+        state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 0)?;
         ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
     }
     if options.is_retro {
@@ -2182,7 +2181,7 @@ fn battle_finish_checked(
         }
         crate::mission::on_cost_ap(state, package, deferred)?;
         if pending["continuousApShield"].as_bool() == Some(true) {
-            state.set_i64(&[DUNGEON, "stages", &stage.stage_id, "noCostCnt"], 1)?;
+            state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 1)?;
         }
     }
     let squad = pending.get("squad").cloned().unwrap_or(json!({}));
@@ -2651,7 +2650,7 @@ fn battle_finish_checked(
     outcome.changed = true;
     if outcome.gold_gain > 0 {
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-        state.set_i64(&["status", "gold"], gold.saturating_add(outcome.gold_gain))?;
+        state.wallet_set(dtnext_state::WalletCurrency::Gold, gold.saturating_add(outcome.gold_gain))?;
         outcome.rewards.push(GrantedItem {
             id: GOLD_ID.to_string(),
             count: outcome.gold_gain,
@@ -3326,7 +3325,7 @@ fn write_replay(state: &mut PlayerState, stage_id: &str, replay: &str) -> Result
     // 官方字段：保存过回放的关卡在 dungeon.stages[id].hasBattleReplay 置 1（客户端据此显示「查看回放」）。
     // 只在关卡条目已存在时写（回放必然发生在一次战斗之后）。
     if state.get(&[DUNGEON, "stages", stage_id]).is_some() {
-        state.set_value(&[DUNGEON, "stages", stage_id, "hasBattleReplay"], json!(1))?;
+        state.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 1)?;
     }
     Ok(())
 }

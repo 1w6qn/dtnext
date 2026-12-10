@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::{persist, ShardWorker};
-use dtnext_core::operations::squad::{EditError, EditResult, EditSquad};
+use dtnext_ops::squad::{EditError, EditResult, EditSquad};
 use serde_json::{json, Map, Value};
 
 fn form_settings(source: &Value) -> Value {

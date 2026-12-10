@@ -1,16 +1,16 @@
-//! Process-local Multiplay lobby and team lifecycle.
+//! Multiplay lobby, matching and team lifecycle.
 //!
 //! This runtime owns matchmaking, membership and squad/ready transitions. It
 //! emits typed effects; sockets, connection queues, wire frames and scene
 //! synchronization remain in the network adapter. The owner serializes calls
-//! with its existing lobby lock; this does not introduce persistent room state.
+//! with the application-service lock. Ongoing rooms remain process-local.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use dtnext_rules::multiplay::{ID, Squad};
-use rand::{Rng, RngCore, rngs::OsRng, seq::SliceRandom};
-use serde_json::{Value, json};
+use dtnext_rules::multiplay::{Squad, ID};
+use rand::{rngs::OsRng, seq::SliceRandom, Rng, RngCore};
+use serde_json::{json, Value};
 use tokio::time::Instant;
 
 const MAX_ROOMS: usize = 1024;
@@ -650,17 +650,16 @@ impl Lobby {
     }
 
     pub fn friend_teams(&self, activity: &str, friends: &[String]) -> Value {
-        json!(
-            self.rooms
-                .values()
-                .filter(|room| activity == ID
-                    && room.public
-                    && !room.in_scene
-                    && room.members.len() == 1
-                    && friends.contains(&room.owner))
-                .map(Room::friend_item)
-                .collect::<Vec<_>>()
-        )
+        json!(self
+            .rooms
+            .values()
+            .filter(|room| activity == ID
+                && room.public
+                && !room.in_scene
+                && room.members.len() == 1
+                && friends.contains(&room.owner))
+            .map(Room::friend_item)
+            .collect::<Vec<_>>())
     }
 
     pub fn expire_queue(&mut self) {

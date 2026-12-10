@@ -250,7 +250,7 @@ pub fn lock_inventory(
     )?;
     let next = add_count(locked, count)?;
     bucket(&mut container, "inventory").insert(item_id.to_string(), json!(next));
-    state.set_i64(&["inventory", item_id], owned - count)?;
+    state.inventory_set(item_id, owned - count)?;
     state.set_value(&["reslock"], Value::Object(container))?;
     Ok(count)
 }
@@ -277,7 +277,7 @@ pub fn unlock_inventory(
     let owned = inventory_count(state, item_id)?;
     let next = add_count(owned, count)?;
     bucket(&mut container, "inventory").insert(item_id.to_string(), json!(locked - count));
-    state.set_i64(&["inventory", item_id], next)?;
+    state.inventory_set(item_id, next)?;
     state.set_value(&["reslock"], Value::Object(container))?;
     Ok(count)
 }

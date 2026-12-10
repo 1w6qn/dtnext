@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_rules::enemy_duel::Mode;
 use dtnext_shard::ShardRequest;
 use rand::{rngs::OsRng, Rng, RngCore};

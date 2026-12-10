@@ -193,7 +193,7 @@ pub fn eat(
     if current_ap(state, now).saturating_add(meal.ap) > 999 {
         return Ok(2);
     }
-    state.set_i64(&["status", "gold"], gold - meal.cost)?;
+    state.wallet_set(dtnext_state::WalletCurrency::Gold, gold - meal.cost)?;
     grant_ap(state, now, meal.ap)?;
     state.set_value(
         &["activity", TYPE, id, "meal"],

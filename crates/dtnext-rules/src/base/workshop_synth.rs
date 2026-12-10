@@ -1614,7 +1614,7 @@ pub fn apply_workshop_synthesis(
         }
         if *ty == ITEM_TYPE_GOLD {
             let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-            state.set_i64(&["status", "gold"], (gold - total).max(0))?;
+            state.wallet_set(dtnext_state::WalletCurrency::Gold, (gold - total).max(0))?;
         } else {
             state.inventory_add(id, -total)?;
         }
@@ -1622,7 +1622,7 @@ pub fn apply_workshop_synthesis(
     if plan.gold_cost_per > 0 {
         let fee = plan.gold_cost_per * plan.applied;
         let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-        state.set_i64(&["status", "gold"], (gold - fee).max(0))?;
+        state.wallet_set(dtnext_state::WalletCurrency::Gold, (gold - fee).max(0))?;
     }
     let gold_after = state.get_i64(&["status", "gold"]).unwrap_or(0);
     crate::mission::mission_only::record_gold(

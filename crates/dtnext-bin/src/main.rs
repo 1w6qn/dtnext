@@ -1,6 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
-use dtnext_core::{Clock, Config};
+use dtnext_clock::Clock;
+use dtnext_config::Config;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -14,7 +15,7 @@ mod save_overview;
 fn history_selection<'a>(args: &'a Args, history: &'a activity_history::History<'_>, time: i64)
     -> Option<dtnext_net::assets::history::Selection<'a>>
 {
-    use dtnext_core::config::AssetPlatform;
+    use dtnext_config::AssetPlatform;
     let platform = match args.history_assets.as_deref()? {
         "windows" => AssetPlatform::Windows,
         "android" => AssetPlatform::Android,
@@ -350,6 +351,14 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.asset_distribution.as_ref(),
         ).await;
     }
+    // Refuse an incompatible instance before opening mutable config/account stores.
+    // Asset-only checks and release preparation do not open the player store.
+    if !args.check_asset_distribution && test_root.is_none() {
+        if let Some(root) = cfg.log_dir.as_deref() {
+            dtnext_store::validate_player_store_root(std::path::Path::new(root))
+                .context("玩家存档目录格式不兼容，请配置一个全新的 log_dir；旧数据未改动")?;
+        }
+    }
     let _logging = if args.asset_conflicts {
         None
     } else {
@@ -400,6 +409,10 @@ async fn run_server() -> anyhow::Result<()> {
                 "当前资源分发与测试账号内容包不一致；请选择同版本未叠加的资源");
         }
         version_test_account::configure(&mut cfg, root, release)?;
+        if let Some(root) = cfg.log_dir.as_deref() {
+            dtnext_store::validate_player_store_root(std::path::Path::new(root))
+                .context("版本测试存档目录格式不兼容，请更换独立测试目录；旧数据未改动")?;
+        }
     }
     let plugin_delivery = cfg.plugin_delivery.as_ref()
         .map(dtnext_net::plugin_delivery::PluginDelivery::load)
@@ -598,6 +611,9 @@ async fn run_server() -> anyhow::Result<()> {
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_multiplay_policy(cfg.multiplay_policy)
         .context("open configured multiplayer diagnostic directory")?
+        .with_multiplay_outbox(cfg.log_dir.as_deref().map(|root| {
+            std::path::Path::new(root).join("multiplay-outbox.redb")
+        }).as_deref()).context("open multiplayer result outbox")?
         .with_survey_urls(&cfg.survey_urls)?
         .with_building_emoji_catalog(&cfg.building_emoji_catalog)?
         .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);

@@ -48,7 +48,7 @@
 | 联机 | `arkhub_listen`、`autochess_listen`、`enemy_duel_listen`、`multiplay_listen`、`multiplay_v3_listen` 可单独设 TCP 地址；省略时使用游戏监听 IP，端口按各网关规则分配。`arkhub_host`、`autochess_host`、`enemy_duel_host`、`multiplay_host`、`multiplay_v3_host` 可指定返回给客户端的主机名；否则取请求 Host。 `autochess_hidden_boss` 为选用的隐藏首领配置。 |
 | 运营 | `shop_free_cash_purchase` 默认 false，仅用于本地验证。 `[purchase_restrictions."<UID>"]` 或 `[purchase_restrictions."*"]` 支持 `shop`、`gacha` ID 列表。 `[survey_urls]` 映射问卷 ID 到 HTTPS 地址；`[building_emoji_catalog]` 映射表情 ID 到解锁物品列表（空列表代表基础表情）。 |
 | 奇象巡展 | `arkhub_pixel_review_token_env` 为审核凭据的环境变量名称，不设则不开放审核；`arkhub_pixel_public_origin` 可指定反代后的画像下载源。 |
-| 联机运营 | `[multiplay_policy]` 的 `close` 和 `match_close` 默认 false；`forbidden_until` 以 UID 映射停用截止 Unix 秒；`client_log_dir` 不设则不保留客户端诊断包。 |
+| 联机运营 | `[multiplay_policy]` 的 `close` 和 `match_close` 默认 false；`forbidden_until` 以 UID 映射停用截止 Unix 秒；`client_log_dir` 不设则不保留客户端诊断包。旧版多维合作的已完成结算先存到 `log_dir/multiplay-outbox.redb` 再分发；不配置 `log_dir` 时仅在内存重试。房间和未结算对局不在此处持久化。 |
 
 公告、跑马灯与开关签到是运营数据，主配置只指定来源文件。它们在启动时导入配置库；源不存在会沿用库里的内容，不等于停用。公告的固定项目声明仍会追加。
 
@@ -56,7 +56,7 @@
 
 | 小节 | 用途 |
 | --- | --- |
-| `[storage]` | `shard_database` 可选 `"redb"`（默认）或 `"sqlite"`。`config_cache_mib` 默认 8 MiB。`shard_cache_mib` 按分片设置，省略时热缓存不限为 32 MiB，否则为 8 MiB。两项缓存的显式值范围均为 1–1024 MiB。SQLite 和启用 `require_shard_storage_on_start` 的 redb 必须设置 `log_dir` 且存储启动成功。已有分片的恢复与新分片的降级条件见[持久化约束](design.md#8-持久化日志即事实)。 |
+| `[storage]` | `shard_database` 可选 `"redb"`（默认）或 `"sqlite"`。`config_cache_mib` 默认 8 MiB。`shard_cache_mib` 按分片设置，省略时热缓存不限为 32 MiB，否则为 8 MiB。两项缓存的显式值范围均为 1–1024 MiB。SQLite 和启用 `require_shard_storage_on_start` 的 redb 必须设置 `log_dir`。指定 `log_dir` 后任一分片无法打开就拒绝启动，不降级到内存。旧库及 WAL 格式不迁移；格式标记和恢复约束见[持久化约束](design.md#8-持久化日志即事实)。 |
 | `[capture]` | `capacity` 默认 200、最大 4096。设 0 同时停用服务端采集及导入入环。 `max_body_bytes` 默认 16384、最大 262144；0 只保留元数据，元数据仍可能包含路径、查询串与 UID。条数乘正文上限不可超过 64 MiB（按每个方向计算，不是进程总内存上限）。不影响敏感路径排除。 |
 | `[system_content]` | `notice_path` → `data/system/server-notice.json`；`marquee_path` → `data/system/marquee.json`；`switch_releases_path` → `data/activity/switch-releases.json`。公告 JSON 包含 `title`、`content`，开关签到结构见[玩法说明](design.md)。 |
 | `[manage]` | `listen` 不设即不监听。 `readonly` 默认 true；`token_file` 默认 `run/admin-token`；`session_ttl_sec` 默认 3600（运行时最少 60 秒）；`allowed_origins` 是逗号分隔的额外 Origin，空仍检查同源与 Host。 `enable_console`、`health_public` 默认 true，后者仅控制健康端点是否匿名；`max_body_bytes` 默认 65536。 `lua_console_write` 默认 false，授权条件见 [Lua 控制台](gui-design.md#游戏内-lua-控制台)。 |

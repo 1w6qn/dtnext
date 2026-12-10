@@ -2,7 +2,7 @@
 //! it never receives passwords, session tokens or player state.
 use anyhow::{bail, ensure, Context, Result};
 use dtnext_contract::{Body, Handler};
-use dtnext_core::config::UserAccountsConfig;
+use dtnext_config::UserAccountsConfig;
 use dtnext_store::AuxStore;
 use rand::{rngs::OsRng, Rng, RngCore};
 use ring::{digest, hmac, pbkdf2};

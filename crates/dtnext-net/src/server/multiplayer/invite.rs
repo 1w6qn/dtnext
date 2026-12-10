@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use dtnext_contract::{encode::EMPTY_DELTA, request, response};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_rules::autochess::data::{is_legacy_activity, ACTIVITY_ID};
 use dtnext_shard::{ShardRequest, TeamQuestCommand, ARKHUB_ACTIVITY_ID};
 use http_body_util::Full;

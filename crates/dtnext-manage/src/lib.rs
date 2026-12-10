@@ -25,7 +25,7 @@ use std::time::Instant;
 
 /// 管理面运行上下文（由 dtnext-bin 构造）。
 pub struct ManageContext<B: Backend> {
-    pub cfg: dtnext_core::ManageConfig,
+    pub cfg: dtnext_config::ManageConfig,
     pub backend: B,
     pub token: TokenFile,
     pub started: Instant,
@@ -35,12 +35,12 @@ pub struct ManageContext<B: Backend> {
     pub console: bool,
     pub catalog: Catalog,
     pub lua_console_game_port: Option<u16>,
-    pub clock: dtnext_core::Clock,
+    pub clock: dtnext_clock::Clock,
 }
 
 impl<B: Backend> ManageContext<B> {
     pub fn new(
-        cfg: dtnext_core::ManageConfig,
+        cfg: dtnext_config::ManageConfig,
         backend: B,
         token: TokenFile,
         version: String,
@@ -58,7 +58,7 @@ impl<B: Backend> ManageContext<B> {
             console,
             catalog: Catalog::default(),
             lua_console_game_port: None,
-            clock: dtnext_core::Clock::new(None),
+            clock: dtnext_clock::Clock::new(None),
         }
     }
 

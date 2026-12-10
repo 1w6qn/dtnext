@@ -1,0 +1,5 @@
+[package]
+name = "dtnext-clock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

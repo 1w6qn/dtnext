@@ -1,7 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/dtnext-core",
+    "crates/dtnext-config",
+    "crates/dtnext-clock",
+    "crates/dtnext-ops",
+    "crates/dtnext-capture",
+    "crates/dtnext-plugins",
+    "crates/dtnext-match",
     "crates/dtnext-net",
     "crates/dtnext-bin",
     "tools/dtnext-base-plan",

@@ -2,16 +2,9 @@
 use super::*;
 use dtnext_rules::mission::ActivityClaim;
 use dtnext_rules::rune::{self, StartRequest};
-use serde_json::{json, Value};
+use serde_json::json;
 
-const PARTITIONS: [&str; 6] = [
-    "activity",
-    "dnExt",
-    "inventory",
-    "mission",
-    "skin",
-    "status",
-];
+
 
 impl ShardWorker {
     pub(super) fn act5d1(&mut self, uid: &str, now: i64, action: Act5D1Action) -> ShardResult {
@@ -177,7 +170,7 @@ impl ShardWorker {
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
             let current = worker.players.get_mut(uid).expect("player was prepared");
-            let parts = persist::changed_partitions_for(&mut current.player, staged, PARTITIONS);
+            let parts = persist::changed_partitions(&mut current.player, staged);
             if !parts.is_empty() {
                 let payload = encode(&json!({"runeArchiveVersion": 1, "partitions": parts}))?;
                 let store = worker
@@ -195,24 +188,4 @@ impl ShardWorker {
 
 fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, ShardError> {
     serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
-}
-
-pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
-    anyhow::ensure!(
-        payload.get("runeArchiveVersion").and_then(Value::as_i64) == Some(1),
-        "unknown rune archive receipt version"
-    );
-    let parts = payload
-        .get("partitions")
-        .and_then(Value::as_object)
-        .context("missing rune archive partitions")?;
-    anyhow::ensure!(
-        parts.keys().all(|key| PARTITIONS.contains(&key.as_str())),
-        "invalid rune archive partition"
-    );
-    anyhow::ensure!(
-        parts.values().all(Value::is_object),
-        "invalid rune archive partition shape"
-    );
-    persist::apply_partitions(state, parts)
 }

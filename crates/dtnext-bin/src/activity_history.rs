@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use dtnext_core::Config;
+use dtnext_config::Config;
 use dtnext_data::{Kind, Package, Record};
 use dtnext_store::{ConfigStore, ConfigWrite};
 use std::sync::Arc;

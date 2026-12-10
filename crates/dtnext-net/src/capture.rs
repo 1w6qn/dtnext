@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dtnext_core::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
+use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureStats, CaptureSummary, MAX_LIST_LIMIT};
 
 /// 需要脱敏的字段名（大小写不敏感；JSON key 与 urlencoded 字段共用）。
 const SENSITIVE_KEYS: &[&str] = &[
@@ -322,7 +322,7 @@ impl Capture {
                 http::Uri::path,
             );
             let path = path.trim_end_matches('/');
-            if dtnext_core::operations::gold::is_credential_path(path)
+            if dtnext_ops::gold::is_credential_path(path)
                 || crate::server::is_account_capture_path(path)
                 || crate::server::is_appstore_payment_path(path)
                 || path.strip_prefix("/auth").is_some_and(crate::server::is_account_capture_path)

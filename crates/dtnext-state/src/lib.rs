@@ -14,6 +14,11 @@
 //! 端点真正读写到的标量类型化（整型叶子），数组/嵌套自由形态仍以原始字节透传。
 
 mod delta;
+mod dungeon;
+mod economy;
+
+pub use dungeon::DungeonStageField;
+pub use economy::WalletCurrency;
 mod path;
 mod slots;
 mod snapshot;

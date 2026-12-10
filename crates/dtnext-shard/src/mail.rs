@@ -616,31 +616,10 @@ impl ShardWorker {
         items: &[MailGrantItem],
         all: bool,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload_items: Vec<serde_json::Value> = items
-            .iter()
-            .map(|item| {
-                serde_json::json!({
-                    "type": item.item_type,
-                    "id": item.id,
-                    "count": item.count,
-                })
-            })
-            .collect();
-        let payload = serde_json::json!({ "items": payload_items });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_GRANT_MAIL_ITEMS, &payload)?;
-        let rewards: Vec<dtnext_rules::RewardBundle> = items
-            .iter()
-            .map(|item| {
-                dtnext_rules::RewardBundle::new(item.id.clone(), item.count, item.item_type.clone())
-            })
-            .collect();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.mail_grant_items_response(now, &rewards, all)
+        let rewards: Vec<dtnext_rules::RewardBundle> = items.iter().map(|item| {
+            dtnext_rules::RewardBundle::new(item.id.clone(), item.count, item.item_type.clone())
+        }).collect();
+        self.commit_user_request_checked(uid, now, OP_GRANT_MAIL_ITEMS, |p, _| p.mail_grant_items_response(now, &rewards, all))
     }
 
     /// 邮件附件（MailReward）→ 分片入账条目（过滤空 id / 非正数量）。

@@ -223,8 +223,7 @@ pub fn confirm_message_board_reward(
         return Ok(BoardRewardOutcome::default());
     }
     let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-    state.set_i64(
-        &["status", "socialPoint"],
+    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint,
         social_point.saturating_add(reward),
     )?;
     let credit_sum = sp_i64(&leave, "lastWeekSum").saturating_add(reward);
@@ -449,7 +448,7 @@ pub fn claim_info_share_reward(
     }
     let (_, bonus) = info_share_constants(Some(package));
     let point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-    state.set_i64(&["status", "socialPoint"], point.saturating_add(bonus))?;
+    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, point.saturating_add(bonus))?;
     state.set_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"], 0)?;
     ext_set_i64(state, &["meetingBoard", "infoShare", "claimed"], deadline)?;
     Ok(true)
@@ -692,7 +691,7 @@ pub fn visit_building(
     }
     let bonus = constants.visitor_bonus.max(0);
     let next_point = social_point.saturating_add(bonus);
-    state.set_i64(&["status", "socialPoint"], next_point)?;
+    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, next_point)?;
     ext_set_i64(state, &["meetingBoard", "visitCreditDay"], day_key)?;
     ext_set_i64(
         state,

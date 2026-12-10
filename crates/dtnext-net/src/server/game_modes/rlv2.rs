@@ -7,7 +7,7 @@ use http_body_util::Full;
 use hyper::Response;
 
 use dtnext_contract::{Handler, request};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_rules::rlv2::CopperCommand;
 use dtnext_shard::{Rlv2Command, Rlv2SarkazCommand, ShardRequest};
 

@@ -5,7 +5,7 @@ use http_body_util::Full;
 use hyper::Response;
 
 use dtnext_contract::{request, Handler};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{Act12SideCommand, ArcadeCommand, ShardRequest};
 
 use super::act12side;

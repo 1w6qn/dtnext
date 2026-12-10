@@ -231,7 +231,7 @@ fn add_social_point(state: &mut PlayerState, amount: i64) -> Result<i64, RuleErr
     }
     let current = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
     let next = current.saturating_add(amount);
-    state.set_i64(&["status", "socialPoint"], next)?;
+    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, next)?;
     Ok(next)
 }
 

@@ -51,7 +51,7 @@ pub struct ServerState {
     autochess: Option<(u16, Option<String>)>,
     enemy_duel: crate::enemy_duel::Gateway,
     multiplay: crate::multiplay::Gateway,
-    pub(crate) multiplay_policy: dtnext_core::config::MultiplayPolicy,
+    pub(crate) multiplay_policy: dtnext_config::MultiplayPolicy,
     pub(crate) multiplay_client_logs: Option<crate::multiplay_client_logs::Sink>,
     multiplay_v3: crate::multiplay_v3::Gateway,
 }
@@ -93,7 +93,7 @@ impl ServerState {
 
     pub fn with_user_accounts(
         mut self,
-        cfg: Option<&dtnext_core::config::UserAccountsConfig>,
+        cfg: Option<&dtnext_config::UserAccountsConfig>,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(
             (self.auth_mode == AuthMode::Managed) == cfg.is_some(),
@@ -105,16 +105,16 @@ impl ServerState {
 
     pub fn with_external_pay(
         mut self,
-        cfg: Option<&dtnext_core::config::ExternalPayConfig>,
+        cfg: Option<&dtnext_config::ExternalPayConfig>,
         durable: bool,
         free_cash: bool,
-    ) -> dtnext_core::Result<Self> {
+    ) -> dtnext_config::Result<Self> {
         if let Some(cfg) = cfg {
             if !durable || free_cash || self.auth_mode != AuthMode::Single {
-                return Err(dtnext_core::Error::config("外部支付需要单账号模式及分片持久化，且必须关闭免费现金购买"));
+                return Err(dtnext_config::Error::config("外部支付需要单账号模式及分片持久化，且必须关闭免费现金购买"));
             }
             self.external_pay = Some(crate::server::external_pay::Gateway::new(cfg)
-                .map_err(|_| dtnext_core::Error::config("外部支付配置无效：请核对商户、证书、环境变量及核价表"))?);
+                .map_err(|_| dtnext_config::Error::config("外部支付配置无效：请核对商户、证书、环境变量及核价表"))?);
         }
         Ok(self)
     }
@@ -122,11 +122,11 @@ impl ServerState {
     pub fn with_building_emoji_catalog(
         mut self,
         catalog: &std::collections::BTreeMap<String, Vec<String>>,
-    ) -> dtnext_core::Result<Self> {
+    ) -> dtnext_config::Result<Self> {
         let valid = |id: &str| !id.is_empty() && id.len() <= 96
             && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
         if catalog.iter().any(|(emoji, items)| !valid(emoji) || items.iter().any(|item| !valid(item))) {
-            return Err(dtnext_core::Error::config("基建表情目录含无效 ID"));
+            return Err(dtnext_config::Error::config("基建表情目录含无效 ID"));
         }
         self.building_emoji_catalog = catalog.clone();
         Ok(self)
@@ -135,7 +135,7 @@ impl ServerState {
     pub fn with_survey_urls(
         mut self,
         urls: &std::collections::BTreeMap<String, String>,
-    ) -> dtnext_core::Result<Self> {
+    ) -> dtnext_config::Result<Self> {
         for (id, raw) in urls {
             let url = url::Url::parse(raw)
                 .ok()
@@ -146,7 +146,7 @@ impl ServerState {
                         && url.password().is_none()
                 })
                 .filter(|_| !id.is_empty() && id.trim() == id)
-                .ok_or_else(|| dtnext_core::Error::config(format!("无效问卷配置：{id}")))?;
+                .ok_or_else(|| dtnext_config::Error::config(format!("无效问卷配置：{id}")))?;
             self.survey_urls.insert(id.clone(), url);
         }
         Ok(self)
@@ -161,15 +161,15 @@ impl ServerState {
         self
     }
 
-    pub fn with_arkhub_pixel_review(mut self, env: Option<&str>, origin: Option<&str>) -> dtnext_core::Result<Self> {
+    pub fn with_arkhub_pixel_review(mut self, env: Option<&str>, origin: Option<&str>) -> dtnext_config::Result<Self> {
         use sha2::{Digest, Sha256};
         if let Some(env) = env {
             let token = std::env::var(env).ok().filter(|value| {
                 (32..=256).contains(&value.len()) &&
                     value.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            }).ok_or_else(|| dtnext_core::Error::config("奇象巡展画像审核凭据无效"))?;
+            }).ok_or_else(|| dtnext_config::Error::config("奇象巡展画像审核凭据无效"))?;
             if token == self.secret {
-                return Err(dtnext_core::Error::config("画像审核凭据不得与游戏凭据相同"));
+                return Err(dtnext_config::Error::config("画像审核凭据不得与游戏凭据相同"));
             }
             self.arkhub_pixel_review_token = Some(Sha256::digest(token).into());
         }
@@ -178,7 +178,7 @@ impl ServerState {
                 matches!(url.scheme(), "http" | "https") && url.host().is_some()
                     && url.username().is_empty() && url.password().is_none()
                     && url.path() == "/" && url.query().is_none() && url.fragment().is_none()
-            }).ok_or_else(|| dtnext_core::Error::config("画像公开源站必须为 HTTP(S) origin"))?;
+            }).ok_or_else(|| dtnext_config::Error::config("画像公开源站必须为 HTTP(S) origin"))?;
             self.arkhub_pixel_public_origin = Some(parsed);
         }
         Ok(self)
@@ -219,7 +219,12 @@ impl ServerState {
         self
     }
 
-    pub fn with_multiplay_policy(mut self, policy: dtnext_core::config::MultiplayPolicy) -> std::io::Result<Self> {
+    pub fn with_multiplay_outbox(mut self, path: Option<&std::path::Path>) -> anyhow::Result<Self> {
+        self.multiplay = self.multiplay.with_outbox(path)?;
+        Ok(self)
+    }
+
+    pub fn with_multiplay_policy(mut self, policy: dtnext_config::MultiplayPolicy) -> std::io::Result<Self> {
         self.multiplay_client_logs = policy.client_log_dir.as_deref()
             .map(crate::multiplay_client_logs::Sink::open).transpose()?;
         self.multiplay_policy = policy;

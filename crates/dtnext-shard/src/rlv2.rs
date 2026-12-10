@@ -357,11 +357,8 @@ impl ShardWorker {
                 };
                 Ok((payload, attach_transition_pushes(reply, snapshot, &mut player.player, package)?))
             },
-            |worker, _, (payload, reply)| {
-                if let Some(store) = worker.store.as_mut() {
-                    store.append_checked(now, uid, OP_RLV2_BATTLE_FINISH, &payload)
-                        .map_err(anyhow_to_shard)?;
-                }
+            |worker, staged, (_payload, reply)| {
+                worker.append_player_result(uid, now, OP_RLV2_BATTLE_FINISH, staged)?;
                 Ok(reply)
             },
         )

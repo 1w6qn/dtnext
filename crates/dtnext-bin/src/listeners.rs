@@ -2,7 +2,8 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
-use dtnext_core::{Clock, Config};
+use dtnext_clock::Clock;
+use dtnext_config::Config;
 use dtnext_net::{arkhub, autochess, enemy_duel, multiplay, multiplay_v3, ServerState};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;

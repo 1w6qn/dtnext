@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{anyhow, ensure, Context, Result};
-use dtnext_core::Config;
+use dtnext_config::Config;
 use dtnext_data::{resources::Release, Package};
 use dtnext_shard::{ControlRequest, SaveImportError, SaveImportMode, ShardRouter};
 

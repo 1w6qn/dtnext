@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
 use dtnext_contract::{encode::EMPTY_DELTA, request as contract, response, Handler};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{
     arkhub_pixel_shard, ArkhubCommand, ShardResult, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES,
 };

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, DatabaseError, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 
 use crate::aux_store::AuxStore;
 
@@ -22,6 +22,36 @@ const SHARD_META: TableDefinition<&str, &[u8]> = TableDefinition::new("shard_met
 pub(super) const AUX: TableDefinition<&str, &[u8]> = TableDefinition::new("aux");
 
 const SEP: u8 = 0x1f;
+const FORMAT_KEY: &str = "player_store_format";
+const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
+
+pub(crate) fn validate_schema(path: &Path) -> Result<()> {
+    anyhow::ensure!(
+        crate::format::preflight(path, crate::format::Backend::Redb)?,
+        "player store missing"
+    );
+    match redb::ReadOnlyDatabase::open(path) {
+        Ok(db) => validate_open_schema(&db),
+        // A forcibly stopped writer leaves redb's repair bit set. The verified
+        // application sidecar gates this case; the service writer checks the
+        // embedded schema again after redb repairs itself and before app writes.
+        Err(DatabaseError::RepairAborted) => Ok(()),
+        Err(error) => Err(error).context("validate current redb player store read-only"),
+    }
+}
+
+fn validate_open_schema(db: &impl ReadableDatabase) -> Result<()> {
+    let tx = db.begin_read()?;
+    tx.open_table(PARTS)?;
+    tx.open_table(PLAYER_META)?;
+    tx.open_table(AUX)?;
+    let meta = tx.open_table(SHARD_META)?;
+    anyhow::ensure!(
+        meta.get(FORMAT_KEY)?.as_ref().map(|row| row.value()) == Some(FORMAT_VALUE),
+        "unknown redb player-store schema"
+    );
+    Ok(())
+}
 
 fn part_key(uid: &str, partition: &str) -> String {
     let mut key = String::with_capacity(uid.len() + 1 + partition.len());
@@ -67,7 +97,6 @@ pub(super) fn open_database(
     Ok(db)
 }
 
-
 /// Read only the requested committed partition rows, without taking a write transaction
 /// or opening the shard WAL. A running writer or an unclean database can reject this.
 pub fn read_player_snapshot(
@@ -75,8 +104,18 @@ pub fn read_player_snapshot(
     uid: &str,
     requested: &[&str],
 ) -> Result<Option<crate::PlayerSnapshot>> {
-    let db = redb::ReadOnlyDatabase::open(path).context("无法只读打开存档快照；若有服务占用，请先正常停服")?;
+    anyhow::ensure!(
+        crate::format::preflight(path, crate::format::Backend::Redb)?,
+        "player store missing"
+    );
+    let db = redb::ReadOnlyDatabase::open(path)
+        .context("无法只读打开存档快照；若有服务占用，请先正常停服")?;
     let txn = db.begin_read()?;
+    let schema = txn.open_table(SHARD_META)?;
+    anyhow::ensure!(
+        schema.get(FORMAT_KEY)?.as_ref().map(|row| row.value()) == Some(FORMAT_VALUE),
+        "unknown redb player-store schema"
+    );
     let meta = txn.open_table(PLAYER_META)?;
     let Some(seq) = decode_seq(meta.get(uid)?.as_ref().map(|value| value.value()))? else {
         return Ok(None);
@@ -91,7 +130,7 @@ pub fn read_player_snapshot(
             rows.push((name.to_owned(), bytes.to_vec()));
         }
     }
-    Ok(Some((seq, rows)))
+    Ok(Some((seq, crate::codec::decode_parts(rows)?)))
 }
 
 pub(super) struct RedbPlayer {
@@ -100,7 +139,27 @@ pub(super) struct RedbPlayer {
 
 impl RedbPlayer {
     pub(super) fn open(path: &Path, cache: usize) -> Result<Self> {
-        let db = open_database(path, cache, &[PARTS, PLAYER_META, SHARD_META, AUX])?;
+        let existing = crate::format::preflight(path, crate::format::Backend::Redb)?;
+        if existing {
+            validate_schema(path)?;
+        }
+        let db = if existing {
+            let mut builder = redb::Builder::new();
+            builder.set_cache_size(cache.max(1024 * 1024));
+            let db = builder.open(path)?;
+            validate_open_schema(&db)?;
+            db
+        } else {
+            open_database(path, cache, &[PARTS, PLAYER_META, SHARD_META, AUX])?
+        };
+        if !existing {
+            let mut tx = db.begin_write()?;
+            tx.set_durability(Durability::Immediate)?;
+            tx.open_table(SHARD_META)?
+                .insert(FORMAT_KEY, FORMAT_VALUE)?;
+            tx.commit()?;
+            crate::format::publish(path, crate::format::Backend::Redb)?;
+        }
         Ok(Self {
             aux: AuxStore { db },
         })
@@ -132,6 +191,11 @@ impl RedbPlayer {
     /// 该玩家不在库中时返回 None（调用方回退到种子）。
     pub fn load_player(&self, uid: &str) -> Result<Option<(u64, Vec<(String, Vec<u8>)>)>> {
         let txn = self.aux.db.begin_read()?;
+        let schema = txn.open_table(SHARD_META)?;
+        anyhow::ensure!(
+            schema.get(FORMAT_KEY)?.as_ref().map(|row| row.value()) == Some(FORMAT_VALUE),
+            "unknown redb player-store schema"
+        );
         let meta = txn.open_table(PLAYER_META)?;
         let Some(base_seq) = decode_seq(meta.get(uid)?.as_ref().map(|row| row.value()))
             .with_context(|| format!("read player sequence for {uid}"))?

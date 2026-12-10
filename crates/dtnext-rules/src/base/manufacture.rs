@@ -614,7 +614,7 @@ fn collect_room(
         for cost in &costs {
             if cost.ty == "GOLD" {
                 let balance = gold_of(state) - cost.count;
-                state.set_i64(&["status", "gold"], balance)?;
+                state.wallet_set(dtnext_state::WalletCurrency::Gold, balance)?;
             } else {
                 state.inventory_add(&cost.id, -cost.count)?;
             }

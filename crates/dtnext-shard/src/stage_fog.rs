@@ -1,8 +1,8 @@
-use dtnext_rules::act11d0::fog::{self, UnlockReceipt, WARRANT_ID};
-use dtnext_state::PlayerState;
+use dtnext_rules::act11d0::fog::{self, WARRANT_ID};
+
 
 use super::{
-    EMPTY_DELTA, ShardError, ShardResult, ShardWorker, anyhow_to_shard, persist, response,
+    EMPTY_DELTA, ShardError, ShardResult, ShardWorker, persist, response,
 };
 
 impl ShardWorker {
@@ -46,24 +46,11 @@ impl ShardWorker {
                 };
                 Ok((receipt, bytes))
             },
-            |worker, _, (receipt, bytes)| {
-                if let (Some(store), Some(receipt)) = (worker.store.as_mut(), receipt) {
-                    let payload = serde_json::to_vec(&receipt)
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
-                    store
-                        .append_checked(now, uid, persist::OP_UNLOCK_STAGE_FOG, &payload)
-                        .map_err(anyhow_to_shard)?;
-                }
-                Self::tower_bytes(bytes)
+            |worker, staged, (_receipt, bytes)| {
+                let reply = Self::tower_bytes(bytes)?;
+                worker.append_player_result(uid, now, persist::OP_UNLOCK_STAGE_FOG, staged)?;
+                Ok(reply)
             },
         )
     }
-}
-
-pub(super) fn replay(state: &mut PlayerState, payload: &[u8]) -> anyhow::Result<()> {
-    let receipt: UnlockReceipt = dtnext_json::from_slice(payload)?;
-    let mut staged = state.fork();
-    receipt.apply(&mut staged)?;
-    *state = staged;
-    Ok(())
 }

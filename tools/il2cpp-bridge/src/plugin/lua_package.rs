@@ -20,7 +20,7 @@ struct Manifest {
     version: String,
     modules: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    dependencies: dtnext_core::plugin_repository::Dependencies,
+    dependencies: dtnext_plugins::repository::Dependencies,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -51,18 +51,18 @@ impl Manifest {
             "unsupported Lua package format (expected 1)"
         );
         ensure!(
-            dtnext_core::plugin_repository::local_id(&self.id),
+            dtnext_plugins::repository::local_id(&self.id),
             "invalid local Lua package id"
         );
         ensure!(
-            dtnext_core::plugin_repository::version(&self.version).is_some(),
+            dtnext_plugins::repository::version(&self.version).is_some(),
             "version must be canonical MAJOR.MINOR.PATCH"
         );
         ensure!(
             self.modules.len() <= MODULE_LIMIT,
             "too many Lua modules (max 16)"
         );
-        dtnext_core::plugin_repository::validate_dependencies(&self.id, &self.dependencies)
+        dtnext_plugins::repository::validate_dependencies(&self.id, &self.dependencies)
             .map_err(anyhow::Error::msg)?;
         let mut seen = BTreeSet::new();
         for name in &self.modules {
@@ -101,7 +101,7 @@ pub(crate) fn metadata(path: &Path, want_dir: bool) -> Result<()> {
 
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     metadata(path, false)?;
-    dtnext_core::plugin_catalog::read_limited(fs::File::open(path)?, limit)
+    dtnext_plugins::catalog::read_limited(fs::File::open(path)?, limit)
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("cannot read {}", path.display()))
 }
@@ -182,7 +182,7 @@ impl Bundle {
         &self.manifest.id
     }
 
-    pub(crate) fn dependencies(&self) -> &dtnext_core::plugin_repository::Dependencies {
+    pub(crate) fn dependencies(&self) -> &dtnext_plugins::repository::Dependencies {
         &self.manifest.dependencies
     }
 

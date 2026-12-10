@@ -3,11 +3,14 @@
 mod aux_store;
 mod config_store;
 mod player;
+mod codec;
+mod format;
 mod redb_backend;
 mod sqlite;
 pub mod wal;
 
 pub use aux_store::AuxStore;
+pub use format::{validate_player_store_directory, validate_player_store_root};
 pub use config_store::{ConfigStore, ConfigWrite};
 pub use player::{PlayerSnapshot, PlayerStore, SQLITE_SHARD_FILE};
 pub use redb_backend::{PLAYER_DB_FILE, read_player_snapshot};

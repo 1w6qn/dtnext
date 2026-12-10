@@ -156,7 +156,7 @@ pub fn unlock_fog(
     if balance < cost {
         return Err(RuleError::bad_request("特殊作战许可不足"));
     }
-    state.set_i64(&["inventory", item], balance - cost)?;
+    state.inventory_set(item, balance - cost)?;
     state.set_value(&path, battle::default_stage_state(stage))?;
     Ok(())
 }

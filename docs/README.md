@@ -37,5 +37,5 @@
 ## 常用代码定位
 
 - 活动：规则按 Side Story、限时事件、独立活动、签到回流及共用能力归入 [rules/activities](../crates/dtnext-rules/src/activities/)；分片和 HTTP 适配分别在 [shard/activities](../crates/dtnext-shard/src/activities/) 和 [net/server/activities](../crates/dtnext-net/src/server/activities/)。按活动 ID 搜索，不按客户端版本猜文件名。
-- 管理面：可序列化的[命令和回执](../crates/dtnext-core/src/operations/)与启动层的[管理装配](../crates/dtnext-bin/src/management/)分开；[插件签名与仓库协议](../crates/dtnext-core/src/plugins/)不混在管理命令中。
+- 管理面：可序列化的[命令和回执](../crates/dtnext-ops/src/)与启动层的[管理装配](../crates/dtnext-bin/src/management/)分开；[插件签名与仓库协议](../crates/dtnext-plugins/src/)不混在管理命令中。
 - 桌面内部脚本放 [scripts/gpui](../scripts/gpui/)，保留根目录启动入口。压测请求配比位于 [config/bench](../config/bench/)，不混入正式服务配置。

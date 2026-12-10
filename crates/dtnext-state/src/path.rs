@@ -2,23 +2,25 @@
 
 use std::sync::Arc;
 
-use crate::{DeletedValue, EXT_PARTITION, Partition, PlayerState, Raw};
 use crate::slots::{Obj, Val};
+use crate::{DeletedValue, Partition, PlayerState, Raw, EXT_PARTITION};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
 impl PlayerState {
     /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
     pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
+        crate::economy::ensure_unowned_write(path)?;
         self.remove_value_inner(path, false)
     }
 
     /// 删除一条状态路径并把删除投影到下一次 delta 的 `deleted` 段。
     pub fn remove_value_with_delta(&mut self, path: &[&str]) -> Result<bool> {
+        crate::economy::ensure_unowned_write(path)?;
         self.remove_value_inner(path, true)
     }
 
-    fn remove_value_inner(&mut self, path: &[&str], record_delta: bool) -> Result<bool> {
+    pub(crate) fn remove_value_inner(&mut self, path: &[&str], record_delta: bool) -> Result<bool> {
         let Some((head, rest)) = path.split_first() else {
             return Err(anyhow!("empty state path"));
         };
@@ -93,7 +95,9 @@ impl PlayerState {
         let rows = if rest.is_empty() {
             root
         } else {
-            let Val::Obj(rows) = root.get_at(rest)? else { return None };
+            let Val::Obj(rows) = root.get_at(rest)? else {
+                return None;
+            };
             rows
         };
         rows.entries().find_map(|(key, value)| {
@@ -111,7 +115,9 @@ impl PlayerState {
         if rest.is_empty() {
             return Some(tree.len());
         }
-        let Val::Obj(object) = tree.get_at(rest)? else { return None };
+        let Val::Obj(object) = tree.get_at(rest)? else {
+            return None;
+        };
         Some(object.len())
     }
 
@@ -188,15 +194,17 @@ impl PlayerState {
 
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
+        crate::economy::ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_json(&value))
     }
 
     /// 写一个浮点标量（不构造 serde_json::Value；浮点以 Val::Float 存储）。
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
+        crate::economy::ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_f64(value))
     }
 
-    fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {
+    pub(crate) fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {
         let (head, rest) = path
             .split_first()
             .ok_or_else(|| anyhow!("empty state path"))?;
@@ -217,7 +225,10 @@ impl PlayerState {
         } else {
             let part = &mut self.parts[idx];
             let unchanged = part.has_reusable_content()
-                && part.tree_ref()?.get_at(rest).is_some_and(|old| old.matches_write(&next));
+                && part
+                    .tree_ref()?
+                    .get_at(rest)
+                    .is_some_and(|old| old.matches_write(&next));
             !unchanged && part.tree_mut()?.set_at(rest, next)?
         };
         if changed {
@@ -228,19 +239,6 @@ impl PlayerState {
 
     pub fn set_i64(&mut self, path: &[&str], value: i64) -> Result<bool> {
         self.set_value(path, Value::from(value))
-    }
-
-    // ---- 常用业务读改（M0/M1 只覆盖物品/货币；后续由生成的结构体方法替代）----
-
-    pub fn inventory_count(&mut self, item_id: &str) -> i64 {
-        self.get_i64(&["inventory", item_id]).unwrap_or(0)
-    }
-
-    /// 增减物品，返回新数量；数量归零保留键（旧实现同样保留）。
-    pub fn inventory_add(&mut self, item_id: &str, delta: i64) -> Result<i64> {
-        let next = self.inventory_count(item_id).saturating_add(delta);
-        self.set_i64(&["inventory", item_id], next)?;
-        Ok(next)
     }
 
     fn ensure_partition(&mut self, key: &str) -> Result<usize> {

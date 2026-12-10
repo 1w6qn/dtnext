@@ -196,7 +196,7 @@ fn buy_labor_inner(
         } else {
             let ap = state.get_i64(&["status", "ap"]).unwrap_or(0);
             if ap >= ap_cost {
-                state.set_i64(&["status", "ap"], ap - ap_cost)?;
+                state.wallet_set(dtnext_state::WalletCurrency::Ap, ap - ap_cost)?;
                 true
             } else {
                 false
@@ -231,7 +231,7 @@ fn buy_labor_inner(
             ..BuyLaborOutcome::default()
         });
     }
-    state.set_i64(&["status", "androidDiamond"], diamonds - count)?;
+    state.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamonds - count)?;
     let next = current
         .saturating_add(units)
         .min(max_value);

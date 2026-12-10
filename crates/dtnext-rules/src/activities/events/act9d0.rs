@@ -419,7 +419,7 @@ fn write_wallet(
         state.remove_value_with_delta(&legacy)?;
     }
     if loose > 0 {
-        state.remove_value_with_delta(&inventory)?;
+        state.inventory_remove_with_delta(token)?;
     }
     Ok(())
 }

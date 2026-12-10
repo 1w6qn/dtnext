@@ -594,9 +594,8 @@ pub fn boost(
         return Ok(false);
     }
     for (id, count) in quantities {
-        let path = ["inventory", id];
-        let current = candidate.get_i64(&path).unwrap_or(0);
-        candidate.set_i64(&path, current - count)?;
+        let current = candidate.inventory_count(id);
+        candidate.inventory_set(id, current - count)?;
     }
     write_boost(&mut candidate, slot, updated)?;
     crate::accrue::refresh_staffing(&mut candidate, Some(package), now)?;

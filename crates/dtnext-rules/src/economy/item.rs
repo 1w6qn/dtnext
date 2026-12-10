@@ -54,24 +54,29 @@ pub struct UseItemOutcome {
 }
 
 /// status 分区的余额字段（与旧实现 STATUS_TYPES 逐条对齐）。
-pub(crate) fn status_field(item_type: &str) -> Option<&'static str> {
+pub(crate) fn status_currency(item_type: &str) -> Option<dtnext_state::WalletCurrency> {
+    use dtnext_state::WalletCurrency::*;
     Some(match item_type {
-        "GOLD" => "gold",
-        "DIAMOND" => "androidDiamond",
-        "DIAMOND_SHD" => "diamondShard",
-        "HGG_SHD" => "hggShard",
-        "LGG_SHD" => "lggShard",
-        "CLASSIC_SHD" => "classicShard",
-        "SOCIAL_PT" => "socialPoint",
-        "TKT_TRY" => "practiceTicket",
-        "TKT_RECRUIT" => "recruitLicense",
-        "TKT_INST_FIN" => "instantFinishTicket",
-        "TKT_GACHA" => "gachaTicket",
-        "TKT_GACHA_10" => "tenGachaTicket",
-        "CLASSIC_TKT_GACHA" => "classicGachaTicket",
-        "CLASSIC_TKT_GACHA_10" => "classicTenGachaTicket",
+        "GOLD" => Gold,
+        "DIAMOND" => AndroidDiamond,
+        "DIAMOND_SHD" => DiamondShard,
+        "HGG_SHD" => HggShard,
+        "LGG_SHD" => LggShard,
+        "CLASSIC_SHD" => ClassicShard,
+        "SOCIAL_PT" => SocialPoint,
+        "TKT_TRY" => PracticeTicket,
+        "TKT_RECRUIT" => RecruitLicense,
+        "TKT_INST_FIN" => InstantFinishTicket,
+        "TKT_GACHA" => GachaTicket,
+        "TKT_GACHA_10" => TenGachaTicket,
+        "CLASSIC_TKT_GACHA" => ClassicGachaTicket,
+        "CLASSIC_TKT_GACHA_10" => ClassicTenGachaTicket,
         _ => return None,
     })
+}
+
+pub(crate) fn status_field(item_type: &str) -> Option<&'static str> {
+    status_currency(item_type).map(dtnext_state::WalletCurrency::status_field)
 }
 
 /// 余额在 inventory[itemId] 的类型（旧实现 INVENTORY_TYPES）。
@@ -321,7 +326,7 @@ pub(crate) fn debit_gold(
         return Ok(());
     }
     let balance = state.get_i64(&["status", "gold"]).unwrap_or(0);
-    state.set_i64(&["status", "gold"], balance - amount)?;
+    state.wallet_set(dtnext_state::WalletCurrency::Gold, balance - amount)?;
     if let Some(package) = package {
         crate::mission::mission_only::record_gold(state, package, now, amount)?;
     }
@@ -341,9 +346,9 @@ pub(crate) fn deduct(
         return Err(RuleError::bad_request("数量必须为正整数"));
     }
     check_balance(state, item_type, item_name, item_id, inst_id, count)?;
-    if let Some(field) = status_field(item_type) {
-        let cur = state.get_i64(&["status", field]).unwrap_or(0);
-        state.set_i64(&["status", field], cur - count)?;
+    if let Some(currency) = status_currency(item_type) {
+        let cur = state.wallet_balance(currency);
+        state.wallet_set(currency, cur - count)?;
         return Ok(());
     }
     if is_consumable_type(item_type) {
@@ -365,7 +370,7 @@ pub fn grant_ap(state: &mut PlayerState, now: i64, qty: i64) -> Result<i64, Rule
     let next = current_ap(state, now)
         .checked_add(qty)
         .ok_or_else(|| RuleError::bad_request("理智数量溢出"))?;
-    state.set_i64(&["status", "ap"], next)?;
+    state.wallet_set(dtnext_state::WalletCurrency::Ap, next)?;
     state.set_i64(&["status", "lastApAddTime"], now)?;
     Ok(next)
 }
@@ -426,7 +431,7 @@ pub(crate) fn debit_ap(state: &mut PlayerState, now: i64, amount: i64) -> Result
         state.set_i64(&clock, last.saturating_add(recovered.saturating_mul(360)))?;
     }
     if amount > 0 || balance != previous {
-        state.set_i64(&["status", "ap"], balance - amount)?;
+        state.wallet_set(dtnext_state::WalletCurrency::Ap, balance - amount)?;
     }
     Ok(true)
 }
@@ -439,12 +444,12 @@ pub(crate) fn grant(
     item_type: &str,
     qty: i64,
 ) -> Result<(), RuleError> {
-    if let Some(field) = status_field(item_type) {
-        let cur = state.get_i64(&["status", field]).unwrap_or(0);
+    if let Some(currency) = status_currency(item_type) {
+        let cur = state.wallet_balance(currency);
         let next = cur
             .checked_add(qty)
             .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
-        state.set_i64(&["status", field], next)?;
+        state.wallet_set(currency, next)?;
         return Ok(());
     }
     match item_type {

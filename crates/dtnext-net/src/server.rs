@@ -11,7 +11,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
 use dtnext_contract::Handler;
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{ShardRequest, ShardResult};
 
 use crate::state::ServerState;
@@ -162,7 +162,7 @@ async fn handle(
     clock: Clock,
     state: Arc<ServerState>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
-    if dtnext_core::operations::gold::is_credential_path(req.uri().path())
+    if dtnext_ops::gold::is_credential_path(req.uri().path())
         || is_account_capture_path(req.uri().path())
         || is_appstore_payment_path(req.uri().path())
         || req.uri().path().starts_with("/pay/external/")

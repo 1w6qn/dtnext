@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use dtnext_core::Config;
+use dtnext_config::Config;
 use dtnext_store::{ConfigStore, ConfigWrite};
 
 use super::{parse_switch_releases, SWITCH_RELEASES_KEY};

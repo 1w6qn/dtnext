@@ -2,11 +2,64 @@
 use std::{cell::Cell, path::Path, time::Duration};
 
 use anyhow::{ensure, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{
+    params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior,
+};
 
 use super::{decode_seq, PlayerSnapshot};
 
 const APP_ID: i64 = 0x4454_4e58;
+const SCHEMA_VERSION: i64 = 2;
+const FORMAT_VALUE: &[u8] = b"DTNEXT-PLAYER-STORE:2:PARTITIONS:1";
+
+/// Immutable read-only URI deliberately ignores SQLite WAL and never creates shm files.
+/// The schema is checkpointed before the v2 sidecar is published and never migrates.
+pub(crate) fn validate_schema(path: &Path) -> Result<()> {
+    ensure!(
+        crate::format::preflight(path, crate::format::Backend::Sqlite)?,
+        "player store is missing"
+    );
+    let absolute = path.canonicalize()?;
+    let raw = absolute
+        .to_str()
+        .context("SQLite player path is not Unicode")?;
+    let raw = raw
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(raw)
+        .replace('\\', "/");
+    let mut escaped = String::new();
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/:".contains(&byte) {
+            escaped.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            write!(&mut escaped, "%{byte:02X}")?;
+        }
+    }
+    let uri = format!("file:///{}?immutable=1", escaped.trim_start_matches('/'));
+    let db = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    let app: i64 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    ensure!(
+        app == APP_ID && version == SCHEMA_VERSION,
+        "unknown SQLite player-store schema"
+    );
+    db.prepare("SELECT uid,name,value FROM parts LIMIT 0")?;
+    db.prepare("SELECT uid,seq FROM player_meta LIMIT 0")?;
+    db.prepare("SELECT key,value FROM aux LIMIT 0")?;
+    let marker: Vec<u8> = db.query_row(
+        "SELECT value FROM shard_meta WHERE key='player_store_format'",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(marker == FORMAT_VALUE, "unknown SQLite partition schema");
+    Ok(())
+}
 const UPSERT_AUX: &str = "INSERT INTO aux VALUES (?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value";
 
@@ -17,6 +70,10 @@ pub(super) struct Sqlite {
 
 impl Sqlite {
     pub(super) fn open(path: &Path, cache: usize) -> Result<Self> {
+        let existing = crate::format::preflight(path, crate::format::Backend::Sqlite)?;
+        if existing {
+            validate_schema(path)?;
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -30,7 +87,7 @@ impl Sqlite {
                 row.get::<_, i64>(0)
             })? == 0;
         ensure!(
-            empty || (app == APP_ID && version == 1),
+            (!existing && empty) || (app == APP_ID && version == SCHEMA_VERSION),
             "unknown SQLite shard schema"
         );
         // Match redb's single-owner guarantee: the application WAL must not have two writers.
@@ -60,9 +117,17 @@ impl Sqlite {
                  CREATE TABLE aux (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;",
             )?;
             tx.pragma_update(None, "application_id", APP_ID)?;
-            tx.pragma_update(None, "user_version", 1)?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.execute(
+                "INSERT INTO shard_meta VALUES ('player_store_format',?1)",
+                [FORMAT_VALUE],
+            )?;
         }
         tx.commit()?;
+        if !existing {
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+            crate::format::publish(path, crate::format::Backend::Sqlite)?;
+        }
         Ok(Self {
             conn,
             full_sync: Cell::new(true),
@@ -97,7 +162,8 @@ impl Sqlite {
             .prepare_cached("SELECT seq FROM player_meta WHERE uid=?1")?;
         let seq: Option<Vec<u8>> = stmt.query_row([uid], |row| row.get(0)).optional()?;
         Ok(decode_seq(seq.as_deref())
-            .with_context(|| format!("read player sequence for {uid}"))?.is_some())
+            .with_context(|| format!("read player sequence for {uid}"))?
+            .is_some())
     }
 
     pub(super) fn load_player(&self, uid: &str) -> Result<Option<PlayerSnapshot>> {
@@ -108,7 +174,8 @@ impl Sqlite {
             })
             .optional()?;
         let Some(seq) = decode_seq(seq.as_deref())
-            .with_context(|| format!("read player sequence for {uid}"))? else {
+            .with_context(|| format!("read player sequence for {uid}"))?
+        else {
             return Ok(None);
         };
         let parts = {

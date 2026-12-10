@@ -19,7 +19,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{ArkhubCommand, ShardRequest, ShardResult};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;

@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use dtnext_core::operations::backup::{BackupAction, BackupError, BackupOperation};
-use dtnext_core::operations::gold::{GoldEdit, GoldError};
-use dtnext_core::operations::mail::{MailDraft, MailError, MailOperation};
+use dtnext_ops::backup::{BackupAction, BackupError, BackupOperation};
+use dtnext_ops::gold::{GoldEdit, GoldError};
+use dtnext_ops::mail::{MailDraft, MailError, MailOperation};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
@@ -351,7 +351,7 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, json!({"saved": true})))
             }
             ("players", uid, "squads") => {
-                use dtnext_core::operations::squad::EditError;
+                use dtnext_ops::squad::EditError;
                 only_post(&method)?;
                 let caller = require_write(state, &headers)?;
                 if !caller.bearer && !caller.session.is_some_and(|session| session.role == Role::Operator) {
@@ -383,7 +383,7 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, result))
             }
             ("players", uid, "stronghold") if d == "save" => {
-                use dtnext_core::operations::stronghold::SaveError;
+                use dtnext_ops::stronghold::SaveError;
                 let edit = if method == Method::GET {
                     require_read(state, &headers)?;
                     if !state.local_listener {
@@ -416,7 +416,7 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, result))
             }
             ("players", uid, "building") if d == "rooms" => {
-                use dtnext_core::operations::building_room::EditError;
+                use dtnext_ops::building_room::EditError;
                 only_post(&method)?;
                 let caller = require_write(state, &headers)?;
                 if !state.local_listener || (!caller.bearer && !caller.session.is_some_and(|s| s.role == Role::Operator)) {
@@ -542,7 +542,7 @@ async fn stronghold<B: Backend>(
     body: &Bytes,
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    use dtnext_core::operations::stronghold::{Close, Command, Error, MAX_ROOMS, valid_key};
+    use dtnext_ops::stronghold::{Close, Command, Error, MAX_ROOMS, valid_key};
     let command = match path {
         [rooms] if rooms == "rooms" => {
             only_get(method)?;
@@ -582,9 +582,9 @@ async fn stronghold<B: Backend>(
 }
 
 async fn building_fast_forward<B: Backend>(
-    state: &State<B>, uid: &str, edit: dtnext_core::operations::building::FastForward, rid: &str,
+    state: &State<B>, uid: &str, edit: dtnext_ops::building::FastForward, rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    use dtnext_core::operations::building::FastForwardError;
+    use dtnext_ops::building::FastForwardError;
     let result = state.ctx.backend.building_fast_forward(uid, state.ctx.clock.server_time_seconds(), edit)
         .await.map_err(|err| match err {
             FastForwardError::Invalid => ApiError::invalid_param("deltaTime 必须为 1–86400 整数秒，expectedSerial 必须为非负整数"),
@@ -1271,7 +1271,7 @@ fn with_security(mut resp: Response<Full<Bytes>>, cache: &'static str) -> Respon
     resp
 }
 
-fn session_ttl(cfg: &dtnext_core::ManageConfig) -> Duration {
+fn session_ttl(cfg: &dtnext_config::ManageConfig) -> Duration {
     // 下限 60s，避免配置成 0 导致会话立刻过期。
     Duration::from_secs(cfg.session_ttl_sec.max(60))
 }

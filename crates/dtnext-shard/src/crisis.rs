@@ -16,23 +16,7 @@ impl ShardWorker {
         let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(initial, package.clone());
         let reply = action(&mut staged, package.as_deref())?;
-        let player = self.players.get_mut(uid).expect("crisis player prepared");
-        let receipt =
-            shop_wal::receipt(&mut player.player, &mut staged.player).map_err(anyhow_to_shard)?;
-        let changed = receipt
-            .get("ops")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|ops| !ops.is_empty());
-        if changed {
-            let payload =
-                serde_json::to_vec(&serde_json::json!({"crisisVersion":1,"receipt":receipt}))
-                    .map_err(|e| ShardError::internal(e.to_string()))?;
-            if let Some(store) = self.store.as_mut() {
-                store
-                    .append_checked(now, uid, op, &payload)
-                    .map_err(anyhow_to_shard)?;
-            }
-        }
+        self.append_player_result(uid, now, op, &mut staged.player)?;
         let player = self.players.get_mut(uid).expect("crisis player prepared");
         player.publish_state(staged.player);
         Ok(reply)

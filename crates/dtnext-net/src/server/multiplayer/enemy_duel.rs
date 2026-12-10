@@ -2,7 +2,7 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use dtnext_contract::{request, Handler};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_rules::enemy_duel::Mode;
 use dtnext_shard::{ShardRequest, ShardResult};
 use http_body_util::Full;

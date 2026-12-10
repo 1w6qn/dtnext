@@ -8,7 +8,7 @@ use hyper::Response;
 use serde_json::{json, Value};
 
 use dtnext_contract::{request, Handler};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{Act20SideCommand, Act20SideScope, ShardRequest};
 
 use crate::server::{bad_request, send_to_shard, shard_reply, social};

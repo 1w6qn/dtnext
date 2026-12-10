@@ -290,7 +290,7 @@ fn sync_wallet(
         }
     }
     if inventory > 0 {
-        state.remove_value_with_delta(&["inventory", token])?;
+        state.inventory_remove_with_delta(token)?;
     }
     Ok(())
 }

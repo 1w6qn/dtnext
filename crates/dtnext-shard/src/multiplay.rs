@@ -1,4 +1,5 @@
 use dtnext_rules::multiplay::{self, Action};
+use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
 use super::{ShardError, ShardResult, ShardWorker, persist};
@@ -31,7 +32,13 @@ impl ShardWorker {
                     .map_err(|error| ShardError::internal(error.to_string()))?,
             );
         }
-        self.commit_user_request_checked(uid, now, persist::OP_MULTIPLAY, |player, package| {
+        // The matchmaking outbox removes this result only after the player's receipt survives a crash.
+        let durability = if action == Action::RecordOutcome {
+            AppendDurability::Sync
+        } else {
+            AppendDurability::Flush
+        };
+        self.commit_user_partitions(uid, now, persist::OP_MULTIPLAY, durability, |player, package| {
             let package = package.ok_or_else(|| ShardError::unavailable("缺少多维合作内容包"))?;
             let mut response =
                 multiplay::execute(&mut player.player, package, uid, now, action, args)?;

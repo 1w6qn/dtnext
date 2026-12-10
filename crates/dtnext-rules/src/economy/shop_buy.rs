@@ -107,7 +107,7 @@ fn charge(
             if held < amount {
                 return Ok(false);
             }
-            state.set_i64(&["status", "socialPoint"], held - amount)?;
+            state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, held - amount)?;
             Ok(true)
         }
         Currency::Item { id, ty } => {
@@ -127,8 +127,8 @@ fn charge(
                 crate::item::debit_gold(state, package, now, amount)?;
                 return Ok(true);
             }
-            if let Some(field) = status_field(ty) {
-                state.set_i64(&["status", field], held - amount)?;
+            if let Some(currency) = super::item::status_currency(ty) {
+                state.wallet_set(currency, held - amount)?;
                 return Ok(true);
             }
             state.inventory_add(id, -amount)?;

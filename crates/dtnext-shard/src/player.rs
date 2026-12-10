@@ -6,7 +6,7 @@ mod operators;
 mod progression;
 mod sync;
 
-pub(super) use operators::apply_char_template;
+
 
 use crate::ShardError;
 use anyhow::Result;
@@ -92,6 +92,7 @@ impl PlayerWorker {
         let mut candidate = Self::new(self.player.fork(), self.package.clone());
         candidate.sent_server_notice = self.sent_server_notice;
         candidate.cache = self.cache.clone();
+        candidate.building_cache = self.building_cache.clone();
         candidate
     }
 
@@ -99,6 +100,7 @@ impl PlayerWorker {
         self.publish_state(candidate.player);
         self.sent_server_notice = candidate.sent_server_notice;
         self.cache = candidate.cache.filter(|cache| cache.version == self.player.version());
+        self.building_cache = candidate.building_cache.filter(|cache| cache.version == self.player.version());
     }
 
     /// 接受已准备的状态；不重置 LRU。

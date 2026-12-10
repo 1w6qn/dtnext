@@ -3,7 +3,7 @@
 //! 目录布局（每个分片一个子目录）：
 //!
 //!   <log_dir>/shard-<id>/
-//!     wal-<first_seq>.log   命令日志（DTL2 帧，追加写）
+//!     wal-<first_seq>.log   命令日志（DTL3 帧，追加写）
 //!
 //! 一致性语义：
 //! - 位于内存中的玩家，每个改变状态的操作先写 WAL（write-ahead），再改状态；
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
-const LOG_MAGIC: &[u8; 4] = b"DTL2";
+const LOG_MAGIC: &[u8; 4] = b"DTL3";
 
 const WAL_HEADER_LEN: usize = 4 + 8 + 8 + 2;
 const WAL_TAIL_LEN: usize = 2 + 4 + 4;
@@ -101,7 +101,7 @@ pub fn pending_records<'a>(
         })
     })
 }
-/// 把一条记录编码成 DTL2 帧：magic|seq u64|ts i64|uid_len u16|uid|op u16|payload_len u32|crc u32|payload。
+/// 把一条记录编码成 DTL3 帧：magic|seq u64|ts i64|uid_len u16|uid|op u16|payload_len u32|crc u32|payload。
 fn encode_frame(seq: u64, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Vec<u8> {
     let uid_bytes = uid.as_bytes();
     let mut frame =
@@ -238,6 +238,33 @@ fn list_wal_files(dir: &Path) -> Result<Vec<(u64, PathBuf)>> {
     Ok(files)
 }
 
+/// Read-only vnext preflight. Reject every old segment, even if a checkpoint
+/// would otherwise cover it; never truncate or remove an unsupported generation.
+pub fn validate_directory_format(dir: &Path) -> Result<()> {
+    for (first, path) in list_wal_files(dir)? {
+        let _ = first;
+        let mut file = File::open(&path)?;
+        let mut magic = [0; 4];
+        let len = file.metadata()?.len().min(4) as usize;
+        file.read_exact(&mut magic[..len])?;
+        ensure!(magic[..len] == LOG_MAGIC[..len], "unsupported WAL generation in {}", path.display());
+    }
+    Ok(())
+}
+/// Validate semantic payloads without opening a writer or repairing a tail.
+/// This also checks covered records, so unsupported generations cannot be
+/// silently discarded simply because a checkpoint happens to cover them.
+pub fn validate_directory_records(dir: &Path, validate: impl Fn(&Record) -> Result<()>) -> Result<()> {
+    for (first, path) in list_wal_files(dir)? {
+        let scan = scan_wal(&path, first, 0)?;
+        let mut grouped: HashMap<String, Vec<PendingRecord>> = HashMap::new();
+        for (uid, record) in scan.records { grouped.entry(uid).or_default().push(record); }
+        for (uid, records) in grouped {
+            for record in pending_records(&uid, &records, 0) { validate(&record?)?; }
+        }
+    }
+    Ok(())
+}
 /// 单条记录写入后的持久化级别。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AppendDurability {
@@ -446,6 +473,7 @@ impl RecoveryPlan {
 /// 先只读验证检查点之后的连续记录，再开放写入与已覆盖段的回收。
 pub fn recover(dir: &Path, shard_id: u32, checkpoint: u64) -> Result<Recovery> {
     fs::create_dir_all(dir).with_context(|| format!("create shard dir {}", dir.display()))?;
+    validate_directory_format(dir)?;
     let plan = RecoveryPlan::scan(dir, checkpoint)?;
     let recovery = plan.open(dir, checkpoint)?;
     tracing::info!(

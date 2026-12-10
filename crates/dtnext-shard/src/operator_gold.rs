@@ -1,5 +1,5 @@
 use crate::ShardWorker;
-use dtnext_core::operations::gold::{GoldEdit, GoldError, GoldResult};
+use dtnext_ops::gold::{GoldEdit, GoldError, GoldResult};
 use serde_json::json;
 
 impl ShardWorker {
@@ -38,7 +38,7 @@ impl ShardWorker {
         }
         if before != edit.gold {
             candidate
-                .set_i64(&["status", "gold"], edit.gold)
+                .wallet_set(dtnext_state::WalletCurrency::Gold, edit.gold)
                 .map_err(|_| GoldError::Storage)?;
             let audit = serde_json::to_vec(
                 &json!({"uid":uid,"before":before,"after":edit.gold,"requestId":request_id}),

@@ -2734,52 +2734,5 @@ impl ClueOp {
         }
     }
 
-    /// 从 WAL payload 反解（缺字段 → None，重放时跳过这条记录）。
-    pub(super) fn from_payload(payload: &serde_json::Value) -> Option<Self> {
-        let text = |key: &str| {
-            payload
-                .get(key)
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-        };
-        match payload.get("op").and_then(|v| v.as_str())? {
-            "daily" => Some(Self::Daily),
-            "send" => Some(Self::Send {
-                clue_id: text("clueId")?,
-                friend_id: text("friendId")?,
-            }),
-            "sendAuto" => Some(Self::SendAuto),
-            "receive" => Some(Self::Receive {
-                clue_ids: payload
-                    .get("clueIds")
-                    .and_then(|v| v.as_array())
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            }),
-            "putBoard" => Some(Self::PutBoard {
-                clue_id: text("clueId")?,
-            }),
-            "putBoardAuto" => Some(Self::PutBoardAuto),
-            "takeBoard" => Some(Self::TakeBoard { ty: text("ty")? }),
-            "deleteOwn" => Some(Self::DeleteOwn {
-                clue_id: text("clueId")?,
-            }),
-            "deleteReceive" => Some(Self::DeleteReceive {
-                clue_id: text("clueId")?,
-            }),
-            "box" => Some(Self::Box),
-            "meetingReward" => Some(Self::MeetingReward),
-            "messageBoardContent" => Some(Self::BoardContent),
-            "confirmBoardReward" => Some(Self::ConfirmBoardReward),
-            "startInfoShare" => Some(Self::StartInfoShare),
-            "infoShareReward" => Some(Self::InfoShareReward {
-                friend_count: payload.get("friendCount").and_then(|v| v.as_i64())?,
-            }),
-            _ => None,
-        }
-    }
+
 }

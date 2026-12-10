@@ -1,7 +1,7 @@
 //! Historical roams consume the archived CDN index, not Git file paths.
 use super::{index, Distribution};
 use anyhow::{bail, ensure, Context, Result};
-use dtnext_core::config::{AssetPlatform, AssetRegion};
+use dtnext_config::{AssetPlatform, AssetRegion};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 

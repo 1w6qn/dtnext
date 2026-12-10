@@ -175,34 +175,3 @@ fn escape(text: &str) -> String {
     }
     out
 }
-
-pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
-    anyhow::ensure!(
-        payload.get("galleryVersion").and_then(Value::as_i64) == Some(1),
-        "unknown gallery receipt version"
-    );
-    let parts = payload
-        .get("partitions")
-        .and_then(Value::as_object)
-        .context("missing gallery partitions")?;
-    for (key, value) in parts {
-        anyhow::ensure!(
-            matches!(
-                key.as_str(),
-                "gallery"
-                    | "dnExt"
-                    | "inventory"
-                    | "consumable"
-                    | "status"
-                    | "building"
-                    | "skin"
-                    | "avatar"
-                    | "background"
-                    | "homeTheme"
-                    | "troop"
-            ) && value.is_object(),
-            "invalid gallery receipt partition"
-        );
-    }
-    persist::apply_partitions(state, parts)
-}

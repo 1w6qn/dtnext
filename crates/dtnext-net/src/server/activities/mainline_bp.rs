@@ -5,7 +5,7 @@ use http_body_util::Full;
 use hyper::Response;
 
 use dtnext_contract::{Handler, request};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{MainlineBpClaim, ShardRequest};
 
 use crate::server::{bad_request, send_to_shard, shard_reply};

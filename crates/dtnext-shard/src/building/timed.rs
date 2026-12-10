@@ -23,31 +23,6 @@ pub(crate) enum Kind {
     AccelerateSolution = OP_ACCELERATE_SOLUTION,
 }
 
-impl Kind {
-    pub(crate) fn wal_version(self) -> u64 {
-        match self {
-            Self::ChangeManufactureSolution => 4,
-            _ => 3,
-        }
-    }
-
-    pub(crate) fn from_op(op: u16) -> Option<Self> {
-        Some(match op {
-            OP_SETTLE_MANUFACTURE => Self::SettleManufacture,
-            OP_CHANGE_MANUFACTURE_SOLUTION => Self::ChangeManufactureSolution,
-            OP_SETTLE_SALE => Self::SettleSale,
-            OP_DELIVERY_ORDER => Self::DeliveryOrder,
-            OP_DELIVERY_BATCH_ORDER => Self::DeliveryBatchOrder,
-            OP_ACCELERATE_ORDER => Self::AccelerateOrder,
-            OP_CHANGE_STRATEGY => Self::ChangeStrategy,
-            OP_CHANGE_SALE_SOLUTION => Self::ChangeSaleSolution,
-            OP_DELETE_ORDER => Self::DeleteOrder,
-            OP_ACCELERATE_SOLUTION => Self::AccelerateSolution,
-            _ => return None,
-        })
-    }
-}
-
 pub(crate) enum TimedAction<'a> {
     SettleManufacture {
         room_slot_ids: Cow<'a, [String]>,

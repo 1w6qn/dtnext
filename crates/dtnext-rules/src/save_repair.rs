@@ -54,7 +54,7 @@ impl RepairPlan {
 
     pub fn apply(&self, state: &mut PlayerState) -> Result<()> {
         for (key, value) in &self.partitions {
-            state.set_value(&[key], value.clone())?;
+            state.restore_partition(key, value.clone())?;
         }
         Ok(())
     }
@@ -566,7 +566,7 @@ pub fn replay(state: &mut PlayerState, payload: &[u8]) -> Result<()> {
         .context("missing save repair partitions")?;
     for (key, value) in partitions {
         // 单个顶层键路径始终非空，不经过损坏子树的惰性解析；保留其它重放脏位。
-        state.set_value(&[key], value.clone())?;
+        state.restore_partition(key, value.clone())?;
     }
     Ok(())
 }
