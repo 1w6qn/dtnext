@@ -1670,26 +1670,6 @@ fn suffix_of(mission_id: &str) -> i64 {
         .unwrap_or(i64::MAX)
 }
 
-fn group_mission_ids(pkg: &Package, group: &str) -> Vec<String> {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") else {
-        return Vec::new();
-    };
-    let mut ids: Vec<String> = Vec::new();
-    for mission_id in keys {
-        let Some(meta) = meta_of(pkg, &mission_id) else {
-            continue;
-        };
-        if meta.ty == "SUB" && meta.mission_group == group {
-            ids.push(mission_id);
-        }
-    }
-    ids.sort_by(|a, b| {
-        let (na, nb) = (suffix_of(a), suffix_of(b));
-        na.cmp(&nb).then_with(|| a.cmp(b))
-    });
-    ids
-}
-
 fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<usize, RuleError> {
     // 已完成组的任务可能已在历史清理/导入时移除；完成标记阻止重新生成可领奖节点。
     if state.get_i64(&["mission", "missionGroups", group]) == Some(1) {
@@ -1701,12 +1681,12 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
     if !group_unlocked(state, &def) {
         return Ok(0);
     }
-    let ids = group_mission_ids(pkg, group);
-    if ids.is_empty() {
+    let index = sub_group_index(pkg);
+    let Some(ids) = index.groups.get(group) else {
         return Ok(0);
-    }
+    };
     let mut created = 0;
-    for mission_id in &ids {
+    for mission_id in ids {
         if state.contains(&["mission", "missions", "SUB", mission_id.as_str()]) {
             continue;
         }
@@ -1924,66 +1904,55 @@ pub fn on_gain_team_char(
     add_progress(state, pkg, "GainTeamChar", gained)
 }
 
-/// SUB 组链头索引：`missionGroup → 组内后缀最小的任务 id`（按内容包指针缓存）。
-///
-/// `sync_sub_missions` 现在每次战斗结算后都会跑一次（参考实现 onStageCleared 末尾
-/// syncSubMissions），逐次扫 1208 条 Missions 会让 battleFinish 多 ~1ms；改为缓存后
-/// 每次只剩 79 个组头的存在性判断。内容包热更后进程重启即刷新。
+/// 缓存当前内容包的支线成员，避免每次战斗结算重扫全量任务。
+/// 成员按数字后缀排序，首项为组头。
 struct SubGroupIndex {
-    heads: Vec<(String, String)>,
+    groups: std::collections::BTreeMap<String, Vec<String>>,
 }
 
-static SUB_GROUP_INDEX: Mutex<Option<(usize, Arc<SubGroupIndex>)>> = Mutex::new(None);
-
 fn sub_group_index(pkg: &Package) -> Arc<SubGroupIndex> {
-    let key = pkg as *const Package as usize;
-    if let Some((cached, index)) = SUB_GROUP_INDEX.lock().unwrap().as_ref() {
-        if *cached == key {
-            return Arc::clone(index);
-        }
-    }
-    let mut heads: Vec<(String, String)> = Vec::new();
-    if let Some(keys) = pkg.keys(MISSION_TABLE, "Missions") {
-        // 组头 = 组内数字后缀最小的任务（与 ensure_group 的排序、参考实现 unlockSubGroups 一致；
-        // 内容包索引按主键字典序返回，sub_10 会排在 sub_7 前面，不能直接用首个）。
-        let mut best: HashMap<String, (i64, String)> = HashMap::new();
-        for mission_id in keys {
+    pkg.cached_projection(|| {
+        let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
             let Some(meta) = meta_of(pkg, &mission_id) else {
                 continue;
             };
-            if meta.ty != "SUB" || meta.mission_group.is_empty() {
-                continue;
-            }
-            let rank = suffix_of(&mission_id);
-            match best.get_mut(&meta.mission_group) {
-                Some(entry) if rank < entry.0 => *entry = (rank, mission_id.clone()),
-                Some(_) => {}
-                None => {
-                    best.insert(meta.mission_group.clone(), (rank, mission_id.clone()));
-                }
+            if meta.ty == "SUB" && !meta.mission_group.is_empty() {
+                groups.entry(meta.mission_group).or_default().push(mission_id);
             }
         }
-        for (group, (_, head_id)) in best {
-            heads.push((group, head_id));
+        for ids in groups.values_mut() {
+            ids.sort_by(|a, b| suffix_of(a).cmp(&suffix_of(b)).then_with(|| a.cmp(b)));
         }
-    }
-    let index = Arc::new(SubGroupIndex { heads });
-    *SUB_GROUP_INDEX.lock().unwrap() = Some((key, Arc::clone(&index)));
-    index
+        SubGroupIndex { groups }
+    })
 }
 
-/// 初始化新手 SUB 任务组，并按 unlockCondition 解锁带门槛的 SUB 组。
+/// 同步新开的支线组，并补齐已打开但缺失成员的组，不覆盖已有进度。
 pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     let mut touched = 0;
-    let sub_keys = state
+    let existing: HashSet<_> = state
         .object_keys(&["mission", "missions", "SUB"])
-        .unwrap_or_default();
-    if sub_keys.is_empty() {
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    if existing.is_empty() {
         touched += ensure_group(state, pkg, NEWBIE_SUB_GROUP)?;
     }
     let index = sub_group_index(pkg);
-    for (group, head_id) in index.heads.iter() {
-        if state.contains(&["mission", "missions", "SUB", head_id.as_str()]) {
+    for (group, ids) in &index.groups {
+        if existing.is_empty() && group == NEWBIE_SUB_GROUP {
+            continue;
+        }
+        let Some(head_id) = ids.first() else {
+            continue;
+        };
+        if ids.iter().any(|id| existing.contains(id)) {
+            if ids.iter().any(|id| !existing.contains(id))
+                || state.get_i64(&["mission", "missionGroups", group]).is_none()
+            {
+                touched += ensure_group(state, pkg, group)?;
+            }
             continue;
         }
         let Some(head) = meta_of(pkg, head_id) else {
@@ -1994,16 +1963,8 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
         let gated = has_group_dependency
             || !head.unlock_condition.is_empty()
             || !head.pre_mission_ids.is_empty();
-        if !gated {
-            continue;
-        }
-        if !is_unlocked(state, pkg, head_id) {
-            continue;
-        }
-        touched += ensure_group(state, pkg, group)?;
-        // 参考实现 unlockSubGroups：建组后立即回算链头（链头条件可能已满足、直接可领取）。
-        if refresh_mission(state, pkg, &head)? {
-            touched += 1;
+        if gated && is_unlocked(state, pkg, head_id) {
+            touched += ensure_group(state, pkg, group)?;
         }
     }
     Ok(touched)
