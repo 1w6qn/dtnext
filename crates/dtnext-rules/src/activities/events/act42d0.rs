@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::RuleError;
-use crate::battle::{merge_activity_battle_stats, report_fields};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
-use crate::tower::{decrypt_battle_data, login_time_of};
+use crate::battle::report::{
+    decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
+};
 
 mod challenge;
 mod normal;

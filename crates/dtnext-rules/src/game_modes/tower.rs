@@ -8,13 +8,12 @@ pub use rewards::{layer_reward, refresh_period, season_mission_award, settle_gam
 use roster::{begin_halftime, refresh_owned_cards};
 pub use roster::{init_card, recruit};
 
-use aes::cipher::generic_array::GenericArray;
-use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::item::{deduct, grant, GrantedItem};
 use crate::RuleError;
@@ -35,9 +34,6 @@ const CHARACTER_TABLE: &str = "character_table";
 const CHARS_CONTAINER: &str = "Characters";
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
-
-/// 战斗数据解密的固定前缀（客户端 AES-128-CBC：key = md5(prefix + loginTime)）。
-const BATTLE_KEY_PREFIX: &str = "pM6Umv*^hVQuB6t&";
 
 /// 当前对局里 `battleStart` 记录、`battleFinish` 消费的战斗凭证键
 /// （落在服务端专用分区 `dnExt.tower.pending`，不下发客户端）。
@@ -1304,103 +1300,6 @@ fn parse_trap(value: &Value) -> Vec<TrapInfo> {
                 alias: parts[2].to_string(),
             });
         }
-    }
-    out
-}
-
-// ---------------------------------------------------------------------------
-// 战斗数据解密（AES-128-CBC + PKCS7，key = md5(prefix + loginTime)）
-// ---------------------------------------------------------------------------
-
-/// 客户端 `loginTime` 取存档 `pushFlags.status`（syncData 刷新）；取不到时退化为 0（解密必失败）。
-pub fn login_time_of(state: &mut PlayerState) -> i64 {
-    state.get_i64(&["pushFlags", "status"]).unwrap_or(0)
-}
-
-/// 解密客户端战斗数据：hex → 末 16 字节 IV，其余 AES-128-CBC 密文 → JSON。
-pub(crate) fn decrypt_battle_data(data: &str, login_time: i64) -> Result<Value, ()> {
-    let bytes = hex::decode(data).map_err(|_| ())?;
-    if bytes.len() < 32 || bytes.len() % 16 != 0 {
-        return Err(());
-    }
-    let split = bytes.len() - 16;
-    let (cipher_text, iv) = bytes.split_at(split);
-    let digest = md5_bytes(format!("{BATTLE_KEY_PREFIX}{login_time}").as_bytes());
-    let key = GenericArray::from_slice(&digest);
-    let iv = GenericArray::from_slice(iv);
-    let mut buffer = cipher_text.to_vec();
-    let plain = cbc::Decryptor::<aes::Aes128>::new(key, iv)
-        .decrypt_padded_mut::<Pkcs7>(&mut buffer)
-        .map_err(|_| ())?;
-    dtnext_json::from_slice(plain).map_err(|_| ())
-}
-
-/// MD5（RFC 1321）——只用于推导战斗数据的 AES key，不用于安全用途。
-fn md5_bytes(input: &[u8]) -> [u8; 16] {
-    const SHIFTS: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
-        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-    // MD5 常量表（RFC 1321 的 floor(2^32 * |sin(i+1)|)，直接写死避免浮点差异）。
-    let table: [u32; 64] = [
-        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
-        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
-        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
-        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
-        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
-        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
-        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
-        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
-        0xeb86d391,
-    ];
-    let mut state: [u32; 4] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476];
-    let mut message = input.to_vec();
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_len.to_le_bytes());
-    for chunk in message.chunks_exact(64) {
-        let mut words = [0u32; 16];
-        for (index, word) in words.iter_mut().enumerate() {
-            let start = index * 4;
-            *word = u32::from_le_bytes([
-                chunk[start],
-                chunk[start + 1],
-                chunk[start + 2],
-                chunk[start + 3],
-            ]);
-        }
-        let [mut a, mut b, mut c, mut d] = state;
-        for index in 0..64 {
-            let (f, g) = match index / 16 {
-                0 => ((b & c) | (!b & d), index),
-                1 => ((d & b) | (!d & c), (5 * index + 1) % 16),
-                2 => (b ^ c ^ d, (3 * index + 5) % 16),
-                _ => (c ^ (b | !d), (7 * index) % 16),
-            };
-            let rotated = a
-                .wrapping_add(f)
-                .wrapping_add(table[index])
-                .wrapping_add(words[g])
-                .rotate_left(SHIFTS[index])
-                .wrapping_add(b);
-            a = d;
-            d = c;
-            c = b;
-            b = rotated;
-        }
-        state[0] = state[0].wrapping_add(a);
-        state[1] = state[1].wrapping_add(b);
-        state[2] = state[2].wrapping_add(c);
-        state[3] = state[3].wrapping_add(d);
-    }
-    let mut out = [0u8; 16];
-    for (index, word) in state.iter().enumerate() {
-        out[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
     out
 }

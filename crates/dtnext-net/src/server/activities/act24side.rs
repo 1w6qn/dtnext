@@ -8,7 +8,7 @@ use dtnext_contract::{request, Handler};
 use dtnext_core::Clock;
 use dtnext_shard::{Act24SideCommand, ShardRequest};
 
-use crate::server::{bad_request, resolve_battle_assist, send_to_shard, shard_reply, social};
+use crate::server::{bad_request, finish_battle_reply, resolve_battle_assist, send_to_shard, shard_reply};
 use crate::state::ServerState;
 
 pub(in crate::server) async fn dispatch(
@@ -99,11 +99,9 @@ pub(in crate::server) async fn dispatch(
     })
     .await;
 
-    if matches!(handler, Handler::Act24sideBattleFinish)
-        && matches!(&out, Some(Ok(_)))
-        && social::social_drain(state, uid, now).await.is_err()
-    {
-        tracing::warn!(uid, "act24side assist credit delivery deferred");
+    if handler == Handler::Act24sideBattleFinish {
+        Ok(finish_battle_reply(state, uid, now, out, status, "act24side").await)
+    } else {
+        Ok(shard_reply(out, status))
     }
-    Ok(shard_reply(out, status))
 }

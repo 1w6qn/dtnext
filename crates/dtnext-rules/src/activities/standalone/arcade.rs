@@ -129,7 +129,7 @@ pub fn start(
     let battle = Battle {
         id: battle_id(uid, now, sequence),
         stage_id: stage_id.to_owned(),
-        login_time: crate::tower::login_time_of(state),
+        login_time: crate::battle::report::login_time_of(state),
         started_at: now,
     };
     initialize(state, activity_id)?;
@@ -286,7 +286,7 @@ pub fn finish(
 }
 
 fn match_report(battle: &Battle, data: &str) -> Option<Value> {
-    let value = crate::tower::decrypt_battle_data(data, battle.login_time).ok()?;
+    let value = crate::battle::report::decrypt_battle_data(data, battle.login_time).ok()?;
     let same_battle = value.get("battleId").and_then(Value::as_str) == Some(&battle.id);
     let same_stage = value
         .get("stageId")

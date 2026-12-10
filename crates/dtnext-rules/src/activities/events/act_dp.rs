@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::battle::{
     STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, StandardBattleStage, default_stage_state,
-    merge_activity_battle_stats, read_stage_entry, report_fields, resolve_stage_at,
+    read_stage_entry, resolve_stage_at,
     stage_conditions_satisfied, write_stage_entry,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -15,7 +15,9 @@ use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::medal_progress::{
     BattleMedalStats, record_battle_stats, settle_ungrouped_activity_medals,
 };
-use crate::tower::{decrypt_battle_data, login_time_of};
+use crate::battle::report::{
+    decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
+};
 use crate::{RuleError, quest};
 
 const TABLE: &str = "activity_table";

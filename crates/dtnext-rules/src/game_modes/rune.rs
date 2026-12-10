@@ -341,7 +341,7 @@ pub fn battle_start(
     {
         return Err(RuleError::bad_request("初代危机合约归档 battleId 已结算"));
     }
-    let login_time = crate::tower::login_time_of(state);
+    let login_time = crate::battle::report::login_time_of(state);
     root.insert(
         PENDING.to_string(),
         json!({
@@ -427,7 +427,7 @@ pub fn battle_finish(
     let payload = data
         .filter(|payload| !payload.is_empty())
         .ok_or_else(|| RuleError::bad_request("初代危机合约归档结算缺少加密 data"))?;
-    let report = crate::tower::decrypt_battle_data(payload, login_time)
+    let report = crate::battle::report::decrypt_battle_data(payload, login_time)
         .map_err(|_| RuleError::bad_request("初代危机合约归档战报解密失败"))?;
     if report.get("battleId").and_then(Value::as_str) != Some(battle_id) {
         return Err(RuleError::bad_request("初代危机合约归档 battleId 不符"));

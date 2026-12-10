@@ -2018,7 +2018,7 @@ impl Room {
         }
         if action == "multiBattleStart" {
             if run.login_time.is_none() {
-                run.login_time = Some(crate::tower::login_time_of(state));
+                run.login_time = Some(crate::battle::report::login_time_of(state));
                 self.changed();
             }
             return Ok(json!({"result": 0, "battleId": self.seats[index].run.battle_id}));

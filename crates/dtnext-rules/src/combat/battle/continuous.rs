@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    quest_start, report_fields, stage_record_at, ApMode, BattleStartOptions, StandardBattleFinishOutcome,
+    quest_start, stage_record_at, ApMode, BattleStartOptions, StandardBattleFinishOutcome,
     StandardBattleStartOutcome, COMPLETE_STATE, DUNGEON, PENDING_BATTLE,
 };
+use super::report::report_fields;
 use crate::ext::{ext_get, ext_set};
 use crate::grant::merge_items;
 use crate::{GrantedItem, RuleError};
@@ -269,7 +270,7 @@ pub fn submission(
         return Err(RuleError::internal("连续代理场次或理智凭证无效"));
     }
     let login_time = pending["loginTime"].as_i64().unwrap_or(0);
-    let report = crate::tower::decrypt_battle_data(data, login_time)
+    let report = crate::battle::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let (id, complete_state, _) = report_fields(&report);
     let index = report["currentIndex"].as_i64();

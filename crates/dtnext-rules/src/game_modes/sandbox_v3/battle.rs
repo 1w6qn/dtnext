@@ -52,7 +52,7 @@ pub(super) fn start(ctx: &mut Context<'_>) -> Result<Value> {
         .checked_add(1)
         .context("重启锚点战斗序号已耗尽")?;
     let id = battle_id(ctx, sequence as u64, stage_id);
-    let login_time = crate::tower::login_time_of(ctx.player);
+    let login_time = crate::battle::report::login_time_of(ctx.player);
     let pending = json!({
         "id": id,
         "loginTime": login_time,
@@ -96,7 +96,7 @@ fn finish_response() -> Value {
 
 pub(super) fn finish(ctx: &mut Context<'_>, request: &Value) -> Result<Value> {
     let encoded = string(request, "data")?;
-    let login_time = crate::tower::login_time_of(ctx.player);
+    let login_time = crate::battle::report::login_time_of(ctx.player);
     let previous = &ctx.private["lastBattle"];
     let pending = &ctx.private["battle"];
     let battle_id = report_id(encoded, pending, previous, login_time)?;
@@ -210,7 +210,7 @@ fn report_id(encoded: &str, pending: &Value, previous: &Value, login_time: i64) 
         .flatten()
         .filter(|key| tried.insert(*key))
         .find_map(|key| {
-            let report = crate::tower::decrypt_battle_data(encoded, key).ok()?;
+            let report = crate::battle::report::decrypt_battle_data(encoded, key).ok()?;
             report["battleId"]
                 .as_str()
                 .filter(|id| !id.is_empty())

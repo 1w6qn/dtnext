@@ -430,13 +430,13 @@ fn new_battle(
         id: text(args, "battleId")?.to_owned(),
         mode_id: mode.mode_id.clone(),
         stage_id: stage.to_owned(),
-        login_time: crate::tower::login_time_of(state),
+        login_time: crate::battle::report::login_time_of(state),
         started_at: now,
     })
 }
 
 fn report_matches(battle: &Battle, data: &str) -> bool {
-    crate::tower::decrypt_battle_data(data, battle.login_time)
+    crate::battle::report::decrypt_battle_data(data, battle.login_time)
         .ok()
         .is_some_and(|report| {
             report.get("battleId").and_then(Value::as_str) == Some(&battle.id)

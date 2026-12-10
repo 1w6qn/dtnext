@@ -395,7 +395,7 @@ pub fn execute(
             &stage_id,
             &squad,
             nonce,
-            crate::tower::login_time_of(state),
+            crate::battle::report::login_time_of(state),
         )?,
         Command::BattleEnd {
             data,

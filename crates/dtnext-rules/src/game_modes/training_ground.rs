@@ -12,12 +12,11 @@
 
 use std::collections::BTreeMap;
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine as _;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::battle::report::decrypt_is_cheat;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::{GrantedItem, RuleError};
@@ -182,15 +181,6 @@ fn ensure_object_child<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
     value.get_mut(key).expect("child just ensured")
 }
 
-/// 解密 battleData.isCheat（客户端 encryptIsCheat：battleId 每字节 +7 后 base64）。
-///
-/// 非法 base64 / 非 UTF-8 解回 None（结算按无上下文处理，不抛错）。
-pub fn decrypt_is_cheat(is_cheat: &str) -> Option<String> {
-    let decoded = BASE64.decode(is_cheat.trim()).ok()?;
-    let bytes: Vec<u8> = decoded.iter().map(|value| value.wrapping_sub(7)).collect();
-    String::from_utf8(bytes).ok()
-}
-
 /// 记录战斗凭证（battleStart / 重放共用）。
 fn write_pending(
     state: &mut PlayerState,
@@ -199,7 +189,7 @@ fn write_pending(
     battle_id: &str,
     login_time: Option<i64>,
 ) -> Result<i64, RuleError> {
-    let login_time = login_time.unwrap_or_else(|| crate::tower::login_time_of(state));
+    let login_time = login_time.unwrap_or_else(|| crate::battle::report::login_time_of(state));
     ext_set(
         state,
         &["trainingGround", PENDING_BATTLE],
@@ -284,8 +274,8 @@ pub fn battle_finish(
         .as_ref()
         .and_then(|value| value.get("loginTime"))
         .and_then(Value::as_i64)
-        .unwrap_or_else(|| crate::tower::login_time_of(state));
-    let Ok(report) = crate::tower::decrypt_battle_data(data, login_time) else {
+        .unwrap_or_else(|| crate::battle::report::login_time_of(state));
+    let Ok(report) = crate::battle::report::decrypt_battle_data(data, login_time) else {
         return Ok(TrainingGroundFinish::default());
     };
     let complete_state = report.get("completeState").and_then(Value::as_i64);

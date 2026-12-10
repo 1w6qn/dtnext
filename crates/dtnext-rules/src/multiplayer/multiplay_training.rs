@@ -11,8 +11,8 @@ pub(super) const RECEIPT: &str = "guideReceipt";
 
 pub(super) fn matching_report(record: &Value, encrypted: &str) -> Option<Value> {
     let report =
-        crate::tower::decrypt_battle_data(encrypted, record["loginTime"].as_i64()?).ok()?;
-    let (battle_id, rank, _) = crate::battle::report_fields(&report);
+        crate::battle::report::decrypt_battle_data(encrypted, record["loginTime"].as_i64()?).ok()?;
+    let (battle_id, rank, _) = crate::battle::report::report_fields(&report);
     (record["battleId"].as_str() == Some(battle_id.as_str())
         && (1..=3).contains(&rank)
         && report["stageId"]

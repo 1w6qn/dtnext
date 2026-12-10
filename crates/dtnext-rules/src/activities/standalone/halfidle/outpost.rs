@@ -12,7 +12,7 @@ use super::{
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_reward, RewardBundle};
-use crate::tower::{decrypt_battle_data, login_time_of};
+use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::RuleError;
 
 #[derive(Deserialize, Serialize)]
@@ -256,7 +256,7 @@ pub(super) fn finish(
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report[key].as_bool() == Some(true) || report[key].as_i64().is_some_and(|n| n != 0)
     });
-    let (_, rank, _) = battle::report_fields(&report);
+    let (_, rank, _) = battle::report::report_fields(&report);
     let tutorial = content.constants.str("TutorialStageId") == Some(battle.stage.as_str());
     let clear =
         !aborted && (info.boss_state == 2 || tutorial && info.battle_process == 100 && rank >= 2);
@@ -341,7 +341,7 @@ pub(super) fn finish(
         });
         production::sync_rate(content, progress);
     }
-    battle::merge_activity_battle_stats(&mut report, Some(battle_data));
+    battle::report::merge_activity_battle_stats(&mut report, Some(battle_data));
     let (skills, damage) = actions(package, &battle, &report["battleData"]["stats"]);
     missions::battle_event(
         state,

@@ -14,12 +14,33 @@ struct NativeAssistIdentity<'a> {
     template: &'a str,
 }
 
-pub(in crate::server) async fn resolve_battle_assist(
+/// Legacy assist selection does not require the native snapshot identity.
+/// Quest and campaign share provider lookup without changing their accepted wire shapes.
+pub(in crate::server) async fn resolve_legacy_battle_assist(
     state: &ServerState,
     uid: &str,
     friend: &serde_json::Value,
 ) -> Result<BattleAssist, Response<Full<Bytes>>> {
-    let provider_uid = ["uid", "friendId"]
+    let provider_uid = battle_provider_uid(friend);
+    if let Some(provider) = provider_uid.as_ref() {
+        if provider == uid {
+            return Err(bad_request());
+        }
+        social::social_profiles(state, std::slice::from_ref(provider)).await?;
+    }
+    let provider_is_friend = provider_uid
+        .as_ref()
+        .is_some_and(|provider| state.social().read(|social| social.has_friend(uid, provider)));
+    Ok(BattleAssist {
+        assist_friend: start_battle_assist(friend),
+        provider_uid,
+        provider_is_friend,
+        native_assist: None,
+    })
+}
+
+fn battle_provider_uid(friend: &serde_json::Value) -> Option<String> {
+    ["uid", "friendId"]
         .into_iter()
         .filter_map(|key| friend.get(key))
         .find_map(|value| {
@@ -28,43 +49,60 @@ pub(in crate::server) async fn resolve_battle_assist(
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned)
                 .or_else(|| value.as_u64().map(|id| id.to_string()))
-        });
-    let mut provider_is_friend = false;
-    let mut native_assist = None;
-    let assist_friend = if friend.get("assistSlotIndex").is_some() || friend.get("assistChar").is_some() {
-        use sha2::{Digest, Sha256};
+        })
+}
 
-        let identity = parse_native_assist(uid, friend)?;
-        let stale = match load_assist_snapshot(state, &identity).await {
-            Ok(_) => false,
-            Err(reply) if reply.status() == StatusCode::BAD_REQUEST => true,
-            Err(reply) => return Err(reply),
-        };
-        // 指纹覆盖整个原生快照，包括选中技能/模组；仅原请求可读回回执。
-        let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
-        native_assist = Some(dtnext_shard::NativeQuestAssist {
-            request_key: format!("{:x}", Sha256::digest(request)),
-            stale,
-        });
-        Some(if identity.template.is_empty() { identity.char_id } else { identity.template }.to_owned())
-    } else {
-        if let Some(provider) = provider_uid.as_ref() {
-            if provider == uid {
-                return Err(bad_request());
-            }
-            social::social_profiles(state, std::slice::from_ref(provider)).await?;
-        }
-        start_battle_assist(friend)
-    };
-    if let Some(provider) = provider_uid.as_ref() {
-        provider_is_friend = state.social().read(|social| social.has_friend(uid, provider));
+pub(in crate::server) async fn resolve_battle_assist(
+    state: &ServerState,
+    uid: &str,
+    friend: &serde_json::Value,
+) -> Result<BattleAssist, Response<Full<Bytes>>> {
+    if friend.get("assistSlotIndex").is_none() && friend.get("assistChar").is_none() {
+        return resolve_legacy_battle_assist(state, uid, friend).await;
     }
+    use sha2::{Digest, Sha256};
+
+    let identity = parse_native_assist(uid, friend)?;
+    let stale = match load_assist_snapshot(state, &identity).await {
+        Ok(_) => false,
+        Err(reply) if reply.status() == StatusCode::BAD_REQUEST => true,
+        Err(reply) => return Err(reply),
+    };
+    // Keep the original request fingerprint, including selected skills and modules.
+    let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
+    let native_assist = Some(dtnext_shard::NativeQuestAssist {
+        request_key: format!("{:x}", Sha256::digest(request)),
+        stale,
+    });
+    let provider_uid = battle_provider_uid(friend);
+    let provider_is_friend = provider_uid
+        .as_ref()
+        .is_some_and(|provider| state.social().read(|social| social.has_friend(uid, provider)));
     Ok(BattleAssist {
-        assist_friend,
+        assist_friend: Some(if identity.template.is_empty() {
+            identity.char_id
+        } else {
+            identity.template
+        }.to_owned()),
         provider_uid,
         provider_is_friend,
         native_assist,
     })
+}
+
+/// Assist credit is delivered only after a successful shard reply, never before settlement.
+pub(in crate::server) async fn finish_battle_reply(
+    state: &ServerState,
+    uid: &str,
+    now: i64,
+    out: Option<ShardResult>,
+    status: u16,
+    mode: &'static str,
+) -> Response<Full<Bytes>> {
+    if matches!(&out, Some(Ok(_))) && social::social_drain(state, uid, now).await.is_err() {
+        tracing::warn!(uid, mode, "battle assist credit delivery deferred");
+    }
+    shard_reply(out, status)
 }
 
 pub(in crate::server) async fn resolve_assist_snapshot(

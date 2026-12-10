@@ -29,7 +29,7 @@ pub fn start(
             return Ok(json!({"result": 0, "battleId": pending["battleId"]}));
         }
     }
-    let login_time = crate::tower::login_time_of(state);
+    let login_time = crate::battle::report::login_time_of(state);
     let pending = json!({
         "activityId": activity_id, "versionId": version_id, "stageId": stage_id,
         "modeId": constants["trainingModeId"], "contentHash": data.content_hash,
@@ -60,7 +60,7 @@ pub fn finish(
         .ok_or_else(|| RuleError::bad_request("缺少教程战报"))?;
     let login_time = pending.get("loginTime").and_then(Value::as_i64)
         .ok_or_else(|| RuleError::internal("missing training login time"))?;
-    let report = crate::tower::decrypt_battle_data(encrypted, login_time)
+    let report = crate::battle::report::decrypt_battle_data(encrypted, login_time)
         .map_err(|_| RuleError::bad_request("教程战报解密失败"))?;
     if report.get("battleId").and_then(Value::as_str).filter(|id| !id.is_empty())
         != pending.get("battleId").and_then(Value::as_str)
@@ -115,7 +115,7 @@ fn valid_battle_context(value: Option<&Value>, battle_id: &str) -> bool {
         None | Some(Value::Null) => true,
         Some(Value::String(value)) if value.is_empty() || value == "0" => true,
         Some(Value::String(value)) =>
-            crate::training_ground::decrypt_is_cheat(value).as_deref() == Some(battle_id),
+            crate::battle::report::decrypt_is_cheat(value).as_deref() == Some(battle_id),
         Some(_) => false,
     }
 }

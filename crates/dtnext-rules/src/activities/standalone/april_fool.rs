@@ -295,7 +295,7 @@ fn start(
     if !unlocked(state, package, family, id, stage)? {
         return Err(RuleError::bad_request("关卡尚未解锁"));
     }
-    let login = crate::tower::login_time_of(state);
+    let login = crate::battle::report::login_time_of(state);
     state.set_value(
         &["dnExt", "aprilFool", "pending"],
         json!({
@@ -342,7 +342,7 @@ fn finish(
     let battle_id = text(&pending, "battleId")?;
     let stage_id = text(&pending, "stageId")?;
     let login = integer(&pending, "loginTime")?;
-    let mut report = crate::tower::decrypt_battle_data(data, login)
+    let mut report = crate::battle::report::decrypt_battle_data(data, login)
         .map_err(|_| RuleError::bad_request("无法解密愚人节战报"))?;
     if text(&report, "battleId")? != battle_id
         || report
@@ -356,7 +356,7 @@ fn finish(
     if !(0..=3).contains(&complete) {
         return Err(RuleError::bad_request("无效的通关状态"));
     }
-    crate::battle::merge_activity_battle_stats(&mut report, Some(battle_data));
+    crate::battle::report::merge_activity_battle_stats(&mut report, Some(battle_data));
     if !report["battleData"].is_object() {
         report["battleData"] = json!({});
     }

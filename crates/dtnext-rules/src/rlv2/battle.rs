@@ -778,8 +778,8 @@ pub fn battle_finish_with_data(
     data: &str,
     sky_snapshot: Option<&str>,
 ) -> Result<(BattleOutcome, BattleFinishOutcome), RuleError> {
-    let login_time = crate::tower::login_time_of(state);
-    let report = crate::tower::decrypt_battle_data(data, login_time)
+    let login_time = crate::battle::report::login_time_of(state);
+    let report = crate::battle::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据无效"))?;
     fn counts(
         report: &Value,
