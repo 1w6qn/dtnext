@@ -359,11 +359,17 @@ impl ShopTables {
                 Value::Object(Map::from_iter([("goodList".to_owned(), goods)]))
             }
         };
-        self.apply_list_window(kind, &mut out, now);
+        self.apply_list_window(kind, &mut out, state, now);
         out
     }
 
-    fn apply_list_window(&self, kind: ShopListKind, value: &mut Value, now: i64) {
+    fn apply_list_window(
+        &self,
+        kind: ShopListKind,
+        value: &mut Value,
+        state: &mut PlayerState,
+        now: i64,
+    ) {
         let policy = self
             .schedule
             .as_ref()
@@ -378,8 +384,16 @@ impl ShopTables {
                     .and_then(value_i64)
                     .is_some_and(|end| end > 0 && now > end)
                 {
-                    ensure_array(value, "goodList");
-                    set_field(value, "goodList", json!([]));
+                    let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
+                        return;
+                    };
+                    // The client builds its group views from these rows and subtracts its purchase counts.
+                    for good in goods {
+                        if let Some(id) = good.get("goodId").and_then(Value::as_str) {
+                            let count = bought_count(state, store_key(kind), id);
+                            good["availCount"] = json!(count);
+                        }
+                    }
                 }
             }
             ListWindowPolicy::ActiveGoodList => retain_open_goods(value, now),
@@ -619,6 +633,7 @@ fn load_schedule(src: &dyn BlobSource) -> Result<Option<ShopSchedule>, RuleError
 
 fn default_list_window(kind: ShopListKind) -> ListWindowPolicy {
     match kind {
+        ShopListKind::Low => ListWindowPolicy::ShopEnd,
         ShopListKind::Extra | ShopListKind::Skin | ShopListKind::VoucherSkin => {
             ListWindowPolicy::ActiveGoodList
         }

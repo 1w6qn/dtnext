@@ -8,7 +8,7 @@
 
 | 商店 | 生成/窗口来源 | 列表窗口策略 | 购买与刷新规律 |
 | --- | --- | --- | --- |
-| `LS` 资质凭证 | `LowGoodList.json` 期次快照；整店截止字段 `shopEndTime` | `shop_end`，期次结束后不再下发商品 | 按期次 ID 轮转并清 `info`；周期锚点为 UTC+8 每月 1 日 04:00。商品和价格不会仅凭月份公式推导。 |
+| `LS` 资质凭证 | `LowGoodList.json` 期次快照；整店截止字段 `shopEndTime` | `shop_end`，期次结束后保留分组与商品，剩余库存显示为零 | 按期次 ID 轮转并清 `info`；周期锚点为 UTC+8 每月 1 日 04:00。可购买商品和价格来自当前期次快照。 |
 | `HS` 高级凭证 | `HighGoodList.json` 商品级 `goodStartTime/goodEndTime` | `pass_through`，生成列表时剔除已结束条目，保留未开始商品及窗口字段 | 购买按商品窗口校验；月度只重置指定月商品/阶梯状态，不清常驻皮肤或历史记录。干员合同随标准池变化，当前没有自动生成器。 |
 | `CLASSIC` 通用凭证 | `ClassicGoodList.json` 商品级窗口及 `progressGoodList` | `pass_through`，同高级凭证列表剔除已结束商品 | 月度刷新限定进度项；常驻皮肤购买记录保留。商品轮换仍由配置快照提供。 |
 | `ES` 采购凭证 | `ExtraGoodList.json` 商品级 `goodEndTime` | `active_good_list` | 列表与购买均尊重原始商品窗口；月度仅清特定模组数据块记录。其他信物批次无可信固定周期表。 |
@@ -25,7 +25,7 @@
 ## 配置字段
 
 - `generator`：`snapshot`、`limited_pool`、`scheduled_packages`、`daily_credit_rows`、`voucher_skins`。专用生成器负责在配置快照上叠加卡池/分组/日期派生数据；`LMTGS/GP/SOCIAL/VoucherSkin` 必须使用各自专用生成器，避免列表与购买路径使用不同商品集合。
-- `listWindow`：`pass_through` 保留上游窗口字段；`shop_end` 按 `shopEndTime` 关闭整期商品列表；`active_good_list` 按商品自身窗口筛选；`active_goods_and_groups` 分别按窗口筛选家具商品与分组。
+- `listWindow`：`pass_through` 保留上游窗口字段；`shop_end` 在 `shopEndTime` 后按玩家已购数量返回商品库存，供客户端渲染分组和售罄状态；`active_good_list` 按商品自身窗口筛选；`active_goods_and_groups` 分别按窗口筛选家具商品与分组。
 - 修改列表策略不会改变购买校验、状态重置或价格/奖励。新增窗口类型前，必须先确认其列表与购买语义及时间字段，再扩展枚举和资源形状校验。
 
 ## 证据与限制
