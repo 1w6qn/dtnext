@@ -85,11 +85,9 @@ $voucherSource = if ($VoucherPath) {
 $resourceRoot = Join-Path $repo 'data/resources'
 $useResourceRelease = -not $Package -and (Test-Path -LiteralPath (Join-Path $resourceRoot 'current.json') -PathType Leaf)
 if (-not $Package -and -not $useResourceRelease) {
-    $packages = @(Get-ChildItem -LiteralPath (Join-Path $repo 'data/pkg') -Directory |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') } |
-        Sort-Object LastWriteTime -Descending)
-    if ($packages.Count -eq 0) { throw '没有可用内容包，请指定 Package。' }
-    $Package = $packages[0].FullName
+    . (Join-Path $PSScriptRoot 'lib/desktop/content-package.ps1')
+    $Package = Get-LegacyDesktopContentPackage $repo
+    if (-not $Package) { throw '没有可用内容包，请指定 Package。' }
 }
 $packageConfig = if ($Package) {
     $Package = (Resolve-Path -LiteralPath $Package).Path

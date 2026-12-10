@@ -109,8 +109,7 @@ struct MatrixListArgs {
 }
 
 fn matrix_list(args: MatrixListArgs) -> Result<ExitCode> {
-    let path = input::package_path(args.package.as_deref())?;
-    let pkg = dtnext_data::Package::open_tables(path, &[matrix::TABLE])?;
+    let pkg = input::package_tables(args.package.as_deref(), &[matrix::TABLE])?;
     let stages: Vec<_> = matrix::stages(&pkg)?
         .iter()
         .map(|stage| stage.inventory(args.score))

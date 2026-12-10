@@ -87,7 +87,7 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
     }
 
     let missing = expected.saturating_sub(manifest.tables.len());
-    dtnext_log::diagnostic!(
+    let summary = format!(
         "verify: tables_ok={} tables_bad={} tables_present={} expected={} missing={} indexes_ok={}",
         ok,
         bad,
@@ -96,6 +96,13 @@ pub(crate) fn verify(package: &Path) -> Result<()> {
         missing,
         index_ok
     );
+    if bad > 0 {
+        dtnext_log::error!("{summary}");
+    } else if missing > 0 {
+        dtnext_log::warn!("{summary}");
+    } else {
+        dtnext_log::info!("{summary}");
+    }
     if bad > 0 {
         bail!("package verification failed: {bad} table(s) invalid");
     }

@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::update::installed::ResourcePaths;
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
@@ -106,32 +107,24 @@ fn anonymous(name: &str) -> Option<&str> {
 
 impl Inventory {
     fn open(game: &Path) -> Result<Self> {
-        let root = game.canonicalize().context("找不到游戏安装目录")?;
-        ensure!(
-            root.join("Arknights.exe").is_file(),
-            "请选择包含 Arknights.exe 的游戏安装目录"
-        );
-        let base = root.join("Arknights_Data/StreamingAssets/AB/Windows");
-        let hot = root.join("Arknights_Data/PersistentData/Bundles");
+        let paths = ResourcePaths::open(game)?;
+        let root = paths.root.clone();
+        let base = &paths.factory;
+        let hot = &paths.hot;
         let base_path = base.join("hot_update_list.json");
-        let hot_path = hot.join("hot_update_list.json");
         let base_bytes =
             read_local(&root, &base_path, MAX_MANIFEST).context("无法读取游戏安装资源清单")?;
         let factory: Manifest =
             dtnext_json::from_slice(&base_bytes).context("游戏安装资源清单格式无效")?;
-        let (manifest_path, manifest_bytes, hot_manifest) = match hot_path.symlink_metadata()
-        {
-            Ok(_) => {
+        let (manifest_path, manifest_bytes, hot_manifest) = match paths.hot_manifest()? {
+            Some(hot_path) => {
                 let bytes =
                     read_local(&root, &hot_path, MAX_MANIFEST).context("无法读取热更新资源清单")?;
                 let list: Manifest =
                     dtnext_json::from_slice(&bytes).context("热更新资源清单格式无效")?;
                 (hot_path, bytes, Some(list))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (base_path, base_bytes, None)
-            }
-            Err(error) => return Err(error.into()),
+            None => (base_path, base_bytes, None),
         };
         let prefer_hot = hot_manifest.is_some();
         let active = hot_manifest.as_ref().unwrap_or(&factory);

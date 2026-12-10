@@ -1,5 +1,5 @@
 //! 不可变资源发布。current.json 只保存 release.json 的 SHA-256，校验后才供启动使用。
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -343,9 +343,7 @@ impl OpenedRelease {
     }
 
     pub fn open(root: &Path, id: &str) -> Result<Self> {
-        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
-            bail!("invalid resource release id");
-        }
+        validate_release_id(id)?;
         open_release_dir(root.join("releases").join(id), id)
     }
 }
@@ -432,27 +430,63 @@ fn verify_release_files(root: &Path, files: &BTreeMap<String, String>) -> Result
     }
 }
 
-fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
-    let bytes = fs::read(root.join("release.json"))?;
-    if sha256(&bytes) != id {
+fn validate_release_id(id: &str) -> Result<()> {
+    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        bail!("invalid resource release id");
+    }
+    Ok(())
+}
+
+/// Read a bounded, hash-addressed descriptor for discovery. This does not
+/// verify files named in the manifest; use OpenedRelease before runtime use.
+pub fn read_release_manifest(entry: &Path, id: &str) -> Result<Manifest> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+    let mut bytes = Vec::new();
+    let path = entry.join("release.json");
+    fs::File::open(&path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .with_context(|| format!("read resource release manifest {}", path.display()))?;
+    anyhow::ensure!(bytes.len() as u64 <= MAX_BYTES, "resource release manifest too large");
+    parse_release_manifest(&bytes, id)
+}
+
+/// Validate a descriptor already read by the caller without hashing referenced artifacts.
+pub fn parse_release_manifest(bytes: &[u8], id: &str) -> Result<Manifest> {
+    validate_release_id(id)?;
+    if sha256(bytes) != id {
         bail!("resource release manifest hash mismatch");
     }
-    let manifest: Manifest = dtnext_json::from_slice(&bytes)?;
+    let manifest: Manifest = dtnext_json::from_slice(bytes)?;
     if manifest.format_version != 1 || manifest.files.is_empty() {
         bail!("unsupported or empty resource release");
     }
-    verify_release_files(&root, &manifest.files)?;
-    let package = if let Some(package) = &manifest.package {
+    for name in manifest.files.keys() {
+        safe_relative(name)?;
+    }
+    if let Some(package) = &manifest.package {
         safe_relative(package)?;
-        if !manifest
-            .files
-            .contains_key(&format!("{package}/manifest.json"))
-            || !manifest
-                .files
-                .contains_key(&format!("{package}/schema.json"))
+        if !manifest.files.contains_key(&format!("{package}/manifest.json"))
+            || !manifest.files.contains_key(&format!("{package}/schema.json"))
         {
             bail!("resource package missing manifest/schema");
         }
+    }
+    let mut keys = BTreeSet::new();
+    for key in &manifest.config_keys {
+        validate_key(key)?;
+        if !keys.insert(key) || !manifest.files.contains_key(&format!("configs/{key}")) {
+            bail!("missing or duplicate resource config: {key}");
+        }
+    }
+    Ok(manifest)
+}
+
+fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
+    let manifest = parse_release_manifest(&fs::read(root.join("release.json"))?, id)?;
+    verify_release_files(&root, &manifest.files)?;
+    let package = if let Some(package) = &manifest.package {
         let package_manifest = crate::manifest::PackageManifest::load(&root.join(package))?;
         let mut references = vec![package_manifest.schema_file()];
         for table in &package_manifest.tables {
@@ -474,12 +508,7 @@ fn open_release_dir(root: PathBuf, id: &str) -> Result<OpenedRelease> {
     };
     let mut configs = BTreeMap::new();
     for key in &manifest.config_keys {
-        validate_key(key)?;
-        let name = format!("configs/{key}");
-        if !manifest.files.contains_key(&name) || configs.contains_key(key) {
-            bail!("missing or duplicate resource config: {key}");
-        }
-        let bytes = fs::read(root.join(name))?;
+        let bytes = fs::read(root.join(format!("configs/{key}")))?;
         let value: serde_json::Value = dtnext_json::from_slice(&bytes)?;
         validate_config(key, &value)?;
         configs.insert(key.clone(), bytes);

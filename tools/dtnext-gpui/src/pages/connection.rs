@@ -24,6 +24,7 @@ struct Client {
     version: Option<String>,
     version_message: Option<String>,
     resource_version: Option<String>,
+    resource_version_message: Option<String>,
     bridge_status: Bridge,
     running: bool,
     pid: Option<u32>,

@@ -48,6 +48,19 @@ enum Cmd {
         #[arg(long, default_value = "config/resources.toml")]
         config: PathBuf,
     },
+    /// Read the active installed Windows resource version without modifying the client.
+    InspectInstalled {
+        #[arg(long)]
+        game_dir: PathBuf,
+    },
+    /// Verify a local release and print its identity and package path as JSON.
+    InspectRelease {
+        #[arg(long)]
+        root: PathBuf,
+        /// Select a named release instead of current. If current is absent, print null.
+        #[arg(long)]
+        release: Option<String>,
+    },
     /// 生成并校验独立候选，不改 current.json；stdout 为 JSON。
     Prepare {
         #[arg(long, default_value = "config/resources.toml")]
@@ -118,6 +131,8 @@ fn main_inner() -> Result<()> {
         Cmd::Update { config, watch } => update::run(&config, watch),
         Cmd::Official { command } => official::run(command),
         Cmd::CheckConfig { config } => update::check_config(&config),
+        Cmd::InspectInstalled { game_dir } => update::inspect_installed(&game_dir),
+        Cmd::InspectRelease { root, release } => update::inspect_release(&root, release.as_deref()),
         Cmd::Prepare {
             config,
             expect_res_version,

@@ -62,12 +62,7 @@ fn matching_installed(
     }
     for path in paths {
         let Some(id) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) { continue }
-        let text = match installed::read_file(&path.join("release.json"), 2 * 1024 * 1024) {
-            Ok(text) => text,
-            Err(_) => continue,
-        };
-        let Ok(manifest) = dtnext_json::from_slice::<Manifest>(&text) else { continue };
+        let Ok(manifest) = resources::read_release_manifest(&path, id) else { continue };
         if manifest.client_version.as_deref() == game.version["clientVersion"].as_str()
             && manifest.res_version.as_deref() == game.version["resVersion"].as_str()
             && manifest.files.get("hot_update_list.json") == Some(&hot_hash)
@@ -175,7 +170,10 @@ fn stage_package(
                 package.file_name().unwrap().to_string_lossy()
             ));
         } else {
-            dtnext_log::diagnostic!("excel: unchanged res_version={res}; reused verified package");
+            let package = stage.join(manifest.package.as_deref().context("missing reused package")?);
+            check_complete_package(&package)?;
+            crate::package::verify(&package)?;
+            dtnext_log::info!("excel: unchanged res_version={res}; reused verified package");
         }
         manifest.res_version = Some(res.into());
         manifest.client_version = version["clientVersion"].as_str().map(str::to_owned);

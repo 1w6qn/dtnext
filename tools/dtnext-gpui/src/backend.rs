@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use dtnext_data::resources::{self, Manifest};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 #[cfg(windows)]
@@ -20,16 +20,6 @@ pub struct Release {
     pub package: PathBuf,
     pub group: String,
     pub directory: PathBuf,
-}
-#[derive(Deserialize)]
-struct Manifest {
-    format_version: u32,
-    config_keys: Vec<String>,
-    package: String,
-    client_version: String,
-    res_version: String,
-    #[serde(default)]
-    files: std::collections::BTreeMap<String, String>,
 }
 pub struct Releases {
     pub all: Vec<Release>,
@@ -150,32 +140,40 @@ pub fn releases(root: &Path) -> Result<Releases> {
 
 fn read_release(entry: &Path, id: &str) -> Result<Release> {
     ensure!(entry.symlink_metadata()?.file_type().is_dir());
-    let bytes = read_limit(&entry.join("release.json"), 2 * 1024 * 1024)?;
-    ensure!(format!("{:x}", Sha256::digest(&bytes)) == id);
-    let m: Manifest = dtnext_json::from_slice(&bytes)?;
-    ensure!(m.format_version == 1);
-    ensure!(m.package.strip_prefix("pkg/").is_some_and(hex64));
+    let manifest_path = entry.join("release.json");
+    ensure!(manifest_path.canonicalize()? == manifest_path);
+    let manifest = resources::read_release_manifest(entry, id)?;
+    ensure!(manifest.files.contains_key("hot_update_list.json"));
+    let package = manifest
+        .package
+        .as_deref()
+        .filter(|path| path.strip_prefix("pkg/").is_some_and(hex64))
+        .context("发行不包含完整内容包")?;
+    let assets = manifest.res_version.context("发行缺少资源版本")?;
+    let client = manifest.client_version.context("发行缺少客户端版本")?;
     ensure!(
-        (1..=80).contains(&m.res_version.len())
-            && m.res_version
+        (1..=96).contains(&assets.len())
+            && assets
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     );
     ensure!(
-        m.client_version.contains('.')
-            && m.client_version
+        client.contains('.')
+            && client
                 .split('.')
                 .all(|part| !part.is_empty() && part.bytes().all(|x| x.is_ascii_digit()))
     );
-    let package = entry.join(&m.package).canonicalize()?;
-    ensure!(package.starts_with(entry) && package.join("manifest.json").is_file());
-    ensure!(entry.join("hot_update_list.json").is_file());
+    let expected_package = entry.join(package);
+    let package = expected_package.canonicalize()?;
+    ensure!(package == expected_package && package.join("manifest.json").is_file());
+    let hotlist = entry.join("hot_update_list.json");
+    ensure!(hotlist.canonicalize()? == hotlist && hotlist.is_file());
     Ok(Release {
         group: id.to_owned(),
         directory: entry.to_owned(),
         id: id.to_owned(),
-        client: m.client_version,
-        assets: m.res_version,
+        client,
+        assets,
         package,
     })
 }
@@ -186,13 +184,10 @@ fn same_version(a: &Release, b: &Release) -> bool {
 
 fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
     let (ra, rb) = (&a.directory, &b.directory);
-    let manifest = |root: &Path| -> Result<Manifest> {
-        Ok(dtnext_json::from_slice(&read_limit(
-            &root.join("release.json"),
-            2 * 1024 * 1024,
-        )?)?)
-    };
-    let (a, b) = (manifest(ra)?, manifest(rb)?);
+    let (a, b) = (
+        resources::read_release_manifest(ra, &a.id)?,
+        resources::read_release_manifest(rb, &b.id)?,
+    );
     let keys = |manifest: &Manifest| {
         manifest
             .config_keys
@@ -270,11 +265,19 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         "资源目录指向其他位置"
     );
     let index = releases(root)?;
-    if let Some(existing) = index.all.iter().find(|existing| {
-        existing.id == id
-            || (same_version(existing, &row) && equivalent_release(existing, &row).unwrap_or(false))
-    }) {
-        return Ok(existing.id.clone());
+    for existing in &index.all {
+        if existing.id == id {
+            resources::verify_release_dir(existing.directory.clone(), id)?;
+            resources::verify_release_dir(source.to_owned(), id)?;
+            return Ok(existing.id.clone());
+        }
+        if same_version(existing, &row)
+            && equivalent_release(existing, &row).unwrap_or(false)
+            && resources::verify_release_dir(existing.directory.clone(), &existing.id).is_ok()
+        {
+            resources::verify_release_dir(source.to_owned(), id)?;
+            return Ok(existing.id.clone());
+        }
     }
     let manifest_path = source.join("release.json");
     ensure!(
@@ -282,7 +285,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         "发布清单不在原目录"
     );
     let bytes = read_limit(&manifest_path, 2 * 1024 * 1024)?;
-    let manifest: Manifest = dtnext_json::from_slice(&bytes)?;
+    let manifest = resources::parse_release_manifest(&bytes, id)?;
     ensure!(
         (1..=20_000).contains(&manifest.files.len()),
         "发布文件数无效"
@@ -294,7 +297,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         let mut remainder = 4 * 1024 * 1024 * 1024_u64;
         for (entry, hash) in manifest.files {
             ensure!(hex64(&hash), "发布文件摘要无效：{entry}");
-            let rel = dtnext_data::resources::safe_relative(&entry)?;
+            let rel = resources::safe_relative(&entry)?;
             ensure!(entry != "release.json", "发布文件不能覆盖清单");
             let from = source.join(rel);
             ensure!(
@@ -320,7 +323,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
             remainder -= size;
         }
         fs::write(stage.join("release.json"), &bytes)?;
-        dtnext_data::resources::verify_release_dir(stage.clone(), id)?;
+        resources::verify_release_dir(stage.clone(), id)?;
         let target = releases_dir.join(id);
         ensure!(!target.try_exists()?, "此指纹目录已存在，未覆盖任何文件");
         fs::rename(&stage, target)?;
