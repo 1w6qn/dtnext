@@ -3109,7 +3109,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #13：/retro/getRetroTrailReward（准备态校验、版本化 WAL 与原子发奖；WAL op=118）。
     fn retro_trail_reward(
         &mut self,
         uid: &str,
@@ -3125,24 +3124,28 @@ impl ShardWorker {
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
-                let items = dtnext_rules::retro_trail_reward(
+                let outcome = dtnext_rules::retro_trail_reward(
                     &mut player.player,
                     package,
                     now,
                     retro_id,
                     reward_id,
-                )
-                .map_err(ShardError::from)?;
+                )?;
                 tracing::info!(
                     retro_id,
                     reward_id,
-                    items = items.len(),
+                    items = outcome.items.len(),
                     "getRetroTrailReward"
                 );
-                let js = Self::granted_items_json(&items)?;
+                let items = Self::granted_items_json(&outcome.items)?;
+                let push = activities::push::append_encoded(None, outcome.push_messages)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply {
-                    bytes: Bytes::from(response::retro_trail_reward_body(&js, part.as_bytes())),
+                    bytes: Bytes::from(response::retro_trail_reward_body(
+                        &items,
+                        push.as_deref(),
+                        part.as_bytes(),
+                    )),
                     gzip: false,
                 })
             },

@@ -100,7 +100,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 ## 大厅、基建、成长与系统的 PushMessage（PC 2.7.91）
 
-这组 27 类消息不是奖励源；客户端状态和奖励仍由各业务提交。账号同步和推送轮询复用状态观察及待发事件，首次安装只给旧的解锁状态建基准。业务新产生的待发事件与状态一起持久化，发送时原子取出，重试或重启不会补发已消费的事件。
+这组 27 类消息由各业务的状态变化触发。能随当次响应发送的消息直接返回。账号同步和推送轮询复用状态观察及待发事件，首次安装只给旧的解锁状态建基准。待发事件与业务状态一起持久化，发送时原子取出，重试或重启不会补发已消费的事件。
 
 | 类型 | 触发方式 |
 | --- | --- |
@@ -108,7 +108,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 | `unlockCharTemplate`、`specialStageUnlock` | 已持有干员的新职业形态满足内容表条件；EP16/EP17 支线剧情首次满足开放条件。 |
 | `crisisV2UnlockExRune`、`unlockNewLowShopGroup` | 危机合约 V2 常驻图新增已解锁额外槽，按其来源临时图分组；资质凭证实际消费达到新档位，不把换月当作解锁。 |
 | `additionalMissionComplate`、`hideStageMission` | EP12 区域记录识别对应三星关卡的暗探到达事件；绿野幻梦的已实现隐藏使命按真实战报首次完成的索引发送。 |
-| `extendMonthlySub`、`itemDestroyed` | 已生效月卡续期的发货提交；回溯奖励中满潜干员的私人信件确实不入库时发送。普通信物消费不发销毁提示。 |
+| `extendMonthlySub`、`itemDestroyed` | 已生效月卡续期的发货提交；领取满潜干员的私人信件时立即自动启封，由 `/retro/getRetroTrailReward` 或 `/storyreview/trailReward` 的当次响应携带销毁提示。[PRTS 私人信件说明](https://prts.wiki/w/格拉尼的私人信件) |
 | `apSupplyAutoUse` | 内容包中标为有时限的药剂实际到期并从库存移除，理智最多补到内容包上限。 |
 | `flushAlerts` | 配置了有效的新系统跑马灯才发送，`data` 是内层 JSON 字符串。 |
 
