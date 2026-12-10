@@ -2370,97 +2370,6 @@ impl ShardRequest {
                 let out = worker.shop_check_forbidden(&uid);
                 let _ = reply.send(out);
             }
-            ShardRequest::ShopBuyGood {
-                uid,
-                now,
-                kind,
-                good_id,
-                count,
-                reply,
-            } => {
-                let out = worker.shop_buy_good(&uid, now, &kind, &good_id, count);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuyCashGood {
-                uid,
-                now,
-                good_id,
-                reply,
-            } => {
-                let out = worker.shop_buy_cash_good(&uid, now, &good_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuyFurniGood {
-                uid,
-                now,
-                good_id,
-                buy_count,
-                cost_type,
-                reply,
-            } => {
-                let out = worker.shop_buy_furni_good(
-                    &uid,
-                    now,
-                    &good_id,
-                    buy_count,
-                    cost_type.as_deref(),
-                );
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuyFurniGroup {
-                uid,
-                now,
-                group_id,
-                goods,
-                cost_type,
-                reply,
-            } => {
-                let out = worker.shop_buy_furni_group(
-                    &uid,
-                    now,
-                    group_id.as_deref(),
-                    &goods,
-                    cost_type.as_deref(),
-                );
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuySkinGood {
-                uid,
-                now,
-                good_id,
-                reply,
-            } => {
-                let out = worker.shop_buy_skin_good(&uid, now, &good_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuyGachaSkinGood {
-                uid,
-                now,
-                good_id,
-                reply,
-            } => {
-                let out = worker.shop_buy_gacha_skin_good(&uid, now, &good_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuyGpGood {
-                uid,
-                now,
-                good_id,
-                reply,
-            } => {
-                let out = worker.shop_buy_gp_good(&uid, now, &good_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::ShopBuyGpGoodWithTicket {
-                uid,
-                now,
-                good_id,
-                ticket_id,
-                reply,
-            } => {
-                let out = worker.shop_buy_gp_good_with_ticket(&uid, now, &good_id, &ticket_id);
-                let _ = reply.send(out);
-            }
             ShardRequest::ShopDecomposePotential {
                 uid,
                 now,
@@ -2724,17 +2633,6 @@ impl ShardRequest {
                 reply,
             } => {
                 let out = worker.template_shop_get_good_list(&uid, now, &shop_id);
-                let _ = reply.send(out);
-            }
-            ShardRequest::TemplateShopBuyGood {
-                uid,
-                now,
-                shop_id,
-                good_id,
-                count,
-                reply,
-            } => {
-                let out = worker.template_shop_buy_good(&uid, now, &shop_id, &good_id, count);
                 let _ = reply.send(out);
             }
             ShardRequest::ExternalPay { now, command, reply } => {

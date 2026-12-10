@@ -18,7 +18,7 @@
 //!   无活动映射的店使用目录窗口。
 //! - 离解复合缺外置货单时按公开活动货单补齐；三期主线活动商店按来源期限发小样。
 //! - 先在隔离状态完成校验、精确计价和严格发奖；缺少定义或期限的奖励拒绝整单。
-//!   分片编码响应并成功追加 shopVersion:2 结果收据后提交，恢复不重算奖励或勋章。
+//!   分片提交实际变更，恢复不重算奖励或勋章。
 
 mod act13side;
 mod act19side;
@@ -45,7 +45,7 @@ use crate::act27side::event as volcano_event;
 use crate::act42side::economy as act42side_economy;
 use crate::blob_source::{BlobSource, DirSource};
 use crate::grant::RewardBundle;
-use crate::RuleError;
+use crate::{PlayerEdit, RuleError};
 
 mod casimir;
 
@@ -359,45 +359,37 @@ fn shop_entry<'a>(root: &'a mut Value, shop_id: &str) -> &'a mut Map<String, Val
     entry
 }
 
-/// 购买结果；拒绝由分片转换为客户端可识别的 HTTP 错误。
 #[derive(Debug, Clone)]
-pub struct BuyOutcome {
-    pub applied: bool,
-    /// 原生 RewardItemModel，干员奖励包含同一次发放产生的 charGet。
-    pub items: Vec<Value>,
-    pub price: i64,
+pub struct TemplateShopPurchase {
+    pub shop_id: String,
+    pub good_id: String,
+    pub count: i64,
 }
 
-impl BuyOutcome {
-    fn rejected() -> Self {
-        Self {
-            applied: false,
-            items: Vec::new(),
-            price: 0,
-        }
-    }
+#[derive(Debug, Clone)]
+pub struct BuyOutcome {
+    /// 原生 RewardItemModel，干员奖励包含同一次发放产生的 charGet。
+    pub items: Vec<Value>,
+}
+
+fn purchase_rejected() -> RuleError {
+    RuleError::bad_request("模板商店商品不可购买、已售罄或余额不足")
+}
+
+pub fn purchase_template_shop_good(
+    player: PlayerEdit<'_>,
+    package: Option<&Package>,
+    tables: &TemplateShopTables,
+    now: i64,
+    purchase: &TemplateShopPurchase,
+) -> Result<BuyOutcome, RuleError> {
+    tables.buy_good(
+        player.state, package, now, &purchase.shop_id, &purchase.good_id, purchase.count,
+    )
 }
 
 impl TemplateShopTables {
-    /// 校验、扣费、发奖在隔离状态中完成，任一步失败都不发布部分变更。
-    pub fn buy_good(
-        &self,
-        state: &mut PlayerState,
-        package: Option<&Package>,
-        now: i64,
-        shop_id: &str,
-        good_id: &str,
-        count: i64,
-    ) -> Result<BuyOutcome, RuleError> {
-        let mut prepared = state.fork();
-        let outcome = self.buy_good_inner(&mut prepared, package, now, shop_id, good_id, count)?;
-        if outcome.applied {
-            *state = prepared;
-        }
-        Ok(outcome)
-    }
-
-    fn buy_good_inner(
+    fn buy_good(
         &self,
         state: &mut PlayerState,
         package: Option<&Package>,
@@ -407,37 +399,37 @@ impl TemplateShopTables {
         count: i64,
     ) -> Result<BuyOutcome, RuleError> {
         if !(1..=i64::from(i32::MAX)).contains(&count) {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         if matches!(shop_id, volcano_event::ORIGINAL_SHOP | volcano_event::RERUN_SHOP)
             && !volcano_event::entered(state)
         {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         if matches!(shop_id, act19side::ORIGINAL_SHOP | act19side::RERUN_SHOP)
             && !crate::act19side::entered(state)
         {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         let Some(shop) = self.shops.get(shop_id) else {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         };
         if !shop_open(shop_id, shop, package, now) {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         let act9d0_edition = package.and_then(|package| {
             Some((package, crate::act9d0::edition_for_shop(package, shop_id, now)?))
         });
         if act9d0_edition.is_some_and(|(package, id)| !crate::act9d0::entered(state, package, id)) {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         let mainss_rewards = mainss::ShopRewards::for_shop(shop_id);
         if mainss_rewards.is_some() {
             let Some(package) = package else {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             };
             if !crate::mainss::sync_shop(state, package, now, shop_id)? {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
         }
         if let Some((edition, _, _)) = act46side::CURRENCIES
@@ -451,13 +443,13 @@ impl TemplateShopTables {
                     .unwrap_or_default()
                     < 2
             {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
             crate::grant::sync_act46_currency(state, edition)?;
         }
         let story_shop = match package {
             Some(package) => match crate::story_collection::prepare_shop(state, package, shop_id, now)? {
-                Some(false) => return Ok(BuyOutcome::rejected()),
+                Some(false) => return Err(purchase_rejected()),
                 Some(true) => shop_id.strip_prefix("shop_"),
                 None => None,
             },
@@ -465,10 +457,10 @@ impl TemplateShopTables {
         };
         if shop_id == crate::act32side::SHOP {
             let Some(package) = package.filter(|package| crate::act32side::rewarding(package, now)) else {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             };
             if !crate::act32side::unlocked(state) {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
             crate::act32side::sync_currency(state, package, now)?;
         }
@@ -479,7 +471,7 @@ impl TemplateShopTables {
                     crate::act38side::edition_at(package, now, true) == Some(edition)
                 })
             {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
         }
         use crate::act21side::economy::{ORIGINAL_SHOP, RERUN_SHOP};
@@ -503,13 +495,13 @@ impl TemplateShopTables {
             .unwrap_or_default()
             < 2
         {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         if shop_id == crate::act36side::SHOP
             && (!package.is_some_and(|package| crate::act36side::rewarding(package, now))
                 || !crate::act36side::entered(state))
         {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         if shop_id == crate::act36side::SHOP {
             crate::act36side::sync_coin(state)?;
@@ -518,7 +510,7 @@ impl TemplateShopTables {
             if !package.is_some_and(|package| crate::arkodc::rewarding(package, now))
                 || !crate::arkodc::entered(state)
             {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
             crate::arkodc::WALLET.credit(state, 0)?;
         }
@@ -526,7 +518,7 @@ impl TemplateShopTables {
             if !package.is_some_and(|package| crate::act54side::rewarding(package, now))
                 || !crate::act54side::entered(state)
             {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
             crate::act54side::WALLET.credit(state, 0)?;
         }
@@ -534,12 +526,12 @@ impl TemplateShopTables {
             if !package.is_some_and(|package| crate::act55side::rewarding(package, now))
                 || !crate::act55side::entered(state)
             {
-                return Ok(BuyOutcome::rejected());
+                return Err(purchase_rejected());
             }
             crate::act55side::WALLET.credit(state, 0)?;
         }
         let Some((group_id, group, good)) = find_good(shop, good_id) else {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         };
         if shop_id == crate::activity_checkin::year5::SHOP_ID {
             crate::activity_checkin::year5::refresh(state, crate::activity_checkin::year5::ID)?;
@@ -560,7 +552,7 @@ impl TemplateShopTables {
         }
         let entry = shop_entry(&mut root, shop_id);
         if !group_unlocked(entry, shop, group_id, now) {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         }
         let currency = crate::act44side::currency_for_shop(shop_id);
         let mut mirrors = Vec::new();
@@ -588,7 +580,7 @@ impl TemplateShopTables {
             Some("PROGRESS") => {
                 // 原生阶梯详情每次只购买一档；info 不记录阶梯次数。
                 if count != 1 {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 }
                 let progress_id = good
                     .get("progressGoodId")
@@ -613,7 +605,7 @@ impl TemplateShopTables {
                 }
                 let (mut order, consumed) = progress_state(entry, progress_id);
                 if consumed != 0 {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 }
                 if firework_edition == Some(crate::act38side::ORIGINAL)
                     && progress_id == act38side::ERATO_PROGRESS
@@ -636,7 +628,7 @@ impl TemplateShopTables {
                     .iter()
                     .find(|tier| tier.get("order").and_then(Value::as_i64) == Some(order))
                 else {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 };
                 let next_order = orders
                     .range((std::ops::Bound::Excluded(order), std::ops::Bound::Unbounded))
@@ -663,17 +655,17 @@ impl TemplateShopTables {
                     .checked_add(count)
                     .filter(|total| bought >= 0 && *total <= i64::from(i32::MAX))
                 else {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 };
                 let avail = good
                     .get("availCount")
                     .and_then(Value::as_i64)
                     .ok_or_else(|| RuleError::internal("模板商店限购配置缺失"))?;
                 if avail > 0 && total > avail {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 }
                 let Some(price) = configured_price(good)?.checked_mul(count) else {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 };
                 let mut reward = item_bundle(
                     good.get("item")
@@ -683,7 +675,7 @@ impl TemplateShopTables {
                     .as_ref()
                     .is_some_and(|shop| shop.owned(state, &reward))
                 {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 }
                 if shop_id == act42side_economy::ORIGINAL_SHOP
                     && reward.item_type == "CHAR_SKIN"
@@ -692,7 +684,7 @@ impl TemplateShopTables {
                         .is_some_and(|owned| owned > 0)
 
                 {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 }
                 if (matches!(shop_id, act44side::ORIGINAL_SHOP | crate::arkodc::SHOP_ID | crate::act55side::SHOP)
                     || (firework_edition == Some(crate::act38side::ORIGINAL)
@@ -704,14 +696,14 @@ impl TemplateShopTables {
                             .unwrap_or_default()
                             > 0)
                 {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 }
                 let Some(amount) = reward
                     .count
                     .checked_mul(count)
                     .filter(|n| *n <= i64::from(i32::MAX))
                 else {
-                    return Ok(BuyOutcome::rejected());
+                    return Err(purchase_rejected());
                 };
                 let conversion = if shop_id == ACT12_RERUN_SHOP_ID && reward.item_type == "FURN" {
                     self.act12sre_furniture_conversion(&root, package, &reward, bought, amount)?
@@ -731,7 +723,7 @@ impl TemplateShopTables {
             _ => return Err(RuleError::internal("模板商店商品类型无效")),
         };
         let Some(remaining) = coin.checked_sub(price).filter(|coin| *coin >= 0) else {
-            return Ok(BuyOutcome::rejected());
+            return Err(purchase_rejected());
         };
         if let [reward] = rewards.as_slice() {
             if reward.item_type == "FURN"
@@ -887,11 +879,7 @@ impl TemplateShopTables {
         if let (Some(package), Some(activity_id)) = (package, story_shop) {
             crate::medal_progress::settle_ungrouped_activity_medals(state, package, now, activity_id)?;
         }
-        Ok(BuyOutcome {
-            applied: true,
-            items,
-            price,
-        })
+        Ok(BuyOutcome { items })
     }
 
     fn act12sre_furniture_conversion(

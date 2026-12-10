@@ -409,7 +409,7 @@ impl ShardWorker {
         now: i64,
         good_id: &str,
         cash: bool,
-    ) -> ShardResult {
+    ) -> Result<(dtnext_rules::BuyOutcome, String), ShardError> {
         let prefix = if cash { "CS_" } else { "GP_" };
         if !good_id.starts_with(prefix) {
             return Err(RuleError::bad_request("商品与直购入口不匹配").into());
@@ -441,8 +441,12 @@ impl ShardWorker {
         if outcome.result != 0 {
             return Err(RuleError::bad_request("已付款订单暂未发货，请稍后确认").into());
         }
-        let items = Self::granted_items_json(&outcome.items)?;
-        Self::tower_bytes(response::shop_buy_cash_good_body(&items, part.as_bytes()))
+        let purchase = dtnext_rules::BuyOutcome {
+            accepted: true,
+            items: outcome.items,
+            skin_id: None,
+        };
+        Ok((purchase, part))
     }
 }
 

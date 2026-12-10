@@ -2049,69 +2049,6 @@ pub enum ShardRequest {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #19：/shop/buy*Good 同构商店购买（WAL op 由 kind 决定：146..153）。
-    ShopBuyGood {
-        uid: String,
-        now: i64,
-        kind: String,
-        good_id: String,
-        count: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buyCashGood（WAL op=154；默认开关关闭时业务拒绝）。
-    ShopBuyCashGood {
-        uid: String,
-        now: i64,
-        good_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buyFurniGood（WAL op=155）。
-    ShopBuyFurniGood {
-        uid: String,
-        now: i64,
-        good_id: String,
-        buy_count: i64,
-        cost_type: Option<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buyFurniGroup（WAL op=156；全成或全败）。
-    ShopBuyFurniGroup {
-        uid: String,
-        now: i64,
-        group_id: Option<String>,
-        goods: serde_json::Value,
-        cost_type: Option<String>,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buySkinGood（WAL op=157；响应只有 delta）。
-    ShopBuySkinGood {
-        uid: String,
-        now: i64,
-        good_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buyGachaSkinGood（WAL op=158；无盲盒数据时业务拒绝）。
-    ShopBuyGachaSkinGood {
-        uid: String,
-        now: i64,
-        good_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buyGPGood（WAL op=159；默认开关关闭时业务拒绝）。
-    ShopBuyGpGood {
-        uid: String,
-        now: i64,
-        good_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
-    /// 模块 #19：/shop/buyGPGoodWithTicket（WAL op=160）。
-    ShopBuyGpGoodWithTicket {
-        uid: String,
-        now: i64,
-        good_id: String,
-        ticket_id: String,
-        reply: oneshot::Sender<ShardResult>,
-    },
     /// 模块 #19：/shop/decomposePotentialItem|decomposeClassicPotentialItem（WAL op=161/162）。
     ShopDecomposePotential {
         uid: String,
@@ -2327,16 +2264,6 @@ pub enum ShardRequest {
         shop_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 模块 #23：/templateShop/buyGood（WAL op=190）。
-    TemplateShopBuyGood {
-        uid: String,
-        now: i64,
-        shop_id: String,
-        good_id: String,
-        count: i64,
-        reply: oneshot::Sender<ShardResult>,
-    },
-
     ExternalPay {
         now: i64,
         command: crate::ExternalPayCommand,
@@ -2608,14 +2535,12 @@ impl ShardRequest {
             DepotUseFullPotential, DepotUseOptionVoucher, TowerCreateGame, TowerInitGodCard,
             TowerInitGame, TowerInitCard, TowerBattleStart, TowerBattleFinish, TowerRecruit,
             TowerChooseSubGodCard, TowerSettleGame, TowerLayerReward, TowerSeasonMissionAward,
-            TowerSweepGame, ShopList, ShopBuyGood, ShopBuyCashGood, ShopBuyFurniGood,
-            ShopBuyFurniGroup, ShopBuySkinGood, ShopBuyGachaSkinGood, ShopBuyGpGood,
-            ShopBuyGpGoodWithTicket, ShopDecomposePotential, ShopUseVoucherSkin, CrisisBattleStart,
+            TowerSweepGame, ShopList, ShopDecomposePotential, ShopUseVoucherSkin, CrisisBattleStart,
             CrisisChallengeReward, CrisisBuyGoods, CrisisUnlockMapRank, CrisisUnlockRune,
             CrisisV2BattleStart, CrisisV2BattleFinish, CrisisV2BuyGood, CrisisV2ConfirmMissions,
             GachaAdvanced, GachaTenAdvanced, GachaChoosePoolUp, GachaFreeChar, RecalRuneBattleStart,
             RecalRuneBattleFinish, RecalRuneSeasonReward, TemplateShopGetGoodList,
-            TemplateShopBuyGood, PayGetUnconfirmedOrderIdList, PayCreateOrder, PayConfirmOrder,
+            PayGetUnconfirmedOrderIdList, PayCreateOrder, PayConfirmOrder,
             TrainingGroundBattleStart, TrainingGroundBattleFinish, VecBreakChangeBuff,
             VecBreakSetDefend, VecBreakDefendStart, VecBreakDefendFinish, VecBreakOffenseStart,
             VecBreakOffenseFinish, VecBreakOriginalStart, VecBreakOriginalFinish, SandboxV2,

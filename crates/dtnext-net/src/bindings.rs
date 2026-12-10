@@ -7,6 +7,8 @@ use dtnext_shard::{PlayerUpdate, ShardHandle};
 use crate::server::shard_reply;
 
 pub(crate) mod act38side;
+pub(crate) mod shop;
+pub(crate) mod template_shop;
 
 pub(crate) type PlayerResponse = Response<Full<Bytes>>;
 

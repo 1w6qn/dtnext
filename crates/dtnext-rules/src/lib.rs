@@ -354,13 +354,12 @@ pub use limited_shop::{
 };
 pub use shop::{refresh_gp_shop, refresh_ls_shop, ShopListKind, ShopTables};
 pub use shop_buy::{
-    buy_cash_good, buy_furni_good, buy_furni_group, buy_gacha_skin_good, buy_gp_good,
-    buy_gp_good_with_ticket, buy_skin_good, buy_store_good, decompose_potential_item,
-    refresh_monthly_shop, use_voucher_skin, BuyOutcome,
+    decompose_potential_item, purchase_shop_good, refresh_monthly_shop, use_voucher_skin,
+    BuyOutcome, ShopInputs, ShopPurchase,
 };
 pub use template_shop::{
-    BuyOutcome as TemplateShopBuyOutcome, GoodListOutcome as TemplateShopGoodListOutcome,
-    TemplateShopTables,
+    purchase_template_shop_good, BuyOutcome as TemplateShopBuyOutcome,
+    GoodListOutcome as TemplateShopGoodListOutcome, TemplateShopPurchase, TemplateShopTables,
 };
 pub use trading::{
     accelerate_order, accrue_trading_with_package, change_sale_solution,

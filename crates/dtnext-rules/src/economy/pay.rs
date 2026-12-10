@@ -22,7 +22,7 @@ use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::GrantedItem;
 use crate::random::splitmix64;
 use crate::shop::ShopTables;
-use crate::shop_buy::{buy_cash_good, buy_gp_good};
+use crate::shop_buy::{atomic_purchase, buy_cash_good, buy_gp_good};
 use crate::RuleError;
 
 /// 商品表文件名（与 data/shop/*.json 同目录）。
@@ -462,14 +462,18 @@ fn deliver(
     good_id: &str,
 ) -> Result<Option<Vec<GrantedItem>>, RuleError> {
     if let Some(_rest) = good_id.strip_prefix(PREFIX_CASH) {
-        let outcome = buy_cash_good(state, package, now, shop_tables, good_id, true)?;
+        let outcome = atomic_purchase(state, |candidate| {
+            buy_cash_good(candidate, package, now, shop_tables, good_id, true)
+        })?;
         if !outcome.accepted {
             return Ok(None);
         }
         return Ok(Some(outcome.items));
     }
     if let Some(_rest) = good_id.strip_prefix(PREFIX_GP) {
-        let outcome = buy_gp_good(state, package, now, shop_tables, good_id, true)?;
+        let outcome = atomic_purchase(state, |candidate| {
+            buy_gp_good(candidate, package, now, shop_tables, good_id, true)
+        })?;
         if !outcome.accepted || outcome.items.is_empty() {
             return Ok(None);
         }

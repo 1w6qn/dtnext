@@ -271,21 +271,6 @@ pub(super) fn classify(handler: Handler) -> Route {
         | Handler::ShopGoodPurchaseState
         | Handler::ShopCashPurchaseResult
         | Handler::ShopCheckForbidden
-        | Handler::ShopBuyLowGood
-        | Handler::ShopBuyHighGood
-        | Handler::ShopBuyClassicGood
-        | Handler::ShopBuyExtraGood
-        | Handler::ShopBuyLmtgsGood
-        | Handler::ShopBuyEpgsGood
-        | Handler::ShopBuyRepGood
-        | Handler::ShopBuySocialGood
-        | Handler::ShopBuyCashGood
-        | Handler::ShopBuyFurniGood
-        | Handler::ShopBuyFurniGroup
-        | Handler::ShopBuySkinGood
-        | Handler::ShopBuyGachaSkinGood
-        | Handler::ShopBuyGpGood
-        | Handler::ShopBuyGpGoodWithTicket
         | Handler::ShopDecomposePotentialItem
         | Handler::ShopDecomposeClassicPotentialItem
         | Handler::ShopUseVoucherSkin
@@ -295,7 +280,6 @@ pub(super) fn classify(handler: Handler) -> Route {
         | Handler::ChoosePoolUp
         | Handler::GetFreeChar
         | Handler::TemplateShopGetGoodList
-        | Handler::TemplateShopBuyGood
         | Handler::GetVoucherDetail
         | Handler::GetCharGachaVoucherDetail
         | Handler::GetMaterialVoucherDetail
