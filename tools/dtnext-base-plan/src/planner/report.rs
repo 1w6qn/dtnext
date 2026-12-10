@@ -97,7 +97,7 @@ impl Node {
         let mut visits = BTreeSet::new();
         let mut settlement_visits = 0;
         let mut staff_room_changes = 0;
-        for step in &self.steps {
+        for step in self.steps.iter() {
             if !step.actions.actions_at_start.is_empty() {
                 visits.insert(step.shift.start);
             }

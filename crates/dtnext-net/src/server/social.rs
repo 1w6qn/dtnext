@@ -452,9 +452,11 @@ pub(super) async fn dispatch(
             if profile["friendPrivate"].as_bool() != Some(false) {
                 return Ok(social_bad_request("对方不接收好友申请"));
             }
+            let actor = uid.clone();
+            let target = friend_id.clone();
             match state
                 .social()
-                .update(|social| social.send_request(&uid, &friend_id, now))
+                .update(vec![uid.clone(), friend_id.clone()], move |social| social.send_request(&actor, &target, now)).await
             {
                 Ok(Ok(())) => {}
                 Ok(Err(reject)) => return Ok(social_reject(&reject)),
@@ -510,11 +512,13 @@ pub(super) async fn dispatch(
             } else {
                 None
             };
-            let (processed, clear_red_dot) = match state.social().update(|social| {
-                let processed = social.process_request(&uid, &friend_id, action, now, limits);
-                let clear_red_dot = social.requests(&uid).is_empty();
+            let actor = uid.clone();
+            let target = friend_id.clone();
+            let (processed, clear_red_dot) = match state.social().update(vec![uid.clone(), friend_id.clone()], move |social| {
+                let processed = social.process_request(&actor, &target, action, now, limits);
+                let clear_red_dot = social.requests(&actor).is_empty();
                 (processed, clear_red_dot)
-            }) {
+            }).await {
                 Ok(value) => value,
                 Err(err) => {
                     tracing::error!(error=%err, "persist social process failed");
@@ -567,9 +571,11 @@ pub(super) async fn dispatch(
             if friend_id.is_empty() {
                 return Ok(social_bad_request("缺少好友 uid"));
             }
+            let actor = uid.clone();
+            let target = friend_id.clone();
             if let Err(err) = state
                 .social()
-                .update(|social| social.delete_friend(&uid, &friend_id))
+                .update(vec![uid.clone(), friend_id.clone()], move |social| social.delete_friend(&actor, &target)).await
             {
                 tracing::error!(error=%err, "persist social deletion failed");
                 return Ok(service_unavailable());
@@ -589,7 +595,8 @@ pub(super) async fn dispatch(
                 return Ok(social_bad_request("缺少好友 uid"));
             }
             let alias = req.alias.unwrap_or_default();
-            match state.social().update(|social| social.set_alias(&uid, &friend_id, &alias)) {
+            let actor = uid.clone();
+            match state.social().update(vec![uid.clone()], move |social| social.set_alias(&actor, &friend_id, &alias)).await {
                 Ok(true) => {}
                 Ok(false) => return Ok(social_bad_request("好友关系已解除，请刷新好友列表")),
                 Err(err) => {
@@ -609,9 +616,10 @@ pub(super) async fn dispatch(
                 return Ok(bad_request());
             };
             let id_list = req.id_list.unwrap_or_default();
+            let actor = uid.clone();
             let applied = match state
                 .social()
-                .update(|social| social.set_star(&uid, &id_list, dtnext_rules::social::MAX_STAR_FRIENDS))
+                .update(vec![uid.clone()], move |social| social.set_star(&actor, &id_list, dtnext_rules::social::MAX_STAR_FRIENDS)).await
             {
                 Ok(value) => value,
                 Err(err) => {
@@ -926,24 +934,8 @@ pub(super) async fn dispatch(
 
 /// 合并所有分片的真实账号索引，包含尚未快照及离线的玩家。
 pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>, Response<Full<Bytes>>> {
-    let mut ids = std::collections::BTreeSet::new();
-    for index in 0..state.shard_count() {
-        let handle = state
-            .shard_handle_at(index)
-            .ok_or_else(service_unavailable)?;
-        let out = handle.request(|reply| ShardRequest::SocialPlayerIds { reply }).await
-            .map_err(|_| service_unavailable())?;
-        let bytes = match out {
-            Ok(out) => out.bytes,
-            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
-        };
-        let shard_ids: Vec<String> =
-            dtnext_json::from_slice(&bytes).map_err(|_| service_unavailable())?;
-        ids.extend(shard_ids);
-    }
-    Ok(ids.into_iter().collect())
+    state.registered_social_ids().map(|ids| ids.to_vec()).ok_or_else(service_unavailable)
 }
-
 async fn social_friend_limit(
     state: &ServerState,
     uid: &str,

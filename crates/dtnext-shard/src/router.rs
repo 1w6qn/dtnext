@@ -263,6 +263,7 @@ pub struct ShardRouter {
     handles: Vec<ShardHandle>,
     /// 每条分片的管理面控制通道（与玩家请求通道彼此独立）。
     controls: Vec<ControlHandle>,
+    social_directory: Arc<SocialDirectory>,
     team_quest_ids: std::collections::BTreeSet<String>,
     multiplay_v3_ids: std::collections::BTreeSet<String>,
     joins: Mutex<Vec<Option<JoinHandle<()>>>>,
@@ -307,6 +308,7 @@ impl ShardRouter {
                 None => Ok(None),
             })
             .collect::<Result<Vec<_>>>()?;
+        let social_directory = Arc::new(SocialDirectory::from_stores(&stores)?);
         let mut handles = Vec::with_capacity(shards);
         let mut controls = Vec::with_capacity(shards);
         let mut joins = Vec::with_capacity(shards);
@@ -316,9 +318,10 @@ impl ShardRouter {
             let seed = seed.clone();
             let resources = Arc::clone(&resources);
             let settings = settings.clone();
+            let directory = Arc::clone(&social_directory);
             let join = std::thread::Builder::new()
                 .name(format!("shard-{id}"))
-                .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings, opened))
+                .spawn(move || run_shard(id, shards, seed, rx, ctx_rx, resources, settings, opened, directory))
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
             controls.push(ControlHandle { id, tx: ctx_tx });
@@ -327,6 +330,7 @@ impl ShardRouter {
         Ok(Self {
             handles,
             controls,
+            social_directory,
             team_quest_ids: resources.team_quest_contents.keys().cloned().collect(),
             multiplay_v3_ids: resources.package.as_deref().into_iter()
                 .flat_map(dtnext_rules::multiplay_v3::activity_ids).collect(),
@@ -340,6 +344,11 @@ impl ShardRouter {
 
     pub fn is_empty(&self) -> bool {
         self.handles.is_empty()
+    }
+
+    pub fn registered_social_ids(&self) -> Option<Arc<[String]>> {
+        self.handles.iter().all(|handle| !handle.tx.is_closed())
+            .then(|| self.social_directory.snapshot())
     }
 
     pub fn is_team_quest(&self, id: &str) -> bool {

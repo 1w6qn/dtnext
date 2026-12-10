@@ -34,6 +34,18 @@ local function record(m,n,at)
   return true
 end
 
+local function controllerId(c)
+  local ok,id=pcall(function() return c:GetInstanceID() end)
+  return ok and finite(id) and id or nil
+end
+local function sameController(s,c)
+  if s.controller then return s.controller==c end
+  -- A completed summary must not revive on a late callback when identity is unavailable.
+  return s.done and (s.controllerId==nil or s.controllerId==controllerId(c))
+end
+local function freezeMeter(m)
+  m.queue,m.head,m.size,m.window,m.last=nil,nil,nil,nil,nil
+end
 local closeCast
 function M:refreshQuality(s)
   s.callbackDrops=math.max(s.callbackDrops or 0,drops()-s.startDrops)
@@ -44,8 +56,11 @@ function M:finish(reason)
   self:refreshQuality(self.battle)
   local s=self.battle
   for key in pairs(s.activeSkills) do closeCast(s,key,s.time,'battle_end') end
-  self.battle.done=true
-  self.battle.reason=reason
+  for _,row in pairs(s.rows) do freezeMeter(row.damage);freezeMeter(row.heal) end
+  for _,row in ipairs(s.skillRows) do freezeMeter(row.damage);freezeMeter(row.heal) end
+  s.controllerId=controllerId(s.controller)
+  s.controller,s.skillKilled,s.finishSeen=nil,nil,nil
+  s.done,s.reason=true,reason
 end
 function M:begin(c,partial,at)
   if not self.enabled or not c then return end
@@ -100,7 +115,8 @@ function M:skillBoundary(kind,source,at)
   local c=B.context()
   if not c then return end
   local s=self.battle
-  if not s or s.controller~=c then
+  if s and s.done and sameController(s,c) then return end
+  if not s or not sameController(s,c) then
     if kind=='end' or kind=='withdraw' then return end
     self:begin(c,true,at);s=self.battle
   end
@@ -219,7 +235,8 @@ function M:modifier(logger,m,at)
   local c=get(logger,'m_controller')
   if not c then error('无法读取原生战斗会话') end
   local s=self.battle
-  if not s or s.controller~=c then self:begin(c,true,at); s=self.battle end
+  if s and s.done and sameController(s,c) then return end
+  if not s or not sameController(s,c) then self:begin(c,true,at); s=self.battle end
   if not s or s.done then return end
   at=clock(at)
   if at then s.time=math.max(s.time,at) end
@@ -269,7 +286,7 @@ function M:update()
   local c=B.context()
   local s=self.battle
   if c and get(c,'isPlaying')==true and not get(c,'isFinished',false)
-    and (not s or s.controller~=c or (s.done and s.reason=='disabled')) then self:begin(c,true); s=self.battle end
+    and (not s or not sameController(s,c) or (s.done and s.reason=='disabled')) then self:begin(c,true); s=self.battle end
   if not s or s.done then return end
   self:refreshQuality(s)
   if c==s.controller then

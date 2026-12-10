@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+const QUEUE_CAPACITY: usize = 8;
+
 #[derive(Default)]
 struct State {
     id: u64,
@@ -18,6 +20,7 @@ struct State {
     active: bool,
     path: Option<PathBuf>,
     frames: u32,
+    queued: usize,
     dropped: u32,
     capped: bool,
     error: Option<String>,
@@ -70,7 +73,7 @@ fn open_at(dir: PathBuf, width: u16, height: u16) -> Result<Value> {
     let mut state = lock(shared);
     ensure!(!state.active, "上一段视频仍在录制或导出");
     let id = super::recording::now_ms().max(state.id + 1);
-    let (tx, rx) = mpsc::sync_channel(8);
+    let (tx, rx) = mpsc::sync_channel(QUEUE_CAPACITY);
     let copy = shared.clone();
     let job = dir.join(format!("battle-{}-{id}", std::process::id()));
     std::thread::Builder::new()
@@ -80,6 +83,7 @@ fn open_at(dir: PathBuf, width: u16, height: u16) -> Result<Value> {
             let mut state = lock(&copy);
             state.tx = None;
             state.active = false;
+            state.queued = 0;
             match result {
                 Ok(path) => state.path = Some(path),
                 Err(e) => state.error = Some(format!("{e:#}")),
@@ -91,7 +95,7 @@ fn open_at(dir: PathBuf, width: u16, height: u16) -> Result<Value> {
         active: true,
         ..Default::default()
     };
-    Ok(json!({"id":id,"fps":FPS,"maxSlots":MAX_SLOTS}))
+    Ok(json!({"id":id,"fps":FPS,"maxSlots":MAX_SLOTS,"preflight":true}))
 }
 
 fn record(
@@ -122,6 +126,10 @@ fn record(
     let mut last: Option<(u32, Vec<u8>)> = None;
     let mut capped = false;
     while let Ok((slot, jpeg)) = rx.recv_timeout(Duration::from_secs(12)) {
+        {
+            let mut state = lock(shared);
+            state.queued = state.queued.saturating_sub(1);
+        }
         if let Some((previous, frame)) = &last {
             if slot <= *previous {
                 continue;
@@ -155,16 +163,36 @@ fn record(
     Ok(normal_path(&final_path).to_owned())
 }
 
+// Advisory only: frame() still enforces the bounded channel if another producer wins the race.
+pub fn ready(id: u64) -> Result<Value> {
+    let mut state = lock(shared());
+    ensure!(state.id == id, "视频会话已改变");
+    ensure!(state.tx.is_some(), "视频会话已结束");
+    let ready = state.queued < QUEUE_CAPACITY;
+    if !ready {
+        state.dropped = state.dropped.saturating_add(1);
+    }
+    Ok(ready.into())
+}
+
 pub fn frame(id: u64, slot: u32, jpeg: &[u8]) -> Result<Value> {
     validate_frame(jpeg)?;
     ensure!(slot < MAX_SLOTS, "视频达到最长时间");
     let mut s = lock(shared());
     ensure!(s.id == id, "视频会话已改变");
-    let tx = s.tx.as_ref().context("视频会话已结束")?;
+    ensure!(s.tx.is_some(), "视频会话已结束");
+    if s.queued >= QUEUE_CAPACITY {
+        s.dropped = s.dropped.saturating_add(1);
+        return Ok(false.into());
+    }
+    let tx = s.tx.as_ref().expect("video sender was checked");
     match tx.try_send((slot, jpeg.to_vec())) {
-        Ok(()) => Ok(true.into()),
+        Ok(()) => {
+            s.queued += 1;
+            Ok(true.into())
+        },
         Err(mpsc::TrySendError::Full(_)) => {
-            s.dropped += 1;
+            s.dropped = s.dropped.saturating_add(1);
             Ok(false.into())
         }
         Err(mpsc::TrySendError::Disconnected(_)) => bail!("视频写入已结束"),
@@ -179,7 +207,7 @@ pub fn close(id: u64) -> Result<Value> {
 pub fn status() -> Value {
     let s = lock(shared());
     json!({"id":s.id,"active":s.active,"closing":s.active&&s.tx.is_none(),"frames":s.frames,
-        "path":s.path.as_ref().map(|p| p.to_string_lossy()),"dropped":s.dropped,"capped":s.capped,"error":s.error})
+        "path":s.path.as_ref().map(|p| p.to_string_lossy()),"dropped":s.dropped,"queued":s.queued,"queueCapacity":QUEUE_CAPACITY,"capped":s.capped,"error":s.error})
 }
 pub fn close_active() {
     if let Some(s) = VIDEO.get() {

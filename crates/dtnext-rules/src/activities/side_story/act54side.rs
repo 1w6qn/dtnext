@@ -79,20 +79,25 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
     FAVOR.contains(&char_id) && stage_open(package, stage, started_at)
 }
 
-struct Activity<'a> {
+pub struct Config {
     start: i64,
     reward_end: i64,
-    entry: &'a str,
-    drop_zone: &'a str,
-    cards: BTreeMap<&'a str, &'a str>,
-    spreads: BTreeMap<&'a str, Spread<'a>>,
+    entry: String,
+    drop_zone: String,
+    cards: BTreeMap<String, String>,
+    spreads: BTreeMap<String, Spread>,
     final_reward: RewardBundle,
 }
 
-struct Spread<'a> {
+impl Config {
+    pub fn rewarding(&self, now: i64) -> bool {
+        (self.start..=self.reward_end).contains(&now)
+    }
+}
+struct Spread {
     order: i64,
-    stage: Option<&'a str>,
-    previous: Option<&'a str>,
+    stage: Option<String>,
+    previous: Option<String>,
     repeatable: bool,
     slots: usize,
     rewards: Vec<RewardBundle>,
@@ -128,7 +133,7 @@ fn records(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
     (0..list.len()).filter_map(move |index| list.table(index))
 }
 
-fn config(package: &Package) -> Option<Activity<'_>> {
+pub fn compile(package: &Package) -> Option<Config> {
     let basic = package.record(TABLE, "BasicInfo", ID)?;
     let row = crate::activities::shared::tables::first_detail(package, "TypeAct54SideData", ID)?;
     let constants = row.table("ConstData")?;
@@ -139,7 +144,7 @@ fn config(package: &Package) -> Option<Activity<'_>> {
     let cards: BTreeMap<_, _> = records(row.list("Cards")?)
         .map(|entry| {
             let card = entry.table("Value")?;
-            Some((entry.str("Key")?, card.str("UnlockStageId")?))
+            Some((entry.str("Key")?.to_owned(), card.str("UnlockStageId")?.to_owned()))
         })
         .collect::<Option<_>>()?;
     let spreads: BTreeMap<_, _> = records(row.list("Spreads")?)
@@ -148,17 +153,17 @@ fn config(package: &Package) -> Option<Activity<'_>> {
             let slots = spread.list("SpreadInfoList")?.len();
             let repeatable = spread.i64("AvailTimesDivination")? == -1;
             Some((
-                entry.str("Key")?,
+                entry.str("Key")?.to_owned(),
                 Spread {
                     slots,
                     repeatable,
                     order: spread.i64("SortId")?,
                     stage: spread
                         .str("UnlockStageId")
-                        .filter(|value| !value.is_empty()),
+                        .filter(|value| !value.is_empty()).map(str::to_owned),
                     previous: spread
                         .str("UnlockSpreadId")
-                        .filter(|value| !value.is_empty()),
+                        .filter(|value| !value.is_empty()).map(str::to_owned),
                     rewards: spread
                         .list("Rewards")
                         .map(|list| RewardBundle::from_list(package, list))
@@ -183,11 +188,11 @@ fn config(package: &Package) -> Option<Activity<'_>> {
     {
         return None;
     }
-    Some(Activity {
+    Some(Config {
         start,
         reward_end,
-        entry,
-        drop_zone,
+        entry: entry.to_owned(),
+        drop_zone: drop_zone.to_owned(),
         cards,
         spreads,
         final_reward,
@@ -209,16 +214,16 @@ fn push(events: &mut Vec<Value>, path: &str, payload: Value) {
 fn refresh_progress(
     progress: &mut Progress,
     state: &mut PlayerState,
-    activity: &Activity<'_>,
+    activity: &Config,
     now: i64,
     events: &mut Vec<Value>,
 ) {
-    if !progress.outer_open && entered(state) && cleared(state, activity.entry) {
+    if !progress.outer_open && entered(state) && cleared(state, &activity.entry) {
         progress.outer_open = true;
         push(events, "act54sideOuterOpen", json!({"actId": ID}));
     }
     let mut unlocked = Vec::new();
-    for (&id, &stage) in &activity.cards {
+    for (id, stage) in &activity.cards {
         let card = progress.card_map.entry(id.to_owned()).or_insert(LOCKED);
         if progress.outer_open && *card == LOCKED && cleared(state, stage) {
             *card = CARD_UNLOCKED;
@@ -238,7 +243,7 @@ fn refresh_progress(
 fn refresh_spreads(
     progress: &mut Progress,
     state: &mut PlayerState,
-    activity: &Activity<'_>,
+    activity: &Config,
     now: i64,
     events: &mut Vec<Value>,
 ) {
@@ -251,17 +256,17 @@ fn refresh_spreads(
         .all(|(id, _)| {
             progress
                 .spreads
-                .get(*id)
+                .get(id.as_str())
                 .is_some_and(|saved| saved.state == COMPLETE)
         });
-    for (&id, spread) in &activity.spreads {
-        let previous_revealed = spread.previous.is_none_or(|previous| {
+    for (id, spread) in &activity.spreads {
+        let previous_revealed = spread.previous.as_deref().is_none_or(|previous| {
             progress
                 .spreads
                 .get(previous)
                 .is_some_and(|saved| saved.state == COMPLETE)
         });
-        let stage_cleared = spread.stage.is_none_or(|stage| cleared(state, stage));
+        let stage_cleared = spread.stage.as_deref().is_none_or(|stage| cleared(state, stage));
         let saved = progress.spreads.entry(id.to_owned()).or_default();
         if saved.state == COMPLETE {
             continue;
@@ -315,10 +320,25 @@ pub fn refresh(
     now: i64,
     cleared_stage: Option<&str>,
 ) -> Result<Update, RuleError> {
-    let Some(activity) = config(package).filter(|act| (act.start..=act.reward_end).contains(&now))
-    else {
+    if !rewarding(package, now) {
+        return Ok(Update::default());
+    }
+    let Some(activity) = compile(package) else {
         return Ok(Update::default());
     };
+    refresh_compiled(state, package, now, cleared_stage, &activity)
+}
+
+pub fn refresh_compiled(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    cleared_stage: Option<&str>,
+    activity: &Config,
+) -> Result<Update, RuleError> {
+    if !(activity.start..=activity.reward_end).contains(&now) {
+        return Ok(Update::default());
+    }
     if cleared_stage.is_some_and(|stage| stage != activity.entry && stage != MAIN_ENTRY) {
         return Ok(Update::default());
     }
@@ -328,7 +348,7 @@ pub fn refresh(
     let before = state.version();
     if cleared_stage.is_none() {
         // 同步时补建活动起点和新开放的 EX 起点。
-        for id in [activity.entry, "act54side_ex01"] {
+        for id in [activity.entry.as_str(), "act54side_ex01"] {
             let path = ["dungeon", "stages", id];
             if state.contains(&path) {
                 continue;
@@ -377,8 +397,10 @@ pub(crate) fn battle_clear(
     if !stage_belongs(&stage.stage_id) || !stage_open(package, &stage.stage_id, started_at) {
         return Ok(Update::default());
     }
-    let Some(activity) = config(package).filter(|act| (act.start..=act.reward_end).contains(&now))
-    else {
+    if !rewarding(package, now) {
+        return Ok(Update::default());
+    }
+    let Some(activity) = compile(package) else {
         return Ok(Update::default());
     };
     if stage.zone_id != activity.drop_zone || stage.ap_cost <= 0 {
@@ -395,16 +417,16 @@ pub(crate) fn battle_clear(
             .filter(|(id, _)| {
                 progress
                     .spreads
-                    .get(**id)
+                    .get(id.as_str())
                     .is_some_and(|saved| saved.state == GAINABLE)
             })
             .min_by_key(|(_, spread)| spread.order)
-            .map(|(&id, _)| id);
+            .map(|(id, _)| id.as_str());
         if let Some(spread) = spread_id.and_then(|id| progress.spreads.get_mut(id)) {
             let unlocked: Vec<_> = activity
                 .cards
                 .keys()
-                .copied()
+                .map(String::as_str)
                 .filter(|id| {
                     progress
                         .card_map
@@ -469,7 +491,7 @@ pub fn apply(
     if activity_id != ID {
         return Err(RuleError::bad_request("未知的今日答案活动"));
     }
-    let activity = config(package).ok_or_else(|| RuleError::internal("今日答案内容不可用"))?;
+    let activity = compile(package).ok_or_else(|| RuleError::internal("今日答案内容不可用"))?;
     if !(activity.start..=activity.reward_end).contains(&now) {
         return Err(RuleError::bad_request("今日答案活动尚未开放或已结束"));
     }
@@ -497,7 +519,7 @@ pub fn apply(
                 let mut pool: Vec<_> = activity
                     .cards
                     .keys()
-                    .copied()
+                    .map(String::as_str)
                     .filter(|id| {
                         progress
                             .card_map

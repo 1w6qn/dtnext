@@ -1491,21 +1491,23 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
 }
 
 /// 只检查分片检查点和玩家基线之后仍需重放的记录。
-pub(super) fn validate_pending_formats(records: &[Record]) -> anyhow::Result<()> {
-    let mut previous: Option<&Record> = None;
+pub(super) fn validate_pending_formats(
+    records: impl IntoIterator<Item = anyhow::Result<Record>>,
+) -> anyhow::Result<()> {
+    let mut previous: Option<Record> = None;
     for record in records {
-        if let Some(quest) = previous.filter(|quest| overlaps_quest_counters(quest, record)) {
+        let record = record?;
+        if let Some(quest) = previous.as_ref().filter(|quest| overlaps_quest_counters(quest, &record)) {
             anyhow::bail!(
                 "overlapping quest medal WAL for uid {} at seq {} and {}; restore a verified player checkpoint",
                 record.uid, quest.seq, record.seq
             );
         }
-        validate_pending_format(record)?;
+        validate_pending_format(&record)?;
         previous = Some(record);
     }
     Ok(())
 }
-
 fn overlaps_quest_counters(quest: &Record, medal: &Record) -> bool {
     if medal.op != OP_MEDAL_BATTLE_ACHIEVE
         || quest.op != persist::OP_USER_COMMIT_V2

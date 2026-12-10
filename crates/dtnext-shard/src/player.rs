@@ -34,11 +34,34 @@ pub(super) struct PlayerWorker {
 struct BodyCache {
     ts: i64,
     version: u64,
-    identity: Bytes,
-    gzip: Option<Bytes>,
+    bytes: Bytes,
+    gzip: bool,
 }
 
+const MAX_RESPONSE_CACHE_BYTES: usize = 1024 * 1024;
+
 impl PlayerWorker {
+    fn cache_response(&mut self, cache: BodyCache, building: bool) {
+        let size = cache.bytes.len();
+        if size > MAX_RESPONSE_CACHE_BYTES {
+            if building {
+                self.building_cache = None;
+            } else {
+                self.cache = None;
+            }
+            return;
+        }
+        let other = if building { &mut self.cache } else { &mut self.building_cache };
+        if other.as_ref().is_some_and(|other| other.bytes.len() + size > MAX_RESPONSE_CACHE_BYTES) {
+            *other = None;
+        }
+        if building {
+            self.building_cache = Some(cache);
+        } else {
+            self.cache = Some(cache);
+        }
+    }
+
     pub(super) fn fork_request(&self) -> Self {
         let mut candidate = Self::new(self.player.fork(), self.package.clone());
         candidate.sent_server_notice = self.sent_server_notice;

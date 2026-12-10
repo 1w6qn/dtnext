@@ -30,7 +30,7 @@ pub fn daily_start(now: i64) -> i64 {
 }
 
 /// 一条好友关系（单向行；双向关系 = 两行）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Friend {
     pub uid: String,
     #[serde(default)]
@@ -42,7 +42,7 @@ pub struct Friend {
 }
 
 /// 一条收到的申请。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FriendRequest {
     pub from: String,
     #[serde(default)]
@@ -50,7 +50,7 @@ pub struct FriendRequest {
 }
 
 /// 申请冷却基准（与申请行解耦：申请被处理/撤回后仍保留）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestLog {
     /// 申请接收方。
     pub to: String,
@@ -58,7 +58,7 @@ pub struct RequestLog {
 }
 
 /// 单个账号的社交数据。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerSocial {
     /// 好友行（按成为好友的时间升序）。
     #[serde(default)]
@@ -112,7 +112,7 @@ impl SocialReject {
 }
 
 /// 全局社交关系状态（players[uid] = 该账号的社交数据）。
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SocialState {
     #[serde(default)]
     pub players: BTreeMap<String, PlayerSocial>,

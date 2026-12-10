@@ -8,6 +8,10 @@ use simd_json::{Node, StaticNode, Tape};
 use std::{any::TypeId, cell::RefCell, collections::HashSet, io::Read};
 
 const DEPTH_LIMIT: usize = 127;
+// Typed SIMD decoding also builds a Serde DOM to preserve strict visitor
+// semantics. Keep that intermediate limited to small DTOs; larger inputs
+// decode into the target directly, without scratch, tape or intermediate DOM.
+const TYPED_TAPE_INPUT_LIMIT: usize = 64 * 1024;
 const REUSABLE_INPUT_LIMIT: usize = 4 * 1024 * 1024;
 
 thread_local! {
@@ -42,6 +46,9 @@ pub fn from_reader<R: Read, T: DeserializeOwned + 'static>(mut reader: R) -> ser
 
 fn accelerated<T: DeserializeOwned + 'static>(input: &[u8]) -> Option<T> {
     let dynamic = TypeId::of::<T>() == TypeId::of::<Value>();
+    if !dynamic && input.len() > TYPED_TAPE_INPUT_LIMIT {
+        return None;
+    }
     // Preserve strict surrogate handling for Unicode escapes. The original
     // typed map-key visitor also distinguishes raw numeric keys from escapes.
     let needs_original_escapes = if dynamic {
