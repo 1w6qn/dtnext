@@ -698,6 +698,9 @@ impl Desktop {
             .child(
                 div().min_w_0().flex_grow().flex_basis(px(148.)).flex().flex_wrap().items_center().gap_2()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(slot.name.clone()))
+                    .when_some(self.profile_cleanup.as_ref(), |row, notice| {
+                        row.child(div().text_xs().text_color(p.muted).child(notice.clone()))
+                    })
                     .when_some(slot.official_origin("1"), |row, uid| {
                         row.child(div().text_xs().text_color(p.muted).child(format!(
                             "官服导入 · UID {}", crate::pages::official::masked_uid(uid)

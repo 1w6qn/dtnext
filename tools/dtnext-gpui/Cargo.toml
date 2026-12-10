@@ -16,6 +16,7 @@ dtnext-data = { path = "../../crates/dtnext-data" }
 dtnext-unityfs = { path = "../../crates/dtnext-unityfs" }
 image = { version = "0.25", default-features = false }
 smallvec = "1"
+redb = "4"
 gpui = { version = "=0.2.2", default-features = false }
 gpui-component = { version = "=0.5.1", default-features = false }
 anyhow = "1"
