@@ -816,7 +816,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-check-forbidden",
+    "handler": "shop::check_forbidden",
     "auth": true
   },
   {
@@ -844,7 +844,7 @@
         }
       ]
     },
-    "handler": "shop-decompose-classic-potential-item",
+    "handler": "shop::decompose_classic_potential_item",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -884,7 +884,7 @@
         }
       ]
     },
-    "handler": "shop-decompose-potential-item",
+    "handler": "shop::decompose_potential_item",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -915,7 +915,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-cash-good-list",
+    "handler": "shop::cash_good_list",
     "auth": true
   },
   {
@@ -934,7 +934,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-cash-purchase-result",
+    "handler": "shop::cash_purchase_result",
     "auth": true
   },
   {
@@ -953,7 +953,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-classic-good-list",
+    "handler": "shop::classic_good_list",
     "auth": true
   },
   {
@@ -972,7 +972,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-epgs-good-list",
+    "handler": "shop::epgs_good_list",
     "auth": true
   },
   {
@@ -991,7 +991,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-extra-good-list",
+    "handler": "shop::extra_good_list",
     "auth": true
   },
   {
@@ -1010,7 +1010,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-furni-good-list",
+    "handler": "shop::furni_good_list",
     "auth": true
   },
   {
@@ -1029,7 +1029,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-gp-good-list",
+    "handler": "shop::gp_good_list",
     "auth": true
   },
   {
@@ -1058,7 +1058,7 @@
         }
       ]
     },
-    "handler": "shop-good-purchase-state",
+    "handler": "shop::good_purchase_state",
     "auth": true
   },
   {
@@ -1077,7 +1077,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-high-good-list",
+    "handler": "shop::high_good_list",
     "auth": true
   },
   {
@@ -1096,7 +1096,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-lmtgs-good-list",
+    "handler": "shop::lmtgs_good_list",
     "auth": true
   },
   {
@@ -1115,7 +1115,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-low-good-list",
+    "handler": "shop::low_good_list",
     "auth": true
   },
   {
@@ -1134,7 +1134,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-rep-good-list",
+    "handler": "shop::rep_good_list",
     "auth": true
   },
   {
@@ -1163,7 +1163,7 @@
         }
       ]
     },
-    "handler": "shop-skin-good-list",
+    "handler": "shop::skin_good_list",
     "auth": true
   },
   {
@@ -1182,7 +1182,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-social-good-list",
+    "handler": "shop::social_good_list",
     "auth": true
   },
   {
@@ -1201,7 +1201,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "shop-voucher-skin-good-list",
+    "handler": "shop::voucher_skin_good_list",
     "auth": true
   },
   {
@@ -1256,7 +1256,7 @@
         }
       ]
     },
-    "handler": "shop-use-voucher-skin",
+    "handler": "shop::use_voucher_skin",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1368,7 +1368,7 @@
         }
       ]
     },
-    "handler": "template-shop-get-good-list",
+    "handler": "template_shop::get_good_list",
     "auth": true,
     "response_layout": {
       "fields": [

@@ -1,115 +1,127 @@
+use crate::bindings::PlayerResponse;
 use crate::server::assist::select_strangers;
-use std::convert::Infallible;
+use crate::server::{send_to_shard, shard_reply, social, PostContext};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::{json, Value};
 
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
-use dtnext_shard::player_ops::side_story::{Act20SideCommand, Act20SideExhibitionProfile, Act20SideScope};
+use dtnext_contract::request;
+use dtnext_shard::player_ops::side_story::{
+    Act20SideCommand, Act20SideExhibitionProfile, Act20SideScope,
+};
 
-use crate::server::{bad_request, send_to_shard, shard_reply, social};
 use crate::state::{AuthMode, ServerState};
 
 const REAL_CONTESTANTS: usize = 4;
 const CANDIDATE_PROBES: usize = 12;
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
-    }
+pub(crate) async fn battle_car(ctx: PostContext<'_>, req: request::CarConfirmRequest) -> PlayerResponse {
+    ctx.player().execute(Act20SideCommand::BattleCar { car: req.car }).await
+}
 
-    let now = clock.server_time_seconds();
-    let command = match handler {
-        Handler::Act20sideBattleCar => Act20SideCommand::BattleCar {
-            car: parse!(CarConfirmRequest).car,
-        },
-        Handler::Act20sideExhibitionCar => {
-            let req = parse!(ExhibitionCarConfirmRequest);
-            Act20SideCommand::ExhibitionCar {
-                activity_id: req.activity_id,
-                car: req.car,
-            }
-        }
-        Handler::Act20sideJudge => {
-            let activity_id = parse!(CarExhibitionJudgeRequest).activity_id;
-            let candidates = exhibition_candidates(state, uid, &activity_id, now).await;
-            Act20SideCommand::Judge {
-                activity_id,
-                candidates,
-            }
-        }
-        Handler::Act20sidePick => {
-            let req = parse!(CarExhibitionPickRequest);
-            Act20SideCommand::Pick {
-                activity_id: req.activity_id,
-                picked: req.picked,
-            }
-        }
-        Handler::Act20sideClaimPacks => Act20SideCommand::ClaimPacks {
-            activity_id: parse!(ClaimMilestoneAwardRequest).activity_id,
-        },
-        Handler::Act20sideRecycle => Act20SideCommand::Recycle {
-            activity_id: parse!(RecycleExtraPartsRequest).activity_id,
-        },
-        Handler::Act20sideCompetitionStart => {
-            let req = parse!(CarCompetitionStartRequest);
-            Act20SideCommand::CompetitionStart {
-                scope: Act20SideScope::Activity(req.activity_id),
-                stage_id: req.stage_id,
-                car: req.car,
-            }
-        }
-        Handler::Act20sideCompetitionFinish => {
-            let req = parse!(CarCompetitionFinishRequest);
-            Act20SideCommand::CompetitionFinish {
-                scope: Act20SideScope::Activity(req.activity_id),
-                data: req.data,
-                battle_data: req.battle_data,
-            }
-        }
-        Handler::Act20sideRetroCompetitionStart => {
-            let req = parse!(RetroCarCompetitionStartRequest);
-            Act20SideCommand::CompetitionStart {
-                scope: Act20SideScope::Retro(req.retro_id),
-                stage_id: req.stage_id,
-                car: req.car,
-            }
-        }
-        Handler::Act20sideRetroCompetitionFinish => {
-            let req = parse!(RetroCarCompetitionFinishRequest);
-            Act20SideCommand::CompetitionFinish {
-                scope: Act20SideScope::Retro(req.retro_id),
-                data: req.data,
-                battle_data: req.battle_data,
-            }
-        }
-        _ => unreachable!("non-act20side handler {handler:?}"),
-    };
+pub(crate) async fn exhibition_car(
+    ctx: PostContext<'_>,
+    req: request::ExhibitionCarConfirmRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act20SideCommand::ExhibitionCar { activity_id: req.activity_id, car: req.car })
+        .await
+}
 
-    let out = send_to_shard(state, uid, now, command).await;
-    if handler == Handler::Act20sidePick
-        && out.as_ref().is_some_and(Result::is_ok)
-        && social::social_drain(state, uid, now).await.is_err()
+pub(crate) async fn judge(
+    ctx: PostContext<'_>,
+    req: request::CarExhibitionJudgeRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let activity_id = req.activity_id;
+    let candidates = exhibition_candidates(&ctx.state, &ctx.uid, &activity_id, player.now).await;
+    player.execute(Act20SideCommand::Judge { activity_id, candidates }).await
+}
+
+pub(crate) async fn pick(
+    ctx: PostContext<'_>,
+    req: request::CarExhibitionPickRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let out = send_to_shard(
+        &ctx.state,
+        &ctx.uid,
+        now,
+        Act20SideCommand::Pick { activity_id: req.activity_id, picked: req.picked },
+    )
+    .await;
+    if out.as_ref().is_some_and(Result::is_ok)
+        && social::social_drain(&ctx.state, &ctx.uid, now).await.is_err()
     {
-        tracing::warn!(uid, "exhibition vote delivery deferred");
+        tracing::warn!(uid = %ctx.uid, "exhibition vote delivery deferred");
     }
-    Ok(shard_reply(out, status))
+    shard_reply(out, ctx.endpoint.status)
+}
+
+pub(crate) async fn claim_packs(
+    ctx: PostContext<'_>,
+    req: request::ClaimMilestoneAwardRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Act20SideCommand::ClaimPacks { activity_id: req.activity_id }).await
+}
+
+pub(crate) async fn recycle(
+    ctx: PostContext<'_>,
+    req: request::RecycleExtraPartsRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Act20SideCommand::Recycle { activity_id: req.activity_id }).await
+}
+
+pub(crate) async fn competition_start(
+    ctx: PostContext<'_>,
+    req: request::CarCompetitionStartRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act20SideCommand::CompetitionStart {
+            scope: Act20SideScope::Activity(req.activity_id),
+            stage_id: req.stage_id,
+            car: req.car,
+        })
+        .await
+}
+
+pub(crate) async fn competition_finish(
+    ctx: PostContext<'_>,
+    req: request::CarCompetitionFinishRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act20SideCommand::CompetitionFinish {
+            scope: Act20SideScope::Activity(req.activity_id),
+            data: req.data,
+            battle_data: req.battle_data,
+        })
+        .await
+}
+
+pub(crate) async fn retro_competition_start(
+    ctx: PostContext<'_>,
+    req: request::RetroCarCompetitionStartRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act20SideCommand::CompetitionStart {
+            scope: Act20SideScope::Retro(req.retro_id),
+            stage_id: req.stage_id,
+            car: req.car,
+        })
+        .await
+}
+
+pub(crate) async fn retro_competition_finish(
+    ctx: PostContext<'_>,
+    req: request::RetroCarCompetitionFinishRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act20SideCommand::CompetitionFinish {
+            scope: Act20SideScope::Retro(req.retro_id),
+            data: req.data,
+            battle_data: req.battle_data,
+        })
+        .await
 }
 
 async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i64) -> Vec<Value> {
@@ -125,11 +137,7 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
         friends.rotate_left(offset);
     }
     let mut candidates = Vec::new();
-    for friend in friends
-        .iter()
-        .filter(|friend| friend.uid != uid)
-        .take(CANDIDATE_PROBES)
-    {
+    for friend in friends.iter().filter(|friend| friend.uid != uid).take(CANDIDATE_PROBES) {
         if let Some(mut candidate) = exhibition_profile(state, &friend.uid, id, now).await {
             candidate["businessCard"]["aliasName"] = json!(friend.alias);
             candidate["businessCard"]["isFriend"] = json!(true);
@@ -155,7 +163,8 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
                         || now.saturating_sub(last_request)
                             >= dtnext_rules::social::REQUEST_SAME_FRIEND_CD)
                     && (last_request >= dtnext_rules::social::daily_start(now)
-                        || social.today_added_uids(uid, now) < dtnext_rules::social::FRIEND_ADD_UID_LIMIT);
+                        || social.today_added_uids(uid, now)
+                            < dtnext_rules::social::FRIEND_ADD_UID_LIMIT);
                 (is_friend, can_request)
             });
             candidate["businessCard"]["aliasName"] = json!("");
@@ -171,9 +180,10 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
 }
 
 async fn exhibition_profile(state: &ServerState, uid: &str, id: &str, now: i64) -> Option<Value> {
-    let result = send_to_shard(state, uid, now, Act20SideExhibitionProfile { activity_id: id.to_owned() })
-        .await?
-    .ok()?;
+    let result =
+        send_to_shard(state, uid, now, Act20SideExhibitionProfile { activity_id: id.to_owned() })
+            .await?
+            .ok()?;
     let profile = dtnext_json::from_slice::<Value>(&result.bytes).ok()?;
     profile.is_object().then_some(profile)
 }

@@ -25,7 +25,7 @@
         }
       ]
     },
-    "handler": "crisis-battle-finish",
+    "handler": "crisis::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -112,10 +112,18 @@
           "ty": "string",
           "required": false,
           "source": "client"
+        },
+        {
+          "name": "assist_friend",
+          "wire": [
+            "assistFriend"
+          ],
+          "ty": "json",
+          "source": "compat"
         }
       ]
     },
-    "handler": "crisis-battle-start",
+    "handler": "crisis::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -183,7 +191,7 @@
         }
       ]
     },
-    "handler": "crisis-buy-goods",
+    "handler": "crisis::buy_goods",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -233,7 +241,7 @@
         }
       ]
     },
-    "handler": "crisis-challenge-reward-all",
+    "handler": "crisis::challenge_reward_all",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -301,7 +309,7 @@
         }
       ]
     },
-    "handler": "crisis-challenge-reward-point",
+    "handler": "crisis::challenge_reward_point",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -364,7 +372,7 @@
         }
       ]
     },
-    "handler": "crisis-challenge-reward-task",
+    "handler": "crisis::challenge_reward_task",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -400,7 +408,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "crisis-get-all-items",
+    "handler": "crisis::get_all_items",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -440,7 +448,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "crisis-get-good-list",
+    "handler": "crisis::get_good_list",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -490,7 +498,7 @@
         }
       ]
     },
-    "handler": "crisis-get-info",
+    "handler": "crisis::get_info",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -544,7 +552,7 @@
         }
       ]
     },
-    "handler": "crisis-unlock-map-rank",
+    "handler": "crisis::unlock_map_rank",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -603,7 +611,7 @@
         }
       ]
     },
-    "handler": "crisis-unlock-rune",
+    "handler": "crisis::unlock_rune",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -657,7 +665,7 @@
         }
       ]
     },
-    "handler": "crisis-v2-battle-finish",
+    "handler": "crisis::v2_battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -777,7 +785,7 @@
         }
       ]
     },
-    "handler": "crisis-v2-battle-start",
+    "handler": "crisis::v2_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -842,7 +850,7 @@
         }
       ]
     },
-    "handler": "crisis-v2-buy-good",
+    "handler": "crisis::v2_buy_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -891,7 +899,7 @@
         }
       ]
     },
-    "handler": "crisis-v2-confirm-missions",
+    "handler": "crisis::v2_confirm_missions",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -922,7 +930,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "crisis-v2-get-good-list",
+    "handler": "crisis::v2_get_good_list",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -961,7 +969,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "crisis-v2-get-info",
+    "handler": "crisis::v2_get_info",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -995,7 +1003,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "crisis-v2-get-snapshot",
+    "handler": "crisis::v2_get_snapshot",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1043,10 +1051,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "recal-rune-battle-finish",
+    "handler": "challenge_modes::recal_rune_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "recal_rune_battle_finish",
       "fields": [
         {
           "name": "season_id",
@@ -1138,10 +1146,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "recal-rune-battle-start",
+    "handler": "challenge_modes::recal_rune_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "recal_rune_battle_start",
       "fields": [
         {
           "name": "result",
@@ -1195,10 +1203,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "recal-rune-gain-season-reward",
+    "handler": "challenge_modes::recal_rune_gain_season_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "recal_rune_gain_season_reward",
       "fields": [
         {
           "name": "items",
@@ -1257,10 +1265,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "rune-battle-finish",
+    "handler": "challenge_modes::rune_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "rune_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -1454,10 +1462,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "rune-battle-start",
+    "handler": "challenge_modes::rune_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "rune_battle_start",
       "fields": [
         {
           "name": "result",

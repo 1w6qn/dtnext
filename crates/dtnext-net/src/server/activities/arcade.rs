@@ -1,93 +1,64 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
-
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, start_battle_assist, PostContext};
+use dtnext_contract::request;
 use dtnext_shard::player_ops::arcade::ArcadeCommand;
 use dtnext_shard::player_ops::side_story::Act12SideCommand;
 
-use super::act12side;
-use crate::server::{bad_request, send_to_shard, shard_reply, start_battle_assist};
-use crate::state::ServerState;
-
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
+pub(crate) async fn activity_arcade_battle_start(
+    ctx: PostContext<'_>,
+    req: request::ArcadeStartBattleRequest,
+) -> PlayerResponse {
+    let assist_friend = start_battle_assist(&req.assist_friend);
+    if !req.assist_friend.is_null() && assist_friend.is_none() {
+        return bad_request();
     }
+    ctx.player()
+        .execute(ArcadeCommand::Start {
+            activity_id: req.activity_id,
+            stage_id: req.stage_id,
+            squad: req.squad,
+            assist_friend,
+        })
+        .await
+}
 
-    let command = match handler {
-        Handler::ActivityArcadeBattleStart => {
-            let req = parse!(ArcadeStartBattleRequest);
-            let assist_friend = start_battle_assist(&req.assist_friend);
-            if !req.assist_friend.is_null() && assist_friend.is_none() {
-                return Ok(bad_request());
-            }
-            ArcadeCommand::Start {
-                activity_id: req.activity_id,
-                stage_id: req.stage_id,
-                squad: req.squad,
-                assist_friend,
-            }
-        }
-        Handler::ActivityArcadeBattleFinish => {
-            let req = parse!(ArcadeFinishBattleRequest);
-            ArcadeCommand::Finish {
-                activity_id: req.activity_id,
-                data: req.data,
-                battle_data: req.battle_data,
-            }
-        }
-        Handler::ActivityRewardMilestone => {
-            let req = parse!(ActivityRewardMilestoneRequest);
-            ArcadeCommand::Claim {
-                activity_id: req.activity_id,
-                milestone_id: Some(req.milestone_id),
-            }
-        }
-        Handler::ActivityRewardAllMilestone => {
-            let req = parse!(ActivityRewardAllMilestoneRequest);
-            ArcadeCommand::Claim {
-                activity_id: req.activity_id,
-                milestone_id: None,
-            }
-        }
-        _ => unreachable!("non-arcade handler {handler:?}"),
-    };
+pub(crate) async fn activity_arcade_battle_finish(
+    ctx: PostContext<'_>,
+    req: request::ArcadeFinishBattleRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(ArcadeCommand::Finish {
+            activity_id: req.activity_id,
+            data: req.data,
+            battle_data: req.battle_data,
+        })
+        .await
+}
 
-    let command = match command {
-        ArcadeCommand::Claim {
-            activity_id,
-            milestone_id,
-        } if matches!(activity_id.as_str(), "act12side" | "act12sre") => {
-            return act12side::send_command(
-                state,
-                uid,
-                clock,
-                status,
-                Act12SideCommand::ClaimMilestone {
-                    activity_id,
-                    milestone_id,
-                },
-            )
+pub(crate) async fn activity_reward_milestone(
+    ctx: PostContext<'_>,
+    req: request::ActivityRewardMilestoneRequest,
+) -> PlayerResponse {
+    claim(ctx, req.activity_id, Some(req.milestone_id)).await
+}
+
+pub(crate) async fn activity_reward_all_milestone(
+    ctx: PostContext<'_>,
+    req: request::ActivityRewardAllMilestoneRequest,
+) -> PlayerResponse {
+    claim(ctx, req.activity_id, None).await
+}
+
+async fn claim(
+    ctx: PostContext<'_>,
+    activity_id: String,
+    milestone_id: Option<String>,
+) -> PlayerResponse {
+    if matches!(activity_id.as_str(), "act12side" | "act12sre") {
+        return ctx
+            .player()
+            .execute(Act12SideCommand::ClaimMilestone { activity_id, milestone_id })
             .await;
-        }
-        command => command,
-    };
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), command).await;
-    Ok(shard_reply(out, status))
+    }
+    ctx.player().execute(ArcadeCommand::Claim { activity_id, milestone_id }).await
 }

@@ -1,601 +1,428 @@
 use super::*;
-use dtnext_contract::handler::EventRoutes as Handler;
+use crate::bindings::PlayerResponse;
+use dtnext_contract::request;
+use dtnext_rules::backflow::NativeRewardClaim;
 use dtnext_shard::player_ops;
 use dtnext_shard::player_ops::activity::Act5D1Action;
 
-pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
-    let PostContext {
-        clock,
-        state,
-        uid,
-        body,
-        endpoint,
-        path,
-        ..
-    } = ctx;
-    match handler {
-        Handler::DefaultActivityShopInfo => {
-            let Ok(req) = dtnext_contract::request::ActivityGetShopListRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::activity::DefaultActivityShopInfo { activity_id: req.activity_id },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::DefaultActivityExchangeShop => {
-            let Ok(req) = dtnext_contract::request::ActivityFirstExchangeShopRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::activity::DefaultActivityExchangeShop {
-                    activity_id: req.activity_id,
-                    good_id: req.good_id,
-                    count: req.count,
-                },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::TypeAct9d0ReadNews => {
-            let Ok(req) = dtnext_contract::request::Act9D0ReadNewsRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::activity::Act9D0ReadNews {
-                    activity_id: req.activity_id,
-                    news_ids: req.news_ids,
-                },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Act24sideAlchemy
-        | Handler::Act24sideBattleFinish
-        | Handler::Act24sideBattleStart
-        | Handler::Act24sideEat
-        | Handler::Act24sideGetHuntCollectRewards
-        | Handler::Act24sideSetTool => {
-            activities::act24side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act13sideClearFlag
-        | Handler::Act13sideDailyMissionAccept
-        | Handler::Act13sideDailyMissionCancel
-        | Handler::Act13sideDailyMissionCommit
-        | Handler::Act13sideDailyMissionRandom
-        | Handler::Act13sideDailyMissionReplace
-        | Handler::Act13sideLongMissionCommit
-        | Handler::Act13sideLongMissionCommitBatch => {
-            activities::act13side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::DeepSeaPlace
-        | Handler::DeepSeaNode
-        | Handler::DeepSeaStory
-        | Handler::DeepSeaTreasure
-        | Handler::DeepSeaTechTreeUnlock
-        | Handler::DeepSeaTechTreeActive
-        | Handler::DeepSeaChoice
-        | Handler::DeepSeaEvent
-        | Handler::DeepSeaBranch => {
-            activities::act17side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act20sideBattleCar
-        | Handler::Act20sideExhibitionCar
-        | Handler::Act20sideJudge
-        | Handler::Act20sidePick
-        | Handler::Act20sideClaimPacks
-        | Handler::Act20sideRecycle
-        | Handler::Act20sideCompetitionStart
-        | Handler::Act20sideCompetitionFinish
-        | Handler::Act20sideRetroCompetitionStart
-        | Handler::Act20sideRetroCompetitionFinish => {
-            activities::act20side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::SiracusaMapAvgItemCardGain
-        | Handler::SiracusaMapAvgOptionSelect
-        | Handler::SiracusaMapAvgTaskFinish
-        | Handler::SiracusaMapCardSelect
-        | Handler::SiracusaMapOperaCommentLike
-        | Handler::SiracusaMapTaskRingGainReward => {
-            activities::act21side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act3d0SelectFaction
-        | Handler::Act3d0GetGachaInfo
-        | Handler::Act3d0GetMilestoneReward
-        | Handler::Act3d0Gacha => {
-            activities::act3d0::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act5d0GetReward => {
-            let Ok(req) = dtnext_contract::request::Act5D0MileStoneRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::activity::Act5D0ClaimReward {
-                    activity_id: req.activity_id,
-                    reward_id: req.reward_id,
-                },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::Act5d1GetInfo
-        | Handler::Act5d1GetGoodsList
-        | Handler::Act5d1BuyRune
-        | Handler::Act5d1BuyGoods => {
-            use dtnext_contract::request::{
-                Act5D1BuyGoodsRequest, Act5D1BuyRuneRequest, Act5D1GetDetailRequest,
-                Act5D1GetGoodsListRequest,
-            };
-
-            let action = match handler {
-                Handler::Act5d1GetInfo => {
-                    let Ok(req) = Act5D1GetDetailRequest::parse(&body) else {
-                        return Ok(bad_request());
-                    };
-                    Act5D1Action::GetInfo {
-                        activity_id: req.activity_id,
-                        keys: req.keys.unwrap_or_default(),
-                    }
-                }
-                Handler::Act5d1GetGoodsList => {
-                    let Ok(req) = Act5D1GetGoodsListRequest::parse(&body) else {
-                        return Ok(bad_request());
-                    };
-                    Act5D1Action::GetGoodsList {
-                        activity_id: req.activity_id,
-                    }
-                }
-                Handler::Act5d1BuyRune => {
-                    let Ok(req) = Act5D1BuyRuneRequest::parse(&body) else {
-                        return Ok(bad_request());
-                    };
-                    Act5D1Action::BuyRune {
-                        activity_id: req.activity_id,
-                        stage_id: req.stage_id,
-                        rune_id: req.rune_id,
-                    }
-                }
-                Handler::Act5d1BuyGoods => {
-                    let Ok(req) = Act5D1BuyGoodsRequest::parse(&body) else {
-                        return Ok(bad_request());
-                    };
-                    Act5D1Action::BuyGoods {
-                        activity_id: req.activity_id,
-                        good_id: req.good_id,
-                        count: req.count,
-                    }
-                }
-                _ => unreachable!("non-act5d1 handler {handler:?}"),
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::activity::Act5D1 { action },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::StoryCollectionLegacyGetReward
-        | Handler::StoryCollectionLegacyUnlockStory
-        | Handler::StoryCollectionLegacyFinishStory => {
-            activities::story_collection_legacy::dispatch(handler, &state, &uid, &body, clock, endpoint.status)
-                .await
-        }
-        Handler::ArkOdcBattleStart
-        | Handler::ArkOdcBattleFinish
-        | Handler::ArkOdcSavePosition
-        | Handler::ArkOdcTriggerInteraction
-        | Handler::ArkOdcRestart => {
-            activities::arkodc::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act36sideConfirmDexNavReward => {
-            let Ok(req) = dtnext_contract::request::FoodHandbookClaimCollectRewardRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::side_story::Act36SideClaim { activity_id: req.activity_id },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::FireworkChangeAnimal | Handler::FireworkSavePlateSlots => {
-            activities::firework_workshop::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act46sideStartGame
-        | Handler::Act46sideMove
-        | Handler::Act46sideMining
-        | Handler::Act46sideEndRound
-        | Handler::Act46sideSettleGame => {
-            activities::act46side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act55sideSettleGame => {
-            let Ok(req) = dtnext_contract::request::Act55SideSettleGameRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::side_story::Act55SideSettleGame {
-                    activity_id: req.activity_id,
-                    newspaper_id: req.newspaper_id,
-                    cards: req.card_list,
-                },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::UserCheckIn => {
-            if dtnext_contract::request::CheckInRequest::parse(&body).is_err() {
-                return Ok(bad_request());
-            }
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::CheckIn {}).await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::UserRecvLongTermCheckInReward => {
-            let Some(req) =
-                dtnext_contract::request::ReceiveLongTermCheckInRewardRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(
-                &state,
-                &uid,
-                now,
-                player_ops::activity::UserRecvLongTermCheckInReward { group_id: req.group_id },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityGetChainLogInReward => {
-            let Some(req) = dtnext_contract::request::GetChainLogInRewardRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(
-                &state,
-                &uid,
-                now,
-                player_ops::activity::ActivityChainLogInReward { index: req.index },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityGetChainLogInFinalRewards => {
-            let Some(_req) =
-                dtnext_contract::request::GetChainLogInFinalRewardsRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::ActivityChainLogInFinalRewards {})
-                .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::BackflowV2GetShowDetail => {
-            let Ok(req) = dtnext_contract::request::BackflowV2GetShowDetailRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let out = send_to_shard(
-                &state,
-                &uid,
-                clock.server_time_seconds(),
-                player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list },
-            ).await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::BackflowV2GetDisposableReward
-        | Handler::BackflowV2GetSignInReward
-        | Handler::BackflowV2GetMissionReward
-        | Handler::BackflowV2AutoGetReward
-        | Handler::BackflowV2GetPointReward => {
-            use dtnext_contract::request as wire;
-            use dtnext_rules::backflow::NativeRewardClaim;
-            let action = match handler {
-                Handler::BackflowV2GetDisposableReward =>
-                    wire::BackflowV2GetDisposableRewardRequest::parse(&body).ok()
-                        .map(|_| NativeRewardClaim::Welcome),
-                Handler::BackflowV2GetSignInReward =>
-                    wire::BackflowV2GetSignInRewardRequest::parse(&body).ok()
-                        .filter(|req| req.index >= 0)
-                        .map(|req| NativeRewardClaim::SignIn(req.index)),
-                Handler::BackflowV2GetMissionReward =>
-                    wire::BackflowV2GetMissionRewardRequest::parse(&body).ok()
-                        .filter(|req| !req.group_id.trim().is_empty())
-                        .map(|req| NativeRewardClaim::MissionGroup(req.group_id)),
-                Handler::BackflowV2AutoGetReward =>
-                    wire::BackflowV2AutoGetRewardRequest::parse(&body).ok()
-                        .map(|_| NativeRewardClaim::AllMissions),
-                Handler::BackflowV2GetPointReward =>
-                    wire::BackflowV2GetPointRewardRequest::parse(&body).ok()
-                        .map(|_| NativeRewardClaim::Points),
-                _ => unreachable!("already matched a native backflow reward"),
-            };
-            let Some(action) = action else { return Ok(bad_request()); };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::BackflowNativeReward { action })
-                .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::BackflowClaim => {
-            let Ok(req) = dtnext_contract::request::BackflowClaimRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::BackflowClaim {
-                kind: req.kind.to_owned(),
-                id: req.id,
-                index: req.index,
-            }).await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityGetOpenServerCheckInReward => {
-            let Some(req) =
-                dtnext_contract::request::GetOpenServerCheckInRewardRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(
-                &state,
-                &uid,
-                now,
-                player_ops::activity::ActivityOpenServerCheckInReward { index: req.index },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityCheckin | Handler::ActivityFloatParadeRaffle => {
-            let body = if handler == Handler::ActivityFloatParadeRaffle {
-                let Ok(req) = dtnext_contract::request::ActivityFloatParadeRaffleRequest::parse(&body)
-                else {
-                    return Ok(bad_request());
-                };
-                serde_json::json!({"activityId": req.activity_id, "strategy": req.strategy})
-            } else if path == "/activity/year5General/getInfReward" {
-                let Ok(request) = dtnext_contract::request::Act1MainSSGetInfRewardRequest::parse(&body)
-                else {
-                    return Ok(bad_request());
-                };
-                serde_json::json!({
-                    "activityId": request.activity_id,
-                    "rewardCount": request.reward_count,
-                })
-            } else {
-                let Some(body) = dtnext_json::from_slice::<serde_json::Value>(&body)
-                    .ok()
-                    .filter(serde_json::Value::is_object)
-                else {
-                    return Ok(bad_request());
-                };
-                body
-            };
-            let now = clock.server_time_seconds();
-            let path_for_shard = path.to_owned();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::ActivityCheckin {
-                path: path_for_shard,
-                body,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::TemplateTrapSetTrapSquad => {
-            let Some(req) = dtnext_contract::request::SetTemplateTrapRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::TemplateTrapSetSquad {
-                trap_domain_id: req.trap_domain_id,
-                trap_squad: req.trap_squad,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::PerformanceStoryStartStory => {
-            let Some(req) = dtnext_contract::request::PerformanceStoryRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(
-                &state,
-                &uid,
-                now,
-                player_ops::activity::PerformanceStoryStart { story_id: req.story_id },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::SurveyStartSurvey => {
-            let Some(req) = dtnext_contract::request::StartSurveyRequest::parse(&body).ok() else {
-                return Ok(bad_request());
-            };
-            if req.survey_id.trim().is_empty() {
-                return Ok(bad_request());
-            }
-            if let Some(url) = state.survey_url(&req.survey_id) {
-                let encoded = serde_json::Value::String(url.to_owned()).to_string();
-                return Ok(json_ok(dtnext_contract::response::survey_start_survey_body(
-                    encoded.as_bytes(),
-                )));
-            }
-            Ok(json_status(
-                StatusCode::BAD_REQUEST,
-                dtnext_contract::errors::body_with_msg(
-                    dtnext_contract::errors::RULE_BAD_REQUEST,
-                    "问卷服务暂不可用",
-                ),
-            ))
-        }
-        Handler::AprilFoolAct3BattleStart
-        | Handler::AprilFoolAct3BattleFinish
-        | Handler::AprilFoolAct4BattleStart
-        | Handler::AprilFoolAct4BattleFinish
-        | Handler::AprilFoolAct5BattleStart
-        | Handler::AprilFoolAct5BattleFinish
-        | Handler::AprilFoolAct6BattleStart
-        | Handler::AprilFoolAct6BattleFinish
-        | Handler::AprilFoolAct7BattleStart
-        | Handler::AprilFoolAct7BattleFinish
-        | Handler::AprilFoolAct6RecvReward
-        | Handler::AprilFoolAct4LiveSettle
-        | Handler::AprilFoolAct4RecvMission => {
-            let Some((family, action)) = endpoint
-                .path
-                .strip_prefix("/aprilFool/")
-                .and_then(|path| path.split_once('/'))
-            else {
-                return Ok(bad_request());
-            };
-            let Some(args) = april_fool_args(family, action, &body) else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::activity::AprilFoolCommand {
-                family: family.to_string(),
-                action: action.to_string(),
-                args,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::ActivityTryGetCharmFirstReward
-        | Handler::ActivityRecycleCharms
-        | Handler::CharmSetSquad => {
-            activities::act12side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::ActivityArcadeBattleStart
-        | Handler::ActivityArcadeBattleFinish
-        | Handler::ActivityRewardMilestone
-        | Handler::ActivityRewardAllMilestone => {
-            activities::arcade::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::ActDpBattleStart | Handler::ActDpBattleFinish => {
-            activities::act_dp::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act12d6CreateGame
-        | Handler::Act12d6GiveUpGame
-        | Handler::Act12d6FinishGame
-        | Handler::Act12d6UpgradeOutBuff
-        | Handler::Act12d6MilestoneReward
-        | Handler::Act12d6MilestoneRewardTryBest
-        | Handler::Act12d6ChooseInitialRelic
-        | Handler::Act12d6ChooseInitialScene
-        | Handler::Act12d6ChooseInitialRecruit
-        | Handler::Act12d6MoveTo
-        | Handler::Act12d6FinishNode
-        | Handler::Act12d6BuyGoods
-        | Handler::Act12d6SelectReward
-        | Handler::Act12d6SelectChoice
-        | Handler::Act12d6ActivateTicket
-        | Handler::Act12d6RecruitChar
-        | Handler::Act12d6UpgradeChar
-        | Handler::Act12d6BattleStart
-        | Handler::Act12d6BattleEnd => {
-            activities::act12d6::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::Act42d0BattleStart
-        | Handler::Act42d0BattleFinish
-        | Handler::Act42d0ChallengeStart
-        | Handler::Act42d0ChallengeFinish
-        | Handler::Act42d0RecvMilestone => {
-            activities::act42d0::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::BossRushBattleStart
-        | Handler::BossRushBattleFinish
-        | Handler::BossRushRelicSelect
-        | Handler::BossRushRelicUpgrade => {
-            game_modes::boss_rush::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::MainlineBpRewardMilestone
-        | Handler::MainlineBpRewardAll
-        | Handler::MainlineBpRewardInf => {
-            activities::mainline_bp::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-        Handler::HalfidleBattleStart
-        | Handler::HalfidleBattleFinish
-        | Handler::HalfidleRefreshProduct
-        | Handler::HalfidleHarvest
-        | Handler::HalfidleUnlockTech
-        | Handler::HalfidleRecruitNormal
-        | Handler::HalfidleRecruitDirect
-        | Handler::HalfidleUpgradeChar
-        | Handler::HalfidleUpgradeSkill
-        | Handler::HalfidleEvolveChar
-        | Handler::HalfidleReplaceRate
-        | Handler::HalfidleSetAssistChar => {
-            activities::halfidle::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
-        }
-    }
+pub(crate) async fn default_activity_shop_info(
+    ctx: PostContext<'_>,
+    req: request::ActivityGetShopListRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::DefaultActivityShopInfo { activity_id: req.activity_id })
+        .await
 }
 
-/// 活动动态路由仍使用各自生成的请求契约；嵌套战斗统计交规则层完整校验。
-fn april_fool_args(family: &str, action: &str, body: &[u8]) -> Option<serde_json::Value> {
-    use dtnext_contract::request;
+pub(crate) async fn default_activity_exchange_shop(
+    ctx: PostContext<'_>,
+    req: request::ActivityFirstExchangeShopRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::DefaultActivityExchangeShop {
+            activity_id: req.activity_id,
+            good_id: req.good_id,
+            count: req.count,
+        })
+        .await
+}
 
-    macro_rules! battle_start {
-        ($request:ty) => {{
-            let req = <$request>::parse(body).ok()?;
-            Some(serde_json::json!({"stageId": req.stage_id}))
-        }};
-    }
-    macro_rules! battle_finish {
-        ($request:ty) => {{
-            let req = <$request>::parse(body).ok()?;
-            if !req.battle_data.is_object() {
-                return None;
-            }
-            Some(serde_json::json!({"data": req.data, "battleData": req.battle_data}))
-        }};
-    }
+pub(crate) async fn type_act9d0_read_news(
+    ctx: PostContext<'_>,
+    req: request::Act9D0ReadNewsRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::Act9D0ReadNews {
+            activity_id: req.activity_id,
+            news_ids: req.news_ids,
+        })
+        .await
+}
 
-    match (family, action) {
-        ("act3fun", "battleStart") => battle_start!(request::Act3FunBattleStartRequst),
-        ("act3fun", "battleFinish") => battle_finish!(request::Act3FunBattleFinishRequest),
-        ("act4fun", "battleStart") => battle_start!(request::Act4FunBattleStartRequst),
-        ("act4fun", "battleFinish") => battle_finish!(request::Act4FunBattleFinishRequest),
-        ("act5fun", "battleStart") => battle_start!(request::Act5FunBattleStartRequst),
-        ("act5fun", "battleFinish") => battle_finish!(request::Act5FunBattleFinishRequest),
-        ("act6fun", "battleStart") => battle_start!(request::Act6FunBattleStartRequest),
-        ("act6fun", "battleFinish") => battle_finish!(request::Act6FunBattleFinishRequest),
-        ("act7fun", "battleStart") => battle_start!(request::Act7FunBattleStartRequst),
-        ("act7fun", "battleFinish") => battle_finish!(request::Act7FunBattleFinishRequest),
-        ("act6fun", "recvReward") => {
-            let req = request::Act6FunReceiveRewardsRequest::parse(body).ok()?;
-            Some(serde_json::json!({"rewardId": req.reward_id}))
-        }
-        ("act4fun", "liveSettle") => {
-            let req = request::Act4FunLiveSettleRequest::parse(body).ok()?;
-            if !req.process.is_array() {
-                return None;
-            }
-            Some(serde_json::json!({"liveId": req.live_id, "process": req.process}))
-        }
-        ("act4fun", "recvMission") => {
-            request::Act4FunReceiveMissionRequest::parse(body).ok()?;
-            Some(serde_json::json!({}))
-        }
-        _ => None,
+pub(crate) async fn act5d0_get_reward(
+    ctx: PostContext<'_>,
+    req: request::Act5D0MileStoneRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::Act5D0ClaimReward {
+            activity_id: req.activity_id,
+            reward_id: req.reward_id,
+        })
+        .await
+}
+
+pub(crate) async fn act5d1_get_info(
+    ctx: PostContext<'_>,
+    req: request::Act5D1GetDetailRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::Act5D1 {
+            action: Act5D1Action::GetInfo {
+                activity_id: req.activity_id,
+                keys: req.keys.unwrap_or_default(),
+            },
+        })
+        .await
+}
+
+pub(crate) async fn act5d1_get_goods_list(
+    ctx: PostContext<'_>,
+    req: request::Act5D1GetGoodsListRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::Act5D1 {
+            action: Act5D1Action::GetGoodsList { activity_id: req.activity_id },
+        })
+        .await
+}
+
+pub(crate) async fn act5d1_buy_rune(
+    ctx: PostContext<'_>,
+    req: request::Act5D1BuyRuneRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::Act5D1 {
+            action: Act5D1Action::BuyRune {
+                activity_id: req.activity_id,
+                stage_id: req.stage_id,
+                rune_id: req.rune_id,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn act5d1_buy_goods(
+    ctx: PostContext<'_>,
+    req: request::Act5D1BuyGoodsRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::Act5D1 {
+            action: Act5D1Action::BuyGoods {
+                activity_id: req.activity_id,
+                good_id: req.good_id,
+                count: req.count,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn act36side_confirm_dex_nav_reward(
+    ctx: PostContext<'_>,
+    req: request::FoodHandbookClaimCollectRewardRequest,
+) -> PlayerResponse {
+    ctx.player().execute(player_ops::side_story::Act36SideClaim { activity_id: req.activity_id }).await
+}
+
+pub(crate) async fn act55side_settle_game(
+    ctx: PostContext<'_>,
+    req: request::Act55SideSettleGameRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::side_story::Act55SideSettleGame {
+            activity_id: req.activity_id,
+            newspaper_id: req.newspaper_id,
+            cards: req.card_list,
+        })
+        .await
+}
+
+pub(crate) async fn user_check_in(ctx: PostContext<'_>, _: request::CheckInRequest) -> PlayerResponse {
+    ctx.player().execute(player_ops::activity::CheckIn {}).await
+}
+
+pub(crate) async fn user_recv_long_term_check_in_reward(
+    ctx: PostContext<'_>,
+    req: request::ReceiveLongTermCheckInRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::UserRecvLongTermCheckInReward { group_id: req.group_id })
+        .await
+}
+
+pub(crate) async fn activity_get_chain_log_in_reward(
+    ctx: PostContext<'_>,
+    req: request::GetChainLogInRewardRequest,
+) -> PlayerResponse {
+    ctx.player().execute(player_ops::activity::ActivityChainLogInReward { index: req.index }).await
+}
+
+pub(crate) async fn activity_get_chain_log_in_final_rewards(
+    ctx: PostContext<'_>,
+    _: request::GetChainLogInFinalRewardsRequest,
+) -> PlayerResponse {
+    ctx.player().execute(player_ops::activity::ActivityChainLogInFinalRewards {}).await
+}
+
+pub(crate) async fn backflow_v2_get_show_detail(
+    ctx: PostContext<'_>,
+    req: request::BackflowV2GetShowDetailRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list })
+        .await
+}
+
+pub(crate) async fn backflow_v2_get_disposable_reward(
+    ctx: PostContext<'_>,
+    _: request::BackflowV2GetDisposableRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Welcome })
+        .await
+}
+
+pub(crate) async fn backflow_v2_get_sign_in_reward(
+    ctx: PostContext<'_>,
+    req: request::BackflowV2GetSignInRewardRequest,
+) -> PlayerResponse {
+    if req.index < 0 {
+        return bad_request();
     }
+    ctx.player()
+        .execute(player_ops::activity::BackflowNativeReward {
+            action: NativeRewardClaim::SignIn(req.index),
+        })
+        .await
+}
+
+pub(crate) async fn backflow_v2_get_mission_reward(
+    ctx: PostContext<'_>,
+    req: request::BackflowV2GetMissionRewardRequest,
+) -> PlayerResponse {
+    if req.group_id.trim().is_empty() {
+        return bad_request();
+    }
+    ctx.player()
+        .execute(player_ops::activity::BackflowNativeReward {
+            action: NativeRewardClaim::MissionGroup(req.group_id),
+        })
+        .await
+}
+
+pub(crate) async fn backflow_v2_auto_get_reward(
+    ctx: PostContext<'_>,
+    _: request::BackflowV2AutoGetRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::AllMissions })
+        .await
+}
+
+pub(crate) async fn backflow_v2_get_point_reward(
+    ctx: PostContext<'_>,
+    _: request::BackflowV2GetPointRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::BackflowNativeReward { action: NativeRewardClaim::Points })
+        .await
+}
+
+pub(crate) async fn backflow_claim(
+    ctx: PostContext<'_>,
+    req: request::BackflowClaimRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::BackflowClaim {
+            kind: req.kind.to_owned(),
+            id: req.id,
+            index: req.index,
+        })
+        .await
+}
+
+pub(crate) async fn activity_get_open_server_check_in_reward(
+    ctx: PostContext<'_>,
+    req: request::GetOpenServerCheckInRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::ActivityOpenServerCheckInReward { index: req.index })
+        .await
+}
+
+pub(crate) async fn checkin(ctx: PostContext<'_>, req: serde_json::Value) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::ActivityCheckin { path: ctx.endpoint.path.to_owned(), body: req })
+        .await
+}
+
+pub(crate) async fn float_parade_raffle(
+    ctx: PostContext<'_>,
+    req: request::ActivityFloatParadeRaffleRequest,
+) -> PlayerResponse {
+    checkin(ctx, serde_json::json!({"activityId": req.activity_id, "strategy": req.strategy})).await
+}
+
+pub(crate) async fn year5_general_inf_reward(
+    ctx: PostContext<'_>,
+    req: request::Act1MainSSGetInfRewardRequest,
+) -> PlayerResponse {
+    checkin(ctx, serde_json::json!({"activityId": req.activity_id, "rewardCount": req.reward_count}))
+        .await
+}
+
+pub(crate) async fn template_trap_set_trap_squad(
+    ctx: PostContext<'_>,
+    req: request::SetTemplateTrapRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::TemplateTrapSetSquad {
+            trap_domain_id: req.trap_domain_id,
+            trap_squad: req.trap_squad,
+        })
+        .await
+}
+
+pub(crate) async fn performance_story_start_story(
+    ctx: PostContext<'_>,
+    req: request::PerformanceStoryRequest,
+) -> PlayerResponse {
+    ctx.player().execute(player_ops::activity::PerformanceStoryStart { story_id: req.story_id }).await
+}
+
+pub(crate) async fn survey_start_survey(
+    ctx: PostContext<'_>,
+    req: request::StartSurveyRequest,
+) -> PlayerResponse {
+    if req.survey_id.trim().is_empty() {
+        return bad_request();
+    }
+    if let Some(url) = ctx.state.survey_url(&req.survey_id) {
+        let encoded = serde_json::Value::String(url.to_owned()).to_string();
+        return json_ok(dtnext_contract::response::survey_start_survey_body(encoded.as_bytes()));
+    }
+    json_status(
+        StatusCode::BAD_REQUEST,
+        dtnext_contract::errors::body_with_msg(
+            dtnext_contract::errors::RULE_BAD_REQUEST,
+            "问卷服务暂不可用",
+        ),
+    )
+}
+
+pub(crate) async fn april_fool_act3_battle_start(
+    ctx: PostContext<'_>,
+    req: request::Act3FunBattleStartRequst,
+) -> PlayerResponse {
+    april_fool(ctx, "act3fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+}
+
+pub(crate) async fn april_fool_act3_battle_finish(
+    ctx: PostContext<'_>,
+    req: request::Act3FunBattleFinishRequest,
+) -> PlayerResponse {
+    finish_april_fool_battle(ctx, "act3fun", req.data, req.battle_data).await
+}
+
+pub(crate) async fn april_fool_act4_battle_start(
+    ctx: PostContext<'_>,
+    req: request::Act4FunBattleStartRequst,
+) -> PlayerResponse {
+    april_fool(ctx, "act4fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+}
+
+pub(crate) async fn april_fool_act4_battle_finish(
+    ctx: PostContext<'_>,
+    req: request::Act4FunBattleFinishRequest,
+) -> PlayerResponse {
+    finish_april_fool_battle(ctx, "act4fun", req.data, req.battle_data).await
+}
+
+pub(crate) async fn april_fool_act5_battle_start(
+    ctx: PostContext<'_>,
+    req: request::Act5FunBattleStartRequst,
+) -> PlayerResponse {
+    april_fool(ctx, "act5fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+}
+
+pub(crate) async fn april_fool_act5_battle_finish(
+    ctx: PostContext<'_>,
+    req: request::Act5FunBattleFinishRequest,
+) -> PlayerResponse {
+    finish_april_fool_battle(ctx, "act5fun", req.data, req.battle_data).await
+}
+
+pub(crate) async fn april_fool_act6_battle_start(
+    ctx: PostContext<'_>,
+    req: request::Act6FunBattleStartRequest,
+) -> PlayerResponse {
+    april_fool(ctx, "act6fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+}
+
+pub(crate) async fn april_fool_act6_battle_finish(
+    ctx: PostContext<'_>,
+    req: request::Act6FunBattleFinishRequest,
+) -> PlayerResponse {
+    finish_april_fool_battle(ctx, "act6fun", req.data, req.battle_data).await
+}
+
+pub(crate) async fn april_fool_act7_battle_start(
+    ctx: PostContext<'_>,
+    req: request::Act7FunBattleStartRequst,
+) -> PlayerResponse {
+    april_fool(ctx, "act7fun", "battleStart", serde_json::json!({"stageId": req.stage_id})).await
+}
+
+pub(crate) async fn april_fool_act7_battle_finish(
+    ctx: PostContext<'_>,
+    req: request::Act7FunBattleFinishRequest,
+) -> PlayerResponse {
+    finish_april_fool_battle(ctx, "act7fun", req.data, req.battle_data).await
+}
+
+pub(crate) async fn april_fool_act6_recv_reward(
+    ctx: PostContext<'_>,
+    req: request::Act6FunReceiveRewardsRequest,
+) -> PlayerResponse {
+    april_fool(ctx, "act6fun", "recvReward", serde_json::json!({"rewardId": req.reward_id})).await
+}
+
+pub(crate) async fn april_fool_act4_live_settle(
+    ctx: PostContext<'_>,
+    req: request::Act4FunLiveSettleRequest,
+) -> PlayerResponse {
+    if !req.process.is_array() {
+        return bad_request();
+    }
+    april_fool(
+        ctx,
+        "act4fun",
+        "liveSettle",
+        serde_json::json!({"liveId": req.live_id, "process": req.process}),
+    )
+    .await
+}
+
+pub(crate) async fn april_fool_act4_recv_mission(
+    ctx: PostContext<'_>,
+    _: request::Act4FunReceiveMissionRequest,
+) -> PlayerResponse {
+    april_fool(ctx, "act4fun", "recvMission", serde_json::json!({})).await
+}
+
+async fn finish_april_fool_battle(
+    ctx: PostContext<'_>,
+    family: &str,
+    data: String,
+    battle_data: serde_json::Value,
+) -> PlayerResponse {
+    if !battle_data.is_object() {
+        return bad_request();
+    }
+    april_fool(ctx, family, "battleFinish", serde_json::json!({"data": data, "battleData": battle_data}))
+        .await
+}
+
+async fn april_fool(
+    ctx: PostContext<'_>,
+    family: &str,
+    action: &str,
+    args: serde_json::Value,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::activity::AprilFoolCommand {
+            family: family.to_owned(),
+            action: action.to_owned(),
+            args,
+        })
+        .await
 }

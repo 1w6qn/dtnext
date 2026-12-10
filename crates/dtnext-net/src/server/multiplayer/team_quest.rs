@@ -1,65 +1,69 @@
-use std::convert::Infallible;
-
 use bytes::Bytes;
-use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
+use dtnext_contract::request;
 use dtnext_shard::player_ops::team_quest::{TeamQuest, TeamQuestCommand};
 use http_body_util::Full;
 use hyper::Response;
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
+use crate::bindings::PlayerResponse;
+use crate::server::{PostContext, send_to_shard, shard_reply};
 use crate::state::ServerState;
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    now: i64,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let (activity_id, command) = match handler {
-        Handler::TeamQuestRefreshInfo => {
-            let Ok(req) = request::TeamQuestRefreshInfoRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (req.activity_id, TeamQuestCommand::Refresh)
-        }
-        Handler::TeamQuestConfirmMissionList => {
-            let Ok(req) = request::TeamQuestConfirmMissionListRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (
-                req.activity_id,
-                TeamQuestCommand::Confirm {
-                    mission_ids: req.mission_ids,
-                },
-            )
-        }
-        Handler::TeamQuestJoinTeam => {
-            let Ok(req) = request::TeamQuestJoinTeamRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (
-                req.activity_id,
-                TeamQuestCommand::Join {
-                    team_id: req.team_id,
-                },
-            )
-        }
-        Handler::TeamQuestLeaveTeam => {
-            let Ok(req) = request::TeamQuestLeaveTeamRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (
-                req.activity_id,
-                TeamQuestCommand::Leave {
-                    operate: req.operate,
-                },
-            )
-        }
-        _ => unreachable!("non-TEAM_QUEST handler {handler:?}"),
+pub(crate) async fn refresh_info(
+    ctx: PostContext<'_>,
+    req: request::TeamQuestRefreshInfoRequest,
+) -> PlayerResponse {
+    let command = TeamQuestCommand::Refresh;
+    ctx.player()
+        .execute(TeamQuest {
+            activity_id: req.activity_id,
+            command,
+        })
+        .await
+}
+
+pub(crate) async fn confirm_mission_list(
+    ctx: PostContext<'_>,
+    req: request::TeamQuestConfirmMissionListRequest,
+) -> PlayerResponse {
+    let command = TeamQuestCommand::Confirm {
+        mission_ids: req.mission_ids,
     };
-    Ok(send(state, uid, now, &activity_id, command, status).await)
+    ctx.player()
+        .execute(TeamQuest {
+            activity_id: req.activity_id,
+            command,
+        })
+        .await
+}
+
+pub(crate) async fn join_team(
+    ctx: PostContext<'_>,
+    req: request::TeamQuestJoinTeamRequest,
+) -> PlayerResponse {
+    let command = TeamQuestCommand::Join {
+        team_id: req.team_id,
+    };
+    ctx.player()
+        .execute(TeamQuest {
+            activity_id: req.activity_id,
+            command,
+        })
+        .await
+}
+
+pub(crate) async fn leave_team(
+    ctx: PostContext<'_>,
+    req: request::TeamQuestLeaveTeamRequest,
+) -> PlayerResponse {
+    let command = TeamQuestCommand::Leave {
+        operate: req.operate,
+    };
+    ctx.player()
+        .execute(TeamQuest {
+            activity_id: req.activity_id,
+            command,
+        })
+        .await
 }
 
 pub(super) async fn send(

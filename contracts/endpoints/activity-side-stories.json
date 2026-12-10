@@ -52,10 +52,10 @@
         }
       ]
     },
-    "post_domain": "combat",
-    "handler": "act25side-battle-finish",
+    "handler": "combat::act25side_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "act25side_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -148,7 +148,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "DefaultFinishBattleRequest"
   },
   {
     "service": "act25side/battleStart",
@@ -257,10 +258,10 @@
         }
       ]
     },
-    "post_domain": "combat",
-    "handler": "act25side-battle-start",
+    "handler": "combat::act25side_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "act25side_battle_start",
       "fields": [
         {
           "name": "result",
@@ -302,7 +303,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "DefaultStartBattleRequest"
   },
   {
     "service": "act25side/dailyRefresh",
@@ -699,9 +701,10 @@
         }
       ]
     },
-    "handler": "act36side-confirm-dex-nav-reward",
+    "handler": "event_routes::act36side_confirm_dex_nav_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "act36side_confirm_dex_nav_reward",
       "fields": [
         {
           "name": "reward",
@@ -746,7 +749,7 @@
         }
       ]
     },
-    "handler": "act13side-clear-flag",
+    "handler": "act13side::clear_flag",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -789,7 +792,7 @@
         }
       ]
     },
-    "handler": "act13side-daily-mission-accept",
+    "handler": "act13side::daily_mission_accept",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -832,7 +835,7 @@
         }
       ]
     },
-    "handler": "act13side-daily-mission-cancel",
+    "handler": "act13side::daily_mission_cancel",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -875,7 +878,7 @@
         }
       ]
     },
-    "handler": "act13side-daily-mission-commit",
+    "handler": "act13side::daily_mission_commit",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -938,7 +941,7 @@
         }
       ]
     },
-    "handler": "act13side-daily-mission-random",
+    "handler": "act13side::daily_mission_random",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -989,7 +992,7 @@
         }
       ]
     },
-    "handler": "act13side-daily-mission-replace",
+    "handler": "act13side::daily_mission_replace",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1032,7 +1035,7 @@
         }
       ]
     },
-    "handler": "act13side-long-mission-commit",
+    "handler": "act13side::long_mission_commit",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1083,7 +1086,7 @@
         }
       ]
     },
-    "handler": "act13side-long-mission-commit-batch",
+    "handler": "act13side::long_mission_commit_batch",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1146,7 +1149,7 @@
         }
       ]
     },
-    "handler": "act24side-alchemy",
+    "handler": "act24side::alchemy",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1201,7 +1204,7 @@
         }
       ]
     },
-    "handler": "act24side-battle-finish",
+    "handler": "act24side::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1411,7 +1414,7 @@
         }
       ]
     },
-    "handler": "act24side-battle-start",
+    "handler": "act24side::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1483,7 +1486,7 @@
         }
       ]
     },
-    "handler": "act24side-eat",
+    "handler": "act24side::eat",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1522,7 +1525,7 @@
         }
       ]
     },
-    "handler": "act24side-get-hunt-collect-rewards",
+    "handler": "act24side::get_hunt_collect_rewards",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1569,7 +1572,7 @@
         }
       ]
     },
-    "handler": "act24side-set-tool",
+    "handler": "act24side::set_tool",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2785,7 +2788,7 @@
         }
       ]
     },
-    "handler": "act46side-end-round",
+    "handler": "act46side::end_round",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2842,7 +2845,7 @@
         }
       ]
     },
-    "handler": "act46side-mining",
+    "handler": "act46side::mining",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2899,9 +2902,10 @@
         }
       ]
     },
-    "handler": "act46side-move",
+    "handler": "act46side::move_to",
     "auth": true,
     "response_layout": {
+      "encoder": "act46side_move",
       "fields": [
         {
           "name": "task_progressed",
@@ -2948,7 +2952,7 @@
         }
       ]
     },
-    "handler": "act46side-settle-game",
+    "handler": "act46side::settle_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3022,7 +3026,7 @@
         }
       ]
     },
-    "handler": "act46side-start-game",
+    "handler": "act46side::start_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3169,9 +3173,10 @@
         }
       ]
     },
-    "handler": "act55side-settle-game",
+    "handler": "event_routes::act55side_settle_game",
     "auth": true,
     "response_layout": {
+      "encoder": "act55side_settle_game",
       "fields": [
         {
           "name": "rewards",
@@ -3243,7 +3248,7 @@
         }
       ]
     },
-    "handler": "act20side-competition-finish",
+    "handler": "act20side::competition_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3400,7 +3405,7 @@
         }
       ]
     },
-    "handler": "act20side-competition-start",
+    "handler": "act20side::competition_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3472,7 +3477,7 @@
         }
       ]
     },
-    "handler": "act20side-exhibition-car",
+    "handler": "act20side::exhibition_car",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3507,7 +3512,7 @@
         }
       ]
     },
-    "handler": "act20side-judge",
+    "handler": "act20side::judge",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3556,7 +3561,7 @@
         }
       ]
     },
-    "handler": "act20side-pick",
+    "handler": "act20side::pick",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3595,7 +3600,7 @@
         }
       ]
     },
-    "handler": "act20side-claim-packs",
+    "handler": "act20side::claim_packs",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3634,7 +3639,7 @@
         }
       ]
     },
-    "handler": "act20side-recycle",
+    "handler": "act20side::recycle",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3681,9 +3686,10 @@
         }
       ]
     },
-    "handler": "firework-change-animal",
+    "handler": "firework_workshop::firework_change_animal",
     "auth": true,
     "response_layout": {
+      "encoder": "firework_change_animal",
       "fields": [
         {
           "name": "animal",
@@ -3728,9 +3734,10 @@
         }
       ]
     },
-    "handler": "firework-save-plate-slots",
+    "handler": "firework_workshop::firework_save_plate_slots",
     "auth": true,
     "response_layout": {
+      "encoder": "firework_save_plate_slots",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -3779,9 +3786,10 @@
         }
       ]
     },
-    "handler": "siracusa-map-avg-item-card-gain",
+    "handler": "act21side::siracusa_map_avg_item_card_gain",
     "auth": true,
     "response_layout": {
+      "encoder": "siracusa_map_avg_item_card_gain",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -3830,9 +3838,10 @@
         }
       ]
     },
-    "handler": "siracusa-map-avg-option-select",
+    "handler": "act21side::siracusa_map_avg_option_select",
     "auth": true,
     "response_layout": {
+      "encoder": "siracusa_map_avg_option_select",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -3873,9 +3882,10 @@
         }
       ]
     },
-    "handler": "siracusa-map-avg-task-finish",
+    "handler": "act21side::siracusa_map_avg_task_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "siracusa_map_avg_task_finish",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -3916,9 +3926,10 @@
         }
       ]
     },
-    "handler": "siracusa-map-card-select",
+    "handler": "act21side::siracusa_map_card_select",
     "auth": true,
     "response_layout": {
+      "encoder": "siracusa_map_card_select",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -3967,9 +3978,10 @@
         }
       ]
     },
-    "handler": "siracusa-map-opera-comment-like",
+    "handler": "act21side::siracusa_map_opera_comment_like",
     "auth": true,
     "response_layout": {
+      "encoder": "siracusa_map_opera_comment_like",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -4010,9 +4022,10 @@
         }
       ]
     },
-    "handler": "siracusa-map-task-ring-gain-reward",
+    "handler": "act21side::siracusa_map_task_ring_gain_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "siracusa_map_task_ring_gain_reward",
       "fields": [
         {
           "name": "items",

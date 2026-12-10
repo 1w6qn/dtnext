@@ -1,70 +1,41 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
-
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, PostContext};
+use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::Act46SideCommand;
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
+pub(crate) async fn start_game(
+    ctx: PostContext<'_>,
+    req: request::MonopolyStartGameRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act46SideCommand::StartGame { activity_id: req.activity_id, stage_id: req.stage_id })
+        .await
+}
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
-    }
-
-    let command = match handler {
-        Handler::Act46sideStartGame => {
-            let req = parse!(MonopolyStartGameRequest);
-            Act46SideCommand::StartGame {
-                activity_id: req.activity_id,
-                stage_id: req.stage_id,
-            }
-        }
-        Handler::Act46sideMove => {
-            let req = parse!(MonopolyMoveRequest);
-            let Ok(index) = i32::try_from(req.index) else {
-                return Ok(bad_request());
-            };
-            Act46SideCommand::Move {
-                activity_id: req.activity_id,
-                index,
-            }
-        }
-        Handler::Act46sideMining => {
-            let req = parse!(MonopolyMiningRequest);
-            let Ok(index) = i32::try_from(req.index) else {
-                return Ok(bad_request());
-            };
-            Act46SideCommand::Mining {
-                activity_id: req.activity_id,
-                index,
-            }
-        }
-        Handler::Act46sideEndRound => Act46SideCommand::EndRound {
-            activity_id: parse!(MonopolyEndRoundRequest).activity_id,
-        },
-        Handler::Act46sideSettleGame => Act46SideCommand::SettleGame {
-            activity_id: parse!(MonopolySettleGameRequest).activity_id,
-        },
-        _ => unreachable!("non-act46side handler {handler:?}"),
+pub(crate) async fn move_to(ctx: PostContext<'_>, req: request::MonopolyMoveRequest) -> PlayerResponse {
+    let Ok(index) = i32::try_from(req.index) else {
+        return bad_request();
     };
+    ctx.player().execute(Act46SideCommand::Move { activity_id: req.activity_id, index }).await
+}
 
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), command).await;
-    Ok(shard_reply(out, status))
+pub(crate) async fn mining(ctx: PostContext<'_>, req: request::MonopolyMiningRequest) -> PlayerResponse {
+    let Ok(index) = i32::try_from(req.index) else {
+        return bad_request();
+    };
+    ctx.player().execute(Act46SideCommand::Mining { activity_id: req.activity_id, index }).await
+}
+
+pub(crate) async fn end_round(
+    ctx: PostContext<'_>,
+    req: request::MonopolyEndRoundRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Act46SideCommand::EndRound { activity_id: req.activity_id }).await
+}
+
+pub(crate) async fn settle_game(
+    ctx: PostContext<'_>,
+    req: request::MonopolySettleGameRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Act46SideCommand::SettleGame { activity_id: req.activity_id }).await
 }

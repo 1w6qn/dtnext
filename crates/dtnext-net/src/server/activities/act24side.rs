@@ -1,104 +1,101 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
-
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::{
+    bad_request, finish_battle_reply, resolve_battle_assist, send_to_shard, PostContext,
+};
+use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{Act24Side, Act24SideCommand};
 
-use crate::server::{bad_request, finish_battle_reply, resolve_battle_assist, send_to_shard, shard_reply};
-use crate::state::ServerState;
+pub(crate) async fn eat(ctx: PostContext<'_>, req: request::Act24SideEatRequest) -> PlayerResponse {
+    ctx.player()
+        .execute(Act24Side {
+            activity_id: req.activity_id,
+            command: Act24SideCommand::Eat { meal: req.meal },
+        })
+        .await
+}
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(req) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            req
-        }};
-    }
+pub(crate) async fn set_tool(
+    ctx: PostContext<'_>,
+    req: request::Act24SideSetToolRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act24Side {
+            activity_id: req.activity_id,
+            command: Act24SideCommand::SetTool { tools: req.tools },
+        })
+        .await
+}
 
-    let now = clock.server_time_seconds();
-    let (activity_id, command) = match handler {
-        Handler::Act24sideEat => {
-            let req = parse!(Act24SideEatRequest);
-            (req.activity_id, Act24SideCommand::Eat { meal: req.meal })
-        }
-        Handler::Act24sideSetTool => {
-            let req = parse!(Act24SideSetToolRequest);
-            (
-                req.activity_id,
-                Act24SideCommand::SetTool { tools: req.tools },
-            )
-        }
-        Handler::Act24sideAlchemy => {
-            let req = parse!(Act24SideAlchemyRequest);
-            let Ok(items) = serde_json::from_value(req.items) else {
-                return Ok(bad_request());
-            };
-            (
-                req.activity_id,
-                Act24SideCommand::Alchemy {
-                    gacha_box: req.gacha_box,
-                    items,
-                },
-            )
-        }
-        Handler::Act24sideGetHuntCollectRewards => (
-            parse!(Act24sideGetHuntWikiRewardRequest).activity_id,
-            Act24SideCommand::GetHuntCollectRewards,
-        ),
-        Handler::Act24sideBattleStart => {
-            let req = parse!(Act24sideBattleStartRequest);
-            let assist = match resolve_battle_assist(state, uid, now, &req.assist_friend).await {
-                Ok(assist) => assist,
-                Err(response) => return Ok(response),
-            };
-            (
-                req.activity_id,
-                Act24SideCommand::BattleStart {
-                    stage_id: req.stage_id,
-                    use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
-                    squad: req.squad,
-                    assist_friend: assist.assist_friend,
-                    provider_uid: assist.provider_uid,
-                    provider_is_friend: assist.provider_is_friend,
-                    is_replay: req.is_replay.unwrap_or(false),
-                },
-            )
-        }
-        Handler::Act24sideBattleFinish => {
-            let req = parse!(Act24sideBattleFinishRequest);
-            (
-                req.activity_id,
-                Act24SideCommand::BattleFinish {
-                    data: req.data,
-                    battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-                },
-            )
-        }
-        _ => unreachable!("non-act24side handler {handler:?}"),
+pub(crate) async fn alchemy(
+    ctx: PostContext<'_>,
+    req: request::Act24SideAlchemyRequest,
+) -> PlayerResponse {
+    let Ok(items) = serde_json::from_value(req.items) else {
+        return bad_request();
     };
+    ctx.player()
+        .execute(Act24Side {
+            activity_id: req.activity_id,
+            command: Act24SideCommand::Alchemy { gacha_box: req.gacha_box, items },
+        })
+        .await
+}
 
-    let out = send_to_shard(state, uid, now, Act24Side {
-        activity_id,
-        command,
-    })
+pub(crate) async fn get_hunt_collect_rewards(
+    ctx: PostContext<'_>,
+    req: request::Act24sideGetHuntWikiRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act24Side {
+            activity_id: req.activity_id,
+            command: Act24SideCommand::GetHuntCollectRewards,
+        })
+        .await
+}
+
+pub(crate) async fn battle_start(
+    ctx: PostContext<'_>,
+    req: request::Act24sideBattleStartRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let assist = match resolve_battle_assist(&ctx.state, &ctx.uid, player.now, &req.assist_friend).await
+    {
+        Ok(assist) => assist,
+        Err(response) => return response,
+    };
+    player
+        .execute(Act24Side {
+            activity_id: req.activity_id,
+            command: Act24SideCommand::BattleStart {
+                stage_id: req.stage_id,
+                use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
+                squad: req.squad,
+                assist_friend: assist.assist_friend,
+                provider_uid: assist.provider_uid,
+                provider_is_friend: assist.provider_is_friend,
+                is_replay: req.is_replay.unwrap_or(false),
+            },
+        })
+        .await
+}
+
+pub(crate) async fn battle_finish(
+    ctx: PostContext<'_>,
+    req: request::Act24sideBattleFinishRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let out = send_to_shard(
+        &ctx.state,
+        &ctx.uid,
+        now,
+        Act24Side {
+            activity_id: req.activity_id,
+            command: Act24SideCommand::BattleFinish {
+                data: req.data,
+                battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
+            },
+        },
+    )
     .await;
-
-    if handler == Handler::Act24sideBattleFinish {
-        Ok(finish_battle_reply(state, uid, now, out, status, "act24side").await)
-    } else {
-        Ok(shard_reply(out, status))
-    }
+    finish_battle_reply(&ctx.state, &ctx.uid, now, out, ctx.endpoint.status, "act24side").await
 }

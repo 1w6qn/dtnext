@@ -1,211 +1,337 @@
 use std::collections::BTreeMap;
-use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
-use dtnext_clock::Clock;
+use dtnext_contract::request;
 use dtnext_rules::multiplay_v3::Action;
-use dtnext_shard::player_ops::multiplay::MultiplayV3;
 use dtnext_shard::ShardResult;
+use dtnext_shard::player_ops::multiplay::MultiplayV3;
 use http_body_util::Full;
 use hyper::Response;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::server::{social, bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
+use crate::bindings::PlayerResponse;
 use crate::multiplay_v3::BattleStart;
+use crate::server::PostContext;
+use crate::server::{
+    bad_request, json_ok, send_to_shard, service_unavailable, shard_reply, social,
+};
 use crate::state::ServerState;
 
 type HttpResponse = Response<Full<Bytes>>;
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    host: &str,
-) -> Result<HttpResponse, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {
-            match request::$request::parse(body) {
-                Ok(request) => request,
-                Err(_) => return Ok(bad_request()),
-            }
+pub(crate) async fn get_info(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3QueryGetInfoRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id});
+    update_and_deliver(&ctx, now, Action::GetInfo, args).await
+}
+
+pub(crate) async fn set_squads(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3SetSquadRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({
+        "activityId": request.activity_id,
+        "modeType": request.mode_type,
+        "prefer": request.prefer,
+        "backup": request.backup,
+    });
+    player
+        .execute(MultiplayV3 {
+            action: Action::SetSquads,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn set_buff(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3SetSquadEffectRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({"activityId": request.activity_id, "modeType": request.mode_type, "buffId": request.buff_id});
+    player
+        .execute(MultiplayV3 {
+            action: Action::SetBuff,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn unlock_buff(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3UnlockSquadEffectRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({"activityId": request.activity_id, "buffId": request.buff_id});
+    player
+        .execute(MultiplayV3 {
+            action: Action::UnlockBuff,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn change_title(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3ChangeTitleRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({"activityId": request.activity_id, "select": request.select});
+    player
+        .execute(MultiplayV3 {
+            action: Action::ChangeTitle,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn change_photo(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3ChangePhotoRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({
+        "activityId": request.activity_id,
+        "weekRewardId": request.week_reward_id,
+        "templateId": request.template_id,
+        "photoInstId": request.photo_inst_id,
+    });
+    player
+        .execute(MultiplayV3 {
+            action: Action::ChangePhoto,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn commit_album(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3CommitAlbumRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({"activityId": request.activity_id, "weekRewardId": request.week_reward_id});
+    player
+        .execute(MultiplayV3 {
+            action: Action::CommitAlbum,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn guide_battle_start(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3GuideBattleStartRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({"activityId": request.activity_id, "stageId": request.stage_id});
+    player
+        .execute(MultiplayV3 {
+            action: Action::GuideBattleStart,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn guide_battle_finish(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3GuideBattleFinishRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({
+        "activityId": request.activity_id,
+        "data": request.data,
+        "battleData": request.battle_data,
+        "giveUp": request.give_up.unwrap_or(false),
+        "normal": request.normal,
+        "football": request.football,
+        "defence": request.defence,
+        "raft": request.raft,
+    });
+    player
+        .execute(MultiplayV3 {
+            action: Action::GuideBattleFinish,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn create_team(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3CreateTeamRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id});
+    lobby(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::CreateTeam,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn join_team(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3JoinTeamRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "teamId": request.team_id});
+    lobby(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::JoinTeam,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn start_match(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3StartMatchRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "option": request.option});
+    lobby(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::StartMatch,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn query_match(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3QueryMatchRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let leave = match request.need_leave.unwrap_or(0) {
+        0 => false,
+        1 => true,
+        _ => return bad_request(),
+    };
+    let args = json!({"activityId": request.activity_id, "needLeave": i32::from(leave)});
+    lobby(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::QueryMatch,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn battle_start(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3BattleStartRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let uid = ctx.uid.as_str();
+    let state = ctx.state.as_ref();
+    let args =
+        match ctx
+            .state
+            .multiplay_v3()
+            .start_battle(uid, &request.activity_id, &request.scene_id)
+        {
+            Some(battle) => battle_args(state, uid, &request.activity_id, &battle),
+            None => json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
         };
+    player
+        .execute(MultiplayV3 {
+            action: Action::BattleStart,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn battle_finish(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3BattleFinishRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let uid = ctx.uid.as_str();
+    let args = match ctx
+        .state
+        .multiplay_v3()
+        .finish_battle(uid, &request.activity_id)
+    {
+        Some(finish) => {
+            let mut args = battle_args(
+                ctx.state.as_ref(),
+                uid,
+                &request.activity_id,
+                &finish.battle,
+            );
+            args["outcome"] = finish.outcome;
+            args
+        }
+        None => json!({"activityId": request.activity_id}),
+    };
+    update_and_deliver(&ctx, now, Action::BattleFinish, args).await
+}
+
+pub(crate) async fn report(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3ReportPartnerRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let uid = ctx.uid.as_str();
+    let scene_id = ctx
+        .state
+        .multiplay_v3()
+        .finish_battle(uid, &request.activity_id)
+        .map(|finish| finish.battle.scene_id);
+    let args =
+        json!({"activityId": request.activity_id, "sceneId": scene_id, "reasons": request.reasons});
+    player
+        .execute(MultiplayV3 {
+            action: Action::Report,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn settle_like(
+    ctx: PostContext<'_>,
+    request: request::ActMultiV3LikePartnerRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let scene_id = ctx
+        .state
+        .multiplay_v3()
+        .finish_battle(ctx.uid.as_str(), &request.activity_id)
+        .map(|finish| finish.battle.scene_id);
+    let args = json!({"activityId": request.activity_id, "sceneId": scene_id});
+    update_and_deliver(&ctx, now, Action::SettleLike, args).await
+}
+
+async fn update_and_deliver(
+    ctx: &PostContext<'_>,
+    now: i64,
+    action: Action,
+    args: Value,
+) -> PlayerResponse {
+    let out = command(&ctx.state, &ctx.uid, now, action, args).await;
+    if matches!(out, Some(Ok(_)))
+        && social::social_drain(&ctx.state, &ctx.uid, now)
+            .await
+            .is_err()
+    {
+        tracing::warn!(uid = %ctx.uid, "multiplay V3 social delivery deferred");
     }
-
-    let gateway = state.multiplay_v3();
-    let now = clock.server_time_seconds();
-    let (action, args) = match handler {
-        Handler::MultiplayV3GetInfo => {
-            let request = parse!(ActMultiV3QueryGetInfoRequest);
-            (Action::GetInfo, json!({"activityId": request.activity_id}))
-        }
-        Handler::MultiplayV3SetSquads => {
-            let request = parse!(ActMultiV3SetSquadRequest);
-            (
-                Action::SetSquads,
-                json!({
-                    "activityId": request.activity_id,
-                    "modeType": request.mode_type,
-                    "prefer": request.prefer,
-                    "backup": request.backup,
-                }),
-            )
-        }
-        Handler::MultiplayV3SetBuff => {
-            let request = parse!(ActMultiV3SetSquadEffectRequest);
-            (
-                Action::SetBuff,
-                json!({"activityId": request.activity_id, "modeType": request.mode_type, "buffId": request.buff_id}),
-            )
-        }
-        Handler::MultiplayV3UnlockBuff => {
-            let request = parse!(ActMultiV3UnlockSquadEffectRequest);
-            (
-                Action::UnlockBuff,
-                json!({"activityId": request.activity_id, "buffId": request.buff_id}),
-            )
-        }
-        Handler::MultiplayV3ChangeTitle => {
-            let request = parse!(ActMultiV3ChangeTitleRequest);
-            (
-                Action::ChangeTitle,
-                json!({"activityId": request.activity_id, "select": request.select}),
-            )
-        }
-        Handler::MultiplayV3ChangePhoto => {
-            let request = parse!(ActMultiV3ChangePhotoRequest);
-            (
-                Action::ChangePhoto,
-                json!({
-                    "activityId": request.activity_id,
-                    "weekRewardId": request.week_reward_id,
-                    "templateId": request.template_id,
-                    "photoInstId": request.photo_inst_id,
-                }),
-            )
-        }
-        Handler::MultiplayV3CommitAlbum => {
-            let request = parse!(ActMultiV3CommitAlbumRequest);
-            (
-                Action::CommitAlbum,
-                json!({"activityId": request.activity_id, "weekRewardId": request.week_reward_id}),
-            )
-        }
-        Handler::MultiplayV3GuideBattleStart => {
-            let request = parse!(ActMultiV3GuideBattleStartRequest);
-            (
-                Action::GuideBattleStart,
-                json!({"activityId": request.activity_id, "stageId": request.stage_id}),
-            )
-        }
-        Handler::MultiplayV3GuideBattleFinish => {
-            let request = parse!(ActMultiV3GuideBattleFinishRequest);
-            (
-                Action::GuideBattleFinish,
-                json!({
-                    "activityId": request.activity_id,
-                    "data": request.data,
-                    "battleData": request.battle_data,
-                    "giveUp": request.give_up.unwrap_or(false),
-                    "normal": request.normal,
-                    "football": request.football,
-                    "defence": request.defence,
-                    "raft": request.raft,
-                }),
-            )
-        }
-        Handler::MultiplayV3CreateTeam => {
-            let request = parse!(ActMultiV3CreateTeamRequest);
-            (
-                Action::CreateTeam,
-                json!({"activityId": request.activity_id}),
-            )
-        }
-        Handler::MultiplayV3JoinTeam => {
-            let request = parse!(ActMultiV3JoinTeamRequest);
-            (
-                Action::JoinTeam,
-                json!({"activityId": request.activity_id, "teamId": request.team_id}),
-            )
-        }
-        Handler::MultiplayV3StartMatch => {
-            let request = parse!(ActMultiV3StartMatchRequest);
-            (
-                Action::StartMatch,
-                json!({"activityId": request.activity_id, "option": request.option}),
-            )
-        }
-        Handler::MultiplayV3QueryMatch => {
-            let request = parse!(ActMultiV3QueryMatchRequest);
-            let leave = match request.need_leave.unwrap_or(0) {
-                0 => false,
-                1 => true,
-                _ => return Ok(bad_request()),
-            };
-            (
-                Action::QueryMatch,
-                json!({"activityId": request.activity_id, "needLeave": i32::from(leave)}),
-            )
-        }
-        Handler::MultiplayV3BattleStart => {
-            let request = parse!(ActMultiV3BattleStartRequest);
-            let args = match gateway.start_battle(uid, &request.activity_id, &request.scene_id) {
-                Some(battle) => battle_args(state, uid, &request.activity_id, &battle),
-                None => json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
-            };
-            (Action::BattleStart, args)
-        }
-        Handler::MultiplayV3BattleFinish => {
-            let request = parse!(ActMultiV3BattleFinishRequest);
-            let args = match gateway.finish_battle(uid, &request.activity_id) {
-                Some(finish) => {
-                    let mut args = battle_args(state, uid, &request.activity_id, &finish.battle);
-                    args["outcome"] = finish.outcome;
-                    args
-                }
-                None => json!({"activityId": request.activity_id}),
-            };
-            (Action::BattleFinish, args)
-        }
-        Handler::MultiplayV3Report => {
-            let request = parse!(ActMultiV3ReportPartnerRequest);
-            let scene_id = gateway
-                .finish_battle(uid, &request.activity_id)
-                .map(|finish| finish.battle.scene_id);
-            (
-                Action::Report,
-                json!({"activityId": request.activity_id, "sceneId": scene_id, "reasons": request.reasons}),
-            )
-        }
-        Handler::MultiplayV3SettleLike => {
-            let request = parse!(ActMultiV3LikePartnerRequest);
-            let scene_id = gateway
-                .finish_battle(uid, &request.activity_id)
-                .map(|finish| finish.battle.scene_id);
-            (
-                Action::SettleLike,
-                json!({"activityId": request.activity_id, "sceneId": scene_id}),
-            )
-        }
-        _ => return Ok(bad_request()),
-    };
-
-    let response = match action {
-        Action::CreateTeam | Action::JoinTeam | Action::StartMatch | Action::QueryMatch => {
-            lobby(state, uid, now, host, action, args).await
-        }
-        Action::SettleLike | Action::BattleFinish | Action::GetInfo => {
-            let out = command(state, uid, now, action, args).await;
-            if matches!(out, Some(Ok(_))) && social::social_drain(state, uid, now).await.is_err() {
-                tracing::warn!(uid, "multiplay V3 social delivery deferred");
-            }
-            shard_reply(out, 200)
-        }
-        _ => shard_reply(command(state, uid, now, action, args).await, 200),
-    };
-    Ok(response)
+    shard_reply(out, 200)
 }
 
 fn battle_args(state: &ServerState, uid: &str, activity: &str, battle: &BattleStart) -> Value {

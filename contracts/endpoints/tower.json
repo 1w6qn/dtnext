@@ -25,7 +25,7 @@
         }
       ]
     },
-    "handler": "tower-battle-finish",
+    "handler": "tower::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -98,7 +98,7 @@
         }
       ]
     },
-    "handler": "tower-battle-start",
+    "handler": "tower::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -170,7 +170,7 @@
         }
       ]
     },
-    "handler": "tower-recrute-sub-god-card",
+    "handler": "tower::recrute_sub_god_card",
     "auth": true
   },
   {
@@ -208,7 +208,7 @@
         }
       ]
     },
-    "handler": "tower-create-game",
+    "handler": "tower::create_game",
     "auth": true
   },
   {
@@ -246,7 +246,7 @@
         }
       ]
     },
-    "handler": "tower-init-card",
+    "handler": "tower::init_card",
     "auth": true
   },
   {
@@ -284,7 +284,7 @@
         }
       ]
     },
-    "handler": "tower-init-game",
+    "handler": "tower::init_game",
     "auth": true
   },
   {
@@ -313,7 +313,7 @@
         }
       ]
     },
-    "handler": "tower-init-god-card",
+    "handler": "tower::init_god_card",
     "auth": true
   },
   {
@@ -351,7 +351,7 @@
         }
       ]
     },
-    "handler": "tower-layer-reward",
+    "handler": "tower::layer_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -417,7 +417,7 @@
         }
       ]
     },
-    "handler": "tower-halftime-recruit",
+    "handler": "tower::halftime_recruit",
     "auth": true
   },
   {
@@ -446,7 +446,7 @@
         }
       ]
     },
-    "handler": "tower-season-missons-award",
+    "handler": "tower::season_missons_award",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -484,7 +484,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "tower-settle-game",
+    "handler": "tower::settle_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -504,7 +504,8 @@
           "source": "compat"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "method": "POST",
@@ -559,7 +560,7 @@
         }
       ]
     },
-    "handler": "tower-sweep-game",
+    "handler": "tower::sweep_game",
     "auth": true,
     "response_layout": {
       "fields": [

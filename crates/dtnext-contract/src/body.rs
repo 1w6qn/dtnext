@@ -19,6 +19,8 @@ pub enum BodyMode {
     NullableObject,
     OptionalObject,
     StrictObject,
+    /// 直接按 JSON 对象解码，只接受 JSON 允许的边界空白。
+    JsonObject,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +51,14 @@ impl std::fmt::Display for BodyError {
 
 impl std::error::Error for BodyError {}
 
+/// 部分历史协议把整个 JSON 交给领域校验，包括未声明的扩展字段。
+pub fn parse_object(bytes: &[u8]) -> Result<Value, BodyError> {
+    match dtnext_json::from_slice(bytes).map_err(|_| BodyError::Malformed)? {
+        value @ Value::Object(_) => Ok(value),
+        _ => Err(BodyError::Malformed),
+    }
+}
+
 /// 解析后的请求体；`object` 为 `None` 表示"缺省对象"（空体/null，各字段都取默认值）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Body {
@@ -58,6 +68,10 @@ pub struct Body {
 impl Body {
     /// 按端点的 body mode 解析请求体。
     pub fn parse(bytes: &[u8], mode: BodyMode) -> Result<Self, BodyError> {
+        if mode == BodyMode::JsonObject {
+            let object = dtnext_json::from_slice(bytes).map_err(|_| BodyError::Malformed)?;
+            return Ok(Self { object: Some(object) });
+        }
         let text = std::str::from_utf8(bytes).map_err(|_| BodyError::Malformed)?;
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -162,6 +176,20 @@ impl Body {
             Some(Value::Number(number)) => Ok(Some(number.to_string())),
             Some(_) => Err(BodyError::FieldType(Self::field(aliases))),
         }
+    }
+
+    /// HGSDK 的平台字段兼容枚举名与有符号整数。
+    pub fn string_or_integer(&self, aliases: &[&'static str]) -> Result<Option<String>, BodyError> {
+        match self.lookup(aliases) {
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(value) => value.as_i64().map(|n| Some(n.to_string()))
+                .ok_or_else(|| BodyError::FieldType(Self::field(aliases))),
+        }
+    }
+
+    pub fn required_string_or_integer(&self, aliases: &[&'static str]) -> Result<String, BodyError> {
+        self.string_or_integer(aliases)?.ok_or_else(|| BodyError::MissingField(Self::field(aliases)))
     }
 
     /// 可选整数字段（数字或数字字符串）。

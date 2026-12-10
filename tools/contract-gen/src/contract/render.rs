@@ -83,12 +83,9 @@ impl Contracts {
             };
             let route = r.handler.as_ref().map_or_else(|| "None".to_string(), |h| match &h.target {
                 HandlerTarget::Read => format!("Some(Route::Read(ReadRoute::{}))", h.variant),
-                HandlerTarget::Post { domain } => format!(
+                HandlerTarget::Post { domain, .. } => format!(
                     "Some(Route::Post(PostRoute::{0}(handler::{0}::{1})))",
                     handler_variant(domain), h.variant
-                ),
-                HandlerTarget::Bound { .. } => format!(
-                    "Some(Route::Post(PostRoute::Bound(BoundHandler::{})))", h.variant
                 ),
             });
             out.push_str(&format!(
@@ -129,66 +126,70 @@ impl Contracts {
 
 fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
     let derives = "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n";
-    let bindings = handlers.iter().filter_map(|h| match &h.target {
-        HandlerTarget::Bound { request } => Some((h, request)),
-        _ => None,
-    });
     let mut domains = BTreeMap::<_, Vec<_>>::new();
     for h in handlers {
-        if let HandlerTarget::Post { domain } = &h.target {
-            domains.entry(domain.as_str()).or_default().push(h);
+        if let HandlerTarget::Post { domain, action, input } = &h.target {
+            domains.entry(domain).or_default().push((&h.variant, action, input));
         }
     }
     out.push_str(derives);
     out.push_str("pub enum Route {\n    Read(ReadRoute),\n    Post(PostRoute),\n}\n\n");
-    out.push_str(derives);
-    out.push_str("pub enum PostRoute {\n    Bound(BoundHandler),\n");
-    for domain in domains.keys() {
-        let variant = handler_variant(domain);
-        out.push_str(&format!("    {variant}(handler::{variant}),\n"));
-    }
-    out.push_str("}\n\n");
     out.push_str(derives);
     out.push_str("pub enum ReadRoute {\n");
     for h in handlers.iter().filter(|h| matches!(h.target, HandlerTarget::Read)) {
         out.push_str(&format!("    {},\n", h.variant));
     }
     out.push_str("}\n\n");
-    out.push_str("pub mod handler {\n");
+    out.push_str(derives);
+    out.push_str("pub enum PostRoute {\n");
+    for domain in domains.keys() {
+        let variant = handler_variant(domain);
+        out.push_str(&format!("    {variant}(handler::{variant}),\n"));
+    }
+    out.push_str("}\n\npub mod handler {\n");
     for (domain, group) in &domains {
         out.push_str(&format!("    {derives}    pub enum {} {{\n", handler_variant(domain)));
-        for h in group {
-            out.push_str(&format!("        /// `{}`\n        {},\n", h.name, h.variant));
+        for (variant, _, _) in group {
+            out.push_str(&format!("        {variant},\n"));
         }
         out.push_str("    }\n");
     }
     out.push_str("}\n\n");
-    out.push_str("#[macro_export]\nmacro_rules! dispatch_post {\n");
-    out.push_str("    ($post:expr, $handlers:ident, $ctx:expr) => {\n        match $post {\n");
-    out.push_str("            $crate::PostRoute::Bound(binding) => $handlers::bound(binding, $ctx).await,\n");
+    out.push_str("/// 在网络 crate 中生成按领域拆分的类型化 POST 入口。\n");
+    out.push_str("#[macro_export]\nmacro_rules! define_post_dispatch {\n");
+    out.push_str("    ($bindings:ident, $ctx:ident, $bytes:ty, $reply:ty, $bad:path) => {\n");
+    out.push_str("        pub(super) async fn dispatch(route: $crate::PostRoute, ctx: $ctx<'_>, body: $bytes) -> $reply {\n            match route {\n");
     for domain in domains.keys() {
         let variant = handler_variant(domain);
-        out.push_str(&format!("            $crate::PostRoute::{variant}(handler) => $handlers::{domain}::dispatch(handler, $ctx).await,\n"));
+        out.push_str(&format!("                $crate::PostRoute::{variant}(action) => post_{domain}(action, ctx, body).await,\n"));
     }
-    out.push_str("        }\n    };\n}\n\n");
-    out.push_str("/// 已鉴权玩家 POST 的网络绑定。\n");
-    out.push_str(derives);
-    out.push_str("pub enum BoundHandler {\n");
-    for (h, _) in bindings.clone() {
-        out.push_str(&format!("    /// `{}`\n    {},\n", h.name, h.variant));
+    out.push_str("            }\n        }\n");
+    for (domain, group) in domains {
+        let ty = handler_variant(domain);
+        out.push_str(&format!("        async fn post_{domain}(action: $crate::handler::{ty}, ctx: $ctx<'_>, body: $bytes) -> $reply {{\n            match action {{\n"));
+        for (variant, action, input) in group {
+            let function = format!("$bindings::{domain}::{action}");
+            let decode = match input {
+                PostInput::Request(parser) => Some(format!("$crate::request::{parser}::parse(&body)")),
+                PostInput::Object => Some("$crate::body::parse_object(&body)".to_owned()),
+                _ => None,
+            };
+            let call = if let Some(decode) = decode {
+                format!("match {decode} {{ Ok(req) => {function}(ctx, req).await, Err(_) => $bad() }}")
+            } else {
+                let argument = match input {
+                    PostInput::Ignored => "()".to_owned(),
+                    PostInput::Raw => "body".to_owned(),
+                    PostInput::Fallible(parser) => format!("$crate::request::{parser}::parse(&body)"),
+                    _ => unreachable!(),
+                };
+                format!("{function}(ctx, {argument}).await")
+            };
+            out.push_str(&format!("                $crate::handler::{ty}::{variant} => {call},\n"));
+        }
+        out.push_str("            }\n        }\n");
     }
-    out.push_str("}\n\n");
-    out.push_str("/// 在网络 crate 中按绑定解析契约请求并调用对应函数。\n");
-    out.push_str("#[macro_export]\nmacro_rules! dispatch_bound {\n");
-    out.push_str("    ($binding:expr, $bindings:ident, $context:expr, $body:expr, $bad_request:path) => {\n");
-    out.push_str("        match $binding {\n");
-    for (h, request) in bindings {
-        out.push_str(&format!(
-            "            $crate::BoundHandler::{} => match $crate::request::{request}::parse($body) {{\n                Ok(request) => $bindings::{}($context, request).await,\n                Err(_) => $bad_request(),\n            }},\n",
-            h.variant, h.name
-        ));
-    }
-    out.push_str("        }\n    };\n}\n\n");
+    out.push_str("    };\n}\n\n");
 }
 
 fn render_fields(reference: Option<&TypeRefDef>) -> String {

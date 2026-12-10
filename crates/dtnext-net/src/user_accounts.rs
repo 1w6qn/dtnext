@@ -1,7 +1,7 @@
 //! Managed local accounts. The operator's gateway sends SMS and verifies identity;
 //! it never receives passwords, session tokens or player state.
-use anyhow::{bail, ensure, Context, Result};
-use dtnext_contract::{Body, handler::Account as Handler};
+use anyhow::{ensure, Context, Result};
+use dtnext_contract::{handler::Sdk, request};
 use dtnext_config::UserAccountsConfig;
 use dtnext_store::AuxStore;
 use rand::{rngs::OsRng, Rng, RngCore};
@@ -15,14 +15,13 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicI64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-const UNKNOWN: i32 = 65_535;
 const SESSION_TTL: u64 = 86_400;
 const GAME_NOT_ALLOWED: i64 = i64::MAX;
 const CODE_TTL: u64 = 300;
@@ -519,37 +518,34 @@ impl Accounts {
         });
     }
 
-    pub(crate) async fn dispatch(self: &Arc<Self>, handler: Handler, body: Body) -> Result<Value> {
+    fn permit(&self, handler: Sdk) -> Result<tokio::sync::OwnedSemaphorePermit> {
         if self.gateway.is_none() {
             ensure!(
-                matches!(handler, Handler::UserLogin | Handler::UserAuth | Handler::UserUpdateAgreement),
+                matches!(handler, Sdk::UserLogin | Sdk::UserAuth | Sdk::UserUpdateAgreement),
                 "unavailable in provisioned-only account mode"
             );
         }
-        let permit = Arc::clone(&self.work)
-            .try_acquire_owned()
-            .context("account service busy")?;
-        match handler {
-            Handler::UserSendSmsCode => self.send_sms(&body).await,
-            Handler::UserAuthenticateIdentity => self.verify_identity(&body, permit).await,
-            _ => {
-                let service = Arc::clone(self);
-                tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    service.local(handler, &body)
-                })
-                .await?
-            }
-        }
+        Arc::clone(&self.work).try_acquire_owned().context("account service busy")
     }
 
-    async fn send_sms(&self, body: &Body) -> Result<Value> {
-        let number = required(body, "account", 11)?;
-        let purpose = body
-            .i64(&["type"])
-            .ok()
-            .flatten()
-            .context("missing SMS purpose")?;
+    pub(crate) async fn blocking<R: Send + 'static>(
+        self: Arc<Self>,
+        handler: Sdk,
+        req: R,
+        operation: fn(&Self, R) -> Result<Value>,
+    ) -> Result<Value> {
+        let permit = self.permit(handler)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            operation(&self, req)
+        })
+        .await?
+    }
+
+    pub(crate) async fn send_sms(self: Arc<Self>, req: request::UserSendSmsCodeRequest) -> Result<Value> {
+        let _permit = self.permit(Sdk::UserSendSmsCode)?;
+        let number = required(req.account, 11)?;
+        let purpose = req.sms_type.context("missing SMS purpose")?;
         ensure!(
             matches!(purpose, 0 | 1 | 101 | 102 | 103) && phone_format(&number),
             "invalid SMS request"
@@ -606,14 +602,14 @@ impl Accounts {
         Ok(json!({"result":0,"code":""}))
     }
 
-    async fn verify_identity(
-        self: &Arc<Self>,
-        body: &Body,
-        permit: tokio::sync::OwnedSemaphorePermit,
+    pub(crate) async fn verify_identity(
+        self: Arc<Self>,
+        req: request::UserAuthenticateIdentityRequest,
     ) -> Result<Value> {
-        let name = required(body, "name", 96)?;
-        let id = required(body, "idCardNum", 18)?.to_ascii_uppercase();
-        let key = session_key(body)?;
+        let permit = self.permit(Sdk::UserAuthenticateIdentity)?;
+        let name = required(req.name, 96)?;
+        let id = required(req.id_card_num, 18)?.to_ascii_uppercase();
+        let key = session_key(req.token)?;
         let at = now();
         ensure!(
             !name.trim().is_empty() && !name.chars().any(char::is_control),
@@ -642,10 +638,9 @@ impl Accounts {
             "identity could not be verified"
         );
 
-        let service = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            service.commit_identity(key, identity, adult_on)
+            self.commit_identity(key, identity, adult_on)
         })
         .await?
     }
@@ -677,41 +672,21 @@ impl Accounts {
     }
 }
 
-fn required(body: &Body, field: &'static str, max: usize) -> Result<String> {
-    if let Ok(Some(value)) = body.string(&[field]) {
-        if !value.is_empty() && value.len() <= max {
-            return Ok(value);
-        }
-    }
-    bail!("missing or invalid account field");
+fn required(value: Option<String>, max: usize) -> Result<String> {
+    value.filter(|v| !v.is_empty() && v.len() <= max).context("missing or invalid account field")
 }
 
-fn session_key(body: &Body) -> Result<Key> {
-    token_key(&required(body, "token", 64)?).context("invalid local session")
+fn session_key(token: Option<String>) -> Result<Key> {
+    token_key(&required(token, 64)?).context("invalid local session")
 }
 
-fn sms(body: &Body, field: &'static str) -> Result<String> {
-    let code = required(body, field, 6)?;
+fn sms(code: Option<String>) -> Result<String> {
+    let code = required(code, 6)?;
     ensure!(
         code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()),
         "invalid SMS proof"
     );
     Ok(code)
-}
-
-pub(crate) fn failure(handler: Handler) -> Value {
-    let message = "本地账户请求未通过：请核对凭据、验证码或服务配置后重试";
-    match handler {
-        Handler::UserAuthenticateIdentity | Handler::UserCheckIdCard => {
-            json!({"result":UNKNOWN,"message":message})
-        }
-        Handler::UserSendSmsCode => json!({"result":UNKNOWN,"code":"LOCAL_ACCOUNT_REQUEST_FAILED"}),
-        Handler::UserRegister
-        | Handler::UserChangePassword
-        | Handler::UserChangePhone
-        | Handler::UserChangePhoneCheck => json!({"result":UNKNOWN,"errMsg":message}),
-        _ => json!({"result":UNKNOWN}),
-    }
 }
 
 impl Accounts {
@@ -753,9 +728,10 @@ impl Accounts {
         Ok(account)
     }
 
-    fn password_login(&self, body: &Body, at: u64) -> Result<Value> {
-        let number = required(body, "account", 11)?;
-        let password = Zeroizing::new(required(body, "password", 16)?);
+    pub(crate) fn password_login(&self, req: request::UserLoginRequest) -> Result<Value> {
+        let at = now();
+        let number = required(req.account, 11)?;
+        let password = Zeroizing::new(required(req.password, 16)?);
         ensure!(
             phone_format(&number) && pw_format(&password),
             "invalid login"
@@ -792,146 +768,171 @@ impl Accounts {
         Ok(self.issue(&mut inner, &current, at, false))
     }
 
-    fn local(&self, handler: Handler, body: &Body) -> Result<Value> {
-        let at = now();
-        if handler == Handler::UserLogin {
-            return self.password_login(body, at);
-        }
-        if matches!(handler, Handler::UserRegister | Handler::UserLoginBySmsCode) {
-            let number = required(body, "account", 11)?;
-            ensure!(phone_format(&number), "invalid phone");
-            let phone = self.phone(&number);
-            let code = sms(body, "smsCode")?;
-            let register = handler == Handler::UserRegister;
-            let purpose = if register { 0 } else { 1 };
-            let proof = self.code_digest(phone, purpose, &code);
-            let mut inner = self
-                .inner
-                .lock()
-                .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-            Self::session_available(&mut inner, at)?;
-            ensure!(
-                inner.challenge((phone, purpose), &proof, at),
-                "invalid SMS proof"
-            );
-            if !register {
-                let account = self.lookup(phone)?.context("invalid login")?;
-                inner.codes.remove(&(phone, purpose));
-                return Ok(self.issue(&mut inner, &account, at, true));
-            }
-            let password = Zeroizing::new(required(body, "password", 16)?);
-            ensure!(pw_format(&password), "invalid password");
-            let salt = random();
-            // Derive outside the account lock. The proof has a single owner from here on.
-            inner.codes.remove(&(phone, purpose));
-            drop(inner);
-            let password = unlock_password(&salt, &password);
-            let mut inner = self
-                .inner
-                .lock()
-                .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-            let at = now();
-            Self::session_available(&mut inner, at)?;
-            let account = self.insert_account(phone, salt, password)?;
-            return Ok(self.issue(&mut inner, &account, at, true));
-        }
-        let key = session_key(body)?;
+    fn sms_proof(
+        &self,
+        number: Option<String>,
+        code: Option<String>,
+        purpose: i64,
+        at: u64,
+    ) -> Result<(MutexGuard<'_, Inner>, Key)> {
+        let number = required(number, 11)?;
+        ensure!(phone_format(&number), "invalid phone");
+        let phone = self.phone(&number);
+        let code = sms(code)?;
+        let proof = self.code_digest(phone, purpose, &code);
         let mut inner = self
             .inner
             .lock()
             .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-        let mut account = self.session_account(&inner, &key, at)?;
+        Self::session_available(&mut inner, at)?;
+        ensure!(
+            inner.challenge((phone, purpose), &proof, at),
+            "invalid SMS proof"
+        );
+        Ok((inner, phone))
+    }
+
+    pub(crate) fn login_by_sms(&self, req: request::UserLoginBySmsRequest) -> Result<Value> {
+        let at = now();
+        let (mut inner, phone) = self.sms_proof(req.account, req.sms_code, 1, at)?;
+        let account = self.lookup(phone)?.context("invalid login")?;
+        inner.codes.remove(&(phone, 1));
+        Ok(self.issue(&mut inner, &account, at, true))
+    }
+
+    pub(crate) fn register(&self, req: request::UserRegisterRequest) -> Result<Value> {
+        let (mut inner, phone) = self.sms_proof(req.account, req.sms_code, 0, now())?;
+        let password = Zeroizing::new(required(req.password, 16)?);
+        ensure!(pw_format(&password), "invalid password");
+        let salt = random();
+        // Derive outside the account lock. The proof has a single owner from here on.
+        inner.codes.remove(&(phone, 0));
+        drop(inner);
+        let password = unlock_password(&salt, &password);
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
+        let at = now();
+        Self::session_available(&mut inner, at)?;
+        let account = self.insert_account(phone, salt, password)?;
+        Ok(self.issue(&mut inner, &account, at, true))
+    }
+
+    fn authenticated_account(&self, token: Option<String>, at: u64) -> Result<(MutexGuard<'_, Inner>, Account, Key)> {
+        let key = session_key(token)?;
+        let inner = self.inner.lock().map_err(|_| anyhow::anyhow!("account service unavailable"))?;
+        let account = self.session_account(&inner, &key, at)?;
+        Ok((inner, account, key))
+    }
+
+    pub(crate) fn auth(&self, req: request::UserAuthRequest) -> Result<Value> {
+        let (_inner, account, _) = self.authenticated_account(req.token, now())?;
+        Ok(self.fields(&account))
+    }
+
+    pub(crate) fn check_id_card(&self, req: request::UserCheckIdCardRequest) -> Result<Value> {
+        let at = now();
+        let (_inner, _, _) = self.authenticated_account(req.token, at)?;
+        let id = required(req.id_card_num, 18)?;
+        let adult_on = id_adult_on(&id, at).context("invalid identity document")?;
+        let minor = adult_on > china_day(at);
+        Ok(json!({"result":0,"message":"OK","isMinor":minor,"localOnly":true}))
+    }
+
+    pub(crate) fn update_agreement(&self, req: request::UserUpdateAgreementRequest) -> Result<Value> {
+        let (mut inner, mut account, _) = self.authenticated_account(req.token, now())?;
         let uid_key = format!("account/uid/{}", account.uid);
-        match handler {
-            Handler::UserAuth => Ok(self.fields(&account)),
-            Handler::UserCheckIdCard => {
-                let id = required(body, "idCardNum", 18)?;
-                let adult_on = id_adult_on(&id, at).context("invalid identity document")?;
-                let minor = adult_on > china_day(at);
-                Ok(json!({"result":0,"message":"OK","isMinor":minor,"localOnly":true}))
-            }
-            Handler::UserUpdateAgreement => {
-                if account.agreement != self.agreement {
-                    account.agreement = self.agreement;
-                    self.db
-                        .aux_set_durable(&uid_key, &serde_json::to_vec(&account)?)?;
-                    self.refresh_sessions(&mut inner, &account, None);
-                }
-                Ok(json!({"result":0,"localOnly":true}))
-            }
-            Handler::UserChangePhoneCheck => Ok(json!({"result":0,"errMsg":""})),
-            Handler::UserChangePassword => {
-                let new = Zeroizing::new(required(body, "newPassword", 16)?);
-                ensure!(pw_format(&new), "invalid password");
-                let code = sms(body, "phoneCode")?;
-                let proof = self.code_digest(account.phone, 102, &code);
-                let code_key = (account.phone, 102);
-                ensure!(inner.challenge(code_key, &proof, at), "invalid SMS proof");
-                inner.codes.remove(&code_key);
-                let old_salt = account.salt;
-                let old_phone = account.phone;
-                let salt = random();
-                drop(inner);
-                let password = unlock_password(&salt, &new);
-                let mut inner = self
-                    .inner
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
-                let mut account = self.session_account(&inner, &key, now())?;
-                ensure!(
-                    account.salt == old_salt && account.phone == old_phone,
-                    "credentials changed"
-                );
-                account.salt = salt;
-                account.password = password;
-                self.db
-                    .aux_set_durable(&uid_key, &serde_json::to_vec(&account)?)?;
-                inner.codes.retain(|(phone, _), _| *phone != old_phone);
-                self.refresh_sessions(&mut inner, &account, Some(&key));
-                Ok(json!({"result":0,"errMsg":""}))
-            }
-            Handler::UserChangePhone => {
-                let new = required(body, "newPhone", 11)?;
-                ensure!(phone_format(&new), "invalid new phone");
-                let phone = self.phone(&new);
-                let old = account.phone;
-                ensure!(
-                    old != phone && self.lookup(phone)?.is_none(),
-                    "phone already bound"
-                );
-                let old_code = sms(body, "phoneCode")?;
-                let new_code = sms(body, "newPhoneCode")?;
-                let old_ok =
-                    inner.challenge((old, 103), &self.code_digest(old, 103, &old_code), at);
-                // Do not burn attempts for an unrelated phone without proof of the old one.
-                ensure!(
-                    old_ok
-                        && inner.challenge(
-                            (phone, 101),
-                            &self.code_digest(phone, 101, &new_code),
-                            at
-                        ),
-                    "invalid SMS proof"
-                );
-                account.phone = phone;
-                self.db.aux_apply_durable(
-                    &[
-                        (uid_key, serde_json::to_vec(&account)?),
-                        (
-                            format!("phone/{}", hex(&phone)),
-                            account.uid.as_bytes().to_vec(),
-                        ),
-                    ],
-                    &[format!("phone/{}", hex(&old))],
-                )?;
-                inner
-                    .codes
-                    .retain(|(number, _), _| *number != old && *number != phone);
-                self.refresh_sessions(&mut inner, &account, Some(&key));
-                Ok(json!({"result":0,"errMsg":""}))
-            }
-            _ => bail!("unsupported account action"),
+        if account.agreement != self.agreement {
+            account.agreement = self.agreement;
+            self.db
+                .aux_set_durable(&uid_key, &serde_json::to_vec(&account)?)?;
+            self.refresh_sessions(&mut inner, &account, None);
         }
+        Ok(json!({"result":0,"localOnly":true}))
+    }
+
+    pub(crate) fn change_phone_check(&self, req: request::UserChangePhoneCheckRequest) -> Result<Value> {
+        let (_inner, _, _) = self.authenticated_account(req.token, now())?;
+        Ok(json!({"result":0,"errMsg":""}))
+    }
+
+    pub(crate) fn change_password(&self, req: request::UserChangePasswordRequest) -> Result<Value> {
+        let at = now();
+        let (mut inner, account, key) = self.authenticated_account(req.token, at)?;
+        let uid_key = format!("account/uid/{}", account.uid);
+        let new = Zeroizing::new(required(req.new_password, 16)?);
+        ensure!(pw_format(&new), "invalid password");
+        let code = sms(req.phone_code)?;
+        let proof = self.code_digest(account.phone, 102, &code);
+        let code_key = (account.phone, 102);
+        ensure!(inner.challenge(code_key, &proof, at), "invalid SMS proof");
+        inner.codes.remove(&code_key);
+        let old_salt = account.salt;
+        let old_phone = account.phone;
+        let salt = random();
+        drop(inner);
+        let password = unlock_password(&salt, &new);
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
+        let mut account = self.session_account(&inner, &key, now())?;
+        ensure!(
+            account.salt == old_salt && account.phone == old_phone,
+            "credentials changed"
+        );
+        account.salt = salt;
+        account.password = password;
+        self.db
+            .aux_set_durable(&uid_key, &serde_json::to_vec(&account)?)?;
+        inner.codes.retain(|(phone, _), _| *phone != old_phone);
+        self.refresh_sessions(&mut inner, &account, Some(&key));
+        Ok(json!({"result":0,"errMsg":""}))
+    }
+
+    pub(crate) fn change_phone(&self, req: request::UserChangePhoneRequest) -> Result<Value> {
+        let at = now();
+        let (mut inner, mut account, key) = self.authenticated_account(req.token, at)?;
+        let uid_key = format!("account/uid/{}", account.uid);
+        let new = required(req.new_phone, 11)?;
+        ensure!(phone_format(&new), "invalid new phone");
+        let phone = self.phone(&new);
+        let old = account.phone;
+        ensure!(
+            old != phone && self.lookup(phone)?.is_none(),
+            "phone already bound"
+        );
+        let old_code = sms(req.phone_code)?;
+        let new_code = sms(req.new_phone_code)?;
+        let old_ok =
+            inner.challenge((old, 103), &self.code_digest(old, 103, &old_code), at);
+        // Do not burn attempts for an unrelated phone without proof of the old one.
+        ensure!(
+            old_ok
+                && inner.challenge(
+                    (phone, 101),
+                    &self.code_digest(phone, 101, &new_code),
+                    at
+                ),
+            "invalid SMS proof"
+        );
+        account.phone = phone;
+        self.db.aux_apply_durable(
+            &[
+                (uid_key, serde_json::to_vec(&account)?),
+                (
+                    format!("phone/{}", hex(&phone)),
+                    account.uid.as_bytes().to_vec(),
+                ),
+            ],
+            &[format!("phone/{}", hex(&old))],
+        )?;
+        inner
+            .codes
+            .retain(|(number, _), _| *number != old && *number != phone);
+        self.refresh_sessions(&mut inner, &account, Some(&key));
+        Ok(json!({"result":0,"errMsg":""}))
     }
 }
 

@@ -1,187 +1,217 @@
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
-use dtnext_contract::{encode::EMPTY_DELTA, request as contract, response, handler::MultiplayerRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, arkhub_pixel_shard, ShardResult};
+use dtnext_contract::{encode::EMPTY_DELTA, request as contract, response};
 use dtnext_shard::player_ops::arkhub::ArkhubCommand;
+use dtnext_shard::{ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ShardResult, arkhub_pixel_shard};
 use http_body_util::Full;
 use hyper::{Response, StatusCode};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{request, send};
-use crate::server::{bad_request, json_status, service_unavailable, shard_reply};
 use crate::ServerState;
+use crate::bindings::PlayerResponse;
+use crate::server::{PostContext, bad_request, json_status, service_unavailable, shard_reply};
 
 pub(crate) const BODY_LIMIT: usize = 32 * 1024;
 const PIXEL_LIMIT: usize = 100;
 
-pub(crate) struct Request<'a> {
-    pub state: &'a ServerState,
-    pub uid: &'a str,
-    pub body: &'a [u8],
-    pub content_type: &'a str,
-    pub origin: &'a str,
-    pub host: &'a str,
-    pub clock: Clock,
-    pub pixel_reviewer: bool,
+pub(crate) async fn enter_hall(
+    ctx: PostContext<'_>,
+    args: contract::ActArkhubEnterHallRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
+    }
+    let Some((endpoint, port)) = ctx.state.arkhub().address(ctx.host) else {
+        return service_unavailable();
+    };
+    let args = json!({"endpoint": endpoint, "port": port});
+    http(&ctx, now, "enterHall", args).await
 }
 
-pub(crate) async fn dispatch(handler: Handler, context: Request<'_>) -> Response<Full<Bytes>> {
-    let Request {
-        state,
-        uid,
-        body,
-        content_type,
-        origin,
-        host,
-        clock,
-        pixel_reviewer,
-    } = context;
-    let now = clock.server_time_seconds();
-    macro_rules! parse {
-        ($name:ident, $body:expr) => {
-            match contract::$name::parse($body) {
-                Ok(value) => value,
-                Err(_) => return bad_request(),
-            }
-        };
+pub(crate) async fn sync_info(
+    ctx: PostContext<'_>,
+    args: contract::ActArkhubSyncInfoRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
     }
-    macro_rules! activity {
-        ($id:expr) => {
-            if $id != ARKHUB_ACTIVITY_ID {
-                return bad_request();
-            }
-        };
-    }
-    let (action, args) = match handler {
-        Handler::ArkhubEnterHall => {
-            let args = parse!(ActArkhubEnterHallRequest, body);
-            activity!(args.activity_id);
-            let Some((endpoint, port)) = state.arkhub().address(host) else {
-                return service_unavailable();
-            };
-            ("enterHall", json!({"endpoint": endpoint, "port": port}))
-        }
-        Handler::ArkhubSyncInfo => {
-            let args = parse!(ActArkhubSyncInfoRequest, body);
-            activity!(args.activity_id);
-            let Some((endpoint, port)) = state.arkhub().address(host) else {
-                return service_unavailable();
-            };
-            ("syncInfo", json!({"endpoint": endpoint, "port": port}))
-        }
-        Handler::ArkhubGetFriendUidList => {
-            let args = parse!(ActArkhubGetFriendUidListRequest, body);
-            activity!(args.activity_id);
-            (
-                "getFriendUidList",
-                json!({"friendUidList": state.social().read(|social| social.friend_ids(uid))}),
-            )
-        }
-        Handler::ArkhubSetSecretary => {
-            let args = parse!(ActArkhubSetSecretaryRequest, body);
-            activity!(args.activity_id);
-            (
-                "setSecretary",
-                json!({"secretary": args.secretary, "secretarySkinId": args.secretary_skin_id, "secretarySkinSp": args.secretary_skin_sp.unwrap_or_default()}),
-            )
-        }
-        Handler::ArkhubSetSquad => {
-            let args = parse!(ActArkhubSetSquadRequest, body);
-            activity!(args.activity_id);
-            (
-                "setSquad",
-                json!({"index": args.index.unwrap_or(0), "slots": args.slots}),
-            )
-        }
-        Handler::ArkhubReviewPixelArt => {
-            if !pixel_reviewer {
-                return review_reply(StatusCode::FORBIDDEN, "没有画像审核权限");
-            }
-            return review(state, now, body).await;
-        }
-        Handler::ArkhubReport => {
-            let args = parse!(ActivityReportPlayerRequest, body);
-            activity!(args.activity_id);
-            if args.uid == uid {
-                return bad_request();
-            }
-            ("report", json!({"uid": args.uid, "reasons": args.reasons}))
-        }
-        Handler::ArkhubGetPixelArt => {
-            let args = parse!(ActArkhubGetPixelArtRequest, body);
-            activity!(args.activity_id);
-            let Ok(ids) = serde_json::from_value::<Vec<u64>>(args.pixel_art_ids) else {
-                return bad_request();
-            };
-            if ids.len() > PIXEL_LIMIT || ids.contains(&0) {
-                return bad_request();
-            }
-            let Ok(base) = state.arkhub_pixel_public_origin.clone().map_or_else(|| url::Url::parse(origin), Ok) else { return bad_request(); };
-            if !matches!(base.scheme(), "http" | "https") || !base.username().is_empty()
-                || base.password().is_some() || base.host().is_none() {
-                return bad_request();
-            }
-            let mut images = Map::new();
-            for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
-                let row = match read_pixel(state, id, now, false, true).await {
-                    Ok(row) => row,
-                    Err(status) => return status_response(status),
-                };
-                let Some(row) = row else { continue };
-                let owner = row["uid"] == uid;
-                let status = dtnext_rules::arkhub::pixel_status(&row);
-                if status == 2 {
-                    if owner || row["wasPublic"] == true {
-                        images.insert(id.to_string(), json!({"url": "", "isBanned": true}));
-                    }
-                    continue;
-                }
-                if owner || dtnext_rules::arkhub::pixel_public(&row) {
-                    let Some(token) = row["downloadKey"].as_str().filter(|key| valid_key(key)) else {
-                        return status_response(StatusCode::INTERNAL_SERVER_ERROR);
-                    };
-                    let Ok(mut link) = base.join("/activity/arkhub/pixel") else {
-                        return bad_request();
-                    };
-                    link.query_pairs_mut().append_pair("id", &id.to_string()).append_pair("key", token);
-                    images.insert(id.to_string(), json!({"url": link.as_str(), "isBanned": false}));
-                }
-            }
-            ("getPixelArt", json!({"pixelArts": images}))
-        }
-        Handler::ArkhubSavePixelArt => {
-            let Some((json, data)) = upload_parts(content_type, body) else {
-                return upload_failure(400);
-            };
-            let Ok(args) = contract::ActArkhubSavePixelArtRequest::parse(json) else {
-                return upload_failure(400);
-            };
-            if args.brief["activityId"] != ARKHUB_ACTIVITY_ID {
-                return upload_failure(400);
-            }
-            let Some(token) = args.brief["token"].as_str().filter(|text| text.len() == 32) else {
-                return upload_failure(400);
-            };
-            let result = request(
-                state,
-                uid,
-                now,
-                ArkhubCommand::SavePixel {
-                    token: token.to_owned(),
-                    data: data.to_vec(),
-                },
-            )
-            .await;
-            return match result {
-                Some(Err(error)) if error.status == 400 => upload_failure(400),
-                result => shard_reply(result, 200),
-            };
-        }
-        _ => return status_response(StatusCode::NOT_FOUND),
+    let Some((endpoint, port)) = ctx.state.arkhub().address(ctx.host) else {
+        return service_unavailable();
     };
+    let args = json!({"endpoint": endpoint, "port": port});
+    http(&ctx, now, "syncInfo", args).await
+}
+
+pub(crate) async fn get_friend_uid_list(
+    ctx: PostContext<'_>,
+    args: contract::ActArkhubGetFriendUidListRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
+    }
+    let args = json!({"friendUidList": ctx.state.social().read(|social| social.friend_ids(ctx.uid.as_str()))});
+    http(&ctx, now, "getFriendUidList", args).await
+}
+
+pub(crate) async fn set_secretary(
+    ctx: PostContext<'_>,
+    args: contract::ActArkhubSetSecretaryRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
+    }
+    let args = json!({"secretary": args.secretary, "secretarySkinId": args.secretary_skin_id, "secretarySkinSp": args.secretary_skin_sp.unwrap_or_default()});
+    http(&ctx, now, "setSecretary", args).await
+}
+
+pub(crate) async fn set_squad(
+    ctx: PostContext<'_>,
+    args: contract::ActArkhubSetSquadRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
+    }
+    let args = json!({"index": args.index.unwrap_or(0), "slots": args.slots});
+    http(&ctx, now, "setSquad", args).await
+}
+
+pub(crate) async fn review_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
+    if !ctx.pixel_reviewer {
+        return review_reply(StatusCode::FORBIDDEN, "没有画像审核权限");
+    }
+    review(&ctx.state, ctx.clock.server_time_seconds(), &body).await
+}
+
+pub(crate) async fn report(
+    ctx: PostContext<'_>,
+    args: contract::ActivityReportPlayerRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
+    }
+    if args.uid == ctx.uid.as_str() {
+        return bad_request();
+    }
+    let args = json!({"uid": args.uid, "reasons": args.reasons});
+    http(&ctx, now, "report", args).await
+}
+
+pub(crate) async fn get_pixel_art(
+    ctx: PostContext<'_>,
+    args: contract::ActArkhubGetPixelArtRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let state = ctx.state.as_ref();
+    if args.activity_id != ARKHUB_ACTIVITY_ID {
+        return bad_request();
+    }
+    let Ok(ids) = serde_json::from_value::<Vec<u64>>(args.pixel_art_ids) else {
+        return bad_request();
+    };
+    if ids.len() > PIXEL_LIMIT || ids.contains(&0) {
+        return bad_request();
+    }
+    let Ok(base) = state
+        .arkhub_pixel_public_origin
+        .clone()
+        .map_or_else(|| url::Url::parse(ctx.origin.as_str()), Ok)
+    else {
+        return bad_request();
+    };
+    if !matches!(base.scheme(), "http" | "https")
+        || !base.username().is_empty()
+        || base.password().is_some()
+        || base.host().is_none()
+    {
+        return bad_request();
+    }
+    let mut images = Map::new();
+    for id in ids.into_iter().collect::<std::collections::BTreeSet<_>>() {
+        let row = match read_pixel(state, id, now, false, true).await {
+            Ok(row) => row,
+            Err(status) => return status_response(status),
+        };
+        let Some(row) = row else { continue };
+        let owner = row["uid"] == ctx.uid.as_str();
+        let status = dtnext_rules::arkhub::pixel_status(&row);
+        if status == 2 {
+            if owner || row["wasPublic"] == true {
+                images.insert(id.to_string(), json!({"url": "", "isBanned": true}));
+            }
+            continue;
+        }
+        if owner || dtnext_rules::arkhub::pixel_public(&row) {
+            let Some(token) = row["downloadKey"].as_str().filter(|key| valid_key(key)) else {
+                return status_response(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            let Ok(mut link) = base.join("/activity/arkhub/pixel") else {
+                return bad_request();
+            };
+            link.query_pairs_mut()
+                .append_pair("id", &id.to_string())
+                .append_pair("key", token);
+            images.insert(
+                id.to_string(),
+                json!({"url": link.as_str(), "isBanned": false}),
+            );
+        }
+    }
+    let args = json!({"pixelArts": images});
+    http(&ctx, now, "getPixelArt", args).await
+}
+
+pub(crate) async fn save_pixel_art(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let Some((json, data)) = upload_parts(ctx.content_type.as_str(), &body) else {
+        return upload_failure(400);
+    };
+    let Ok(args) = contract::ActArkhubSavePixelArtRequest::parse(json) else {
+        return upload_failure(400);
+    };
+    if args.brief["activityId"] != ARKHUB_ACTIVITY_ID {
+        return upload_failure(400);
+    }
+    let Some(token) = args.brief["token"].as_str().filter(|text| text.len() == 32) else {
+        return upload_failure(400);
+    };
+    let result = request(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ArkhubCommand::SavePixel {
+            token: token.to_owned(),
+            data: data.to_vec(),
+        },
+    )
+    .await;
+    match result {
+        Some(Err(error)) if error.status == 400 => upload_failure(400),
+        result => shard_reply(result, 200),
+    }
+}
+
+async fn http(
+    ctx: &PostContext<'_>,
+    now: i64,
+    action: &'static str,
+    args: Value,
+) -> PlayerResponse {
     shard_reply(
-        request(state, uid, now, ArkhubCommand::Http { action, args }).await,
+        request(
+            &ctx.state,
+            &ctx.uid,
+            now,
+            ArkhubCommand::Http { action, args },
+        )
+        .await,
         200,
     )
 }

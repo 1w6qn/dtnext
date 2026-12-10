@@ -1,124 +1,125 @@
-use std::convert::Infallible;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, PostContext};
+use dtnext_contract::request;
+use dtnext_shard::player_ops::side_story::{
+    Act17Side, Act17SideCommand as Command, Act17SideTechBranch,
+};
 
-use bytes::Bytes;
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
-use dtnext_shard::player_ops::side_story::{Act17Side, Act17SideCommand as Command, Act17SideTechBranch};
-use http_body_util::Full;
-use hyper::Response;
-
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
-
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let Some((group_id, command)) = parse(handler, body) else {
-        return Ok(bad_request());
-    };
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act17Side {
-        group_id,
-        command,
-    })
-    .await;
-    Ok(shard_reply(out, status))
+pub(crate) async fn deep_sea_place(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaDiscoverPlaceRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::Discover { place: req.place_id },
+        })
+        .await
 }
 
-fn parse(handler: Handler, body: &[u8]) -> Option<(String, Command)> {
-    Some(match handler {
-        Handler::DeepSeaPlace => {
-            let req = request::DeepSeaDiscoverPlaceRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::Discover {
-                    place: req.place_id,
-                },
-            )
-        }
-        Handler::DeepSeaNode => {
-            let req = request::DeepSeaActivateNodeRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::Node {
-                    place: req.place_id,
-                    node: req.node_id,
-                },
-            )
-        }
-        Handler::DeepSeaStory => {
-            let req = request::DeepSeaCompleteStoryRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::Story {
-                    place: req.place_id,
-                    node: req.node_id,
-                    story: req.story_key,
-                },
-            )
-        }
-        Handler::DeepSeaTreasure => {
-            let req = request::DeepSeaOpenTreasureRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::Treasure {
-                    place: req.place_id,
-                    node: req.node_id,
-                    treasure: req.treasure_id,
-                },
-            )
-        }
-        Handler::DeepSeaTechTreeUnlock => {
-            let req = request::DeepSeaUnlockTechTreeRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::UnlockTech {
-                    place: req.place_id,
-                    node: req.node_id,
-                    tech: req.tech_tree_id,
-                },
-            )
-        }
-        Handler::DeepSeaTechTreeActive => {
-            let req = request::DeepSeaActiveTechTreeRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::ActivateTech {
-                    tech: req.tech_tree_id,
-                },
-            )
-        }
-        Handler::DeepSeaChoice => {
-            let req = request::DeepSeaSelectChoiceRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::Choice {
-                    place: req.place_id,
-                    node: req.node_id,
-                    index: usize::try_from(req.choice_idx).ok()?,
-                },
-            )
-        }
-        Handler::DeepSeaEvent => {
-            let req = request::DeepSeaReadEventRequest::parse(body).ok()?;
-            (
-                req.group_id,
-                Command::Event {
-                    place: req.place_id,
-                    node: req.node_id,
-                    event: req.event_id,
-                },
-            )
-        }
-        Handler::DeepSeaBranch => {
-            let req = request::DeepSeaChangeTechBranchRequest::parse(body).ok()?;
-            let branches: Vec<Act17SideTechBranch> = serde_json::from_value(req.branches).ok()?;
-            (req.group_id, Command::Branches { branches })
-        }
-        _ => unreachable!("non-deepSea handler {handler:?}"),
-    })
+pub(crate) async fn deep_sea_node(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaActivateNodeRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::Node { place: req.place_id, node: req.node_id },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_story(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaCompleteStoryRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::Story { place: req.place_id, node: req.node_id, story: req.story_key },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_treasure(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaOpenTreasureRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::Treasure {
+                place: req.place_id,
+                node: req.node_id,
+                treasure: req.treasure_id,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_tech_tree_unlock(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaUnlockTechTreeRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::UnlockTech {
+                place: req.place_id,
+                node: req.node_id,
+                tech: req.tech_tree_id,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_tech_tree_active(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaActiveTechTreeRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::ActivateTech { tech: req.tech_tree_id },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_choice(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaSelectChoiceRequest,
+) -> PlayerResponse {
+    let Ok(index) = usize::try_from(req.choice_idx) else {
+        return bad_request();
+    };
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::Choice { place: req.place_id, node: req.node_id, index },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_event(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaReadEventRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act17Side {
+            group_id: req.group_id,
+            command: Command::Event { place: req.place_id, node: req.node_id, event: req.event_id },
+        })
+        .await
+}
+
+pub(crate) async fn deep_sea_branch(
+    ctx: PostContext<'_>,
+    req: request::DeepSeaChangeTechBranchRequest,
+) -> PlayerResponse {
+    let Ok(branches) = serde_json::from_value::<Vec<Act17SideTechBranch>>(req.branches) else {
+        return bad_request();
+    };
+    ctx.player()
+        .execute(Act17Side { group_id: req.group_id, command: Command::Branches { branches } })
+        .await
 }
