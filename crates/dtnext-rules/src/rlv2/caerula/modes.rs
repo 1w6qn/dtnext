@@ -127,6 +127,9 @@ pub(in crate::rlv2) fn check_entry(
     grade: i64,
     now: i64,
 ) -> Result<Option<Value>, RuleError> {
+    if current_theme(state).is_some() {
+        return Err(RuleError::bad_request("请先结算当前集成战略对局"));
+    }
     let mut outer = state
         .get(&["rlv2", "outer", THEME])
         .unwrap_or_else(|| json!({}));
