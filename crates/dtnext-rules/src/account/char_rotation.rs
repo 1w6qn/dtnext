@@ -411,9 +411,41 @@ pub fn set_preset_random(
     Ok(())
 }
 
-/// PC 2.8.01 用当前预设初始化场景、主题和助理编辑页。
+fn find_compatible_preset(
+    presets: &Map<String, Value>,
+    background: &str,
+    theme: &str,
+    mut valid: impl FnMut(&Map<String, Value>) -> bool,
+) -> Option<String> {
+    presets
+        .iter()
+        .filter_map(|(id, preset)| {
+            let preset = preset.as_object()?;
+            let id_num = id.parse::<u64>().ok().filter(|n| *n > 0)?;
+            (preset.get("background").and_then(Value::as_str) == Some(background)
+                && preset.get("homeTheme").and_then(Value::as_str) == Some(theme)
+                && valid(preset))
+                .then_some((id_num, id))
+        })
+        .min()
+        .map(|(_, id)| id.clone())
+}
+
+/// PC uses the current preset to initialize the home background, theme and
+/// assistant editors. Recover a missing/dangling selection without replacing
+/// existing presets or changing the player's current appearance.
 pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
-    if state.object_len(&["charRotation", "preset"]).unwrap_or(0) > 0 {
+    let Ok(mut rotation) = rotation_value(state) else {
+        return Ok(());
+    };
+    let current = rotation.get("current").and_then(Value::as_str).map(str::to_owned);
+    let Ok(presets) = preset_map(&mut rotation) else {
+        return Ok(());
+    };
+    if current.as_deref().filter(|id| !id.is_empty())
+        .and_then(|id| presets.get(id))
+        .is_some_and(Value::is_object)
+    {
         return Ok(());
     }
     let (Some(background), Some(theme), Some(char_id), Some(skin_id)) = (
@@ -426,35 +458,57 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     };
     if validate_background(state, package, &background).is_err()
         || validate_theme(state, package, &theme).is_err()
-        || validate_owned_appearance(state, package, &char_id, &skin_id).is_err()
     {
         return Ok(());
     }
-    let Ok(mut rotation) = rotation_value(state) else {
+    let Ok(catalog) = OwnedAppearance::read(state, package) else {
         return Ok(());
     };
-    let Ok(presets) = preset_map(&mut rotation) else {
-        return Ok(());
-    };
-    let name = game_consts(package)
-        .and_then(|data| const_string(data, "DefaultCrpresetName"))
-        .unwrap_or_else(|_| DEFAULT_PRESET_NAME.to_owned());
     let skin_sp = state.get(&["status", "secretarySkinSp"])
         .and_then(|value| bool_value(&value, "secretarySkinSp").ok())
         .unwrap_or(false);
-    let slots = json!([{ "charId": char_id, "skinId": skin_id, "skinSp": skin_sp }]);
-    presets.insert(
-        "1".into(),
-        json!({ "name": name, "background": background, "homeTheme": theme, "slots": slots }),
-    );
-    rotation["current"] = json!("1");
+    if catalog.profile(&skin_id, None, Some(&char_id), skin_sp).is_err() {
+        return Ok(());
+    }
+    let compatible = limit(package, "CharRotationSkinListMaxCnt").ok().and_then(|max| {
+        find_compatible_preset(presets, &background, &theme, |preset| {
+            let profile_matches = preset.get("profile").filter(|value| !value.is_null())
+                .is_none_or(|_| preset_profile(&catalog, preset).is_ok_and(|profile| {
+                    profile.char_id == char_id && profile.skin_id == skin_id
+                        && profile.special == skin_sp
+                }));
+            profile_matches && preset.get("slots")
+                .is_some_and(|slots| catalog.slots(slots, max).is_ok())
+        })
+    });
+    let id = if let Some(id) = compatible {
+        id
+    } else {
+        if !presets.is_empty() && !limit(package, "CharRotationPresetMaxCnt")
+            .is_ok_and(|max_presets| presets.len() < max_presets)
+        {
+            return Ok(());
+        }
+        let Ok(id) = next_preset_id(presets) else {
+            return Ok(());
+        };
+        let name = game_consts(package)
+            .and_then(|data| const_string(data, "DefaultCrpresetName"))
+            .unwrap_or_else(|_| DEFAULT_PRESET_NAME.to_owned());
+        let slots = json!([{ "charId": char_id, "skinId": skin_id, "skinSp": skin_sp }]);
+        presets.insert(
+            id.clone(),
+            json!({ "name": name, "background": background, "homeTheme": theme, "slots": slots }),
+        );
+        id
+    };
+    rotation["current"] = json!(id);
     if rotation.get("presetRandomized").is_none() {
         rotation["presetRandomized"] = Value::Bool(false);
     }
     state.set_value(&["charRotation"], rotation)?;
     Ok(())
 }
-
 /// 新建预设使用内容包默认值与玩家实际拥有的干员实例，不切换 current。
 pub fn create_preset(
     state: &mut PlayerState,
