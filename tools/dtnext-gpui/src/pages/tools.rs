@@ -55,7 +55,7 @@ impl Desktop {
                 .child(
                     button(
                         "build-tools",
-                        "构建服务与基建规划器",
+                        "构建服务与工具",
                         true,
                         !busy && self.service.is_none(),
                     )
