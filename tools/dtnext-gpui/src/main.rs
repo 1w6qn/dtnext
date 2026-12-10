@@ -204,7 +204,7 @@ impl Desktop {
             }
             Err(error) => (save_profiles::Profiles::defaults(prefer_maxed), Some(format!("{error:#}")), None),
         };
-        let mut this = Self {
+        let this = Self {
             workspace_focus: cx.focus_handle(),
             appearance,
             appearance_error: false,
@@ -286,7 +286,6 @@ impl Desktop {
             tasks: Tasks::default(),
             search_select: Default::default(),
         };
-        this.refresh_releases(cx);
         this.observe_save_selection(cx);
         this.observe_friends(cx);
         this.observe_search_select(cx);
@@ -318,7 +317,7 @@ impl Desktop {
             self.load_save_display_catalog(cx);
         }
         if self.page == Page::Backups && page != Page::Backups {
-            self.saves.invalidate_preview();
+            self.saves.invalidate_backup_preview();
         }
         if self.page == Page::Launch && page != Page::Launch {
             self.launch.cancel_guided();
@@ -339,12 +338,12 @@ impl Desktop {
             };
         }
         self.page = page;
+        self.ensure_save_overview(cx);
         if page == Page::Solve {
             self.refresh_client_solver_if_connected(cx);
         }
         self.ensure_artwork(cx);
         if page == Page::Launch {
-            self.load_home_history(cx);
             if self.connections.target == pages::remote_launch::LaunchTarget::Local {
                 self.find_existing_server(cx);
             }
@@ -357,9 +356,7 @@ impl Desktop {
         if page == Page::Friends && !self.tasks.busy() {
             self.refresh_friends(cx);
         }
-        if page == Page::Versions && !self.tasks.busy() {
-            self.load_versions(cx);
-        }
+        self.ensure_versions(cx);
         cx.notify();
     }
 
@@ -372,6 +369,7 @@ impl Desktop {
             self.history.invalidate_catalog();
             self.selected = index;
             self.tasks.results.remove(&Page::Releases);
+            self.ensure_history_catalog(cx);
             cx.notify();
         }
     }
@@ -422,6 +420,7 @@ impl Desktop {
             ),
             Err(e) => format!("{e:#}"),
         };
+        self.ensure_history_catalog(cx);
         cx.notify();
     }
     fn scan_releases(&mut self, cx: &App) -> Result<usize> {
@@ -458,6 +457,7 @@ impl Desktop {
         let Some(id) = self.pending_resource.take() else {
             return;
         };
+        self.history.invalidate_catalog();
         let result = self.scan_releases(cx).and_then(|_| {
             self.releases
                 .iter()
@@ -582,6 +582,9 @@ impl Desktop {
                             status,
                             report,
                         } => {
+                            if status.success() && ui.tasks.origin == Some(Page::Maintenance) {
+                                ui.invalidate_versions();
+                            }
                             output.finish(ui, report, status);
                             ui.refresh_prepared_resource(cx);
                             ui.observe_running_client(cx);
@@ -593,7 +596,12 @@ impl Desktop {
                     ui.update_launch_task(cx);
                     if !running {
                         ui.tasks.remember_tool_result();
+                        ui.match_startup_resource(cx);
                         ui.ensure_history_catalog(cx);
+                        ui.ensure_save_overview(cx);
+                        if ui.tasks.origin != Some(Page::Versions) {
+                            ui.ensure_versions(cx);
+                        }
                         let entity = cx.entity().downgrade();
                         cx.defer(move |app| {
                             let _ = entity.update(app, |ui, cx| ui.continue_guided_launch(cx));
@@ -647,9 +655,9 @@ impl Desktop {
         if self.tasks.busy() {
             return;
         }
-        self.saves.invalidate_preview();
         if let Some(service) = &mut self.service {
             service.stop();
+            self.saves.invalidate_preview();
             self.local_status.state = service_status::State::Stopping;
             self.service_status = "正在正常停服并保存快照…".into();
             cx.notify();
@@ -687,6 +695,7 @@ impl Desktop {
         })();
         match result {
             Ok(service) => {
+                self.saves.invalidate_preview();
                 self.service_log = Some(service.log.clone());
                 self.service_status = format!(
                     "进程已启动 · 游戏端口 {} · 管理端口 {}",
@@ -720,6 +729,7 @@ impl Desktop {
                                     ui.service = None;
                                     ui.room_cursor = None;
                                     ui.saves.invalidate_preview();
+                                    ui.ensure_save_overview(cx);
                                     cx.notify();
                                     false
                                 }
@@ -879,12 +889,11 @@ fn run() -> Result<()> {
                     window_motion::install(window);
                     if !testing {
                         desktop.update(cx, |ui, cx| {
+                            ui.refresh_releases(cx);
                             if !history_entry {
-                                ui.load_home_history(cx);
                                 ui.find_existing_server(cx);
                             }
-                            ui.inspect_client(cx);
-                            ui.ensure_history_catalog(cx);
+                            ui.inspect_client_at_startup(cx);
                         });
                         let weak = desktop.downgrade();
                         window.on_window_should_close(cx, move |_, cx| {

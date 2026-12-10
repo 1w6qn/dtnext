@@ -108,7 +108,7 @@ impl Desktop {
             Ok(TaskCommand::mutation(
                 cmd,
                 backend::report_dir(&self.repo, "profile-copy")?,
-            ))
+            ).with_report(Report::OnSuccess(Self::apply_copied_save)))
         })();
         self.start_task(result, cx);
     }

@@ -9,8 +9,41 @@ use crate::{
 use anyhow::{Context as _, Result, ensure};
 use gpui::Context;
 use serde_json::Value;
+use std::{path::Path, process::Command};
+
+fn client_inspection_command(repo: &Path, path: &str) -> Result<Command> {
+    let mut cmd = backend::desktop_script(repo, "gpui/client-inspect.ps1")?;
+    if !path.is_empty() {
+        cmd.arg("-GameDir").arg(path_text(&backend::local(path)?));
+    }
+    if let Some(install) = crate::launch_path("INSTALLSTATEPATH")? {
+        cmd.arg("-InstallStatePath").arg(path_text(&install));
+    }
+    Ok(cmd)
+}
 
 impl Desktop {
+    pub(crate) fn inspect_client_at_startup(&mut self, cx: &mut Context<Self>) {
+        let repo = self.repo.clone();
+        let path = self.value(Field::GameDir, cx);
+        self.launch.startup_inspecting = true;
+        let scan = cx.background_executor().spawn(async move {
+            let output = client_inspection_command(&repo, &path)?.output()?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let message = stderr.lines().find_map(|line| line.strip_prefix("DTNEXT-ERROR "));
+                anyhow::bail!("{}", message.map(dtnext_log::sanitize)
+                    .unwrap_or_else(|| format!("客户端检测退出：{}", output.status)));
+            }
+            ensure!(output.stdout.len() <= 1024 * 1024, "客户端检测结果超过读取上限");
+            Ok(dtnext_json::from_slice::<Value>(&output.stdout)?)
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = scan.await;
+            let _ = weak.update(cx, |ui, cx| ui.finish_startup_inspection(result, cx));
+        }).detach();
+    }
+
     pub(crate) fn inspect_client(&mut self, cx: &mut Context<Self>) {
         if self.tasks.busy() {
             return;
@@ -18,15 +51,8 @@ impl Desktop {
         let path = self.value(Field::GameDir, cx);
         self.launch.inspecting(path.clone());
         let result = (|| {
-            let mut cmd = backend::desktop_script(&self.repo, "gpui/client-inspect.ps1")?;
-            if !path.is_empty() {
-                cmd.arg("-GameDir").arg(path_text(&backend::local(&path)?));
-            }
-            if let Some(install) = crate::launch_path("INSTALLSTATEPATH")? {
-                cmd.arg("-InstallStatePath").arg(path_text(&install));
-            }
             Ok(TaskCommand::json(
-                cmd,
+                client_inspection_command(&self.repo, &path)?,
                 backend::report_dir(&self.repo, "inspect")?,
                 Report::OnSuccess(Self::receive_client_inspection),
             ))

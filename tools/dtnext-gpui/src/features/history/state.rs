@@ -4,11 +4,9 @@ use chrono::{DateTime, Datelike, FixedOffset};
 use gpui::{Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde::Deserialize;
-use std::path::PathBuf;
 pub(crate) struct HistoryPage {
-    pub(super) catalog: Option<Vec<Activity>>,
-    pub(super) catalog_requested: bool,
-    pub(super) home_catalog_for: Option<PathBuf>,
+    pub(super) catalog: Catalog,
+    pub(super) catalog_generation: u64,
     pub(super) page: usize,
     pub(super) category: Option<Category>,
     pub(super) edition: Option<bool>,
@@ -22,6 +20,22 @@ pub(crate) struct HistoryPage {
     pub(crate) standalone: bool,
     pub(crate) starting_roster: bool,
     pub(super) flow: HistoryLaunchFlow,
+}
+
+pub(super) enum Catalog {
+    Idle,
+    Loading,
+    Ready(Vec<Activity>),
+    Failed(String),
+}
+
+impl Catalog {
+    pub(super) fn rows(&self) -> Option<&[Activity]> {
+        match self {
+            Self::Ready(rows) => Some(rows),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -148,9 +162,8 @@ pub(super) enum Phase {
 impl HistoryPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
         let page = Self {
-            catalog: None,
-            catalog_requested: false,
-            home_catalog_for: None,
+            catalog: Catalog::Idle,
+            catalog_generation: 0,
             page: 0,
             category: None,
             edition: None,
@@ -184,8 +197,8 @@ impl HistoryPage {
     }
 
     pub(crate) fn invalidate_catalog(&mut self) {
-        self.catalog = None;
-        self.catalog_requested = false;
+        self.catalog = Catalog::Idle;
+        self.catalog_generation += 1;
         self.page = 0;
         self.category = None;
         self.edition = None;
@@ -196,7 +209,8 @@ impl HistoryPage {
 
     pub(super) fn matching_activities<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Activity> + 'a {
         self.catalog
-            .iter()
+            .rows()
+            .into_iter()
             .flatten()
             .filter(move |row| row.matches_filters(query, self.category, self.edition, self.year))
     }
@@ -210,9 +224,12 @@ impl HistoryPage {
     }
 
     pub(crate) fn select(&mut self, id: &str) -> Result<()> {
+        if let Catalog::Failed(error) = &self.catalog {
+            anyhow::bail!("{error}");
+        }
         let index = self
             .catalog
-            .as_ref()
+            .rows()
             .and_then(|rows| rows.iter().position(|row| row.id == id))
             .with_context(|| format!("当前目录没有活动 {id}"))?;
         self.selected = Some(index);
@@ -223,6 +240,10 @@ impl HistoryPage {
     }
 
     pub(super) fn activity(&self) -> Option<&Activity> {
-        self.catalog.as_ref()?.get(self.selected?)
+        self.catalog.rows()?.get(self.selected?)
+    }
+
+    pub(crate) fn catalog_loading(&self) -> bool {
+        matches!(self.catalog, Catalog::Loading)
     }
 }

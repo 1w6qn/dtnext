@@ -4,8 +4,9 @@ use gpui::{Context, Div, FontWeight, InteractiveElement, ParentElement, Stateful
 use gpui_component::{Disableable, button::Button};
 
 use super::{Activity, Category, Phase, beijing_time};
+use super::state::Catalog;
 use crate::{
-    Desktop, Field, Page,
+    Desktop, Field, Page, launch_value,
     commands::Tool,
     window::{button, card, page_title, secondary_menu},
 };
@@ -77,7 +78,7 @@ impl Desktop {
     }
 
     pub(crate) fn featured_history(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let rows = self.history.catalog.as_ref().filter(|rows| !rows.is_empty())?;
+        let rows = self.history.catalog.rows().filter(|rows| !rows.is_empty())?;
         let mut recent: Vec<_> = rows.iter().collect();
         recent.sort_unstable_by_key(|row| (std::cmp::Reverse(row.end), &row.id));
         Some(div().flex().flex_col().gap_2()
@@ -94,28 +95,26 @@ impl Desktop {
         if let Some(row) = self.history.activity() {
             return self.history_detail(row, cx);
         }
-        let busy = self.tasks.busy();
         let p = self.appearance.palette();
-        let Some(rows) = &self.history.catalog else {
-            let (message, load) = match self.history_package() {
-                Err(error) => (error.to_string(), false),
-                Ok(_) => {
-                    let message = match (busy, self.history.catalog_requested) {
-                        (true, true) => "正在读取活动目录…",
-                        (true, false) => "当前任务完成后将读取活动目录。",
-                        _ => "尚未取得活动目录。",
-                    };
-                    (message.to_owned(), true)
-                }
-            };
-            let action = if load {
-                button("history-load", "读取目录", false, !busy)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.run(Tool::History, cx)))
+        let Some(rows) = self.history.catalog.rows() else {
+            if self.history.catalog_loading() {
+                return card(cx, "历史活动", "正在读取活动目录…");
+            }
+            if let Some(error) = self.release().err().filter(|_| launch_value("PACKAGE").is_empty()) {
+                return card(cx, "历史活动", error.to_string()).child(
+                    div().flex().child(button("history-resources", "打开本机资源", true, !self.tasks.busy())
+                        .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx)))),
+                );
+            }
+
+            let (message, label) = if let Catalog::Failed(error) = &self.history.catalog {
+                (error.as_str(), "重试")
             } else {
-                button("history-resources", "打开本机资源", true, !busy)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Releases, cx)))
+                ("尚未取得活动目录。", "读取目录")
             };
-            return card(cx, "历史活动", message).child(div().flex().child(action));
+            let action = button("history-load", label, false, true)
+                .on_click(cx.listener(|ui, _, _, cx| ui.load_history_catalog(cx)));
+            return card(cx, "历史活动", message.to_owned()).child(div().flex().child(action));
         };
 
         let search = self.value(Field::HistorySearch, cx);

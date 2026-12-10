@@ -20,7 +20,7 @@ use gpui_component::{
 
 use serde::Deserialize;
 use serde_json::Value;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use crate::{
     Desktop, Field, Page, backend,
@@ -59,13 +59,14 @@ enum Edit {
 }
 
 pub(super) struct Library {
+    source: Option<OverviewSource>,
     overview: Option<Overview>,
     list_cache: RefCell<ListCache>,
     tab: Tab,
     edit: Edit,
     name: Entity<InputState>,
     notice: Option<String>,
-    catalog_path: Option<std::path::PathBuf>,
+    catalog_path: Option<PathBuf>,
     catalog: DisplayCatalog,
     item_query: Entity<InputState>,
     operator_query: Entity<InputState>,
@@ -95,6 +96,13 @@ pub(super) struct Library {
     stronghold_value: Entity<InputState>,
 }
 
+#[derive(PartialEq, Eq)]
+struct OverviewSource {
+    slot: String,
+    package: Option<PathBuf>,
+    service: Option<u32>,
+}
+
 impl Library {
     pub(super) fn stage_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
         use crate::search_select::{Candidate, matches};
@@ -107,6 +115,7 @@ impl Library {
 
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
+            source: None,
             overview: None,
             list_cache: RefCell::new(ListCache::default()),
             tab: Tab::default(),
@@ -185,14 +194,17 @@ impl Library {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.source = None;
         self.overview = None;
         self.list_cache.get_mut().clear();
         self.set_detail_page(Tab::Items, 0);
         self.operator_page = 0;
         self.draw_page = 0;
         self.squad_draft = None;
+        self.replay_page = 0;
         self.replay_journal = None;
         self.operator_detail = None;
+        self.shop_page = 0;
         self.rogue = rogue::RogueView::default();
         self.base = base::BaseView::default();
         self.stronghold = stronghold::StrongholdView::default();
@@ -488,8 +500,10 @@ impl Desktop {
         if self.page != Page::SaveLibrary {
             self.saves.library.edit = Edit::None;
             self.saves.library.notice = None;
+            if !self.tasks.busy() && self.saves.library.overview.is_none() {
+                self.saves.library.source = None;
+            }
             self.navigate(Page::SaveLibrary, cx);
-            self.read_save_overview(cx);
         }
     }
 
@@ -514,7 +528,7 @@ impl Desktop {
                         self.clear_launch_target_status();
                     }
                     self.saves.invalidate_preview();
-                    self.read_save_overview(cx);
+                    self.ensure_save_overview(cx);
                 }
             }
             Err(err) => self.saves.library.notice = Some(format!("{err:#}")),
@@ -524,6 +538,10 @@ impl Desktop {
 
     pub(crate) fn load_save_display_catalog(&mut self, cx: &mut Context<Self>) {
         let Ok(package) = self.release().map(|r| r.package.clone()) else {
+            if self.saves.library.catalog_path.take().is_some() {
+                self.saves.library.catalog = DisplayCatalog::default();
+                self.saves.library.list_cache.get_mut().clear();
+            }
             return;
         };
         if self.saves.library.catalog_path.as_ref() == Some(&package) {
@@ -532,12 +550,11 @@ impl Desktop {
         self.saves.library.catalog_path = Some(package.clone());
         self.saves.library.catalog = DisplayCatalog::default();
         self.saves.library.list_cache.get_mut().clear();
-        let Ok(mut cmd) = backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])
-        else {
-            return;
-        };
-        cmd.arg("--save-display-catalog").arg(path_text(&package));
+        let repo = self.repo.clone();
+        let catalog_package = package.clone();
         let task = cx.background_executor().spawn(async move {
+            let mut cmd = backend::tool_command(&repo, "server", &["tmp", "gpui-build"]).ok()?;
+            cmd.arg("--save-display-catalog").arg(path_text(&catalog_package));
             let output = cmd.output().ok()?;
             if !output.status.success() || output.stdout.len() > 4 * 1024 * 1024 {
                 return None;
@@ -545,33 +562,55 @@ impl Desktop {
             dtnext_json::from_slice::<DisplayCatalog>(&output.stdout).ok()
         });
         cx.spawn(async move |weak, cx| {
-            if let Some(catalog) = task.await {
-                let _ = weak.update(cx, |ui, cx| {
-                    if ui.saves.library.catalog_path.as_ref() == Some(&package) {
-                        ui.saves.library.catalog = catalog;
-                        ui.saves.library.list_cache.get_mut().clear();
+            let catalog = task.await;
+            let _ = weak.update(cx, |ui, cx| {
+                let lib = &mut ui.saves.library;
+                if lib.catalog_path.as_ref() == Some(&package) {
+                    if let Some(catalog) = catalog {
+                        lib.catalog = catalog;
+                        lib.list_cache.get_mut().clear();
                         cx.notify();
+                    } else {
+                        lib.catalog_path = None;
                     }
-                });
-            }
+                }
+            });
         })
         .detach();
     }
 
-    fn read_save_overview(&mut self, cx: &mut Context<Self>) {
+    fn save_overview_source(&self) -> OverviewSource {
+        OverviewSource {
+            slot: self.profiles.active().id.clone(),
+            package: self.release().ok().map(|release| release.package.clone()),
+            service: self.service.as_ref().map(crate::service::LocalService::id),
+        }
+    }
+
+    pub(crate) fn ensure_save_overview(&mut self, cx: &mut Context<Self>) {
+        self.read_save_overview(false, cx);
+    }
+
+    fn read_save_overview(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        if self.page != Page::SaveLibrary || self.profile_error.is_some() {
+            return;
+        }
+        let source = self.save_overview_source();
+        let lib = &mut self.saves.library;
+        if lib.source.as_ref().is_some_and(|previous| previous != &source) {
+            lib.invalidate();
+        }
+        self.load_save_display_catalog(cx);
         if self.tasks.busy()
-            || self.page != Page::SaveLibrary
-            || self.profile_error.is_some()
             || self.service.as_ref().is_some_and(|s| s.stopping)
+            || (!refresh && self.saves.library.source.is_some())
         {
             return;
         }
-        self.load_save_display_catalog(cx);
+        self.saves.library.source = Some(source);
         self.saves.library.stronghold.reset_editor();
-        self.saves.library.overview = None;
-        self.saves.library.list_cache.get_mut().clear();
-        let cmd = (|| {
-            let mut cmd = if let Some(service) = &self.service {
+        let prepared = (|| {
+            if let Some(service) = &self.service {
                 let mut cmd = backend::desktop_script(&self.repo, "gpui/save-overview.ps1")?;
                 cmd.arg("-ServiceId")
                     .arg(service.id().to_string())
@@ -579,58 +618,79 @@ impl Desktop {
                     .arg(service.manage_port.to_string())
                     .arg("-ServiceWork")
                     .arg(path_text(&service.work));
-                cmd
+                return Ok(Some(TaskCommand::json(
+                    cmd,
+                    backend::report_dir(&self.repo, "save-overview")?,
+                    Report::OnSuccess(Self::apply_save_overview),
+                )));
+            }
+            let slot = self.profiles.active();
+            let repo = self.repo.clone();
+            let template = slot.template.maxed() && !slot.work_dir(&repo).try_exists()?;
+            let (path, flag, report) = if template {
+                (
+                    self.release()?.package.clone(),
+                    "--preview-maxed-save",
+                    "save-template",
+                )
             } else {
-                let slot = self.profiles.active();
-                if slot.template.maxed() && !slot.work_dir(&self.repo).try_exists()? {
-                    let mut cmd =
-                        backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])?;
-                    cmd.arg("--preview-maxed-save")
-                        .arg(path_text(&self.release()?.package));
-                    return Ok(Some(TaskCommand::json(
-                        cmd,
-                        backend::report_dir(&self.repo, "save-template")?,
-                        Report::OnSuccess(Self::apply_save_overview),
-                    ).with_read_timeout(std::time::Duration::from_secs(12))));
-                }
-                let path = self.profiles.active().snapshot_path(&self.repo);
+                let path = slot.snapshot_path(&repo);
                 if !path.try_exists()? {
-                    self.saves.library.overview = Some(Overview::default());
-                    cx.notify();
                     return Ok(None);
                 }
-                let verified = backend::local(&path_text(&path))?;
-                anyhow::ensure!(
-                    verified == path && verified.is_file(),
-                    "存档路径指向其他位置"
-                );
-                let mut cmd = backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])?;
-                cmd.arg("--inspect-save-snapshot").arg(path_text(&verified));
-                cmd
+                (path, "--inspect-save-snapshot", "save-overview")
             };
-            cmd.current_dir(&self.repo);
-            Ok(Some(TaskCommand::json(
-                cmd,
-                backend::report_dir(&self.repo, "save-overview")?,
+            let directory = backend::report_dir(&repo, report)?;
+            Ok(Some(TaskCommand::deferred_json(
+                move || {
+                    if !template {
+                        let verified = backend::local(&path_text(&path))?;
+                        anyhow::ensure!(
+                            verified == path && verified.is_file(),
+                            "存档路径指向其他位置"
+                        );
+                    }
+                    let mut cmd = backend::tool_command(&repo, "server", &["tmp", "gpui-build"])?;
+                    cmd.arg(flag).arg(path_text(&path));
+                    Ok(cmd)
+                },
+                directory,
                 Report::OnSuccess(Self::apply_save_overview),
-            ).with_read_timeout(std::time::Duration::from_secs(12))))
+            )))
         })();
-        match cmd {
-            Ok(None) => {}
-            Ok(Some(command)) => self.start_task(Ok(command), cx),
+        match prepared {
+            Ok(None) => {
+                self.saves.library.overview = Some(Overview::default());
+                self.saves.library.list_cache.get_mut().clear();
+                cx.notify();
+            }
+            Ok(Some(command)) => {
+                self.start_task(Ok(command.with_read_timeout(Duration::from_secs(12))), cx);
+            }
             Err(error) => self.start_task(Err(error), cx),
         }
     }
 
     fn apply_save_overview(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
+        if self.saves.library.source.as_ref() != Some(&self.save_overview_source())
+            || self.service.as_ref().is_some_and(|s| s.stopping)
+        {
+            return Ok(Vec::new());
+        }
         let overview = Overview::from_report(result)?;
         let info = overview.receipt();
-        if self.page == Page::SaveLibrary {
-            self.saves.library.overview = Some(overview);
-            self.saves.library.list_cache.get_mut().clear();
-            self.saves.library.item_scroll.set_offset(point(px(0.), px(0.)));
-        }
+        let lib = &mut self.saves.library;
+        lib.overview = Some(overview);
+        lib.list_cache.get_mut().clear();
+        lib.item_scroll.set_offset(point(px(0.), px(0.)));
         Ok(vec![info.into()])
+    }
+
+    pub(crate) fn apply_copied_save(&mut self, result: &Value) -> anyhow::Result<Vec<String>> {
+        if result["copied"] == true {
+            self.saves.library.invalidate();
+        }
+        Ok(crate::reports::preview(result, 120))
     }
 
     fn render_library_editor(&self, can_edit: bool, cx: &mut Context<Self>) -> Div {
@@ -827,7 +887,7 @@ impl Desktop {
                 .child(glyph("game-ui/save.svg", p.accent, 30.))
                 .child(chooser).child(management)
                 .child(button("save-catalog-refresh", "刷新", false, !busy && !stopping)
-                    .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(cx)))))
+                    .on_click(cx.listener(|ui, _, _, cx| ui.read_save_overview(true, cx)))))
             .when_some(active.official_origin("1"), |page, uid| {
                 page.child(div().flex().flex_wrap().gap_2().items_center()
                     .child(div().text_sm().text_color(p.accent).child(format!(
@@ -904,7 +964,9 @@ impl Desktop {
             return card(
                 cx,
                 "存档内容",
-                if relevant && self.tasks.busy() {
+                if self.tasks.busy() && lib.source.is_none() {
+                    "当前任务结束后将读取存档。".to_owned()
+                } else if relevant && self.tasks.busy() {
                     "正在读取存档…".to_owned()
                 } else if relevant && !self.tasks.status.is_empty() {
                     self.tasks.status.clone()

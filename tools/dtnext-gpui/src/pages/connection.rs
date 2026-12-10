@@ -91,6 +91,8 @@ pub(crate) struct LaunchPage {
     client: Option<Inspection>,
     candidates: Vec<String>,
     job: Option<ClientJob>,
+    pub(crate) startup_inspecting: bool,
+    startup_match_pending: bool,
     status: String,
     retry: Option<&'static str>,
     guided: Option<Guided>,
@@ -111,6 +113,8 @@ impl LaunchPage {
     }
 
     pub(crate) fn inspecting(&mut self, input: String) {
+        self.startup_inspecting = false;
+        self.startup_match_pending = false;
         self.inspected_input = input;
         self.client = None;
         self.candidates.clear();
@@ -221,6 +225,35 @@ impl Desktop {
     }
 
     pub(crate) fn receive_client_inspection(&mut self, value: &Value) -> Result<Vec<String>> {
+        let message = self.apply_client_inspection(value)?;
+        self.launch.job = Some(ClientJob::Receipt(message));
+        self.launch.status.clear();
+        Ok(preview(value, 120))
+    }
+
+    pub(crate) fn finish_startup_inspection(&mut self, result: Result<Value>, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.launch.startup_inspecting) {
+            return;
+        }
+        self.launch.inspected_input = self.value(Field::GameDir, cx);
+        if let Err(error) = result.and_then(|value| self.apply_client_inspection(&value)) {
+            self.launch.client = Some(Inspection::Missing(format!("{error:#}")));
+        }
+        self.launch.startup_match_pending = true;
+        self.match_startup_resource(cx);
+        self.observe_running_client(cx);
+        self.ensure_artwork(cx);
+        self.ensure_save_overview(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn match_startup_resource(&mut self, cx: &mut Context<Self>) {
+        if !self.tasks.busy() && std::mem::take(&mut self.launch.startup_match_pending) {
+            self.select_matching_resource(cx);
+        }
+    }
+
+    fn apply_client_inspection(&mut self, value: &Value) -> Result<String> {
         self.launch.candidates = value["candidates"]
             .as_array()
             .into_iter()
@@ -259,9 +292,7 @@ impl Desktop {
             }
         }
         self.launch.client = Some(inspection);
-        self.launch.job = Some(ClientJob::Receipt(message));
-        self.launch.status.clear();
-        Ok(preview(value, 120))
+        Ok(message)
     }
 
     pub(crate) fn receive_client_action(&mut self, value: &Value) -> Result<Vec<String>> {
@@ -338,7 +369,7 @@ impl Desktop {
                 client.source,
             ),
             Some(Inspection::Missing(reason)) => reason.clone(),
-            None if matches!(self.launch.job, Some(ClientJob::Inspect)) => "正在查找游戏…".into(),
+            None if self.launch.startup_inspecting || matches!(self.launch.job, Some(ClientJob::Inspect)) => "正在查找游戏…".into(),
             None => "尚未检测游戏。请到「设置 → 游戏安装」检测或选择。".into(),
         }
     }
@@ -642,7 +673,7 @@ impl Desktop {
     }
 
     fn launch_next(&mut self, cx: &mut Context<Self>) {
-        if self.tasks.busy() {
+        if self.tasks.busy() || self.launch.startup_inspecting {
             return;
         }
         match self.launch_decision(cx).0 {
@@ -722,7 +753,7 @@ impl Desktop {
         let busy = self.tasks.busy();
         let local = self.connections.target == LaunchTarget::Local;
         let (next, label, detail) = self.launch_decision(cx);
-        let active = self.launch.job.is_some() || self.launch.guided.is_some()
+        let active = self.launch.startup_inspecting || self.launch.job.is_some() || self.launch.guided.is_some()
             || (busy && self.tasks.origin == Some(Page::Launch) && matches!(next, Next::Remote));
         let waiting = matches!(next, Next::StopService) && self.service.as_ref().is_some_and(|s| s.stopping);
         let action = if active {
@@ -744,7 +775,9 @@ impl Desktop {
         let blocked = matches!(next, Next::PickGame | Next::Maintenance | Next::PickResources
             | Next::SaveLibrary | Next::StopService | Next::ExistingServer)
             || matches!(next, Next::Detect) && client.is_some();
-        let feedback = if active {
+        let feedback = if self.launch.startup_inspecting {
+            div().text_sm().child("正在查找并校验游戏安装…")
+        } else if active {
             let phase = if busy || self.launch.status.is_empty() { &self.tasks.status } else { &self.launch.status };
             if let Some((done, total)) = crate::visual::file_counts(phase) {
                 crate::visual::progress(p, "资源文件", done, total)

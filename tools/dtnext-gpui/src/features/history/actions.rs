@@ -1,33 +1,77 @@
-use super::state::{Activity, Phase};
+use super::state::{Activity, Catalog, Phase};
 use crate::{
     Desktop, Field, Page, backend, history_key, launch_path, launch_value, path_text,
-    commands::Tool, reports::{Report, preview}, tasks::TaskCommand,
     flows::history_launch::{HistorySelection, Verification},
+    reports::{Report, preview},
+    tasks::TaskCommand,
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{path::PathBuf, process::Command};
-impl Desktop {
-    pub(crate) fn history_package(&self) -> Result<PathBuf> {
-        if let Some(p) = launch_path("PACKAGE")? {
-            ensure!(
-                p.join("manifest.json").is_file(),
-                "没有找到历史内容包 manifest.json"
-            );
-            return Ok(p);
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Deserialize)]
+struct HistoryList {
+    activities: Vec<Activity>,
+}
+
+fn resolve_history_package(release: Result<PathBuf>) -> Result<PathBuf> {
+    if let Some(package) = launch_path("PACKAGE")? {
+        ensure!(
+            package.join("manifest.json").is_file(),
+            "没有找到历史内容包 manifest.json"
+        );
+        return Ok(package);
+    }
+    release
+}
+
+fn history_server(repo: &Path) -> Result<PathBuf> {
+    let exe = match launch_path("SERVEREXE")? {
+        Some(exe) => exe,
+        None => backend::tool_binary(repo, "server")?,
+    };
+    ensure!(exe.is_file(), "缺少 dtnext.exe，请先构建服务");
+    Ok(exe)
+}
+
+fn history_command(repo: &Path) -> Result<Command> {
+    let mut cmd = backend::command(&history_server(repo)?, repo);
+    let scratch = backend::subdirs(repo, &["tmp", "temp"])?;
+    backend::scratch_environment(&mut cmd, &scratch);
+    Ok(cmd)
+}
+
+fn catalog_command(repo: &Path, package: &Path) -> Result<Command> {
+    let mut cmd = history_command(repo)?;
+    cmd.arg("--package")
+        .arg(path_text(package))
+        .args(["--history-list", "--history-list-json"]);
+    Ok(cmd)
+}
+
+fn read_catalog(repo: &Path, package: &Path) -> Result<Vec<Activity>> {
+    let out = catalog_command(repo, package)?
+        .output()
+        .context("无法启动活动目录读取工具")?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if let Some(line) = stderr.lines().rev().map(str::trim).find(|line| !line.is_empty()) {
+            let detail: String = dtnext_log::sanitize(line).chars().take(256).collect();
+            anyhow::bail!("读取活动目录失败（{}） · {detail}", out.status);
         }
-        Ok(self.release()?.package.clone())
+        anyhow::bail!("读取活动目录失败（{}）", out.status);
     }
-    fn history_server(&self) -> Result<PathBuf> {
-        let exe = match launch_path("SERVEREXE")? {
-            Some(exe) => exe,
-            None => backend::tool_binary(&self.repo, "server")?,
-        };
-        ensure!(exe.is_file(), "缺少 dtnext.exe，请先构建服务");
-        Ok(exe)
-    }
+    ensure!(out.stdout.len() <= 2 * 1024 * 1024, "活动目录超过读取上限");
+    let report: HistoryList = dtnext_json::from_slice(&out.stdout).context("活动目录格式错误")?;
+    Ok(report.activities)
+}
+
+impl Desktop {
     pub(super) fn history_root(&self, standalone: bool) -> Result<PathBuf> {
         Ok(launch_path("HISTORYROOT")?.unwrap_or_else(|| {
             self.repo.join(if standalone {
@@ -37,82 +81,61 @@ impl Desktop {
             })
         }))
     }
-    fn history_command(&self) -> Result<Command> {
-        let mut cmd = backend::command(&self.history_server()?, &self.repo);
-        let scratch = backend::subdirs(&self.repo, &["tmp", "temp"])?;
-        backend::scratch_environment(&mut cmd, &scratch);
-        Ok(cmd)
-    }
-
-    pub(crate) fn load_home_history(&mut self, cx: &mut Context<Self>) {
-        let Ok(package) = self.history_package() else {
-            return;
-        };
-        if self.history.catalog.is_some()
-            || self.history.home_catalog_for.as_ref() == Some(&package)
-        {
-            return;
-        }
-        let Ok(mut command) = self.history_command() else {
-            return;
-        };
-        self.history.home_catalog_for = Some(package.clone());
-        command
-            .arg("--package")
-            .arg(path_text(&package))
-            .args(["--history-list", "--history-list-json"]);
-        let task = cx.background_executor().spawn(async move {
-            let out = command.output().ok()?;
-            if !out.status.success() || out.stdout.len() > 2 * 1024 * 1024 {
-                return None;
-            }
-            let result: Value = dtnext_json::from_slice(&out.stdout).ok()?;
-            serde_json::from_value::<Vec<Activity>>(result.get("activities")?.clone()).ok()
-        });
-        cx.spawn(async move |weak, cx| {
-            if let Some(rows) = task.await {
-                let _ = weak.update(cx, |ui, cx| {
-                    if ui.history.catalog.is_none()
-                        && ui.history_package().ok().as_ref() == Some(&package)
-                    {
-                        ui.history.catalog = Some(rows);
-                        ui.history.catalog_requested = true;
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-    }
 
     pub(crate) fn ensure_history_catalog(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::History
-            && !self.tasks.busy()
-            && !self.history.catalog_requested
-            && self.history_package().is_ok()
+        if matches!(self.page, Page::Launch | Page::History)
+            && matches!(self.history.catalog, Catalog::Idle)
         {
-            self.run(Tool::History, cx);
+            self.load_history_catalog(cx);
         }
     }
 
-    pub(crate) fn history_list_command(&mut self) -> Result<TaskCommand> {
-        self.history.invalidate_catalog();
-        self.history.catalog_requested = true;
-        let mut cmd = self.history_command()?;
-        cmd.arg("--package")
-            .arg(self.history_package()?)
-            .args(["--history-list", "--history-list-json"]);
-        let dir = backend::report_dir(&self.repo, "history")?;
-        Ok(TaskCommand::json(
-            cmd,
+    pub(super) fn load_history_catalog(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.history.catalog, Catalog::Idle | Catalog::Failed(_)) {
+            return;
+        }
+        let release = self.release().map(|release| release.package.clone());
+        if release.is_err() && launch_value("PACKAGE").is_empty() {
+            return;
+        }
+
+        self.history.catalog = Catalog::Loading;
+        let generation = self.history.catalog_generation;
+        let repo = self.repo.clone();
+        let task = cx.background_executor().spawn(async move {
+            let package = resolve_history_package(release)?;
+            read_catalog(&repo, &package)
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = task.await;
+            let _ = weak.update(cx, |ui, cx| {
+                if ui.history.catalog_generation == generation {
+                    ui.history.catalog = match result {
+                        Ok(rows) => Catalog::Ready(rows),
+                        Err(error) => Catalog::Failed(format!("{error:#}")),
+                    };
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn history_list_command(&self) -> Result<TaskCommand> {
+        let repo = self.repo.clone();
+        let release = self.release().map(|release| release.package.clone());
+        let dir = backend::report_dir(&repo, "history")?;
+        Ok(TaskCommand::deferred_json(
+            move || catalog_command(&repo, &resolve_history_package(release)?),
             dir,
-            Report::OnSuccess(Self::apply_history_list),
+            Report::OnSuccess(Self::summarize_history_list),
         ))
     }
 
     fn history_selection(&self, cx: &App) -> Result<HistorySelection> {
         Ok(HistorySelection {
-            package: self.history_package()?,
+            package: resolve_history_package(self.release().map(|release| release.package.clone()))?,
             activity: self
                 .history
                 .activity()
@@ -139,7 +162,7 @@ impl Desktop {
         self.history.flow.verified(&self.history_selection(cx)?)
     }
     pub(crate) fn history_check_command(&mut self, cx: &App) -> Result<TaskCommand> {
-        let mut cmd = self.history_command()?;
+        let mut cmd = history_command(&self.repo)?;
         let selection = self.history_selection(cx)?;
         ensure!(
             history_key(&selection.activity) && history_key(&selection.slot),
@@ -182,10 +205,9 @@ impl Desktop {
         self.history.flow.verify(r)?;
         Ok(preview(r, 120))
     }
-    fn apply_history_list(&mut self, r: &Value) -> Result<Vec<String>> {
-        let rows = Vec::<Activity>::deserialize(&r["activities"]).context("活动目录格式错误")?;
-        let count = rows.len();
-        self.history.catalog = Some(rows);
+    fn summarize_history_list(&mut self, r: &Value) -> Result<Vec<String>> {
+        let report = HistoryList::deserialize(r).context("活动目录格式错误")?;
+        let count = report.activities.len();
         Ok(vec![format!("找到 {count} 个已结束活动。")])
     }
 
@@ -221,7 +243,7 @@ impl Desktop {
             .arg("-Package")
             .arg(path_text(&p.package))
             .arg("-ServerExe")
-            .arg(path_text(&self.history_server()?))
+            .arg(path_text(&history_server(&self.repo)?))
             .arg("-HistoryRoot")
             .arg(path_text(&self.history_root(p.standalone)?));
             for (key, flag) in [
