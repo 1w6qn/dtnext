@@ -489,7 +489,9 @@ impl Desktop {
                     return (
                         Next::PickGame,
                         "重新检测游戏安装",
-                        "无法读取已安装的游戏资源版本。请等待游戏更新完成，再到设置里重新检测。".into(),
+                        client.resource_version_message.clone().unwrap_or_else(|| {
+                            "无法读取已安装的游戏资源版本。请等待游戏更新完成，再到设置里重新检测。".into()
+                        }),
                     );
                 };
                 if let Some(i) = matching_resource(&self.releases, self.selected, version, assets) {
