@@ -51,6 +51,10 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
     content::active_id(package, now, reward_period)
 }
 
+pub fn may_refresh(package: &Package, now: i64) -> bool {
+    edition_at(package, now, true).is_some() || battle::archive_open(package, now)
+}
+
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,

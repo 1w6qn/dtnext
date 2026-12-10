@@ -1423,18 +1423,7 @@ pub(super) fn attach_transition_pushes(
     let Some(snapshot) = snapshot else { return Ok(reply) };
     let additions = snapshot.after(state, package);
     if additions.is_empty() { return Ok(reply) }
-    let mut body: serde_json::Value = dtnext_json::from_slice(&reply.bytes)
-        .map_err(|e| ShardError::internal(e.to_string()))?;
-    let target = body.get_mut("pushMessage").and_then(serde_json::Value::as_array_mut);
-    if let Some(existing) = target {
-        for event in additions {
-            if !existing.contains(&event) { existing.push(event); }
-        }
-    } else {
-        body["pushMessage"] = serde_json::Value::Array(additions);
-    }
-    reply.bytes = Bytes::from(serde_json::to_vec(&body)
-        .map_err(|e| ShardError::internal(e.to_string()))?);
+    reply.bytes = crate::response_push::attach(&reply.bytes, additions, true)?.into();
     Ok(reply)
 }
 

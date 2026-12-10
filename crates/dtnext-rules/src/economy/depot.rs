@@ -348,39 +348,28 @@ pub fn material_pool(package: Option<&Package>, voucher_id: &str) -> Vec<Voucher
     let Some(package) = package else {
         return Vec::new();
     };
-    let Some(keys) = package.keys(ITEM_TABLE, ITEMS_CONTAINER) else {
-        return Vec::new();
-    };
     let Some(voucher_ty) = item_type_name(package, voucher_id) else {
         return Vec::new();
     };
     let mut found = Vec::new();
-    for key in keys {
-        let Some(row) = package.record(ITEM_TABLE, ITEMS_CONTAINER, &key) else {
-            continue;
-        };
-        let Some(list) = row.list("VoucherRelateList") else {
-            continue;
-        };
-        let matched = (0..list.len()).any(|index| {
-            list.table(index).is_some_and(|entry| {
-                entry.str("VoucherId") == Some(voucher_id)
-                    && entry
-                        .i64("VoucherItemType")
-                        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
-                        == Some(voucher_ty.as_str())
-            })
-        });
-        if !matched {
+    let mut seen = std::collections::HashSet::new();
+    for relation in package.voucher_relations(voucher_id) {
+        let key = &relation.item_id;
+        if package.enum_name(crate::item::ITEM_TYPE_ENUM, relation.voucher_item_type)
+            != Some(voucher_ty.as_str()) || !seen.insert(key)
+        {
             continue;
         }
-        let Some(ty) = real_type(package, &key) else {
+        let Some(row) = package.record(ITEM_TABLE, ITEMS_CONTAINER, key) else {
+            continue;
+        };
+        let Some(ty) = real_type(package, key) else {
             continue;
         };
         found.push((
             row.i64("SortId").unwrap_or(i64::MAX),
             VoucherItem {
-                id: key,
+                id: key.clone(),
                 count: 1,
                 ty,
             },

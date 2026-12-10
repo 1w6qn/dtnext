@@ -315,12 +315,7 @@ impl ShardWorker {
             let mut reply = action(player, package)?;
             let messages = before.after(&mut player.player);
             if !messages.is_empty() {
-                let mut body: Value = dtnext_json::from_slice(&reply.bytes)
-                    .map_err(|err| ShardError::internal(err.to_string()))?;
-                body["pushMessage"] = Value::Array(messages);
-                reply.bytes = serde_json::to_vec(&body)
-                    .map_err(|err| ShardError::internal(err.to_string()))?
-                    .into();
+                reply.bytes = crate::response_push::attach(&reply.bytes, messages, false)?.into();
             }
             Ok(reply)
         })

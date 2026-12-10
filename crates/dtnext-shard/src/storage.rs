@@ -274,6 +274,11 @@ impl ShardStore {
     }
 
     fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
+        if !self.dirty.contains(uid) && !self.full_save.contains(uid)
+            && state.persist_dirty_partitions().is_empty()
+        {
+            return Ok(());
+        }
         let snapshot = self.prepare_snapshot(uid, state)?;
         self.db.save_player_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
         self.full_save.remove(uid);
@@ -580,12 +585,8 @@ fn store_log_bytes(dir: &Path) -> u64 {
 impl ShardWorker {
     /// LRU 淘汰：持久化启用时将离开内存的分区写入状态库。
     pub(super) fn evict_lru(&mut self) -> Result<()> {
-        let victim = self
-            .players
-            .iter()
-            .min_by_key(|(_, player)| player.last_used)
-            .map(|(uid, _)| uid.clone());
-        let Some(uid) = victim else { return Ok(()) };
+        let Some((&seq, uid)) = self.resident_order.first_key_value() else { return Ok(()) };
+        let uid = uid.clone();
         if let Some(store) = self.store.as_mut() {
             store
                 .save_evicted(&uid, &self.players[&uid].player)
@@ -596,6 +597,8 @@ impl ShardWorker {
         {
             self.evicted_deletes.insert(uid.clone(), deletes);
         }
+        self.resident_order.remove(&seq);
+        self.hot_order.remove(&seq);
         self.hot_players.remove(&uid);
         if self.store.is_none() {
             self.social_directory.remove(self.shard_id, &uid);

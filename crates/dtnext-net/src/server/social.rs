@@ -683,16 +683,16 @@ pub(super) async fn dispatch(
                     if nick_name.is_empty() {
                         Vec::new()
                     } else {
-                        let candidates = match social_player_ids(&state).await {
-                            Ok(ids) => ids,
-                            Err(response) => return Ok(response),
+                        let Some(candidates) = state.registered_social_ids() else {
+                            return Ok(service_unavailable());
                         };
-                        let profiles = match social_profiles_for(
+                        let profiles = match social_profiles_matching(
                             &state,
                             &uid,
                             clock.server_time_seconds(),
                             &candidates,
                             &sort_keys,
+                            Some(Arc::new((nick_name.to_owned(), nick_number.to_owned()))),
                         )
                         .await
                         {
@@ -703,11 +703,6 @@ pub(super) async fn dispatch(
                             .iter()
                             .filter_map(|bytes| {
                                 dtnext_json::from_slice::<serde_json::Value>(bytes).ok()
-                            })
-                            .filter(|profile| {
-                                profile_text(profile, "nickName") == nick_name
-                                    && (nick_number.is_empty()
-                                        || profile_text(profile, "nickNumber") == nick_number)
                             })
                             .map(|profile| profile_pick(&profile, &["level".to_string()]))
                             .collect()
@@ -932,10 +927,6 @@ pub(super) async fn dispatch(
     }
 }
 
-/// 合并所有分片的真实账号索引，包含尚未快照及离线的玩家。
-pub(super) async fn social_player_ids(state: &ServerState) -> Result<Vec<String>, Response<Full<Bytes>>> {
-    state.registered_social_ids().map(|ids| ids.to_vec()).ok_or_else(service_unavailable)
-}
 async fn social_friend_limit(
     state: &ServerState,
     uid: &str,
@@ -951,7 +942,7 @@ pub(super) async fn social_profiles(
     state: &ServerState,
     uids: &[String],
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    social_profiles_with(state, uids, None, &[], false)
+    social_profiles_with(state, uids, None, &[], false, None)
         .await
         .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
 }
@@ -1087,7 +1078,21 @@ async fn social_profiles_for(
     uids: &[String],
     sort_keys: &[String],
 ) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
-    social_profiles_for_rows(state, viewer, now, uids, sort_keys)
+    social_profiles_matching(state, viewer, now, uids, sort_keys, None).await
+}
+
+async fn social_profiles_matching(
+    state: &ServerState,
+    viewer: &str,
+    now: i64,
+    uids: &[String],
+    sort_keys: &[String],
+    nickname: Option<Arc<(String, String)>>,
+) -> Result<Vec<Vec<u8>>, Response<Full<Bytes>>> {
+    let context = social_query(state, viewer, |reply| ShardRequest::SocialContext {
+        uid: viewer.to_owned(), now, reply,
+    }).await?;
+    social_profiles_with(state, uids, Some(Arc::new(context)), sort_keys, true, nickname)
         .await
         .map(|rows| rows.into_iter().map(|(_, profile)| profile).collect())
 }
@@ -1102,7 +1107,7 @@ async fn social_profiles_for_rows(
     let context = social_query(state, viewer, |reply| ShardRequest::SocialContext {
         uid: viewer.to_owned(), now, reply,
     }).await?;
-    social_profiles_with(state, uids, Some(Arc::new(context)), sort_keys, true).await
+    social_profiles_with(state, uids, Some(Arc::new(context)), sort_keys, true, None).await
 }
 async fn social_profiles_with(
     state: &ServerState,
@@ -1110,22 +1115,25 @@ async fn social_profiles_with(
     context: Option<Arc<dtnext_shard::SocialProfileContext>>,
     sort_keys: &[String],
     allow_missing: bool,
+    nickname: Option<Arc<(String, String)>>,
 ) -> Result<Vec<(String, Vec<u8>)>, Response<Full<Bytes>>> {
-    let mut profiles = Vec::with_capacity(uids.len());
-    for uid in uids {
-        let out = send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
+    let mut profiles = Vec::with_capacity(if nickname.is_some() { 0 } else { uids.len() });
+    for batch in uids.chunks(if nickname.is_some() { 16 } else { 1 }) {
+        let calls = batch.iter().map(|uid| send_to_shard(state, uid, |reply| ShardRequest::SocialProfile {
             uid: uid.clone(),
             context: context.clone(),
             sort_keys: sort_keys.to_vec(),
+            nickname: nickname.clone(),
             reply,
-        })
-        .await
-        .ok_or_else(service_unavailable)?;
-        match out {
-            Ok(reply) => profiles.push((uid.clone(), reply.bytes.to_vec())),
+        }));
+        for (uid, out) in batch.iter().zip(futures_util::future::join_all(calls).await) {
+            match out.ok_or_else(service_unavailable)? {
+                Ok(reply) if nickname.is_some() && reply.bytes.is_empty() => continue,
+                Ok(reply) => profiles.push((uid.clone(), reply.bytes.to_vec())),
             // SocialProfile 的 400 表示账号不存在；实际分片/存储故障不能丢掉。
-            Err(err) if allow_missing && err.status == 400 => continue,
-            Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
+                Err(err) if allow_missing && err.status == 400 => continue,
+                Err(err) => return Err(shard_reply(Some(Err(err)), 200)),
+            }
         }
     }
     Ok(profiles)
@@ -1424,7 +1432,7 @@ pub async fn admin_friend_list(state: &ServerState, uid: &str) -> serde_json::Va
         .collect::<std::collections::BTreeSet<_>>().into_iter().take(120).collect();
     // Optional labels. On a slow shard the bounded relationship list is still usable by UID.
     let names: std::collections::BTreeMap<_, _> = tokio::time::timeout(
-        std::time::Duration::from_millis(750), social_profiles_with(state, &ids, None, &[], true),
+        std::time::Duration::from_millis(750), social_profiles_with(state, &ids, None, &[], true, None),
     ).await.ok().and_then(Result::ok).into_iter().flatten().filter_map(|(id, profile)| {
         let doc: serde_json::Value = dtnext_json::from_slice(&profile).ok()?;
         let name = doc["nickName"].as_str()?.trim();

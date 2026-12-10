@@ -29,7 +29,7 @@ pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
     cleared(state, MAIN_ENTRY)
 }
 
-fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
+pub(super) fn archive(package: &Package, now: i64) -> Option<Record<'_>> {
     package
         .record("retro_table", "RetroActList", RETRO)
         .filter(|row| {

@@ -207,7 +207,16 @@ pub struct PendingDeletes(Vec<DeletedValue>);
 
 impl PlayerState {
     pub fn take_pending_deletes(&mut self) -> Option<PendingDeletes> {
-        (!self.deleted.is_empty()).then(|| PendingDeletes(std::mem::take(&mut self.deleted)))
+        if self.deleted.is_empty() {
+            return None;
+        }
+        let mut deletes = std::mem::take(&mut self.deleted);
+        for removed in &mut deletes {
+            if let Some(old) = &mut removed.object {
+                *old = Arc::new(old.deletion_shape());
+            }
+        }
+        Some(PendingDeletes(deletes))
     }
 
     pub fn restore_pending_deletes(&mut self, deletes: PendingDeletes) {

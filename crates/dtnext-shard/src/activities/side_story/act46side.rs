@@ -5,6 +5,9 @@ use dtnext_rules::act46side::{self, Action, Outcome};
 
 impl ShardWorker {
     pub(crate) fn refresh_act46side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
+        if !self.resources.package.as_deref().is_some_and(|package| act46side::may_refresh(package, now)) {
+            return Ok(());
+        }
         self.commit_activity_refresh(uid, now, persist::OP_ACT46SIDE, |state, package, now| {
             act46side::refresh(state, package, now, None)
         })

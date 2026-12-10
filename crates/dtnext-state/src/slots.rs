@@ -61,6 +61,19 @@ impl Obj {
         obj
     }
 
+    // Deferred deletions compare only keys and object nesting, never old leaf values.
+    pub(crate) fn deletion_shape(&self) -> Self {
+        let mut shape = Self::empty();
+        for entry in &self.entries {
+            let value = match &entry.val {
+                Val::Obj(object) => Val::Obj(object.deletion_shape()),
+                _ => Val::Int(0),
+            };
+            shape.push(entry.key.clone(), Vec::new(), value);
+        }
+        shape
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }

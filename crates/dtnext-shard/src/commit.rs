@@ -4,6 +4,12 @@ use super::*;
 use dtnext_store::wal::AppendDurability;
 use crate::resources::ShardResources;
 
+#[derive(serde::Serialize)]
+struct UserCommitPayload {
+    operation: u16,
+    partitions: serde_json::Map<String, serde_json::Value>,
+}
+
 fn initialize_current_building_skill_scope(
     player: &mut PlayerState,
     resources: &ShardResources,
@@ -98,8 +104,7 @@ impl ShardWorker {
                 let player = worker.players.get_mut(uid).expect("player was prepared");
                 let partitions = persist::changed_partitions(&mut player.player, staged);
                 if !partitions.is_empty() {
-                    let payload =
-                        serde_json::json!({"operation": operation, "partitions": partitions});
+                    let payload = UserCommitPayload { operation, partitions };
                     worker.append_optional_checked_json(
                         uid,
                         now,
@@ -121,16 +126,15 @@ impl ShardWorker {
         action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
+            let Some(store) = worker.store.as_mut() else { return Ok(reply) };
             let player = worker.players.get_mut(uid).expect("player was prepared");
             let partitions = persist::changed_partitions(&mut player.player, staged);
             if !partitions.is_empty() {
-                let payload = serde_json::json!({"operation": operation, "partitions": partitions});
+                let payload = UserCommitPayload { operation, partitions };
                 let bytes = serde_json::to_vec(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?;
-                if let Some(store) = worker.store.as_mut() {
-                    store.append_with_durability(now, uid, persist::OP_USER_COMMIT_V2, &bytes, durability)
-                        .map_err(anyhow_to_shard)?;
-                }
+                store.append_with_durability(now, uid, persist::OP_USER_COMMIT_V2, &bytes, durability)
+                    .map_err(anyhow_to_shard)?;
             }
             Ok(reply)
         })

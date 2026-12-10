@@ -1,9 +1,9 @@
 use super::{index, Distribution, Object};
 use anyhow::{ensure, Context, Result};
 use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
+    collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex as MapMutex},
 };
 use tokio::{
     fs::{self, File, OpenOptions},
@@ -17,8 +17,25 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 
 pub(super) struct Cache {
     root: PathBuf,
-    locks: [Mutex<()>; 32],
+    locks: MapMutex<HashMap<String, Arc<Mutex<()>>>>,
+    fills: Semaphore,
     downloads: Semaphore,
+}
+
+struct Fill<'a> {
+    cache: &'a Cache,
+    name: &'a str,
+    gate: Arc<Mutex<()>>,
+}
+
+impl Drop for Fill<'_> {
+    fn drop(&mut self) {
+        let mut locks = self.cache.locks.lock().unwrap();
+        // The map and this handle are the only owners once the last waiter leaves.
+        if Arc::strong_count(&self.gate) == 2 {
+            locks.remove(self.name);
+        }
+    }
 }
 
 pub(super) enum FetchError {
@@ -37,7 +54,8 @@ impl Cache {
         std::fs::create_dir_all(&root)?;
         Ok(Self {
             root: std::fs::canonicalize(root)?,
-            locks: std::array::from_fn(|_| Mutex::new(())),
+            locks: MapMutex::default(),
+            fills: Semaphore::new(64),
             downloads: Semaphore::new(4),
         })
     }
@@ -66,11 +84,14 @@ impl Cache {
         if found.is_some() || head || object.bytes > LIMIT {
             return Ok(found);
         }
-        let mut hasher = DefaultHasher::new();
-        name.hash(&mut hasher);
-        let _name = self.locks[(hasher.finish() as usize) % self.locks.len()]
-            .lock()
-            .await;
+        let _fill_limit = self.fills.acquire().await.context("cache disabled")?;
+        let fill = Fill {
+            cache: self,
+            name,
+            gate: Arc::clone(self.locks.lock().unwrap()
+                .entry(name.to_owned()).or_default()),
+        };
+        let _name = fill.gate.lock().await;
         if let Some(found) = self.cached(&dest, object.bytes).await? {
             return Ok(Some(found));
         }

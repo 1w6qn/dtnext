@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use anyhow::{bail, ensure, Context, Result};
 use memmap2::Mmap;
@@ -32,6 +33,8 @@ pub struct Package {
     /// 合并后的类字段表 + 枚举名表（运行期解码用）。
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
+    prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
+    voucher_relations: OnceLock<HashMap<String, Vec<VoucherRelation>>>,
 }
 
 /// 顶层容器（dict/vec 字段）的元信息：manifest 里每条索引登记一份。
@@ -58,7 +61,45 @@ pub struct RecordRef<'a> {
     pub record_offset: u32,
 }
 
+pub struct VoucherRelation {
+    pub item_id: String,
+    pub voucher_item_type: i64,
+}
+
 impl Package {
+    pub fn stage_ids_with_prefix(&self, prefix: &'static str) -> Arc<[String]> {
+        if let Some(ids) = self.prefix_stage_ids.read().unwrap().get(prefix) {
+            return Arc::clone(ids);
+        }
+        let mut cache = self.prefix_stage_ids.write().unwrap();
+        Arc::clone(cache.entry(prefix).or_insert_with(|| {
+            let mut ids = self.keys("stage_table", "Stages").unwrap_or_default();
+            ids.retain(|key| key.starts_with(prefix));
+            ids.sort_unstable();
+            ids.into()
+        }))
+    }
+
+    pub fn voucher_relations(&self, voucher_id: &str) -> &[VoucherRelation] {
+        self.voucher_relations.get_or_init(|| {
+            let mut by_voucher = HashMap::<String, Vec<VoucherRelation>>::new();
+            for item_id in self.keys("item_table", "Items").unwrap_or_default() {
+                let Some(list) = self.record("item_table", "Items", &item_id)
+                    .and_then(|item| item.list("VoucherRelateList")) else { continue };
+                for i in 0..list.len() {
+                    let Some(entry) = list.table(i) else { continue };
+                    let (Some(id), Some(voucher_item_type)) =
+                        (entry.str("VoucherId"), entry.i64("VoucherItemType"))
+                    else { continue };
+                    by_voucher.entry(id.to_owned()).or_default().push(VoucherRelation {
+                        item_id: item_id.clone(), voucher_item_type,
+                    });
+                }
+            }
+            by_voucher
+        }).get(voucher_id).map_or(&[], Vec::as_slice)
+    }
+
     pub fn open(dir: impl AsRef<Path>) -> Result<Self> {
         Self::load(dir.as_ref(), None)
     }
@@ -143,6 +184,8 @@ impl Package {
             tables,
             schema,
             custom_content: None,
+            prefix_stage_ids: RwLock::default(),
+            voucher_relations: OnceLock::new(),
         })
     }
 
@@ -160,6 +203,8 @@ impl Package {
         ensure!(self.custom_content.is_none(), "内容包已加载自定义内容");
         let content = custom_content::CustomContent::load(&self, bytes)?;
         self.custom_content = Some(content);
+        self.prefix_stage_ids = RwLock::default();
+        self.voucher_relations = OnceLock::new();
         if let Some(content) = &self.custom_content {
             content
                 .validate_references(&self)

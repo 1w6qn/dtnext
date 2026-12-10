@@ -71,6 +71,17 @@ impl AuxStore {
     }
 
     /// 按前缀枚举非玩家数据（如 "pay:"、"social:"）。
+    /// Resolve an index row and its target from the same read snapshot.
+    pub fn aux_follow(&self, index: &str, target_prefix: &str) -> Result<Option<Vec<u8>>> {
+        let txn = self.db.begin_read()?;
+        let table = txn.open_table(AUX)?;
+        let Some(pointer) = table.get(index)? else { return Ok(None) };
+        let suffix = std::str::from_utf8(pointer.value())?;
+        let target = format!("{target_prefix}{suffix}");
+        let value = table.get(target.as_str())?.map(|row| row.value().to_vec());
+        Ok(value)
+    }
+
     pub fn aux_scan(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.aux_scan_page(prefix, None, usize::MAX)
     }

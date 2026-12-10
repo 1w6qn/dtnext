@@ -23,6 +23,7 @@ pub(super) struct PlayerWorker {
     cache: Option<BodyCache>,
     /// /building/sync 响应缓存（与 syncData 缓存独立，318 号测例口径）。
     building_cache: Option<BodyCache>,
+    pub(super) mail_meta_cache: Option<crate::mail::CachedMailMeta>,
     /// 最近一次访问序号（LRU）。
     pub(super) last_used: u64,
     /// Informational notice is sent at most once per resident player, not persisted in the save.
@@ -35,14 +36,30 @@ struct BodyCache {
     ts: i64,
     version: u64,
     bytes: Bytes,
-    gzip: bool,
+    compressed: Option<Arc<crate::response_gzip::GzipSlot>>,
+}
+
+impl BodyCache {
+    fn size(&self) -> usize {
+        self.compressed.as_ref().map_or(self.bytes.len(), |_| crate::response_gzip::CACHE_LIMIT)
+    }
+
+    fn reply(&self, gzip: bool) -> Option<crate::ShardReply> {
+        match (gzip, self.compressed.as_ref()) {
+            (true, Some(slot)) => slot.get()?.as_ref().map(|bytes| crate::ShardReply {
+                bytes: bytes.clone(), gzip: true,
+            }),
+            (false, None) => Some(crate::ShardReply { bytes: self.bytes.clone(), gzip: false }),
+            _ => None,
+        }
+    }
 }
 
 const MAX_RESPONSE_CACHE_BYTES: usize = 1024 * 1024;
 
 impl PlayerWorker {
     fn cache_response(&mut self, cache: BodyCache, building: bool) {
-        let size = cache.bytes.len();
+        let size = cache.size();
         if size > MAX_RESPONSE_CACHE_BYTES {
             if building {
                 self.building_cache = None;
@@ -52,7 +69,7 @@ impl PlayerWorker {
             return;
         }
         let other = if building { &mut self.cache } else { &mut self.building_cache };
-        if other.as_ref().is_some_and(|other| other.bytes.len() + size > MAX_RESPONSE_CACHE_BYTES) {
+        if other.as_ref().is_some_and(|other| other.size() + size > MAX_RESPONSE_CACHE_BYTES) {
             *other = None;
         }
         if building {
@@ -60,6 +77,15 @@ impl PlayerWorker {
         } else {
             self.cache = Some(cache);
         }
+    }
+
+    pub(super) fn sync_gzip_slot(&self, building: bool, ts: i64) -> Option<Arc<crate::response_gzip::GzipSlot>> {
+        let cache = if building { &self.building_cache } else { &self.cache };
+        let cache = cache.as_ref()?;
+        if cache.ts != ts || cache.version != self.player.version() {
+            return None;
+        }
+        cache.compressed.clone()
     }
 
     pub(super) fn fork_request(&self) -> Self {
@@ -92,6 +118,7 @@ impl PlayerWorker {
 
     pub(super) fn compact_memory(&mut self) {
         self.invalidate_responses();
+        self.mail_meta_cache = None;
         self.player.compact_memory();
     }
 
@@ -101,6 +128,7 @@ impl PlayerWorker {
             package,
             cache: None,
             building_cache: None,
+            mail_meta_cache: None,
             last_used: 0,
             sent_server_notice: false,
         }

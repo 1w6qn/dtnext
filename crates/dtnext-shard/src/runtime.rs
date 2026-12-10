@@ -89,7 +89,8 @@ pub(super) fn run_shard(
                 reply,
             } => {
                 let out = worker.sync_data(&uid, ts, accept_gzip);
-                let _ = reply.send(out);
+                let slot = if accept_gzip { worker.players.get(&uid).and_then(|p| p.sync_gzip_slot(false, ts)) } else { None };
+                crate::response_gzip::send(reply, out, accept_gzip, slot);
             }
             ShardRequest::SyncStatus { uid, ts, reply } => {
                 let out = worker.sync_status(&uid, ts);
@@ -100,7 +101,10 @@ pub(super) fn run_shard(
                 let _ = reply.send(out);
             }
             ShardRequest::Building { uid, now, command, reply } => {
-                let _ = reply.send(building::dispatch(&mut worker, &uid, now, command));
+                let accept_gzip = matches!(&command, BuildingCommand::Sync { accept_gzip: true });
+                let out = building::dispatch(&mut worker, &uid, now, command);
+                let slot = if accept_gzip { worker.players.get(&uid).and_then(|p| p.sync_gzip_slot(true, now)) } else { None };
+                crate::response_gzip::send(reply, out, accept_gzip, slot);
             }
             ShardRequest::AssignChar {
                 uid,
@@ -448,13 +452,14 @@ pub(super) fn run_shard(
                 uid,
                 context,
                 sort_keys,
+                nickname,
                 reply,
             } => {
-                let out = worker.social_profile(&uid, context.as_deref(), &sort_keys, None);
+                let out = worker.social_profile(&uid, context.as_deref(), &sort_keys, None, nickname.as_deref());
                 let _ = reply.send(out);
             }
             ShardRequest::SocialNameCard { uid, now, reply } => {
-                let _ = reply.send(worker.social_profile(&uid, None, &[], Some(now)));
+                let _ = reply.send(worker.social_profile(&uid, None, &[], Some(now), None));
             }
             ShardRequest::SocialFriendLimit { uid, reply } => {
                 let _ = reply.send(worker.social_friend_limit(&uid));
