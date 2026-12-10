@@ -340,7 +340,7 @@ impl ShardResources {
             hash.update(package.content_hash.as_bytes());
             hash.update(&bytes);
             let mut data = dtnext_rules::autochess::AutoChessData::load_regulation_json(
-                format!("{:x}", hash.finalize()), &bytes,
+                package, format!("{:x}", hash.finalize()), &bytes,
             ).with_context(|| format!("解析规程 V3_1 活动表 {}", path.display()))?;
             if let Some(gate) = autochess_gate {
                 data.hidden_boss_gate = gate;

@@ -982,7 +982,9 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
             let reserve_tokens = positions
                 .iter()
                 .copied()
-                .filter(|position| !legacy_season && position.chess_type == 3)
+                .filter(|position| {
+                    !legacy_season && position.chess_type == 3 && position.position <= 0
+                })
                 .collect();
             let positions: Vec<_> = positions
                 .into_iter()

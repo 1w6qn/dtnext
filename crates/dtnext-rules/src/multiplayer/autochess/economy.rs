@@ -151,6 +151,9 @@ pub struct Economy {
     pub characters: BTreeMap<i32, Character>,
     pub equipment: BTreeMap<i32, Equipment>,
     pub positions: BTreeMap<i32, Position>,
+    // Field tokens can share an instance ID with their host and with each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    token_positions: Vec<Position>,
     #[serde(default)]
     pub bonds: BTreeMap<String, BondStatus>,
     pub board_cells: BoardCells,
@@ -190,6 +193,7 @@ impl Economy {
             characters: BTreeMap::new(),
             equipment: BTreeMap::new(),
             positions: BTreeMap::new(),
+            token_positions: Vec::new(),
             bonds: BTreeMap::new(),
             board_cells: BoardCells::default(),
             title_counters: track_titles.then(TitleCounters::default),
@@ -294,7 +298,7 @@ impl Economy {
         if self.board_cells.battlefield == normal.battlefield
             || (!legacy_season && self.board_cells.battlefield == relative)
         {
-            for position in self.positions.values_mut() {
+            for position in self.positions.values_mut().chain(&mut self.token_positions) {
                 if self.board_cells.battlefield.contains(&position.position) {
                     position.position += shift << 16;
                 }
@@ -309,19 +313,20 @@ impl Economy {
         let first_boss_row = if legacy_season { 3 } else { SOLO_BOSS_FIRST_ROW };
         let boss = solo_boss_cells(first_boss_row);
         if self.board_cells.battlefield == boss {
-            self.positions.retain(|_, position| {
+            let move_to_normal = |position: &mut Position| {
                 if !boss.contains(&position.position) {
                     return true;
                 }
-                // The extra boss-only tile has no corresponding normal tile.
-                // Fill an empty bench slot for that operator after migration.
+                // The boss-only tile has no corresponding normal tile.
                 let target = position.position - ((first_boss_row - 2) << 16);
                 if !normal.battlefield.contains(&target) {
                     return false;
                 }
                 position.position = target;
                 true
-            });
+            };
+            self.positions.retain(|_, position| move_to_normal(position));
+            self.token_positions.retain_mut(move_to_normal);
         }
         self.board_cells = normal;
         self.fill_bench();
@@ -415,7 +420,7 @@ impl Economy {
             "destroyChess" => {
                 next.destroy(argument(args, "instId")?, argument(args, "chessType")?)?
             }
-            "changePosition" => next.change_positions(season, args, data.is_legacy())?,
+            "changePosition" => next.change_positions(&shop, args)?,
             _ => return Err(RuleError::bad_request("卫戍协议经营操作不可用")),
         }
         next.fill_bench();
@@ -666,6 +671,7 @@ impl Economy {
             position.inst_id = replacement_inst_id;
             self.positions.insert(replacement_inst_id, position);
         }
+        self.token_positions.retain(|token| token.inst_id != inst_id);
         self.characters.insert(replacement_inst_id, unit);
         Ok(())
     }
@@ -1387,6 +1393,10 @@ impl Economy {
     }
 
     fn fill_bench(&mut self) {
+        self.token_positions.retain(|token| {
+            self.positions.get(&token.inst_id)
+                .is_some_and(|host| self.board_cells.battlefield.contains(&host.position))
+        });
         let missing_characters: Vec<_> = self
             .characters
             .keys()
@@ -1568,20 +1578,27 @@ impl Economy {
 
     fn change_positions(
         &mut self,
-        season: &Value,
+        shop: &Shop<'_>,
         args: &Value,
-        legacy_season: bool,
     ) -> Result<(), RuleError> {
         let mut positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
-        if !legacy_season {
-            // The client regenerates tokens in reserve and can reuse the host's instance ID.
-            positions.retain(|position| {
-                position.chess_type != TOKEN
-                    || !self.board_cells.character_bench.contains(&position.position)
-                    || !self.characters.contains_key(&position.inst_id)
-            });
+        let legacy_season = shop.data.is_legacy();
+        if !legacy_season && self.board_cells.battlefield == solo_boss_cells(SOLO_BOSS_FIRST_ROW) {
+            // ReqMoveChess uses default-map coordinates for the boss board.
+            for position in positions.iter_mut().filter(|position| {
+                matches!(position.chess_type, CHAR | TOKEN) && position.position > 0
+            }) {
+                if let Some(cell) = position.position.checked_add(SOLO_BOSS_MOVE_OFFSET)
+                    .filter(|cell| self.board_cells.battlefield.contains(cell))
+                {
+                    position.position = cell;
+                }
+            }
         }
+        let (tokens, positions): (Vec<_>, Vec<_>) = positions.into_iter()
+            .partition(|position| !legacy_season && position.chess_type == TOKEN);
+        let season = shop.season;
         let max_deployed = limit(season, "maxBattleChessCnt")?.max(usize::from(self.deployment_limit));
         let max_bench = limit(season, "maxDeckChessCnt")?;
         let max_equipment = if season.get("baseRewardDataList").is_some() {
@@ -1592,19 +1609,8 @@ impl Economy {
         if positions.len() > max_deployed + max_bench + max_equipment {
             return Err(RuleError::bad_request("卫戍协议棋子站位个数超限"));
         }
-        let modern_solo_boss = !legacy_season
-            && self.board_cells.battlefield == solo_boss_cells(SOLO_BOSS_FIRST_ROW);
         let mut updated = BTreeSet::new();
-        for mut position in positions {
-            // In a solo Regulation boss room, ReqMoveChess sends the default-map
-            // coordinates; server state and all board projections use the boss map.
-            if modern_solo_boss && position.chess_type == CHAR && position.position > 0 {
-                if let Some(cell) = position.position.checked_add(SOLO_BOSS_MOVE_OFFSET) {
-                    if self.board_cells.battlefield.contains(&cell) {
-                        position.position = cell;
-                    }
-                }
-            }
+        for position in positions {
             let id = position.inst_id;
             let cell = &position.position;
             let allowed = match position.chess_type {
@@ -1641,6 +1647,32 @@ impl Economy {
         {
             return Err(RuleError::bad_request("卫戍协议部署数量或站位冲突"));
         }
+        let mut token_counts = BTreeMap::new();
+        let mut token_positions = Vec::new();
+        for token in tokens {
+            let host = self.characters.get(&token.inst_id)
+                .ok_or_else(|| RuleError::bad_request("卫戍协议召唤物的干员不存在"))?;
+            if self.board_cells.character_bench.contains(&token.position) {
+                // The client regenerates reserve tokens from its deployed hosts.
+                continue;
+            }
+            let count = token_counts.entry(token.inst_id).or_insert(0);
+            let char_id = shop.squad.get(shop.normal_id(&host.chess_id))
+                .and_then(|slot| text_opt(slot, "charId"));
+            if char_id != Some("char_4162_cathy")
+                || !self.is_deployed(token.inst_id)
+                || *count >= shop.data.catherine_device_limit
+                || !self.board_cells.battlefield.contains(&token.position)
+                || token.direction >= 4
+                || !cells.insert((CHAR, token.position))
+            {
+                return Err(RuleError::bad_request("卫戍协议支援装置或站位不可用"));
+            }
+            *count += 1;
+            token_positions.push(token);
+        }
+        token_positions.sort_unstable_by_key(|token| token.position);
+        self.token_positions = token_positions;
         Ok(())
     }
 }
