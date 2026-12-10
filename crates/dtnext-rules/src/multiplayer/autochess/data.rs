@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 pub const ACTIVITY_ID: &str = "act3autochess";
 pub const VERSION_ID: &str = "V3_1";
-const REGULATION_EXPANSION_ID: &str = "V3_1_1";
+pub(super) const REGULATION_EXPANSION_ID: &str = "V3_1_1";
 const TABLE: &str = "activity_table";
 const LEGACY_TYPE: &str = "AUTOCHESS_SEASON";
 const MODE_TYPE_ENUM: &str = "enum__Torappu_ActAutoChessModeType";

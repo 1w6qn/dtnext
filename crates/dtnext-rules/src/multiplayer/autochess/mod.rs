@@ -5,6 +5,7 @@ pub mod data;
 mod device;
 mod economy;
 mod effects;
+mod equipment_stock;
 pub mod hidden_boss;
 pub mod invitation;
 #[cfg(feature = "stronghold-lab")]
