@@ -11,13 +11,13 @@ pwsh -NoProfile -File scripts/build.ps1 -Production
 # 已缓存锁定依赖时，可追加 -Offline
 ```
 
-仅构建 `dtnext`、`dtnext-match-authority` 和 `data-package`，使用锁定依赖并打印产物路径、字节数及 SHA-256。默认在 `target/production/`（跨目标或设置 `CARGO_TARGET_DIR` 时看实际输出）。部署时使用同一次构建的产物。其他平台可使用：
+仅构建 `dtnext` 和 `data-package`，使用锁定依赖并打印真实产物路径、字节数及 SHA-256。默认在 `target/production/`（跨目标或设置 `CARGO_TARGET_DIR` 时看实际输出）。部署一对来自同一次构建的产物。其他平台可使用：
 
 ```sh
-cargo build --locked --profile production -p dtnext-bin -p dtnext-net -p data-package
+cargo build --locked --profile production -p dtnext-bin -p data-package
 ```
 
-`production` 保持原 release 已有的 3 级优化、ThinLTO、单 codegen unit 和 panic abort，同时移除交付二进制的符号，不使用本机专用 CPU 指令集。首次编译仍需要完整构建依赖；只构建上述部署产物，避免编译桥、基准和内部工具。剥离符号不等于提高请求吞吐；没有吞吐数据时不做性能倍数承诺。需要符号排查时用原 `release` 或另行保留受控诊断构建。不要将构建产物与运行数据打进同一个可覆盖目录。
+`production` 保持原 release 已有的 3 级优化、ThinLTO、单 codegen unit 和 panic abort，同时移除交付二进制的符号，不使用本机专用 CPU 指令集。首次编译仍需要完整构建依赖；只构建两个目标避免编译桥、基准和内部工具。剥离符号不等于提高请求吞吐；没有吞吐数据时不做性能倍数承诺。需要符号排查时用原 `release` 或另行保留受控诊断构建。不要将构建产物与运行数据打进同一个可覆盖目录。
 
 ## 生产配置
 
