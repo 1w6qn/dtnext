@@ -1,6 +1,6 @@
 # GitHub 自动构建与发布
 
-[Build and release](../../.github/workflows/build-release.yml) 在普通分支提交、拉取请求和手动运行时，使用固定版本的 Rust 与两个 `Cargo.lock` 构建三种产物，只把验证通过的包上传到本次 Actions 记录。普通 CI 没有写仓库或发布的权限，也不会访问游戏、玩家存档或本机服务。
+[Build and release](../../.github/workflows/build-release.yml) 在拉取请求、手动运行或推送 `v*` 标签时，使用固定版本的 Rust 与两个 `Cargo.lock` 构建三种产物，只把验证通过的包上传到本次 Actions 记录。普通分支推送不触发构建。非发布构建没有写仓库或发布的权限，也不会访问游戏、玩家存档或本机服务。
 
 | 产物 | 内容 |
 | --- | --- |
