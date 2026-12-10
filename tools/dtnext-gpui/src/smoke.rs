@@ -66,8 +66,6 @@ impl Smoke {
                 });
                 ui.page = Page::History;
                 ui.refresh_releases(cx);
-                ui.ensure_history_catalog(cx);
-                return;
             }
         });
     }
@@ -93,6 +91,12 @@ impl Smoke {
                     if ui.tasks.busy() {
                         if now.elapsed() > Duration::from_secs(180) {
                             ui.tasks.cancel();
+                        }
+                        return None;
+                    }
+                    if history_activity.is_some() && ui.history.catalog_loading() {
+                        if now.elapsed() > Duration::from_secs(180) {
+                            return Some((false, None, "读取活动目录超时。".into()));
                         }
                         return None;
                     }

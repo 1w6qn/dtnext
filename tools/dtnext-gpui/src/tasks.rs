@@ -28,11 +28,16 @@ enum Cancellation {
 }
 
 pub(crate) struct TaskCommand {
-    pub command: Command,
+    command: ProcessCommand,
     directory: PathBuf,
     output: Output,
     cancellation: Cancellation,
     timeout: Option<Duration>,
+}
+
+enum ProcessCommand {
+    Ready(Command),
+    Deferred(Box<dyn FnOnce() -> Result<Command> + Send>),
 }
 
 impl TaskCommand {
@@ -50,7 +55,21 @@ impl TaskCommand {
 
     pub fn json(command: Command, directory: PathBuf, report: Report) -> Self {
         Self {
-            command,
+            command: ProcessCommand::Ready(command),
+            directory,
+            output: Output::Json(report),
+            cancellation: Cancellation::Allowed,
+            timeout: None,
+        }
+    }
+
+    pub fn deferred_json(
+        prepare: impl FnOnce() -> Result<Command> + Send + 'static,
+        directory: PathBuf,
+        report: Report,
+    ) -> Self {
+        Self {
+            command: ProcessCommand::Deferred(Box::new(prepare)),
             directory,
             output: Output::Json(report),
             cancellation: Cancellation::Allowed,
@@ -60,7 +79,7 @@ impl TaskCommand {
 
     pub fn mutation(command: Command, directory: PathBuf) -> Self {
         Self {
-            command,
+            command: ProcessCommand::Ready(command),
             directory,
             output: Output::Json(Report::Preview),
             cancellation: Cancellation::WaitForReceipt,
@@ -70,7 +89,7 @@ impl TaskCommand {
 
     pub fn build(command: Command, directory: PathBuf) -> Self {
         Self {
-            command,
+            command: ProcessCommand::Ready(command),
             directory,
             output: Output::BuildLog,
             cancellation: Cancellation::Allowed,
@@ -349,7 +368,7 @@ impl Drop for Job {
 }
 
 fn spawn_process(
-    mut cmd: Command,
+    process_command: ProcessCommand,
     stdout_file: PathBuf,
     output: Output,
     policy: Cancellation,
@@ -363,6 +382,19 @@ fn spawn_process(
     let worker_cancel = cancel.clone();
     let supervisor = thread::spawn(move || {
         let result = (|| -> Result<_> {
+            let mut cmd = match process_command {
+                ProcessCommand::Ready(cmd) => cmd,
+                ProcessCommand::Deferred(prepare) => {
+                    if worker_cancel.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    let cmd = prepare();
+                    if worker_cancel.load(Ordering::Relaxed) {
+                        return Ok(None);
+                    }
+                    cmd?
+                }
+            };
             let stdout = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)

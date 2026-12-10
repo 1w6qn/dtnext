@@ -351,6 +351,10 @@ impl SavesPage {
 
     pub(crate) fn invalidate_preview(&mut self) {
         self.library.invalidate();
+        self.invalidate_backup_preview();
+    }
+
+    pub(crate) fn invalidate_backup_preview(&mut self) {
         self.clear_target();
         self.players_owner = None;
         self.players = None;
@@ -566,7 +570,7 @@ impl Desktop {
     }
 
     fn apply_save_receipt(&mut self, result: &Value) -> Result<Vec<String>> {
-        let origin_message = self.apply_official_origin(result);
+        let origin_message = self.apply_restore_or_import(result);
         let Some(target) = self.save_target() else {
             return Ok(Vec::new());
         };
@@ -594,7 +598,7 @@ impl Desktop {
         Ok(vec![message])
     }
 
-    fn apply_official_origin(&mut self, result: &Value) -> Option<String> {
+    fn apply_restore_or_import(&mut self, result: &Value) -> Option<String> {
         let pending = self.saves.pending_origin.take()?;
         let service = self.service.as_ref().filter(|s| s.id() == pending.owner)?;
         let slot = self.profiles.active();
@@ -611,6 +615,9 @@ impl Desktop {
                 result["sourceUid"].as_str() == Some(uid.as_str())),
             _ => return None,
         };
+        if pending.uid == "1" {
+            self.saves.library.invalidate();
+        }
         if slot.official_origin(&pending.uid) == source.as_deref() {
             return None;
         }

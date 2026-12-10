@@ -93,6 +93,17 @@ impl Desktop {
     pub(crate) fn load_versions(&mut self, cx: &mut Context<Self>) {
         self.version_job("list", None, None, None, cx)
     }
+
+    pub(crate) fn ensure_versions(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Versions && self.versions.items.is_none() {
+            self.load_versions(cx);
+        }
+    }
+
+    pub(crate) fn invalidate_versions(&mut self) {
+        self.versions.items = None;
+    }
+
     pub(crate) fn abandon_version_change(&mut self) {
         self.versions.pending = None;
     }

@@ -60,38 +60,38 @@ pub fn releases(root: &Path) -> Result<Releases> {
             Err(_) => rejected += 1,
         }
     }
-    all.sort_by(|a, b| b.assets.cmp(&a.assets).then(a.id.cmp(&b.id)));
+    all.sort_by(|(a, _), (b, _)| b.assets.cmp(&a.assets).then(a.id.cmp(&b.id)));
     // Compare only same-version candidates with the same indexed content package.
     let mut buckets = std::collections::BTreeMap::<_, Vec<usize>>::new();
     for i in 0..all.len() {
-        let key = (
-            all[i].client.clone(),
-            all[i].assets.clone(),
-            all[i].package.file_name().map(ToOwned::to_owned),
-        );
+        let (release, manifest) = &all[i];
+        let key = (release.client.clone(), release.assets.clone(), release.package.file_name().map(ToOwned::to_owned));
         let prior = buckets.entry(key).or_default();
         if let Some(j) = prior
             .iter()
             .copied()
-            .find(|&j| equivalent_release(&all[i], &all[j]).unwrap_or(false))
+            .find(|&j| {
+                let (other, other_manifest) = &all[j];
+                equivalent_release(release, manifest, other, other_manifest).unwrap_or(false)
+            })
         {
-            all[i].group = all[j].id.clone();
+            all[i].0.group = all[j].0.id.clone();
         } else {
             prior.push(i);
         }
     }
     let selected = all
         .iter()
-        .position(|r| Some(&r.id) == current.as_ref())
+        .position(|(r, _)| Some(&r.id) == current.as_ref())
         .unwrap_or(0);
     Ok(Releases {
-        all,
+        all: all.into_iter().map(|(release, _)| release).collect(),
         selected,
         rejected,
     })
 }
 
-fn read_release(entry: &Path, id: &str) -> Result<Release> {
+fn read_release(entry: &Path, id: &str) -> Result<(Release, Manifest)> {
     ensure!(entry.symlink_metadata()?.file_type().is_dir());
     let manifest_path = entry.join("release.json");
     ensure!(manifest_path.canonicalize()? == manifest_path);
@@ -102,8 +102,8 @@ fn read_release(entry: &Path, id: &str) -> Result<Release> {
         .as_deref()
         .filter(|path| path.strip_prefix("pkg/").is_some_and(hex64))
         .context("发行不包含完整内容包")?;
-    let assets = manifest.res_version.context("发行缺少资源版本")?;
-    let client = manifest.client_version.context("发行缺少客户端版本")?;
+    let assets = manifest.res_version.as_deref().context("发行缺少资源版本")?;
+    let client = manifest.client_version.as_deref().context("发行缺少客户端版本")?;
     ensure!(
         (1..=96).contains(&assets.len())
             && assets
@@ -121,26 +121,22 @@ fn read_release(entry: &Path, id: &str) -> Result<Release> {
     ensure!(package == expected_package && package.join("manifest.json").is_file());
     let hotlist = entry.join("hot_update_list.json");
     ensure!(hotlist.canonicalize()? == hotlist && hotlist.is_file());
-    Ok(Release {
+    let release = Release {
         group: id.to_owned(),
         directory: entry.to_owned(),
         id: id.to_owned(),
-        client,
-        assets,
+        client: client.to_owned(),
+        assets: assets.to_owned(),
         package,
-    })
+    };
+    Ok((release, manifest))
 }
 
 fn same_version(a: &Release, b: &Release) -> bool {
     a.client == b.client && a.assets == b.assets && a.package.file_name() == b.package.file_name()
 }
 
-fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
-    let (ra, rb) = (&a.directory, &b.directory);
-    let (a, b) = (
-        resources::read_release_manifest(ra, &a.id)?,
-        resources::read_release_manifest(rb, &b.id)?,
-    );
+fn equivalent_release(ra: &Release, a: &Manifest, rb: &Release, b: &Manifest) -> Result<bool> {
     let keys = |manifest: &Manifest| {
         manifest
             .config_keys
@@ -148,7 +144,7 @@ fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
             .cloned()
             .collect::<std::collections::BTreeSet<_>>()
     };
-    if a.format_version != b.format_version || keys(&a) != keys(&b) {
+    if a.format_version != b.format_version || keys(a) != keys(b) {
         return Ok(false);
     }
     if a.files.is_empty()
@@ -180,7 +176,7 @@ fn equivalent_release(a: &Release, b: &Release) -> Result<bool> {
             Ok(file)
         };
         let mut values = Vec::new();
-        for (root, digest) in [(ra, hash), (rb, other)] {
+        for (root, digest) in [(&ra.directory, hash), (&rb.directory, other)] {
             let bytes = read_limit(&safe(root)?, budget.min(4 * 1024 * 1024))?;
             budget -= bytes.len() as u64;
             if format!("{:x}", Sha256::digest(&bytes)) != *digest {
@@ -204,7 +200,7 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
         .and_then(|id| id.to_str())
         .filter(|id| hex64(id))
         .context("请选择以 64 位 SHA-256 命名、包含 release.json 的完整发布目录")?;
-    let row = read_release(source, id)?;
+    let (row, source_manifest) = read_release(source, id)?;
     ensure!(root.is_dir(), "资源根路径必须是目录");
     let folder = root.join("releases");
     match fs::create_dir(&folder) {
@@ -225,7 +221,9 @@ pub(crate) fn import_release(root: &Path, source: &Path) -> Result<String> {
             return Ok(existing.id.clone());
         }
         if same_version(existing, &row)
-            && equivalent_release(existing, &row).unwrap_or(false)
+            && resources::read_release_manifest(&existing.directory, &existing.id)
+                .and_then(|manifest| equivalent_release(existing, &manifest, &row, &source_manifest))
+                .unwrap_or(false)
             && resources::verify_release_dir(existing.directory.clone(), &existing.id).is_ok()
         {
             resources::verify_release_dir(source.to_owned(), id)?;

@@ -128,7 +128,7 @@ pub(super) struct OperatorDetails {
 
 impl Overview {
     pub(super) fn from_report(result: &Value) -> anyhow::Result<Self> {
-        let mut overview: Self = serde_json::from_value(result.clone())?;
+        let mut overview = Self::deserialize(result)?;
         overview.read_at = Some(chrono::Local::now());
         Ok(overview)
     }
