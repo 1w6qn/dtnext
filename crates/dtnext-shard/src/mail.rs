@@ -49,6 +49,43 @@ fn legacy_inbox_rows(uid: &str, body: Vec<u8>) -> Vec<(String, Vec<u8>)> {
     ]
 }
 
+/// System senders are resource IDs in the native client, not display text.
+/// Legacy/template mail can contain labels; normalize only the outgoing view.
+fn system_sender<'a>(package: Option<&'a dtnext_data::Package>, sender: &'a str) -> &'a str {
+    use dtnext_rules::mail::RHODES_ISLAND_SENDER_ID;
+    if sender == "罗德岛" {
+        return RHODES_ISLAND_SENDER_ID;
+    }
+    let Some(package) = package else { return sender };
+    let Some(senders) = package.root_record("display_meta_table", "clz_Torappu_DisplayMetaData")
+        .and_then(|root| root.table("MailSenderData"))
+        .and_then(|data| data.list("SenderDict"))
+    else {
+        return sender;
+    };
+    let mut exact = false;
+    let mut fallback_known = false;
+    let mut labels = Vec::new();
+    for row in (0..senders.len()).filter_map(|index| senders.table(index)) {
+        let Some(key) = row.str("Key") else { continue };
+        exact |= key == sender;
+        fallback_known |= key == RHODES_ISLAND_SENDER_ID;
+        if !sender.is_empty() && row.table("Value").and_then(|value| value.str("SenderName")) == Some(sender) {
+            labels.push(key);
+        }
+    }
+    if exact {
+        return sender;
+    }
+    if let [id] = labels.as_slice() {
+        return id;
+    }
+    // Native avatar lookup also handles character IDs independently of SenderDict.
+    if dtnext_rules::home::char_known(package, sender) {
+        return sender;
+    }
+    if fallback_known { RHODES_ISLAND_SENDER_ID } else { sender }
+}
 fn next_mail_id(sequence: &mut i64) -> Result<i64, ShardError> {
     *sequence = sequence
         .checked_add(1)
@@ -342,10 +379,13 @@ impl ShardWorker {
         state.user.insert(uid.to_string(), list);
         let out = state.mailbox(uid, mail_ids, sys_mail_ids, survey_mail_ids);
         let surveys: Vec<_> = out.iter().filter_map(MailItem::as_survey_item).collect();
+        let package = self.resources.package.as_deref();
         let normal: Vec<_> = out.into_iter().filter(|mail| !mail.is_survey()).map(|mut mail| {
-            // 兼容已入库的后台投递和积分折返；不猜测其他发件人。
-            if mail.ty == dtnext_rules::mail::TYPE_FROM_SYSTEM && mail.from == "罗德岛" {
-                mail.from = dtnext_rules::mail::RHODES_ISLAND_SENDER_ID.to_owned();
+            if mail.ty == dtnext_rules::mail::TYPE_FROM_SYSTEM {
+                let sender = system_sender(package, &mail.from);
+                if sender != mail.from {
+                    mail.from = sender.to_owned();
+                }
             }
             mail.archive_extra = None;
             mail
