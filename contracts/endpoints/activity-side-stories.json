@@ -2244,7 +2244,7 @@
         }
       ]
     },
-    "handler": "act38side-complete-puzzle",
+    "handler": "act38side::complete_puzzle",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2284,7 +2284,7 @@
         }
       ]
     },
-    "handler": "act38side-get-info",
+    "handler": "act38side::get_info",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2345,7 +2345,7 @@
         }
       ]
     },
-    "handler": "act38side-use-hint",
+    "handler": "act38side::use_hint",
     "auth": true,
     "response_layout": {
       "fields": [

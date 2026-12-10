@@ -7,7 +7,12 @@ use tokio::sync::mpsc;
 
 pub struct ShardHandle {
     pub id: usize,
-    tx: mpsc::Sender<ShardRequest>,
+    tx: mpsc::Sender<ShardMessage>,
+}
+
+pub(super) enum ShardMessage {
+    Request(ShardRequest),
+    Update(Box<dyn FnOnce(&mut ShardWorker) + Send>),
 }
 
 #[derive(Debug)]
@@ -34,6 +39,13 @@ impl ShardHandle {
         &self,
         make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
     ) -> Result<oneshot::Receiver<T>, ShardDispatchError> {
+        self.enqueue_message(|reply| ShardMessage::Request(make(reply))).await
+    }
+
+    async fn enqueue_message<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<T>) -> ShardMessage,
+    ) -> Result<oneshot::Receiver<T>, ShardDispatchError> {
         let (reply, response) = oneshot::channel();
         self.tx.send(make(reply)).await
             .map_err(|_| ShardDispatchError::Closed)?;
@@ -48,13 +60,30 @@ impl ShardHandle {
         response.await.map_err(|_| ShardDispatchError::ReplyLost)
     }
 
+    pub async fn update<C: Send + 'static, O: 'static>(
+        &self,
+        uid: &str,
+        now: i64,
+        update: PlayerUpdate<C, O>,
+        command: C,
+    ) -> Result<ShardResult, ShardDispatchError> {
+        let uid = uid.to_owned();
+        let response = self.enqueue_message(|reply| {
+            ShardMessage::Update(Box::new(move |worker| {
+                let result = update.execute(worker, &uid, now, command);
+                let _ = reply.send(result);
+            }))
+        }).await?;
+        response.await.map_err(|_| ShardDispatchError::ReplyLost)
+    }
+
     /// 满队列立即拒绝。只有 ReplyLost 表示分片已接收，业务可能已经提交。
     pub async fn try_request<T>(
         &self,
         make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
     ) -> Result<T, ShardDispatchError> {
         let (reply, response) = oneshot::channel();
-        self.tx.try_send(make(reply)).map_err(|error| match error {
+        self.tx.try_send(ShardMessage::Request(make(reply))).map_err(|error| match error {
             mpsc::error::TrySendError::Full(_) => ShardDispatchError::Full,
             mpsc::error::TrySendError::Closed(_) => ShardDispatchError::Closed,
         })?;
@@ -395,7 +424,8 @@ impl ShardRouter {
     pub fn shutdown(&self) {
         for handle in &self.handles {
             let (tx, rx) = std::sync::mpsc::channel();
-            if handle.tx.blocking_send(ShardRequest::Shutdown { reply: tx }).is_ok() {
+            let shutdown = ShardMessage::Request(ShardRequest::Shutdown { reply: tx });
+            if handle.tx.blocking_send(shutdown).is_ok() {
                 let _ = rx.recv_timeout(Duration::from_secs(30));
             }
         }

@@ -100,18 +100,6 @@ pub enum Act35SideCommand {
     Settle,
 }
 
-pub enum Act38SideCommand {
-    GetInfo,
-    CompletePuzzle {
-        puzzle_id: String,
-        solution: Vec<FireworkPlateSlot>,
-    },
-    UseHint {
-        puzzle_id: String,
-        solution: Vec<FireworkPlateSlot>,
-    },
-}
-
 pub enum FireworkWorkshopCommand {
     ChangeAnimal(String),
     SaveSlots(Vec<FireworkPlateSlot>),
@@ -1741,13 +1729,6 @@ pub enum ShardRequest {
         activity_id: String,
         reply: oneshot::Sender<ShardResult>,
     },
-    Act38Side {
-        uid: String,
-        now: i64,
-        activity_id: String,
-        command: Act38SideCommand,
-        reply: oneshot::Sender<ShardResult>,
-    },
     FireworkWorkshop {
         uid: String,
         now: i64,
@@ -2619,7 +2600,7 @@ impl ShardRequest {
             TeamQuest, BossRush, Act42D0, Act12D6, ActDp, Halfidle, Football, Interlock,
             Act9D0ReadNews, Act13Side, Act17Side, Act21Side, Act25Side, Act45Side, Act29Side,
             Act20Side, Act3D0, Act5D0ClaimReward, StoryCollectionLegacy, Act35Side, Act36SideClaim,
-            Act38Side, FireworkWorkshop, Act42Side, Act44Side, Act27Side, Act54Side, ArkOdc,
+            FireworkWorkshop, Act42Side, Act44Side, Act27Side, Act54Side, ArkOdc,
             Act55SideSettleGame, Act46Side, ActivityChainLogInReward, ActivityChainLogInFinalRewards,
             BackflowClaim, BackflowNativeReward, ActivityOpenServerCheckInReward, ActivityCheckin,
             InviteSwitchAccept, TemplateTrapSetSquad, PerformanceStoryStart, AprilFoolCommand,

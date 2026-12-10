@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::resources::{ShardResources, ShardSettings};
+use crate::router::ShardMessage;
 use dtnext_rules::vec_break::BattleMode;
+use std::ops::ControlFlow;
 use std::sync::mpsc::RecvTimeoutError;
 use std::task::{self, Poll, Wake, Waker};
 use std::thread;
@@ -16,7 +18,7 @@ pub(super) fn run_shard(
     id: usize,
     shards: usize,
     seed: PlayerSeed,
-    mut rx: Receiver<ShardRequest>,
+    mut rx: Receiver<ShardMessage>,
     mut ctx_rx: Receiver<ControlRequest>,
     resources: Arc<ShardResources>,
     settings: ShardSettings,
@@ -28,8 +30,7 @@ pub(super) fn run_shard(
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_switches(shards);
-    let mut requested_shutdown = false;
-    loop {
+    let requested_shutdown = loop {
         let req = match recv_timeout(&mut rx, &waker, poll_interval) {
             Ok(req) => req,
             Err(RecvTimeoutError::Timeout) => {
@@ -40,12 +41,32 @@ pub(super) fn run_shard(
                 worker.maybe_snapshot();
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => break,
-        };
-        let Some(req) = req.prepare_periods(&mut worker) else {
-            continue;
+            Err(RecvTimeoutError::Disconnected) => break false,
         };
         match req {
+            ShardMessage::Update(run) => run(&mut worker),
+            ShardMessage::Request(req) => {
+                let Some(req) = req.prepare_periods(&mut worker) else {
+                    continue;
+                };
+                if req.dispatch(&mut worker).is_break() {
+                    break true;
+                }
+            }
+        }
+        // 玩家请求处理完再顺带处理少量控制命令：管理面有进展，但玩家热路径优先。
+        drain_control(&mut worker, &mut ctx_rx, 2);
+        worker.maybe_snapshot();
+    };
+    if !requested_shutdown {
+        worker.close();
+    }
+    tracing::info!(shard = id, "shard runtime stopped");
+}
+
+impl ShardRequest {
+    fn dispatch(self, worker: &mut ShardWorker) -> ControlFlow<()> {
+        match self {
             ShardRequest::AutoChess { uid, now, action, args, reply } => {
                 let _ = reply.send(worker.autochess_command(&uid, now, action, &args));
             }
@@ -79,7 +100,7 @@ pub(super) fn run_shard(
                 command,
                 reply,
             } => {
-                let out = rlv2::dispatch(&mut worker, &uid, now, command);
+                let out = rlv2::dispatch(worker, &uid, now, command);
                 let _ = reply.send(out);
             }
             ShardRequest::SyncData {
@@ -102,7 +123,7 @@ pub(super) fn run_shard(
             }
             ShardRequest::Building { uid, now, command, reply } => {
                 let accept_gzip = matches!(&command, BuildingCommand::Sync { accept_gzip: true });
-                let out = building::dispatch(&mut worker, &uid, now, command);
+                let out = building::dispatch(worker, &uid, now, command);
                 let slot = if accept_gzip { worker.players.get(&uid).and_then(|p| p.sync_gzip_slot(true, now)) } else { None };
                 crate::response_gzip::send(reply, out, accept_gzip, slot);
             }
@@ -1913,16 +1934,6 @@ pub(super) fn run_shard(
                 let out = worker.act36side_claim(&uid, now, &activity_id);
                 let _ = reply.send(out);
             }
-            ShardRequest::Act38Side {
-                uid,
-                now,
-                activity_id,
-                command,
-                reply,
-            } => {
-                let out = worker.act38side_command(&uid, now, &activity_id, command);
-                let _ = reply.send(out);
-            }
             ShardRequest::FireworkWorkshop {
                 uid,
                 now,
@@ -2779,20 +2790,11 @@ pub(super) fn run_shard(
             ShardRequest::Shutdown { reply } => {
                 worker.shutdown();
                 let _ = reply.send(());
-                requested_shutdown = true;
+                return ControlFlow::Break(());
             }
         }
-        if requested_shutdown {
-            break;
-        }
-        // 玩家请求处理完再顺带处理少量控制命令：管理面有进展，但玩家热路径优先。
-        drain_control(&mut worker, &mut ctx_rx, 2);
-        worker.maybe_snapshot();
+        ControlFlow::Continue(())
     }
-    if !requested_shutdown {
-        worker.close();
-    }
-    tracing::info!(shard = id, "shard runtime stopped");
 }
 
 /// 处理一批管理面控制命令（最多 max 条）。

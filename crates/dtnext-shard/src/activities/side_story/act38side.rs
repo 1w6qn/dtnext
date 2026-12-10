@@ -1,8 +1,8 @@
-use dtnext_rules::act38side::{self, workshop, Action, Outcome, Unlocks};
+use dtnext_rules::act38side::{self, workshop, Unlocks};
 use serde_json::json;
 
 use crate::{
-    persist, response, Act38SideCommand, FireworkWorkshopCommand, ShardError, ShardResult,
+    persist, response, FireworkWorkshopCommand, ShardError, ShardResult,
     ShardWorker,
 };
 
@@ -16,58 +16,6 @@ impl ShardWorker {
             Self::tower_bytes(Vec::new())
         })?;
         Ok(())
-    }
-
-    pub(crate) fn act38side_command(
-        &mut self,
-        uid: &str,
-        now: i64,
-        activity_id: &str,
-        command: Act38SideCommand,
-    ) -> ShardResult {
-        let action = match &command {
-            Act38SideCommand::GetInfo => Action::GetInfo,
-            Act38SideCommand::CompletePuzzle {
-                puzzle_id,
-                solution,
-            } => Action::Complete {
-                puzzle_id,
-                solution,
-            },
-            Act38SideCommand::UseHint {
-                puzzle_id,
-                solution,
-            } => Action::Hint {
-                puzzle_id,
-                solution,
-            },
-        };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT38SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("烟花筹委会内容包不可用"))?;
-            let outcome = act38side::apply(&mut player.player, package, now, activity_id, action)?;
-            let delta = player.take_delta_part();
-            let delta = delta.as_bytes();
-            let body = match outcome {
-                Outcome::Info {
-                    puzzle_data,
-                    puzzle_info_map,
-                } => response::act38side_get_info_body(
-                    &serde_json::to_vec(&puzzle_data).map_err(json_error)?,
-                    &serde_json::to_vec(&puzzle_info_map).map_err(json_error)?,
-                    delta,
-                ),
-                Outcome::Completed(rewards) => response::act38side_complete_puzzle_body(
-                    &serde_json::to_vec(&rewards).map_err(json_error)?,
-                    delta,
-                ),
-                Outcome::Hint(solution) => response::act38side_use_hint_body(
-                    &serde_json::to_vec(&solution).map_err(json_error)?,
-                    delta,
-                ),
-            };
-            Self::tower_bytes(body)
-        })
     }
 
     pub(crate) fn firework_workshop_command(

@@ -2,6 +2,7 @@
 
 mod battle;
 mod content;
+mod progress;
 pub mod workshop;
 
 use crate::activities::shared::sidestory::stage_cleared as passed;
@@ -15,18 +16,18 @@ pub(crate) use content::{
     currency_balance, edition_at, grant_currency, shop_currency, sync_currency,
 };
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
 
 use crate::depot::FIREWORK_BUCKET;
 use crate::grant::{grant_activity_rewards, RewardBundle};
-use crate::RuleError;
+use crate::{GrantedItem, PlayerEdit, RuleError};
 
 use content::{Activity, Plates};
+use progress::FireworkProgress;
 
 const ACTIVITY_TYPE: &str = "TYPE_ACT38SIDE";
 pub(crate) const ORIGINAL: &str = "act38side";
@@ -35,9 +36,6 @@ pub(crate) const RETRO: &str = "permanent_sidestory_28_i_portatori_dei_velluti";
 pub const MAIN_ENTRY: &str = "main_01-10";
 pub const ENTRY_STAGE: &str = "act38side_tr01";
 pub(crate) const MEDAL_TEMPLATE: &str = "Act38SideCompletePuzzle";
-const LOCKED: i64 = 0;
-const OPEN: i64 = 1;
-const COMPLETE: i64 = 2;
 const GRID_WIDTH: i32 = 7;
 const GRID_RADIUS: i32 = GRID_WIDTH / 2;
 
@@ -47,26 +45,49 @@ pub struct PlateSlot {
     pub idx: i32,
 }
 
-#[derive(Clone, Copy)]
-pub enum Action<'a> {
-    GetInfo,
-    Complete {
-        puzzle_id: &'a str,
-        solution: &'a [PlateSlot],
-    },
-    Hint {
-        puzzle_id: &'a str,
-        solution: &'a [PlateSlot],
-    },
+pub struct GetInfo {
+    pub activity_id: String,
 }
 
-pub enum Outcome {
-    Info {
-        puzzle_data: Value,
-        puzzle_info_map: Value,
-    },
-    Completed(Vec<Value>),
-    Hint(PlateSlot),
+pub struct CompletePuzzle {
+    pub activity_id: String,
+    pub puzzle_id: String,
+    pub solution: Vec<PlateSlot>,
+}
+
+pub struct UseHint {
+    pub activity_id: String,
+    pub puzzle_id: String,
+    pub solution: Vec<PlateSlot>,
+}
+
+pub struct PuzzleInfo {
+    pub puzzle_data: BTreeMap<String, PuzzlePattern>,
+    pub puzzle_info_map: BTreeMap<String, PuzzleDetails>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PuzzlePattern {
+    pub plate_content: Vec<Cell>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PuzzleDetails {
+    pub start_time: i64,
+    pub plate_group_id_list: Vec<String>,
+    pub solve_plate_id: String,
+    pub slot_num: usize,
+    pub hint_times: usize,
+    pub hint_plate_list: Vec<PlateSlot>,
+    pub reward_item: RewardBundle,
+}
+
+impl Activity {
+    fn puzzle_reward(&self) -> RewardBundle {
+        RewardBundle::new(FIREWORK_BUCKET, self.reward_count, "VOUCHER_MGACHA")
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -77,9 +98,9 @@ pub struct Unlocks {
 }
 
 #[derive(Serialize)]
-struct Cell {
-    row: i32,
-    col: i32,
+pub struct Cell {
+    pub row: i32,
+    pub col: i32,
 }
 
 impl Cell {
@@ -206,75 +227,6 @@ pub(crate) fn entry_unlocked(state: &mut PlayerState) -> bool {
     passed(state, MAIN_ENTRY)
 }
 
-fn puzzle_path<'a>(activity: &'a str, puzzle: &'a str) -> [&'a str; 5] {
-    [
-        "activity",
-        ACTIVITY_TYPE,
-        activity,
-        "fireworkPuzzleDict",
-        puzzle,
-    ]
-}
-
-fn puzzle_field<'a>(activity: &'a str, puzzle: &'a str, field: &'a str) -> [&'a str; 6] {
-    [
-        "activity",
-        ACTIVITY_TYPE,
-        activity,
-        "fireworkPuzzleDict",
-        puzzle,
-        field,
-    ]
-}
-
-fn initialize(
-    state: &mut PlayerState,
-    activity: &Activity,
-    now: i64,
-    unlocked: bool,
-) -> Result<(), RuleError> {
-    let base = ["activity", ACTIVITY_TYPE, &activity.id];
-    if state.get(&base).is_none_or(|value| value.is_null()) {
-        state.set_value(&base, json!({"coin": 0, "fireworkPuzzleDict": {}}))?;
-    } else if state
-        .get(&[
-            "activity",
-            ACTIVITY_TYPE,
-            &activity.id,
-            "fireworkPuzzleDict",
-        ])
-        .is_some_and(|value| value.is_null())
-    {
-        state.set_value(
-            &[
-                "activity",
-                ACTIVITY_TYPE,
-                &activity.id,
-                "fireworkPuzzleDict",
-            ],
-            json!({}),
-        )?;
-    }
-    state.set_value(
-        &["activity", ACTIVITY_TYPE, &activity.id, "favorList"],
-        json!(battle::TRUST_BONUS),
-    )?;
-    sync_currency(state, &activity.id)?;
-    for (id, schedule) in &activity.puzzles {
-        let path = puzzle_path(&activity.id, id);
-        let at = puzzle_field(&activity.id, id, "puzzleStatus");
-        let status = state.get_i64(&at).unwrap_or(LOCKED);
-        let open = unlocked && schedule.start <= now;
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            let status = if open { OPEN } else { LOCKED };
-            state.set_value(&path, json!({"puzzleStatus": status, "solutionList": []}))?;
-        } else if status == LOCKED && open {
-            state.set_i64(&at, OPEN)?;
-        }
-    }
-    Ok(())
-}
-
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,
@@ -288,7 +240,8 @@ pub fn refresh(
     }
     let unlocked = passed(state, ENTRY_STAGE);
     for activity in content::activities(package, now) {
-        initialize(state, &activity?, now, unlocked)?;
+        let activity = activity?;
+        FireworkProgress::new(state, &activity.id).initialize(&activity.puzzles, now, unlocked)?;
     }
     seed_stage_entries(state, package, now)?;
     crate::mission::refresh_firework_missions(state, package, now)?;
@@ -298,20 +251,12 @@ pub fn refresh(
     Ok(Unlocks::default())
 }
 
-fn saved_solution(state: &mut PlayerState, act_id: &str, puzzle_id: &str) -> Vec<PlateSlot> {
-    state
-        .get(&puzzle_field(act_id, puzzle_id, "solutionList"))
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
-}
-
-pub fn apply(
+fn open_commission(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     activity_id: &str,
-    action: Action<'_>,
-) -> Result<Outcome, RuleError> {
+) -> Result<(Activity, Plates), RuleError> {
     let mut current = None;
     for activity in content::activities(package, now) {
         let activity = activity?;
@@ -324,41 +269,54 @@ pub fn apply(
     if !entry_unlocked(state) || !passed(state, ENTRY_STAGE) {
         return Err(RuleError::bad_request("通关 PV-TR-1 后解锁烟花筹委会"));
     }
-    initialize(state, &activity, now, true)?;
-    let reward = RewardBundle::new(FIREWORK_BUCKET, activity.reward_count, "VOUCHER_MGACHA");
-    let plates = Plates::load(package)?;
+    FireworkProgress::new(state, activity_id).initialize(&activity.puzzles, now, true)?;
+    Ok((activity, Plates::load(package)?))
+}
 
-    let (puzzle_id, solution) = match action {
-        Action::GetInfo => {
-            let mut puzzle_data = Map::new();
-            let mut puzzle_info_map = Map::new();
-            for (id, schedule) in activity.puzzles.iter().filter(|(_, s)| s.start <= now) {
-                let board = plates.board(schedule.order);
-                puzzle_data.insert(id.clone(), json!({"plateContent": board.target.cells()}));
-                puzzle_info_map.insert(id.clone(), json!({
-                    "startTime": schedule.start,
-                    "plateGroupIdList": board.groups,
-                    "solvePlateId": id,
-                    "slotNum": board.slots,
-                    "hintTimes": board.hints,
-                    "hintPlateList": saved_solution(state, activity_id, id),
-                    "rewardItem": {"id": reward.id, "count": reward.count, "type": reward.item_type},
-                }));
-            }
-            return Ok(Outcome::Info {
-                puzzle_data: Value::Object(puzzle_data),
-                puzzle_info_map: Value::Object(puzzle_info_map),
-            });
-        }
-        Action::Hint {
-            puzzle_id,
-            solution,
-        }
-        | Action::Complete {
-            puzzle_id,
-            solution,
-        } => (puzzle_id, solution),
-    };
+pub fn get_info(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: GetInfo,
+) -> Result<PuzzleInfo, RuleError> {
+    let state = player.state;
+    let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
+    let reward = activity.puzzle_reward();
+    let mut progress = FireworkProgress::new(state, &activity.id);
+    let mut puzzle_data = BTreeMap::new();
+    let mut puzzle_info_map = BTreeMap::new();
+    for (id, schedule) in activity.puzzles.into_iter().filter(|(_, s)| s.start <= now) {
+        let board = plates.board(schedule.order);
+        puzzle_data.insert(
+            id.clone(),
+            PuzzlePattern {
+                plate_content: board.target.cells(),
+            },
+        );
+        let details = PuzzleDetails {
+            start_time: schedule.start,
+            plate_group_id_list: board.groups,
+            solve_plate_id: id.clone(),
+            slot_num: board.slots,
+            hint_times: board.hints,
+            hint_plate_list: progress.hints(&id).slots,
+            reward_item: reward.clone(),
+        };
+        puzzle_info_map.insert(id, details);
+    }
+    Ok(PuzzleInfo {
+        puzzle_data,
+        puzzle_info_map,
+    })
+}
+
+fn submitted_board(
+    activity: &Activity,
+    plates: &Plates,
+    now: i64,
+    puzzle_id: &str,
+    solution: &[PlateSlot],
+) -> Result<(Board, Vec<usize>), RuleError> {
     if now > activity.end {
         return Err(RuleError::bad_request("烟花委托已截止"));
     }
@@ -369,44 +327,60 @@ pub fn apply(
         .ok_or_else(|| RuleError::bad_request("烟花委托尚未开放"))?;
     let board = plates.board(schedule.order);
     let submitted = board.submitted(solution)?;
-    let covered = board.coverage(&submitted);
-    let status_path = puzzle_field(activity_id, puzzle_id, "puzzleStatus");
-    let status = state.get_i64(&status_path).unwrap_or(LOCKED);
-    let solution_path = puzzle_field(activity_id, puzzle_id, "solutionList");
-    if matches!(action, Action::Hint { .. }) {
-        // 2.7.91 从未完成委托的 solutionList 读取已揭示样片并计算剩余提示次数。
-        let mut shown = saved_solution(state, activity_id, puzzle_id);
-        if status == COMPLETE || shown.len() >= board.hints || covered == board.target.0 {
-            return Err(RuleError::bad_request("此委托已完成或暂无可用提示"));
-        }
-        let slot = board
-            .hint(&submitted, &shown)
-            .ok_or_else(|| RuleError::bad_request("此设计暂无可用提示"))?;
-        shown.push(slot.clone());
-        state.set_value(&solution_path, json!(shown))?;
-        return Ok(Outcome::Hint(slot));
-    }
+    Ok((board, submitted))
+}
 
-    if covered != board.target.0 {
+pub fn use_hint(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: UseHint,
+) -> Result<PlateSlot, RuleError> {
+    let state = player.state;
+    let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
+    let puzzle = &command.puzzle_id;
+    let (board, submitted) = submitted_board(&activity, &plates, now, puzzle, &command.solution)?;
+    let covered = board.coverage(&submitted);
+    let mut progress = FireworkProgress::new(state, &activity.id);
+    let complete = progress.is_complete(puzzle);
+    let shown = progress.hints(puzzle);
+    if complete || shown.slots.len() >= board.hints || covered == board.target.0 {
+        return Err(RuleError::bad_request("此委托已完成或暂无可用提示"));
+    }
+    let slot = board
+        .hint(&submitted, &shown.slots)
+        .ok_or_else(|| RuleError::bad_request("此设计暂无可用提示"))?;
+    progress.reveal(puzzle, shown, &slot)?;
+    Ok(slot)
+}
+
+pub fn complete_puzzle(
+    player: PlayerEdit<'_>,
+    package: &Package,
+    now: i64,
+    command: CompletePuzzle,
+) -> Result<Vec<GrantedItem>, RuleError> {
+    let state = player.state;
+    let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
+    let puzzle = &command.puzzle_id;
+    let (board, submitted) = submitted_board(&activity, &plates, now, puzzle, &command.solution)?;
+    if board.coverage(&submitted) != board.target.0 {
         return Err(RuleError::bad_request("烟花设计不符合委托要求"));
     }
-    if status == COMPLETE {
-        return Ok(Outcome::Completed(Vec::new()));
+    if FireworkProgress::new(state, &activity.id).is_complete(puzzle) {
+        return Ok(Vec::new());
     }
-    let granted = grant_activity_rewards(state, package, now, activity_id, &[reward], None)?;
-    state.set_value(&solution_path, json!([]))?;
-    state.set_i64(&status_path, COMPLETE)?;
+    let granted = grant_activity_rewards(
+        state,
+        package,
+        now,
+        &activity.id,
+        &[activity.puzzle_reward()],
+        None,
+    )?;
+    FireworkProgress::new(state, &activity.id).complete(puzzle)?;
     crate::medal_progress::settle_firework_medals(state, package, now)?;
-    Ok(Outcome::Completed(
-        granted
-            .iter()
-            .map(|item| {
-                let mut value = item.to_json();
-                value["charGet"] = Value::Null;
-                value
-            })
-            .collect(),
-    ))
+    Ok(granted)
 }
 
 pub(crate) fn medal_progress(
@@ -421,19 +395,7 @@ pub(crate) fn medal_progress(
     if !active {
         return None;
     }
-    let mut count = |id| {
-        state
-            .get(&["activity", ACTIVITY_TYPE, id, "fireworkPuzzleDict"])
-            .and_then(|value| {
-                value.as_object().map(|puzzles| {
-                    puzzles
-                        .values()
-                        .filter(|row| row["puzzleStatus"].as_i64() == Some(COMPLETE))
-                        .count() as i64
-                })
-            })
-            .unwrap_or(0)
-    };
+    let mut count = |id: &str| FireworkProgress::new(state, id).completed_count();
     let current = count(activity_id);
     Some(if activity_id == "act38sre" {
         current.max(count("act38side"))

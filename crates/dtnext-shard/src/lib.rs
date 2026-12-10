@@ -60,6 +60,9 @@ mod stage_fog;
 mod story_collection_legacy;
 mod storage;
 mod tower;
+mod update;
+pub use persist::OP_ACT38SIDE;
+pub use update::{PlayerUpdate, UpdatePolicy};
 pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use dtnext_rules::act13side::Action as Act13SideAction;
 pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
@@ -75,7 +78,7 @@ pub use request::{parse_recycle_cost_items, BuildingCommand};
 pub use resources::import_startup_configs;
 mod server_notice;
 pub use request::{
-    Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand, Act38SideCommand,
+    Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand,
     FireworkWorkshopCommand,
     Act3D0Command, Act42D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
     ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, InterlockCommand, MailGrantItem,

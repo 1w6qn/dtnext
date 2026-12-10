@@ -84,13 +84,21 @@ impl Contracts {
 
 #[derive(Default)]
 struct Declarations {
-    handlers: Vec<(String, String)>,
+    handlers: Vec<HandlerDecl>,
     request_rows: Vec<usize>,
     response_functions: Vec<(usize, String)>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct HandlerDecl {
+    name: String,
+    variant: String,
+    /// 已鉴权玩家 POST 的静态绑定使用生成的请求类型。
+    bound_request: Option<String>,
+}
+
 fn handler_variant(name: &str) -> String {
-    name.split('-')
+    name.split(['-', ':', '_'])
         .filter_map(|part| {
             let mut chars = part.chars();
             Some(chars.next()?.to_ascii_uppercase().to_string() + chars.as_str())
@@ -501,7 +509,7 @@ struct EndpointDef {
     /// 响应体描述（可选）：有它才生成 `response::<handler>_body` 编码器。
     #[serde(default)]
     response_layout: Option<ResponseDef>,
-    /// 业务 handler 名（kebab-case，实现端点必填）：生成 Handler 枚举与路由表用。
+    /// 业务 handler 的 kebab-case 名或玩家 POST 绑定的 module::action 路径。
     #[serde(default)]
     handler: Option<String>,
     /// 是否需要 uid/secret 鉴权（默认 true；server_time 这类公开端点为 false）。
@@ -669,7 +677,7 @@ struct Row {
     body: Option<BodyRow>,
     /// 响应体字段顺序（声明的顶层键）。
     response_layout: Option<Vec<ResponseFieldRow>>,
-    handler: Option<String>,
+    handler: Option<HandlerDecl>,
     auth: bool,
     /// 是否要求该路径能对上客户端 ServiceCode（generic 端点不要求）。
     client_surface: bool,

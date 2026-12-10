@@ -211,12 +211,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        Handler::Act38sideGetInfo
-        | Handler::Act38sideCompletePuzzle
-        | Handler::Act38sideUseHint
-        | Handler::FireworkChangeAnimal
-        | Handler::FireworkSavePlateSlots => {
-            activities::act38side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
+        Handler::FireworkChangeAnimal | Handler::FireworkSavePlateSlots => {
+            activities::firework_workshop::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
         Handler::Act46sideStartGame
         | Handler::Act46sideMove
