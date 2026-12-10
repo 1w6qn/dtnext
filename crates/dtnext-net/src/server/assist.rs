@@ -232,9 +232,25 @@ struct Provider {
 }
 
 /// excluded 是目录内已排序、去重的好友与自身位置。
-fn stranger_indices(registered: usize, excluded: &[usize], offset: usize) -> Vec<usize> {
+pub(super) fn select_strangers<'a, I>(
+    registered: &'a [String], excluded: I, offset: usize, limit: usize,
+) -> impl Iterator<Item = &'a String> + 'a
+where
+    I: IntoIterator,
+    I::Item: AsRef<str>,
+{
+    let mut indices: Vec<_> = excluded.into_iter()
+        .filter_map(|uid| registered.binary_search_by(|other| other.as_str().cmp(uid.as_ref())).ok())
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    stranger_indices(registered.len(), &indices, offset, limit)
+        .into_iter().map(|index| &registered[index])
+}
+
+fn stranger_indices(registered: usize, excluded: &[usize], offset: usize, limit: usize) -> Vec<usize> {
     let total = registered - excluded.len();
-    let mut selected = Vec::with_capacity(total.min(64));
+    let mut selected = Vec::with_capacity(total.min(limit));
     if total == 0 {
         return selected;
     }
@@ -244,7 +260,7 @@ fn stranger_indices(registered: usize, excluded: &[usize], offset: usize) -> Vec
         if skip > index { break; }
         index += 1;
     }
-    for _ in 0..total.min(64) {
+    for _ in 0..total.min(limit) {
         selected.push(index);
         index = (index + 1) % registered;
         while excluded.binary_search(&index).is_ok() {
@@ -262,16 +278,11 @@ async fn providers(
     let registered = state.registered_social_ids().ok_or_else(service_unavailable)?;
     let candidates = state.social().read(|social| {
         let friends = social.friends(uid);
-        let mut excluded: Vec<_> = friends.iter().map(|friend| friend.uid.as_str())
-            .chain(std::iter::once(uid))
-            .filter_map(|uid| registered.binary_search_by(|other| other.as_str().cmp(uid)).ok())
-            .collect();
-        excluded.sort_unstable();
-        excluded.dedup();
+        let excluded = friends.iter().map(|friend| friend.uid.as_str())
+            .chain(std::iter::once(uid));
         let offset = if ticket { rotation.wrapping_mul(64) } else { rotation };
-        let mut candidates: Vec<_> = stranger_indices(registered.len(), &excluded, offset)
-            .into_iter().map(|index| {
-                let other = &registered[index];
+        let mut candidates: Vec<_> = select_strangers(&registered, excluded, offset, 64)
+            .map(|other| {
                 Provider {
                     uid: other.clone(),
                     alias: None,
@@ -307,6 +318,7 @@ async fn providers(
                 uid: candidate.uid.clone(),
                 context: None,
                 sort_keys: Vec::new(),
+                nickname: None,
                 reply,
             })
         });

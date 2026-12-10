@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::server::assist::select_strangers;
 use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -123,8 +123,6 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
         return Vec::new();
     }
     let mut friends = state.social().read(|social| social.friends(uid));
-    let mut excluded: BTreeSet<_> = friends.iter().map(|friend| friend.uid.clone()).collect();
-    excluded.insert(uid.to_owned());
     let mut order = DefaultHasher::new();
     (uid, dtnext_rules::social::daily_start(now)).hash(&mut order);
     let first = order.finish() as usize;
@@ -148,15 +146,11 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
             }
         }
     }
-    let Ok(mut public) = social::social_player_ids(state).await else {
+    let Some(registered) = state.registered_social_ids() else {
         return candidates;
     };
-    public.retain(|other| !excluded.contains(other));
-    if !public.is_empty() {
-        let offset = first % public.len();
-        public.rotate_left(offset);
-    }
-    for other in public.iter().take(CANDIDATE_PROBES) {
+    let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
+    for other in select_strangers(&registered, excluded, first, CANDIDATE_PROBES) {
         if let Some(mut candidate) = exhibition_profile(state, other, id, now).await {
             let (is_friend, can_request) = state.social().read(|social| {
                 let is_friend = social.has_friend(uid, other);

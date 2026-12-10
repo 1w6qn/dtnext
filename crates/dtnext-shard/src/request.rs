@@ -620,6 +620,7 @@ pub enum ShardRequest {
         uid: String,
         context: Option<Arc<SocialProfileContext>>,
         sort_keys: Vec<String>,
+        nickname: Option<Arc<(String, String)>>,
         reply: oneshot::Sender<ShardResult>,
     },
     SocialNameCard {

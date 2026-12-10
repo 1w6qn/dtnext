@@ -72,6 +72,10 @@ pub fn edition_at(package: &Package, now: i64, include_reward: bool) -> Option<&
     })
 }
 
+pub fn may_refresh(package: &Package, now: i64) -> bool {
+    edition_at(package, now, true).is_some() || battle::archive(package, now).is_some()
+}
+
 pub fn refresh(
     state: &mut PlayerState,
     package: &Package,

@@ -404,11 +404,12 @@ impl MailState {
 
     /// 保留历史元信息；原生元信息没有 expireAt，不把过期附件标为可领。
     pub fn meta_list(&self, uid: &str, now: i64) -> Vec<MailMetaInfo> {
-        self.user
-            .get(uid)
-            .map(|list| {
-                list.iter()
-                    .map(|mail| MailMetaInfo {
+        self.user.get(uid).map_or_else(Vec::new, |list| Self::meta_for(list, now))
+    }
+
+    pub fn meta_for(list: &[MailItem], now: i64) -> Vec<MailMetaInfo> {
+        list.iter()
+            .map(|mail| MailMetaInfo {
                         mail_id: mail.mail_id,
                         survey_mail_id: if mail.is_survey() {
                             mail.survey_id()
@@ -419,10 +420,8 @@ impl MailState {
                         create_time: mail.create_at,
                         has_item: i64::from(mail.has_attachment() && !mail.expired(now)),
                         ty: mail.ty.clone(),
-                    })
-                    .collect()
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// 邮件列表：仅按该邮件类型对应的 id 列表匹配（三列表都为空 → 空列表）。

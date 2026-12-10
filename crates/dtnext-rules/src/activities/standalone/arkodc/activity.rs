@@ -73,17 +73,14 @@ pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> Result<(
         json!(FAVOR),
     )?;
 
-    let Some(mut stage_ids) = package.keys("stage_table", "Stages") else {
-        return Ok(());
-    };
-    stage_ids.sort_unstable();
-    for stage_id in stage_ids.into_iter().filter(|id| standard_stage(id)) {
+    let stage_ids = package.stage_ids_with_prefix("act53side_");
+    for stage_id in stage_ids.iter().filter(|id| standard_stage(id)) {
         // 客户端用静态开放时间隐藏分期关卡，先补齐已满足条件的入口，跨期开启时无需重打前置。
         let path = ["dungeon", "stages", stage_id.as_str()];
         if !state.contains(&path) {
-            if let Some(stage) = battle::resolve_stage(package, &stage_id) {
+            if let Some(stage) = battle::resolve_stage(package, stage_id) {
                 if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                    state.set_value(&path, battle::default_stage_state(&stage_id))?;
+                    state.set_value(&path, battle::default_stage_state(stage_id))?;
                 }
             }
         }

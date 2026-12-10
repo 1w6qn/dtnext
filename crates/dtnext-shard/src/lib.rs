@@ -23,6 +23,8 @@ mod multiplay_v3;
 mod multiplay_verify2;
 mod building;
 mod persist;
+mod response_push;
+mod response_gzip;
 mod player;
 mod social;
 use social::SocialDirectory;
@@ -385,6 +387,8 @@ struct ShardWorker {
     evicted_deletes: HashMap<String, dtnext_state::PendingDeletes>,
     max_hot_players: usize,
     hot_players: HashSet<String>,
+    hot_order: std::collections::BTreeSet<u64>,
+    resident_order: std::collections::BTreeMap<u64, String>,
     /// 单调递增的访问序号，用于 LRU 淘汰。
     access_seq: u64,
     /// 无持久化的分片用这个计数器给合成随机种子提供"序号"（有 WAL 时用记录序号）。
@@ -427,6 +431,8 @@ impl ShardWorker {
             evicted_deletes: HashMap::new(),
             max_hot_players: settings.max_hot_players,
             hot_players: HashSet::new(),
+            hot_order: std::collections::BTreeSet::new(),
+            resident_order: std::collections::BTreeMap::new(),
             access_seq: 0,
             synthesis_seq: 0,
             store,
@@ -5158,15 +5164,11 @@ impl ShardWorker {
             return false;
         }
         if self.hot_players.len() >= self.max_hot_players {
-            let victim = self
-                .hot_players
-                .iter()
-                .min_by_key(|uid| self.players[uid.as_str()].last_used)
-                .cloned()
-                .expect("hot player limit requires a victim");
-            self.hot_players.remove(&victim);
+            let seq = self.hot_order.pop_first().expect("hot player limit requires a victim");
+            let victim = &self.resident_order[&seq];
+            self.hot_players.remove(victim);
             self.players
-                .get_mut(&victim)
+                .get_mut(victim)
                 .expect("hot player must be resident")
                 .compact_memory();
         }
@@ -5177,11 +5179,21 @@ impl ShardWorker {
         if promote {
             self.hot_players.insert(uid.to_owned());
         }
-        self.access_seq += 1;
         let player = self
             .players
             .get_mut(uid)
             .expect("player entry was just ensured");
+        let old_seq = player.last_used;
+        if !promote && old_seq != 0 && old_seq == self.access_seq {
+            return player;
+        }
+        self.access_seq += 1;
+        let indexed_uid = self.resident_order.remove(&old_seq).unwrap_or_else(|| uid.to_owned());
+        self.resident_order.insert(self.access_seq, indexed_uid);
+        if self.hot_players.contains(uid) {
+            self.hot_order.remove(&old_seq);
+            self.hot_order.insert(self.access_seq);
+        }
         player.last_used = self.access_seq;
         player
     }

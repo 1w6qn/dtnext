@@ -124,6 +124,8 @@ fn parse_headers(raw: &[String]) -> Vec<(String, String)> {
 struct PhaseStats {
     ok: u64,
     failed: u64,
+    scheduled: Option<u64>,
+    missed: u64,
     elapsed_seconds: f64,
     rps: f64,
     operations: Vec<OperationStats>,
@@ -134,6 +136,7 @@ struct OperationStats {
     name: String,
     ok: u64,
     failed: u64,
+    missed: u64,
     rps: f64,
     #[serde(flatten)]
     latency: Option<Latency>,
@@ -186,22 +189,25 @@ async fn main_inner() -> anyhow::Result<()> {
     .await;
 
     println!(
-        "ok={} failed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
+        "ok={} failed={} missed={} elapsed={:.3}s rps={:.0} ops={} uids={}",
         stats.ok,
         stats.failed,
+        stats.missed,
         stats.elapsed_seconds,
         stats.rps,
         ops.len(),
         args.uid_count
     );
     for op in &stats.operations {
-        let Some(latency) = &op.latency else {
-            continue;
-        };
-        println!(
-            "{:<18} ok={:<8} rps={:<9.0} p50={:>6}us p90={:>6}us p95={:>6}us p99={:>6}us max={:>7}us",
-            op.name, op.ok, op.rps, latency.p50_us, latency.p90_us, latency.p95_us, latency.p99_us, latency.max_us
-        );
+        if let Some(latency) = &op.latency {
+            println!(
+                "{:<18} ok={:<8} failed={} missed={} rps={:<9.0} p50={:>6}us p90={:>6}us p95={:>6}us p99={:>6}us max={:>7}us",
+                op.name, op.ok, op.failed, op.missed, op.rps, latency.p50_us, latency.p90_us,
+                latency.p95_us, latency.p99_us, latency.max_us
+            );
+        } else {
+            println!("{:<18} ok={} failed={} missed={} (no latency samples)", op.name, op.ok, op.failed, op.missed);
+        }
     }
     if let Some(path) = &args.json_out {
         let report = json!({"warmup": warmup, "measurement": stats});
@@ -259,21 +265,25 @@ fn build_ops(args: &Args) -> anyhow::Result<(Vec<Op>, Vec<usize>)> {
 struct PhaseRequests {
     deadline: Instant,
     limit: u64,
+    scheduled: Option<u64>,
     next_sequence: AtomicU64,
     next_slot: Option<Mutex<Instant>>,
     interval: Duration,
 }
 
 impl PhaseRequests {
-    async fn next(&self) -> Option<u64> {
+    async fn next(&self) -> Option<(u64, Instant)> {
         let (sequence, slot) = {
             let next = self
                 .next_slot
                 .as_ref()
                 .map(|pacer| pacer.lock().expect("pacer"));
             let now = Instant::now();
-            let slot = next.as_deref().map_or(now, |next| now.max(*next));
-            if slot >= self.deadline {
+            // Keep the fixed arrival clock even when all connections are busy.
+            let slot = next.as_deref().copied().unwrap_or(now);
+            if slot >= self.deadline
+                || self.scheduled.is_some_and(|count| self.next_sequence.load(Ordering::Relaxed) >= count)
+            {
                 if self.limit > 0 && self.next_sequence.load(Ordering::Relaxed) >= self.limit {
                     return None;
                 }
@@ -293,7 +303,7 @@ impl PhaseRequests {
         if slot > Instant::now() {
             tokio::time::sleep_until(slot.into()).await;
         }
-        sequence.filter(|_| self.start_time().is_some())
+        sequence.filter(|_| self.start_time().is_some()).map(|seq| (seq, slot))
     }
 
     fn start_time(&self) -> Option<Instant> {
@@ -315,7 +325,7 @@ async fn run_phase(
             .map(|_| Histogram::<u64>::new(3).expect("histogram"))
             .collect::<Vec<_>>(),
     ));
-    let ok = Arc::new(AtomicU64::new(0));
+    let ok = Arc::new((0..ops.len()).map(|_| AtomicU64::new(0)).collect::<Vec<_>>());
     let failed = Arc::new(
         (0..ops.len())
             .map(|_| AtomicU64::new(0))
@@ -324,12 +334,17 @@ async fn run_phase(
     let uid_seq = Arc::new(AtomicU64::new(0));
     let uid_count = (args.uid_count > 0).then_some(args.uid_count);
     let start = Instant::now();
+    let scheduled = (args.rate > 0).then(|| {
+        let count = duration.as_nanos().saturating_mul(args.rate as u128).div_ceil(1_000_000_000);
+        count.min(if args.requests > 0 { args.requests as u128 } else { u64::MAX as u128 }) as u64
+    });
     let requests = Arc::new(PhaseRequests {
         deadline: start + duration,
         limit: args.requests,
+        scheduled,
         next_sequence: AtomicU64::new(0),
         next_slot: (args.rate > 0).then(|| Mutex::new(start)),
-        interval: Duration::from_secs_f64(1.0 / args.rate.max(1) as f64),
+        interval: Duration::from_secs_f64(1.0 / args.rate.max(1) as f64).max(Duration::from_nanos(1)),
     });
 
     let mut tasks = Vec::with_capacity(args.connections);
@@ -345,7 +360,7 @@ async fn run_phase(
         let uid_prefix = args.uid_prefix.clone();
         let secret = args.secret.clone();
         tasks.push(tokio::spawn(async move {
-            while let Some(seq) = requests.next().await {
+            while let Some((seq, slot)) = requests.next().await {
                 let op_idx = schedule[(seq as usize) % schedule.len()];
                 let op = &ops[op_idx];
                 let mut builder = Request::builder().method(op.method.as_str()).uri(&op.uri);
@@ -375,9 +390,10 @@ async fn run_phase(
                         let status = resp.status();
                         let complete = resp.into_body().collect().await.is_ok();
                         if status.is_success() && complete {
-                            ok.fetch_add(1, Ordering::Relaxed);
+                            ok[op_idx].fetch_add(1, Ordering::Relaxed);
                             if record {
-                                let micros = started.elapsed().as_micros().max(1) as u64;
+                                let begin = if requests.next_slot.is_some() { slot } else { started };
+                                let micros = begin.elapsed().as_micros().max(1) as u64;
                                 if let Ok(mut guard) = hist.lock() {
                                     let _ = guard[op_idx].record(micros);
                                 }
@@ -397,16 +413,27 @@ async fn run_phase(
         let _ = task.await;
     }
     let elapsed_seconds = start.elapsed().as_secs_f64().max(0.001);
-    let ok = ok.load(Ordering::Relaxed);
+    let mut per_op = vec![0; ops.len()];
+    if let Some(scheduled) = scheduled {
+        let cycles = scheduled / schedule.len() as u64;
+        let remainder = (scheduled % schedule.len() as u64) as usize;
+        for (index, &op) in schedule.iter().enumerate() {
+            per_op[op] += cycles + u64::from(index < remainder);
+        }
+    }
     let operations: Vec<_> = ops
         .iter()
         .zip(hist.lock().expect("histograms").iter())
-        .zip(failed.iter())
-        .map(|((op, hist), failures)| OperationStats {
+        .enumerate()
+        .map(|(index, (op, hist))| {
+            let ok = ok[index].load(Ordering::Relaxed);
+            let failed = failed[index].load(Ordering::Relaxed);
+            OperationStats {
             name: op.name.clone(),
-            ok: hist.len(),
-            failed: failures.load(Ordering::Relaxed),
-            rps: hist.len() as f64 / elapsed_seconds,
+            ok,
+            failed,
+            missed: per_op[index].saturating_sub(ok + failed),
+            rps: ok as f64 / elapsed_seconds,
             latency: (!hist.is_empty()).then(|| Latency {
                 p50_us: hist.value_at_quantile(0.50),
                 p90_us: hist.value_at_quantile(0.90),
@@ -414,11 +441,15 @@ async fn run_phase(
                 p99_us: hist.value_at_quantile(0.99),
                 max_us: hist.max(),
             }),
+            }
         })
         .collect();
+    let ok = operations.iter().map(|op| op.ok).sum::<u64>();
     PhaseStats {
         ok,
         failed: operations.iter().map(|op| op.failed).sum(),
+        scheduled,
+        missed: operations.iter().map(|op| op.missed).sum(),
         elapsed_seconds,
         rps: ok as f64 / elapsed_seconds,
         operations,

@@ -15,6 +15,7 @@ struct Exchange {
     players: [String; 2],
     expires: Instant,
     committed: Option<Value>,
+    writing: bool,
     applied: BTreeSet<String>,
 }
 
@@ -32,6 +33,7 @@ impl ExchangeJournal {
                     players,
                     expires: Instant::now(),
                     committed: Some(value),
+                    writing: false,
                     applied: BTreeSet::new(),
                 },
             );
@@ -45,7 +47,7 @@ impl ExchangeJournal {
     fn reserve(&self, id: &str, players: [String; 2]) -> bool {
         let mut pending = self.pending.lock().expect("ArkHub exchange journal");
         let now = Instant::now();
-        pending.retain(|_, row| row.committed.is_some() || row.expires > now);
+        pending.retain(|_, row| row.committed.is_some() || row.writing || row.expires > now);
         if pending
             .values()
             .any(|row| row.players.iter().any(|uid| players.contains(uid)))
@@ -59,6 +61,7 @@ impl ExchangeJournal {
                 players,
                 expires: now + Duration::from_secs(90),
                 committed: None,
+                writing: false,
                 applied: BTreeSet::new(),
             },
         );
@@ -68,7 +71,7 @@ impl ExchangeJournal {
     fn abort(&self, id: &str, uid: &str) {
         let mut pending = self.pending.lock().expect("ArkHub exchange journal");
         if pending.get(id).is_some_and(|row| {
-            row.committed.is_none() && row.players.iter().any(|player| player == uid)
+            row.committed.is_none() && !row.writing && row.players.iter().any(|player| player == uid)
         }) {
             pending.remove(id);
         }
@@ -81,25 +84,29 @@ impl ExchangeJournal {
             .values()
             .any(|row| {
                 row.committed.is_none()
-                    && row.expires > Instant::now()
+                    && (row.writing || row.expires > Instant::now())
                     && row.players.iter().any(|player| player == uid)
             })
     }
 
     fn commit(&self, id: &str, now: i64, args: &Value) -> Result<(), ShardError> {
         let players = exchange_players(args)?;
-        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
-        let row = pending
-            .get_mut(id)
-            .filter(|row| {
-                row.players == players && row.expires > Instant::now() && row.committed.is_none()
-            })
-            .ok_or_else(exchange_invalid)?;
         let mut decision = args.clone();
         decision["now"] = json!(now);
-        self.store
-            .aux_set_durable(&format!("{PREFIX}{id}"), &encode(&decision)?)
-            .map_err(anyhow_to_shard)?;
+        let bytes = encode(&decision)?;
+        {
+            let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+            let row = pending.get_mut(id).filter(|row| {
+                row.players == players && row.expires > Instant::now()
+                    && row.committed.is_none() && !row.writing
+            }).ok_or_else(exchange_invalid)?;
+            row.writing = true;
+        }
+        let saved = self.store.aux_set_durable(&format!("{PREFIX}{id}"), &bytes);
+        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+        let row = pending.get_mut(id).expect("exchange writer retains its reservation");
+        row.writing = false;
+        saved.map_err(anyhow_to_shard)?;
         row.committed = Some(decision);
         Ok(())
     }
@@ -131,15 +138,25 @@ impl ExchangeJournal {
     }
 
     fn applied(&self, id: &str, uid: &str) -> Result<(), ShardError> {
-        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
-        if let Some(row) = pending.get_mut(id) {
-            if row.applied.iter().any(|player| player != uid) {
-                self.store
-                    .aux_remove_durable(&format!("{PREFIX}{id}"))
-                    .map_err(anyhow_to_shard)?;
-                pending.remove(id);
-            } else {
+        {
+            let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+            let Some(row) = pending.get_mut(id) else { return Ok(()) };
+            if row.writing {
+                return Ok(());
+            }
+            if !row.applied.iter().any(|player| player != uid) {
                 row.applied.insert(uid.to_owned());
+                return Ok(());
+            }
+            row.writing = true;
+        }
+        let removed = self.store.aux_remove_durable(&format!("{PREFIX}{id}"));
+        let mut pending = self.pending.lock().expect("ArkHub exchange journal");
+        match removed {
+            Ok(()) => { pending.remove(id); }
+            Err(error) => {
+                pending.get_mut(id).expect("exchange cleanup retains its decision").writing = false;
+                return Err(anyhow_to_shard(error));
             }
         }
         Ok(())

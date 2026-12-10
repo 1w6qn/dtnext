@@ -177,8 +177,8 @@ pub fn social_profile(state: &mut PlayerState, uid: &str) -> Value {
 pub fn social_profile_with_package(
     state: &mut PlayerState, uid: &str, package: Option<&Package>,
 ) -> Value {
-    let nick_name = text(state, &["status", "nickName"]);
-    let nick_number = number_text(state, &["status", "nickNumber"]);
+    let nick_name = nickname(state);
+    let nick_number = nickname_number(state);
     let level = int(state, &["status", "level"]);
     let register_ts = int(state, &["status", "registerTs"]);
     let main_stage_progress = state
@@ -364,6 +364,14 @@ fn live_clues(room: &Value, now: i64) -> Vec<&Value> {
         }
     }
     clues
+}
+
+pub fn nickname(state: &mut PlayerState) -> String {
+    text(state, &["status", "nickName"])
+}
+
+pub fn nickname_number(state: &mut PlayerState) -> String {
+    number_text(state, &["status", "nickNumber"])
 }
 
 fn text(state: &mut PlayerState, path: &[&str]) -> String {

@@ -195,10 +195,17 @@ impl ShardWorker {
         context: Option<&SocialProfileContext>,
         sort_keys: &[String],
         magazine_board_at: Option<i64>,
+        nickname: Option<&(String, String)>,
     ) -> ShardResult {
         let resources = Arc::clone(&self.resources);
         let package = resources.package.as_deref();
         let state = &mut self.existing_social_player(uid)?.player;
+        if let Some((name, number)) = nickname {
+            use dtnext_rules::social_profile::{nickname, nickname_number};
+            if nickname(state) != *name || (!number.is_empty() && nickname_number(state) != *number) {
+                return Ok(ShardReply { bytes: Bytes::new(), gzip: false });
+            }
+        }
         let mut profile = match context {
             Some(context) => dtnext_rules::social_profile::social_profile_for(state, uid, context, package),
             None => dtnext_rules::social_profile::social_profile_with_package(state, uid, package),

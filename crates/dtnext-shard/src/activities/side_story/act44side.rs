@@ -9,6 +9,9 @@ impl ShardWorker {
         uid: &str,
         now: i64,
     ) -> Result<Option<String>, ShardError> {
+        if !self.resources.package.as_deref().is_some_and(|package| act44side::may_refresh(package, now)) {
+            return Ok(None);
+        }
         let mut opened = None;
         self.commit_user_request_checked(uid, now, persist::OP_ACT44SIDE, |player, package| {
             if let Some(package) = package {

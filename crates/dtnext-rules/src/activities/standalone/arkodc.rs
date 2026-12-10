@@ -54,12 +54,12 @@ struct BattleOrigin {
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
+    if !rewarding(package, now) || !entered(state) {
+        return Ok(());
+    }
     let Some(activity) = Activity::load(package, ACTIVITY_ID) else {
         return Ok(());
     };
-    if !(activity.start_ts..=activity.reward_end_ts).contains(&now) || !entered(state) {
-        return Ok(());
-    }
     activity::initialize(state, package)?;
     if cleared(state, &activity.entry_stage_id) {
         initialize_topic(state, &activity)?;

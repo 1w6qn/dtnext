@@ -80,7 +80,6 @@ impl RoomJournal {
 
     pub(crate) fn admin(&self, command: dtnext_core::ops_stronghold::Command, now: i64) -> dtnext_core::ops_stronghold::Result {
         use dtnext_core::ops_stronghold::{valid_key, Command, Error, MAX_ROOMS};
-        let mut frames = self.lock().map_err(|_| Error::Unavailable)?;
         let result = match command {
             Command::List { after, limit } => {
                 if !(1..=MAX_ROOMS).contains(&limit) || after.as_deref().is_some_and(|id| !valid_key(id)) {
@@ -107,6 +106,7 @@ impl RoomJournal {
             }
             Command::Close { id, edit, request_id } => {
                 if !valid_key(&id) || !edit.valid() { return Err(Error::Invalid); }
+                let mut frames = self.lock().map_err(|_| Error::Unavailable)?;
                 let mut room = self.read(&id).map_err(|_| Error::Unavailable)?.ok_or(Error::Missing)?;
                 if room.revision() != edit.revision || room.scene_id() != edit.scene_id { return Err(Error::StaleRevision); }
                 let before = room.admin_summary(now);
@@ -124,16 +124,11 @@ impl RoomJournal {
     }
 
     fn member_room(&self, uid: &str) -> Result<Option<Room>, ShardError> {
-        let Some(bytes) = self
-            .store
-            .aux_get(&format!("{PLAYER}{uid}"))
+        self.store.aux_follow(&format!("{PLAYER}{uid}"), ROOM)
             .map_err(anyhow_to_shard)?
-        else {
-            return Ok(None);
-        };
-        let room_id =
-            std::str::from_utf8(&bytes).map_err(|error| ShardError::internal(error.to_string()))?;
-        self.read(room_id)
+            .map(|bytes| dtnext_json::from_slice(&bytes)
+                .map_err(|error| ShardError::internal(error.to_string())))
+            .transpose()
     }
 
     fn write(&self, room: &Room, previous: &[String], now: i64) -> Result<(), ShardError> {
@@ -257,7 +252,6 @@ impl RoomJournal {
         activity: &str,
         now: i64,
     ) -> Result<Option<i64>, ShardError> {
-        let _lock = self.lock()?;
         Ok(self.member_room(uid)?
             .filter(|room| room.activity() == activity)
             .and_then(|room| room.public_battle_expire(uid, now)))
@@ -482,30 +476,40 @@ impl RoomJournal {
                 }
                 let trophy = Room::player_trophy(state, activity);
                 let prefix = format!("{MATCH}{activity}:{mode}:");
-                let queue = self.store.aux_scan(&prefix).map_err(anyhow_to_shard)?;
-                for (_, id) in queue {
-                    let id = std::str::from_utf8(&id)
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
-                    let Some(mut candidate) = self.read(id)? else {
-                        continue;
-                    };
-                    if !candidate.matches(activity, mode, trophy, range, now) {
-                        continue;
+                const PAGE: usize = 32;
+                let mut after = None;
+                loop {
+                    let queue = self.store.aux_scan_page(&prefix, after.as_deref(), PAGE)
+                        .map_err(anyhow_to_shard)?;
+                    let last_page = queue.len() < PAGE;
+                    after = queue.last().map(|(key, _)| key.clone());
+                    for (_, id) in queue {
+                        let id = std::str::from_utf8(&id)
+                            .map_err(|error| ShardError::internal(error.to_string()))?;
+                        let Some(mut candidate) = self.read(id)? else {
+                            continue;
+                        };
+                        if !candidate.matches(activity, mode, trophy, range, now) {
+                            continue;
+                        }
+                        let previous = members(&candidate);
+                        if candidate.join(
+                            state,
+                            package,
+                            data,
+                            uid,
+                            now,
+                            identity(String::new()),
+                            false,
+                        )? == 0
+                        {
+                            candidate.set_address(uid, string(args, "serverAddress"))?;
+                            self.write(&candidate, &previous, now)?;
+                            return Ok(Some(reply(json!({"result":0}))));
+                        }
                     }
-                    let previous = members(&candidate);
-                    if candidate.join(
-                        state,
-                        package,
-                        data,
-                        uid,
-                        now,
-                        identity(String::new()),
-                        false,
-                    )? == 0
-                    {
-                        candidate.set_address(uid, string(args, "serverAddress"))?;
-                        self.write(&candidate, &previous, now)?;
-                        return Ok(Some(reply(json!({"result":0}))));
+                    if last_page {
+                        break;
                     }
                 }
                 let args = json!({"activityId":activity, "modeId":mode, "matchOpt":range, "matchFlag":true,

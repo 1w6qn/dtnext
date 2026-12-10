@@ -16,13 +16,16 @@ pub fn stage_belongs(stage: &str) -> bool {
     stage.starts_with(PREFIX)
 }
 
+pub(super) fn archive_open(package: &Package, now: i64) -> bool {
+    package.record("retro_table", "RetroActList", RETRO)
+        .and_then(|row| row.i64("StartTime"))
+        .is_some_and(|start| start > 0 && now >= start)
+}
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
     stage_belongs(stage)
         && edition_at(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
+        && archive_open(package, now)
         && package.record("retro_table", "StageList", stage).is_some()
 }
 

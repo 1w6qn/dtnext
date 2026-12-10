@@ -9,7 +9,7 @@ use http_body_util::Full;
 use hyper::Response;
 use serde_json::{json, Value};
 
-use crate::server::{social, bad_request, send_to_shard, service_unavailable, shard_reply};
+use crate::server::{assist::select_strangers, bad_request, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
 
 pub(super) async fn invite(
@@ -346,14 +346,9 @@ async fn assist_list(
 ) -> Result<Vec<Value>, Response<Full<Bytes>>> {
     let mut friends = state.social().read(|social| social.friends(uid));
     friends.retain(|friend| friend.uid != uid);
-    let public = social::social_player_ids(state)
-        .await?
-        .into_iter()
-        .filter(|candidate| {
-            candidate != uid && !friends.iter().any(|friend| &friend.uid == candidate)
-        })
-        .take(20)
-        .collect::<Vec<_>>();
+    let registered = state.registered_social_ids().ok_or_else(service_unavailable)?;
+    let excluded = friends.iter().map(|friend| friend.uid.as_str()).chain(std::iter::once(uid));
+    let public: Vec<_> = select_strangers(&registered, excluded, 0, 20).cloned().collect();
     let candidates = friends
         .into_iter()
         .map(|friend| (friend.uid, true, friend.alias, friend.star))
