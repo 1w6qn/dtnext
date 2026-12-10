@@ -172,13 +172,13 @@ pub(super) fn team_status(view: &Value, legacy_season: bool) -> io::Result<Frame
     })
 }
 
-pub(super) enum BattleProjection {
+pub(super) enum BattleProjection<'a> {
     Initial,
     Phase,
     PauseExit,
     Preparation,
     OwnPreparation,
-    Position,
+    Position(&'a [ChessPosition]),
     Purchase(i32),
     Frozen(bool),
     PlayerStatus,
@@ -525,7 +525,7 @@ fn squad_slots<'a>(view: &'a Value, bonds: &'a [Vec<&'a str>]) -> Vec<SquadSlot<
 
 pub(super) fn battle_status(
     view: &Value,
-    kind: BattleProjection,
+    kind: BattleProjection<'_>,
     legacy_season: bool,
 ) -> io::Result<Frame> {
     let phase = scene_phase(view)?;
@@ -583,10 +583,28 @@ pub(super) fn battle_status(
                 preparation.encode(legacy_season)?,
             ));
         }
-        BattleProjection::Position => {
+        BattleProjection::Position(reserve_tokens) => {
+            let mut positions = board.positions;
+            if observed == own {
+                // A position reply replaces the client board. Keep its generated bench
+                // tokens so it does not recreate them and send another move.
+                for &token in reserve_tokens {
+                    let host_deployed = positions.iter().any(|position| {
+                        position.chess_type == 0
+                            && position.instance_id == token.instance_id
+                            && position.position > 0
+                    });
+                    let slot_used = positions.iter().any(|position| {
+                        position.chess_type != 1 && position.position == token.position
+                    });
+                    if host_deployed && !slot_used {
+                        positions.push(token);
+                    }
+                }
+            }
             let status = BoardStatus {
                 player_index: board.index,
-                positions: &board.positions,
+                positions: &positions,
                 bonds: &board.bonds,
             };
             return Ok(frame(

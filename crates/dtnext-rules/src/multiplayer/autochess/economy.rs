@@ -12,6 +12,7 @@ use crate::RuleError;
 const CHARACTER_RESERVE_FULL: &str = "卫戍协议干员整备区已满";
 const CHAR: u8 = 0;
 const EQUIP: u8 = 1;
+const TOKEN: u8 = 3;
 const SOLO_BOSS_FIRST_ROW: i32 = 17;
 const SOLO_BOSS_MOVE_OFFSET: i32 = 15 << 16;
 
@@ -1571,8 +1572,16 @@ impl Economy {
         args: &Value,
         legacy_season: bool,
     ) -> Result<(), RuleError> {
-        let positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
+        let mut positions: Vec<Position> = serde_json::from_value(args["positions"].clone())
             .map_err(|_| RuleError::bad_request("无效的卫戍协议棋子站位"))?;
+        if !legacy_season {
+            // The client regenerates tokens in reserve and can reuse the host's instance ID.
+            positions.retain(|position| {
+                position.chess_type != TOKEN
+                    || !self.board_cells.character_bench.contains(&position.position)
+                    || !self.characters.contains_key(&position.inst_id)
+            });
+        }
         let max_deployed = limit(season, "maxBattleChessCnt")?.max(usize::from(self.deployment_limit));
         let max_bench = limit(season, "maxDeckChessCnt")?;
         let max_equipment = if season.get("baseRewardDataList").is_some() {

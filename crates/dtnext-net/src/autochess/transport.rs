@@ -21,8 +21,8 @@ use crate::ServerState;
 use super::{
     battle_protocol::{self, BattleStep, PreparationStatus, PurchaseResult},
     codec::{
-        self, message_id as wire, BattleRequest, BattleStepAction, BattleStepOperation, Frame,
-        Heartbeat, JoinRequest,
+        self, message_id as wire, BattleRequest, BattleStepAction, BattleStepOperation,
+        ChessPosition, Frame, Heartbeat, JoinRequest,
     },
     native_capture::Capture,
     projection::{self, number, string, BattleProjection},
@@ -496,7 +496,7 @@ async fn connection(
                             BattleProjection::Preparation,
                             ticket.legacy_season,
                         )?),
-                        Reply::Position => {
+                        Reply::Position(reserve_tokens) => {
                             let before = &old["economy"];
                             let after = &snapshot["economy"];
                             if before["characters"] != after["characters"]
@@ -511,7 +511,7 @@ async fn connection(
                             }
                             Some(projection::battle_status(
                                 &snapshot,
-                                BattleProjection::Position,
+                                BattleProjection::Position(&reserve_tokens),
                                 ticket.legacy_season,
                             )?)
                         }
@@ -804,7 +804,7 @@ enum Reply {
     Silent,
     Chat,
     Preparation,
-    Position,
+    Position(Vec<ChessPosition>),
     Purchase(i32),
     Frozen(bool),
 }
@@ -976,6 +976,11 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
             deploy_count,
             positions,
         } => {
+            let reserve_tokens = positions
+                .iter()
+                .copied()
+                .filter(|position| !legacy_season && position.chess_type == 3)
+                .collect();
             let positions: Vec<_> = positions
                 .into_iter()
                 .map(|position| {
@@ -988,7 +993,7 @@ fn battle_command(request: BattleRequest<'_>, legacy_season: bool) -> (&'static 
             (
                 "changePosition",
                 json!({"deployCount": deploy_count, "positions": positions}),
-                Reply::Position,
+                Reply::Position(reserve_tokens),
             )
         }
         BattleRequest::SpecialPreparationPick { slot_id } => (
