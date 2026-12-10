@@ -727,6 +727,17 @@ pub fn give_up_game(
     let Some(theme) = current_theme(state) else {
         return Ok(GiveUpOutcome::NoRun);
     };
+    // 请求可能在上一场战斗结算已入队后重发；不能把待领取的胜利改成放弃。
+    if state
+        .get(&["rlv2", "current", "player", "pending"])
+        .as_ref()
+        .and_then(Value::as_array)
+        .is_some_and(|events| {
+            events.iter().any(|event| event.get("type").and_then(Value::as_str) == Some("GAME_SETTLE"))
+        })
+    {
+        return Ok(GiveUpOutcome::AlreadySettling);
+    }
     if matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
         && state.get(&["rlv2", "current", "player", "state"]).as_ref().and_then(Value::as_str) == Some("INIT")
     {

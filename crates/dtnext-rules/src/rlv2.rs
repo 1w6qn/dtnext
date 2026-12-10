@@ -258,4 +258,5 @@ pub struct CreateGameArgs {
 pub enum GiveUpOutcome {
     Cleared,
     NoRun,
+    AlreadySettling,
 }
