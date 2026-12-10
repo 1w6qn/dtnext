@@ -9,7 +9,8 @@ param(
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$')][string]$Version,
     [ValidatePattern('^[a-f0-9]{40}(?:[a-f0-9]{24})?$')][string]$Commit,
     [switch]$Dirty,
-    [switch]$Sidecar
+    [switch]$Sidecar,
+    [switch]$AllowMissing
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -201,7 +202,10 @@ if($Action -eq 'resolve'){
         $s=Active-Build $group (Default-Build $group)
         $f=if($s){$s.files | Where-Object id -CEQ $Component}
     } else { $s=$null;$f=Artifact-Info $Component }
-    if(-not $f){throw '缺少工具构建产物，或同组配套文件不齐全。'}
+    if(-not $f){
+        if($AllowMissing){ 'null'; return }
+        throw '缺少工具构建产物，或同组配套文件不齐全。'
+    }
     $files=if($s){$s.files}else{@($f)}
     [ordered]@{
         component=$Component;managed=($group -ceq $Component);group=$group;activePath=$f.path

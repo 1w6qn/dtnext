@@ -324,7 +324,8 @@ impl Desktop {
                 | (Page::Client | Page::Server, parent @ (Page::Launch | Page::Settings))
                 | (Page::Planner | Page::Replay, parent @ Page::Launch)
                 | (Page::Releases, parent @ (Page::Launch | Page::History | Page::Settings))
-                | (Page::Maintenance | Page::Versions, parent @ Page::Settings) => Some(parent),
+                | (Page::Maintenance, parent @ (Page::Launch | Page::Settings))
+                | (Page::Versions, parent @ Page::Settings) => Some(parent),
                 _ => None,
             };
         }

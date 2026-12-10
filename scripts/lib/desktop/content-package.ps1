@@ -2,9 +2,13 @@
 function Invoke-DesktopContentPackage([string]$Repo, [string[]]$Arguments) {
     # Resolve through the paired service/tools catalog, including an archived build.
     $versionTool = Join-Path $Repo 'scripts/gpui/tool-versions.ps1'
-    $resolved = & $versionTool -Action resolve -Component data-package
-    if (-not $resolved) { throw '缺少资源包工具，请先构建服务与工具。' }
-    $program = ($resolved | ConvertFrom-Json -AsHashtable).activePath
+    $resolved = & $versionTool -Action resolve -Component data-package -AllowMissing
+    if (-not $resolved) { throw '无法读取所选工具，请在「构建版本」检查服务端和资源打包器。' }
+    $tool = $resolved | ConvertFrom-Json -AsHashtable
+    if ($null -eq $tool) {
+        throw [IO.FileNotFoundException]::new('缺少服务端或配套资源打包器，请在「项目维护」构建服务与工具。')
+    }
+    $program = $tool.activePath
     if (-not $program -or -not [IO.File]::Exists($program)) { throw '未找到已选资源包工具。' }
     $PSNativeCommandUseErrorActionPreference = $false
     $output = @(& $program @Arguments 2>&1)
@@ -22,9 +26,10 @@ function Invoke-DesktopContentPackage([string]$Repo, [string[]]$Arguments) {
 
 function Get-InstalledResourceVersion([string]$Repo, [string]$GameDir) {
     $result = Invoke-DesktopContentPackage $Repo @('inspect-installed', '--game-dir', $GameDir)
-    if ($result -and $result.resVersion -cmatch '\A[A-Za-z0-9_-]{1,96}\z') {
-        [string]$result.resVersion
+    if (-not $result -or $result.resVersion -cnotmatch '\A[A-Za-z0-9_-]{1,96}\z') {
+        throw '资源打包器未返回有效的游戏资源版本。'
     }
+    [string]$result.resVersion
 }
 
 # Only standalone command-line launches use this legacy fallback. Never guess

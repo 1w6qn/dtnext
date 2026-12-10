@@ -35,8 +35,14 @@ $versionMessage = $null
 try { $version = Get-DesktopClientVersion $path } catch { $versionMessage = $_.Exception.Message }
 $resourceVersion = $null
 $resourceVersionMessage = $null
+$resourceToolsMissing = $false
 . (Join-Path $scriptsRoot 'lib/desktop/content-package.ps1')
-try { $resourceVersion = Get-InstalledResourceVersion $repo $path } catch { $resourceVersionMessage = $_.Exception.Message }
+try { $resourceVersion = Get-InstalledResourceVersion $repo $path }
+catch [IO.FileNotFoundException] {
+    $resourceToolsMissing = $true
+    $resourceVersionMessage = $_.Exception.Message
+}
+catch { $resourceVersionMessage = $_.Exception.Message }
 $bridgeStatus = Get-DesktopBridgeStatus $path $install
 $bridge = @(Get-DesktopBridgeInventory $path $install $repo $bridgeStatus)
 $plugins = $null
@@ -51,6 +57,6 @@ try {
 } catch { $pluginMessage = $_.Exception.Message }
 $instances = @(Get-Process Arknights -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq (Join-Path $path 'Arknights.exe') })
 [ordered]@{ found=$true; path=$path; version=$version; versionMessage=$versionMessage; resourceVersion=$resourceVersion; resourceVersionMessage=$resourceVersionMessage; source=$source;
-    bridgeStatus=$bridgeStatus; bridge=$bridge; running=($instances.Count -gt 0);
+    resourceToolsMissing=$resourceToolsMissing; bridgeStatus=$bridgeStatus; bridge=$bridge; running=($instances.Count -gt 0);
     pid=if ($instances.Count -eq 1) { $instances[0].Id } else { $null };
     configuredPlugins=$plugins; pluginMessage=$pluginMessage } | ConvertTo-Json -Depth 8

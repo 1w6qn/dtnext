@@ -25,6 +25,8 @@ struct Client {
     version_message: Option<String>,
     resource_version: Option<String>,
     resource_version_message: Option<String>,
+    #[serde(default)]
+    resource_tools_missing: bool,
     bridge_status: Bridge,
     running: bool,
     pid: Option<u32>,
@@ -146,6 +148,7 @@ enum Next {
     Remote,
     Detect,
     PickGame,
+    Maintenance,
     SaveLibrary,
     PickResources,
     ClientStatus,
@@ -465,6 +468,15 @@ impl Desktop {
                         .unwrap_or_else(|| "无法识别客户端版本。".into()),
                 );
             };
+            if client.resource_tools_missing && self.service.is_none() {
+                return (
+                    Next::Maintenance,
+                    "前往项目维护",
+                    client.resource_version_message.clone().unwrap_or_else(|| {
+                        "缺少服务端或配套资源打包器。".into()
+                    }),
+                );
+            }
             let release = self.releases.get(self.selected);
             let selected_compatible = release.is_some_and(|r| {
                 &r.client == version
@@ -487,10 +499,10 @@ impl Desktop {
                 }
                 let Some(assets) = &client.resource_version else {
                     return (
-                        Next::PickGame,
+                        Next::Detect,
                         "重新检测游戏安装",
                         client.resource_version_message.clone().unwrap_or_else(|| {
-                            "无法读取已安装的游戏资源版本。请等待游戏更新完成，再到设置里重新检测。".into()
+                            "无法读取已安装的游戏资源版本。".into()
                         }),
                     );
                 };
@@ -648,6 +660,7 @@ impl Desktop {
             Next::ExistingServer => self.open_server_overview(cx),
             Next::Remote => self.run_remote_client(cx),
             Next::PickGame => self.open_game_settings(cx),
+            Next::Maintenance => self.navigate(crate::Page::Maintenance, cx),
             Next::SaveLibrary => self.open_save_overview(cx),
             Next::PickResources if self.automatic_resources(cx) => {
                 self.launch_pending(Guided::Preparing, cx);
@@ -722,11 +735,12 @@ impl Desktop {
         };
         let cached = local && self.launch.offline_available
             && matches!(next, Next::Play | Next::PlayMatched(_));
-        let offer_official = matches!(next, Next::PickResources | Next::StopService)
+        let offer_official = matches!(next, Next::Maintenance | Next::PickResources | Next::StopService)
             || (matches!(next, Next::PickGame) && self.connections.target != LaunchTarget::Official
                 && client.is_some_and(|c| c.bridge_status == Bridge::Clean));
-        let blocked = matches!(next, Next::PickGame | Next::PickResources | Next::SaveLibrary
-            | Next::StopService | Next::ExistingServer);
+        let blocked = matches!(next, Next::PickGame | Next::Maintenance | Next::PickResources
+            | Next::SaveLibrary | Next::StopService | Next::ExistingServer)
+            || matches!(next, Next::Detect) && client.is_some();
         let feedback = if active {
             let phase = if busy || self.launch.status.is_empty() { &self.tasks.status } else { &self.launch.status };
             if let Some((done, total)) = crate::visual::file_counts(phase) {
@@ -761,6 +775,10 @@ impl Desktop {
                     .min_h(px(44.)).min_w(px(140.))
                     .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx))),
             )
+            .when(matches!(next, Next::Maintenance), |row| row.child(
+                button("launch-redetect", "重新检测", false, !busy)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.inspect_client(cx))),
+            ))
             .when(cached, |row| row.child(
                 button("use-cached-game-resources", "使用已有资源启动", false, !busy)
                     .on_click(cx.listener(|ui, _, _, cx| ui.launch_with_local_release(cx))),
