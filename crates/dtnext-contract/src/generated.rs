@@ -23795,10 +23795,9 @@ pub mod response {
     }
 
     /// /medal/rewardMedal 的响应体（成功状态 200）。
-    pub fn medal_reward_medal_body(items: &[u8], push_message: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn medal_reward_medal_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
-            ("pushMessage", Part::Json(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
