@@ -268,10 +268,15 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
     let mut configs = BTreeMap::new();
     for source in &cfg.directory {
         let dir = relative(base, &source.source);
+        let entries = match fs::read_dir(&dir) {
+            Err(error) if source.optional && error.kind() == std::io::ErrorKind::NotFound => {
+                continue;
+            }
+            result => result
+                .with_context(|| format!("read resource source directory {}", dir.display()))?,
+        };
         let mut count = 0;
-        for entry in fs::read_dir(&dir)
-            .with_context(|| format!("read resource source directory {}", dir.display()))?
-        {
+        for entry in entries {
             let entry = entry?;
             let path = entry.path();
             if !entry.file_type()?.is_file()
@@ -291,7 +296,7 @@ fn stage_configs(update: &Update, stage: &Path, manifest: &mut Manifest) -> Resu
             }
             count += 1;
         }
-        if count == 0 {
+        if count == 0 && !source.optional {
             bail!("empty resource source directory: {}", dir.display());
         }
     }

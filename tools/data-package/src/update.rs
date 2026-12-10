@@ -79,6 +79,8 @@ struct JsonSource {
 struct DirectorySource {
     prefix: String,
     source: PathBuf,
+    #[serde(default)]
+    optional: bool,
 }
 
 fn relative(base: &Path, path: &Path) -> PathBuf {

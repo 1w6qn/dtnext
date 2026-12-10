@@ -27,6 +27,7 @@ source = "../data/shop"
 [[directory]]
 prefix = "gacha"
 source = "../data/gacha"
+optional = true
 
 [[directory]]
 prefix = "depot"

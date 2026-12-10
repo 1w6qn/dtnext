@@ -183,8 +183,7 @@ fn plain_text(value: &Value, out: &mut String) {
 
 fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> Result<String, RuleError> {
     let detail = tables
-        .details
-        .get(&pool.pool_id)
+        .effective_detail(&pool.pool_id)
         .ok_or_else(|| RuleError::internal("卡池缺少本池保障详情，不能使用通用池回退"))?;
     let mut text = String::new();
     if let Some(list) = detail.get("gachaObjList") {
@@ -246,6 +245,10 @@ pub(super) fn candidates(
     ) {
         return Ok(None);
     }
+    // 客户端的 SINGLE 池条目没有 UP 名单。已知目标之前不推进定向选调账本。
+    if pool.rule_type == "SINGLE" && tables.generated_details.contains_key(&pool.pool_id) {
+        return Ok(None);
+    }
     // 先验证 SINGLE 规则文本，不把详情污染或缺失解释成“本池没有保障”。
     let threshold = if pool.rule_type == "SINGLE" {
         Some(single_threshold(tables, pool)?)
@@ -267,8 +270,7 @@ pub(super) fn candidates(
         }
         if rank == SIX_STAR && ledger.known() && ledger.attain_sixes < pool.attain_rare_6_num {
             let detail = tables
-                .details
-                .get(&pool.pool_id)
+                .effective_detail(&pool.pool_id)
                 .ok_or_else(|| RuleError::internal("首六星保障缺少本池候选"))?;
             let all = valid_ids(package, avail_chars(detail, SIX_STAR), SIX_STAR);
             let mut owned: BTreeSet<String> = state
@@ -335,6 +337,9 @@ pub(super) fn finish(
         pool.rule_type.as_str(),
         "SINGLE" | "ATTAIN" | "CLASSIC_ATTAIN" | "LINKAGE"
     ) {
+        return Ok(());
+    }
+    if pool.rule_type == "SINGLE" && tables.generated_details.contains_key(&pool.pool_id) {
         return Ok(());
     }
     if now < 0 {

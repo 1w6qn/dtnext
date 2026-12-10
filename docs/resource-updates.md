@@ -112,6 +112,8 @@ schema 漂移的自动校验只能发现缺失和解析错误，不能证明所�
 
 这些资源并不全在 Excel 内。默认 `[[directory]]` 跟踪仓库 `data/shop`、`data/gacha`、`data/depot`、`data/crisis`、`data/crisisV2` 下的 JSON，文件变化会在下一次成功发布／启动后覆盖已有配置库对应行。它们仍是原有迁移或抓包来源，不能因为自动导入就视为最新官方全量数据。
 
+服务端加载内容包时自动补齐缺失的寻访详情，详情页和单抽、十连共用生成结果。已有本池快照优先。普通池沿用私服全角色兜底，中坚、活动与新人等池按内容包补齐已知候选、UP 和自选名单。其余候选按包内获取方式和中坚信物字段推导，基础概率采用 6★ 至 3★ 的 2%、8%、50%、40%。详情页会标明私服生成来源。定向选调缺少可确认的 UP 目标时，仍可按页面概率抽取，定向保障暂停。开放时间及可用券仍由原池配置校验。默认资源配置允许 `data/gacha` 缺失或为空。[PRTS 寻访规则 r430685](https://prts.wiki/w/寻访规则?oldid=430685)
+
 可将目录替换为自己的可信快照目录，或按文件指定 HTTP(S) 地址：
 
 ```toml
@@ -126,7 +128,7 @@ key = "gacha/gacha_detail_table.json"
 source = "../run/resource-snapshots/gacha_detail_table.json"
 ```
 
-支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。`shop/shop-schedule.json` 配置商店列表生成器与窗口投影。省略该文件时使用默认策略。提供文件时须指定 `version: 1` 和至少一个 `stores` 条目。资源发布与服务端加载使用[同一份排期定义](../crates/dtnext-data/src/shop_schedule.rs)。目录不存在、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
+支持配置库键 `shop/*.json`、`gacha/*.json`、`depot/*.json`、`crisis/*.json`、`crisisV2/*.json`。`shop/shop-schedule.json` 配置商店列表生成器与窗口投影。省略该文件时使用默认策略。提供文件时须指定 `version: 1` 和至少一个 `stores` 条目。资源发布与服务端加载使用[同一份排期定义](../crates/dtnext-data/src/shop_schedule.rs)。`[[directory]]` 可设置 `optional = true` 允许目录不存在或没有 JSON。必需目录缺失或没有 JSON、配置源重复、下载失败、JSON 无效或必需形状不符时整批不发布。单文件大小限制为 64 MiB。
 
 普通文件优先级为目录快照 < 官服同步 < 显式 `[[json]]`。卡池详情按池 ID 合并：开启官服同步或使用下方历史增量时，先继承上次已校验发布中的详情（优先于目录基线），再由本次官服响应更新当前开放池。因此卡池轮换后，上一轮抓到的详情不会丢失。不希望继承时，在 TOML 顶层设置 `preserve_gacha_history = false`；也可显式开启。非增量的 `[[json]]` 仍整表替换。响应信封的 `playerDataDelta` 不导入。
 

@@ -29,12 +29,10 @@
 //!   透传外部详情表里的官方规则文案（缺文案的池按参数补一条兜底）。
 //! - ATTAIN：首井计数 gacha.attain[poolId].attain6Count 在六星入队时推进，上限
 //!   DynMeta.attainRare6Num（官方「首次 6★ 必为下列干员之一」的计数位）。
-//! - 定选（SINGLE）：gacha.single[poolId].{singleEnsureCnt,singleEnsureUse,singleEnsureChar}；
-//!   150 抽必得第一名 UP 六星、300 抽必得第二名；提前抽到 UP 六星即清零重计。
+//! - 定向选调（SINGLE）：连续 150 抽未获得目标时，下一个六星保底命中，最多生效一次。
 //! - 自选池：按 DynMeta.rarityPickCharDict 校验字典、档位、人数及一次确认；
 //!   出货与详情共用 DynMeta.pickUpPerCharPercent / SpecialGachaPercentDict 的概率。
-//! - 详情：详情表按 character_table 过滤掉当前版本不存在的干员；缺详情的池回退到
-//!   「首个结构完整的详情」（仅 legacy 使用）；新请求缺该池详情时拒绝出货或返回详情。
+//! - 详情：使用本池快照，缺失时用内容包构造，详情展示和抽取共用候选及概率。
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -53,6 +51,8 @@ use crate::RuleError;
 
 #[path = "gacha_guarantee.rs"]
 mod guarantee;
+#[path = "gacha_generated_detail.rs"]
+mod generated_detail;
 
 /// 内容包内的寻访表名与根类名。
 pub const GACHA_TABLE: &str = "gacha_table";
@@ -371,6 +371,7 @@ pub struct GachaTables {
     details: Map<String, Value>,
     fallback: Option<Value>,
     all_operators: Option<Value>,
+    generated_details: HashMap<String, Value>,
     unavailable_roster_fallbacks: HashSet<String>,
 }
 
@@ -387,7 +388,7 @@ impl fmt::Debug for GachaTables {
 }
 
 impl GachaTables {
-    /// 从内容包读卡池配置；详情表从 detail_path 读（缺文件则只有回退能力）。
+    /// 从内容包读取卡池，按需加载详情快照。
     pub fn load(package: &Package, detail_path: Option<&Path>) -> Self {
         let detail = detail_path.and_then(|path| {
             let text = std::fs::read_to_string(path).ok()?;
@@ -396,8 +397,7 @@ impl GachaTables {
         Self::load_with_detail(package, detail.as_ref())
     }
 
-    /// 从内容包读卡池配置；`detail` 是 gacha_detail_table.json 的整个 root（`Some` 时取 ["details"]），
-    /// 缺省/null 则只保留回退能力（与 `load(package, None)` 一致）。
+    /// `detail` 是可选的 gacha_detail_table.json 根对象。缺少的池从内容包生成详情。
     pub fn load_with_detail(package: &Package, detail: Option<&Value>) -> Self {
         let mut pools: HashMap<String, PoolInfo> = HashMap::new();
         let mut selections = HashMap::new();
@@ -675,6 +675,26 @@ impl GachaTables {
             }
         }
         details.extend(kernel_fallbacks);
+        let mut generated_details = HashMap::new();
+        if let Some(base) = &all_operators {
+            for pool in pools.values() {
+                let pool_id = &pool.pool_id;
+                if details.contains_key(pool_id)
+                    || unavailable_roster_fallbacks.contains(pool_id)
+                    || (pool.rule_type == "NORMAL" && allows_roster_fallback(pool, &selections))
+                {
+                    continue;
+                }
+                if let Some(detail) = generated_detail::from_package(
+                    package,
+                    pool,
+                    base,
+                    selections.get(pool_id).map(Vec::as_slice),
+                ) {
+                    generated_details.insert(pool_id.clone(), detail);
+                }
+            }
+        }
         Self {
             pools,
             free,
@@ -685,6 +705,7 @@ impl GachaTables {
             details,
             fallback,
             all_operators,
+            generated_details,
             unavailable_roster_fallbacks,
         }
     }
@@ -757,19 +778,20 @@ impl GachaTables {
         self.details.get(pool_id).or(self.fallback.as_ref())
     }
 
-    /// 普通池缺详情时使用明确标识的私服候选；专属规则仍要求本池数据。
+    /// 抽取、保障和详情共用本池的有效配置。
     fn effective_detail(&self, pool_id: &str) -> Option<&Value> {
         if self.unavailable_roster_fallbacks.contains(pool_id) {
             return None;
         }
-        self.details.get(pool_id).or_else(|| {
-            let pool = self.pools.get(pool_id)?;
-            if allows_roster_fallback(pool, &self.selections) {
-                self.all_operators.as_ref()
-            } else {
-                None
-            }
-        })
+        self.details
+            .get(pool_id)
+            .or_else(|| self.generated_details.get(pool_id))
+            .or_else(|| {
+                let pool = self.pools.get(pool_id)?;
+                allows_roster_fallback(pool, &self.selections)
+                    .then_some(self.all_operators.as_ref())
+                    .flatten()
+            })
     }
 
     /// 考虑玩家自选 UP 后某稀有度的候选列表（getPoolDetail 与抽卡共用）。
@@ -988,6 +1010,7 @@ fn all_operator_detail(package: &Package) -> Option<Value> {
         "gachaObjList": [
             {"gachaObject": "TEXT", "type": 0, "imageType": 0, "param": "全角色兜底池（私服）"},
             {"gachaObject": "TEXT", "type": 4, "imageType": 0, "param": "本期详情缺失，按下方的私服概率抽取，同星级等概率，无 UP。"},
+            {"gachaObject": "AVAIL_CHAR", "type": 0, "imageType": 0, "param": null},
         ],
     }))
 }
@@ -1075,7 +1098,7 @@ pub fn char_exists(package: &Package, char_id: &str) -> bool {
 pub fn char_rarity(package: &Package, char_id: &str) -> Option<i64> {
     package
         .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
-        .and_then(|record| record.i64("Rarity"))
+        .map(|record| record.i64("Rarity").unwrap_or(0))
 }
 
 /// JSON 字符串数组 → Vec<String>（忽略非字符串项）。
@@ -1200,8 +1223,7 @@ fn selected_up(tables: &GachaTables, state: &mut PlayerState, pool: &PoolInfo) -
 
 fn static_up_list(tables: &GachaTables, pool_id: &str, rank: i64) -> Vec<String> {
     tables
-        .details
-        .get(pool_id)
+        .effective_detail(pool_id)
         .and_then(|detail| per_char_entry(detail, rank))
         .map(|entry| string_list(entry.get("charIdList")))
         .unwrap_or_default()
@@ -2881,7 +2903,10 @@ pub fn pool_detail(
         .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
-    ensure_pool_rule_detail(&pool, &mut out);
+    let generated = tables.generated_details.contains_key(pool_id);
+    if !generated || pool.rule_type != "LINKAGE" || per_char_entry(detail, SIX_STAR).is_some() {
+        ensure_pool_rule_detail(&pool, &mut out);
+    }
     if pool.rule_type == "FESCLASSIC" {
         if let Some(ranks) = tables.selections.get(pool_id) {
             ensure_kernel_selection_display(&mut out, ranks);
@@ -2890,7 +2915,9 @@ pub fn pool_detail(
     let object = out
         .as_object_mut()
         .ok_or_else(|| RuleError::internal("卡池详情格式异常"))?;
-    if pool.rule_type == "BACKFLOW" {
+    if pool.rule_type == "BACKFLOW"
+        || (generated && pool.rule_type == "SPECIAL" && tables.selections.contains_key(pool_id))
+    {
         if let Some(rows) = object.get_mut("availCharInfo")
             .and_then(|info| info.get_mut("perAvailList"))
             .and_then(Value::as_array_mut)
