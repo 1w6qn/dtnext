@@ -63,6 +63,9 @@ use crate::{GrantedItem, RuleError};
 
 pub mod continuous;
 pub mod drop_patterns;
+pub mod report;
+
+use report::{battle_stats_payload, merge_activity_battle_stats, report_fields};
 
 pub use obsidian::{BattleEdition as ObsidianEdition, BattleEntry as ObsidianBattleEntry};
 
@@ -1792,7 +1795,7 @@ fn battle_start_checked(
     if deferred_ap && !continuous::debit_ap(state, now, ap_debit)? {
         return Ok(rejected);
     }
-    let login_time = crate::tower::login_time_of(state);
+    let login_time = crate::battle::report::login_time_of(state);
     apply_start(
         state,
         &StartWrites {
@@ -1934,85 +1937,6 @@ pub(crate) fn write_dex_enemy(
     Ok(())
 }
 
-/// 从解密后的战报里读战斗号 / 结算状态 / 击杀数。
-pub(crate) fn report_fields(report: &Value) -> (String, i64, i64) {
-    let battle_id = report
-        .get("battleId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let complete_state = report
-        .get("completeState")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    // checkKilledCnt 是校验标志（真实战报中击杀 41 时仍为 1），不是击杀数量。
-    let kills = report
-        .get("killCnt")
-        .and_then(Value::as_i64)
-        .or_else(|| {
-            report
-                .get("battleData")
-                .and_then(|value| value.get("stats"))
-                .and_then(|value| value.get("killedEnemiesCnt"))
-                .and_then(Value::as_i64)
-        })
-        .unwrap_or(0)
-        .max(0);
-    (battle_id, complete_state, kills)
-}
-
-/// 从解密后的战报里取三路战斗统计（enemyStats 数组 / extraBattleInfo 对象 / totalHeal）。
-fn battle_stats_payload(report: &Value) -> (Value, Value, i64) {
-    let stats = report
-        .get("battleData")
-        .and_then(|value| value.get("stats"));
-    let enemy_stats = stats
-        .and_then(|value| value.get("enemyStats"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let extra_info = stats
-        .and_then(|value| value.get("extraBattleInfo"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    // totalHeal：活动累计治疗量勋章（ActivityBattleHeal）用；缺字段按 0 计。
-    let total_heal = stats
-        .and_then(|value| value.get("totalHeal"))
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    (enemy_stats, extra_info, total_heal)
-}
-
-pub(crate) fn merge_activity_battle_stats(report: &mut Value, battle_data: Option<&Value>) {
-    let outer = battle_data.and_then(|data| data.get("stats"));
-    let inner = report.pointer("/battleData/stats");
-    let mut stats = serde_json::Map::new();
-    for log in [outer, inner]
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object)
-    {
-        for (key, value) in log {
-            let decoded = match value {
-                Value::Null => None,
-                Value::String(text) => {
-                    Some(dtnext_json::from_str(text).unwrap_or_else(|_| value.clone()))
-                }
-                _ => Some(value.clone()),
-            };
-            if let Some(value) = decoded.filter(|value| !value.is_null()) {
-                stats.insert(key.clone(), value);
-            }
-        }
-    }
-    if !stats.is_empty() && report.is_object() {
-        if !report.get("battleData").is_some_and(Value::is_object) {
-            report["battleData"] = json!({});
-        }
-        report["battleData"]["stats"] = Value::Object(stats);
-    }
-}
-
 /// 普通关卡解密战报并按开战凭证结算。活动条件还会读取请求附带的战斗统计。
 pub fn battle_finish(
     state: &mut PlayerState,
@@ -2083,8 +2007,8 @@ fn battle_finish_checked(
     let login_time = pending
         .get("loginTime")
         .and_then(Value::as_i64)
-        .unwrap_or_else(|| crate::tower::login_time_of(state));
-    let mut report = crate::tower::decrypt_battle_data(data, login_time)
+        .unwrap_or_else(|| crate::battle::report::login_time_of(state));
+    let mut report = crate::battle::report::decrypt_battle_data(data, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let (battle_id, mut complete_state, kills) = report_fields(&report);
     if battle_id.is_empty() || battle_id != pending_battle {

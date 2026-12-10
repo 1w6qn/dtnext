@@ -1,5 +1,5 @@
 use super::*;
-use super::battle_support::{resolve_battle_assist, start_battle_assist};
+use super::battle_support::{finish_battle_reply, resolve_battle_assist, resolve_legacy_battle_assist};
 
 pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
@@ -111,14 +111,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 reply,
             })
             .await;
-            if matches!(&out, Some(Ok(_)))
-                && social::social_drain(&state, &uid, now)
-                    .await
-                    .is_err()
-            {
-                tracing::warn!(uid, "quest assist credit delivery deferred");
-            }
-            Ok(shard_reply(out, endpoint.status))
+            Ok(finish_battle_reply(&state, &uid, now, out, endpoint.status, "quest").await)
         }
         Handler::CharBuildAddonBattleStart => {
             let Some(req) =
@@ -198,21 +191,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             };
             let now = clock.server_time_seconds();
             let uid_for_shard = uid.clone();
-            let provider_uid = ["uid", "friendId"].into_iter()
-                .filter_map(|key| req.assist_friend.get(key))
-                .find_map(|value| value.as_str().filter(|text| !text.is_empty()).map(str::to_string)
-                    .or_else(|| value.as_u64().map(|id| id.to_string())));
-            if let Some(provider) = provider_uid.as_ref() {
-                if provider == &uid { return Ok(bad_request()); }
-                if let Err(response) =
-                    social::social_profiles(&state, std::slice::from_ref(provider)).await
-                {
-                    return Ok(response);
-                }
-            }
-            let provider_is_friend = provider_uid.as_ref()
-                .is_some_and(|provider| state.social().read(|social| social.has_friend(&uid, provider)));
-            let assist_friend = start_battle_assist(&req.assist_friend);
+            let assist = match resolve_legacy_battle_assist(&state, &uid, &req.assist_friend).await {
+                Ok(assist) => assist,
+                Err(response) => return Ok(response),
+            };
             let is_replay = req.is_replay.unwrap_or(false);
             let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleStart {
                 uid: uid_for_shard,
@@ -220,9 +202,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 stage_id: req.stage_id,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
-                assist_friend,
-                provider_uid,
-                provider_is_friend,
+                assist_friend: assist.assist_friend,
+                provider_uid: assist.provider_uid,
+                provider_is_friend: assist.provider_is_friend,
                 is_replay,
                 reply,
             })
@@ -244,14 +226,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 reply,
             })
             .await;
-            if matches!(&out, Some(Ok(_)))
-                && social::social_drain(&state, &uid, now)
-                    .await
-                    .is_err()
-            {
-                tracing::warn!(uid, "campaign assist credit delivery deferred");
-            }
-            Ok(shard_reply(out, endpoint.status))
+            Ok(finish_battle_reply(&state, &uid, now, out, endpoint.status, "campaign").await)
         }
         Handler::TrainingGroundBattleStart => {
             let Some(req) =

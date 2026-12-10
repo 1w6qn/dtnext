@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use self::content::{rows, season, seasons, strings, wave_rewards, Season};
 use crate::battle::{
-    default_stage_state, merge_activity_battle_stats, read_stage_entry, report_fields,
+    default_stage_state, read_stage_entry,
     resolve_stage_at, stage_conditions_satisfied, write_stage_entry, STAGE_TABLE,
     STAGE_VALID_INFO_CONTAINER,
 };
@@ -19,7 +19,9 @@ use crate::medal_progress::{record_battle_stats, stat_number, BattleMedalStats};
 use crate::mission::{
     record_boss_rush_battle, refresh_boss_rush_missions, BossRushBattleMissionCtx,
 };
-use crate::tower::{decrypt_battle_data, login_time_of};
+use crate::battle::report::{
+    decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
+};
 use crate::{quest, GrantedItem, RuleError};
 
 const TYPE: &str = "BOSS_RUSH";

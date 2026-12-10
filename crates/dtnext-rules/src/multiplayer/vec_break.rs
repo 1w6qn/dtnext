@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::battle::{
-    default_stage_state, merge_activity_battle_stats, report_fields, resolve_stage_at,
+    default_stage_state, resolve_stage_at,
     stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -19,7 +19,9 @@ use crate::medal_progress::{
     record_battle_stats, settle_activity_medal_group, settle_ungrouped_activity_medals,
     stat_number, BattleMedalStats,
 };
-use crate::tower::{decrypt_battle_data, login_time_of};
+use crate::battle::report::{
+    decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
+};
 use crate::RuleError;
 
 const EXT: &str = "vecBreak";

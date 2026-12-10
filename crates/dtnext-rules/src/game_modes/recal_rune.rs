@@ -416,7 +416,7 @@ pub fn battle_finish(
         .map(str::trim)
         .filter(|payload| !payload.is_empty())
         .ok_or_else(|| RuleError::bad_request("战斗数据缺失：重建符文结算需要 data"))?;
-    let value = crate::tower::decrypt_battle_data(payload, login_time)
+    let value = crate::battle::report::decrypt_battle_data(payload, login_time)
         .map_err(|_| RuleError::bad_request("战斗数据解密失败：载荷格式非法"))?;
     let complete_state = num_i64(value.get("completeState"));
     let hp = num_i64(

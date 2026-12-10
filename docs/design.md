@@ -93,6 +93,8 @@
 
 普通关卡、剿灭和悖论模拟的结算用分区结果一并恢复战斗回执、勋章和模组进度。普通关卡开战和结算的 196、197 仅用作分区载荷中的操作号。旧版普通关卡可能先写含计数的分区结果（op265），紧接着又写同一个计数增量（op210）。未被检查点覆盖的这对日志会以 `overlapping quest medal WAL` 报错。升级前可用仍在运行的旧进程落盘当前正确状态。如果只剩这对待重放记录，应保留日志并从可信存档恢复，旧版重放也会把计数多加一次。剿灭的突破奖励、委托领奖和扫荡在候选状态中结算，启用持久化时，分片在 WAL 追加成功后才发布。见[普通关卡结算](../crates/dtnext-shard/src/quest_battle.rs)和[恢复入口](../crates/dtnext-shard/src/replay.rs)。
 
+战斗的共用部分按职责集中：[战报解析与统计投影](../crates/dtnext-rules/src/combat/battle/report.rs) 归规则层，[普通关卡事务](../crates/dtnext-shard/src/quest_battle.rs) 和 [战役、密录、回放及训练接线](../crates/dtnext-shard/src/combat.rs) 归分片，[战斗请求辅助](../crates/dtnext-net/src/server/handlers/battle_support.rs) 归接入层。共用解析和回包不合并各玩法的开战条件、失败返还、奖励或重放记录。
+
 ## 9. 规则层
 
 规则源码按领域分组：`activities` 放限时活动及其专属状态，`multiplayer` 放多人玩法与协作规则，`game_modes` 放危机合约、演算等独立模式。常驻规则分为 `base`（基建）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）、`account`（玩家、干员及社交）。集成战略继续沿用 `rlv2` 的主题目录，共用基础模块留在 crate 根。目录负责组织实现；`lib.rs` 保留原公开路径，分片、重放与外部调用无需改用新路径。

@@ -14,7 +14,7 @@ use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::medal_progress::{self, BattleMedalStats};
-use crate::tower::{decrypt_battle_data, login_time_of};
+use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::RuleError;
 
 use content::{cups, rows, stage_open, Cup, TYPE};
@@ -246,7 +246,7 @@ pub fn finish(
     let stage = cup
         .stage(&battle.stage)
         .ok_or_else(|| RuleError::internal("阵地足球对局缺少关卡配置"))?;
-    let (_, rank, _) = battle::report_fields(&report);
+    let (_, rank, _) = battle::report::report_fields(&report);
     let aborted = ["interrupt", "giveUp"].into_iter().any(|key| {
         report[key].as_bool() == Some(true) || integer(&report[key]).is_some_and(|flag| flag != 0)
     });

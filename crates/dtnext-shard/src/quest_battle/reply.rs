@@ -1,4 +1,5 @@
 use super::*;
+use crate::combat::FinishFields;
 use crate::activities::{
     push,
     side_story::{act24side, act29side, act35side, act36side, act38side, act44side, act46side, act55side},
@@ -49,24 +50,20 @@ impl ShardWorker {
             let regular = Self::granted_items_json(&outcome.act24side.regular)?;
             let first = Self::granted_items_json(&outcome.act24side.first)?;
             let meal = Self::granted_items_json(&outcome.act24side.meal)?;
-            let ticket_refund = outcome
-                .item_return
-                .as_ref()
-                .map(|item| serde_json::to_vec(&[item.to_json()]))
-                .transpose()
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let fields = FinishFields::encode(&outcome)?;
+            let ticket_refund = FinishFields::item_return(&outcome)?;
             return Self::tower_bytes(response::act24side_battle_finish_body(
                 outcome.result,
                 outcome.ap_fail_return,
                 ticket_refund.as_deref(),
-                &serde_json::to_vec(&outcome.exp_scale).unwrap_or_default(),
-                &serde_json::to_vec(&outcome.gold_scale).unwrap_or_default(),
-                &Self::granted_items_json(&outcome.rewards)?,
-                &Self::granted_items_json(&outcome.first_rewards)?,
-                &serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default(),
-                &Self::granted_items_json(&outcome.unusual_rewards)?,
-                &Self::granted_items_json(&outcome.additional_rewards)?,
-                &Self::granted_items_json(&outcome.furniture_rewards)?,
+                &fields.exp_scale,
+                &fields.gold_scale,
+                &fields.rewards,
+                &fields.first_rewards,
+                &fields.unlock_stages,
+                &fields.unusual_rewards,
+                &fields.additional_rewards,
+                &fields.furniture_rewards,
                 b"[]",
                 false,
                 b"[]",
@@ -167,27 +164,20 @@ impl ShardWorker {
         push_message: Option<&[u8]>,
         part: &str,
     ) -> Result<Vec<u8>, ShardError> {
-        let exp_scale = serde_json::to_vec(&outcome.exp_scale).unwrap_or_default();
-        let gold_scale = serde_json::to_vec(&outcome.gold_scale).unwrap_or_default();
-        let unlock_stages = serde_json::to_vec(&outcome.unlock_stages).unwrap_or_default();
-        let ticket_refund = outcome
-            .item_return
-            .as_ref()
-            .map(|item| serde_json::to_vec(&[item.to_json()]))
-            .transpose()
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let fields = FinishFields::encode(outcome)?;
+        let ticket_refund = FinishFields::item_return(outcome)?;
         Ok(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
             ticket_refund.as_deref(),
-            &exp_scale,
-            &gold_scale,
-            &Self::granted_items_json(&outcome.rewards)?,
-            &Self::granted_items_json(&outcome.first_rewards)?,
-            &unlock_stages,
-            &Self::granted_items_json(&outcome.unusual_rewards)?,
-            &Self::granted_items_json(&outcome.additional_rewards)?,
-            &Self::granted_items_json(&outcome.furniture_rewards)?,
+            &fields.exp_scale,
+            &fields.gold_scale,
+            &fields.rewards,
+            &fields.first_rewards,
+            &fields.unlock_stages,
+            &fields.unusual_rewards,
+            &fields.additional_rewards,
+            &fields.furniture_rewards,
             b"[]",
             false,
             b"[]",

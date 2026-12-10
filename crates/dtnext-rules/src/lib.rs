@@ -318,16 +318,17 @@ pub use sync_refresh::{refresh_sync, SyncRefresh};
 pub use template_trap::{set_trap_squad, TrapSquadOutcome};
 pub use tower::{
     battle_finish, battle_start, choose_sub_god_card, create_game, init_card,
-    init_game, init_god_card, layer_reward, login_time_of, recruit,
+    init_game, init_god_card, layer_reward, recruit,
     refresh_period as tower_refresh_period, season_mission_award, settle_game, sweep_game,
     tower_seed, BattleFinishOutcome, SweepReward, TallyDrop, TowerSettleOutcome, TowerSlot,
     TowerSweepOutcome, TrapInfo,
 };
+pub use battle::report::{decrypt_is_cheat, login_time_of};
 pub use training_ground::{
     battle_finish as training_ground_battle_finish,
     battle_finish_replay as training_ground_battle_finish_replay,
     battle_start as training_ground_battle_start,
-    battle_start_replay as training_ground_battle_start_replay, decrypt_is_cheat,
+    battle_start_replay as training_ground_battle_start_replay,
     TrainingCampStage, TrainingGroundFinish, TrainingGroundStart, TrainingGroundTables,
     CLEARED_STATE as TRAINING_GROUND_CLEARED_STATE, PARTITION as TRAINING_GROUND_PARTITION,
     PENDING_BATTLE as TRAINING_GROUND_PENDING_BATTLE,

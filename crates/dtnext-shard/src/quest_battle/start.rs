@@ -40,7 +40,7 @@ impl ShardWorker {
         let stale_assist = native_assist.is_some_and(|assist| assist.stale);
         if act24_id.is_none() {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let login_time = dtnext_rules::tower::login_time_of(&mut player.player);
+            let login_time = dtnext_rules::login_time_of(&mut player.player);
             if let Some(pending) =
                 dtnext_rules::ext::ext_get(&mut player.player, &["battle", "pendingBattle"]).filter(
                     |pending| {

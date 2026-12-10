@@ -358,7 +358,7 @@ fn start(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
         }
     }
     let id = battle_uuid(ctx, node);
-    let login_time = crate::tower::login_time_of(ctx.player);
+    let login_time = crate::battle::report::login_time_of(ctx.player);
     let response = if monthly {
         json!({"battleId": id, "extraRunes": runes})
     } else {
@@ -377,10 +377,10 @@ fn finish(ctx: &mut Context<'_>, req: &Value, monthly: bool) -> Result<Value> {
     let login_time = pending["loginTime"]
         .as_i64()
         .or_else(|| ctx.private["lastBattle"]["loginTime"].as_i64())
-        .unwrap_or_else(|| crate::tower::login_time_of(ctx.player));
-    let report = crate::tower::decrypt_battle_data(encoded, login_time)
+        .unwrap_or_else(|| crate::battle::report::login_time_of(ctx.player));
+    let report = crate::battle::report::decrypt_battle_data(encoded, login_time)
         .map_err(|_| anyhow::anyhow!("沙洲遗闻战报解密失败"))?;
-    let (id, complete, kills) = crate::battle::report_fields(&report);
+    let (id, complete, kills) = crate::battle::report::report_fields(&report);
     ensure!(!id.is_empty(), "沙洲遗闻战报缺少战斗编号");
     if ctx.private["lastBattle"]["id"] == id
         && flag(&ctx.private["lastBattle"]["monthly"]) == monthly

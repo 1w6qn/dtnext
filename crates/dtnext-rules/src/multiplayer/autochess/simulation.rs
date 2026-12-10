@@ -1589,7 +1589,7 @@ pub fn http_command(
                 return Ok(json!({"result": 1, "battleId": ""}));
             }
             if run.login_time.is_none() && run.phase != Phase::Finished {
-                run.login_time = Some(crate::tower::login_time_of(state));
+                run.login_time = Some(crate::battle::report::login_time_of(state));
                 run.save(state)?;
             }
             Ok(json!({"result": 0, "battleId": run.battle_id}))
@@ -1645,7 +1645,7 @@ fn validate_finish_report(run: &Run, args: &Value) -> Result<(), RuleError> {
     let login_time = run
         .login_time
         .ok_or_else(|| RuleError::bad_request("卫戍协议战斗尚未开始"))?;
-    let report = crate::tower::decrypt_battle_data(text(args, "data"), login_time)
+    let report = crate::battle::report::decrypt_battle_data(text(args, "data"), login_time)
         .map_err(|_| RuleError::bad_request("卫戍协议战报解密失败"))?;
     if report["battleId"].as_str() != Some(&run.battle_id)
         || args
