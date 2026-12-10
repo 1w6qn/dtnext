@@ -2,6 +2,7 @@ pub mod appearance;
 mod boss;
 pub mod chess_pool;
 pub mod data;
+mod device;
 mod economy;
 mod effects;
 pub mod hidden_boss;
