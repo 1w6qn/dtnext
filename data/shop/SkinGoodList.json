@@ -2191,21 +2191,6 @@
 			"currencyUnit": "DIAMOND"
 		},
 		{
-			"charId": "char_225_haak",
-			"skinName": "妙手玄心",
-			"discount": 0,
-			"skinId": "char_225_haak@nian#5",
-			"goodId": "SS_char_225_haak@nian#5",
-			"originPrice": 18,
-			"endDateTime": -1,
-			"desc1": null,
-			"desc2": null,
-			"startDateTime": -1,
-			"price": 18,
-			"slotId": 42,
-			"currencyUnit": "DIAMOND"
-		},
-		{
 			"charId": "char_451_robin",
 			"skinName": "原野的馈赠",
 			"discount": 0,
