@@ -175,7 +175,6 @@ pub(super) fn team_status(view: &Value, legacy_season: bool) -> io::Result<Frame
 pub(super) enum BattleProjection<'a> {
     Initial,
     Phase,
-    PauseExit,
     Preparation,
     OwnPreparation,
     Position(&'a [ChessPosition]),
@@ -529,10 +528,6 @@ pub(super) fn battle_status(
     legacy_season: bool,
 ) -> io::Result<Frame> {
     let phase = scene_phase(view)?;
-    let pause_exit = matches!(kind, BattleProjection::PauseExit);
-    if pause_exit && (phase != ScenePhase::Pause || view["cooperative"] == true || legacy_season) {
-        return Err(io::Error::other("pause exit requires a paused Regulation solo scene"));
-    }
     let seats = seat_views(view);
     let coop = view["cooperative"] == true;
     let own = number(view, "seat") as usize;
@@ -842,10 +837,7 @@ pub(super) fn battle_status(
     }
     let scene = SceneStatus {
         observer_index: view["observer"].as_i64().unwrap_or(-1) as i8,
-        // On the departing connection only, SETTLE runs the native GameSettle
-        // exit task. PAUSE runs the resume dialog and is for the next join.
-        // Keep the paused snapshot and omit settle data: no result was earned.
-        phase: if pause_exit { ScenePhase::Settle } else { phase },
+        phase,
         round,
         deadline: number(view, "deadline"),
         players: &runtime,
@@ -861,7 +853,7 @@ pub(super) fn battle_status(
         settle: (phase == ScenePhase::Settle).then_some(&settle),
         ..SceneStatus::default()
     };
-    if matches!(kind, BattleProjection::Phase | BattleProjection::PauseExit) {
+    if matches!(kind, BattleProjection::Phase) {
         return Ok(frame(
             codec::message_id::BATTLE_CHANGE_STATUS_DN,
             scene.encode(legacy_season)?,

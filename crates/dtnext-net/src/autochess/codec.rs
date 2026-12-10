@@ -22,6 +22,7 @@ pub mod message_id {
     pub const JOIN_UP: u32 = 5;
     pub const JOIN_DN: u32 = 6;
     pub const BATTLE_QUIT_UP: u32 = 105;
+    pub const BATTLE_PLAYER_KICK_DN: u32 = 110;
     pub const BATTLE_ALL_STATE_SYNC_DN: u32 = 300;
     pub const BATTLE_CHANGE_STATUS_DN: u32 = 302;
     pub const BATTLE_LOADING_READY_UP: u32 = 303;

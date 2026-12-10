@@ -27,6 +27,8 @@ pub(super) fn room_seat(player_index: u8, legacy_season: bool) -> i64 {
     else { i64::from(player_index) - 1 }
 }
 
+pub(super) const SCENE_END_QUIT: u8 = 7;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ScenePhase {
