@@ -1,7 +1,6 @@
 //! 大厅界面预设：按原生 UpdateFlag 隔离字段组，先校验再写入。
 //!
-//! 实时处理与 WAL 重放共用这些规则。编辑非当前预设只修改预设；切换当前
-//! 预设时才完整校验并应用外观。玩家拥有记录不会由本模块隐式创建。
+//! 编辑非当前预设只修改预设；切换当前预设时才完整校验并应用外观。
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -409,6 +408,50 @@ pub fn set_preset_random(
         set_current(state, package, preset_id)?;
     }
     state.set_value(&["charRotation", "presetRandomized"], Value::Bool(enabled))?;
+    Ok(())
+}
+
+/// PC 2.8.01 用当前预设初始化场景、主题和助理编辑页。
+pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> Result<(), RuleError> {
+    if state.object_len(&["charRotation", "preset"]).unwrap_or(0) > 0 {
+        return Ok(());
+    }
+    let (Some(background), Some(theme), Some(char_id), Some(skin_id)) = (
+        state.get_str(&["background", "selected"]),
+        state.get_str(&["homeTheme", "selected"]),
+        state.get_str(&["status", "secretary"]),
+        state.get_str(&["status", "secretarySkinId"]),
+    ) else {
+        return Ok(());
+    };
+    if validate_background(state, package, &background).is_err()
+        || validate_theme(state, package, &theme).is_err()
+        || validate_owned_appearance(state, package, &char_id, &skin_id).is_err()
+    {
+        return Ok(());
+    }
+    let Ok(mut rotation) = rotation_value(state) else {
+        return Ok(());
+    };
+    let Ok(presets) = preset_map(&mut rotation) else {
+        return Ok(());
+    };
+    let name = game_consts(package)
+        .and_then(|data| const_string(data, "DefaultCrpresetName"))
+        .unwrap_or_else(|_| DEFAULT_PRESET_NAME.to_owned());
+    let skin_sp = state.get(&["status", "secretarySkinSp"])
+        .and_then(|value| bool_value(&value, "secretarySkinSp").ok())
+        .unwrap_or(false);
+    let slots = json!([{ "charId": char_id, "skinId": skin_id, "skinSp": skin_sp }]);
+    presets.insert(
+        "1".into(),
+        json!({ "name": name, "background": background, "homeTheme": theme, "slots": slots }),
+    );
+    rotation["current"] = json!("1");
+    if rotation.get("presetRandomized").is_none() {
+        rotation["presetRandomized"] = Value::Bool(false);
+    }
+    state.set_value(&["charRotation"], rotation)?;
     Ok(())
 }
 
