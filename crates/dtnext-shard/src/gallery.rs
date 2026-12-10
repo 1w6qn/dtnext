@@ -1,30 +1,55 @@
 //! 形艺特辑：候选态校验与编码完成后写版本化分区收据，再发布状态。
 use super::*;
+use crate::player_ops::gallery::GalleryUpdate;
+use dtnext_rules::gallery;
 use serde_json::{json, Value};
 
 impl ShardWorker {
-    pub(super) fn gallery_command(
+    pub(super) fn gallery_update(
         &mut self,
         uid: &str,
         now: i64,
-        action: &str,
-        args: &Value,
-        thumbnail: Option<String>,
+        update: GalleryUpdate,
+    ) -> ShardResult {
+        self.gallery_response(uid, now, |state, package| {
+            let package = package
+                .ok_or_else(|| RuleError::internal("内容包未加载，无法处理形艺特辑"))?;
+            gallery::initialize(state)?;
+            let result = match update {
+                GalleryUpdate::FirstRewards => gallery::first_rewards(state, package, now)?,
+                GalleryUpdate::ChangeSquad { squad } => {
+                    gallery::change_squad(state, package, now, squad.as_deref())?
+                }
+                GalleryUpdate::CollectionRewards { set_id, mission_id } => {
+                    gallery::collection_rewards(
+                        state, package, now, set_id.as_deref(), mission_id.as_deref(),
+                    )?
+                }
+                GalleryUpdate::SaveMagazine { magazine, thumbnail } => {
+                    let id = gallery::save_magazine(state, package, now, &magazine)?;
+                    save_thumbnail(state, id, thumbnail)?;
+                    json!({})
+                }
+            };
+            Ok(result)
+        })
+    }
+
+    pub(super) fn gallery_thumbnail_urls(
+        &mut self,
+        uid: &str,
+        now: i64,
+        id_list: Option<Vec<String>>,
         origin: &str,
     ) -> ShardResult {
-        let state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(state, self.resources.package.clone());
-        let mut result = if action == "getThumbnailUrl" {
-            let ids = args
-                .get("idList")
-                .and_then(Value::as_array)
-                .filter(|ids| ids.len() <= 100 && ids.iter().all(Value::is_string))
-                .ok_or_else(|| ShardError::from(RuleError::bad_request("无效的杂志页列表")))?;
+        self.gallery_response(uid, now, |state, _| {
+            let ids = id_list
+                .filter(|ids| ids.len() <= 100)
+                .ok_or_else(|| RuleError::bad_request("无效的杂志页列表"))?;
             let mut urls = Vec::with_capacity(ids.len());
-            for id in ids {
-                let id = id.as_str().expect("validated id");
-                let leaf = staged.player.get(&["gallery", "leafMap", id]);
-                let image = staged.player.get(&["dnExt", "galleryThumbnails", id]);
+            for id in &ids {
+                let leaf = state.get(&["gallery", "leafMap", id]);
+                let image = state.get(&["dnExt", "galleryThumbnails", id]);
                 let version = leaf
                     .as_ref()
                     .and_then(|leaf| leaf.get("version"))
@@ -51,49 +76,19 @@ impl ShardWorker {
                     },
                 );
             }
-            json!({"url":urls})
-        } else {
-            dtnext_rules::gallery::execute(
-                &mut staged.player,
-                self.resources.package.as_deref(),
-                now,
-                action,
-                args,
-            )
-            .map_err(ShardError::from)?
-        };
-        if action == "saveDiyMagazineV1" || action == "saveDiyMagazineV2" {
-            let id = args
-                .get("magazine")
-                .and_then(|v| v.get("leafId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| ShardError::from(RuleError::bad_request("缺少杂志页 ID")))?;
-            let leaf = staged
-                .player
-                .get(&["gallery", "leafMap", id])
-                .unwrap_or(Value::Null);
-            let version = leaf.get("version").and_then(Value::as_i64).unwrap_or(0);
-            let empty = leaf.get("charSkin").is_none_or(Value::is_null)
-                && leaf
-                    .get("decorList")
-                    .and_then(Value::as_array)
-                    .is_none_or(Vec::is_empty);
-            // 整体替换隐藏对象，删除时也保留正确的脏位；旧缩略图绝不配上新编辑正文。
-            let mut images = staged
-                .player
-                .get(&["dnExt", "galleryThumbnails"])
-                .and_then(|value| value.as_object().cloned())
-                .unwrap_or_default();
-            if let Some(data) = thumbnail.filter(|_| !empty) {
-                images.insert(id.to_string(), json!({"version":version,"data":data}));
-            } else {
-                images.remove(id);
-            }
-            staged
-                .player
-                .set_value(&["dnExt", "galleryThumbnails"], Value::Object(images))
-                .map_err(anyhow_to_shard)?;
-        }
+            Ok(json!({"url":urls}))
+        })
+    }
+
+    fn gallery_response(
+        &mut self,
+        uid: &str,
+        now: i64,
+        apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> Result<Value, ShardError>,
+    ) -> ShardResult {
+        let state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
+        let mut staged = PlayerWorker::new(state, self.resources.package.clone());
+        let mut result = apply(&mut staged.player, self.resources.package.as_deref())?;
         let current = self.players.get_mut(uid).expect("gallery player prepared");
         let partitions = persist::changed_partitions(&mut current.player, &mut staged.player);
         let delta = staged.take_delta_part();
@@ -162,6 +157,36 @@ impl ShardWorker {
             gzip: false,
         })
     }
+}
+
+fn save_thumbnail(
+    state: &mut PlayerState,
+    id: &str,
+    thumbnail: Option<String>,
+) -> Result<(), ShardError> {
+    let leaf = state
+        .get(&["gallery", "leafMap", id])
+        .unwrap_or(Value::Null);
+    let version = leaf.get("version").and_then(Value::as_i64).unwrap_or(0);
+    let empty = leaf.get("charSkin").is_none_or(Value::is_null)
+        && leaf
+            .get("decorList")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty);
+    // 整体替换隐藏对象，删除时也保留正确的脏位；旧缩略图绝不配上新编辑正文。
+    let mut images = state
+        .get(&["dnExt", "galleryThumbnails"])
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default();
+    if let Some(data) = thumbnail.filter(|_| !empty) {
+        images.insert(id.to_string(), json!({"version":version,"data":data}));
+    } else {
+        images.remove(id);
+    }
+    state
+        .set_value(&["dnExt", "galleryThumbnails"], Value::Object(images))
+        .map_err(anyhow_to_shard)?;
+    Ok(())
 }
 
 fn escape(text: &str) -> String {

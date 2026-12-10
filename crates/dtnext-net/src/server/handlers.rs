@@ -6,6 +6,7 @@ use crate::bindings::{PlayerContext, PlayerResponse};
 pub(super) mod account;
 pub(super) mod battle_support;
 mod challenge_modes;
+mod checkin;
 mod combat;
 mod crisis;
 mod event_routes;
@@ -49,7 +50,7 @@ impl PostContext<'_> {
 
 mod bindings {
     pub(super) use super::{
-        account, challenge_modes, combat, crisis, event_routes, operators, payments, profile,
+        account, challenge_modes, checkin, combat, crisis, event_routes, operators, payments, profile,
         progression, sdk, tower,
     };
     pub(super) use crate::bindings::{

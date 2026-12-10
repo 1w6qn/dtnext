@@ -112,7 +112,6 @@ enum PostInput {
     Fallible(String),
     Raw,
     Ignored,
-    Object,
 }
 
 fn handler_variant(name: &str) -> String {
@@ -276,12 +275,22 @@ struct FieldDef {
     ty: String,
     #[serde(default)]
     required: bool,
+    #[serde(default)]
+    read: FieldRead,
     /// client（默认，必须是客户端类字段）| compat（客户端类没有该字段，为兼容其它客户端保留）。
     #[serde(default)]
     source: Option<String>,
     /// 值域约束（可选）：整数 min/max、字符串 non-empty/len-max。违反 → 400（与类型错误同层）。
     #[serde(default)]
     check: Option<CheckDef>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum FieldRead {
+    #[default]
+    Validate,
+    Project,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -417,6 +426,8 @@ enum FieldTy {
     I64,
     I64List,
     StringList,
+    I64Items,
+    StringItems,
     Json,
     Bool,
 }
@@ -431,6 +442,8 @@ impl FieldTy {
             "i64" => Ok(Self::I64),
             "i64-list" => Ok(Self::I64List),
             "string-list" => Ok(Self::StringList),
+            "i64-items" => Ok(Self::I64Items),
+            "string-items" => Ok(Self::StringItems),
             "json" => Ok(Self::Json),
             "bool" => Ok(Self::Bool),
             other => bail!("unsupported body field type: {other}"),
@@ -443,6 +456,8 @@ impl FieldTy {
             Self::I64 => "i64",
             Self::I64List => "Vec<i64>",
             Self::StringList => "Vec<String>",
+            Self::I64Items => "Vec<Option<i64>>",
+            Self::StringItems => "Vec<Option<String>>",
             Self::Json => "serde_json::Value",
             Self::Bool => "bool",
         };
@@ -455,6 +470,8 @@ impl FieldTy {
             Self::I64 => "Option<i64>",
             Self::I64List => "Option<Vec<i64>>",
             Self::StringList => "Option<Vec<String>>",
+            Self::I64Items => "Option<Vec<Option<i64>>>",
+            Self::StringItems => "Option<Vec<Option<String>>>",
             Self::Json => "serde_json::Value",
             Self::Bool => "Option<bool>",
         }
@@ -468,8 +485,21 @@ impl FieldTy {
             Self::I64 => "i64",
             Self::I64List => "i64-list",
             Self::StringList => "string-list",
+            Self::I64Items => "i64-items",
+            Self::StringItems => "string-items",
             Self::Json => "json",
             Self::Bool => "bool",
+        }
+    }
+    fn projection(self) -> Option<&'static str> {
+        match self {
+            Self::Str => Some("project_string"),
+            Self::I64 => Some("project_i64"),
+            Self::I64List => Some("project_i64_list"),
+            Self::StringList => Some("project_string_list"),
+            Self::I64Items => Some("project_i64_items"),
+            Self::StringItems => Some("project_string_items"),
+            _ => None,
         }
     }
     fn accessor(self, required: bool) -> &'static str {
@@ -492,6 +522,7 @@ impl FieldTy {
             (Self::Json, true) => "required_json",
             (Self::Bool, false) => "bool",
             (Self::Bool, true) => "required_bool",
+            (Self::I64Items | Self::StringItems, _) => unreachable!("item projections have their own reader"),
         }
     }
 }
@@ -508,6 +539,7 @@ struct FieldRow {
     wire: Vec<String>,
     ty: FieldTy,
     required: bool,
+    read: FieldRead,
     /// 是否必须在客户端请求类里存在同名字段。
     client: bool,
     /// 值域约束（生成到 parse 里）。

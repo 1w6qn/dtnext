@@ -229,17 +229,16 @@ pub(super) fn claim(
     package: &Package,
     now: i64,
     id: &str,
-    body: &Value,
+    count: i64,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, TYPE)?;
     if id != ID {
         return Err(bad_request("未知战备物资活动"));
     }
     activity_window(package, id, now)?;
-    let count = body["rewardCount"]
-        .as_i64()
-        .filter(|count| (1..=i64::from(i32::MAX)).contains(count))
-        .ok_or_else(|| bad_request("rewardCount 必须是正整数"))?;
+    if !(1..=i64::from(i32::MAX)).contains(&count) {
+        return Err(bad_request("rewardCount 必须是正整数"));
+    }
     let config = detail(package, "Year5GeneralData", id)
         .ok_or_else(|| RuleError::internal("战备物资配置缺失"))?;
     let step = config

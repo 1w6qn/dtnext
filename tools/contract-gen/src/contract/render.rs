@@ -167,7 +167,6 @@ fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
             let function = format!("$bindings::{domain}::{action}");
             let decode = match input {
                 PostInput::Request(parser) => Some(format!("$crate::request::{parser}::parse(&body)")),
-                PostInput::Object => Some("$crate::body::parse_object(&body)".to_owned()),
                 _ => None,
             };
             let call = if let Some(decode) = decode {
@@ -391,6 +390,10 @@ fn render_surface(surface: &[SurfaceRow], out: &mut String) {
 /// 生成 request 模块：每个带 body 描述的端点一个请求 struct + parse。
 /// 生成 parse 里的一次字段提取；带值域约束时套上运行时校验函数（违反 → BodyError::OutOfRange/BadLength → 400）。
 fn render_field_expr(field: &FieldRow, aliases: &str) -> String {
+    if field.read == FieldRead::Project {
+        let reader = field.ty.projection().expect("validated field projection");
+        return format!("body.{reader}(&[{aliases}])");
+    }
     let raw = format!(
         "body.{}(&[{}])?",
         field.ty.accessor(field.required),

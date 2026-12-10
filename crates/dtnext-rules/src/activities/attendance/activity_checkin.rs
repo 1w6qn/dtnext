@@ -1,5 +1,6 @@
 //! 基于 ActivityTable 的登录与签到领奖规则。
 
+mod action;
 pub mod all_player;
 pub(crate) mod avg_only;
 pub mod dyn_act;
@@ -11,6 +12,8 @@ mod special;
 mod versus;
 mod video_bless;
 pub(crate) mod year5;
+
+pub use action::CheckinAction;
 
 use std::collections::BTreeMap;
 
@@ -36,18 +39,14 @@ fn bad_request(message: impl Into<String>) -> RuleError {
     RuleError::bad_request(message)
 }
 
-fn request_string<'a>(body: &'a Value, field: &str) -> Result<&'a str, RuleError> {
-    body.get(field)
-        .and_then(Value::as_str)
+fn require_string<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleError> {
+    value
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| bad_request(format!("{field} 必须是非空字符串")))
 }
 
-fn request_index(body: &Value) -> Result<i64, RuleError> {
-    let index = body
-        .get("index")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| bad_request("index 必须是整数"))?;
+fn checkin_index(index: Option<i64>) -> Result<i64, RuleError> {
+    let index = index.ok_or_else(|| bad_request("index 必须是整数"))?;
     if !(0..MAX_CHECKIN_INDEX).contains(&index) {
         return Err(bad_request("index 超出签到配置范围"));
     }
@@ -791,121 +790,125 @@ pub fn claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    path: &str,
-    body: &Value,
+    action: &CheckinAction,
     switch_releases: Option<&BTreeMap<String, i64>>,
     totals: Option<&BTreeMap<String, i64>>,
     seed: u64,
 ) -> Result<Value, RuleError> {
-    let route = path.trim_matches('/');
-    let route = route.strip_prefix("activity/").unwrap_or(route);
-    let id = || request_string(body, "activityId");
+    use CheckinAction::*;
+
+    fn id(activity_id: &Option<String>) -> Result<&str, RuleError> {
+        require_string(activity_id.as_deref(), "activityId")
+    }
+
     let original_state = state;
     let mut prepared = original_state.fork();
     let state = &mut prepared;
-    let fields = match route {
-        "getActivityCheckInReward" => checkin_claim(
+    let fields = match action {
+        CheckIn { activity_id, index, dyn_opt } => checkin_claim(
             state,
             package,
             now,
-            id()?,
+            id(activity_id)?,
             "CHECKIN_ONLY",
-            request_index(body)?,
-            body.get("dynOpt").and_then(Value::as_str),
+            checkin_index(*index)?,
+            dyn_opt.as_deref(),
         )?,
-        "loginOnly/getReward" => login_claim(state, package, now, id()?)?,
-        "prayOnly/getReward" => login_variants::pray_claim(state, package, now, body, seed)?,
-        "gridGacha/gacha" => {
-            grid_gacha::claim(state, package, now, body, grid_gacha::Version::Original, seed)?
+        LoginReward { activity_id } => login_claim(state, package, now, id(activity_id)?)?,
+        PrayReward { activity_id, pray_array } => {
+            login_variants::pray_claim(state, package, now, id(activity_id)?, pray_array.as_deref(), seed)?
         }
-        "gridGachaV2/doTodayGacha" => {
-            grid_gacha::claim(state, package, now, body, grid_gacha::Version::V2, seed)?
+        GridGacha { activity_id } => {
+            grid_gacha::claim(state, package, now, id(activity_id)?, grid_gacha::Version::Original, seed)?
         }
-        "loginOnlyUnique/getReward" => login_variants::unique_claim(state, package, now, id()?)?,
-        "actFlip/raffle" => flip_only::raffle(state, package, now, id()?, body, seed)?,
-        "actFlip/getGrandReward" => flip_only::grand(state, package, now, id()?)?,
-        "floatParade/raffle" => {
-            let strategy = body["strategy"]
-                .as_i64()
-                .ok_or_else(|| bad_request("strategy 必须是整数"))?;
-            float_parade::raffle(state, package, id()?, now, strategy, seed)?
+        GridGachaV2 { activity_id } => {
+            grid_gacha::claim(state, package, now, id(activity_id)?, grid_gacha::Version::V2, seed)?
         }
-        "getSwitchOnlyReward" => switch_claim(
+        UniqueLoginReward { activity_id } => {
+            login_variants::unique_claim(state, package, now, id(activity_id)?)?
+        }
+        FlipRaffle { activity_id, position } => {
+            flip_only::raffle(state, package, now, id(activity_id)?, *position, seed)?
+        }
+        FlipGrandReward { activity_id } => flip_only::grand(state, package, now, id(activity_id)?)?,
+        FloatParade { activity_id, strategy } => {
+            let id = require_string(Some(activity_id), "activityId")?;
+            float_parade::raffle(state, package, id, now, *strategy, seed)?
+        }
+        SwitchReward { activity_id, reward } => switch_claim(
             state,
             package,
             now,
-            id()?,
-            request_string(body, "reward")?,
+            id(activity_id)?,
+            require_string(reward.as_deref(), "reward")?,
             switch_releases,
         )?,
-        "checkinAllPlayer/getActivityCheckInReward" => checkin_claim(
+        AllPlayerCheckIn { activity_id, index } => checkin_claim(
             state,
             package,
             now,
-            id()?,
+            id(activity_id)?,
             "CHECKIN_ALL_PLAYER",
-            request_index(body)?,
+            checkin_index(*index)?,
             None,
         )?,
-        "checkinAllPlayer/syncBehaviorData" => {
-            all_player::sync(state, package, now, id()?, totals)?
-        }
-        "checkinAllPlayer/getAllBehaviorReward" => {
-            let id = id()?;
+        AllPlayerSync { activity_id } => all_player::sync(state, package, now, id(activity_id)?, totals)?,
+        AllPlayerBehaviorReward { activity_id, all_behavior_id } => {
+            let id = id(activity_id)?;
             all_player::sync(state, package, now, id, totals)?;
             all_player::claim(
                 state,
                 package,
                 now,
                 id,
-                request_string(body, "allBehaviorId")?,
+                require_string(all_behavior_id.as_deref(), "allBehaviorId")?,
             )?
         }
-        "actCheckinvs/sign" | "actcheckinvs/sign" => {
-            versus::sign(state, package, now, body, totals)?
+        VersusSign { act_id, taste_choice } => {
+            let id = require_string(act_id.as_deref(), "actId")?;
+            versus::sign(state, package, now, id, *taste_choice, totals)?
         }
-        "getActivityCheckInVideoReward" => {
-            video_bless::video_claim(state, package, now, id()?, request_index(body)?)?
+        VideoReward { activity_id, index } => {
+            video_bless::video_claim(state, package, now, id(activity_id)?, checkin_index(*index)?)?
         }
-        "getCheckInReward" if activity_type(package, id()?)? == "CHECKIN_ACCESS" => {
-            checkin_access_claim(state, package, now, id()?)?
+        CheckInReward { activity_id, .. }
+            if activity_type(package, id(activity_id)?)? == "CHECKIN_ACCESS" =>
+        {
+            checkin_access_claim(state, package, now, id(activity_id)?)?
         }
-        "getCheckInReward" | "actBlessOnly/getCheckInReward" => {
-            video_bless::bless_claim(state, package, now, id()?, body)?
+        CheckInReward { activity_id, index, is_festival }
+        | BlessReward { activity_id, index, is_festival } => {
+            video_bless::bless_claim(state, package, now, id(activity_id)?, *index, *is_festival)?
         }
-        "changeFestivalChar" | "actBlessOnly/changeFestivalChar" => {
-            video_bless::change_festival_char(state, package, now, id()?, body)?
-        }
-        "actCheckinAccess/getCheckInReward" => checkin_access_claim(state, package, now, id()?)?,
-        "actRewardOnly/getReward" | "actRewardOnly/setChoice" => special::reward_only(
+        ChangeFestivalChar { activity_id, index, new_char } => video_bless::change_festival_char(
             state,
             package,
             now,
-            id()?,
-            body,
-            route.ends_with("getReward"),
+            id(activity_id)?,
+            *index,
+            new_char.as_deref(),
         )?,
-        "year5General/getInfReward" => year5::claim(state, package, now, id()?, body)?,
-        "openServerV3/getCheckInReward" => {
+        AccessReward { activity_id } => checkin_access_claim(state, package, now, id(activity_id)?)?,
+        RewardOnlyClaim { activity_id, pool_id } => {
+            special::reward_only(state, package, now, id(activity_id)?, pool_id.as_deref(), true)?
+        }
+        RewardOnlyChoice { activity_id, pool_id } => {
+            special::reward_only(state, package, now, id(activity_id)?, pool_id.as_deref(), false)?
+        }
+        Year5Reward { activity_id, reward_count } => {
+            let id = require_string(Some(activity_id), "activityId")?;
+            year5::claim(state, package, now, id, *reward_count)?
+        }
+        OpenServerCheckIn { index } => {
             let outcome =
-                crate::open_server::v3::check_in_reward(state, package, now, request_index(body)?)?;
+                crate::open_server::v3::check_in_reward(state, package, now, checkin_index(*index)?)?;
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }
-        "openServerV3/getMilestoneReward" => {
-            let levels = body["levels"]
-                .as_array()
-                .ok_or_else(|| bad_request("levels 必须是整数列表"))?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_i64()
-                        .ok_or_else(|| bad_request("levels 必须是整数列表"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let outcome = crate::open_server::v3::milestone_reward(state, package, now, &levels)?;
+        OpenServerMilestone { levels } => {
+            let levels = levels.as_deref().ok_or_else(|| bad_request("levels 必须是整数列表"))?;
+            let outcome = crate::open_server::v3::milestone_reward(state, package, now, levels)?;
             Map::from_iter([("items".to_owned(), Value::Array(outcome.reward_items))])
         }
-        _ => return Err(bad_request(format!("不支持的活动签到路由：{path}"))),
     };
     // 领取标记与奖励在同一个候选状态中提交。
     *original_state = prepared;

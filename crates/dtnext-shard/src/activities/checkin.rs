@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use dtnext_rules::activity_checkin::float_parade;
+use dtnext_rules::activity_checkin::{float_parade, CheckinAction};
 
 use crate::{
     anyhow_to_shard, persist, Package, PlayerState, PlayerWorker, ShardError, ShardResult,
@@ -62,35 +62,36 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        path: &str,
-        body: &serde_json::Value,
+        action: &CheckinAction,
     ) -> ShardResult {
         let resources = self.resources.clone();
-        let vote = matches!(path, "/actcheckinvs/sign" | "/activity/actCheckinvs/sign");
-        let id = body.get(if vote { "actId" } else { "activityId" }).and_then(serde_json::Value::as_str);
-        let totals = id.and_then(|id| self.checkin_totals(id));
-        let switch_releases = id.and_then(|id| resources.switch_releases.get(id));
+        let totals = match action {
+            CheckinAction::VersusSign { act_id: Some(id), .. }
+            | CheckinAction::AllPlayerSync { activity_id: Some(id) }
+            | CheckinAction::AllPlayerBehaviorReward { activity_id: Some(id), .. } => self.checkin_totals(id),
+            _ => None,
+        };
+        let switch_releases = match action {
+            CheckinAction::SwitchReward { activity_id: Some(id), .. } => resources.switch_releases.get(id),
+            _ => None,
+        };
         let seed = rand::random::<u64>();
-        let action = |player: &mut PlayerWorker, package: Option<&Package>| {
+        let apply = |player: &mut PlayerWorker, package: Option<&Package>| {
             player.activity_checkin_response(
                 now,
-                path,
-                body,
+                action,
                 package,
                 switch_releases,
                 totals.as_ref(),
                 seed,
             )
         };
-        if let Some(id) = id.filter(|_| vote) {
-            let taste_choice = body.get("tasteChoice").and_then(serde_json::Value::as_i64).unwrap_or(0);
-            self.commit_activity_vote_request(uid, now, id, taste_choice, action)
-        } else {
-            let operation = match path {
-                "/activity/floatParade/raffle" => persist::OP_FLOAT_PARADE,
-                _ => OP_ACTIVITY_CHECKIN,
-            };
-            self.commit_user_request_checked(uid, now, operation, action)
+        match action {
+            CheckinAction::VersusSign { act_id: Some(id), taste_choice: Some(choice) } =>
+                self.commit_activity_vote_request(uid, now, id, *choice, apply),
+            CheckinAction::FloatParade { .. } =>
+                self.commit_user_request_checked(uid, now, persist::OP_FLOAT_PARADE, apply),
+            _ => self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, apply),
         }
     }
 

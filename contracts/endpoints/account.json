@@ -835,7 +835,7 @@
     "surface": "generic",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "index",
@@ -843,14 +843,14 @@
             "index"
           ],
           "ty": "i64",
-          "required": true,
-          "source": "client"
+          "required": false,
+          "source": "client",
+          "read": "project"
         }
       ]
     },
-    "handler": "event_routes::checkin",
-    "auth": true,
-    "input": "object"
+    "handler": "checkin::open_server_check_in",
+    "auth": true
   },
   {
     "service": "openServerV3/getMilestoneReward",
@@ -866,22 +866,22 @@
     "surface": "generic",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "levels",
           "wire": [
             "levels"
           ],
-          "ty": "json",
-          "required": true,
-          "source": "client"
+          "ty": "i64-list",
+          "required": false,
+          "source": "client",
+          "read": "project"
         }
       ]
     },
-    "handler": "event_routes::checkin",
-    "auth": true,
-    "input": "object"
+    "handler": "checkin::open_server_milestone",
+    "auth": true
   },
   {
     "service": "setting/friendPrivate",

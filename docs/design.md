@@ -147,6 +147,7 @@ shard.execute(uid, now, update.bind(command)).await
 | 4 · 全部玩家操作，已迁移 | 各域的类型化玩家操作共用分片执行器。跨玩家协调方按参与者投递操作，同库业务收据由各自的事务处理。八个支线活动的 35 个端点在这一批接入类型化绑定。[支线活动绑定](../crates/dtnext-net/src/bindings/side_story.rs) |
 | 5 · 全部游戏 POST，已迁移 | 824 个 POST 均由契约声明输入和绑定函数，覆盖账号、支付回调、媒体上传及玩家操作。[端点清单](../contracts/endpoints/) |
 | 6 · 全部游戏 GET，已迁移 | 两个服务器时间端点、图库缩略图和 ArkHub 像素画下载均由契约绑定到所属领域。图片查询的字段与解码规则在端点清单中维护。[查询契约](data/03-protocol.md#请求体与路由) |
+| 7 · 签到与图库的 POST 请求类型，已迁移 | 24 个活动签到及开服领奖端点、5 个图库端点使用具体请求类型。网络绑定向玩家执行器投递领域动作，签到投票计数、重试时的状态补发和图库图片提交均按动作处理。[签到动作](../crates/dtnext-rules/src/activities/attendance/activity_checkin/action.rs) · [图库操作](../crates/dtnext-shard/src/player_ops/gallery.rs) |
 
 这次入口迁移沿用客户端协议、玩家分区、DTL3 格式以及完成标记、收据和辅助行的键与含义。两版均能读取对方的存储结果时，可停收新写入、排空已受理消息并正常关服，再切换构建。改变持久化语义需要单独的切换设计。
 

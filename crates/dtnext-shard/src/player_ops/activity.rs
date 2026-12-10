@@ -149,8 +149,8 @@ player_operation! {
 
 player_operation! {
     /// 活动登录与签到领取；响应字段按契约路由路径决定。
-    ActivityCheckin { path: String, body: serde_json::Value }
-    [Ordinary] |worker, uid, now| worker.activity_checkin(uid, now, &path, &body)
+    ActivityCheckin { action: dtnext_rules::activity_checkin::CheckinAction }
+    [Ordinary] |worker, uid, now| worker.activity_checkin(uid, now, &action)
 }
 
 player_operation! {

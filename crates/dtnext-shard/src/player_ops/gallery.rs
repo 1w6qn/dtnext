@@ -1,11 +1,21 @@
-player_operation! {
-    GalleryCommand {
-        action: String,
-        args: serde_json::Value,
+pub enum GalleryUpdate {
+    FirstRewards,
+    ChangeSquad { squad: Option<Vec<Option<String>>> },
+    CollectionRewards { set_id: Option<String>, mission_id: Option<String> },
+    SaveMagazine {
+        magazine: serde_json::Value,
         thumbnail: Option<String>,
-        origin: String,
-    }
-    [Skip] |worker, uid, now| worker.gallery_command(uid, now, &action, &args, thumbnail, &origin)
+    },
+}
+
+player_operation! {
+    impl GalleryUpdate [Skip]
+    |worker, uid, now, update| worker.gallery_update(uid, now, update)
+}
+
+player_operation! {
+    GalleryThumbnailUrls { id_list: Option<Vec<String>>, origin: String }
+    [Skip] |worker, uid, now| worker.gallery_thumbnail_urls(uid, now, id_list, &origin)
 }
 
 player_operation! {

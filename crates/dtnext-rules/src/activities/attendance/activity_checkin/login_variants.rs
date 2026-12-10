@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     active_end, activity_state, activity_window, bad_request, game_day_key, grant_activity_rewards,
-    json_rewards, orundum_receipt, request_string, require_dyn_act_config, require_type,
+    json_rewards, orundum_receipt, require_dyn_act_config, require_type,
     response_field, write_activity,
 };
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
@@ -89,16 +89,17 @@ pub(super) fn refresh_pray(
     write_activity(state, PRAY, activity_id, activity)
 }
 
-fn pray_choices(body: &Value, daily: usize, slot_count: i64) -> Result<Vec<i64>, RuleError> {
-    let choices = body
-        .get("prayArray")
-        .and_then(Value::as_array)
+fn pray_choices(
+    choices: Option<&[Option<i64>]>,
+    daily: usize,
+    slot_count: i64,
+) -> Result<Vec<i64>, RuleError> {
+    let choices = choices
         .filter(|choices| choices.len() == daily)
         .ok_or_else(|| bad_request("prayArray 必须用尽当日选签次数"))?;
     let mut indices = Vec::with_capacity(daily);
     for choice in choices {
         let index = choice
-            .as_i64()
             .filter(|index| (0..slot_count).contains(index) && !indices.contains(index))
             .ok_or_else(|| bad_request("prayArray 必须使用互不重复的有效零基索引"))?;
         indices.push(index);
@@ -110,10 +111,10 @@ pub(super) fn pray_claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    body: &Value,
+    activity_id: &str,
+    pray_array: Option<&[Option<i64>]>,
     mut seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
-    let activity_id = request_string(body, "activityId")?;
     require_type(package, activity_id, PRAY)?;
     pray_window(package, activity_id, now)?;
     let config = require_dyn_act_config(package, activity_id)?;
@@ -128,7 +129,7 @@ pub(super) fn pray_claim(
         .as_u64()
         .filter(|daily| (PRAY_DAILY as u64..=PRAY_DAILY as u64 + 1).contains(daily))
         .ok_or_else(|| RuleError::internal("祈愿当日选签次数无效"))? as usize;
-    let choices = pray_choices(body, daily, slot_count)?;
+    let choices = pray_choices(pray_array, daily, slot_count)?;
     if activity["praying"].as_i64() == Some(1) || activity["praying"].as_bool() == Some(true) {
         let count = activity["prayMax"]
             .as_i64()

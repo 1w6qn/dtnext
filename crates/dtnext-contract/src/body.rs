@@ -51,14 +51,6 @@ impl std::fmt::Display for BodyError {
 
 impl std::error::Error for BodyError {}
 
-/// 部分历史协议把整个 JSON 交给领域校验，包括未声明的扩展字段。
-pub fn parse_object(bytes: &[u8]) -> Result<Value, BodyError> {
-    match dtnext_json::from_slice(bytes).map_err(|_| BodyError::Malformed)? {
-        value @ Value::Object(_) => Ok(value),
-        _ => Err(BodyError::Malformed),
-    }
-}
-
 /// 解析后的请求体；`object` 为 `None` 表示"缺省对象"（空体/null，各字段都取默认值）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Body {
@@ -118,6 +110,33 @@ impl Body {
 
     fn field(aliases: &[&'static str]) -> &'static str {
         aliases.first().copied().unwrap_or("?")
+    }
+
+    // 这些字段由领域按活动类型、配置或玩家状态决定何时必需。原始类型不符时留空。
+    pub(crate) fn project_string(&self, aliases: &[&'static str]) -> Option<String> {
+        self.lookup(aliases)?.as_str().map(str::to_owned)
+    }
+
+    pub(crate) fn project_i64(&self, aliases: &[&'static str]) -> Option<i64> {
+        self.lookup(aliases)?.as_i64()
+    }
+
+    pub(crate) fn project_i64_list(&self, aliases: &[&'static str]) -> Option<Vec<i64>> {
+        self.lookup(aliases)?.as_array()?.iter().map(Value::as_i64).collect()
+    }
+
+    pub(crate) fn project_string_list(&self, aliases: &[&'static str]) -> Option<Vec<String>> {
+        self.string_list(aliases).ok().flatten()
+    }
+
+    pub(crate) fn project_i64_items(&self, aliases: &[&'static str]) -> Option<Vec<Option<i64>>> {
+        let items = self.lookup(aliases)?.as_array()?;
+        Some(items.iter().map(Value::as_i64).collect())
+    }
+
+    pub(crate) fn project_string_items(&self, aliases: &[&'static str]) -> Option<Vec<Option<String>>> {
+        let items = self.lookup(aliases)?.as_array()?;
+        Some(items.iter().map(|item| item.as_str().map(str::to_owned)).collect())
     }
 
     /// 可选字符串字段：缺失/null → None，非字符串 → 类型错误。

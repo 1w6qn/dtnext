@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::{
     TABLE, activity_seed, bad_request, game_day_key, grant_activity_rewards, orundum_receipt,
-    request_string, require_dyn_act_config, require_type, response_field,
+    require_dyn_act_config, require_type, response_field,
 };
 use crate::{GrantedItem, RuleError, grant::RewardBundle, random::next_u64};
 
@@ -340,11 +340,10 @@ pub(super) fn claim(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    body: &Value,
+    id: &str,
     version: Version,
     mut seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
-    let id = request_string(body, "activityId")?;
     require_type(package, id, version.state_key())?;
     let day = ActivityDay::read(package, id, now)?;
     let grant = |state, count| {
