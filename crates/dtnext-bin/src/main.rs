@@ -76,6 +76,9 @@ struct Args {
     /// 离线校验主配置字段及静态约束，不启动、不访问数据文件或环境凭据。
     #[arg(long, requires = "config", conflicts_with_all = ["listen", "frozen_time", "seed_save", "package", "prepare_resources", "resource_release", "asset_profile", "check_asset_distribution"])]
     check_config: bool,
+    /// Provision an account offline from one JSON object on stdin; stop the service first.
+    #[arg(long, requires = "config", conflicts_with_all = ["check_config", "listen", "launcher_stdin", "resource_release", "package", "history_activity", "prepare_resources"])]
+    provision_account: bool,
     /// 覆盖监听地址（如 127.0.0.1:8443）
     #[arg(long)]
     listen: Option<String>,
@@ -248,6 +251,13 @@ async fn run_server() -> anyhow::Result<()> {
     };
     for warning in cfg.warnings() {
         eprintln!("配置提示：{warning}");
+    }
+    if args.provision_account {
+        anyhow::ensure!(validate_auth(&cfg)? == dtnext_net::AuthMode::Managed, "provisioning requires managed auth");
+        let accounts = cfg.user_accounts.as_ref().context("missing account config")?;
+        let uid = dtnext_net::provision_user_from_reader(accounts, std::io::stdin().lock())?;
+        println!("{uid}");
+        return Ok(());
     }
     if args.check_config {
         validate_auth(&cfg)?;

@@ -37,7 +37,7 @@ pub(crate) struct Accounts {
     pepper: hmac::Key,
     agreement: u64,
     require_identity: bool,
-    gateway: Gateway,
+    gateway: Option<Gateway>,
     work: Arc<tokio::sync::Semaphore>,
 }
 
@@ -322,9 +322,22 @@ impl Accounts {
             "invalid account pepper length"
         );
         let pepper = hmac::Key::new(hmac::HMAC_SHA256, pepper.as_bytes());
-        let gateway = Gateway::open(cfg)?;
+        let gateway = if cfg.provisioned_only {
+            ensure!(
+                !cfg.require_identity && cfg.gateway_url.is_empty() && cfg.gateway_token_env.is_empty(),
+                "provisioned-only accounts require an explicit identity policy and no gateway"
+            );
+            None
+        } else {
+            Some(Gateway::open(cfg)?)
+        };
         let db = AuxStore::open(Path::new(&cfg.store_path), 8 * 1024 * 1024)?;
-        let marker = hmac::sign(&pepper, b"dtnext/accounts/pepper/v1");
+        let marker_domain: &[u8] = if cfg.provisioned_only {
+            b"dtnext/accounts/provisioned/pepper/v1"
+        } else {
+            b"dtnext/accounts/pepper/v1"
+        };
+        let marker = hmac::sign(&pepper, marker_domain);
         match db.aux_get("account/pepper/v1")? {
             Some(previous) => ensure!(
                 bool::from(previous.as_slice().ct_eq(marker.as_ref())),
@@ -507,6 +520,12 @@ impl Accounts {
     }
 
     pub(crate) async fn dispatch(self: &Arc<Self>, handler: Handler, body: Body) -> Result<Value> {
+        if self.gateway.is_none() {
+            ensure!(
+                matches!(handler, Handler::UserLogin | Handler::UserAuth | Handler::UserUpdateAgreement),
+                "unavailable in provisioned-only account mode"
+            );
+        }
         let permit = Arc::clone(&self.work)
             .try_acquire_owned()
             .context("account service busy")?;
@@ -572,7 +591,7 @@ impl Accounts {
             );
         }
         let payload = json!({"phone":number,"purpose":purpose,"code":code,"expiresIn":CODE_TTL});
-        self.gateway.post("sms/send", &payload).await?;
+        self.gateway.as_ref().context("account gateway disabled")?.post("sms/send", &payload).await?;
         let mut inner = self
             .inner
             .lock()
@@ -617,7 +636,7 @@ impl Accounts {
         }
         let payload = json!({"name":name,"idCardNum":id});
         let verdict: Verdict =
-            dtnext_json::from_slice(&self.gateway.post("identity/verify", &payload).await?)?;
+            dtnext_json::from_slice(&self.gateway.as_ref().context("account gateway disabled")?.post("identity/verify", &payload).await?)?;
         ensure!(
             verdict.verified && verdict.is_minor == Some(minor),
             "identity could not be verified"
@@ -696,6 +715,44 @@ pub(crate) fn failure(handler: Handler) -> Value {
 }
 
 impl Accounts {
+    fn insert_account(&self, phone: Key, salt: [u8; 16], password: Key) -> Result<Account> {
+        ensure!(self.lookup(phone)?.is_none(), "phone already bound");
+        let uid = (0..8)
+            .find_map(|_| {
+                let id = OsRng
+                    .gen_range(100_000_000_000u64..1_000_000_000_000)
+                    .to_string();
+                match self.account(&id) {
+                    Ok(None) => Some(Ok(id)),
+                    Ok(Some(_)) => None,
+                    Err(err) => Some(Err(err)),
+                }
+            })
+            .context("could not allocate account UID")??;
+        let account = Account {
+            uid,
+            phone,
+            salt,
+            password,
+            adult_on: None,
+            agreement: 0,
+        };
+        self.db.aux_apply_durable(
+            &[
+                (
+                    format!("account/uid/{}", account.uid),
+                    serde_json::to_vec(&account)?,
+                ),
+                (
+                    format!("phone/{}", hex(&phone)),
+                    account.uid.as_bytes().to_vec(),
+                ),
+            ],
+            &[],
+        )?;
+        Ok(account)
+    }
+
     fn password_login(&self, body: &Body, at: u64) -> Result<Value> {
         let number = required(body, "account", 11)?;
         let password = Zeroizing::new(required(body, "password", 16)?);
@@ -775,40 +832,7 @@ impl Accounts {
                 .map_err(|_| anyhow::anyhow!("account service unavailable"))?;
             let at = now();
             Self::session_available(&mut inner, at)?;
-            ensure!(self.lookup(phone)?.is_none(), "phone already bound");
-            let uid = (0..8)
-                .find_map(|_| {
-                    let id = OsRng
-                        .gen_range(100_000_000_000u64..1_000_000_000_000)
-                        .to_string();
-                    match self.account(&id) {
-                        Ok(None) => Some(Ok(id)),
-                        Ok(Some(_)) => None,
-                        Err(err) => Some(Err(err)),
-                    }
-                })
-                .context("could not allocate account UID")??;
-            let account = Account {
-                uid,
-                phone,
-                salt,
-                password,
-                adult_on: None,
-                agreement: 0,
-            };
-            self.db.aux_apply_durable(
-                &[
-                    (
-                        format!("account/uid/{}", account.uid),
-                        serde_json::to_vec(&account)?,
-                    ),
-                    (
-                        format!("phone/{}", hex(&phone)),
-                        account.uid.as_bytes().to_vec(),
-                    ),
-                ],
-                &[],
-            )?;
+            let account = self.insert_account(phone, salt, password)?;
             return Ok(self.issue(&mut inner, &account, at, true));
         }
         let key = session_key(body)?;
@@ -909,4 +933,29 @@ impl Accounts {
             _ => bail!("unsupported account action"),
         }
     }
+}
+
+/// Offline operator command: the account DB is exclusively open to this process.
+pub fn provision_from_reader(cfg: &UserAccountsConfig, input: impl std::io::Read) -> Result<String> {
+    use std::io::Read;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        account: String,
+        password: String,
+    }
+
+    ensure!(cfg.provisioned_only, "provisioning is only enabled in provisioned-only mode");
+    let mut bytes = Zeroizing::new(Vec::new());
+    input.take(1025).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 1024, "invalid account input");
+    let request: Request = dtnext_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid account input"))?;
+    let password = Zeroizing::new(request.password);
+    ensure!(phone_format(&request.account) && password.len() >= 12 && pw_format(&password), "invalid account identifier or password");
+    let accounts = Accounts::open(cfg)?;
+    let phone = accounts.phone(&request.account);
+    let salt = random();
+    let password = unlock_password(&salt, &password);
+    Ok(accounts.insert_account(phone, salt, password)?.uid)
 }
