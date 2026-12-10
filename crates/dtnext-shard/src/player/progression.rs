@@ -271,21 +271,10 @@ impl PlayerWorker {
             "rewardMedal"
         );
         let items = Self::granted_items_json(&outcome.items)?;
-        // 领取生效时随响应下发 medalFinish（官方信封的通用 pushMessage 通道，
-        // 客户端据此刷新勋章界面；参考实现 medal.ts rewardMedal 同款）。
-        let push = if outcome.finished {
-            serde_json::to_vec(
-                &serde_json::json!([{ "path": "medalFinish", "payload": { "idList": [medal_id] } }]),
-            )
-            .unwrap_or_else(|_| b"[]".to_vec())
-        } else {
-            b"[]".to_vec()
-        };
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::medal_reward_medal_body(
                 &items,
-                &push,
                 part.as_bytes(),
             )),
             gzip: false,

@@ -114,6 +114,8 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 基建 6 项见[基建推送](../audit/building.md#基建-pushmessagepc-2791)，保全派驻 2 项见[解锁推送](../research/tower-spec.md#解锁推送pc-2791)。`equipmentMission`、`medalFinish`、`recruitOnlyChangeTag`、`unlockMailCollection` 保留原业务响应。
 
+`/medal/rewardMedal` 通过 `items` 展示奖励，通过 `playerDataDelta` 同步领取状态。领奖响应省略会触发「获得蚀刻章」提示的 `medalFinish`。
+
 跑马灯在服务启动时从可选的 `data/system/marquee.json` 导入配置库。文件以 UTF-8 JSON 指定 `content`、`loop`、`majorVersion`，可选 `start` 和 `end` 为 Unix 秒。没有配置时不下发；已导入的配置可用 `end` 或 `loop:0` 停用。消息字段取自 PC 2.7.91 注册表和 DTO。客户端实际弹窗、跑马灯表现及隐藏任务状态码未逐项实机验证。
 
 

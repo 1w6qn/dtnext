@@ -44,11 +44,6 @@
           "kind": "json"
         },
         {
-          "name": "push_message",
-          "wire": "pushMessage",
-          "kind": "json"
-        },
-        {
           "name": "playerDataDelta",
           "kind": "delta"
         }

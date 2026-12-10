@@ -4,8 +4,7 @@
 //! - 未获得（medal.medals 里没有该章）→ 不发；
 //! - 已领取（rts != -1）→ 不发；
 //! - 完成判定：fts > 0 或 val[0] 进度达标（val[0][0] >= val[0][1]）；
-//! - 奖励组按 GroupId 精确匹配，领取后写 rts=now（幂等）；成功领取时由调用方
-//!   随响应下发 pushMessage medalFinish（对齐官方信封的通用推送，见 medal.ts rewardMedal）。
+//! - 奖励组按 GroupId 精确匹配，领取后记录 rts=now 和所选奖励组。
 //!
 //! 新请求的自定义布局只接受 `{ layout: [{id, pos:[u,v]}...] }`：
 //! 坐标是两个 Int32，id 不重复，最多 40 枚。旧入口保留历史 WAL 的宽度解释。
@@ -29,7 +28,7 @@ pub const DEFAULT_CUSTOM_INDEX: &str = "1";
 // 官方客户端 Torappu.UI.Medal.DIYConsts.MAX_DIY_MEDAL_COUNT。
 const MAX_CUSTOM_MEDALS: usize = 40;
 
-/// 领取勋章奖励的结果：本次发放的物品 + 是否本次正式领取（用于推送 medalFinish）。
+/// 本次发放的物品及领奖是否生效。
 #[derive(Debug, Clone, Default)]
 pub struct MedalRewardOutcome {
     pub items: Vec<GrantedItem>,
@@ -69,9 +68,7 @@ fn medal_completed(entry: &Map<String, Value>) -> bool {
     }
 }
 
-/// 领取勋章奖励；返回本次发放的 items 与是否本次正式领取（未满足条件时为空、false）。
-///
-/// `finished=true` 表示 rts 已被写入（本次领取生效），调用方据此推送 medalFinish。
+/// 领取已达成勋章的奖励。
 pub fn reward_medal(
     state: &mut PlayerState,
     package: &Package,
