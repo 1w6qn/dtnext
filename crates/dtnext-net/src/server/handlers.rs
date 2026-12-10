@@ -13,9 +13,14 @@ mod operators;
 mod payments;
 mod profile;
 mod progression;
-pub(super) mod read_routes;
 mod sdk;
 mod tower;
+
+pub(crate) struct GetContext<'a> {
+    pub(crate) endpoint: &'static dtnext_contract::Endpoint,
+    pub(crate) state: &'a ServerState,
+    pub(crate) now: i64,
+}
 
 pub(crate) struct PostContext<'a> {
     pub(crate) endpoint: &'static dtnext_contract::Endpoint,
@@ -65,4 +70,5 @@ mod bindings {
     pub(super) use crate::{arkhub::http as arkhub, gallery};
 }
 
+dtnext_contract::define_get_dispatch!(bindings, GetContext, PlayerResponse, bad_request);
 dtnext_contract::define_post_dispatch!(bindings, PostContext, Bytes, PlayerResponse, bad_request);

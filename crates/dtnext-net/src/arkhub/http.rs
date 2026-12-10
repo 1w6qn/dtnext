@@ -1,6 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use dtnext_clock::Clock;
+use dtnext_contract::query::ArkhubDownloadQuery;
 use dtnext_contract::{encode::EMPTY_DELTA, request as contract, response};
 use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use dtnext_shard::{ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ShardResult, arkhub_pixel_shard};
@@ -11,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::{request, send};
 use crate::ServerState;
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, json_status, service_unavailable, shard_reply};
+use crate::server::{GetContext, PostContext, bad_request, json_status, service_unavailable, shard_reply};
 
 pub(crate) const BODY_LIMIT: usize = 32 * 1024;
 const PIXEL_LIMIT: usize = 100;
@@ -149,7 +150,8 @@ pub(crate) async fn get_pixel_art(
             continue;
         }
         if owner || dtnext_rules::arkhub::pixel_public(&row) {
-            let Some(token) = row["downloadKey"].as_str().filter(|key| valid_key(key)) else {
+            let Some(token) = row["downloadKey"].as_str().filter(|key| ArkhubDownloadQuery::valid_key(key))
+            else {
                 return status_response(StatusCode::INTERNAL_SERVER_ERROR);
             };
             let Ok(mut link) = base.join("/activity/arkhub/pixel") else {
@@ -376,10 +378,6 @@ fn review_reply(status: StatusCode, message: &str) -> Response<Full<Bytes>> {
     ))
 }
 
-fn valid_key(key: &str) -> bool {
-    key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 pub(super) async fn pixel(
     state: &ServerState,
     id: u64,
@@ -409,19 +407,11 @@ async fn read_pixel(
     }
 }
 
-pub(crate) async fn download(state: &ServerState, now: i64, query: &str) -> Response<Full<Bytes>> {
-    let Some((id, key)) = query
-        .strip_prefix("id=")
-        .and_then(|query| query.split_once("&key="))
-        .and_then(|(id, key)| Some((id.parse::<u64>().ok()?, key)))
-    else {
-        return bad_request();
-    };
-    if id == 0 || !valid_key(key) {
-        return bad_request();
-    }
-    match pixel(state, id, now, false).await {
-        Ok(Some(row)) if row["downloadKey"] == key && dtnext_rules::arkhub::pixel_status(&row) != 2 => {
+pub(crate) async fn download(ctx: GetContext<'_>, query: ArkhubDownloadQuery) -> PlayerResponse {
+    match pixel(ctx.state, query.id.get(), ctx.now, false).await {
+        Ok(Some(row))
+            if row["downloadKey"] == query.key.as_str() && dtnext_rules::arkhub::pixel_status(&row) != 2 =>
+        {
             let Some(data) = row["data"]
                 .as_str()
                 .and_then(|text| STANDARD.decode(text).ok())

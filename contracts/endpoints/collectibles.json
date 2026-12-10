@@ -551,7 +551,15 @@
     "source": "server",
     "type_source": "internal",
     "surface": "generic",
-    "handler": "gallery-thumbnail",
+    "handler": "gallery::thumbnail",
+    "query": {
+      "values": { "encoding": "percent", "max_value_bytes": 512 },
+      "fields": [
+        { "name": "uid", "type": "string" },
+        { "name": "leaf_id", "wire": "leafId", "type": "string" },
+        { "name": "version", "type": "i64" }
+      ]
+    },
     "auth": false
   },
   {

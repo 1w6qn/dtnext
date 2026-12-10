@@ -10,6 +10,8 @@
 pub mod body;
 pub mod encode;
 pub mod generated;
+#[cfg(feature = "routes")]
+pub mod query;
 pub mod time_response;
 
 pub use body::{Body, BodyError, BodyMode};
@@ -18,7 +20,7 @@ pub use generated::{errors, request, response, results};
 #[cfg(feature = "routes")]
 pub use generated::{
     all, find_by_path, find_by_service, find_endpoint, implemented, Endpoint,
-    handler, EnvelopeKind, Method, PostRoute, ReadRoute, Route,
+    handler, EnvelopeKind, GetRoute, Method, PostRoute, Route,
 };
 
 #[cfg(feature = "catalog")]

@@ -81,11 +81,11 @@ impl Contracts {
                 Some(s) => format!("Some({s:?})"),
                 None => "None".to_string(),
             };
-            let route = r.handler.as_ref().map_or_else(|| "None".to_string(), |h| match &h.target {
-                HandlerTarget::Read => format!("Some(Route::Read(ReadRoute::{}))", h.variant),
-                HandlerTarget::Post { domain, .. } => format!(
+            let route = r.handler.as_ref().map_or_else(|| "None".to_string(), |h| match h.input {
+                HandlerInput::Get(_) => format!("Some(Route::Get(GetRoute::{}))", h.variant),
+                HandlerInput::Post(_) => format!(
                     "Some(Route::Post(PostRoute::{0}(handler::{0}::{1})))",
-                    handler_variant(domain), h.variant
+                    handler_variant(&h.domain), h.variant
                 ),
             });
             out.push_str(&format!(
@@ -114,6 +114,7 @@ impl Contracts {
         out.push_str("/// 已实现端点（M0 用于状态页/验收）。\n");
         out.push_str("pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {\n    ENDPOINTS.iter().filter(|e| e.implemented)\n}\n");
         out.push_str("}\n\n#[cfg(feature = \"routes\")]\npub use routes::*;\n");
+        query::render_queries(&self.declarations.handlers, &mut out);
         render_surface(&self.surface, &mut out);
         render_types(&self.type_map, &mut out);
         render_errors(&self.errors, &mut out);
@@ -128,18 +129,13 @@ fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
     let derives = "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n";
     let mut domains = BTreeMap::<_, Vec<_>>::new();
     for h in handlers {
-        if let HandlerTarget::Post { domain, action, input } = &h.target {
-            domains.entry(domain).or_default().push((&h.variant, action, input));
+        if let HandlerInput::Post(input) = &h.input {
+            domains.entry(&h.domain).or_default().push((&h.variant, &h.action, input));
         }
     }
     out.push_str(derives);
-    out.push_str("pub enum Route {\n    Read(ReadRoute),\n    Post(PostRoute),\n}\n\n");
-    out.push_str(derives);
-    out.push_str("pub enum ReadRoute {\n");
-    for h in handlers.iter().filter(|h| matches!(h.target, HandlerTarget::Read)) {
-        out.push_str(&format!("    {},\n", h.variant));
-    }
-    out.push_str("}\n\n");
+    out.push_str("pub enum Route {\n    Get(GetRoute),\n    Post(PostRoute),\n}\n\n");
+    render_get_bindings(handlers, out);
     out.push_str(derives);
     out.push_str("pub enum PostRoute {\n");
     for domain in domains.keys() {
@@ -190,6 +186,32 @@ fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
         out.push_str("            }\n        }\n");
     }
     out.push_str("    };\n}\n\n");
+}
+
+fn render_get_bindings(handlers: &[HandlerDecl], out: &mut String) {
+    let bindings = handlers.iter().filter_map(|handler| match &handler.input {
+        HandlerInput::Get(query) => Some((handler, query)),
+        HandlerInput::Post(_) => None,
+    });
+    out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\npub enum GetRoute {\n");
+    for (handler, _) in bindings.clone() {
+        out.push_str(&format!("    {},\n", handler.variant));
+    }
+    out.push_str("}\n\n");
+    out.push_str("#[macro_export]\nmacro_rules! define_get_dispatch {\n");
+    out.push_str("    ($bindings:ident, $ctx:ident, $reply:ty, $bad:path) => {\n");
+    out.push_str("        pub(super) async fn dispatch_get(route: $crate::GetRoute, ctx: $ctx<'_>, query: &str) -> $reply {\n            match route {\n");
+    for (handler, query) in bindings {
+        let variant = &handler.variant;
+        let function = format!("$bindings::{}::{}", handler.domain, handler.action);
+        let call = if query.is_some() {
+            format!("match $crate::query::{variant}Query::parse(query) {{ Some(req) => {function}(ctx, req).await, None => $bad() }}")
+        } else {
+            format!("{function}(ctx).await")
+        };
+        out.push_str(&format!("                $crate::GetRoute::{variant} => {call},\n"));
+    }
+    out.push_str("            }\n        }\n    };\n}\n\n");
 }
 
 fn render_fields(reference: Option<&TypeRefDef>) -> String {
