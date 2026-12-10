@@ -1,9 +1,9 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{InterlockCommand, ShardRequest};
+use dtnext_shard::player_ops::interlock::{Interlock, InterlockCommand};
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::Value;
@@ -128,12 +128,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("non-INTERLOCK handler {handler:?}"),
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Interlock {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), Interlock {
         activity_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

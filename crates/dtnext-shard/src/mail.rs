@@ -2,6 +2,7 @@
 
 mod operator;
 
+use crate::player_ops::mail::MailGrantItem;
 use super::*;
 use std::collections::{BTreeMap, HashSet};
 use dtnext_rules::mail::{MailItem, MailState};

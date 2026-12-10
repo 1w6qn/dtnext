@@ -1,8 +1,9 @@
+use crate::player_ops::side_story::FireworkWorkshopCommand;
 use dtnext_rules::act38side::{self, workshop, Unlocks};
 use serde_json::json;
 
 use crate::{
-    persist, response, FireworkWorkshopCommand, ShardError, ShardResult,
+    persist, response, ShardError, ShardResult,
     ShardWorker,
 };
 

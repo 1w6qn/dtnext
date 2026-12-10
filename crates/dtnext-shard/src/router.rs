@@ -1,6 +1,7 @@
 //! 分片路由表、发送句柄与管理控制通道。
 
 use super::resources::{ShardResources, ShardSettings};
+use crate::execution::PlayerTask;
 use super::runtime::run_shard;
 use super::*;
 use tokio::sync::mpsc;
@@ -11,8 +12,8 @@ pub struct ShardHandle {
 }
 
 pub(super) enum ShardMessage {
-    Request(ShardRequest),
-    Update(Box<dyn FnOnce(&mut ShardWorker) + Send>),
+    Player(PlayerTask),
+    Shutdown(std::sync::mpsc::Sender<()>),
 }
 
 #[derive(Debug)]
@@ -35,55 +36,34 @@ impl std::fmt::Display for ShardDispatchError {
 impl std::error::Error for ShardDispatchError {}
 
 impl ShardHandle {
-    pub async fn enqueue<T>(
-        &self,
-        make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
-    ) -> Result<oneshot::Receiver<T>, ShardDispatchError> {
-        self.enqueue_message(|reply| ShardMessage::Request(make(reply))).await
-    }
-
-    async fn enqueue_message<T>(
-        &self,
-        make: impl FnOnce(oneshot::Sender<T>) -> ShardMessage,
-    ) -> Result<oneshot::Receiver<T>, ShardDispatchError> {
+    pub async fn enqueue_operation<C: PlayerOperation>(
+        &self, uid: &str, now: i64, command: C,
+    ) -> Result<oneshot::Receiver<ShardResult<C::Output>>, ShardDispatchError> {
         let (reply, response) = oneshot::channel();
-        self.tx.send(make(reply)).await
-            .map_err(|_| ShardDispatchError::Closed)?;
+        let task = command.into_task(uid.to_owned(), now, reply);
+        self.tx.send(ShardMessage::Player(task)).await.map_err(|_| ShardDispatchError::Closed)?;
         Ok(response)
     }
 
-    pub async fn request<T>(
-        &self,
-        make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
-    ) -> Result<T, ShardDispatchError> {
-        let response = self.enqueue(make).await?;
-        response.await.map_err(|_| ShardDispatchError::ReplyLost)
-    }
-
-    pub async fn update<C: Send + 'static, O: 'static>(
-        &self,
-        uid: &str,
-        now: i64,
-        update: PlayerUpdate<C, O>,
-        command: C,
-    ) -> Result<ShardResult, ShardDispatchError> {
-        let uid = uid.to_owned();
-        let response = self.enqueue_message(|reply| {
-            ShardMessage::Update(Box::new(move |worker| {
-                let result = update.execute(worker, &uid, now, command);
-                let _ = reply.send(result);
-            }))
-        }).await?;
+    pub async fn execute<C: PlayerOperation>(
+        &self, uid: &str, now: i64, command: C,
+    ) -> Result<ShardResult<C::Output>, ShardDispatchError> {
+        let response = self.enqueue_operation(uid, now, command).await?;
         response.await.map_err(|_| ShardDispatchError::ReplyLost)
     }
 
     /// 满队列立即拒绝。只有 ReplyLost 表示分片已接收，业务可能已经提交。
-    pub async fn try_request<T>(
-        &self,
-        make: impl FnOnce(oneshot::Sender<T>) -> ShardRequest,
-    ) -> Result<T, ShardDispatchError> {
+    pub async fn try_execute<C: PlayerOperation>(
+        &self, uid: &str, now: i64, command: C,
+    ) -> Result<ShardResult<C::Output>, ShardDispatchError> {
+        self.try_dispatch(|reply| command.into_task(uid.to_owned(), now, reply)).await
+    }
+
+    pub(crate) async fn try_dispatch<T>(
+        &self, task: impl FnOnce(oneshot::Sender<ShardResult<T>>) -> PlayerTask,
+    ) -> Result<ShardResult<T>, ShardDispatchError> {
         let (reply, response) = oneshot::channel();
-        self.tx.try_send(ShardMessage::Request(make(reply))).map_err(|error| match error {
+        self.tx.try_send(ShardMessage::Player(task(reply))).map_err(|error| match error {
             mpsc::error::TrySendError::Full(_) => ShardDispatchError::Full,
             mpsc::error::TrySendError::Closed(_) => ShardDispatchError::Closed,
         })?;
@@ -424,7 +404,7 @@ impl ShardRouter {
     pub fn shutdown(&self) {
         for handle in &self.handles {
             let (tx, rx) = std::sync::mpsc::channel();
-            let shutdown = ShardMessage::Request(ShardRequest::Shutdown { reply: tx });
+            let shutdown = ShardMessage::Shutdown(tx);
             if handle.tx.blocking_send(shutdown).is_ok() {
                 let _ = rx.recv_timeout(Duration::from_secs(30));
             }

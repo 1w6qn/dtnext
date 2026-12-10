@@ -214,6 +214,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "backflow-claim",
     "auth": true,
     "response_layout": {
@@ -250,6 +251,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "event_routes",
     "handler": "backflow-v2-auto-get-reward",
     "auth": true,
     "response_layout": {
@@ -286,6 +288,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "event_routes",
     "handler": "backflow-v2-get-disposable-reward",
     "auth": true,
     "response_layout": {
@@ -332,6 +335,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "backflow-v2-get-mission-reward",
     "auth": true,
     "response_layout": {
@@ -368,6 +372,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "event_routes",
     "handler": "backflow-v2-get-point-reward",
     "auth": true,
     "response_layout": {
@@ -414,6 +419,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "backflow-v2-get-show-detail",
     "auth": true,
     "response_layout": {
@@ -457,6 +463,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "backflow-v2-get-sign-in-reward",
     "auth": true,
     "response_layout": {
@@ -569,6 +576,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "invite-process",
     "auth": true,
     "response_layout": {
@@ -619,6 +627,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "invite-refresh-list",
     "auth": true,
     "response_layout": {
@@ -674,6 +683,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "invite-send",
     "auth": true,
     "response_layout": {
@@ -734,6 +744,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "invite-switch-accept",
     "auth": true,
     "response_layout": {
@@ -824,6 +835,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "activity-checkin",
     "auth": true
   },
@@ -854,6 +866,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "activity-checkin",
     "auth": true
   },
@@ -869,6 +882,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
+    "post_domain": "profile",
     "handler": "set-friend-private",
     "auth": true,
     "body": {
@@ -910,6 +924,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
+    "post_domain": "profile",
     "handler": "set-low-power",
     "auth": true,
     "body": {
@@ -951,6 +966,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
+    "post_domain": "progression",
     "handler": "confirm-share-mission",
     "auth": true,
     "body": {
@@ -1016,6 +1032,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "survey-start-survey",
     "auth": true
   },
@@ -1108,6 +1125,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
+    "post_domain": "profile",
     "handler": "bind-birthday",
     "auth": true,
     "body": {
@@ -1175,6 +1193,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "bind-nick-name",
     "auth": true,
     "response_layout": {
@@ -1206,6 +1225,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "profile",
     "handler": "buy-ap",
     "auth": true,
     "response_layout": {
@@ -1255,6 +1275,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "change-avatar",
     "auth": true,
     "response_layout": {
@@ -1407,6 +1428,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "change-resume",
     "auth": true,
     "response_layout": {
@@ -1457,6 +1479,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "change-secretary",
     "auth": true,
     "response_layout": {
@@ -1515,6 +1538,7 @@
     "path": "/user/checkIn",
     "request": "CheckInRequest",
     "response": "CheckInResponse",
+    "post_domain": "event_routes",
     "handler": "user-check-in",
     "body": {
       "mode": "optional-object",
@@ -1566,6 +1590,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "exchange-diamond-shard",
     "auth": true,
     "response_layout": {
@@ -1700,6 +1725,7 @@
     "path": "/user/receiveTeamCollectionReward",
     "request": "ReceiveTeamCollectionRewardRequest",
     "response": "ReceiveTeamCollectionRewardResponse",
+    "post_domain": "profile",
     "handler": "user-receive-team-collection-reward",
     "body": {
       "mode": "strict-object",
@@ -1756,6 +1782,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "user-recv-long-term-check-in-reward",
     "response_layout": {
       "fields": [
@@ -1944,6 +1971,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "use-item",
     "auth": true,
     "response_layout": {
@@ -1984,6 +2012,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "use-items",
     "auth": true,
     "response_layout": {
@@ -2042,6 +2071,7 @@
         }
       ]
     },
+    "post_domain": "profile",
     "handler": "use-rename-card",
     "auth": true,
     "response_layout": {

@@ -1,3 +1,4 @@
+use crate::player_ops::team_quest::TeamQuestCommand;
 use dtnext_rules::{
     team_quest::{self as rules, Content},
     RuleError,
@@ -7,8 +8,7 @@ use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
 use crate::{
-    anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker, TeamQuestCommand,
-};
+    anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker, };
 
 mod journal;
 pub(crate) use journal::Journal;

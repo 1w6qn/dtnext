@@ -1,9 +1,10 @@
 use super::*;
+use dtnext_contract::handler::Tower as Handler;
+use dtnext_shard::player_ops;
 use super::battle_support::resolve_tower_assists;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -19,13 +20,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerCreateGame {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerCreateGame {
                 tower: req.tower,
                 is_hard: req.is_hard.unwrap_or(false),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -37,13 +34,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerInitGodCard {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                god_card_id: req.god_card_id,
-                reply,
-            })
+                player_ops::tower::TowerInitGodCard { god_card_id: req.god_card_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -53,13 +49,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerInitGame {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerInitGame {
                 strategy: req.strategy,
                 tactical: req.tactical,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -69,19 +61,15 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             else {
                 return Ok(bad_request());
             };
-            let resolved_assists = match resolve_tower_assists(&state, &uid, &req.assist).await {
+            let resolved_assists = match resolve_tower_assists(&state, &uid, clock.server_time_seconds(), &req.assist).await {
                 Ok(assists) => assists,
                 Err(response) => return Ok(response),
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerInitCard {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerInitCard {
                 slots: req.slots,
                 assist: req.assist,
                 resolved_assists,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -93,13 +81,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerBattleStart {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                stage_id: req.stage_id,
-                reply,
-            })
+                player_ops::tower::TowerBattleStart { stage_id: req.stage_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -110,14 +97,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerBattleFinish {
-                uid: uid_for_shard,
-                now,
-                data: req.data,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerBattleFinish { data: req.data })
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerHalftimeRecruit => {
@@ -127,14 +108,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerRecruit {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerRecruit {
                 group_id: req.group_id.unwrap_or_default(),
                 char_id: req.char_id.unwrap_or_default(),
                 give_up: req.give_up.unwrap_or(false),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -146,25 +123,18 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerChooseSubGodCard {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                sub_god_card_id: req.sub_god_card_id,
-                reply,
-            })
+                player_ops::tower::TowerChooseSubGodCard { sub_god_card_id: req.sub_god_card_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerSettleGame => {
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerSettleGame {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerSettleGame {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TowerLayerReward => {
@@ -174,13 +144,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerLayerReward {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerLayerReward {
                 tower: req.tower,
                 layers: req.layers,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -202,15 +168,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 })
                 .unwrap_or_default();
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::TowerSeasonMissionAward {
-                    uid: uid_for_shard,
-                    now,
-                    mission_ids,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::tower::TowerSeasonMissionAward { mission_ids },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -220,24 +183,19 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let inst_ids = req
                 .inst_ids
                 .as_array()
                 .map(|ids| ids.iter().filter_map(serde_json::Value::as_i64).collect())
                 .unwrap_or_default();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TowerSweepGame {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::tower::TowerSweepGame {
                 tower: req.tower,
                 is_hard: req.is_hard,
                 item_id: req.item_id,
                 inst_ids,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }

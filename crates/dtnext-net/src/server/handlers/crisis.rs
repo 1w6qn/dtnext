@@ -1,10 +1,12 @@
 //! 危机合约 V1/V2 的 HTTP 契约适配。
 
 use super::*;
+use dtnext_contract::handler::Crisis as Handler;
+use dtnext_shard::player_ops;
 use super::battle_support::resolve_assist_snapshot;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
-    let PostContext { handler, clock, state, uid, body, endpoint, .. } = ctx;
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+    let PostContext { clock, state, uid, body, endpoint, .. } = ctx;
     match handler {
         Handler::CrisisGetInfo => {
             let Some(_req) = dtnext_contract::request::CrisisV1GetInfoRequest::parse(&body).ok()
@@ -12,13 +14,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisGetInfo {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisGetInfo {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisBattleStart => {
@@ -34,17 +30,13 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(service_unavailable());
             }
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let used_assist = battle_assist_used(&body);
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBattleStart {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisBattleStart {
                 stage_id: req.stage_id,
                 rune: req.rune,
                 used_assist,
                 stage_type,
                 start_ts: req.start_ts,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -56,13 +48,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBattleFinish {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                data: req.data.unwrap_or_default(),
-                reply,
-            })
+                player_ops::crisis::CrisisBattleFinish { data: req.data.unwrap_or_default() },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -76,16 +67,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisChallengeReward {
                 season_id: req.season_id.unwrap_or_default(),
                 task_id: Some(req.task_id),
                 point_id: None,
                 claim_all: false,
                 stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -108,16 +95,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisChallengeReward {
                 season_id: req.season_id.unwrap_or_default(),
                 task_id: None,
                 point_id: Some(point),
                 claim_all: false,
                 stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -132,16 +115,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisChallengeReward {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisChallengeReward {
                 season_id: req.season_id.unwrap_or_default(),
                 task_id: None,
                 point_id: None,
                 claim_all: true,
                 stage_type: stage_type.unwrap_or(CRISIS_V1_PERMANENT_STAGE_TYPE),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -153,13 +132,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisGetGoodList {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisGetGoodList {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisBuyGoods => {
@@ -168,14 +141,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisBuyGoods {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisBuyGoods {
                 good_id: req.good_id,
                 count: req.count,
                 perm: req.perm,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -187,13 +156,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisGetAllItems {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisGetAllItems {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisUnlockMapRank => {
@@ -203,13 +166,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisUnlockMapRank {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisUnlockMapRank {
                 map_id: req.map_id,
                 level: req.level,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -229,14 +188,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 }
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisUnlockRune {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisUnlockRune {
                 season_id: req.season_id,
                 stage_id: req.stage_id,
                 rune_ids,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -247,13 +202,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetInfo {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisV2GetInfo {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisV2BattleStart => {
@@ -262,19 +211,15 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let assist = match resolve_assist_snapshot(&state, &uid, &req.assist_friend).await {
+            let assist = match resolve_assist_snapshot(&state, &uid, now, &req.assist_friend).await {
                 Ok(assist) => assist,
                 Err(response) => return Ok(response),
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleStart {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisV2BattleStart {
                 map_id: req.map_id,
                 rune_slots: req.rune_slots,
                 squad: req.squad,
                 assist,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -284,12 +229,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BattleFinish {
-                uid: uid_for_shard, now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisV2BattleFinish {
                 encrypted: req.data.unwrap_or_default(),
                 battle_data: req.battle_data,
-                reply,
             }).await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -299,12 +241,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             else {
                 return Ok(bad_request());
             };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetSnapshot {
-                uid: uid_for_shard,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, clock.server_time_seconds(), player_ops::crisis::CrisisV2GetSnapshot {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisV2GetGoodList => {
@@ -314,13 +251,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2GetGoodList {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisV2GetGoodList {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::CrisisV2ConfirmMissions => {
@@ -330,15 +261,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::CrisisV2ConfirmMissions {
-                    uid: uid_for_shard,
-                    now,
-                    map_id: req.map_id,
-                    missions: req.missions,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisV2ConfirmMissions {
+                map_id: req.map_id,
+                missions: req.missions,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -349,19 +274,14 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CrisisV2BuyGood {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::crisis::CrisisV2BuyGood {
                 good_id: req.good_id,
                 count: req.count,
                 perm: req.perm,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        _ => unreachable!("non-crisis handler dispatched to crisis"),
     }
 }
 

@@ -6,7 +6,7 @@ use bytes::Bytes;
 use dtnext_config::ExternalPayConfig;
 use dtnext_rules::PayOrder;
 use dtnext_rules::pay::{ExternalPayOrder, STATUS_CREATED};
-use dtnext_shard::{ExternalPayCommand, ShardRequest};
+use dtnext_shard::player_ops::pay::ExternalPayCommand;
 use http::{HeaderMap, StatusCode};
 use http_body_util::Full;
 use hyper::Response;
@@ -330,12 +330,8 @@ async fn shard(
     command: ExternalPayCommand,
 ) -> Result<PayOrder, Reply> {
     let handle = state.shard_handle_at(index).ok_or_else(bad_request)?;
-    let result = handle
-        .try_request(|reply| ShardRequest::ExternalPay {
-            now,
-            command,
-            reply,
-        })
+    let result = command
+        .try_execute(handle, now)
         .await
         .map_err(|_| service_unavailable())?;
     match result {

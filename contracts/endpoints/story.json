@@ -25,6 +25,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "performance-story-start-story",
     "auth": true,
     "response_layout": {
@@ -49,6 +50,7 @@
     "path": "/reslock/lockConsumable",
     "request": "ReslockLockConsumableRequest",
     "response": "ReslockLockConsumableResponse",
+    "post_domain": "economy",
     "handler": "reslock-lock-consumable",
     "body": {
       "mode": "optional-object",
@@ -108,6 +110,7 @@
     "path": "/reslock/lockInventory",
     "request": "ReslockLockInventoryRequest",
     "response": "ReslockLockInventoryResponse",
+    "post_domain": "economy",
     "handler": "reslock-lock-inventory",
     "body": {
       "mode": "optional-object",
@@ -158,6 +161,7 @@
     "path": "/reslock/unlockConsumable",
     "request": "ReslockUnlockConsumableRequest",
     "response": "ReslockUnlockConsumableResponse",
+    "post_domain": "economy",
     "handler": "reslock-unlock-consumable",
     "body": {
       "mode": "optional-object",
@@ -217,6 +221,7 @@
     "path": "/reslock/unlockInventory",
     "request": "ReslockUnlockInventoryRequest",
     "response": "ReslockUnlockInventoryResponse",
+    "post_domain": "economy",
     "handler": "reslock-unlock-inventory",
     "body": {
       "mode": "optional-object",
@@ -394,6 +399,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "act20side-retro-competition-finish",
     "auth": true,
     "response_layout": {
@@ -551,6 +557,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "act20side-retro-competition-start",
     "auth": true,
     "response_layout": {

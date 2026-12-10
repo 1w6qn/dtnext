@@ -50,6 +50,7 @@
     "path": "/businessCard/editNameCard",
     "request": "EditNameCardRequest",
     "response": "EditNameCardResponse",
+    "post_domain": "base_routes",
     "handler": "business-card-edit-name-card",
     "body": {
       "mode": "optional-object",
@@ -96,6 +97,7 @@
     "path": "/businessCard/getOtherPlayerNameCard",
     "request": "GetOtherPlayerNameCardRequest",
     "response": "GetOtherPlayerNameCardResponse",
+    "post_domain": "base_routes",
     "handler": "business-card-get-other-player-name-card",
     "body": {
       "mode": "optional-object",
@@ -154,6 +156,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "cg-add-collection",
     "response_layout": {
       "fields": [
@@ -186,6 +189,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "progression",
     "handler": "cg-get-collection",
     "response_layout": {
       "fields": [
@@ -228,6 +232,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "cg-remove-collection",
     "response_layout": {
       "fields": [
@@ -267,6 +272,7 @@
         }
       ]
     },
+    "post_domain": "event_routes",
     "handler": "charm-set-squad",
     "auth": true,
     "response_layout": {
@@ -594,6 +600,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "mail",
     "handler": "mail-collection-get-list",
     "auth": true
   },
@@ -673,6 +680,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "arkhub-review-pixel-art",
     "auth": false,
     "response_layout": {

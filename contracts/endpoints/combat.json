@@ -447,6 +447,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "get-break-reward",
     "auth": true,
     "response_layout": {
@@ -494,6 +495,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "get-ex-mission-reward",
     "auth": true,
     "response_layout": {
@@ -548,6 +550,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-archive-claim",
     "auth": true,
     "response_layout": {
@@ -592,6 +595,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-archive-enter",
     "auth": true,
     "response_layout": {
@@ -636,6 +640,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "mainline-clue-rewards",
     "response_layout": {
       "fields": [
@@ -677,6 +682,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "mainline-clue-read",
     "response_layout": {
       "fields": [
@@ -714,6 +720,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "mainline-clue-unlock",
     "response_layout": {
       "fields": [
@@ -1144,6 +1151,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-change-squad-name",
     "auth": true,
     "response_layout": {
@@ -1196,6 +1204,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-confirm-six-star-reward",
     "response_layout": {
       "fields": [
@@ -1246,6 +1255,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-edit-stage-six-star-tag",
     "response_layout": {
       "fields": [
@@ -1282,6 +1292,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-finish-story-stage",
     "auth": true,
     "response_layout": {
@@ -1346,6 +1357,7 @@
         }
       ]
     },
+    "post_domain": "base_routes",
     "handler": "quest-get-assist-list",
     "auth": true,
     "response_layout": {
@@ -1440,6 +1452,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-get-cow-level-reward",
     "auth": true,
     "response_layout": {
@@ -1472,6 +1485,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "progression",
     "handler": "quest-get-mainline-cache",
     "auth": true,
     "response_layout": {
@@ -1514,6 +1528,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-get-mainline-record-rewards",
     "auth": true,
     "response_layout": {
@@ -1620,6 +1635,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-squad-formation",
     "auth": true,
     "response_layout": {
@@ -1657,6 +1673,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-unlock-hide-stage",
     "auth": true,
     "response_layout": {
@@ -1697,6 +1714,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "quest-unlock-stage-fog",
     "auth": true,
     "response_layout": {

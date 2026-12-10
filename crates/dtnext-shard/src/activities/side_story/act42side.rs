@@ -1,6 +1,7 @@
+use crate::player_ops::side_story::Act42SideCommand;
 use dtnext_rules::act42side::{self, Action};
 
-use crate::{Act42SideCommand, ShardError, ShardResult, ShardWorker, persist, response};
+use crate::{ShardError, ShardResult, ShardWorker, persist, response};
 
 impl ShardWorker {
     pub(crate) fn refresh_act42side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {

@@ -1,7 +1,8 @@
+use crate::player_ops::side_story::Act24SideCommand;
 use dtnext_rules::act24side;
 use serde_json::json;
 
-use crate::{persist, response, Act24SideCommand, ShardError, ShardResult, ShardWorker};
+use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
 pub(crate) fn with_unlock_push(
     push: Option<Vec<u8>>,

@@ -1,9 +1,10 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::MultiplayerRoutes as Handler, request};
 use dtnext_clock::Clock;
-use dtnext_shard::{ShardRequest, ShardResult};
+use dtnext_shard::player_ops::autochess::AutoChessVerify1;
+use dtnext_shard::ShardResult;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::{Value, json};
@@ -210,12 +211,9 @@ async fn send(
     action: &'static str,
     args: Value,
 ) -> Option<ShardResult> {
-    send_to_shard(state, uid, |reply| ShardRequest::AutoChessVerify1 {
-        uid: uid.to_owned(),
-        now,
+    send_to_shard(state, uid, now, AutoChessVerify1 {
         action,
         args,
-        reply,
     })
     .await
 }

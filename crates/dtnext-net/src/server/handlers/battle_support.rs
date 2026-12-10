@@ -1,10 +1,11 @@
+use dtnext_shard::player_ops::battle::NativeQuestAssist;
 use super::*;
 
 pub(in crate::server) struct BattleAssist {
     pub(in crate::server) assist_friend: Option<String>,
     pub(in crate::server) provider_uid: Option<String>,
     pub(in crate::server) provider_is_friend: bool,
-    pub(in crate::server) native_assist: Option<dtnext_shard::NativeQuestAssist>,
+    pub(in crate::server) native_assist: Option<NativeQuestAssist>,
 }
 
 struct NativeAssistIdentity<'a> {
@@ -19,6 +20,7 @@ struct NativeAssistIdentity<'a> {
 pub(in crate::server) async fn resolve_legacy_battle_assist(
     state: &ServerState,
     uid: &str,
+    now: i64,
     friend: &serde_json::Value,
 ) -> Result<BattleAssist, Response<Full<Bytes>>> {
     let provider_uid = battle_provider_uid(friend);
@@ -26,7 +28,7 @@ pub(in crate::server) async fn resolve_legacy_battle_assist(
         if provider == uid {
             return Err(bad_request());
         }
-        social::social_profiles(state, std::slice::from_ref(provider)).await?;
+        social::social_profiles(state, now, std::slice::from_ref(provider)).await?;
     }
     let provider_is_friend = provider_uid
         .as_ref()
@@ -55,22 +57,23 @@ fn battle_provider_uid(friend: &serde_json::Value) -> Option<String> {
 pub(in crate::server) async fn resolve_battle_assist(
     state: &ServerState,
     uid: &str,
+    now: i64,
     friend: &serde_json::Value,
 ) -> Result<BattleAssist, Response<Full<Bytes>>> {
     if friend.get("assistSlotIndex").is_none() && friend.get("assistChar").is_none() {
-        return resolve_legacy_battle_assist(state, uid, friend).await;
+        return resolve_legacy_battle_assist(state, uid, now, friend).await;
     }
     use sha2::{Digest, Sha256};
 
     let identity = parse_native_assist(uid, friend)?;
-    let stale = match load_assist_snapshot(state, &identity).await {
+    let stale = match load_assist_snapshot(state, now, &identity).await {
         Ok(_) => false,
         Err(reply) if reply.status() == StatusCode::BAD_REQUEST => true,
         Err(reply) => return Err(reply),
     };
     // Keep the original request fingerprint, including selected skills and modules.
     let request = serde_json::to_vec(friend).map_err(|_| bad_request())?;
-    let native_assist = Some(dtnext_shard::NativeQuestAssist {
+    let native_assist = Some(NativeQuestAssist {
         request_key: format!("{:x}", Sha256::digest(request)),
         stale,
     });
@@ -108,6 +111,7 @@ pub(in crate::server) async fn finish_battle_reply(
 pub(in crate::server) async fn resolve_assist_snapshot(
     state: &ServerState,
     uid: &str,
+    now: i64,
     friend: &serde_json::Value,
 ) -> Result<serde_json::Value, Response<Full<Bytes>>> {
     use serde_json::Value;
@@ -116,7 +120,7 @@ pub(in crate::server) async fn resolve_assist_snapshot(
         return Ok(Value::Null);
     }
     let identity = parse_native_assist(uid, friend)?;
-    load_assist_snapshot(state, &identity).await
+    load_assist_snapshot(state, now, &identity).await
 }
 
 fn parse_native_assist<'a>(
@@ -148,9 +152,10 @@ fn parse_native_assist<'a>(
 
 async fn load_assist_snapshot(
     state: &ServerState,
+    now: i64,
     identity: &NativeAssistIdentity<'_>,
 ) -> Result<serde_json::Value, Response<Full<Bytes>>> {
-    let profiles = social::social_profiles(state, &[identity.uid.to_owned()]).await?;
+    let profiles = social::social_profiles(state, now, &[identity.uid.to_owned()]).await?;
     let profile = profiles.first().ok_or_else(service_unavailable)?;
     let profile: serde_json::Value = dtnext_json::from_slice(profile).map_err(|_| service_unavailable())?;
     profile["assistCharList"]
@@ -167,6 +172,7 @@ async fn load_assist_snapshot(
 pub(in crate::server) async fn resolve_tower_assists(
     state: &ServerState,
     uid: &str,
+    now: i64,
     requested: &serde_json::Value,
 ) -> Result<Vec<serde_json::Value>, Response<Full<Bytes>>> {
     use serde_json::Value;
@@ -195,7 +201,7 @@ pub(in crate::server) async fn resolve_tower_assists(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let providers: Vec<_> = identities.iter().map(|(uid, _, _)| (*uid).to_owned()).collect();
-    let profiles = social::social_profiles(state, &providers).await?;
+    let profiles = social::social_profiles(state, now, &providers).await?;
     identities
         .into_iter()
         .zip(profiles)

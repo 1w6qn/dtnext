@@ -4,9 +4,11 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::Progression as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{ActivityMissionClaim, ShardRequest};
+use dtnext_shard::player_ops::activity::{
+    ActivityMissionClaim, ClaimCollectionRewards, ConfirmActivityMission,
+};
 
 use crate::server::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -50,12 +52,9 @@ pub(in crate::server) async fn dispatch(
         _ => unreachable!("non-activity-mission handler {handler:?}"),
     };
     let now = clock.server_time_seconds();
-    let reply = send_to_shard(state, uid, |reply| ShardRequest::ConfirmActivityMission {
-        uid: uid.to_owned(),
-        now,
+    let reply = send_to_shard(state, uid, now, ConfirmActivityMission {
         activity_id,
         claim,
-        reply,
     })
     .await;
     Ok(shard_reply(reply, status))
@@ -72,12 +71,9 @@ pub(in crate::server) async fn claim_collection_rewards(
         return Ok(bad_request());
     };
     let now = clock.server_time_seconds();
-    let reply = send_to_shard(state, uid, |reply| ShardRequest::ClaimCollectionRewards {
-        uid: uid.to_owned(),
-        now,
+    let reply = send_to_shard(state, uid, now, ClaimCollectionRewards {
         activity_id: request.activity_id,
         index: request.index,
-        reply,
     })
     .await;
     Ok(shard_reply(reply, status))

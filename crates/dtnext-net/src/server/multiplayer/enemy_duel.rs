@@ -1,10 +1,11 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
 use dtnext_clock::Clock;
 use dtnext_rules::enemy_duel::Mode;
-use dtnext_shard::{ShardRequest, ShardResult};
+use dtnext_shard::player_ops::enemy_duel::EnemyDuelCommand;
+use dtnext_shard::ShardResult;
 use http_body_util::Full;
 use hyper::Response;
 use serde::Deserialize;
@@ -29,12 +30,9 @@ async fn command(
     action: &str,
     args: Value,
 ) -> Option<ShardResult> {
-    send_to_shard(state, uid, |reply| ShardRequest::EnemyDuelCommand {
-        uid: uid.to_owned(),
-        now,
+    send_to_shard(state, uid, now, EnemyDuelCommand {
         action: action.to_owned(),
         args,
-        reply,
     })
     .await
 }

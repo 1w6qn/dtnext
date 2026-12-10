@@ -6,8 +6,9 @@ use std::{io, path::Path, sync::Arc};
 
 use bytes::Bytes;
 use dtnext_rules::social::{SocialState, MAX_STAR_FRIENDS};
-use dtnext_shard::{ShardError, ShardRequest, ShardResult, ShardRouter};
-use tokio::sync::{oneshot, Mutex};
+use dtnext_shard::player_ops::social::{FriendRequestFlag, SocialFriendAccess, SocialFriendLimit};
+use dtnext_shard::{PlayerOperation, ShardError, ShardRouter};
+use tokio::sync::Mutex;
 
 pub use dtnext_rules::social::SocialReject;
 
@@ -131,10 +132,7 @@ impl SocialStore {
                     return Err(EditError::Rejected(SocialReject::SelfRequest));
                 }
                 let accepts = self
-                    .player_query(target, |reply| ShardRequest::SocialFriendAccess {
-                        uid: target.clone(),
-                        reply,
-                    })
+                    .player_query(target, now, SocialFriendAccess {})
                     .await?;
                 if !accepts {
                     return Err(EditError::Rejected(SocialReject::Private));
@@ -142,8 +140,8 @@ impl SocialStore {
                 None
             }
             FriendEdit::Accept(target) if uid != target => Some(tokio::try_join!(
-                self.friend_limit(uid),
-                self.friend_limit(target)
+                self.friend_limit(uid, now),
+                self.friend_limit(target, now)
             )?),
             _ => None,
         };
@@ -175,23 +173,20 @@ impl SocialStore {
     async fn player_query<T>(
         &self,
         uid: &str,
-        make: impl FnOnce(oneshot::Sender<ShardResult<Option<T>>>) -> ShardRequest,
+        now: i64,
+        operation: impl PlayerOperation<Output = Option<T>>,
     ) -> Result<T, EditError> {
         self.router
             .handle_for(uid)
-            .request(make)
+            .execute(uid, now, operation)
             .await
             .map_err(|_| EditError::Unavailable)?
             .map_err(EditError::Shard)?
             .ok_or(EditError::Rejected(SocialReject::PlayerNotFound))
     }
 
-    async fn friend_limit(&self, uid: &str) -> Result<usize, EditError> {
-        self.player_query(uid, |reply| ShardRequest::SocialFriendLimit {
-            uid: uid.to_owned(),
-            reply,
-        })
-        .await
+    async fn friend_limit(&self, uid: &str, now: i64) -> Result<usize, EditError> {
+        self.player_query(uid, now, SocialFriendLimit {}).await
     }
 
     /// 全量同步也校正已有存档中的红点，保留该账号尚未领取的 delta。
@@ -227,12 +222,9 @@ impl SocialStore {
         let response = self
             .router
             .handle_for(uid)
-            .request(|reply| ShardRequest::FriendRequestFlag {
-                uid: uid.to_owned(),
-                now,
+            .execute(uid, now, FriendRequestFlag {
                 pending: flag,
                 take_delta,
-                reply,
             })
             .await
             .map_err(|_| EditError::Unavailable)?

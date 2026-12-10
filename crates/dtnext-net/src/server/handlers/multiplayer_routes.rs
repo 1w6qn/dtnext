@@ -1,8 +1,8 @@
 use super::*;
+use dtnext_contract::handler::MultiplayerRoutes as Handler;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -168,6 +168,5 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
         Handler::ActivityFootballBattleStart | Handler::ActivityFootballBattleFinish => {
             multiplayer::football::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }

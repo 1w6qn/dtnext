@@ -4,9 +4,9 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::EventRoutes as Handler, request};
 use dtnext_clock::Clock;
-use dtnext_shard::{MainlineBpClaim, ShardRequest};
+use dtnext_shard::player_ops::activity::{MainlineBp, MainlineBpClaim};
 
 use crate::server::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -47,12 +47,9 @@ pub(in crate::server) async fn dispatch(
         _ => unreachable!("non-mainline-bp handler {handler:?}"),
     };
     let now = clock.server_time_seconds();
-    let out = send_to_shard(state, uid, |reply| ShardRequest::MainlineBp {
-        uid: uid.to_owned(),
-        now,
+    let out = send_to_shard(state, uid, now, MainlineBp {
         activity_id,
         claim,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

@@ -2752,6 +2752,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "activity-confirm-mission",
     "auth": true,
     "response_layout": {
@@ -2802,6 +2803,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "activity-confirm-mission-group",
     "auth": true,
     "response_layout": {
@@ -2852,6 +2854,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "activity-confirm-mission-list",
     "auth": true,
     "response_layout": {
@@ -2901,6 +2904,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-create-team",
     "auth": true,
     "response_layout": {
@@ -2955,6 +2959,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-join-team",
     "auth": true,
     "response_layout": {
@@ -3041,6 +3046,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-multi-battle-finish",
     "auth": true,
     "response_layout": {
@@ -3197,6 +3203,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-multi-battle-start",
     "auth": true,
     "response_layout": {
@@ -3272,6 +3279,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-query-match",
     "auth": true,
     "response_layout": {
@@ -3367,6 +3375,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-single-battle-finish",
     "auth": true,
     "response_layout": {
@@ -3523,6 +3532,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-single-battle-start",
     "auth": true,
     "response_layout": {
@@ -3598,6 +3608,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "enemy-duel-start-match",
     "auth": true,
     "response_layout": {
@@ -3772,6 +3783,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "activity-football-battle-finish",
     "auth": true,
     "response_layout": {
@@ -3970,6 +3982,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "activity-football-battle-start",
     "auth": true,
     "response_layout": {
@@ -4138,6 +4151,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "activity-get-collection-reward",
     "auth": true,
     "response_layout": {
@@ -4494,6 +4508,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-battle-finish",
     "auth": true,
     "response_layout": {
@@ -4632,6 +4647,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-battle-start",
     "auth": true,
     "response_layout": {
@@ -4718,6 +4734,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-final-battle-finish",
     "auth": true,
     "response_layout": {
@@ -4882,6 +4899,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-final-battle-start",
     "auth": true,
     "response_layout": {
@@ -4960,6 +4978,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-milestone",
     "auth": true,
     "response_layout": {
@@ -5005,6 +5024,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-milestone-batch",
     "auth": true,
     "response_layout": {
@@ -5058,6 +5078,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-refresh-squad",
     "auth": true,
     "response_layout": {
@@ -5120,6 +5141,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-set-defend",
     "auth": true,
     "response_layout": {
@@ -5177,6 +5199,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "interlock-set-squad",
     "auth": true,
     "response_layout": {
@@ -5478,6 +5501,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "team-quest-confirm-mission-list",
     "auth": true,
     "response_layout": {
@@ -5528,6 +5552,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "team-quest-join-team",
     "auth": true,
     "response_layout": {
@@ -5578,6 +5603,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "team-quest-leave-team",
     "auth": true,
     "response_layout": {
@@ -5619,6 +5645,7 @@
         }
       ]
     },
+    "post_domain": "multiplayer_routes",
     "handler": "team-quest-refresh-info",
     "auth": true,
     "response_layout": {
@@ -6349,6 +6376,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-original-battle-finish",
     "auth": true,
     "response_layout": {
@@ -6486,6 +6514,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-original-battle-start",
     "auth": true,
     "response_layout": {
@@ -6552,6 +6581,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-original-set-defend",
     "auth": true,
     "response_layout": {
@@ -6598,6 +6628,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-battle-finish",
     "auth": true,
     "response_layout": {
@@ -6763,6 +6794,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-battle-start",
     "auth": true,
     "response_layout": {
@@ -6844,6 +6876,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-change-buff-list",
     "auth": true,
     "response_layout": {
@@ -6890,6 +6923,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-defend-finish",
     "auth": true,
     "response_layout": {
@@ -7046,6 +7080,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-defend-start",
     "auth": true,
     "response_layout": {
@@ -7136,6 +7171,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-set-defend",
     "auth": true,
     "response_layout": {
@@ -9214,6 +9250,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-single",
     "auth": true,
     "response_layout": {
@@ -9258,6 +9295,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-all",
     "auth": true,
     "response_layout": {
@@ -9292,6 +9330,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-pass",
     "auth": true,
     "response_layout": {
@@ -9321,6 +9360,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-give-up",
     "auth": true,
     "response_layout": {
@@ -9364,6 +9404,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-event",
     "auth": true,
     "response_layout": {
@@ -9429,6 +9470,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-init",
     "auth": true,
     "response_layout": {
@@ -9472,6 +9514,7 @@
         }
       ]
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-target",
     "auth": true,
     "response_layout": {
@@ -9501,6 +9544,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "progression",
     "handler": "fifth-anniv-explore-settle",
     "auth": true,
     "response_layout": {
@@ -9529,6 +9573,7 @@
       "mode": "optional-object",
       "fields": []
     },
+    "post_domain": "challenge_modes",
     "handler": "vec-break-v2-get-season-record",
     "auth": true,
     "response_layout": {

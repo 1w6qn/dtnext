@@ -1,10 +1,10 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::Expeditions as Handler, request};
 use dtnext_clock::Clock;
 use dtnext_rules::sandbox_v3::Action;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::sandbox::SandboxV3;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::json;
@@ -112,7 +112,7 @@ pub(in crate::server) async fn dispatch(
     };
     if action == Action::InitRecruit && !args["assistFriend"].is_null() {
         let friend = &args["assistFriend"];
-        let assist = match resolve_assist_snapshot(state, uid, friend).await {
+        let assist = match resolve_assist_snapshot(state, uid, clock.server_time_seconds(), friend).await {
             Ok(assist) => assist,
             Err(response) => return Ok(response),
         };
@@ -123,12 +123,9 @@ pub(in crate::server) async fn dispatch(
         });
         args["assistSnapshot"] = assist;
     }
-    let result = send_to_shard(state, uid, |reply| ShardRequest::SandboxV3 {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let result = send_to_shard(state, uid, clock.server_time_seconds(), SandboxV3 {
         action,
         args,
-        reply,
     })
     .await;
     Ok(shard_reply(result, status))

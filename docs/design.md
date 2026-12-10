@@ -30,7 +30,7 @@
 | --- | --- |
 | 进程启动、配置和时钟 | `dtnext-bin`、`dtnext-config`、`dtnext-clock` |
 | Tokio/HTTP 接入、鉴权、契约路由 | [dtnext-net](../crates/dtnext-net/src/server.rs) |
-| 按 uid 投递、执行玩家命令 | [router.rs](../crates/dtnext-shard/src/router.rs)、[request.rs](../crates/dtnext-shard/src/request.rs)、[runtime.rs](../crates/dtnext-shard/src/runtime.rs) |
+| 按 uid 投递、执行玩家命令 | [分片句柄](../crates/dtnext-shard/src/router.rs)、[执行器](../crates/dtnext-shard/src/execution.rs)、[领域操作](../crates/dtnext-shard/src/player_ops)、[事件循环](../crates/dtnext-shard/src/runtime.rs) |
 | 业务规则、玩家状态模型、数据库与 WAL | `dtnext-rules`、`dtnext-state`、`dtnext-store` |
 | 只读内容包、协议契约 | `dtnext-data`、`dtnext-contract` |
 | 社交与邮件 | [好友关系和红点投递](../crates/dtnext-social/src/lib.rs)、[社交规则](../crates/dtnext-rules/src/social.rs)、[邮件规则](../crates/dtnext-rules/src/mail.rs)，玩家分区写入由 `dtnext-shard` 执行 |
@@ -57,17 +57,18 @@
 
 ### 服务端重构方案
 
-**前三批已落地。** 烟花委托和商店购买已接入玩家执行器。游戏与管理端共用好友编辑模块，普通战斗按阶段调用愚人号和众生行记的活动规则。
+**四批迁移已完成。** 游戏端按契约定位网络处理模块，玩家操作按领域定义命令、返回类型和周期策略，共用所属分片的执行器。游戏与管理端共用好友编辑模块，普通战斗按阶段调用愚人号和众生行记的活动规则。
 
 ```mermaid
 flowchart LR
-    game[游戏 HTTP] --> bind[按玩法的契约绑定]
+    game[游戏 HTTP] --> bind[契约绑定或领域处理模块]
     bind --> exec[玩家所属分片的执行器]
-    admin[管理控制通道] --> exec
+    admin[管理控制通道] --> worker[分片线程]
+    exec --> worker
     room[房间的待结算记录] -->|按玩家投递| exec
-    exec -->|在候选态求值| rule[纯规则和领域状态视图]
-    exec -->|提交实际结果| store[DTL3 或同库收据事务]
-    exec -->|成功后发布并答复| reply[调用方]
+    worker -->|在候选态求值| rule[纯规则和领域状态视图]
+    worker -->|提交实际结果| store[DTL3 或同库收据事务]
+    worker -->|成功后发布并答复| reply[调用方]
 ```
 
 #### 从烟花委托找到规则
@@ -76,7 +77,7 @@ flowchart LR
 
 | 要改的东西 | 目标位置与公开接口 |
 | --- | --- |
-| 路径、鉴权、请求字段、响应布局 | `contracts/endpoints/`。扩展现有生成器，由迁移端点的 `handler` 指向领域绑定，在网络 crate 生成静态调用。未实现的端点保留现有状态，已绑定的端点缺函数会在编译时报错。 |
+| 路径、鉴权、请求字段、响应布局 | `contracts/endpoints/`。委托端点的 `handler` 指向绑定函数，生成器将请求解析器与该函数配对，在网络 crate 编译时检查签名。 |
 | 客户端数据与领域类型的转换 | `dtnext-net/src/bindings/act38side.rs`。只处理烟花委托的输入、业务拒绝与输出。不同版本的客户端入口可以调用同一个领域动作。 |
 | 这期活动能做什么、改哪些字段 | `dtnext-rules/src/activities/side_story/act38side/`。动作、结果、期次选择、存档访问放在一起。内容包查询和纯规则也可供离线工具直接调用。 |
 | 排队、物化玩家、周期准备、提交与回执 | `dtnext-shard` 的玩家执行器。它只按执行方式调度。活动 ID、拼图 ID 和奖励结构均由绑定和规则解释。 |
@@ -89,18 +90,22 @@ flowchart LR
 
 #### 玩家执行器
 
-`PlayerUpdate` 在编译期配对命令、领域结果和回包函数。烟花绑定声明操作号和内容包缺失时的错误，购买绑定使用商店所需的资源与提交方式。两者都在玩家所属分片上依次推进社交和任务周期。普通购买和活动写入都支持内存模式，有存储时按 `Flush` 追加。[执行器](../crates/dtnext-shard/src/update.rs)
+`ShardHandle::execute(uid, now, operation)` 接收类型化操作，并返回该操作声明的结果。领域操作的业务字段和执行代码位于 `player_ops/<领域>.rs`，较大的领域命令定义在同目录下的 `<领域>/commands.rs`。例如社交操作可直接返回好友数量上限，HTTP 游戏操作通常返回已编码的 `ShardReply`。[分片句柄](../crates/dtnext-shard/src/router.rs) · [执行器](../crates/dtnext-shard/src/execution.rs) · [社交操作](../crates/dtnext-shard/src/player_ops/social.rs)
+
+烟花和购买绑定用 `PlayerUpdate` 配对命令、规则和回包函数。`bind(command)` 将三者组合为同一执行器接受的操作。烟花绑定声明操作号和内容包缺失时的错误，购买绑定选择商店所需的资源与提交方式。普通购买和活动写入都支持内存模式，有存储时按 `Flush` 追加。[类型化更新](../crates/dtnext-shard/src/update.rs)
 
 ```rust
 let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::complete_puzzle, encode_completed);
-player.update(update, command).await
+shard.execute(uid, now, update.bind(command)).await
 ```
 
 普通写入规则接收 `PlayerEdit`、所需的只读资源、业务时间和有类型的命令。对接入层而言，`PlayerEdit` 隐藏底层玩家状态。投影函数只接收领域结果与已经准备好的 delta 字节。执行器用现有候选态提交函数一起准备响应与实际变更。
 
-烟花 `getInfo` 会在读取前初始化活动进度，因此和 `completePuzzle` 一样走 `update`。后续引入确实只读的动作时，再提供只允许惰性解析的 `read`。全量同步及按需轮转的商店查询当前使用专用入口。[烟花初始化](../crates/dtnext-rules/src/activities/side_story/act38side.rs) · [手工分发的周期策略](../crates/dtnext-shard/src/request.rs)
+周期策略按玩家动作声明。`Ordinary` 顺序推进社交和任务周期，烟花 `getInfo` 在此前置刷新后还会初始化进度。`SocialOnly` 只前置提交社交周期，任务领奖在自己的候选态内处理任务跨期。`Skip` 直接进入领域执行体，例如读取好友数量上限。[烟花初始化](../crates/dtnext-rules/src/activities/side_story/act38side.rs) · [任务领奖](../crates/dtnext-shard/src/player_ops/mission.rs) · [社交查询](../crates/dtnext-shard/src/player_ops/social.rs)
 
-队列仍有界。泛型请求在入队时封装成私有消息，隐藏具体参数类型和回执通道，调用方拿不到 `ShardWorker`。每个消息只带一次 UID、业务时间和回执。运行循环只需调度玩家工作、管理控制和维护任务。代价是普通请求多一次间接调用，首批迁移要保留同步大回包已有的共享字节和压缩缓存。[现有分片投递](../crates/dtnext-shard/src/router.rs) · [现有循环](../crates/dtnext-shard/src/runtime.rs)
+入队时，分片句柄将玩家操作、UID、业务时间和回执封装成一个任务。外部支付回调按订单号选择分片，`ExternalPayCommand::try_execute` 向同一有界队列投递支付任务。任务直接执行订单事务，付款账号从分片内的订单记录取得，跳过玩家周期准备。[支付回调](../crates/dtnext-net/src/server/external_pay/mod.rs) · [支付任务](../crates/dtnext-shard/src/player_ops/pay.rs)
+
+分片线程串行执行任务、处理独立的管理控制队列和到期维护，并负责关停。全量同步与基建同步沿用大回包的共享字节和 gzip 缓存，可将压缩与回复交给后台队列。[分片循环](../crates/dtnext-shard/src/runtime.rs) · [同步回包](../crates/dtnext-shard/src/player_ops/sync.rs) · [压缩队列](../crates/dtnext-shard/src/response_gzip.rs)
 
 普通写入按以下顺序完成。执行器以现有 `commit_staged_request` 和 `PlayerWorker::fork_request` 为基础。[现有提交](../crates/dtnext-shard/src/commit.rs) · [玩家候选态](../crates/dtnext-shard/src/player.rs)
 
@@ -132,27 +137,27 @@ player.update(update, command).await
 
 服务器启动负责装配这些所有者。普通玩家调用的依赖方向是 `net → shard → state/store`，绑定引用纯规则，规则只依赖状态与内容等基础类型。管理面沿独立控制通道访问玩家。单玩家动作没有社交库、房间锁或网络句柄；确需跨所有者时，由对应的协调模块安排提交和补投。
 
-#### 切换顺序与删除条件
+#### 迁移范围
 
-| 批次 | 交付与退出条件 |
+| 批次 | 实现范围 |
 | --- | --- |
 | 1 · 烟花委托，已迁移 | 三个端点共用玩家执行器，已移除旧的委托命令、分片枚举项、周期表项和专属分发分支。烟花装配工坊继续使用自己的命令和入口。 |
-| 2 · 商店购买，已迁移 | 15 个 `/shop/buy*` 和 `/templateShop/buyGood` 已接入玩家执行器。普通购买按实际变更提交 DTL3，付费直购沿用订单收据事务。商店列表的只读与按需轮转仍有独立入口。 |
+| 2 · 商店购买，已迁移 | 15 个 `/shop/buy*` 和 `/templateShop/buyGood` 已接入玩家执行器。普通购买按实际变更提交 DTL3，付费直购沿用订单收据事务。商店列表由查询操作按需触发轮转。 |
 | 3 · 战斗活动扩展与好友编辑，已迁移 | 愚人号和众生行记持有各自的结算规则，普通战斗结果共用有序活动推送。游戏端和管理端使用同一组好友命令，关系库负责红点续投。 |
-| 4 · 收掉旧入口 | 各领域逐批替换，一条路由在一个构建中只有一个写实现。最后一个使用方迁完后，删除原全局玩法枚举、逐动作循环分支和根模块的过渡重导出。同步、后台维护、同库业务收据和跨玩家协调分别保留其专用接口。 |
+| 4 · 全部玩家操作，已迁移 | 普通 POST 的各域处理枚举由契约生成。八个支线活动的 35 个端点使用类型化绑定。原全局玩法枚举及分片循环中的逐动作分支已移除。跨玩家协调方按参与者投递操作，同库业务收据由各自的事务处理。[支线活动绑定](../crates/dtnext-net/src/bindings/side_story.rs) |
 
-切换单位是端点或一组有共同事务边界的动作。前两批沿用现行客户端协议、玩家分区、DTL3 格式以及完成标记、收据和辅助行的键与含义。两版均能正确读取对方写入的结果时，可停收新写入、排空已受理消息并正常关服，再换回前一构建。改变持久化语义需要单独的切换设计。
+这次入口迁移沿用客户端协议、玩家分区、DTL3 格式以及完成标记、收据和辅助行的键与含义。两版均能读取对方的存储结果时，可停收新写入、排空已受理消息并正常关服，再切换构建。改变持久化语义需要单独的切换设计。
 
-最终用一次实际新增玩法动作检验方案。评审者应能从一条契约找到实现，指出该动作的提交点，并从差异确认分片循环和 WAL 恢复均无需修改。
+新增玩法动作时，从契约定位网络适配，在对应领域声明玩家操作和提交方式。恢复按已提交的分区结果进行。
 
 ## 3. 请求生命周期
 
-1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。普通请求异步等待有界队列容量。卫戍 TCP 在同一截止时间内分别等待入队和回执，ArkHub 交换区分未入队与受理后丢失回执。基建同步、制造、贸易与回收的[路由](../crates/dtnext-net/src/server/building.rs)共用 [BuildingCommand](../crates/dtnext-shard/src/request/building.rs)，业务时间与回复通道随请求送达一次。
+1. 网络层按契约鉴权并解析请求，再投递到玩家所属分片。`execute` 异步等待有界队列容量。卫戍 TCP 用 `enqueue_operation` 在同一截止时间内分别等待入队和回执。ArkHub 交换用 `try_execute` 区分队列拒收与受理后丢失回执。基建同步、制造、贸易与回收共用基建命令。[基建路由](../crates/dtnext-net/src/server/building.rs) · [基建命令](../crates/dtnext-shard/src/player_ops/building/commands.rs)
 2. 分片按需恢复玩家。写操作先完成校验，再扣费、发奖或推进状态。
 3. 准备态流程依次执行 `fork → 规则与响应 → WAL → 发布候选状态`。检查式追加失败时不发布候选状态。见 [commit.rs](../crates/dtnext-shard/src/commit.rs)。WAL 只保存经过校验的分区结果或全部状态，不保存需要调用规则的旧指令。普通作战仍由所属域准备候选结果，和其他玩法共用恢复协议。
-4. 账号全量、在线状态与推送同步共用[推送汇集与提交](../crates/dtnext-shard/src/sync.rs)。分片在请求候选态收集各入口对应的通知。三个入口都读取报纸解锁，全量和推送同步还读取基建、保全及系统通知。分片编码响应，再将本次分区变更写入 WAL 并发布。编码或 WAL 失败可重取待发通知。任务领奖与兑换在各自的候选态内处理跨期，其他请求先提交独立的周期刷新。普通与集成战略助战按请求玩家串行刷新，成功获取并组装候选后才推进冷却与轮换。候选共用有序账号目录，启动从分片库和 WAL 恢复，物化、导入及内存模式淘汰即时更新；只有成员变化后才重建共享快照。候选轮换仍按原来的全局顺序，陌生人先按索引截取，不为每次查询扫描分片库。见[玩家响应](../crates/dtnext-shard/src/player)。
+4. 账号全量、在线状态与推送同步共用[推送汇集与提交](../crates/dtnext-shard/src/sync.rs)。分片在请求候选态收集各入口对应的通知。三个入口都读取报纸解锁，全量和推送同步还读取基建、保全及系统通知。分片编码响应，再将本次分区变更写入 WAL 并发布。编码或 WAL 失败可重取待发通知。普通与集成战略助战按请求玩家串行刷新，成功获取并组装候选后才推进冷却与轮换。候选共用有序账号目录，启动从分片库和 WAL 恢复，物化、导入及内存模式淘汰即时更新；只有成员变化后才重建共享快照。候选轮换仍按原来的全局顺序，陌生人先按索引截取，不为每次查询扫描分片库。见[玩家响应](../crates/dtnext-shard/src/player)。
 
-接入文件 server.rs 负责监听、HTTP 前处理和转发。已声明玩家绑定的端点直接进入 [bindings](../crates/dtnext-net/src/bindings)，其余 Handler 按领域进入 [server/handlers](../crates/dtnext-net/src/server/handlers) 或现有领域模块。二者共用契约路由表，分发在编译期检查穷尽性。
+接入文件 `server.rs` 负责监听、HTTP 前处理和转发。`PostRoute::Bound` 按契约解析请求体并调用同名绑定。普通 POST 的 `PostRoute` 变体携带对应领域的枚举，`dispatch_post!` 将其交给该领域的网络模块。例如支付模块只接收 `handler::Payments` 中声明的动作。GET 使用独立的读取路由。[网络绑定](../crates/dtnext-net/src/bindings) · [领域分发](../crates/dtnext-net/src/server/handlers.rs) · [读取路由](../crates/dtnext-net/src/server/handlers/read_routes.rs)
 
 路由表按路径与 HTTP 方法排序，精确二分查找；已注册和已实现的判定不变。没有轮转或写入的商店查询直接借用玩家状态，只在生成响应时复制可见的商品项；可能触发轮转的分支仍走原候选态和 WAL。同步中的角色模板通知仅按存档顺序读取需要的字符串字段，不展开整个干员列表。
 
@@ -164,7 +169,7 @@ player.update(update, command).await
 
 ## 5. 协议与契约生成
 
-在 `contracts/endpoints/` 的对应领域文件更新声明，新增领域文件登记在 `contracts/endpoints.json`。`tools/contract-gen` 对合并后的端点校验并生成 `dtnext-contract/src/generated.rs`。玩家绑定由生成器静态分发，其他端点仍使用手工分发。写操作提交实际变更分区，共用 DTL3 恢复入口。见[协议文档](data/03-protocol.md)。
+在 `contracts/endpoints/` 的对应领域文件更新端点，在 `contracts/endpoints.json` 为每个文件指定普通 POST 的默认处理模块。生成器校验端点并生成路由表、请求解析和响应编码。端点指定处理模块或声明同名玩家绑定的写法见[协议文档](data/03-protocol.md)。
 
 ## 6. 内容包与资源发布
 

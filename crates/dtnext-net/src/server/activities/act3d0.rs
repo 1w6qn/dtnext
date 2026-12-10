@@ -4,9 +4,9 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act3D0Command, ShardRequest};
+use dtnext_shard::player_ops::activity::{Act3D0, Act3D0Command, Act3D0GachaInfo};
 
 use crate::server::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -32,13 +32,7 @@ pub(in crate::server) async fn dispatch(
     let (activity_id, command) = match handler {
         Handler::Act3d0GetGachaInfo => {
             let req = parse!(Act3D0GachaInfoRequest);
-            let out = send_to_shard(state, uid, |reply| ShardRequest::Act3D0GachaInfo {
-                uid: uid.to_owned(),
-                now,
-                activity_id: req.activity_id,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(state, uid, now, Act3D0GachaInfo { activity_id: req.activity_id }).await;
             return Ok(shard_reply(out, status));
         }
         Handler::Act3d0SelectFaction => {
@@ -71,12 +65,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("non-act3d0 handler {handler:?}"),
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Act3D0 {
-        uid: uid.to_owned(),
-        now,
+    let out = send_to_shard(state, uid, now, Act3D0 {
         activity_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

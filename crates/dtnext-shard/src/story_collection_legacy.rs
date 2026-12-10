@@ -1,7 +1,7 @@
 use dtnext_rules::story_collection::legacy;
 
 use super::{ShardError, ShardResult, ShardWorker, persist, response};
-use crate::request::StoryCollectionLegacyCommand;
+use crate::player_ops::activity::StoryCollectionLegacyCommand;
 
 impl ShardWorker {
     pub(super) fn story_collection_legacy(

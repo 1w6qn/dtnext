@@ -1,8 +1,9 @@
 use super::*;
+use dtnext_contract::handler::Account as Handler;
+use dtnext_shard::player_ops::sync::{SyncData, SyncPushMessage, SyncStatus};
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -49,38 +50,19 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
         Handler::SyncData => {
             let ts = clock.server_time_seconds();
             social::social_reconcile(&state, &uid, ts).await;
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncData {
-                uid: uid_for_shard,
-                ts,
-                accept_gzip,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, ts, SyncData { accept_gzip }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::SyncStatus => {
             let ts = clock.server_time_seconds();
             social::social_reconcile(&state, &uid, ts).await;
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncStatus {
-                uid: uid_for_shard,
-                ts,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, ts, SyncStatus {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::SyncPushMessage => {
             let ts = clock.server_time_seconds();
             social::social_reconcile(&state, &uid, ts).await;
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SyncPushMessage {
-                uid: uid_for_shard,
-                ts,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, ts, SyncPushMessage {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::OnlinePing => Ok(json_ok(
@@ -117,7 +99,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             concat!(r#"{"status":0,"result":0,"version":""#, env!("CARGO_PKG_VERSION"), r#""}"#)
                 .as_bytes().to_vec(),
         )),
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }
 
@@ -130,12 +111,12 @@ pub(in crate::server) fn valid_user_body(path: &str, body: &[u8]) -> bool {
 /// `/user` 的 SDK 兼容域；与带 secret header 的玩家业务端点分开处理。
 pub(crate) fn is_account_capture_path(path: &str) -> bool {
     dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
-        .is_some_and(|endpoint| {
-            endpoint.handler.is_some_and(is_account_handler)
-        })
+        .and_then(|endpoint| endpoint.post_route())
+        .is_some_and(is_account_handler)
 }
 
-pub(in crate::server) fn is_account_handler(handler: Handler) -> bool {
+pub(in crate::server) fn is_account_handler(post: PostRoute) -> bool {
+    let PostRoute::Account(handler) = post else { return false };
     matches!(handler, Handler::CaptchaRegister | Handler::Login | Handler::OnlineLoginout | Handler::OnlinePing)
         || is_user_sdk_handler(handler)
 }

@@ -1,10 +1,11 @@
 mod social;
 
+use crate::player_ops::side_story::{Act20SideCommand, Act20SideScope};
 use dtnext_rules::act20side;
 use serde_json::Value;
 
 use crate::{
-    persist, response, Act20SideCommand, Act20SideScope, ShardError, ShardResult, ShardWorker,
+    persist, response, ShardError, ShardResult, ShardWorker,
 };
 
 impl ShardWorker {

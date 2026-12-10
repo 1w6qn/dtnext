@@ -1,23 +1,23 @@
 {
-  "version": 1,
-  "files": [
-    "endpoints/account.json",
-    "endpoints/activity.json",
-    "endpoints/activity-side-stories.json",
-    "endpoints/building.json",
-    "endpoints/characters.json",
-    "endpoints/collectibles.json",
-    "endpoints/combat.json",
-    "endpoints/crisis.json",
-    "endpoints/economy.json",
-    "endpoints/mission.json",
-    "endpoints/multiplayer.json",
-    "endpoints/roguelike.json",
-    "endpoints/sandbox.json",
-    "endpoints/shop.json",
-    "endpoints/social.json",
-    "endpoints/story.json",
-    "endpoints/stronghold.json",
-    "endpoints/tower.json"
-  ]
+  "version": 2,
+  "files": {
+    "endpoints/account.json": "account",
+    "endpoints/activity.json": "event_routes",
+    "endpoints/activity-side-stories.json": "event_routes",
+    "endpoints/building.json": "base_routes",
+    "endpoints/characters.json": "operators",
+    "endpoints/collectibles.json": "profile",
+    "endpoints/combat.json": "combat",
+    "endpoints/crisis.json": "crisis",
+    "endpoints/economy.json": "economy",
+    "endpoints/mission.json": "progression",
+    "endpoints/multiplayer.json": "multiplayer_routes",
+    "endpoints/roguelike.json": "expeditions",
+    "endpoints/sandbox.json": "expeditions",
+    "endpoints/shop.json": "economy",
+    "endpoints/social.json": "base_routes",
+    "endpoints/story.json": "progression",
+    "endpoints/stronghold.json": "multiplayer_routes",
+    "endpoints/tower.json": "tower"
+  }
 }

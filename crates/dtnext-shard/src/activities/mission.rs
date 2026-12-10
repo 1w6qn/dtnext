@@ -1,8 +1,9 @@
+use crate::player_ops::activity::ActivityMissionClaim;
 use bytes::Bytes;
 use dtnext_rules::mission::{ActivityClaim, collection, confirm_activity_missions, main_buff, mission_only};
 
 use crate::{
-    anyhow_to_shard, persist, response, ActivityMissionClaim, ShardError, ShardReply, ShardResult,
+    anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult,
     ShardWorker,
 };
 

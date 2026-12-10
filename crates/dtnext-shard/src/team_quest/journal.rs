@@ -1,3 +1,4 @@
+use crate::player_ops::team_quest::TeamQuestCommand;
 use std::{collections::BTreeMap, path::Path, sync::Mutex};
 
 use dtnext_rules::team_quest::{
@@ -8,7 +9,7 @@ use rand::{Rng, rngs::OsRng};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use crate::{ShardError, TeamQuestCommand, anyhow_to_shard};
+use crate::{ShardError, anyhow_to_shard};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(super) struct Progress {

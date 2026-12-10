@@ -58,7 +58,7 @@ impl Contracts {
         out.push_str("    pub status: u16,\n");
         out.push_str("    pub implemented: bool,\n");
         out.push_str("    pub source: &'static str,\n");
-        out.push_str("    pub handler: Option<Handler>,\n");
+        out.push_str("    pub route: Option<Route>,\n");
         out.push_str("    /// 是否需要 uid/secret 鉴权。\n");
         out.push_str("    pub auth: bool,\n");
         out.push_str(
@@ -70,6 +70,7 @@ impl Contracts {
         );
         out.push_str("    pub client_types: bool,\n");
         out.push_str("}\n\n");
+        out.push_str("impl Endpoint {\n    pub fn post_route(&self) -> Option<PostRoute> {\n        match self.route {\n            Some(Route::Post(post)) => Some(post),\n            _ => None,\n        }\n    }\n}\n\n");
         out.push_str(&format!(
             "pub const ENDPOINT_COUNT: usize = {};\n\n",
             self.rows.len()
@@ -80,16 +81,19 @@ impl Contracts {
                 Some(s) => format!("Some({s:?})"),
                 None => "None".to_string(),
             };
-            let handler = match &r.handler {
-                Some(h) if h.bound_request.is_some() => {
-                    format!("Some(Handler::Bound(BoundHandler::{}))", h.variant)
-                }
-                Some(h) => format!("Some(Handler::{})", h.variant),
-                None => "None".to_string(),
-            };
+            let route = r.handler.as_ref().map_or_else(|| "None".to_string(), |h| match &h.target {
+                HandlerTarget::Read => format!("Some(Route::Read(ReadRoute::{}))", h.variant),
+                HandlerTarget::Post { domain } => format!(
+                    "Some(Route::Post(PostRoute::{0}(handler::{0}::{1})))",
+                    handler_variant(domain), h.variant
+                ),
+                HandlerTarget::Bound { .. } => format!(
+                    "Some(Route::Post(PostRoute::Bound(BoundHandler::{})))", h.variant
+                ),
+            });
             out.push_str(&format!(
-                "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, status: {}, implemented: {}, source: {:?}, handler: {}, auth: {}, client_surface: {}, client_types: {} }},\n",
-                r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, handler, r.auth, r.client_surface, r.type_source == "client"
+                "    Endpoint {{ service: {:?}, path: {:?}, method: {}, request: {}, response: {:?}, envelope: {}, priority: {}, status: {}, implemented: {}, source: {:?}, route: {}, auth: {}, client_surface: {}, client_types: {} }},\n",
+                r.service, r.path, r.method.rust(), req, r.response, r.envelope.rust(), r.priority, r.status, r.implemented, r.source, route, r.auth, r.client_surface, r.type_source == "client"
             ));
         }
         out.push_str("];\n\n");
@@ -125,16 +129,48 @@ impl Contracts {
 
 fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
     let derives = "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n";
-    let bindings = handlers.iter().filter_map(|h| {
-        h.bound_request.as_ref().map(|request| (h, request))
+    let bindings = handlers.iter().filter_map(|h| match &h.target {
+        HandlerTarget::Bound { request } => Some((h, request)),
+        _ => None,
     });
-    out.push_str("/// 端点清单的业务 handler 标识。\n");
+    let mut domains = BTreeMap::<_, Vec<_>>::new();
+    for h in handlers {
+        if let HandlerTarget::Post { domain } = &h.target {
+            domains.entry(domain.as_str()).or_default().push(h);
+        }
+    }
     out.push_str(derives);
-    out.push_str("pub enum Handler {\n    Bound(BoundHandler),\n");
-    for h in handlers.iter().filter(|h| h.bound_request.is_none()) {
-        out.push_str(&format!("    /// `{}`\n    {},\n", h.name, h.variant));
+    out.push_str("pub enum Route {\n    Read(ReadRoute),\n    Post(PostRoute),\n}\n\n");
+    out.push_str(derives);
+    out.push_str("pub enum PostRoute {\n    Bound(BoundHandler),\n");
+    for domain in domains.keys() {
+        let variant = handler_variant(domain);
+        out.push_str(&format!("    {variant}(handler::{variant}),\n"));
     }
     out.push_str("}\n\n");
+    out.push_str(derives);
+    out.push_str("pub enum ReadRoute {\n");
+    for h in handlers.iter().filter(|h| matches!(h.target, HandlerTarget::Read)) {
+        out.push_str(&format!("    {},\n", h.variant));
+    }
+    out.push_str("}\n\n");
+    out.push_str("pub mod handler {\n");
+    for (domain, group) in &domains {
+        out.push_str(&format!("    {derives}    pub enum {} {{\n", handler_variant(domain)));
+        for h in group {
+            out.push_str(&format!("        /// `{}`\n        {},\n", h.name, h.variant));
+        }
+        out.push_str("    }\n");
+    }
+    out.push_str("}\n\n");
+    out.push_str("#[macro_export]\nmacro_rules! dispatch_post {\n");
+    out.push_str("    ($post:expr, $handlers:ident, $ctx:expr) => {\n        match $post {\n");
+    out.push_str("            $crate::PostRoute::Bound(binding) => $handlers::bound(binding, $ctx).await,\n");
+    for domain in domains.keys() {
+        let variant = handler_variant(domain);
+        out.push_str(&format!("            $crate::PostRoute::{variant}(handler) => $handlers::{domain}::dispatch(handler, $ctx).await,\n"));
+    }
+    out.push_str("        }\n    };\n}\n\n");
     out.push_str("/// 已鉴权玩家 POST 的网络绑定。\n");
     out.push_str(derives);
     out.push_str("pub enum BoundHandler {\n");

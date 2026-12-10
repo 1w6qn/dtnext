@@ -2,9 +2,10 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use dtnext_clock::Clock;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
 use dtnext_rules::multiplay::Action;
-use dtnext_shard::{ShardRequest, ShardResult};
+use dtnext_shard::player_ops::multiplay::Multiplay;
+use dtnext_shard::ShardResult;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::{json, Map, Value};
@@ -228,12 +229,9 @@ async fn command(
     action: Action,
     args: Value,
 ) -> Option<ShardResult> {
-    send_to_shard(state, uid, |reply| ShardRequest::Multiplay {
-        uid: uid.to_owned(),
-        now,
+    send_to_shard(state, uid, now, Multiplay {
         action,
         args,
-        reply,
     })
     .await
 }

@@ -1,9 +1,10 @@
 use super::*;
-use dtnext_shard::ClueOp;
+use dtnext_contract::handler::BaseRoutes as Handler;
+use dtnext_shard::player_ops;
+use dtnext_shard::player_ops::building::ClueOp;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -75,13 +76,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuildRoom {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::BuildRoom {
                 room_slot_id: req.room_slot_id,
                 room_id: req.room_id,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -92,13 +89,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeRoom {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::UpgradeRoom {
                 room_slot_id: req.room_slot_id,
                 target_level: req.target_level,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -108,13 +101,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CompleteUpgradeRoom {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::CompleteUpgradeRoom {
                 room_slot_id: req.room_slot_id,
                 target_level: req.target_level,
-                reply,
             })
             .await;
             // 参考实现 res.status(202).send(player.delta)：202 + delta（无 ts、不 gzip）。
@@ -126,13 +115,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DegradeRoom {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::DegradeRoom {
                 room_slot_id: req.room_slot_id,
                 target_level: req.target_level,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -143,13 +128,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeBgm {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                music_id: req.music_id,
-                reply,
-            })
+                player_ops::building::ChangeBgm { music_id: req.music_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -159,13 +143,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetBuildingAssist {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::SetBuildingAssist {
                 slot_type: req.slot_type,
                 char_inst_id: req.char_inst_id,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -176,13 +156,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BuyLabor {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::BuyLabor {
                 buy_count: req.buy_count,
                 cost_ap: req.cost_ap,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -197,13 +173,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             // 参考实现 charInstId ?? charInsId（兼容两种拼写），两者都缺时规则层拒绝 → 200 空 delta。
             let char_inst_id = req.char_inst_id.or(req.char_ins_id);
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetPrivateDormOwner {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::SetPrivateDormOwner {
                 slot_id: req.slot_id,
                 char_inst_id,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -214,13 +186,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CleanRoomSlot {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                room_slot_id: req.room_slot_id,
-                reply,
-            })
+                player_ops::building::CleanRoomSlot { room_slot_id: req.room_slot_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -231,14 +202,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op: ClueOp::Daily,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op: ClueOp::Daily }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ReceiveClueToStock => {
@@ -258,13 +222,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 }
             }
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                op: ClueOp::Receive { clue_ids },
-                reply,
-            })
+                player_ops::building::Clue { op: ClueOp::Receive { clue_ids } },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -276,17 +239,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let op = ClueOp::PutBoard {
                 clue_id: req.clue_id.or(req.id).unwrap_or_default(),
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::PutClueToTheBoardAuto => {
@@ -297,14 +253,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op: ClueOp::PutBoardAuto,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op: ClueOp::PutBoardAuto })
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::TakeClueFromBoard => {
@@ -315,13 +265,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                op: ClueOp::TakeBoard { ty: req.ty },
-                reply,
-            })
+                player_ops::building::Clue { op: ClueOp::TakeBoard { ty: req.ty } },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -333,17 +282,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let op = ClueOp::DeleteOwn {
                 clue_id: req.clue_id.or(req.id).unwrap_or_default(),
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::DeleteReceiveClue => {
@@ -354,17 +296,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let op = ClueOp::DeleteReceive {
                 clue_id: req.clue_id.or(req.id).unwrap_or_default(),
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetClueBox => {
@@ -373,14 +308,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op: ClueOp::Box,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op: ClueOp::Box }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetMeetingroomReward => {
@@ -390,14 +318,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op: ClueOp::MeetingReward,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op: ClueOp::MeetingReward })
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GainIntimacy => {
@@ -407,13 +329,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GainIntimacy {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                char_inst_id: req.char_inst_id,
-                reply,
-            })
+                player_ops::building::GainIntimacy { char_inst_id: req.char_inst_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -424,13 +345,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GainAllIntimacy {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::GainAllIntimacy {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GainAssistIntimacy => {
@@ -440,13 +355,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GainAssistIntimacy {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                char_inst_id: req.char_inst_id,
-                reply,
-            })
+                player_ops::building::GainAssistIntimacy { char_inst_id: req.char_inst_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -460,15 +374,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::ConfirmPrivateDormIntimacy {
-                    uid: uid_for_shard,
-                    now,
-                    char_inst_id: req.char_inst_id,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::building::ConfirmPrivateDormIntimacy { char_inst_id: req.char_inst_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -479,13 +390,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetAssistReport {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::GetAssistReport {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetThumbnailUrl => {
@@ -494,11 +399,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             else {
                 return Ok(bad_request());
             };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::GetThumbnailUrl {
-                uid: uid_for_shard,
+            let out = send_to_shard(&state, &uid, clock.server_time_seconds(), player_ops::building::GetThumbnailUrl {
                 solution_ids: req.solution_ids.unwrap_or_default(),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -510,13 +412,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeDiyLevel {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::UpgradeDiyLevel {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::WorkshopDecomposition => {
@@ -526,13 +422,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::WorkshopDecomposition {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::WorkshopDecomposition {
                 furni_id: req.furni_id,
                 times: req.times,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -548,13 +440,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 .or_else(|| req.solution_id.map(|value| value.to_string()));
             let name = req.name.or(req.preset_name);
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangePresetName {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::ChangePresetName {
                 slot_id,
                 name,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -566,10 +454,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SaveDiyPresetSolution {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::SaveDiyPresetSolution {
                 payload: serde_json::json!({
                     "name": req.name,
                     "solutionId": req.solution_id,
@@ -577,7 +462,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                     "thumbnail": req.thumbnail,
                     "solution": req.solution,
                 }),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -589,13 +473,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ChangeDiySolution {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::ChangeDiySolution {
                 room_slot_id: req.room_slot_id,
                 solution: req.solution,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -612,14 +492,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 Some(req.lock_pos)
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditLockQueue {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::EditLockQueue {
                 lock_pos,
                 slot_id: req.slot_id,
                 locked: req.locked,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -631,14 +507,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UpgradeSpecialization {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::UpgradeSpecialization {
                 char_inst_id: req.char_inst_id,
                 skill_index: req.skill_index,
                 target_level: req.target_level,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -650,15 +522,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::CompleteUpgradeSpecialization {
-                    uid: uid_for_shard,
-                    now,
-                    char_inst_id: None,
-                    target_skill: None,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, now, player_ops::building::CompleteUpgradeSpecialization {
+                char_inst_id: None,
+                target_skill: None,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -673,13 +539,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                op: ClueOp::ConfirmBoardReward,
-                reply,
-            })
+                player_ops::building::Clue { op: ClueOp::ConfirmBoardReward },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -693,14 +558,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Clue {
-                uid: uid_for_shard,
-                now,
-                op: ClueOp::BoardContent,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::building::Clue { op: ClueOp::BoardContent })
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::GetOthersMessageBoardContent => {
@@ -717,9 +576,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             }
             let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &target, |reply| {
-                ShardRequest::MessageBoardSnapshot { uid: target.clone(), now, reply }
-            }).await;
+            let out = send_to_shard(&state, &target, now, player_ops::social::MessageBoardSnapshot {}).await;
             match out {
                 Some(Ok(reply)) => Ok(json_ok(dtnext_contract::response::get_others_message_board_content_body(
                     &reply.bytes, dtnext_contract::encode::EMPTY_DELTA,
@@ -734,13 +591,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::WorkshopSynthesis {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::WorkshopSynthesis {
                 formula_id: req.formula_id,
                 times: req.times,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -751,13 +604,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AssignChar {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::AssignChar {
                 room_slot_id: req.room_slot_id,
                 char_inst_ids: req.char_inst_ids,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -769,13 +618,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchChangeWorkChar {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::BatchChangeWorkChar {
                 room_slot_id: req.room_slot_id,
                 char_inst_ids: req.char_inst_ids,
-                reply,
             })
             .await;
             // 参考实现用 202 Accepted（客户端只读 body）。
@@ -788,13 +633,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BatchRestChar {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                char_inst_ids: req.char_inst_ids,
-                reply,
-            })
+                player_ops::building::BatchRestChar { char_inst_ids: req.char_inst_ids },
+            )
             .await;
             // 参考实现返回 200（/building/batchChangeWorkChar 才是 202）。
             Ok(shard_reply(out, endpoint.status))
@@ -806,13 +650,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::UseOnePresetQueue {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::UseOnePresetQueue {
                 room_slot_id: req.slot_id.unwrap_or_default(),
                 index: req.index,
-                reply,
             })
             .await;
             // 参考实现用 202 Accepted（客户端只读 body）。
@@ -825,13 +665,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AddPresetQueue {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::AddPresetQueue {
                 room_slot_id: req.slot_id.unwrap_or_default(),
                 char_inst_ids: req.char_inst_ids,
-                reply,
             })
             .await;
             // 参考实现 200 + delta（routes.ts:553）。
@@ -844,13 +680,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DeletePresetQueue {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::DeletePresetQueue {
                 room_slot_id: req.slot_id.unwrap_or_default(),
                 index: req.index,
-                reply,
             })
             .await;
             // 参考实现 200 + delta（routes.ts:561）。
@@ -863,19 +695,14 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::EditPresetQueue {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::building::EditPresetQueue {
                 room_slot_id: req.slot_id.unwrap_or_default(),
                 index: req.index,
                 queue: req.queue,
-                reply,
             })
             .await;
             // 参考实现 200 + delta（routes.ts:569）。
             Ok(shard_reply(out, endpoint.status))
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }

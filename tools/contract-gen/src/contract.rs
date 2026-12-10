@@ -4,6 +4,7 @@ mod render;
 mod report;
 mod validate;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -12,7 +13,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 #[derive(Deserialize)]
 struct Manifest {
     version: u32,
-    files: Vec<PathBuf>,
+    files: BTreeMap<PathBuf, String>,
 }
 
 pub(crate) struct Contracts {
@@ -46,9 +47,9 @@ impl Contracts {
         }
         let base = manifest_path.parent().unwrap_or(Path::new("."));
         let mut endpoints = Vec::new();
-        for file in &manifest.files {
+        for (file, post_domain) in &manifest.files {
             let domain: Vec<EndpointDef> = read_json(&base.join(file))?;
-            endpoints.extend(domain);
+            endpoints.extend(domain.into_iter().map(|endpoint| (post_domain.as_str(), endpoint)));
         }
         let rows = validate::build_rows(&endpoints)?;
         let declarations = validate::declarations(&rows)?;
@@ -93,8 +94,14 @@ struct Declarations {
 struct HandlerDecl {
     name: String,
     variant: String,
-    /// 已鉴权玩家 POST 的静态绑定使用生成的请求类型。
-    bound_request: Option<String>,
+    target: HandlerTarget,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum HandlerTarget {
+    Read,
+    Post { domain: String },
+    Bound { request: String },
 }
 
 fn handler_variant(name: &str) -> String {
@@ -512,6 +519,8 @@ struct EndpointDef {
     /// 业务 handler 的 kebab-case 名或玩家 POST 绑定的 module::action 路径。
     #[serde(default)]
     handler: Option<String>,
+    /// 普通 POST 由其他网络模块处理时覆盖清单的默认模块。
+    post_domain: Option<String>,
     /// 是否需要 uid/secret 鉴权（默认 true；server_time 这类公开端点为 false）。
     #[serde(default = "default_auth")]
     auth: bool,

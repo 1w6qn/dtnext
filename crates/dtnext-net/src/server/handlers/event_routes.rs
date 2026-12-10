@@ -1,9 +1,10 @@
 use super::*;
-use dtnext_shard::Act5D1Action;
+use dtnext_contract::handler::EventRoutes as Handler;
+use dtnext_shard::player_ops;
+use dtnext_shard::player_ops::activity::Act5D1Action;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -17,12 +18,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(req) = dtnext_contract::request::ActivityGetShopListRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DefaultActivityShopInfo {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                activity_id: req.activity_id,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::activity::DefaultActivityShopInfo { activity_id: req.activity_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -30,14 +31,16 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(req) = dtnext_contract::request::ActivityFirstExchangeShopRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::DefaultActivityExchangeShop {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                activity_id: req.activity_id,
-                good_id: req.good_id,
-                count: req.count,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::activity::DefaultActivityExchangeShop {
+                    activity_id: req.activity_id,
+                    good_id: req.good_id,
+                    count: req.count,
+                },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -45,13 +48,15 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(req) = dtnext_contract::request::Act9D0ReadNewsRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act9D0ReadNews {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                activity_id: req.activity_id,
-                news_ids: req.news_ids,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::activity::Act9D0ReadNews {
+                    activity_id: req.activity_id,
+                    news_ids: req.news_ids,
+                },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -104,9 +109,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
         | Handler::SiracusaMapTaskRingGainReward => {
             activities::act21side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        activities::side::handlers!() => {
-            Ok(activities::side::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await)
-        }
         Handler::Act3d0SelectFaction
         | Handler::Act3d0GetGachaInfo
         | Handler::Act3d0GetMilestoneReward
@@ -117,13 +119,15 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(req) = dtnext_contract::request::Act5D0MileStoneRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act5D0ClaimReward {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                activity_id: req.activity_id,
-                reward_id: req.reward_id,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::activity::Act5D0ClaimReward {
+                    activity_id: req.activity_id,
+                    reward_id: req.reward_id,
+                },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -176,12 +180,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 }
                 _ => unreachable!("non-act5d1 handler {handler:?}"),
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act5D1 {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                action,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::activity::Act5D1 { action },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -202,12 +206,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(req) = dtnext_contract::request::FoodHandbookClaimCollectRewardRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act36SideClaim {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                activity_id: req.activity_id,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::side_story::Act36SideClaim { activity_id: req.activity_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -225,14 +229,16 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(req) = dtnext_contract::request::Act55SideSettleGameRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::Act55SideSettleGame {
-                uid: uid.clone(),
-                now: clock.server_time_seconds(),
-                activity_id: req.activity_id,
-                newspaper_id: req.newspaper_id,
-                cards: req.card_list,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::side_story::Act55SideSettleGame {
+                    activity_id: req.activity_id,
+                    newspaper_id: req.newspaper_id,
+                    cards: req.card_list,
+                },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -241,13 +247,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             }
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CheckIn {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::CheckIn {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::UserRecvLongTermCheckInReward => {
@@ -257,15 +257,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::UserRecvLongTermCheckInReward {
-                    uid: uid_for_shard,
-                    now,
-                    group_id: req.group_id,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::activity::UserRecvLongTermCheckInReward { group_id: req.group_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -275,15 +272,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::ActivityChainLogInReward {
-                    uid: uid_for_shard,
-                    now,
-                    index: req.index,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::activity::ActivityChainLogInReward { index: req.index },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -294,26 +288,20 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::ActivityChainLogInFinalRewards {
-                    uid: uid_for_shard,
-                    now,
-                    reply,
-                }
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::ActivityChainLogInFinalRewards {})
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BackflowV2GetShowDetail => {
             let Ok(req) = dtnext_contract::request::BackflowV2GetShowDetailRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowV2ShopPreview {
-                now: clock.server_time_seconds(),
-                shop_ids: req.shop_id_list,
-                reply,
-            }).await;
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::activity::BackflowV2ShopPreview { shop_ids: req.shop_id_list },
+            ).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BackflowV2GetDisposableReward
@@ -345,14 +333,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             };
             let Some(action) = action else { return Ok(bad_request()); };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowNativeReward {
-                uid: uid_for_shard,
-                now,
-                action,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::BackflowNativeReward { action })
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::BackflowClaim => {
@@ -360,14 +342,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::BackflowClaim {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::BackflowClaim {
                 kind: req.kind.to_owned(),
                 id: req.id,
                 index: req.index,
-                reply,
             }).await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -378,15 +356,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::ActivityOpenServerCheckInReward {
-                    uid: uid_for_shard,
-                    now,
-                    index: req.index,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::activity::ActivityOpenServerCheckInReward { index: req.index },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -416,14 +391,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 body
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
             let path_for_shard = path.to_owned();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::ActivityCheckin {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::ActivityCheckin {
                 path: path_for_shard,
                 body,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -434,13 +405,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TemplateTrapSetSquad {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::TemplateTrapSetSquad {
                 trap_domain_id: req.trap_domain_id,
                 trap_squad: req.trap_squad,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -451,13 +418,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PerformanceStoryStart {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                story_id: req.story_id,
-                reply,
-            })
+                player_ops::activity::PerformanceStoryStart { story_id: req.story_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -506,14 +472,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::AprilFoolCommand {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::activity::AprilFoolCommand {
                 family: family.to_string(),
                 action: action.to_string(),
                 args,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -585,7 +547,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
         | Handler::HalfidleSetAssistChar => {
             activities::halfidle::dispatch(handler, &state, &uid, &body, clock, endpoint.status).await
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }
 

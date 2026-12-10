@@ -42,14 +42,13 @@ mod operator_gold;
 mod pay;
 mod quest_battle;
 mod crisis;
-
-pub use pay::ExternalPayCommand;
 mod replay;
-mod request;
+mod execution;
+pub mod player_ops;
+pub use execution::PlayerOperation;
 mod resources;
 mod rlv2;
 mod sandbox;
-pub use dtnext_rules::rlv2::NodeMissionAction;
 mod router;
 mod rune;
 mod runtime;
@@ -68,33 +67,15 @@ pub use persist::{
     OP_SHOP_BUY_SKIN_GOOD, OP_SHOP_BUY_SOCIAL_GOOD,
 };
 pub use update::{PlayerUpdate, UpdatePolicy};
-pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ArkhubCommand, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
-pub use dtnext_rules::act13side::Action as Act13SideAction;
-pub use dtnext_rules::act20side::{Act20SideCommand, Act20SideScope};
-pub use dtnext_rules::act21side::Command as Act21SideCommand;
-pub use dtnext_rules::act25side::Command as Act25SideCommand;
-pub use dtnext_rules::act45side::Action as Act45SideAction;
-pub use dtnext_rules::act27side::Action as Act27SideCommand;
-pub use dtnext_rules::act38side::PlateSlot as FireworkPlateSlot;
-pub use dtnext_rules::act17side::{Action as Act17SideCommand, TechBranch as Act17SideTechBranch};
-pub use dtnext_rules::social_profile::SocialProfileContext;
-pub use request::{Act5D1Action, TeamQuestCommand};
-pub use request::{parse_recycle_cost_items, BuildingCommand};
+pub use arkhub::{arkhub_pixel_publish_period, arkhub_pixel_shard, ARKHUB_ACTIVITY_ID, ARKHUB_PIXEL_BYTES, ARKHUB_PIXEL_PUBLISH_LIMIT};
 pub use resources::import_startup_configs;
 mod server_notice;
-pub use request::{
-    Act12SideCommand, Act24SideCommand, Act29SideCommand, Act35SideCommand,
-    FireworkWorkshopCommand,
-    Act3D0Command, Act42D0Command, Act42SideCommand, Act44SideCommand, Act46SideCommand, Act54SideCommand, ActDpCommand, ActivityMissionClaim,
-    ArcadeCommand, ArkOdcCommand, BossRushCommand, ClueOp, FootballCommand, InterlockCommand, MailGrantItem,
-    MainlineBpClaim, NativeQuestAssist, Rlv2Command, Rlv2SarkazCommand, ShardRequest, SocialOutboxEntry, StoryCollectionLegacyCommand,
-};
-pub use dtnext_rules::act12d6::Command as Act12D6Command;
 pub use router::{
     ControlError, ControlHandle, ControlPlayerMeta, ControlReply, ControlRequest,
     ControlResult, ControlRouter, ControlStats, ShardDispatchError, ShardHandle, ShardRouter,
 };
 pub use save_import::{SaveImport, SaveImportError, SaveImportMode};
+use player_ops::building::ClueOp;
 use storage::ShardStore;
 
 use std::collections::hash_map::DefaultHasher;
@@ -111,9 +92,6 @@ use dtnext_contract::encode::EMPTY_DELTA;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::RuleError;
-
-/// 分片请求里对外暴露的规则枚举（net 层构造请求时无需再依赖 dtnext-rules）。
-pub use dtnext_rules::ReslockKind;
 use dtnext_state::PlayerState;
 use tokio::sync::oneshot;
 

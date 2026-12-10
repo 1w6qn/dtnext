@@ -1,4 +1,5 @@
 //! 初代危机合约的分片提交。
+use crate::player_ops::activity::Act5D1Action;
 use super::*;
 use dtnext_rules::mission::ActivityClaim;
 use dtnext_rules::rune::{self, StartRequest};

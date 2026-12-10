@@ -10,7 +10,7 @@ use std::time::Duration;
 use dtnext_clock::Clock;
 use dtnext_rules::multiplay_v3::Action;
 use dtnext_rules::multiplay_verify2;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::multiplay::{MultiplayV3, MultiplayVerify2};
 use rand::{rngs::OsRng, seq::SliceRandom, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
@@ -448,31 +448,29 @@ async fn persist_outcome(state: &ServerState, outcome: &Outcome) -> bool {
     let is_friend = state
         .social()
         .read(|social| social.has_friend(&outcome.uid, &battle.partner_uid));
-    let make_request = |reply| if outcome.activity_id == multiplay_verify2::ID {
-        ShardRequest::MultiplayVerify2 {
-            uid: outcome.uid.clone(),
-            now: outcome.now,
-            action: multiplay_verify2::Action::RecordOutcome,
-            args: json!({"activityId":outcome.activity_id,"sceneId":battle.scene_id,
-                "outcome":outcome.finish.outcome,"isFriend":is_friend}),
-            reply,
-        }
-    } else {
-        ShardRequest::MultiplayV3 {
-            uid: outcome.uid.clone(),
-            now: outcome.now,
-            action: Action::RecordOutcome,
-            args: json!({
-                "activityId":outcome.activity_id,
-                "sceneId":battle.scene_id,
-                "outcome":outcome.finish.outcome,
-                "photoPlayers":battle.photo_players,
-                "isFriend":is_friend,
-            }),
-            reply,
+    let shard = state.handle_for(&outcome.uid);
+    let request = async {
+        if outcome.activity_id == multiplay_verify2::ID {
+            let operation = MultiplayVerify2 {
+                action: multiplay_verify2::Action::RecordOutcome,
+                args: json!({"activityId":outcome.activity_id,"sceneId":battle.scene_id,
+                    "outcome":outcome.finish.outcome,"isFriend":is_friend}),
+            };
+            shard.execute(&outcome.uid, outcome.now, operation).await
+        } else {
+            let operation = MultiplayV3 {
+                action: Action::RecordOutcome,
+                args: json!({
+                    "activityId":outcome.activity_id,
+                    "sceneId":battle.scene_id,
+                    "outcome":outcome.finish.outcome,
+                    "photoPlayers":battle.photo_players,
+                    "isFriend":is_friend,
+                }),
+            };
+            shard.execute(&outcome.uid, outcome.now, operation).await
         }
     };
-    let request = state.handle_for(&outcome.uid).request(make_request);
     matches!(
         time::timeout(Duration::from_secs(5), request).await,
         Ok(Ok(Ok(_)))

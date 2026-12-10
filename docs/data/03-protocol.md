@@ -4,8 +4,8 @@
 
 | 文件 | 维护内容 |
 | --- | --- |
-| [端点索引](../../contracts/endpoints.json) | 按业务域列出参与生成的清单，文件路径相对于索引 |
-| [各域端点](../../contracts/endpoints/) | 每个文件是端点数组，包含方法、路径、请求／响应类型、信封、鉴权、handler、body 与 response_layout |
+| [端点索引](../../contracts/endpoints.json) | 版本 2 的 `files` 将每个清单的相对路径映射到普通 POST 的默认网络处理模块 |
+| [各域端点](../../contracts/endpoints/) | 每个文件是端点数组，包含方法、路径、请求／响应类型、信封、鉴权、handler、body 与 response_layout。普通 POST 可用 `post_domain` 覆盖文件默认模块 |
 | `contracts/service-codes.json` | 客户端服务码与路径证据 |
 | `contracts/type-map.json` | 客户端路径与类型映射 |
 | `contracts/type-overrides.json` | 有人工证据的类型映射覆盖 |
@@ -31,7 +31,8 @@ pwsh -NoProfile -File scripts/contract.ps1
 - 游戏 HTTP POST 的正文默认上限为 16 MiB，账号、支付、图库与诊断等入口沿用专用上限。正文须在 30 秒内读完。读取失败按请求错误处理，与契约允许的空体分别判定。
 - PC 2.8.01 的 /charRotation/setPresetRandom 使用 enabled 与 instId。开启只保存随机开关，预设轮换由客户端本地完成；关闭可固定到客户端当时展示的预设。没有旧版助理字段的预设不会改全局助理。
 - PC 2.8.01 的 `/social/setCardShowMedal` 接受有序 `medalBoardList`（每项 `type/customIndex/templateGroup`）；空列表清除展示。先校验整批，再提交玩家状态。旧客户端单套请求仍可用。自己的同步与增量使用 `type/customIndex/templateGroupId`；好友名片列表则下发展开后的自定义布局或模板勋章，保留旧版首项投影。
-- 需要操作单个玩家、已声明请求体且要求鉴权的 POST 可以将 `handler` 写为 `模块::动作`。生成器将请求解析器与 `dtnext-net/src/bindings/` 下的同名函数静态配对。烟花委托、`/shop/buy*` 和 `/templateShop/buyGood` 使用这种绑定。
+- 普通 POST 的 `handler` 使用短横线名称。生成器按文件默认模块或端点的 `post_domain`，将该动作写入所属领域的枚举。网络模块须匹配本域的全部动作。例如经济清单中的支付端点指定 `payments`，路由表将创建订单记为 `PostRoute::Payments(handler::Payments::PayCreateOrder)`。[经济端点](../../contracts/endpoints/economy.json) · [生成的路由](../../crates/dtnext-contract/src/generated.rs) · [支付处理](../../crates/dtnext-net/src/server/handlers/payments.rs)
+- 已声明请求体且要求鉴权的玩家 POST 可以将 `handler` 写为 `模块::动作`。生成器将请求解析器与 `dtnext-net/src/bindings/` 下的同名函数静态配对。烟花委托、商店购买以及八个支线活动的 35 个端点使用这种绑定。例如 `act25side::investigate` 将请求中的 `area_id` 传入该活动的调查命令。[支线活动契约](../../contracts/endpoints/activity-side-stories.json) · [支线活动绑定](../../crates/dtnext-net/src/bindings/side_story.rs)
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
 - 常驻回归的 `backflow.currentV2`、回归档位和私服领奖入口见[回归系统](../research/backflow.md)。
 - 刻俄柏的灰蕈迷境使用 `/activity/roguelike/*` 的六个局外端点和 `/roguelike/*` 的十三个局内端点。局外 DTO 见 PC 2.7.71 的 `Torappu.Activity.Act12D6`，局内 DTO、节点和战报字段核对 EN 4.0.02 原生客户端。每次 `chooseInitialRecruit` 领取一张开局券。旧战斗入口为 `battleStart`、`battleEnd`，结算使用登录令牌加密的战报，局内奖励随地图节点下发。现行 PC 客户端的集成战略作战入口使用 `/rlv2/*`。[限时活动架构](../design.md#限时活动)
@@ -74,7 +75,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 ## 修改一个端点
 
-先定位端点清单，修改协议输入后重新生成。采用玩家绑定的端点在同名函数中选择领域命令和响应投影。普通写入通过分片 DTL3 恢复，需领取已付款订单的购买由分片支付事务处理。手工分发的端点还需更新原网络和分片入口。[烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [模板商店绑定](../../crates/dtnext-net/src/bindings/template_shop.rs)
+先修改端点清单并重新生成。普通 POST 在所属网络模块处理新增的本域枚举项。玩家绑定在同名函数中将请求转换为领域操作，或通过 `PlayerUpdate::bind` 将命令交给对应的规则和回包函数。需要新增玩家操作时，在 `player_ops/<领域>.rs` 声明业务参数、返回类型和周期策略，通过分片句柄投递。普通写入提交实际变更分区，已付款订单的领取沿用支付收据事务。[领域操作](../../crates/dtnext-shard/src/player_ops) · [烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [玩家执行器](../design.md#玩家执行器)
 
 只改本轮涉及的字段和分支。已有报告可从[审计导航](../audit/README.md)定位，运行检查遵循 [AGENTS.md](../../AGENTS.md)。
 

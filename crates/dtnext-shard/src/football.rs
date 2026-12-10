@@ -1,8 +1,9 @@
+use crate::player_ops::football::FootballCommand;
 use dtnext_rules::football;
 use serde_json::{json, to_vec, Value};
 
 use super::{
-    persist, random_battle_id, response, FootballCommand, ShardError, ShardResult, ShardWorker,
+    persist, random_battle_id, response, ShardError, ShardResult, ShardWorker,
 };
 
 impl ShardWorker {

@@ -6,9 +6,9 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::BaseRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{BuildingCommand, ShardRequest};
+use dtnext_shard::player_ops::building::{BuildingCommand, parse_recycle_cost_items};
 
 use super::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -76,7 +76,7 @@ pub(super) async fn dispatch(
         }
         Handler::BoostRecycleRoom => {
             let req = parse!(BuildingBoostRecycleRequest);
-            let Some(costs) = dtnext_shard::parse_recycle_cost_items(&req.cost_item_list) else {
+            let Some(costs) = parse_recycle_cost_items(&req.cost_item_list) else {
                 return Ok(bad_request());
             };
             BuildingCommand::BoostRecycleRoom {
@@ -137,12 +137,6 @@ pub(super) async fn dispatch(
     };
 
     let now = clock.server_time_seconds();
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Building {
-        uid: uid.to_owned(),
-        now,
-        command,
-        reply,
-    })
-    .await;
+    let out = send_to_shard(state, uid, now, command).await;
     Ok(shard_reply(out, status))
 }
