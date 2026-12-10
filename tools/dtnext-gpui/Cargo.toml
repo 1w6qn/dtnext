@@ -27,6 +27,9 @@ sha2 = "0.10"
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 
+[build-dependencies]
+embed-resource = "3"
+
 [patch.crates-io]
 # Fix the proc_macro visibility mismatch in the GPUI-only dependency graph.
 proc-macro-error2 = { path = "vendor/proc-macro-error2" }

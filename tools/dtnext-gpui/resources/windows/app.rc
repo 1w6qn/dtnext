@@ -1,0 +1,2 @@
+// GPUI loads resource ID 1 when registering its window class.
+1 ICON "resources/windows/app.ico"
