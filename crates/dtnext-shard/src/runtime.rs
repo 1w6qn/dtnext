@@ -485,15 +485,11 @@ impl ShardRequest {
             ShardRequest::SocialFriendLimit { uid, reply } => {
                 let _ = reply.send(worker.social_friend_limit(&uid));
             }
-            ShardRequest::SetPushFlag {
-                uid,
-                now,
-                key,
-                value,
-                reply,
-            } => {
-                let out = worker.set_push_flag(&uid, now, &key, value);
-                let _ = reply.send(out);
+            ShardRequest::SocialFriendAccess { uid, reply } => {
+                let _ = reply.send(worker.social_friend_access(&uid));
+            }
+            ShardRequest::FriendRequestFlag { uid, now, pending, take_delta, reply } => {
+                let _ = reply.send(worker.friend_request_flag(&uid, now, pending, take_delta));
             }
             ShardRequest::MessageBoardSnapshot { uid, now, reply } => {
                 let out = worker.message_board_snapshot(&uid, now);

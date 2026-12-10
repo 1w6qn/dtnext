@@ -7,7 +7,7 @@ use std::sync::Arc;
 use dtnext_shard::{ShardHandle, ShardRouter};
 
 use crate::capture::Capture;
-use crate::social::SocialStore;
+use dtnext_social::SocialStore;
 
 /// 鉴权模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub struct ServerState {
     pub major_version: String,
     auth_mode: AuthMode,
     pub(crate) accounts: Option<Arc<crate::user_accounts::Accounts>>,
-    router: ShardRouter,
+    router: Arc<ShardRouter>,
     social: SocialStore,
     pub(crate) assist_refresh: crate::server::assist::AssistRefresh,
     capture: Arc<Capture>,
@@ -62,7 +62,7 @@ impl ServerState {
         secret: String,
         major_version: String,
         auth_mode: AuthMode,
-        router: ShardRouter,
+        router: Arc<ShardRouter>,
         social: SocialStore,
         capture: Arc<Capture>,
     ) -> Self {

@@ -33,7 +33,7 @@
 | 按 uid 投递、执行玩家命令 | [router.rs](../crates/dtnext-shard/src/router.rs)、[request.rs](../crates/dtnext-shard/src/request.rs)、[runtime.rs](../crates/dtnext-shard/src/runtime.rs) |
 | 业务规则、玩家状态模型、数据库与 WAL | `dtnext-rules`、`dtnext-state`、`dtnext-store` |
 | 只读内容包、协议契约 | `dtnext-data`、`dtnext-contract` |
-| 社交与邮件 | [社交规则](../crates/dtnext-rules/src/social.rs)、[邮件规则](../crates/dtnext-rules/src/mail.rs)，玩家命令由 `dtnext-shard` 执行 |
+| 社交与邮件 | [好友关系和红点投递](../crates/dtnext-social/src/lib.rs)、[社交规则](../crates/dtnext-rules/src/social.rs)、[邮件规则](../crates/dtnext-rules/src/mail.rs)，玩家分区写入由 `dtnext-shard` 执行 |
 | 管理 HTTP 与 Web 控制台 | [dtnext-manage](../crates/dtnext-manage)，通过分片控制通道访问玩家 |
 | 内容打包、契约生成、基准与本机启动 | [tools](../tools)、[scripts](../scripts) |
 
@@ -57,7 +57,7 @@
 
 ### 服务端重构方案
 
-**烟花委托和商店购买已迁移。** 从端点清单的 `handler` 可以直接找到玩家绑定，再沿绑定找到购买或活动规则。分片执行器负责请求排序、周期刷新和提交。下表列出后续迁移顺序。
+**烟花委托和商店购买已接入玩家执行器，游戏与管理端已共用好友编辑模块。** 从端点清单的 `handler` 可以直接找到玩家绑定，再沿绑定找到购买或活动规则。跨玩家的好友关系由关系库负责，接收者的玩家分片负责红点。
 
 ```mermaid
 flowchart LR
@@ -127,7 +127,7 @@ player.update(update, command).await
 | 真实用例 | 修改应落在哪里 |
 | --- | --- |
 | 一场普通战斗影响多个活动 | 战斗规则持有明确的调用顺序。在开战时冻结期次和必要输入，发奖前允许相关活动调整掉落，发奖后按序更新活动进度与推送。扩展函数接收该阶段的事实和同一候选态。先以愚人号已有的 `BattleFacts` 迁出一个活动专属结算字段。补全第二个活动后，再确定哪些结果确实共用。一次失败可以撤销整场玩家结算。[普通战斗](../crates/dtnext-rules/src/combat/battle.rs) · [愚人号](../crates/dtnext-rules/src/activities/side_story/act17side.rs) |
-| 游戏和管理面都能编辑好友 | 把关系写入和待投递通知提成独立的 `dtnext-social`，由启动层注入两种入口。它接收有类型的好友操作并返回领域拒绝。两个入口各自鉴权、投递和映射错误，管理面可删除拼游戏 URL、构造 JSON、再从 HTTP 响应取错误的调用链。好友关系库拥有关系，接收方玩家分片拥有红点，投递失败由关系侧续投。[管理调用](../crates/dtnext-bin/src/management/backend.rs) · [现有好友适配](../crates/dtnext-net/src/server/social.rs) |
+| 游戏和管理面都能编辑好友 | 启动层将同一个 `dtnext-social` 实例注入两个入口。游戏和管理端各自鉴权、解析参数并映射领域拒绝。申请、处理、删除、备注和星标由一个写入者校验并提交双方涉及的关系行。管理名单通过分片控制通道读取可选昵称。[好友编辑](../crates/dtnext-social/src/lib.rs) · [管理适配](../crates/dtnext-bin/src/management/backend/friends.rs) · [游戏适配](../crates/dtnext-net/src/server/social.rs) |
 | 联机结算、双人交换 | 房间模块拥有房间和冻结的结算，交换协调方拥有已经持久化的决定。参与者以结算或交换身份在自己的分片提交状态和防重记录，确认后协调方才清理待办。后台重启从未确认项续投。TCP 连接、房间状态、双边决定各有自己的生命周期。[联机待投递队列](../crates/dtnext-match/src/outbox.rs) · [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs) |
 
 服务器启动负责装配这些所有者。普通玩家调用的依赖方向是 `net → shard → state/store`，绑定引用纯规则，规则只依赖状态与内容等基础类型。管理面沿独立控制通道访问玩家。单玩家动作没有社交库、房间锁或网络句柄；确需跨所有者时，由对应的协调模块安排提交和补投。
@@ -138,7 +138,7 @@ player.update(update, command).await
 | --- | --- |
 | 1 · 烟花委托，已迁移 | 三个端点共用玩家执行器，已移除旧的委托命令、分片枚举项、周期表项和专属分发分支。烟花装配工坊继续使用自己的命令和入口。 |
 | 2 · 商店购买，已迁移 | 15 个 `/shop/buy*` 和 `/templateShop/buyGood` 已接入玩家执行器。普通购买按实际变更提交 DTL3，付费直购沿用订单收据事务。商店列表的只读与按需轮转仍有独立入口。 |
-| 3 · 拆开跨领域用例 | 分别迁移战斗活动扩展和好友编辑。前者以掉落到账、进度和推送顺序为准，删除已迁活动在公共结算结构里的专属字段。后者以两种入口得到一致领域结果、通知可续投为准，删除管理端游戏 HTTP 适配。 |
+| 3 · 拆开跨领域用例 | 好友编辑已迁移，管理端和游戏端使用同一套命令，关系库负责红点续投。战斗部分按活动迁移掉落调整与发奖后的进度，保留推送顺序。 |
 | 4 · 收掉旧入口 | 各领域逐批替换，一条路由在一个构建中只有一个写实现。最后一个使用方迁完后，删除原全局玩法枚举、逐动作循环分支和根模块的过渡重导出。同步、后台维护、同库业务收据和跨玩家协调分别保留其专用接口。 |
 
 切换单位是端点或一组有共同事务边界的动作。前两批沿用现行客户端协议、玩家分区、DTL3 格式以及完成标记、收据和辅助行的键与含义。两版均能正确读取对方写入的结果时，可停收新写入、排空已受理消息并正常关服，再换回前一构建。改变持久化语义需要单独的切换设计。
@@ -296,7 +296,9 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 #限定寻访的累计赠送（`/gacha/getFreeChar`）按内容包的 `LimitParam` 校验卡池时间、门槛及指定干员，只发放干员一次，不产出寻访数据契约，也不改变保底。领赠结束时间以卡池为准，不沿用交换所截止时间。op185 自 v4 使用此规则，之前的历史记录按原账目回放。[将雪投火官方公告](https://ak.hypergryph.com/news/4916.html)
 
-### 好友隐私与扫码名片
+### 好友关系、红点与扫码名片
+
+收件箱发生变化时，关系库在提交关系的同一事务中标记待投递的接收者。分片按当前收件箱设置 `pushFlags.hasFriendRequest`，持久化分片按 `Sync` 写入 DTL3，成功后关系库才确认该值。服务启动即重试待投记录，运行期间定期重试，账号同步也会校正红点。同一接收者的投递串行，确认时重新核对收件箱。只有接收者自己在游戏中处理最后一条申请时才在该响应中取走玩家增量。[关系事务](../crates/dtnext-social/src/store.rs) · [红点投递](../crates/dtnext-social/src/lib.rs)
 
 好友隐私写入原生 `setting.friendPrivate`，开启时拒绝新的好友申请，不删除已有申请或好友。扫码名片使用真实目标账号和请求者视角的关系状态；读取不改关系或发申请。其他玩家的公开名片按 `showBirthday` 决定是否显示实际生日。见[扫码加好友官宣](https://ak.hypergryph.com/news/5101)和[社交协议](data/03-protocol.md)。
 

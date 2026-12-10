@@ -618,17 +618,18 @@ pub enum ShardRequest {
     },
     SocialFriendLimit {
         uid: String,
-        reply: oneshot::Sender<ShardResult>,
+        reply: oneshot::Sender<ShardResult<Option<usize>>>,
     },
-    /// 社交：写 pushFlags 的某个键（好友申请红点；WAL op=44）。
-    ///
-    /// 响应 bytes 是 delta 的**内层片段**（"modified":...,"deleted":...），
-    /// 供 reactor 用契约编码器重新拼社交响应。
-    SetPushFlag {
+    SocialFriendAccess {
+        uid: String,
+        reply: oneshot::Sender<ShardResult<Option<bool>>>,
+    },
+    /// 关系库的红点投递。只有接收者自己的游戏响应可以消费待发 delta。
+    FriendRequestFlag {
         uid: String,
         now: i64,
-        key: String,
-        value: i64,
+        pending: bool,
+        take_delta: bool,
         reply: oneshot::Sender<ShardResult>,
     },
     /// 会客室：读已有账号的留言板内容。
@@ -2498,7 +2499,7 @@ impl ShardRequest {
             GainAllIntimacy, GainAssistIntimacy, ConfirmPrivateDormIntimacy, GetAssistReport,
             UpgradeDiyLevel, WorkshopDecomposition, ChangePresetName, SaveDiyPresetSolution,
             ChangeDiySolution, EditLockQueue, UpgradeSpecialization, CompleteUpgradeSpecialization,
-            SetPushFlag, VisitBuilding, SetAssistCharList, SetCardShowMedal, ReceiveSocialPoint,
+            VisitBuilding, SetAssistCharList, SetCardShowMedal, ReceiveSocialPoint,
             ChangeSecretary, ChangeAvatar, ChangeResume, BindNickName, UseRenameCard, BuyAp,
             ExchangeDiamondShard, UseItems, ConfirmActivityMission, DefaultActivityShopInfo,
             DefaultActivityExchangeShop, ClaimCollectionRewards, MainlineBp, FifthAnniv,
@@ -2550,7 +2551,7 @@ impl ShardRequest {
             AutoChess, AutoChessVerify1, EnemyDuelCommand, MultiplayV3, Multiplay, MultiplayVerify2,
             Arkhub, GalleryCommand, GalleryThumbnail, GetThumbnailUrl, ExternalPay,
             BuildingVisitSnapshot, SocialOutbox, SocialContext, SocialCommand, SocialProfile, SocialNameCard,
-            SocialFriendLimit, MessageBoardSnapshot, LockChar, SellChar, QuestAssistContext,
+            SocialFriendLimit, SocialFriendAccess, FriendRequestFlag, MessageBoardSnapshot, LockChar, SellChar, QuestAssistContext,
             QuestCharProfessions, MedalSetCustomData, QuestGetBattleReplay,
             Act20SideExhibitionProfile, Act3D0GachaInfo, MailCollectionSnapshot, DepotVoucherDetail,
             DepotCharGachaInfo, DepotMaterialInfo, ShopPurchaseState, ShopCashPurchaseResult,

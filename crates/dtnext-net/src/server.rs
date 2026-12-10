@@ -67,7 +67,6 @@ use handlers::battle_support::{finish_battle_reply, resolve_assist_snapshot, res
 pub(crate) mod external_pay;
 mod shop;
 mod social;
-pub use social::{admin_friend_edit, admin_friend_list};
 
 // JSON battle reports and replays need room for their wire encoding and envelope.
 const POST_BODY_LIMIT: usize = 16 * 1024 * 1024;

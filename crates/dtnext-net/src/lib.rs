@@ -18,9 +18,7 @@ mod user_accounts;
 pub use user_accounts::provision_from_reader as provision_user_from_reader;
 pub mod server;
 pub mod plugin_delivery;
-pub mod social;
 pub mod state;
 
 pub use capture::Capture;
-pub use social::SocialStore;
 pub use state::{AuthMode, ServerState};

@@ -24,6 +24,7 @@ dtnext-plugins = { path = "../dtnext-plugins" }
 dtnext-match = { path = "../dtnext-match" }
 dtnext-contract = { path = "../dtnext-contract", features = ["routes"] }
 dtnext-shard = { path = "../dtnext-shard" }
+dtnext-social = { path = "../dtnext-social" }
 dtnext-rules = { path = "../dtnext-rules" }
 dtnext-store = { path = "../dtnext-store" }
 flate2 = { workspace = true }

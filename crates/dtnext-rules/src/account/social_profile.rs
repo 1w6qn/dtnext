@@ -160,6 +160,10 @@ pub fn set_friend_private(state: &mut PlayerState, enabled: bool) -> Result<bool
     Ok(state.set_value(&["setting", "friendPrivate"], json!(enabled))?)
 }
 
+pub fn accepts_friend_requests(state: &mut PlayerState) -> bool {
+    !profile_bool(state, &["setting", "friendPrivate"])
+}
+
 fn profile_bool(state: &mut PlayerState, path: &[&str]) -> bool {
     state.get(path)
         .and_then(|value| value.as_bool().or_else(|| value.as_i64().map(|v| v != 0)))
@@ -199,7 +203,7 @@ pub fn social_profile_with_package(
         None
     }
     .unwrap_or_else(|| json!({ "month": 0, "day": 0 }));
-    let friend_private = profile_bool(state, &["setting", "friendPrivate"]);
+    let friend_private = !accepts_friend_requests(state);
     let last_online = int(state, &["status", "lastOnlineTs"]);
     // 自己的原生名片取 troop.chars.Count；下一实例号并不是名单总数。
     let char_cnt = state.object_len(&["troop", "chars"]).unwrap_or(0);
