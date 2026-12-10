@@ -91,6 +91,7 @@ pub enum PostRoute {
     BossRush(handler::BossRush),
     Building(handler::Building),
     ChallengeModes(handler::ChallengeModes),
+    Checkin(handler::Checkin),
     Combat(handler::Combat),
     Crisis(handler::Crisis),
     EnemyDuel(handler::EnemyDuel),
@@ -486,6 +487,35 @@ pub mod handler {
         VecBreakV2GetSeasonRecord,
     }
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum Checkin {
+        VersusRootSign,
+        BlessChangeFestivalChar,
+        BlessReward,
+        AccessReward,
+        VersusSign,
+        FlipGrandReward,
+        FlipRaffle,
+        RewardOnlyClaim,
+        RewardOnlyChoice,
+        ChangeFestivalChar,
+        AllPlayerCheckIn,
+        AllPlayerBehaviorReward,
+        AllPlayerSync,
+        FloatParadeRaffle,
+        CheckIn,
+        VideoReward,
+        CheckInReward,
+        SwitchReward,
+        GridGacha,
+        GridGachaV2,
+        LoginReward,
+        UniqueLoginReward,
+        PrayReward,
+        Year5Reward,
+        OpenServerCheckIn,
+        OpenServerMilestone,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub enum Combat {
         Act25sideBattleFinish,
         Act25sideBattleStart,
@@ -537,10 +567,8 @@ pub mod handler {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub enum EventRoutes {
         Act36sideConfirmDexNavReward,
-        Checkin,
         Act55sideSettleGame,
         DefaultActivityExchangeShop,
-        FloatParadeRaffle,
         DefaultActivityShopInfo,
         ActivityGetChainLogInFinalRewards,
         ActivityGetChainLogInReward,
@@ -551,7 +579,6 @@ pub mod handler {
         Act5d1GetGoodsList,
         Act5d1GetInfo,
         TypeAct9d0ReadNews,
-        Year5GeneralInfReward,
         AprilFoolAct3BattleFinish,
         AprilFoolAct3BattleStart,
         AprilFoolAct4BattleFinish,
@@ -1137,6 +1164,7 @@ macro_rules! define_post_dispatch {
                 $crate::PostRoute::BossRush(action) => post_boss_rush(action, ctx, body).await,
                 $crate::PostRoute::Building(action) => post_building(action, ctx, body).await,
                 $crate::PostRoute::ChallengeModes(action) => post_challenge_modes(action, ctx, body).await,
+                $crate::PostRoute::Checkin(action) => post_checkin(action, ctx, body).await,
                 $crate::PostRoute::Combat(action) => post_combat(action, ctx, body).await,
                 $crate::PostRoute::Crisis(action) => post_crisis(action, ctx, body).await,
                 $crate::PostRoute::EnemyDuel(action) => post_enemy_duel(action, ctx, body).await,
@@ -1560,6 +1588,36 @@ macro_rules! define_post_dispatch {
                 $crate::handler::ChallengeModes::VecBreakV2GetSeasonRecord => match $crate::request::VecBreakV2SeasonRecordRequest::parse(&body) { Ok(req) => $bindings::challenge_modes::vec_break_v2_get_season_record(ctx, req).await, Err(_) => $bad() },
             }
         }
+        async fn post_checkin(action: $crate::handler::Checkin, ctx: $ctx<'_>, body: $bytes) -> $reply {
+            match action {
+                $crate::handler::Checkin::VersusRootSign => match $crate::request::ActivityCheckInVsRootSignRequest::parse(&body) { Ok(req) => $bindings::checkin::versus_root_sign(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::BlessChangeFestivalChar => match $crate::request::ActivityBlessingFestivalCharRequest::parse(&body) { Ok(req) => $bindings::checkin::bless_change_festival_char(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::BlessReward => match $crate::request::ActivityBlessingCheckInRequest::parse(&body) { Ok(req) => $bindings::checkin::bless_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::AccessReward => match $crate::request::ActivityAccessCheckInRequest::parse(&body) { Ok(req) => $bindings::checkin::access_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::VersusSign => match $crate::request::ActivityCheckInVsSignRequest::parse(&body) { Ok(req) => $bindings::checkin::versus_sign(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::FlipGrandReward => match $crate::request::ActivityFlipGetGrandRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::flip_grand_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::FlipRaffle => match $crate::request::ActivityFlipRaffleRequest::parse(&body) { Ok(req) => $bindings::checkin::flip_raffle(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::RewardOnlyClaim => match $crate::request::ActivityRewardOnlyGetRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::reward_only_claim(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::RewardOnlyChoice => match $crate::request::ActivityRewardOnlySetChoiceRequest::parse(&body) { Ok(req) => $bindings::checkin::reward_only_choice(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::ChangeFestivalChar => match $crate::request::ActivityFestivalCharRequest::parse(&body) { Ok(req) => $bindings::checkin::change_festival_char(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::AllPlayerCheckIn => match $crate::request::ActivityAllPlayerCheckInRequest::parse(&body) { Ok(req) => $bindings::checkin::all_player_check_in(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::AllPlayerBehaviorReward => match $crate::request::ActivityAllPlayerBehaviorRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::all_player_behavior_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::AllPlayerSync => match $crate::request::ActivityAllPlayerBehaviorSyncRequest::parse(&body) { Ok(req) => $bindings::checkin::all_player_sync(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::FloatParadeRaffle => match $crate::request::ActivityFloatParadeRaffleRequest::parse(&body) { Ok(req) => $bindings::checkin::float_parade_raffle(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::CheckIn => match $crate::request::ActivityCheckInRequest::parse(&body) { Ok(req) => $bindings::checkin::check_in(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::VideoReward => match $crate::request::ActivityCheckInVideoRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::video_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::CheckInReward => match $crate::request::ActivityCheckInAccessRequest::parse(&body) { Ok(req) => $bindings::checkin::check_in_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::SwitchReward => match $crate::request::ActivitySwitchCheckInRequest::parse(&body) { Ok(req) => $bindings::checkin::switch_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::GridGacha => match $crate::request::ActivityGridGachaRequest::parse(&body) { Ok(req) => $bindings::checkin::grid_gacha(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::GridGachaV2 => match $crate::request::ActivityGridGachaV2Request::parse(&body) { Ok(req) => $bindings::checkin::grid_gacha_v2(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::LoginReward => match $crate::request::ActivityLoginOnlyRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::login_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::UniqueLoginReward => match $crate::request::ActivityLoginOnlyUniqueRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::unique_login_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::PrayReward => match $crate::request::ActivityPrayOnlyRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::pray_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::Year5Reward => match $crate::request::Act1MainSSGetInfRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::year5_reward(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::OpenServerCheckIn => match $crate::request::OpenServerV3GetCheckInRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::open_server_check_in(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Checkin::OpenServerMilestone => match $crate::request::OpenServerV3GetMilestoneRewardRequest::parse(&body) { Ok(req) => $bindings::checkin::open_server_milestone(ctx, req).await, Err(_) => $bad() },
+            }
+        }
         async fn post_combat(action: $crate::handler::Combat, ctx: $ctx<'_>, body: $bytes) -> $reply {
             match action {
                 $crate::handler::Combat::Act25sideBattleFinish => match $crate::request::DefaultFinishBattleRequest::parse(&body) { Ok(req) => $bindings::combat::act25side_battle_finish(ctx, req).await, Err(_) => $bad() },
@@ -1615,10 +1673,8 @@ macro_rules! define_post_dispatch {
         async fn post_event_routes(action: $crate::handler::EventRoutes, ctx: $ctx<'_>, body: $bytes) -> $reply {
             match action {
                 $crate::handler::EventRoutes::Act36sideConfirmDexNavReward => match $crate::request::FoodHandbookClaimCollectRewardRequest::parse(&body) { Ok(req) => $bindings::event_routes::act36side_confirm_dex_nav_reward(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::EventRoutes::Checkin => match $crate::body::parse_object(&body) { Ok(req) => $bindings::event_routes::checkin(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::Act55sideSettleGame => match $crate::request::Act55SideSettleGameRequest::parse(&body) { Ok(req) => $bindings::event_routes::act55side_settle_game(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::DefaultActivityExchangeShop => match $crate::request::ActivityFirstExchangeShopRequest::parse(&body) { Ok(req) => $bindings::event_routes::default_activity_exchange_shop(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::EventRoutes::FloatParadeRaffle => match $crate::request::ActivityFloatParadeRaffleRequest::parse(&body) { Ok(req) => $bindings::event_routes::float_parade_raffle(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::DefaultActivityShopInfo => match $crate::request::ActivityGetShopListRequest::parse(&body) { Ok(req) => $bindings::event_routes::default_activity_shop_info(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::ActivityGetChainLogInFinalRewards => match $crate::request::GetChainLogInFinalRewardsRequest::parse(&body) { Ok(req) => $bindings::event_routes::activity_get_chain_log_in_final_rewards(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::ActivityGetChainLogInReward => match $crate::request::GetChainLogInRewardRequest::parse(&body) { Ok(req) => $bindings::event_routes::activity_get_chain_log_in_reward(ctx, req).await, Err(_) => $bad() },
@@ -1629,7 +1685,6 @@ macro_rules! define_post_dispatch {
                 $crate::handler::EventRoutes::Act5d1GetGoodsList => match $crate::request::Act5D1GetGoodsListRequest::parse(&body) { Ok(req) => $bindings::event_routes::act5d1_get_goods_list(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::Act5d1GetInfo => match $crate::request::Act5D1GetDetailRequest::parse(&body) { Ok(req) => $bindings::event_routes::act5d1_get_info(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::TypeAct9d0ReadNews => match $crate::request::Act9D0ReadNewsRequest::parse(&body) { Ok(req) => $bindings::event_routes::type_act9d0_read_news(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::EventRoutes::Year5GeneralInfReward => match $crate::request::Act1MainSSGetInfRewardRequest::parse(&body) { Ok(req) => $bindings::event_routes::year5_general_inf_reward(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::AprilFoolAct3BattleFinish => match $crate::request::Act3FunBattleFinishRequest::parse(&body) { Ok(req) => $bindings::event_routes::april_fool_act3_battle_finish(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::AprilFoolAct3BattleStart => match $crate::request::Act3FunBattleStartRequst::parse(&body) { Ok(req) => $bindings::event_routes::april_fool_act3_battle_start(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::EventRoutes::AprilFoolAct4BattleFinish => match $crate::request::Act4FunBattleFinishRequest::parse(&body) { Ok(req) => $bindings::event_routes::april_fool_act4_battle_finish(ctx, req).await, Err(_) => $bad() },
@@ -1694,11 +1749,11 @@ macro_rules! define_post_dispatch {
         }
         async fn post_gallery(action: $crate::handler::Gallery, ctx: $ctx<'_>, body: $bytes) -> $reply {
             match action {
-                $crate::handler::Gallery::ChangeMagazineSquad => match $crate::body::parse_object(&body) { Ok(req) => $bindings::gallery::change_magazine_squad(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::Gallery::GetCollectionRewards => match $crate::body::parse_object(&body) { Ok(req) => $bindings::gallery::get_collection_rewards(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::Gallery::GetFirstRewards => match $crate::body::parse_object(&body) { Ok(req) => $bindings::gallery::get_first_rewards(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::Gallery::GetThumbnailUrl => match $crate::body::parse_object(&body) { Ok(req) => $bindings::gallery::get_thumbnail_url(ctx, req).await, Err(_) => $bad() },
-                $crate::handler::Gallery::SaveDiyMagazineV1 => match $crate::body::parse_object(&body) { Ok(req) => $bindings::gallery::save_diy_magazine_v1(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Gallery::ChangeMagazineSquad => match $crate::request::ArtMagazineChangeMagazineSquadRequest::parse(&body) { Ok(req) => $bindings::gallery::change_magazine_squad(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Gallery::GetCollectionRewards => match $crate::request::ArtMagazineGetCollectionRewardsRequest::parse(&body) { Ok(req) => $bindings::gallery::get_collection_rewards(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Gallery::GetFirstRewards => match $crate::request::ArtMagazineGetFirstRewardsRequest::parse(&body) { Ok(req) => $bindings::gallery::get_first_rewards(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Gallery::GetThumbnailUrl => match $crate::request::ArtMagazineGetThumbnailUrlRequest::parse(&body) { Ok(req) => $bindings::gallery::get_thumbnail_url(ctx, req).await, Err(_) => $bad() },
+                $crate::handler::Gallery::SaveDiyMagazineV1 => match $crate::request::ArtMagazineSaveDiyMagazineV1Request::parse(&body) { Ok(req) => $bindings::gallery::save_diy_magazine_v1(ctx, req).await, Err(_) => $bad() },
                 $crate::handler::Gallery::SaveDiyMagazineV2 => $bindings::gallery::save_diy_magazine_v2(ctx, body).await,
             }
         }
@@ -2258,7 +2313,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/act29side/startMajorInvest", path: "/act29side/startMajorInvest", method: Method::Post, request: Some("TuningStartMajorInvestRequest"), response: "TuningStartMajorInvestResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act29side(handler::Act29side::StartMajorInvest))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/act29side/syncthesize", path: "/act29side/syncthesize", method: Method::Post, request: Some("TuningProductMusicRequest"), response: "TuningProductMusicResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act29side(handler::Act29side::Syncthesize))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/act36side/confirmDexNavReward", path: "/act36side/confirmDexNavReward", method: Method::Post, request: Some("FoodHandbookClaimCollectRewardRequest"), response: "FoodHandbookClaimCollectRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Act36sideConfirmDexNavReward))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/actcheckinvs/sign", path: "/actcheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsRootSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/actcheckinvs/sign", path: "/actcheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsRootSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::VersusRootSign))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/act13side/clearFlag", path: "/activity/act13side/clearFlag", method: Method::Post, request: Some("Act13SideClearFlagRequest"), response: "Act13SideClearFlagResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act13side(handler::Act13side::ClearFlag))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act13side/dailyMissionAccept", path: "/activity/act13side/dailyMissionAccept", method: Method::Post, request: Some("Act13SideDailyMissionAcceptRequest"), response: "Act13SideDailyMissionAcceptResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act13side(handler::Act13side::DailyMissionAccept))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act13side/dailyMissionCancel", path: "/activity/act13side/dailyMissionCancel", method: Method::Post, request: Some("Act13SideDailyMissionCancelRequest"), response: "Act13SideDailyMissionCancelResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act13side(handler::Act13side::DailyMissionCancel))), auth: true, client_surface: true, client_types: true },
@@ -2329,17 +2384,17 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/act54side/getFinalReward", path: "/activity/act54side/getFinalReward", method: Method::Post, request: Some("Act54SideGetCollectionRewardRequest"), response: "Act54SideGetCollectionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act54side(handler::Act54side::GetFinalReward))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act54side/reading", path: "/activity/act54side/reading", method: Method::Post, request: Some("Act54SideDivineRequest"), response: "Act54SideDivineResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act54side(handler::Act54side::Reading))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act55side/settleGame", path: "/activity/act55side/settleGame", method: Method::Post, request: Some("Act55SideSettleGameRequest"), response: "Act55SideSettleGameResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Act55sideSettleGame))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/actBlessOnly/changeFestivalChar", path: "/activity/actBlessOnly/changeFestivalChar", method: Method::Post, request: Some("ActivityBlessingFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/actBlessOnly/getCheckInReward", path: "/activity/actBlessOnly/getCheckInReward", method: Method::Post, request: Some("ActivityBlessingCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/actCheckinAccess/getCheckInReward", path: "/activity/actCheckinAccess/getCheckInReward", method: Method::Post, request: Some("ActivityAccessCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/actFlip/getGrandReward", path: "/activity/actFlip/getGrandReward", method: Method::Post, request: Some("ActivityFlipGetGrandRewardRequest"), response: "ActivityFlipGetGrandRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/actFlip/raffle", path: "/activity/actFlip/raffle", method: Method::Post, request: Some("ActivityFlipRaffleRequest"), response: "ActivityFlipRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actBlessOnly/changeFestivalChar", path: "/activity/actBlessOnly/changeFestivalChar", method: Method::Post, request: Some("ActivityBlessingFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::BlessChangeFestivalChar))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actBlessOnly/getCheckInReward", path: "/activity/actBlessOnly/getCheckInReward", method: Method::Post, request: Some("ActivityBlessingCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::BlessReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actCheckinAccess/getCheckInReward", path: "/activity/actCheckinAccess/getCheckInReward", method: Method::Post, request: Some("ActivityAccessCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::AccessReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actCheckinvs/sign", path: "/activity/actCheckinvs/sign", method: Method::Post, request: Some("ActivityCheckInVsSignRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::VersusSign))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actFlip/getGrandReward", path: "/activity/actFlip/getGrandReward", method: Method::Post, request: Some("ActivityFlipGetGrandRewardRequest"), response: "ActivityFlipGetGrandRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::FlipGrandReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actFlip/raffle", path: "/activity/actFlip/raffle", method: Method::Post, request: Some("ActivityFlipRaffleRequest"), response: "ActivityFlipRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::FlipRaffle))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/actMainlineBP/rewardAll", path: "/activity/actMainlineBP/rewardAll", method: Method::Post, request: Some("MainlineBpRewardAllRequest"), response: "MainlineBpRewardAllResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::MainlineBp(handler::MainlineBp::RewardAll))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/actMainlineBP/rewardInf", path: "/activity/actMainlineBP/rewardInf", method: Method::Post, request: Some("MainlineBpRewardInfRequest"), response: "MainlineBpRewardInfResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::MainlineBp(handler::MainlineBp::RewardInf))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/actMainlineBP/rewardMilestone", path: "/activity/actMainlineBP/rewardMilestone", method: Method::Post, request: Some("MainlineBpRewardMilestoneRequest"), response: "MainlineBpRewardMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::MainlineBp(handler::MainlineBp::RewardMilestone))), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/activity/actRewardOnly/getReward", path: "/activity/actRewardOnly/getReward", method: Method::Post, request: Some("ActivityRewardOnlyGetRewardRequest"), response: "ActivityRewardOnlyGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/actRewardOnly/setChoice", path: "/activity/actRewardOnly/setChoice", method: Method::Post, request: Some("ActivityRewardOnlySetChoiceRequest"), response: "ActivityRewardOnlySetChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actRewardOnly/getReward", path: "/activity/actRewardOnly/getReward", method: Method::Post, request: Some("ActivityRewardOnlyGetRewardRequest"), response: "ActivityRewardOnlyGetRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::RewardOnlyClaim))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/actRewardOnly/setChoice", path: "/activity/actRewardOnly/setChoice", method: Method::Post, request: Some("ActivityRewardOnlySetChoiceRequest"), response: "ActivityRewardOnlySetChoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::RewardOnlyChoice))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arcade/battleFinish", path: "/activity/arcade/battleFinish", method: Method::Post, request: Some("ArcadeFinishBattleRequest"), response: "ArcadeFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arcade(handler::Arcade::ActivityArcadeBattleFinish))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/arcade/battleStart", path: "/activity/arcade/battleStart", method: Method::Post, request: Some("ArcadeStartBattleRequest"), response: "ArcadeStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arcade(handler::Arcade::ActivityArcadeBattleStart))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/arkhub/enterHall", path: "/activity/arkhub/enterHall", method: Method::Post, request: Some("ActArkhubEnterHallRequest"), response: "ActArkhubEnterHallResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::EnterHall))), auth: true, client_surface: false, client_types: false },
@@ -2394,10 +2449,10 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/bossRush/battleStart", path: "/activity/bossRush/battleStart", method: Method::Post, request: Some("BossRushStartBattleRequest"), response: "BossRushStartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::BossRush(handler::BossRush::BattleStart))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/bossRush/relicSelect", path: "/activity/bossRush/relicSelect", method: Method::Post, request: Some("BossRushRelicSelectRequest"), response: "BossRushRelicSelectResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::BossRush(handler::BossRush::RelicSelect))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/bossRush/relicUpgrade", path: "/activity/bossRush/relicUpgrade", method: Method::Post, request: Some("BossRushRelicUpgradeRequest"), response: "BossRushRelicUpgradeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::BossRush(handler::BossRush::RelicUpgrade))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/changeFestivalChar", path: "/activity/changeFestivalChar", method: Method::Post, request: Some("ActivityFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/checkinAllPlayer/getActivityCheckInReward", path: "/activity/checkinAllPlayer/getActivityCheckInReward", method: Method::Post, request: Some("ActivityAllPlayerCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/checkinAllPlayer/getAllBehaviorReward", path: "/activity/checkinAllPlayer/getAllBehaviorReward", method: Method::Post, request: Some("ActivityAllPlayerBehaviorRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/checkinAllPlayer/syncBehaviorData", path: "/activity/checkinAllPlayer/syncBehaviorData", method: Method::Post, request: Some("ActivityAllPlayerBehaviorSyncRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/changeFestivalChar", path: "/activity/changeFestivalChar", method: Method::Post, request: Some("ActivityFestivalCharRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::ChangeFestivalChar))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/checkinAllPlayer/getActivityCheckInReward", path: "/activity/checkinAllPlayer/getActivityCheckInReward", method: Method::Post, request: Some("ActivityAllPlayerCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::AllPlayerCheckIn))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/checkinAllPlayer/getAllBehaviorReward", path: "/activity/checkinAllPlayer/getAllBehaviorReward", method: Method::Post, request: Some("ActivityAllPlayerBehaviorRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::AllPlayerBehaviorReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/checkinAllPlayer/syncBehaviorData", path: "/activity/checkinAllPlayer/syncBehaviorData", method: Method::Post, request: Some("ActivityAllPlayerBehaviorSyncRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::AllPlayerSync))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/confirmActivityMission", path: "/activity/confirmActivityMission", method: Method::Post, request: Some("ActivityConfirmMissionRequest"), response: "ActivityConfirmMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ActivityMissions(handler::ActivityMissions::ConfirmMission))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/confirmActivityMissionGroup", path: "/activity/confirmActivityMissionGroup", method: Method::Post, request: Some("ActivityConfirmMissionGroupRequest"), response: "ActivityConfirmMissionGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ActivityMissions(handler::ActivityMissions::ConfirmMissionGroup))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/confirmActivityMissionList", path: "/activity/confirmActivityMissionList", method: Method::Post, request: Some("ActivityMissionCheckRequest"), response: "ActivityMissionCheckResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ActivityMissions(handler::ActivityMissions::ConfirmMissionList))), auth: true, client_surface: true, client_types: true },
@@ -2410,20 +2465,20 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/enemyDuel/singleBattleStart", path: "/activity/enemyDuel/singleBattleStart", method: Method::Post, request: Some("EnemyDuelSingleBattleStartRequest"), response: "EnemyDuelSingleBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EnemyDuel(handler::EnemyDuel::SingleBattleStart))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/enemyDuel/startMatch", path: "/activity/enemyDuel/startMatch", method: Method::Post, request: Some("EnemyDuelStartMatchRequest"), response: "EnemyDuelStartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EnemyDuel(handler::EnemyDuel::StartMatch))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/exchangeActivityShopItem", path: "/activity/exchangeActivityShopItem", method: Method::Post, request: Some("ActivityFirstExchangeShopRequest"), response: "ActivityFirstExchangeShopResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::DefaultActivityExchangeShop))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/floatParade/raffle", path: "/activity/floatParade/raffle", method: Method::Post, request: Some("ActivityFloatParadeRaffleRequest"), response: "ActivityFloatParadeRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::FloatParadeRaffle))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/floatParade/raffle", path: "/activity/floatParade/raffle", method: Method::Post, request: Some("ActivityFloatParadeRaffleRequest"), response: "ActivityFloatParadeRaffleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::FloatParadeRaffle))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/football/battleFinish", path: "/activity/football/battleFinish", method: Method::Post, request: Some("FootballBattleFinishRequest"), response: "FootballBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Football(handler::Football::BattleFinish))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/football/battleStart", path: "/activity/football/battleStart", method: Method::Post, request: Some("FootballBattleStartRequest"), response: "FootballBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Football(handler::Football::BattleStart))), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/activity/getActivityCheckInReward", path: "/activity/getActivityCheckInReward", method: Method::Post, request: Some("ActivityCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/getActivityCheckInVideoReward", path: "/activity/getActivityCheckInVideoReward", method: Method::Post, request: Some("ActivityCheckInVideoRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/getActivityCheckInReward", path: "/activity/getActivityCheckInReward", method: Method::Post, request: Some("ActivityCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::CheckIn))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/getActivityCheckInVideoReward", path: "/activity/getActivityCheckInVideoReward", method: Method::Post, request: Some("ActivityCheckInVideoRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::VideoReward))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/getActivityCollectionReward", path: "/activity/getActivityCollectionReward", method: Method::Post, request: Some("ActivityGetCollectionRewardRequest"), response: "ActivityGetCollectionRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ActivityMissions(handler::ActivityMissions::GetCollectionReward))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/getActivityShopInfo", path: "/activity/getActivityShopInfo", method: Method::Post, request: Some("ActivityGetShopListRequest"), response: "ActivityGetShopListResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::DefaultActivityShopInfo))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/getChainLogInFinalRewards", path: "/activity/getChainLogInFinalRewards", method: Method::Post, request: Some("GetChainLogInFinalRewardsRequest"), response: "GetChainLogInFinalRewardsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::ActivityGetChainLogInFinalRewards))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/getChainLogInReward", path: "/activity/getChainLogInReward", method: Method::Post, request: Some("GetChainLogInRewardRequest"), response: "GetChainLogInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::ActivityGetChainLogInReward))), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/activity/getCheckInReward", path: "/activity/getCheckInReward", method: Method::Post, request: Some("ActivityCheckInAccessRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/getCheckInReward", path: "/activity/getCheckInReward", method: Method::Post, request: Some("ActivityCheckInAccessRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::CheckInReward))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/getOpenServerCheckInReward", path: "/activity/getOpenServerCheckInReward", method: Method::Post, request: Some("GetOpenServerCheckInRewardRequest"), response: "GetOpenServerCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::ActivityGetOpenServerCheckInReward))), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/activity/getSwitchOnlyReward", path: "/activity/getSwitchOnlyReward", method: Method::Post, request: Some("ActivitySwitchCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/gridGacha/gacha", path: "/activity/gridGacha/gacha", method: Method::Post, request: Some("ActivityGridGachaRequest"), response: "ActivityGridGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/gridGachaV2/doTodayGacha", path: "/activity/gridGachaV2/doTodayGacha", method: Method::Post, request: Some("ActivityGridGachaV2Request"), response: "ActivityGridGachaV2Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/getSwitchOnlyReward", path: "/activity/getSwitchOnlyReward", method: Method::Post, request: Some("ActivitySwitchCheckInRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::SwitchReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/gridGacha/gacha", path: "/activity/gridGacha/gacha", method: Method::Post, request: Some("ActivityGridGachaRequest"), response: "ActivityGridGachaResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::GridGacha))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/gridGachaV2/doTodayGacha", path: "/activity/gridGachaV2/doTodayGacha", method: Method::Post, request: Some("ActivityGridGachaV2Request"), response: "ActivityGridGachaV2Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::GridGachaV2))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/interlock/battleFinish", path: "/activity/interlock/battleFinish", method: Method::Post, request: Some("Act1LockInterlockBattleFinishRequest"), response: "Act1LockInterlockBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Interlock(handler::Interlock::BattleFinish))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/interlock/battleStart", path: "/activity/interlock/battleStart", method: Method::Post, request: Some("Act1LockInterlockBattleStartRequest"), response: "Act1LockInterlockBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Interlock(handler::Interlock::BattleStart))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/interlock/finalBattleFinish", path: "/activity/interlock/finalBattleFinish", method: Method::Post, request: Some("Act1LockFinalBattleFinishRequest"), response: "Act1LockFinalBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Interlock(handler::Interlock::FinalBattleFinish))), auth: true, client_surface: true, client_types: true },
@@ -2433,8 +2488,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/interlock/refreshSquad", path: "/activity/interlock/refreshSquad", method: Method::Post, request: Some("Act1LockRefreshSquadRequest"), response: "Act1LockRefreshSquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Interlock(handler::Interlock::RefreshSquad))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/interlock/setDefend", path: "/activity/interlock/setDefend", method: Method::Post, request: Some("Act1LockSetDefendRequest"), response: "Act1LockSetDefendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Interlock(handler::Interlock::SetDefend))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/interlock/setSquad", path: "/activity/interlock/setSquad", method: Method::Post, request: Some("Act1LockSetSquadRequest"), response: "Act1LockSetSquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Interlock(handler::Interlock::SetSquad))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/loginOnly/getReward", path: "/activity/loginOnly/getReward", method: Method::Post, request: Some("ActivityLoginOnlyRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/loginOnlyUnique/getReward", path: "/activity/loginOnlyUnique/getReward", method: Method::Post, request: Some("ActivityLoginOnlyUniqueRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/loginOnly/getReward", path: "/activity/loginOnly/getReward", method: Method::Post, request: Some("ActivityLoginOnlyRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::LoginReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/loginOnlyUnique/getReward", path: "/activity/loginOnlyUnique/getReward", method: Method::Post, request: Some("ActivityLoginOnlyUniqueRewardRequest"), response: "ActivityCheckInResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::UniqueLoginReward))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/multiplayer/battleFinish", path: "/activity/multiplayer/battleFinish", method: Method::Post, request: Some("Act17D1BattleFinishRequest"), response: "Act17D1BattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Multiplay(handler::Multiplay::BattleFinish))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/multiplayer/battleStart", path: "/activity/multiplayer/battleStart", method: Method::Post, request: Some("Act17D1BattleStartRequest"), response: "Act17D1BattleStartResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Multiplay(handler::Multiplay::BattleStart))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/multiplayer/copySquad", path: "/activity/multiplayer/copySquad", method: Method::Post, request: Some("Act17D1CopySquadRequest"), response: "Act17D1CopySquadResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Multiplay(handler::Multiplay::CopySquad))), auth: true, client_surface: true, client_types: true },
@@ -2475,7 +2530,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/multiplayerV3/settleLike", path: "/activity/multiplayerV3/settleLike", method: Method::Post, request: Some("ActMultiV3LikePartnerRequest"), response: "ActMultiV3LikePartnerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::MultiplayV3(handler::MultiplayV3::SettleLike))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/multiplayerV3/startMatch", path: "/activity/multiplayerV3/startMatch", method: Method::Post, request: Some("ActMultiV3StartMatchRequest"), response: "ActMultiV3StartMatchResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::MultiplayV3(handler::MultiplayV3::StartMatch))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/multiplayerV3/unlockBuff", path: "/activity/multiplayerV3/unlockBuff", method: Method::Post, request: Some("ActMultiV3UnlockSquadEffectRequest"), response: "ActMultiV3UnlockSquadEffectResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::MultiplayV3(handler::MultiplayV3::UnlockBuff))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/prayOnly/getReward", path: "/activity/prayOnly/getReward", method: Method::Post, request: Some("ActivityPrayOnlyRewardRequest"), response: "ActivityPrayOnlyRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/prayOnly/getReward", path: "/activity/prayOnly/getReward", method: Method::Post, request: Some("ActivityPrayOnlyRewardRequest"), response: "ActivityPrayOnlyRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::PrayReward))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/recycleCharms", path: "/activity/recycleCharms", method: Method::Post, request: Some("RecycleCharmsRequest"), response: "RecycleCharmsResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Act12side(handler::Act12side::ActivityRecycleCharms))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/rewardAllMilestone", path: "/activity/rewardAllMilestone", method: Method::Post, request: Some("ActivityRewardAllMilestoneRequest"), response: "ActivityRewardAllMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arcade(handler::Arcade::ActivityRewardAllMilestone))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/rewardMilestone", path: "/activity/rewardMilestone", method: Method::Post, request: Some("ActivityRewardMilestoneRequest"), response: "ActivityRewardMilestoneResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arcade(handler::Arcade::ActivityRewardMilestone))), auth: true, client_surface: true, client_types: true },
@@ -2519,7 +2574,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/vecBreakV2/defendBattleFinish", path: "/activity/vecBreakV2/defendBattleFinish", method: Method::Post, request: Some("VecBreakV2DefendFinishBattleRequest"), response: "VecBreakV2DefendFinishBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ChallengeModes(handler::ChallengeModes::VecBreakV2DefendFinish))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/defendBattleStart", path: "/activity/vecBreakV2/defendBattleStart", method: Method::Post, request: Some("VecBreakV2DefendStartBattleRequest"), response: "VecBreakV2StartBattleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ChallengeModes(handler::ChallengeModes::VecBreakV2DefendStart))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/activity/vecBreakV2/setDefend", path: "/activity/vecBreakV2/setDefend", method: Method::Post, request: Some("VecBreakV2SetDefendRequest"), response: "VecBreakV2SetDefendResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::ChallengeModes(handler::ChallengeModes::VecBreakV2SetDefend))), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/activity/year5General/getInfReward", path: "/activity/year5General/getInfReward", method: Method::Post, request: Some("Act1MainSSGetInfRewardRequest"), response: "Act1MainSSGetInfRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Year5GeneralInfReward))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/year5General/getInfReward", path: "/activity/year5General/getInfReward", method: Method::Post, request: Some("Act1MainSSGetInfRewardRequest"), response: "Act1MainSSGetInfRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::Year5Reward))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/admin/cheat", path: "/admin/cheat", method: Method::Post, request: Some("CheatRequest"), response: "CheatResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Account(handler::Account::AdminCheat))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/admin/getVersion", path: "/admin/getVersion", method: Method::Post, request: None, response: "AdminVersionResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Account(handler::Account::AdminGetVersion))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/aprilFool/act3fun/battleFinish", path: "/aprilFool/act3fun/battleFinish", method: Method::Post, request: Some("Act3FunBattleFinishRequest"), response: "Act3FunBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::AprilFoolAct3BattleFinish))), auth: true, client_surface: false, client_types: false },
@@ -2773,8 +2828,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/npcAudio/changeLan", path: "/npcAudio/changeLan", method: Method::Post, request: Some("NpcAudioChangeLanRequest"), response: "NpcAudioChangeLanResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Profile(handler::Profile::NpcAudioChangeLan))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/loginout", path: "/online/v1/loginout", method: Method::Post, request: Some("OnlineLoginoutRequest"), response: "OnlineLoginoutResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Account(handler::Account::OnlineLoginout))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/online/v1/ping", path: "/online/v1/ping", method: Method::Post, request: Some("OnlinePingRequest"), response: "OnlinePingResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Account(handler::Account::OnlinePing))), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/openServerV3/getCheckInReward", path: "/openServerV3/getCheckInReward", method: Method::Post, request: Some("OpenServerV3GetCheckInRewardRequest"), response: "OpenServerV3GetCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/openServerV3/getMilestoneReward", path: "/openServerV3/getMilestoneReward", method: Method::Post, request: Some("OpenServerV3GetMilestoneRewardRequest"), response: "OpenServerV3GetMilestoneRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::EventRoutes(handler::EventRoutes::Checkin))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/openServerV3/getCheckInReward", path: "/openServerV3/getCheckInReward", method: Method::Post, request: Some("OpenServerV3GetCheckInRewardRequest"), response: "OpenServerV3GetCheckInRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::OpenServerCheckIn))), auth: true, client_surface: false, client_types: false },
+    Endpoint { service: "/openServerV3/getMilestoneReward", path: "/openServerV3/getMilestoneReward", method: Method::Post, request: Some("OpenServerV3GetMilestoneRewardRequest"), response: "OpenServerV3GetMilestoneRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Checkin(handler::Checkin::OpenServerMilestone))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/pay/confirmOrder", path: "/pay/confirmOrder", method: Method::Post, request: Some("PayConfirmOrderRequest"), response: "PayConfirmOrderResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Payments(handler::Payments::ConfirmOrder))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/pay/confirmOrderAppstore", path: "/pay/confirmOrderAppstore", method: Method::Post, request: Some("PayConfirmOrderAppstoreRequest"), response: "PayConfirmOrderAppstoreResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Payments(handler::Payments::AppstoreUnavailable))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/pay/confirmOrderAppstoreNew", path: "/pay/confirmOrderAppstoreNew", method: Method::Post, request: Some("PayConfirmOrderAppstoreNewRequest"), response: "PayConfirmOrderAppstoreNewResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Payments(handler::Payments::AppstoreUnavailable))), auth: true, client_surface: true, client_types: false },
@@ -4927,21 +4982,21 @@ pub mod request {
         }
     }
 
-    /// /actcheckinvs/sign 的请求体（ActivityCheckInVsRootSignRequest；body mode strict-object）。
+    /// /actcheckinvs/sign 的请求体（ActivityCheckInVsRootSignRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVsRootSignRequest {
-        pub act_id: String,
-        pub taste_choice: i64,
+        pub act_id: Option<String>,
+        pub taste_choice: Option<i64>,
     }
 
     impl ActivityCheckInVsRootSignRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                taste_choice: body.required_i64(&["tasteChoice"])?,
+                act_id: body.project_string(&["actId"]),
+                taste_choice: body.project_i64(&["tasteChoice"]),
             })
         }
     }
@@ -6310,116 +6365,116 @@ pub mod request {
         }
     }
 
-    /// /activity/actBlessOnly/changeFestivalChar 的请求体（ActivityBlessingFestivalCharRequest；body mode strict-object）。
+    /// /activity/actBlessOnly/changeFestivalChar 的请求体（ActivityBlessingFestivalCharRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityBlessingFestivalCharRequest {
-        pub activity_id: String,
-        pub index: i64,
-        pub new_char: String,
+        pub activity_id: Option<String>,
+        pub index: Option<i64>,
+        pub new_char: Option<String>,
     }
 
     impl ActivityBlessingFestivalCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-                new_char: body.required_string(&["newChar"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
+                new_char: body.project_string(&["newChar"]),
             })
         }
     }
 
-    /// /activity/actBlessOnly/getCheckInReward 的请求体（ActivityBlessingCheckInRequest；body mode strict-object）。
+    /// /activity/actBlessOnly/getCheckInReward 的请求体（ActivityBlessingCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityBlessingCheckInRequest {
-        pub activity_id: String,
-        pub index: i64,
-        pub is_festival: i64,
+        pub activity_id: Option<String>,
+        pub index: Option<i64>,
+        pub is_festival: Option<i64>,
     }
 
     impl ActivityBlessingCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-                is_festival: body.required_i64(&["isFestival"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
+                is_festival: body.project_i64(&["isFestival"]),
             })
         }
     }
 
-    /// /activity/actCheckinAccess/getCheckInReward 的请求体（ActivityAccessCheckInRequest；body mode strict-object）。
+    /// /activity/actCheckinAccess/getCheckInReward 的请求体（ActivityAccessCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAccessCheckInRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityAccessCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
 
-    /// /activity/actCheckinvs/sign 的请求体（ActivityCheckInVsSignRequest；body mode strict-object）。
+    /// /activity/actCheckinvs/sign 的请求体（ActivityCheckInVsSignRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVsSignRequest {
-        pub act_id: String,
-        pub taste_choice: i64,
+        pub act_id: Option<String>,
+        pub taste_choice: Option<i64>,
     }
 
     impl ActivityCheckInVsSignRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                act_id: body.required_string(&["actId"])?,
-                taste_choice: body.required_i64(&["tasteChoice"])?,
+                act_id: body.project_string(&["actId"]),
+                taste_choice: body.project_i64(&["tasteChoice"]),
             })
         }
     }
 
-    /// /activity/actFlip/getGrandReward 的请求体（ActivityFlipGetGrandRewardRequest；body mode strict-object）。
+    /// /activity/actFlip/getGrandReward 的请求体（ActivityFlipGetGrandRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFlipGetGrandRewardRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityFlipGetGrandRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
 
-    /// /activity/actFlip/raffle 的请求体（ActivityFlipRaffleRequest；body mode strict-object）。
+    /// /activity/actFlip/raffle 的请求体（ActivityFlipRaffleRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFlipRaffleRequest {
-        pub activity_id: String,
-        pub position: i64,
+        pub activity_id: Option<String>,
+        pub position: Option<i64>,
     }
 
     impl ActivityFlipRaffleRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                position: body.required_i64(&["position"])?,
+                activity_id: body.project_string(&["activityId"]),
+                position: body.project_i64(&["position"]),
             })
         }
     }
@@ -6481,40 +6536,40 @@ pub mod request {
         }
     }
 
-    /// /activity/actRewardOnly/getReward 的请求体（ActivityRewardOnlyGetRewardRequest；body mode strict-object）。
+    /// /activity/actRewardOnly/getReward 的请求体（ActivityRewardOnlyGetRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityRewardOnlyGetRewardRequest {
-        pub activity_id: String,
-        pub pool_id: String,
+        pub activity_id: Option<String>,
+        pub pool_id: Option<String>,
     }
 
     impl ActivityRewardOnlyGetRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pool_id: body.required_string(&["poolId"])?,
+                activity_id: body.project_string(&["activityId"]),
+                pool_id: body.project_string(&["poolId"]),
             })
         }
     }
 
-    /// /activity/actRewardOnly/setChoice 的请求体（ActivityRewardOnlySetChoiceRequest；body mode strict-object）。
+    /// /activity/actRewardOnly/setChoice 的请求体（ActivityRewardOnlySetChoiceRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityRewardOnlySetChoiceRequest {
-        pub activity_id: String,
-        pub pool_id: String,
+        pub activity_id: Option<String>,
+        pub pool_id: Option<String>,
     }
 
     impl ActivityRewardOnlySetChoiceRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pool_id: body.required_string(&["poolId"])?,
+                activity_id: body.project_string(&["activityId"]),
+                pool_id: body.project_string(&["poolId"]),
             })
         }
     }
@@ -7231,78 +7286,78 @@ pub mod request {
         }
     }
 
-    /// /activity/changeFestivalChar 的请求体（ActivityFestivalCharRequest；body mode strict-object）。
+    /// /activity/changeFestivalChar 的请求体（ActivityFestivalCharRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityFestivalCharRequest {
-        pub activity_id: String,
-        pub index: i64,
-        pub new_char: String,
+        pub activity_id: Option<String>,
+        pub index: Option<i64>,
+        pub new_char: Option<String>,
     }
 
     impl ActivityFestivalCharRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-                new_char: body.required_string(&["newChar"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
+                new_char: body.project_string(&["newChar"]),
             })
         }
     }
 
-    /// /activity/checkinAllPlayer/getActivityCheckInReward 的请求体（ActivityAllPlayerCheckInRequest；body mode strict-object）。
+    /// /activity/checkinAllPlayer/getActivityCheckInReward 的请求体（ActivityAllPlayerCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerCheckInRequest {
-        pub activity_id: String,
-        pub index: i64,
+        pub activity_id: Option<String>,
+        pub index: Option<i64>,
     }
 
     impl ActivityAllPlayerCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
             })
         }
     }
 
-    /// /activity/checkinAllPlayer/getAllBehaviorReward 的请求体（ActivityAllPlayerBehaviorRewardRequest；body mode strict-object）。
+    /// /activity/checkinAllPlayer/getAllBehaviorReward 的请求体（ActivityAllPlayerBehaviorRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerBehaviorRewardRequest {
-        pub activity_id: String,
-        pub all_behavior_id: String,
+        pub activity_id: Option<String>,
+        pub all_behavior_id: Option<String>,
     }
 
     impl ActivityAllPlayerBehaviorRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                all_behavior_id: body.required_string(&["allBehaviorId"])?,
+                activity_id: body.project_string(&["activityId"]),
+                all_behavior_id: body.project_string(&["allBehaviorId"]),
             })
         }
     }
 
-    /// /activity/checkinAllPlayer/syncBehaviorData 的请求体（ActivityAllPlayerBehaviorSyncRequest；body mode strict-object）。
+    /// /activity/checkinAllPlayer/syncBehaviorData 的请求体（ActivityAllPlayerBehaviorSyncRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityAllPlayerBehaviorSyncRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityAllPlayerBehaviorSyncRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
@@ -7616,42 +7671,42 @@ pub mod request {
         }
     }
 
-    /// /activity/getActivityCheckInReward 的请求体（ActivityCheckInRequest；body mode strict-object）。
+    /// /activity/getActivityCheckInReward 的请求体（ActivityCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInRequest {
-        pub activity_id: String,
-        pub index: i64,
+        pub activity_id: Option<String>,
+        pub index: Option<i64>,
         pub dyn_opt: Option<String>,
     }
 
     impl ActivityCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
-                dyn_opt: body.string(&["dynOpt"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
+                dyn_opt: body.project_string(&["dynOpt"]),
             })
         }
     }
 
-    /// /activity/getActivityCheckInVideoReward 的请求体（ActivityCheckInVideoRewardRequest；body mode strict-object）。
+    /// /activity/getActivityCheckInVideoReward 的请求体（ActivityCheckInVideoRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInVideoRewardRequest {
-        pub activity_id: String,
-        pub index: i64,
+        pub activity_id: Option<String>,
+        pub index: Option<i64>,
     }
 
     impl ActivityCheckInVideoRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.required_i64(&["index"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
             })
         }
     }
@@ -7723,23 +7778,23 @@ pub mod request {
         }
     }
 
-    /// /activity/getCheckInReward 的请求体（ActivityCheckInAccessRequest；body mode strict-object）。
+    /// /activity/getCheckInReward 的请求体（ActivityCheckInAccessRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityCheckInAccessRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
         pub index: Option<i64>,
         pub is_festival: Option<i64>,
     }
 
     impl ActivityCheckInAccessRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                index: body.i64(&["index"])?,
-                is_festival: body.i64(&["isFestival"])?,
+                activity_id: body.project_string(&["activityId"]),
+                index: body.project_i64(&["index"]),
+                is_festival: body.project_i64(&["isFestival"]),
             })
         }
     }
@@ -7761,55 +7816,55 @@ pub mod request {
         }
     }
 
-    /// /activity/getSwitchOnlyReward 的请求体（ActivitySwitchCheckInRequest；body mode strict-object）。
+    /// /activity/getSwitchOnlyReward 的请求体（ActivitySwitchCheckInRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivitySwitchCheckInRequest {
-        pub activity_id: String,
-        pub reward: String,
+        pub activity_id: Option<String>,
+        pub reward: Option<String>,
     }
 
     impl ActivitySwitchCheckInRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                reward: body.required_string(&["reward"])?,
+                activity_id: body.project_string(&["activityId"]),
+                reward: body.project_string(&["reward"]),
             })
         }
     }
 
-    /// /activity/gridGacha/gacha 的请求体（ActivityGridGachaRequest；body mode strict-object）。
+    /// /activity/gridGacha/gacha 的请求体（ActivityGridGachaRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityGridGachaRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityGridGachaRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
 
-    /// /activity/gridGachaV2/doTodayGacha 的请求体（ActivityGridGachaV2Request；body mode strict-object）。
+    /// /activity/gridGachaV2/doTodayGacha 的请求体（ActivityGridGachaV2Request；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityGridGachaV2Request {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityGridGachaV2Request {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
@@ -7999,36 +8054,36 @@ pub mod request {
         }
     }
 
-    /// /activity/loginOnly/getReward 的请求体（ActivityLoginOnlyRewardRequest；body mode strict-object）。
+    /// /activity/loginOnly/getReward 的请求体（ActivityLoginOnlyRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityLoginOnlyRewardRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityLoginOnlyRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
 
-    /// /activity/loginOnlyUnique/getReward 的请求体（ActivityLoginOnlyUniqueRewardRequest；body mode strict-object）。
+    /// /activity/loginOnlyUnique/getReward 的请求体（ActivityLoginOnlyUniqueRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityLoginOnlyUniqueRewardRequest {
-        pub activity_id: String,
+        pub activity_id: Option<String>,
     }
 
     impl ActivityLoginOnlyUniqueRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
+                activity_id: body.project_string(&["activityId"]),
             })
         }
     }
@@ -8821,21 +8876,21 @@ pub mod request {
         }
     }
 
-    /// /activity/prayOnly/getReward 的请求体（ActivityPrayOnlyRewardRequest；body mode strict-object）。
+    /// /activity/prayOnly/getReward 的请求体（ActivityPrayOnlyRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ActivityPrayOnlyRewardRequest {
-        pub activity_id: String,
-        pub pray_array: Vec<i64>,
+        pub activity_id: Option<String>,
+        pub pray_array: Option<Vec<Option<i64>>>,
     }
 
     impl ActivityPrayOnlyRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                activity_id: body.required_string(&["activityId"])?,
-                pray_array: body.required_i64_list(&["prayArray"])?,
+                activity_id: body.project_string(&["activityId"]),
+                pray_array: body.project_i64_items(&["prayArray"]),
             })
         }
     }
@@ -13634,49 +13689,49 @@ pub mod request {
         }
     }
 
-    /// /gallery/changeMagazineSquad 的请求体（ArtMagazineChangeMagazineSquadRequest；body mode lenient）。
+    /// /gallery/changeMagazineSquad 的请求体（ArtMagazineChangeMagazineSquadRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineChangeMagazineSquadRequest {
-        pub squad: serde_json::Value,
+        pub squad: Option<Vec<Option<String>>>,
     }
 
     impl ArtMagazineChangeMagazineSquadRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                squad: body.required_json(&["squad"])?,
+                squad: body.project_string_items(&["squad"]),
             })
         }
     }
 
-    /// /gallery/getCollectionRewards 的请求体（ArtMagazineGetCollectionRewardsRequest；body mode lenient）。
+    /// /gallery/getCollectionRewards 的请求体（ArtMagazineGetCollectionRewardsRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetCollectionRewardsRequest {
-        pub set_id: String,
-        pub mission_id: String,
+        pub set_id: Option<String>,
+        pub mission_id: Option<String>,
     }
 
     impl ArtMagazineGetCollectionRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                set_id: body.required_string(&["setId"])?,
-                mission_id: body.required_string(&["missionId"])?,
+                set_id: body.project_string(&["setId"]),
+                mission_id: body.project_string(&["missionId"]),
             })
         }
     }
 
-    /// /gallery/getFirstRewards 的请求体（ArtMagazineGetFirstRewardsRequest；body mode lenient）。
+    /// /gallery/getFirstRewards 的请求体（ArtMagazineGetFirstRewardsRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetFirstRewardsRequest {
     }
 
     impl ArtMagazineGetFirstRewardsRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let _body = Body::parse(bytes, Self::BODY_MODE)?;
@@ -13684,24 +13739,24 @@ pub mod request {
         }
     }
 
-    /// /gallery/getThumbnailUrl 的请求体（ArtMagazineGetThumbnailUrlRequest；body mode lenient）。
+    /// /gallery/getThumbnailUrl 的请求体（ArtMagazineGetThumbnailUrlRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineGetThumbnailUrlRequest {
-        pub id_list: serde_json::Value,
+        pub id_list: Option<Vec<String>>,
     }
 
     impl ArtMagazineGetThumbnailUrlRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                id_list: body.required_json(&["idList"])?,
+                id_list: body.project_string_list(&["idList"]),
             })
         }
     }
 
-    /// /gallery/saveDiyMagazineV1 的请求体（ArtMagazineSaveDiyMagazineV1Request；body mode lenient）。
+    /// /gallery/saveDiyMagazineV1 的请求体（ArtMagazineSaveDiyMagazineV1Request；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ArtMagazineSaveDiyMagazineV1Request {
         pub magazine: serde_json::Value,
@@ -13709,12 +13764,12 @@ pub mod request {
     }
 
     impl ArtMagazineSaveDiyMagazineV1Request {
-        pub const BODY_MODE: BodyMode = BodyMode::Lenient;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                magazine: body.required_json(&["magazine"])?,
+                magazine: body.json(&["magazine"])?,
                 thumbnail: body.required_string(&["thumbnail"])?,
             })
         }
@@ -14220,36 +14275,36 @@ pub mod request {
         }
     }
 
-    /// /openServerV3/getCheckInReward 的请求体（OpenServerV3GetCheckInRewardRequest；body mode strict-object）。
+    /// /openServerV3/getCheckInReward 的请求体（OpenServerV3GetCheckInRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct OpenServerV3GetCheckInRewardRequest {
-        pub index: i64,
+        pub index: Option<i64>,
     }
 
     impl OpenServerV3GetCheckInRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                index: body.required_i64(&["index"])?,
+                index: body.project_i64(&["index"]),
             })
         }
     }
 
-    /// /openServerV3/getMilestoneReward 的请求体（OpenServerV3GetMilestoneRewardRequest；body mode strict-object）。
+    /// /openServerV3/getMilestoneReward 的请求体（OpenServerV3GetMilestoneRewardRequest；body mode json-object）。
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct OpenServerV3GetMilestoneRewardRequest {
-        pub levels: serde_json::Value,
+        pub levels: Option<Vec<i64>>,
     }
 
     impl OpenServerV3GetMilestoneRewardRequest {
-        pub const BODY_MODE: BodyMode = BodyMode::StrictObject;
+        pub const BODY_MODE: BodyMode = BodyMode::JsonObject;
 
         pub fn parse(bytes: &[u8]) -> Result<Self, BodyError> {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
-                levels: body.required_json(&["levels"])?,
+                levels: body.project_i64_list(&["levels"]),
             })
         }
     }

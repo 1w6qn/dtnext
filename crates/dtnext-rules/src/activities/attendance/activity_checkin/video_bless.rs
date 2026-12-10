@@ -114,13 +114,12 @@ pub(super) fn bless_claim(
     package: &Package,
     now: i64,
     id: &str,
-    body: &Value,
+    index: Option<i64>,
+    is_festival: Option<i64>,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, "BLESS_ONLY")?;
-    let index = request_index(body)? as usize;
-    let flag = body
-        .get("isFestival")
-        .and_then(Value::as_i64)
+    let index = checkin_index(index)? as usize;
+    let flag = is_festival
         .filter(|flag| matches!(flag, 0 | 1))
         .ok_or_else(|| bad_request("isFestival 必须为 0 或 1"))?;
     refresh_bless(state, package, now, id)?;
@@ -180,12 +179,13 @@ pub(super) fn change_festival_char(
     package: &Package,
     now: i64,
     id: &str,
-    body: &Value,
+    index: Option<i64>,
+    new_char: Option<&str>,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, "BLESS_ONLY")?;
     activity_window(package, id, now)?;
-    let index = request_index(body)? as usize;
-    let new_char = request_string(body, "newChar")?;
+    let index = checkin_index(index)? as usize;
+    let new_char = require_string(new_char, "newChar")?;
     let config = require_dyn_act_config(package, id)?;
     let row = festival_list(&config)?
         .get(index)

@@ -158,7 +158,7 @@ pub(super) fn raffle(
     package: &Package,
     now: i64,
     id: &str,
-    body: &Value,
+    position: Option<i64>,
     mut seed: u64,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, FAMILY)?;
@@ -171,8 +171,7 @@ pub(super) fn raffle(
     }
     let config = require_dyn_act_config(package, id)?;
     let pool = prizes(id, &config)?;
-    let position = body["position"]
-        .as_u64()
+    let position = position
         .and_then(|value| usize::try_from(value).ok())
         .filter(|position| *position < pool.len())
         .ok_or_else(|| bad_request("翻牌位置超出范围"))?;

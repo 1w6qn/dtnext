@@ -4,7 +4,8 @@ use crate::server::{bad_request, not_found, send_to_shard, shard_reply, GetConte
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
 use dtnext_contract::query::GalleryThumbnailQuery;
-use dtnext_shard::player_ops::gallery::{GalleryCommand, GalleryThumbnail};
+use dtnext_contract::request;
+use dtnext_shard::player_ops::gallery::{GalleryThumbnail, GalleryThumbnailUrls, GalleryUpdate};
 use http_body_util::Full;
 use hyper::{Method, Response, StatusCode};
 use serde_json::{Map, Value};
@@ -18,46 +19,50 @@ fn is_multipart(content_type: &str) -> bool {
         .starts_with("multipart/form-data")
 }
 
-async fn command(
-    ctx: PostContext<'_>,
-    action: &str,
-    args: Value,
-    thumbnail: Option<String>,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(GalleryCommand {
-            action: action.to_owned(),
-            args,
-            thumbnail,
-            origin: ctx.origin.clone(),
-        })
-        .await
-}
-
-async fn json_command(ctx: PostContext<'_>, action: &str, args: Value) -> PlayerResponse {
+async fn json_update(ctx: PostContext<'_>, update: GalleryUpdate) -> PlayerResponse {
     if is_multipart(&ctx.content_type) {
         return bad_request();
     }
-    command(ctx, action, args, None).await
+    ctx.player().execute(update).await
 }
 
-pub(crate) async fn get_first_rewards(ctx: PostContext<'_>, args: Value) -> PlayerResponse {
-    json_command(ctx, "getFirstRewards", args).await
+pub(crate) async fn get_first_rewards(
+    ctx: PostContext<'_>,
+    _: request::ArtMagazineGetFirstRewardsRequest,
+) -> PlayerResponse {
+    json_update(ctx, GalleryUpdate::FirstRewards).await
 }
 
-pub(crate) async fn change_magazine_squad(ctx: PostContext<'_>, args: Value) -> PlayerResponse {
-    json_command(ctx, "changeMagazineSquad", args).await
+pub(crate) async fn change_magazine_squad(
+    ctx: PostContext<'_>,
+    req: request::ArtMagazineChangeMagazineSquadRequest,
+) -> PlayerResponse {
+    json_update(ctx, GalleryUpdate::ChangeSquad { squad: req.squad }).await
 }
 
-pub(crate) async fn get_collection_rewards(ctx: PostContext<'_>, args: Value) -> PlayerResponse {
-    json_command(ctx, "getCollectionRewards", args).await
+pub(crate) async fn get_collection_rewards(
+    ctx: PostContext<'_>,
+    req: request::ArtMagazineGetCollectionRewardsRequest,
+) -> PlayerResponse {
+    let update = GalleryUpdate::CollectionRewards {
+        set_id: req.set_id,
+        mission_id: req.mission_id,
+    };
+    json_update(ctx, update).await
 }
 
-pub(crate) async fn get_thumbnail_url(ctx: PostContext<'_>, args: Value) -> PlayerResponse {
-    if ctx.origin.is_empty() {
+pub(crate) async fn get_thumbnail_url(
+    ctx: PostContext<'_>,
+    req: request::ArtMagazineGetThumbnailUrlRequest,
+) -> PlayerResponse {
+    if ctx.origin.is_empty() || is_multipart(&ctx.content_type) {
         return bad_request();
     }
-    json_command(ctx, "getThumbnailUrl", args).await
+    let urls = GalleryThumbnailUrls {
+        id_list: req.id_list,
+        origin: ctx.origin.clone(),
+    };
+    ctx.player().execute(urls).await
 }
 
 pub(crate) async fn thumbnail(ctx: GetContext<'_>, query: GalleryThumbnailQuery) -> PlayerResponse {
@@ -78,57 +83,72 @@ pub(crate) async fn thumbnail(ctx: GetContext<'_>, query: GalleryThumbnailQuery)
         .expect("valid gallery image")
 }
 
-pub(crate) async fn save_diy_magazine_v1(ctx: PostContext<'_>, mut args: Value) -> PlayerResponse {
+pub(crate) async fn save_diy_magazine_v1(
+    ctx: PostContext<'_>,
+    req: request::ArtMagazineSaveDiyMagazineV1Request,
+) -> PlayerResponse {
     if is_multipart(&ctx.content_type) {
         return bad_request();
     }
-    let Some(image) = args
-        .as_object_mut()
-        .and_then(|object| object.remove("thumbnail"))
-    else {
+    let Some(thumbnail) = json_thumbnail(&req.thumbnail) else {
         return bad_request();
     };
-    let Some(thumbnail) = json_thumbnail(image) else {
-        return bad_request();
-    };
-    command(ctx, "saveDiyMagazineV1", args, thumbnail).await
+    let update = GalleryUpdate::SaveMagazine { magazine: req.magazine, thumbnail };
+    ctx.player().execute(update).await
 }
 
 pub(crate) async fn save_diy_magazine_v2(ctx: PostContext<'_>, body: Bytes) -> PlayerResponse {
     let data = if is_multipart(&ctx.content_type) {
         multipart_magazine(&ctx.content_type, &body)
     } else {
-        dtnext_json::from_slice::<Map<String, Value>>(&body)
-            .ok()
-            .map(|args| (args, None))
+        MagazineForm::from_json(&body).map(|form| (form, None))
     };
-    let Some((mut args, mut thumbnail)) = data else {
+    let Some((form, mut thumbnail)) = data else {
         return bad_request();
     };
-    if let Some(image) = args.remove("thumbnail") {
+    if let Some(image) = form.thumbnail {
         if thumbnail.is_some() {
             return bad_request();
         }
-        let Some(parsed) = json_thumbnail(image) else {
+        let Some(parsed) = image.as_str().and_then(json_thumbnail) else {
             return bad_request();
         };
         thumbnail = parsed;
     }
-    command(ctx, "saveDiyMagazineV2", Value::Object(args), thumbnail).await
+    let update = GalleryUpdate::SaveMagazine { magazine: form.magazine, thumbnail };
+    ctx.player().execute(update).await
+}
+
+struct MagazineForm {
+    magazine: Value,
+    // V2 可省略 JSON 图片；显式 null 是非法图片，有该键时也不能同时上传 JPEG 部件。
+    thumbnail: Option<Value>,
+}
+
+impl MagazineForm {
+    fn from_json(body: &[u8]) -> Option<Self> {
+        let mut fields: Map<String, Value> = dtnext_json::from_slice(body).ok()?;
+        Some(Self {
+            magazine: fields.remove("magazine").unwrap_or(Value::Null),
+            thumbnail: fields.remove("thumbnail"),
+        })
+    }
 }
 
 fn multipart_magazine(
     content_type: &str,
     body: &[u8],
-) -> Option<(Map<String, Value>, Option<String>)> {
-    let mut args = None;
+) -> Option<(MagazineForm, Option<String>)> {
+    let mut form = None;
     let mut thumbnail = None;
     for (name, data) in crate::multipart::parts(content_type, body)? {
         match name {
-            "json" if args.is_none() => args = Some(dtnext_json::from_slice(data).ok()?),
-            "magazine" if args.is_none() => {
-                let magazine = dtnext_json::from_slice(data).ok()?;
-                args = Some(Map::from_iter([("magazine".to_owned(), magazine)]));
+            "json" if form.is_none() => form = Some(MagazineForm::from_json(data)?),
+            "magazine" if form.is_none() => {
+                form = Some(MagazineForm {
+                    magazine: dtnext_json::from_slice(data).ok()?,
+                    thumbnail: None,
+                });
             }
             "thumbnail" | "thumbnail.jpg" if thumbnail.is_none() && jpeg(data) => {
                 thumbnail = Some(STANDARD.encode(data));
@@ -136,11 +156,10 @@ fn multipart_magazine(
             _ => return None,
         }
     }
-    Some((args?, thumbnail))
+    Some((form?, thumbnail))
 }
 
-fn json_thumbnail(image: Value) -> Option<Option<String>> {
-    let text = image.as_str()?;
+fn json_thumbnail(text: &str) -> Option<Option<String>> {
     if text.is_empty() {
         return Some(None);
     }

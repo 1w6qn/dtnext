@@ -239,27 +239,6 @@ pub(crate) async fn activity_get_open_server_check_in_reward(
         .await
 }
 
-pub(crate) async fn checkin(ctx: PostContext<'_>, req: serde_json::Value) -> PlayerResponse {
-    ctx.player()
-        .execute(player_ops::activity::ActivityCheckin { path: ctx.endpoint.path.to_owned(), body: req })
-        .await
-}
-
-pub(crate) async fn float_parade_raffle(
-    ctx: PostContext<'_>,
-    req: request::ActivityFloatParadeRaffleRequest,
-) -> PlayerResponse {
-    checkin(ctx, serde_json::json!({"activityId": req.activity_id, "strategy": req.strategy})).await
-}
-
-pub(crate) async fn year5_general_inf_reward(
-    ctx: PostContext<'_>,
-    req: request::Act1MainSSGetInfRewardRequest,
-) -> PlayerResponse {
-    checkin(ctx, serde_json::json!({"activityId": req.activity_id, "rewardCount": req.reward_count}))
-        .await
-}
-
 pub(crate) async fn template_trap_set_trap_squad(
     ctx: PostContext<'_>,
     req: request::SetTemplateTrapRequest,

@@ -89,7 +89,6 @@ fn parse_handler(
                 None if endpoint.body.is_some() => PostInput::Request(request()?),
                 Some("raw") => PostInput::Raw,
                 Some("ignored") => PostInput::Ignored,
-                Some("object") => PostInput::Object,
                 Some("fallible") if endpoint.body.is_some() => PostInput::Fallible(request()?),
                 Some(parser) if parser.starts_with(|c: char| c.is_ascii_uppercase())
                     && parser.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
@@ -137,7 +136,7 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
                 bail!("body field {name} in {path} is a string but declares min/max");
             }
         }
-        FieldTy::I64List | FieldTy::StringList => {
+        FieldTy::I64List | FieldTy::StringList | FieldTy::I64Items | FieldTy::StringItems => {
             bail!("body field {name} in {path} is a list; list checks are not supported yet");
         }
         FieldTy::Json | FieldTy::Bool => {
@@ -218,6 +217,13 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                         );
                     }
                     let field_ty = FieldTy::parse(&f.ty)?;
+                    if f.read == FieldRead::Project {
+                        if f.required || f.check.is_some() || field_ty.projection().is_none() {
+                            bail!("invalid field projection for {} in {}: expected an optional projectable type without checks", f.name, e.path);
+                        }
+                    } else if matches!(field_ty, FieldTy::I64Items | FieldTy::StringItems) {
+                        bail!("{} in {} requires read: project", f.name, e.path);
+                    }
                     if let Some(check) = &f.check {
                         validate_check(check, field_ty, &f.name, &e.path)?;
                     }
@@ -235,6 +241,7 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                         wire: f.wire.clone(),
                         ty: field_ty,
                         required: f.required,
+                        read: f.read,
                         client,
                         check: f.check.clone(),
                     });
@@ -639,8 +646,8 @@ fn check_body_fields(row: &Row, request: &TypeRefDef) -> Result<()> {
 fn allowed_field_types(client_ty: &str) -> Option<&'static [FieldTy]> {
     const STR: &[FieldTy] = &[FieldTy::Str, FieldTy::NullableStr, FieldTy::StrOrNumber, FieldTy::StrOrInteger];
     const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StrOrNumber, FieldTy::StrOrInteger];
-    const INT_LIST: &[FieldTy] = &[FieldTy::I64List];
-    const STR_LIST: &[FieldTy] = &[FieldTy::StringList];
+    const INT_LIST: &[FieldTy] = &[FieldTy::I64List, FieldTy::I64Items];
+    const STR_LIST: &[FieldTy] = &[FieldTy::StringList, FieldTy::StringItems];
     match client_ty.trim() {
         "string" => Some(STR),
         "int" | "long" | "short" | "byte" | "uint" | "ulong" => Some(INT),

@@ -9,6 +9,7 @@ use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
+use dtnext_rules::activity_checkin::CheckinAction;
 
 fn single_item_json(
     item: Option<&dtnext_rules::GrantedItem>,
@@ -416,8 +417,7 @@ impl PlayerWorker {
     pub(crate) fn activity_checkin_response(
         &mut self,
         now: i64,
-        path: &str,
-        body: &serde_json::Value,
+        action: &CheckinAction,
         package: Option<&Package>,
         switch_releases: Option<&std::collections::BTreeMap<String, i64>>,
         totals: Option<&std::collections::BTreeMap<String, i64>>,
@@ -430,47 +430,37 @@ impl PlayerWorker {
             &mut self.player,
             package,
             now,
-            path,
-            body,
+            action,
             switch_releases,
             totals,
             seed,
         )
         .map_err(ShardError::from)?;
-        let activity_id = body.get("activityId").and_then(serde_json::Value::as_str);
-        let lottery_type = match path {
-            "/activity/prayOnly/getReward" => Some("PRAY_ONLY"),
-            "/activity/gridGacha/gacha" => Some("GRID_GACHA"),
-            "/activity/gridGachaV2/doTodayGacha" => Some("GRID_GACHA_V2"),
-            "/activity/floatParade/raffle" => Some("FLOAT_PARADE"),
-            _ => None,
-        };
-        let part = match (lottery_type, activity_id) {
-            // 同日重试可能是首次领取的响应丢失，重送当前状态与余额。
-            (Some(family), Some(id)) => self.take_delta_part_with_forced(&[
+        // 首次响应丢失后重试，仍重送该活动的状态和余额。
+        let mut lottery_delta = |family: &str, id: &str| {
+            self.take_delta_part_with_forced(&[
                 &["activity", family, id],
                 &["status", "diamondShard"],
+            ])
+        };
+        let part = match action {
+            CheckinAction::PrayReward { activity_id: Some(id), .. } => lottery_delta("PRAY_ONLY", id),
+            CheckinAction::GridGacha { activity_id: Some(id) } => lottery_delta("GRID_GACHA", id),
+            CheckinAction::GridGachaV2 { activity_id: Some(id) } => lottery_delta("GRID_GACHA_V2", id),
+            CheckinAction::FloatParade { activity_id, .. } => lottery_delta("FLOAT_PARADE", activity_id),
+            CheckinAction::FlipRaffle { activity_id: Some(id), .. }
+            | CheckinAction::FlipGrandReward { activity_id: Some(id) } =>
+                self.take_delta_part_with_forced(&[&["activity", "FLIP_ONLY", id]]),
+            CheckinAction::SwitchReward { activity_id: Some(id), .. } =>
+                self.take_delta_part_with_forced(&[&["activity", "SWITCH_ONLY", id]]),
+            CheckinAction::Year5Reward { activity_id, .. } => self.take_delta_part_with_forced(&[
+                &["activity", "YEAR_5_GENERAL", activity_id],
+                &["consumable", "ap_supply_lt_010"],
+                &["consumable", "randomMaterial_10"],
             ]),
-            // 首次响应丢失时，重试也能恢复客户端的牌面与领奖标记。
-            (None, Some(id)) => match path {
-                "/activity/actFlip/raffle" | "/activity/actFlip/getGrandReward" => {
-                    self.take_delta_part_with_forced(&[&["activity", "FLIP_ONLY", id]])
-                }
-                "/activity/getSwitchOnlyReward" => {
-                    self.take_delta_part_with_forced(&[&["activity", "SWITCH_ONLY", id]])
-                }
-                "/activity/year5General/getInfReward" => {
-                    self.take_delta_part_with_forced(&[
-                        &["activity", "YEAR_5_GENERAL", id],
-                        &["consumable", "ap_supply_lt_010"],
-                        &["consumable", "randomMaterial_10"],
-                    ])
-                }
-                _ => self.take_delta_part(),
-            },
             _ => self.take_delta_part(),
         };
-        if path == "/activity/floatParade/raffle" {
+        if matches!(action, CheckinAction::FloatParade { .. }) {
             let encode = |key: &str| {
                 serde_json::to_vec(&fields[key])
                     .map_err(|error| ShardError::internal(error.to_string()))

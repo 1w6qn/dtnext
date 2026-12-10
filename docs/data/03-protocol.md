@@ -40,11 +40,12 @@ GET 与 POST 均以 `域::动作` 绑定网络函数。例如 `gallery::thumbnai
 | 声明 `request` 和 `body`，省略 `input` | 由 `body` 生成的 `request` 类型。字段、别名、必填、类型和值域由契约校验，解析失败返回 HTTP 400 |
 | `input` 为已有请求类型名 | 复用该类型的解析器。例如 `/act25side/battleStart` 使用 `DefaultStartBattleRequest` |
 | `input: "fallible"` | 端点自身请求类型的解析结果 `Result`，由绑定处理失败。例如 `/account/login` 在解析失败时以空 token 进入登录处理 |
-| `input: "object"` | 包含完整 JSON 对象的 `serde_json::Value`，保留领域使用的扩展字段 |
 | `input: "raw"` | 原始请求字节 `Bytes`。例如形艺特辑的 `saveDiyMagazineV2` 按 Content-Type 解码 JSON 或 multipart |
 | `input: "ignored"` | 单元值 `()`。接入层读完受大小限制的正文后，绑定直接执行动作，例如基建同步 |
 
-`body.mode` 的 `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定请求解析器如何处理空体、null 和对象。`/user/` 的 `json-object` 直接按 JSON 对象解码，在同一次解析中保留原有的对象校验及 JSON 空白规则。绑定的第一个参数 `PostContext` 提供端点、服务器状态和请求元数据，正文按上表单独传入。[输入解析](../../crates/dtnext-contract/src/body.rs) · [分发生成器](../../tools/contract-gen/src/contract/render.rs)
+`body.mode` 的 `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定请求解析器如何处理空体、null 和对象。`json-object` 要求正文是 JSON 对象，只接受 JSON 边界空白。绑定的第一个参数 `PostContext` 提供端点、服务器状态和请求元数据。[输入解析](../../crates/dtnext-contract/src/body.rs) · [分发生成器](../../tools/contract-gen/src/contract/render.rs)
+
+签到和图库的部分字段要等到已知活动类型或玩家状态才能判定。字段声明 `read: "project"` 时，解析器按 JSON 原始类型取值，缺失、null 或类型不符均传入 `None`，再由领域在需要时校验。例如通用签到领奖只在新春签到分支读取 `isFestival`。列表字段 `i64-list`、`string-list` 在此模式下要求所有元素同型。`i64-items`、`string-items` 则保留元素位置，供祈愿和杂志展示先检查数量、再按顺序检查每一项。[签到绑定](../../crates/dtnext-net/src/server/handlers/checkin.rs) · [图库绑定](../../crates/dtnext-net/src/gallery.rs)
 
 - 游戏 HTTP POST 的正文默认上限为 16 MiB，账号、支付、图库与诊断等入口沿用专用上限。正文须在 30 秒内读完。读取失败按请求错误处理，与契约允许的空体分别判定。
 - PC 2.8.01 的 /charRotation/setPresetRandom 使用 enabled 与 instId。开启只保存随机开关，预设轮换由客户端本地完成；关闭可固定到客户端当时展示的预设。没有旧版助理字段的预设不会改全局助理。

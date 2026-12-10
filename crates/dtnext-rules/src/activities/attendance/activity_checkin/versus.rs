@@ -70,13 +70,12 @@ pub(super) fn sign(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    body: &Value,
+    id: &str,
+    taste_choice: Option<i64>,
     totals: Option<&BTreeMap<String, i64>>,
 ) -> Result<Map<String, Value>, RuleError> {
-    let id = request_string(body, "actId")?;
     require_type(package, id, FAMILY)?;
-    let choice = body["tasteChoice"]
-        .as_i64()
+    let choice = taste_choice
         .filter(|choice| matches!(choice, 0..=2))
         .ok_or_else(|| bad_request("tasteChoice 必须为 0、1 或 2"))?;
     refresh(state, package, now, id, totals)?;

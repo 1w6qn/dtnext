@@ -17,13 +17,13 @@ pub(super) fn reward_only(
     package: &Package,
     now: i64,
     id: &str,
-    body: &Value,
+    pool_id: Option<&str>,
     claim: bool,
 ) -> Result<Map<String, Value>, RuleError> {
     require_type(package, id, REWARD_ONLY)?;
     activity_window(package, id, now)?;
     let config = require_dyn_act_config(package, id)?;
-    let pool_id = request_string(body, "poolId")?;
+    let pool_id = require_string(pool_id, "poolId")?;
     if claim
         && now
             < config["constData"]["claimStartTime"]

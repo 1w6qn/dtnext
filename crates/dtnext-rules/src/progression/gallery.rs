@@ -69,7 +69,7 @@ fn flag(value: &Value) -> Option<bool> {
     })
 }
 
-fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
+pub fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
     let defaults = json!({
         "firstRewards": false, "leafMap": {}, "magazineSquad": [],
         "collectionRewards": {}, "stickerMap": {}, "offlineList": {},
@@ -97,10 +97,11 @@ fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
 }
 
 fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, RuleError> {
-    value
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+    nonempty(value.get(field).and_then(Value::as_str), field)
+}
+
+fn nonempty<'a>(value: Option<&'a str>, field: &str) -> Result<&'a str, RuleError> {
+    value.filter(|id| !id.is_empty())
         .ok_or_else(|| RuleError::bad_request(format!("{field} 必须是非空字符串")))
 }
 
@@ -512,7 +513,7 @@ fn reward_response(rewards: Vec<GrantedItem>) -> Value {
     })).collect::<Vec<_>>()})
 }
 
-fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> Result<Value, RuleError> {
+pub fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> Result<Value, RuleError> {
     if state
         .get(&["gallery", "firstRewards"])
         .as_ref()
@@ -531,16 +532,13 @@ fn first_rewards(state: &mut PlayerState, package: &Package, now: i64) -> Result
     Ok(reward_response(granted))
 }
 
-fn change_squad(
+pub fn change_squad(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    args: &Value,
+    squad: Option<&[Option<String>]>,
 ) -> Result<Value, RuleError> {
-    let squad = args
-        .get("squad")
-        .and_then(Value::as_array)
-        .ok_or_else(|| RuleError::bad_request("squad 必须是数组"))?;
+    let squad = squad.ok_or_else(|| RuleError::bad_request("squad 必须是数组"))?;
     let maximum = magazine_data(package)?
         .table("ConstData")
         .and_then(|data| data.i64("LeafDisplayMaxNum"))
@@ -553,7 +551,7 @@ fn change_squad(
     let mut seen = BTreeSet::new();
     for value in squad {
         let id = value
-            .as_str()
+            .as_deref()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| RuleError::bad_request("展示特辑 id 无效"))?;
         if !seen.insert(id) {
@@ -630,16 +628,15 @@ fn leaf_decor_limit(leaf: Record<'_>, ty: &str) -> Option<i64> {
         .filter(|value| *value >= 0)
 }
 
-fn save_magazine(
+pub fn save_magazine<'a>(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    args: &Value,
-) -> Result<Value, RuleError> {
-    let magazine = args
-        .get("magazine")
-        .filter(|value| value.is_object())
-        .ok_or_else(|| RuleError::bad_request("magazine 必须是对象"))?;
+    magazine: &'a Value,
+) -> Result<&'a str, RuleError> {
+    if !magazine.is_object() {
+        return Err(RuleError::bad_request("magazine 必须是对象"));
+    }
     let id = string(magazine, "leafId")?;
     let current = owned_leaf(state, package, id, now)?;
     let leaf = leaf_definition(package, id, now)?;
@@ -675,17 +672,18 @@ fn save_magazine(
     state.set_value(&["gallery", "leafMap", id], json!({
         "leafId": id, "decorList": canonical, "charSkin": skin, "getTs": get_ts, "version": version,
     }))?;
-    Ok(json!({}))
+    Ok(id)
 }
 
-fn collection_rewards(
+pub fn collection_rewards(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
-    args: &Value,
+    set_id: Option<&str>,
+    mission_id: Option<&str>,
 ) -> Result<Value, RuleError> {
-    let set_id = string(args, "setId")?;
-    let mission_id = string(args, "missionId")?;
+    let set_id = nonempty(set_id, "setId")?;
+    let mission_id = nonempty(mission_id, "missionId")?;
     let collection = meta(package)?
         .table("ArtGalleryCollectData")
         .ok_or_else(|| RuleError::internal("内容包缺少形艺收藏套组"))?;
@@ -752,34 +750,4 @@ fn collection_rewards(
     let granted = grant_bundles(state, package, now, &rewards)?;
     state.set_value(&["gallery", "collectionRewards", mission_id], json!(true))?;
     Ok(reward_response(granted))
-}
-
-/// 返回业务响应字段，delta 由分片状态提交生成。所有变更在准备态中一次提交。
-/// getThumbnailUrl 的实际 URL 依赖主机地址和隐藏图片，必须由网络/分片专门处理。
-pub fn execute(
-    state: &mut PlayerState,
-    package: Option<&Package>,
-    now: i64,
-    action: &str,
-    args: &Value,
-) -> Result<Value, RuleError> {
-    if !args.is_object() {
-        return Err(RuleError::bad_request("形艺请求必须是对象"));
-    }
-    let package = package.ok_or_else(|| RuleError::internal("内容包未加载，无法处理形艺特辑"))?;
-    let mut draft = state.fork();
-    initialize(&mut draft)?;
-    let action = action.rsplit('/').next().unwrap_or(action);
-    let response = match action {
-        "getFirstRewards" => first_rewards(&mut draft, package, now)?,
-        "changeMagazineSquad" => change_squad(&mut draft, package, now, args)?,
-        "saveDiyMagazineV1" | "saveDiyMagazineV2" => save_magazine(&mut draft, package, now, args)?,
-        "getCollectionRewards" => collection_rewards(&mut draft, package, now, args)?,
-        "getThumbnailUrl" => {
-            return Err(RuleError::internal("缩略图 URL 必须通过分片图片入口查询"))
-        }
-        _ => return Err(RuleError::bad_request("未知形艺特辑操作")),
-    };
-    *state = draft;
-    Ok(response)
 }

@@ -299,15 +299,16 @@
     "type_source": "internal",
     "surface": "generic",
     "body": {
-      "mode": "lenient",
+      "mode": "json-object",
       "fields": [
         {
           "name": "squad",
           "wire": [
             "squad"
           ],
-          "ty": "json",
-          "required": true
+          "ty": "string-items",
+          "required": false,
+          "read": "project"
         }
       ]
     },
@@ -321,8 +322,7 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
-    "input": "object"
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
   },
   {
     "service": "gallery/getCollectionRewards",
@@ -338,7 +338,7 @@
     "type_source": "internal",
     "surface": "generic",
     "body": {
-      "mode": "lenient",
+      "mode": "json-object",
       "fields": [
         {
           "name": "set_id",
@@ -346,7 +346,8 @@
             "setId"
           ],
           "ty": "string",
-          "required": true
+          "required": false,
+          "read": "project"
         },
         {
           "name": "mission_id",
@@ -354,7 +355,8 @@
             "missionId"
           ],
           "ty": "string",
-          "required": true
+          "required": false,
+          "read": "project"
         }
       ]
     },
@@ -372,8 +374,7 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
-    "input": "object"
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
   },
   {
     "service": "gallery/getFirstRewards",
@@ -389,7 +390,7 @@
     "type_source": "internal",
     "surface": "generic",
     "body": {
-      "mode": "lenient",
+      "mode": "json-object",
       "fields": []
     },
     "handler": "gallery::get_first_rewards",
@@ -406,8 +407,7 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
-    "input": "object"
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
   },
   {
     "service": "gallery/getThumbnailUrl",
@@ -423,15 +423,16 @@
     "type_source": "internal",
     "surface": "generic",
     "body": {
-      "mode": "lenient",
+      "mode": "json-object",
       "fields": [
         {
           "name": "id_list",
           "wire": [
             "idList"
           ],
-          "ty": "json",
-          "required": true
+          "ty": "string-list",
+          "required": false,
+          "read": "project"
         }
       ]
     },
@@ -449,8 +450,7 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
-    "input": "object"
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
   },
   {
     "service": "gallery/saveDiyMagazineV1",
@@ -466,7 +466,7 @@
     "type_source": "internal",
     "surface": "generic",
     "body": {
-      "mode": "lenient",
+      "mode": "json-object",
       "fields": [
         {
           "name": "magazine",
@@ -474,7 +474,7 @@
             "magazine"
           ],
           "ty": "json",
-          "required": true
+          "required": false
         },
         {
           "name": "thumbnail",
@@ -496,8 +496,7 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
-    "input": "object"
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
   },
   {
     "service": "gallery/saveDiyMagazineV2",
