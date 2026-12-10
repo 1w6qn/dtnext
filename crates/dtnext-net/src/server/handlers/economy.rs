@@ -107,21 +107,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
         | Handler::ShopGoodPurchaseState
         | Handler::ShopCashPurchaseResult
         | Handler::ShopCheckForbidden
-        | Handler::ShopBuyLowGood
-        | Handler::ShopBuyHighGood
-        | Handler::ShopBuyClassicGood
-        | Handler::ShopBuyExtraGood
-        | Handler::ShopBuyLmtgsGood
-        | Handler::ShopBuyEpgsGood
-        | Handler::ShopBuyRepGood
-        | Handler::ShopBuySocialGood
-        | Handler::ShopBuyCashGood
-        | Handler::ShopBuyFurniGood
-        | Handler::ShopBuyFurniGroup
-        | Handler::ShopBuySkinGood
-        | Handler::ShopBuyGachaSkinGood
-        | Handler::ShopBuyGpGood
-        | Handler::ShopBuyGpGoodWithTicket
         | Handler::ShopDecomposePotentialItem
         | Handler::ShopDecomposeClassicPotentialItem
         | Handler::ShopUseVoucherSkin => {
@@ -234,24 +219,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                     shop_id: req.shop_id,
                     reply,
                 }
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-        Handler::TemplateShopBuyGood => {
-            let Some(req) = dtnext_contract::request::TemplateBuyGoodRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::TemplateShopBuyGood {
-                uid: uid_for_shard,
-                now,
-                shop_id: req.shop_id,
-                good_id: req.good_id,
-                count: req.count,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))

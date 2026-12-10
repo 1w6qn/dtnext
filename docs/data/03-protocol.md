@@ -31,7 +31,7 @@ pwsh -NoProfile -File scripts/contract.ps1
 - 游戏 HTTP POST 的正文默认上限为 16 MiB，账号、支付、图库与诊断等入口沿用专用上限。正文须在 30 秒内读完。读取失败按请求错误处理，与契约允许的空体分别判定。
 - PC 2.8.01 的 /charRotation/setPresetRandom 使用 enabled 与 instId。开启只保存随机开关，预设轮换由客户端本地完成；关闭可固定到客户端当时展示的预设。没有旧版助理字段的预设不会改全局助理。
 - PC 2.8.01 的 `/social/setCardShowMedal` 接受有序 `medalBoardList`（每项 `type/customIndex/templateGroup`）；空列表清除展示。先校验整批，再提交玩家状态。旧客户端单套请求仍可用。自己的同步与增量使用 `type/customIndex/templateGroupId`；好友名片列表则下发展开后的自定义布局或模板勋章，保留旧版首项投影。
-- 需要操作单个玩家、已声明请求体且要求鉴权的 POST 可以将 `handler` 写为 `模块::动作`。生成器将请求解析器与 `dtnext-net/src/bindings/` 下的同名函数静态配对。烟花委托三个端点使用这种绑定。其余 handler 沿用现有分发。
+- 需要操作单个玩家、已声明请求体且要求鉴权的 POST 可以将 `handler` 写为 `模块::动作`。生成器将请求解析器与 `dtnext-net/src/bindings/` 下的同名函数静态配对。烟花委托、`/shop/buy*` 和 `/templateShop/buyGood` 使用这种绑定。
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
 - 常驻回归的 `backflow.currentV2`、回归档位和私服领奖入口见[回归系统](../research/backflow.md)。
 - 刻俄柏的灰蕈迷境使用 `/activity/roguelike/*` 的六个局外端点和 `/roguelike/*` 的十三个局内端点。局外 DTO 见 PC 2.7.71 的 `Torappu.Activity.Act12D6`，局内 DTO、节点和战报字段核对 EN 4.0.02 原生客户端。每次 `chooseInitialRecruit` 领取一张开局券。旧战斗入口为 `battleStart`、`battleEnd`，结算使用登录令牌加密的战报，局内奖励随地图节点下发。现行 PC 客户端的集成战略作战入口使用 `/rlv2/*`。[限时活动架构](../design.md#限时活动)
@@ -74,7 +74,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 ## 修改一个端点
 
-先定位端点清单，修改协议输入后重新生成。采用玩家绑定的端点在同名函数中选择领域规则、投影函数和提交策略，分片共用 DTL3 结果恢复。手工分发的端点还需更新原网络和分片入口。[烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs)
+先定位端点清单，修改协议输入后重新生成。采用玩家绑定的端点在同名函数中选择领域命令和响应投影。普通写入通过分片 DTL3 恢复，需领取已付款订单的购买由分片支付事务处理。手工分发的端点还需更新原网络和分片入口。[烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [模板商店绑定](../../crates/dtnext-net/src/bindings/template_shop.rs)
 
 只改本轮涉及的字段和分支。已有报告可从[审计导航](../audit/README.md)定位，运行检查遵循 [AGENTS.md](../../AGENTS.md)。
 

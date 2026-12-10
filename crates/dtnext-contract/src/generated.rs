@@ -1393,36 +1393,6 @@ pub enum Handler {
     SetLowPower,
     /// `confirm-share-mission`
     ConfirmShareMission,
-    /// `shop-buy-cash-good`
-    ShopBuyCashGood,
-    /// `shop-buy-classic-good`
-    ShopBuyClassicGood,
-    /// `shop-buy-epgs-good`
-    ShopBuyEpgsGood,
-    /// `shop-buy-extra-good`
-    ShopBuyExtraGood,
-    /// `shop-buy-furni-good`
-    ShopBuyFurniGood,
-    /// `shop-buy-furni-group`
-    ShopBuyFurniGroup,
-    /// `shop-buy-gp-good`
-    ShopBuyGpGood,
-    /// `shop-buy-gp-good-with-ticket`
-    ShopBuyGpGoodWithTicket,
-    /// `shop-buy-gacha-skin-good`
-    ShopBuyGachaSkinGood,
-    /// `shop-buy-high-good`
-    ShopBuyHighGood,
-    /// `shop-buy-lmtgs-good`
-    ShopBuyLmtgsGood,
-    /// `shop-buy-low-good`
-    ShopBuyLowGood,
-    /// `shop-buy-rep-good`
-    ShopBuyRepGood,
-    /// `shop-buy-skin-good`
-    ShopBuySkinGood,
-    /// `shop-buy-social-good`
-    ShopBuySocialGood,
     /// `shop-check-forbidden`
     ShopCheckForbidden,
     /// `shop-decompose-classic-potential-item`
@@ -1515,8 +1485,6 @@ pub enum Handler {
     StoryreviewUnlockStoryByCoin,
     /// `survey-start-survey`
     SurveyStartSurvey,
-    /// `template-shop-buy-good`
-    TemplateShopBuyGood,
     /// `template-shop-get-good-list`
     TemplateShopGetGoodList,
     /// `template-trap-set-trap-squad`
@@ -1616,6 +1584,38 @@ pub enum BoundHandler {
     Act38sideGetInfo,
     /// `act38side::use_hint`
     Act38sideUseHint,
+    /// `shop::buy_cash_good`
+    ShopBuyCashGood,
+    /// `shop::buy_classic_good`
+    ShopBuyClassicGood,
+    /// `shop::buy_epgs_good`
+    ShopBuyEpgsGood,
+    /// `shop::buy_extra_good`
+    ShopBuyExtraGood,
+    /// `shop::buy_furni_good`
+    ShopBuyFurniGood,
+    /// `shop::buy_furni_group`
+    ShopBuyFurniGroup,
+    /// `shop::buy_gp_good`
+    ShopBuyGpGood,
+    /// `shop::buy_gp_good_with_ticket`
+    ShopBuyGpGoodWithTicket,
+    /// `shop::buy_gacha_skin_good`
+    ShopBuyGachaSkinGood,
+    /// `shop::buy_high_good`
+    ShopBuyHighGood,
+    /// `shop::buy_lmtgs_good`
+    ShopBuyLmtgsGood,
+    /// `shop::buy_low_good`
+    ShopBuyLowGood,
+    /// `shop::buy_rep_good`
+    ShopBuyRepGood,
+    /// `shop::buy_skin_good`
+    ShopBuySkinGood,
+    /// `shop::buy_social_good`
+    ShopBuySocialGood,
+    /// `template_shop::buy_good`
+    TemplateShopBuyGood,
 }
 
 /// 在网络 crate 中按绑定解析契约请求并调用对应函数。
@@ -1633,6 +1633,70 @@ macro_rules! dispatch_bound {
             },
             $crate::BoundHandler::Act38sideUseHint => match $crate::request::FireworkUseHintRequest::parse($body) {
                 Ok(request) => $bindings::act38side::use_hint($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyCashGood => match $crate::request::BuyCashGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_cash_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyClassicGood => match $crate::request::BuyClassicGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_classic_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyEpgsGood => match $crate::request::BuyEPGSGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_epgs_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyExtraGood => match $crate::request::BuyExtraGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_extra_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyFurniGood => match $crate::request::BuildingBuyFurnitureGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_furni_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyFurniGroup => match $crate::request::BuyFurnGroupRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_furni_group($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyGpGood => match $crate::request::BuyGPGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_gp_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyGpGoodWithTicket => match $crate::request::BuyGpGoodWithTicketRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_gp_good_with_ticket($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyGachaSkinGood => match $crate::request::BuyBlindboxRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_gacha_skin_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyHighGood => match $crate::request::BuyHighGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_high_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyLmtgsGood => match $crate::request::BuyLMTGSGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_lmtgs_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyLowGood => match $crate::request::BuyLowGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_low_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuyRepGood => match $crate::request::BuyREPGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_rep_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuySkinGood => match $crate::request::BuySkinGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_skin_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::ShopBuySocialGood => match $crate::request::BuySocialGoodRequest::parse($body) {
+                Ok(request) => $bindings::shop::buy_social_good($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::TemplateShopBuyGood => match $crate::request::TemplateBuyGoodRequest::parse($body) {
+                Ok(request) => $bindings::template_shop::buy_good($context, request).await,
                 Err(_) => $bad_request(),
             },
         }
@@ -2386,21 +2450,21 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/setting/friendPrivate", path: "/setting/friendPrivate", method: Method::Post, request: Some("SetFriendPrivateRequest"), response: "SetFriendPrivateResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetFriendPrivate), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/setting/perf/setLowPower", path: "/setting/perf/setLowPower", method: Method::Post, request: Some("SetLowPowerRequest"), response: "SetLowPowerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SetLowPower), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/share/confirmShareMission", path: "/share/confirmShareMission", method: Method::Post, request: Some("ConfirmShareMissionRequest"), response: "ConfirmShareMissionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ConfirmShareMission), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyCashGood", path: "/shop/buyCashGood", method: Method::Post, request: Some("BuyCashGoodRequest"), response: "BuyCashGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyCashGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyClassicGood", path: "/shop/buyClassicGood", method: Method::Post, request: Some("BuyClassicGoodRequest"), response: "BuyClassicGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopBuyClassicGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyEPGSGood", path: "/shop/buyEPGSGood", method: Method::Post, request: Some("BuyEPGSGoodRequest"), response: "BuyEPGSGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyEpgsGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyExtraGood", path: "/shop/buyExtraGood", method: Method::Post, request: Some("BuyExtraGoodRequest"), response: "BuyExtraGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyExtraGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyFurniGood", path: "/shop/buyFurniGood", method: Method::Post, request: Some("BuildingBuyFurnitureGoodRequest"), response: "BuildingBuyFurnitureGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopBuyFurniGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyFurniGroup", path: "/shop/buyFurniGroup", method: Method::Post, request: Some("BuyFurnGroupRequest"), response: "BuyFurnGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyFurniGroup), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyGPGood", path: "/shop/buyGPGood", method: Method::Post, request: Some("BuyGPGoodRequest"), response: "BuyGPGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyGpGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyGPGoodWithTicket", path: "/shop/buyGPGoodWithTicket", method: Method::Post, request: Some("BuyGpGoodWithTicketRequest"), response: "BuyGpGoodWithTicketResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyGpGoodWithTicket), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyGachaSkinGood", path: "/shop/buyGachaSkinGood", method: Method::Post, request: Some("BuyBlindboxRequest"), response: "BuyBlindboxResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyGachaSkinGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyHighGood", path: "/shop/buyHighGood", method: Method::Post, request: Some("BuyHighGoodRequest"), response: "BuyHighGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyHighGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyLMTGSGood", path: "/shop/buyLMTGSGood", method: Method::Post, request: Some("BuyLMTGSGoodRequest"), response: "BuyLMTGSGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyLmtgsGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyLowGood", path: "/shop/buyLowGood", method: Method::Post, request: Some("BuyLowGoodRequest"), response: "BuyLowGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopBuyLowGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buyRepGood", path: "/shop/buyRepGood", method: Method::Post, request: Some("BuyREPGoodRequest"), response: "BuyREPGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuyRepGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buySkinGood", path: "/shop/buySkinGood", method: Method::Post, request: Some("BuySkinGoodRequest"), response: "BuySkinGoodRepsonse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopBuySkinGood), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/shop/buySocialGood", path: "/shop/buySocialGood", method: Method::Post, request: Some("BuySocialGoodRequest"), response: "BuySocialGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopBuySocialGood), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyCashGood", path: "/shop/buyCashGood", method: Method::Post, request: Some("BuyCashGoodRequest"), response: "BuyCashGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyCashGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyClassicGood", path: "/shop/buyClassicGood", method: Method::Post, request: Some("BuyClassicGoodRequest"), response: "BuyClassicGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Bound(BoundHandler::ShopBuyClassicGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyEPGSGood", path: "/shop/buyEPGSGood", method: Method::Post, request: Some("BuyEPGSGoodRequest"), response: "BuyEPGSGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyEpgsGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyExtraGood", path: "/shop/buyExtraGood", method: Method::Post, request: Some("BuyExtraGoodRequest"), response: "BuyExtraGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyExtraGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyFurniGood", path: "/shop/buyFurniGood", method: Method::Post, request: Some("BuildingBuyFurnitureGoodRequest"), response: "BuildingBuyFurnitureGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Bound(BoundHandler::ShopBuyFurniGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyFurniGroup", path: "/shop/buyFurniGroup", method: Method::Post, request: Some("BuyFurnGroupRequest"), response: "BuyFurnGroupResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyFurniGroup)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyGPGood", path: "/shop/buyGPGood", method: Method::Post, request: Some("BuyGPGoodRequest"), response: "BuyGPGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyGpGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyGPGoodWithTicket", path: "/shop/buyGPGoodWithTicket", method: Method::Post, request: Some("BuyGpGoodWithTicketRequest"), response: "BuyGpGoodWithTicketResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyGpGoodWithTicket)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyGachaSkinGood", path: "/shop/buyGachaSkinGood", method: Method::Post, request: Some("BuyBlindboxRequest"), response: "BuyBlindboxResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyGachaSkinGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyHighGood", path: "/shop/buyHighGood", method: Method::Post, request: Some("BuyHighGoodRequest"), response: "BuyHighGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyHighGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyLMTGSGood", path: "/shop/buyLMTGSGood", method: Method::Post, request: Some("BuyLMTGSGoodRequest"), response: "BuyLMTGSGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyLmtgsGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyLowGood", path: "/shop/buyLowGood", method: Method::Post, request: Some("BuyLowGoodRequest"), response: "BuyLowGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Bound(BoundHandler::ShopBuyLowGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buyRepGood", path: "/shop/buyRepGood", method: Method::Post, request: Some("BuyREPGoodRequest"), response: "BuyREPGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuyRepGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buySkinGood", path: "/shop/buySkinGood", method: Method::Post, request: Some("BuySkinGoodRequest"), response: "BuySkinGoodRepsonse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::Bound(BoundHandler::ShopBuySkinGood)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/shop/buySocialGood", path: "/shop/buySocialGood", method: Method::Post, request: Some("BuySocialGoodRequest"), response: "BuySocialGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::ShopBuySocialGood)), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/shop/checkForbidden", path: "/shop/checkForbidden", method: Method::Post, request: Some("PlayerSyncParam"), response: "PlayerCheckForbiddenResult", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::ShopCheckForbidden), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/shop/decomposeClassicPotentialItem", path: "/shop/decomposeClassicPotentialItem", method: Method::Post, request: Some("DecomposeClassicPotentialItemRequest"), response: "DecomposeClassicPotentialItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopDecomposeClassicPotentialItem), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/shop/decomposePotentialItem", path: "/shop/decomposePotentialItem", method: Method::Post, request: Some("DecomposePotentialItemRequest"), response: "DecomposePotentialItemResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::ShopDecomposePotentialItem), auth: true, client_surface: true, client_types: true },
@@ -2447,7 +2511,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/storyreview/trailReward", path: "/storyreview/trailReward", method: Method::Post, request: Some("StoryReviewGetTrialRewardRequest"), response: "StoryReviewGetTrialRewardResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewTrailReward), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/storyreview/unlockStoryByCoin", path: "/storyreview/unlockStoryByCoin", method: Method::Post, request: Some("UnlockReviewByCoinRequest"), response: "UnlockReviewByCoinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::StoryreviewUnlockStoryByCoin), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/survey/startSurvey", path: "/survey/startSurvey", method: Method::Post, request: Some("StartSurveyRequest"), response: "StartSurveyResponse", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::SurveyStartSurvey), auth: true, client_surface: true, client_types: false },
-    Endpoint { service: "/templateShop/buyGood", path: "/templateShop/buyGood", method: Method::Post, request: Some("TemplateBuyGoodRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TemplateShopBuyGood), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/templateShop/buyGood", path: "/templateShop/buyGood", method: Method::Post, request: Some("TemplateBuyGoodRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::TemplateShopBuyGood)), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/templateShop/getGoodList", path: "/templateShop/getGoodList", method: Method::Post, request: Some("TemplateGetGoodListRequest"), response: "TemplateGetGoodListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::TemplateShopGetGoodList), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/templateTrap/setTrapSquad", path: "/templateTrap/setTrapSquad", method: Method::Post, request: Some("SetTemplateTrapRequest"), response: "SetTemplateTrapResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TemplateTrapSetTrapSquad), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/tower/battleFinish", path: "/tower/battleFinish", method: Method::Post, request: Some("ClimbTowerBattleFinishRequest"), response: "ClimbTowerBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", handler: Some(Handler::TowerBattleFinish), auth: true, client_surface: true, client_types: false },

@@ -24,7 +24,7 @@
         }
       ]
     },
-    "handler": "shop-buy-cash-good",
+    "handler": "shop::buy_cash_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -73,7 +73,7 @@
         }
       ]
     },
-    "handler": "shop-buy-classic-good",
+    "handler": "shop::buy_classic_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -127,7 +127,7 @@
         }
       ]
     },
-    "handler": "shop-buy-epgs-good",
+    "handler": "shop::buy_epgs_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -181,7 +181,7 @@
         }
       ]
     },
-    "handler": "shop-buy-extra-good",
+    "handler": "shop::buy_extra_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -244,7 +244,7 @@
         }
       ]
     },
-    "handler": "shop-buy-furni-good",
+    "handler": "shop::buy_furni_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -307,7 +307,7 @@
         }
       ]
     },
-    "handler": "shop-buy-furni-group",
+    "handler": "shop::buy_furni_group",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -361,7 +361,7 @@
         }
       ]
     },
-    "handler": "shop-buy-gp-good",
+    "handler": "shop::buy_gp_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -410,7 +410,7 @@
         }
       ]
     },
-    "handler": "shop-buy-gp-good-with-ticket",
+    "handler": "shop::buy_gp_good_with_ticket",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -455,7 +455,7 @@
         }
       ]
     },
-    "handler": "shop-buy-gacha-skin-good",
+    "handler": "shop::buy_gacha_skin_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -510,7 +510,7 @@
         }
       ]
     },
-    "handler": "shop-buy-high-good",
+    "handler": "shop::buy_high_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -564,7 +564,7 @@
         }
       ]
     },
-    "handler": "shop-buy-lmtgs-good",
+    "handler": "shop::buy_lmtgs_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -618,7 +618,7 @@
         }
       ]
     },
-    "handler": "shop-buy-low-good",
+    "handler": "shop::buy_low_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -672,7 +672,7 @@
         }
       ]
     },
-    "handler": "shop-buy-rep-good",
+    "handler": "shop::buy_rep_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -735,7 +735,7 @@
         }
       ]
     },
-    "handler": "shop-buy-skin-good",
+    "handler": "shop::buy_skin_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -780,7 +780,7 @@
         }
       ]
     },
-    "handler": "shop-buy-social-good",
+    "handler": "shop::buy_social_good",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1321,7 +1321,7 @@
         }
       ]
     },
-    "handler": "template-shop-buy-good",
+    "handler": "template_shop::buy_good",
     "auth": true,
     "response_layout": {
       "fields": [

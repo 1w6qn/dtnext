@@ -4,8 +4,8 @@
 //! logic/fes.ts、logic/misc.ts、logic/social.ts、character/troop.ts）与客户端 2.7.71 CS 契约，
 //! 但不移植参考实现的经济缺陷：
 //!
-//! - 先校验后写：数量必须正整数，限购/余额/未知商品/已拥有一律业务拒绝；
-//!   分片将拒绝转成原生可识别错误，不依赖 result 或空 delta，不提交玩家变更；
+//! - 数量必须正整数，限购、余额不足、未知商品或已拥有一律返回业务错误；
+//!   分片在购买失败时丢弃候选态。
 //! - `buyFurniGroup` 全成或全败；进度商品（HS/CLASSIC `progressGoodId`）一次只买 1 档；
 //! - 真实付款与待展示收据由分片支付账本处理；规则层处理实际发货。
 //!   静态目录显式零价且有限购的 GP 可以直接领。
@@ -29,6 +29,9 @@ use crate::shop_items::{charge_consumable, grant_rewards};
 use crate::template_shop::act38side as firework_exchange;
 use crate::{GrantedItem, RuleError};
 
+mod purchase;
+pub use purchase::{purchase_shop_good, ShopInputs, ShopPurchase};
+
 /// 购买结果：`accepted = false` 表示业务拒绝且未提交状态；调用方必须返回明确错误。
 #[derive(Debug, Clone, Default)]
 pub struct BuyOutcome {
@@ -39,6 +42,14 @@ pub struct BuyOutcome {
 }
 
 impl BuyOutcome {
+    pub fn require_accepted(self) -> Result<Self, RuleError> {
+        if self.accepted {
+            Ok(self)
+        } else {
+            Err(RuleError::bad_request("商品不可购买、已达限购或余额不足"))
+        }
+    }
+
     fn accepted(items: Vec<GrantedItem>) -> Self {
         Self {
             accepted: true,
@@ -532,7 +543,7 @@ pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, R
     Ok(true)
 }
 
-pub fn buy_store_good(
+fn buy_store_good(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -542,186 +553,89 @@ pub fn buy_store_good(
     good_id: &str,
     count: i64,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        let count = positive_count(count)?;
-        if matches!(
-            kind,
-            ShopListKind::Low | ShopListKind::High | ShopListKind::Classic | ShopListKind::Extra
-        ) {
-            // 凭证区：先做每月 1 日 04:00 重置，再校验限购/阶梯档位（否则上月买满后永久不可买）。
-            // Extra 只在该入口顺带清 ES 的月度模组数据块记录（其余 ES 商品不定期轮换，不清）。
-            refresh_monthly_shop(state, now)?;
+    let count = positive_count(count)?;
+    if matches!(
+        kind,
+        ShopListKind::Low | ShopListKind::High | ShopListKind::Classic | ShopListKind::Extra
+    ) {
+        // 凭证区：先做每月 1 日 04:00 重置，再校验限购/阶梯档位（否则上月买满后永久不可买）。
+        // Extra 只在该入口顺带清 ES 的月度模组数据块记录（其余 ES 商品不定期轮换，不清）。
+        refresh_monthly_shop(state, now)?;
+    }
+    if kind == ShopListKind::Low {
+        // 资质凭证区期次轮转（官服 playerDataDelta 实证）：必须在限购校验前完成，
+        // 否则旧期次的 shop.LS.info 会把新期次商品误判为已购。
+        crate::shop::refresh_ls_shop(state, tables, now)?;
+    }
+    if kind == ShopListKind::Social {
+        // 信用商店：先做每日重置（跨日清空购买记录），再按当天商品校验限购。
+        crate::credit_shop::refresh_daily(state, now)?;
+    }
+    let generated;
+    let table = if kind == ShopListKind::Social {
+        generated = tables.social_list(package, state, now);
+        &generated
+    } else if kind == ShopListKind::Lmtgs {
+        // 限定商店商品按当期 LIMITED 池动态生成，与列表端点共用同一份清单。
+        generated = crate::limited_shop::limit_list(tables.table(kind), gacha, now);
+        &generated
+    } else if kind == ShopListKind::Rep {
+        generated = tables.rep_list_at(now);
+        &generated
+    } else {
+        tables.table(kind)
+    };
+    if kind == ShopListKind::Low {
+        // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
+        let end = field_i64(table, "shopEndTime").unwrap_or(-1);
+        if end > 0 && now > end {
+            return Ok(BuyOutcome::rejected());
         }
-        if kind == ShopListKind::Low {
-            // 资质凭证区期次轮转（官服 playerDataDelta 实证）：必须在限购校验前完成，
-            // 否则旧期次的 shop.LS.info 会把新期次商品误判为已购。
-            crate::shop::refresh_ls_shop(state, tables, now)?;
-        }
-        if kind == ShopListKind::Social {
-            // 信用商店：先做每日重置（跨日清空购买记录），再按当天商品校验限购。
-            crate::credit_shop::refresh_daily(state, now)?;
-        }
-        let generated;
-        let table = if kind == ShopListKind::Social {
-            generated = tables.social_list(package, state, now);
-            &generated
-        } else if kind == ShopListKind::Lmtgs {
-            // 限定商店商品按当期 LIMITED 池动态生成，与列表端点共用同一份清单。
-            generated = crate::limited_shop::limit_list(tables.table(kind), gacha, now);
-            &generated
-        } else if kind == ShopListKind::Rep {
-            generated = tables.rep_list_at(now);
-            &generated
-        } else {
-            tables.table(kind)
-        };
-        if kind == ShopListKind::Low {
-            // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
-            let end = field_i64(table, "shopEndTime").unwrap_or(-1);
-            if end > 0 && now > end {
-                return Ok(BuyOutcome::rejected());
-            }
-        }
-        if kind == ShopListKind::High || kind == ShopListKind::Classic {
-            let Some(good) = find_good_list_good(table, "goodList", good_id) else {
-                return Ok(BuyOutcome::rejected());
-            };
-            // 切片 141（D3）：过期/未开始的静态窗口一律拒绝；列表侧已不下发这些条目，
-            // 这里防直接按 goodId 购买绕过。`goodEndTime=-1`/缺失=无期限。
-            if !good_window_open(&good, now) {
-                return Ok(BuyOutcome::rejected());
-            }
-            if let Some(progress_good_id) = field_str(&good, "progressGoodId") {
-                if !progress_good_id.is_empty() {
-                    if count != 1 {
-                        return Err(RuleError::bad_request("阶梯商品一次只能购买一档"));
-                    }
-                    let outcome =
-                        buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
-                    if outcome.accepted {
-                        if let Some(pkg) = package {
-                            crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), 0)?;
-                        }
-                    }
-                    return Ok(outcome);
-                }
-            }
-            let Some((item_id, item_ty, item_count)) = good_item(&good) else {
-                return Ok(BuyOutcome::rejected());
-            };
-            if item_id == firework_exchange::PERFUMER_SKIN
-                && item_ty == "CHAR_SKIN"
-                && state
-                    .get_i64(&["skin", "characterSkins", &item_id])
-                    .unwrap_or_default()
-                    > 0
-            {
-                return Ok(BuyOutcome::rejected());
-            }
-            let price =
-                field_i64(&good, "price").ok_or_else(|| RuleError::internal("商品缺少价格"))?;
-            let avail = field_i64(&good, "availCount").unwrap_or(-1);
-            let currency = match kind {
-                ShopListKind::High => Currency::item("4004", Some("HGG_SHD")),
-                _ => Currency::item("classic_normal_ticket", Some("CLASSIC_SHD")),
-            };
-            let store = store_key(kind);
-            let Some(items) = settle_flat_good(
-                state,
-                package,
-                now,
-                store,
-                good_id,
-                count,
-                price,
-                avail,
-                &currency,
-                (&item_id, &item_ty, item_count),
-            )?
-            else {
-                return Ok(BuyOutcome::rejected());
-            };
-            return Ok(BuyOutcome::accepted(items));
-        }
-
+    }
+    if kind == ShopListKind::High || kind == ShopListKind::Classic {
         let Some(good) = find_good_list_good(table, "goodList", good_id) else {
             return Ok(BuyOutcome::rejected());
         };
+        // 切片 141（D3）：过期/未开始的静态窗口一律拒绝；列表侧已不下发这些条目，
+        // 这里防直接按 goodId 购买绕过。`goodEndTime=-1`/缺失=无期限。
         if !good_window_open(&good, now) {
-            // 采购凭证区（Extra）：静态窗口已过期/未开始 → 拒绝（与 shop.rs::retain_open_goods
-            // 同口径；`goodEndTime=-1`/缺失表示无期限，可买）。
             return Ok(BuyOutcome::rejected());
+        }
+        if let Some(progress_good_id) = field_str(&good, "progressGoodId") {
+            if !progress_good_id.is_empty() {
+                if count != 1 {
+                    return Err(RuleError::bad_request("阶梯商品一次只能购买一档"));
+                }
+                let outcome =
+                    buy_progress_tier(state, package, now, table, kind, progress_good_id)?;
+                if outcome.accepted {
+                    if let Some(pkg) = package {
+                        crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), 0)?;
+                    }
+                }
+                return Ok(outcome);
+            }
         }
         let Some((item_id, item_ty, item_count)) = good_item(&good) else {
             return Ok(BuyOutcome::rejected());
         };
-        if kind == ShopListKind::Low {
-            let group_id = field_str(&good, "groupId")
-                .ok_or_else(|| RuleError::internal("资质凭证商品缺少分组"))?;
-            let threshold = table
-                .get("groupsInfo")
-                .and_then(Value::as_array)
-                .and_then(|groups| {
-                    groups
-                        .iter()
-                        .find(|group| field_str(group, "groupId") == Some(group_id))
-                })
-                .and_then(|group| field_i64(group, "lggThreshold"))
-                .ok_or_else(|| RuleError::internal("资质凭证分组缺少消费门槛"))?;
-            if state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) < threshold {
-                return Ok(BuyOutcome::rejected());
-            }
+        if item_id == firework_exchange::PERFUMER_SKIN
+            && item_ty == "CHAR_SKIN"
+            && state
+                .get_i64(&["skin", "characterSkins", &item_id])
+                .unwrap_or_default()
+                > 0
+        {
+            return Ok(BuyOutcome::rejected());
         }
-        let store = store_key(kind);
+        let price =
+            field_i64(&good, "price").ok_or_else(|| RuleError::internal("商品缺少价格"))?;
         let avail = field_i64(&good, "availCount").unwrap_or(-1);
-        let (currency, price) = match kind {
-            ShopListKind::Low => (
-                Currency::item("4005", Some("LGG_SHD")),
-                field_i64(&good, "price").unwrap_or(0),
-            ),
-            ShopListKind::Extra => (
-                Currency::item("4006", Some("MATERIAL")),
-                field_i64(&good, "price").unwrap_or(0),
-            ),
-            ShopListKind::Epgs => (
-                Currency::item("EPGS_COIN", None),
-                field_i64(&good, "price").unwrap_or(0),
-            ),
-            ShopListKind::Rep => (
-                Currency::item("REP_COIN", None),
-                field_i64(&good, "price").unwrap_or(0),
-            ),
-            ShopListKind::Lmtgs => {
-                let Some(price) = good.get("price") else {
-                    return Ok(BuyOutcome::rejected());
-                };
-                let Some(price_id) = field_str(price, "id") else {
-                    return Ok(BuyOutcome::rejected());
-                };
-                let price_ty = field_str(price, "type");
-                let price_count = field_i64(price, "count").unwrap_or(0);
-                (Currency::item(price_id, price_ty), price_count)
-            }
-            ShopListKind::Social => (
-                Currency::SocialPoint,
-                field_i64(&good, "price").unwrap_or(0),
-            ),
-            _ => {
-                return Err(RuleError::bad_request(format!(
-                    "商店种类不支持购买：{kind:?}"
-                )));
-            }
+        let currency = match kind {
+            ShopListKind::High => Currency::item("4004", Some("HGG_SHD")),
+            _ => Currency::item("classic_normal_ticket", Some("CLASSIC_SHD")),
         };
-        let mut avail = avail;
-        if kind == ShopListKind::Social && item_ty == crate::credit_shop::CHAR_TYPE {
-            // 干员合同总量由信物数（charPurchase）控制：已达 6 个再买一律拒绝。
-            // 当日 info 只用于展示/幂等，不参与合同限购（否则剩余量会与当日计数叠加误拒）。
-            let bought = crate::credit_shop::purchased_count(state, &item_id);
-            if bought.saturating_add(count) > crate::credit_shop::CONTRACT_MAX {
-                return Ok(BuyOutcome::rejected());
-            }
-            avail = -1;
-        }
+        let store = store_key(kind);
         let Some(items) = settle_flat_good(
             state,
             package,
@@ -737,54 +651,149 @@ pub fn buy_store_good(
         else {
             return Ok(BuyOutcome::rejected());
         };
-        if kind == ShopListKind::Low {
-            let previous = state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0);
-            let total = previous
-                .checked_add(checked_product(price, count)?)
-                .filter(|value| *value <= i64::from(i32::MAX))
-                .ok_or_else(|| RuleError::internal("资质凭证累计消费超出 Int32"))?;
-            state.set_i64(&["shop", "LS", "lggCostTotal"], total)?;
-            if let Some(group) =
-                table
-                    .get("groupsInfo")
-                    .and_then(Value::as_array)
-                    .and_then(|groups| {
-                        groups
-                            .iter()
-                            .filter(|group| {
-                                field_i64(group, "lggThreshold")
-                                    .is_some_and(|threshold| threshold <= total)
-                            })
-                            .max_by_key(|group| field_i64(group, "lggThreshold").unwrap_or(0))
-                    })
-            {
-                if let Some(id) = field_str(group, "groupId") {
-                    state.set_value(&["shop", "LS", "curGroupId"], json!(id))?;
-                }
+        return Ok(BuyOutcome::accepted(items));
+    }
+
+    let Some(good) = find_good_list_good(table, "goodList", good_id) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if !good_window_open(&good, now) {
+        // 采购凭证区（Extra）：静态窗口已过期/未开始 → 拒绝（与 shop.rs::retain_open_goods
+        // 同口径；`goodEndTime=-1`/缺失表示无期限，可买）。
+        return Ok(BuyOutcome::rejected());
+    }
+    let Some((item_id, item_ty, item_count)) = good_item(&good) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if kind == ShopListKind::Low {
+        let group_id = field_str(&good, "groupId")
+            .ok_or_else(|| RuleError::internal("资质凭证商品缺少分组"))?;
+        let threshold = table
+            .get("groupsInfo")
+            .and_then(Value::as_array)
+            .and_then(|groups| {
+                groups
+                    .iter()
+                    .find(|group| field_str(group, "groupId") == Some(group_id))
+            })
+            .and_then(|group| field_i64(group, "lggThreshold"))
+            .ok_or_else(|| RuleError::internal("资质凭证分组缺少消费门槛"))?;
+        if state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0) < threshold {
+            return Ok(BuyOutcome::rejected());
+        }
+    }
+    let store = store_key(kind);
+    let avail = field_i64(&good, "availCount").unwrap_or(-1);
+    let (currency, price) = match kind {
+        ShopListKind::Low => (
+            Currency::item("4005", Some("LGG_SHD")),
+            field_i64(&good, "price").unwrap_or(0),
+        ),
+        ShopListKind::Extra => (
+            Currency::item("4006", Some("MATERIAL")),
+            field_i64(&good, "price").unwrap_or(0),
+        ),
+        ShopListKind::Epgs => (
+            Currency::item("EPGS_COIN", None),
+            field_i64(&good, "price").unwrap_or(0),
+        ),
+        ShopListKind::Rep => (
+            Currency::item("REP_COIN", None),
+            field_i64(&good, "price").unwrap_or(0),
+        ),
+        ShopListKind::Lmtgs => {
+            let Some(price) = good.get("price") else {
+                return Ok(BuyOutcome::rejected());
+            };
+            let Some(price_id) = field_str(price, "id") else {
+                return Ok(BuyOutcome::rejected());
+            };
+            let price_ty = field_str(price, "type");
+            let price_count = field_i64(price, "count").unwrap_or(0);
+            (Currency::item(price_id, price_ty), price_count)
+        }
+        ShopListKind::Social => (
+            Currency::SocialPoint,
+            field_i64(&good, "price").unwrap_or(0),
+        ),
+        _ => {
+            return Err(RuleError::bad_request(format!(
+                "商店种类不支持购买：{kind:?}"
+            )));
+        }
+    };
+    let mut avail = avail;
+    if kind == ShopListKind::Social && item_ty == crate::credit_shop::CHAR_TYPE {
+        // 干员合同总量由信物数（charPurchase）控制：已达 6 个再买一律拒绝。
+        // 当日 info 只用于展示/幂等，不参与合同限购（否则剩余量会与当日计数叠加误拒）。
+        let bought = crate::credit_shop::purchased_count(state, &item_id);
+        if bought.saturating_add(count) > crate::credit_shop::CONTRACT_MAX {
+            return Ok(BuyOutcome::rejected());
+        }
+        avail = -1;
+    }
+    let Some(items) = settle_flat_good(
+        state,
+        package,
+        now,
+        store,
+        good_id,
+        count,
+        price,
+        avail,
+        &currency,
+        (&item_id, &item_ty, item_count),
+    )?
+    else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if kind == ShopListKind::Low {
+        let previous = state.get_i64(&["shop", "LS", "lggCostTotal"]).unwrap_or(0);
+        let total = previous
+            .checked_add(checked_product(price, count)?)
+            .filter(|value| *value <= i64::from(i32::MAX))
+            .ok_or_else(|| RuleError::internal("资质凭证累计消费超出 Int32"))?;
+        state.set_i64(&["shop", "LS", "lggCostTotal"], total)?;
+        if let Some(group) =
+            table
+                .get("groupsInfo")
+                .and_then(Value::as_array)
+                .and_then(|groups| {
+                    groups
+                        .iter()
+                        .filter(|group| {
+                            field_i64(group, "lggThreshold")
+                                .is_some_and(|threshold| threshold <= total)
+                        })
+                        .max_by_key(|group| field_i64(group, "lggThreshold").unwrap_or(0))
+                })
+        {
+            if let Some(id) = field_str(group, "groupId") {
+                state.set_value(&["shop", "LS", "curGroupId"], json!(id))?;
             }
         }
-        if kind == ShopListKind::Social {
-            apply_social_extras(
-                state,
-                &good,
-                &item_id,
-                &item_ty,
-                count,
-                price.saturating_mul(count),
-                now,
-            )?;
-        }
-        // 任务事件：商店购买（BuyShopItem，LS/HS/ES 计次；SOCIAL 计次与社交点消耗）。
-        if let Some(pkg) = package {
-            let social_point = if kind == ShopListKind::Social {
-                price.saturating_mul(count)
-            } else {
-                0
-            };
-            crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), social_point)?;
-        }
-        Ok(BuyOutcome::accepted(items))
-    })
+    }
+    if kind == ShopListKind::Social {
+        apply_social_extras(
+            state,
+            &good,
+            &item_id,
+            &item_ty,
+            count,
+            price.saturating_mul(count),
+            now,
+        )?;
+    }
+    // 任务事件：商店购买（BuyShopItem，LS/HS/ES 计次；SOCIAL 计次与社交点消耗）。
+    if let Some(pkg) = package {
+        let social_point = if kind == ShopListKind::Social {
+            price.saturating_mul(count)
+        } else {
+            0
+        };
+        crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), social_point)?;
+    }
+    Ok(BuyOutcome::accepted(items))
 }
 
 /// 普通商品结算：限购 → 扣费 → 写购买记录 → 发货。任何校验失败返回 None（无副作用）。
@@ -946,8 +955,8 @@ fn buy_progress_tier(
     Ok(BuyOutcome::accepted(items))
 }
 
-/// 现金商店（钻石充值）：外部支付通道未接入，`free_cash` 为 false 时一律拒绝。
-pub fn buy_cash_good(
+/// 源石充值只在分片已确认支付或允许开发直购时发货。
+pub(super) fn buy_cash_good(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -955,59 +964,57 @@ pub fn buy_cash_good(
     good_id: &str,
     free_cash: bool,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        if !free_cash {
-            return Ok(BuyOutcome::rejected());
-        }
-        let table = tables.table(ShopListKind::Cash);
-        let Some(list) = table.get("goodList").and_then(Value::as_array) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let good = list
-            .iter()
-            .find(|good| field_str(good, "goodId") == Some(good_id))
-            .or_else(|| {
-                list.iter().find(|good| {
-                    field_str(good, "goodId").is_some_and(|id| strip_revision_suffix(id) == good_id)
-                })
-            });
-        let Some(good) = good else {
-            return Ok(BuyOutcome::rejected());
-        };
-        // fail-closed：异常/测试礼包（如夹具 CS_6 diamondNum=doubleCount=99999）一律不可售。
-        // 加载期已在 ShopTables::from_dir 过滤一次，这里再复核一遍（覆盖 /pay/confirmOrder 的
-        // 历史订单与其它表源注入的 goodId），避免 99999 源石超发。
-        if !crate::shop::cash_good_sellable(good) {
-            return Ok(BuyOutcome::rejected());
-        }
-        let Some(raw_id) = field_str(good, "goodId") else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let canonical = strip_revision_suffix(raw_id);
-        let first_purchase = !purchased_contains(state, "CASH", canonical);
-        let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
-        let plus = field_i64(good, "plusNum").unwrap_or(0);
-        let double_count = field_i64(good, "doubleCount").unwrap_or(0);
-        // 官方口径（PRTS 源石交易所）：首充总量由内容包 `doubleCount` 给出
-        // （6 元档 1+2=3、30 元档 6+6=12……），非首充为 `diamondNum + plusNum`。
-        // 参考实现按 `diamondNum * 2 + plusNum` 算是简化，会在 CS_1 少发、CS_6 超发。
-        let amount = if first_purchase && double_count > 0 {
-            double_count
-        } else {
-            diamonds.saturating_add(plus)
-        };
-        if amount <= 0 {
-            return Ok(BuyOutcome::rejected());
-        }
-        record_purchase(state, "CASH", canonical, 1)?;
-        let items = grant_rewards(
-            state,
-            package,
-            now,
-            &[RewardBundle::new(DIAMOND, amount, "DIAMOND")],
-        )?;
-        Ok(BuyOutcome::accepted(items))
-    })
+    if !free_cash {
+        return Ok(BuyOutcome::rejected());
+    }
+    let table = tables.table(ShopListKind::Cash);
+    let Some(list) = table.get("goodList").and_then(Value::as_array) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let good = list
+        .iter()
+        .find(|good| field_str(good, "goodId") == Some(good_id))
+        .or_else(|| {
+            list.iter().find(|good| {
+                field_str(good, "goodId").is_some_and(|id| strip_revision_suffix(id) == good_id)
+            })
+        });
+    let Some(good) = good else {
+        return Ok(BuyOutcome::rejected());
+    };
+    // fail-closed：异常/测试礼包（如夹具 CS_6 diamondNum=doubleCount=99999）一律不可售。
+    // 加载期已在 ShopTables::from_dir 过滤一次，这里再复核一遍（覆盖 /pay/confirmOrder 的
+    // 历史订单与其它表源注入的 goodId），避免 99999 源石超发。
+    if !crate::shop::cash_good_sellable(good) {
+        return Ok(BuyOutcome::rejected());
+    }
+    let Some(raw_id) = field_str(good, "goodId") else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let canonical = strip_revision_suffix(raw_id);
+    let first_purchase = !purchased_contains(state, "CASH", canonical);
+    let diamonds = field_i64(good, "diamondNum").unwrap_or(0);
+    let plus = field_i64(good, "plusNum").unwrap_or(0);
+    let double_count = field_i64(good, "doubleCount").unwrap_or(0);
+    // 官方口径（PRTS 源石交易所）：首充总量由内容包 `doubleCount` 给出
+    // （6 元档 1+2=3、30 元档 6+6=12……），非首充为 `diamondNum + plusNum`。
+    // 参考实现按 `diamondNum * 2 + plusNum` 算是简化，会在 CS_1 少发、CS_6 超发。
+    let amount = if first_purchase && double_count > 0 {
+        double_count
+    } else {
+        diamonds.saturating_add(plus)
+    };
+    if amount <= 0 {
+        return Ok(BuyOutcome::rejected());
+    }
+    record_purchase(state, "CASH", canonical, 1)?;
+    let items = grant_rewards(
+        state,
+        package,
+        now,
+        &[RewardBundle::new(DIAMOND, amount, "DIAMOND")],
+    )?;
+    Ok(BuyOutcome::accepted(items))
 }
 
 /// 去掉 `_r<版本>` 后缀（现金商品记账键用产品规范 id）。
@@ -1051,7 +1058,7 @@ fn furniture_price(good: &Value, cost_type: Option<&str>) -> Result<(Currency, i
 }
 
 /// 家具商店单件购买，校验完整商品后再扣费发货。
-pub fn buy_furni_good(
+fn buy_furni_good(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -1060,40 +1067,38 @@ pub fn buy_furni_good(
     buy_count: i64,
     cost_type: Option<&str>,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        let buy_count = positive_count(buy_count)?;
-        let Some(good) = find_good_list_good(tables.table(ShopListKind::Furni), "goods", good_id)
-        else {
-            return Ok(BuyOutcome::rejected());
-        };
-        if !good_window_open(&good, now) {
-            return Ok(BuyOutcome::rejected());
-        }
-        let furni_id = field_str(&good, "furniId")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?;
-        let (currency, price) = furniture_price(&good, cost_type)?;
-        let Some(items) = settle_flat_good(
-            state,
-            package,
-            now,
-            "FURNI",
-            good_id,
-            buy_count,
-            price,
-            field_i64(&good, "count").unwrap_or(-1),
-            &currency,
-            (furni_id, "FURN", 1),
-        )?
-        else {
-            return Ok(BuyOutcome::rejected());
-        };
-        Ok(BuyOutcome::accepted(items))
-    })
+    let buy_count = positive_count(buy_count)?;
+    let Some(good) = find_good_list_good(tables.table(ShopListKind::Furni), "goods", good_id)
+    else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if !good_window_open(&good, now) {
+        return Ok(BuyOutcome::rejected());
+    }
+    let furni_id = field_str(&good, "furniId")
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?;
+    let (currency, price) = furniture_price(&good, cost_type)?;
+    let Some(items) = settle_flat_good(
+        state,
+        package,
+        now,
+        "FURNI",
+        good_id,
+        buy_count,
+        price,
+        field_i64(&good, "count").unwrap_or(-1),
+        &currency,
+        (furni_id, "FURN", 1),
+    )?
+    else {
+        return Ok(BuyOutcome::rejected());
+    };
+    Ok(BuyOutcome::accepted(items))
 }
 
 /// 家具组购买：同一商品先聚合；组归属、窗口、限购与整单余额全部满足后结算。
-pub fn buy_furni_group(
+fn buy_furni_group(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -1102,150 +1107,145 @@ pub fn buy_furni_group(
     goods: &Value,
     cost_type: Option<&str>,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        let Some(goods) = goods.as_array().filter(|goods| !goods.is_empty()) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let table = tables.table(ShopListKind::Furni);
-        let Some(group) = table
-            .get("groups")
-            .and_then(Value::as_array)
-            .and_then(|groups| {
-                groups.iter().find(|group| {
-                    field_str(group, "packageId") == group_id.filter(|id| !id.is_empty())
-                })
+    let Some(goods) = goods.as_array().filter(|goods| !goods.is_empty()) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let table = tables.table(ShopListKind::Furni);
+    let Some(group) = table
+        .get("groups")
+        .and_then(Value::as_array)
+        .and_then(|groups| {
+            groups.iter().find(|group| {
+                field_str(group, "packageId") == group_id.filter(|id| !id.is_empty())
             })
-        else {
+        })
+    else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if !good_window_open(group, now) {
+        return Ok(BuyOutcome::rejected());
+    }
+    let Some(members) = group.get("goodList").and_then(Value::as_array) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let mut counts = std::collections::BTreeMap::<String, i64>::new();
+    for entry in goods {
+        let id = field_str(entry, "id")
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::bad_request("家具商品编号无效"))?;
+        if !members
+            .iter()
+            .any(|member| field_str(member, "goodId") == Some(id))
+        {
+            return Ok(BuyOutcome::rejected());
+        }
+        let count = positive_count(field_i64(entry, "count").unwrap_or(0))?;
+        let total = counts
+            .get(id)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(count)
+            .ok_or_else(|| RuleError::bad_request("家具数量溢出"))?;
+        positive_count(total)?;
+        counts.insert(id.to_string(), total);
+    }
+    let mut plan = Vec::new();
+    let mut total = 0i64;
+    let mut currency = None;
+    for (id, count) in counts {
+        let Some(good) = find_good_list_good(table, "goods", &id) else {
             return Ok(BuyOutcome::rejected());
         };
-        if !good_window_open(group, now) {
+        if !good_window_open(&good, now)
+            || exceeds_avail(
+                state,
+                "FURNI",
+                &id,
+                count,
+                field_i64(&good, "count").unwrap_or(-1),
+            )
+        {
             return Ok(BuyOutcome::rejected());
         }
-        let Some(members) = group.get("goodList").and_then(Value::as_array) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let mut counts = std::collections::BTreeMap::<String, i64>::new();
-        for entry in goods {
-            let id = field_str(entry, "id")
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::bad_request("家具商品编号无效"))?;
-            if !members
-                .iter()
-                .any(|member| field_str(member, "goodId") == Some(id))
-            {
-                return Ok(BuyOutcome::rejected());
-            }
-            let count = positive_count(field_i64(entry, "count").unwrap_or(0))?;
-            let total = counts
-                .get(id)
-                .copied()
-                .unwrap_or(0)
-                .checked_add(count)
-                .ok_or_else(|| RuleError::bad_request("家具数量溢出"))?;
-            positive_count(total)?;
-            counts.insert(id.to_string(), total);
-        }
-        let mut plan = Vec::new();
-        let mut total = 0i64;
-        let mut currency = None;
-        for (id, count) in counts {
-            let Some(good) = find_good_list_good(table, "goods", &id) else {
-                return Ok(BuyOutcome::rejected());
-            };
-            if !good_window_open(&good, now)
-                || exceeds_avail(
-                    state,
-                    "FURNI",
-                    &id,
-                    count,
-                    field_i64(&good, "count").unwrap_or(-1),
-                )
-            {
-                return Ok(BuyOutcome::rejected());
-            }
-            let furni = field_str(&good, "furniId")
-                .filter(|id| !id.is_empty())
-                .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?
-                .to_string();
-            let (pay, price) = furniture_price(&good, cost_type)?;
-            currency = Some(pay);
-            total = total
-                .checked_add(checked_product(price, count)?)
-                .ok_or_else(|| RuleError::bad_request("家具购买总额溢出"))?;
-            plan.push((id, furni, count));
-        }
-        if !charge(
+        let furni = field_str(&good, "furniId")
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| RuleError::internal("家具商品缺少家具定义"))?
+            .to_string();
+        let (pay, price) = furniture_price(&good, cost_type)?;
+        currency = Some(pay);
+        total = total
+            .checked_add(checked_product(price, count)?)
+            .ok_or_else(|| RuleError::bad_request("家具购买总额溢出"))?;
+        plan.push((id, furni, count));
+    }
+    if !charge(
+        state,
+        package,
+        now,
+        &currency.expect("nonempty goods"),
+        total,
+    )? {
+        return Ok(BuyOutcome::rejected());
+    }
+    let mut items = Vec::new();
+    for (id, furni, count) in plan {
+        record_purchase(state, "FURNI", &id, count)?;
+        for item in grant_rewards(
             state,
             package,
             now,
-            &currency.expect("nonempty goods"),
-            total,
+            &[RewardBundle::new(furni, count, "FURN")],
         )? {
-            return Ok(BuyOutcome::rejected());
+            merge_item(&mut items, item);
         }
-        let mut items = Vec::new();
-        for (id, furni, count) in plan {
-            record_purchase(state, "FURNI", &id, count)?;
-            for item in grant_rewards(
-                state,
-                package,
-                now,
-                &[RewardBundle::new(furni, count, "FURN")],
-            )? {
-                merge_item(&mut items, item);
-            }
-        }
-        Ok(BuyOutcome::accepted(items))
-    })
+    }
+    Ok(BuyOutcome::accepted(items))
 }
 
 /// 皮肤商店购买：仅接受在售目录商品，使用配置价格，不为目录外皮肤编造售价。
-pub fn buy_skin_good(
+fn buy_skin_good(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
     tables: &ShopTables,
     good_id: &str,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        let table = tables.table(ShopListKind::Skin);
-        let Some(good) = find_good_list_good(table, "goodList", good_id) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        if !good_window_open(&good, now) || field_str(&good, "currencyUnit") != Some("DIAMOND") {
-            return Ok(BuyOutcome::rejected());
-        }
-        let Some(skin_id) = field_str(&good, "skinId").map(str::to_string) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let price =
-            field_i64(&good, "price").ok_or_else(|| RuleError::internal("皮肤商品缺少价格"))?;
-        if price <= 0 {
-            return Err(RuleError::internal("皮肤商品价格无效"));
-        }
-        if !skin_exists(package, &skin_id) {
-            return Ok(BuyOutcome::rejected());
-        }
-        let owned_path = ["skin", "characterSkins", skin_id.as_str()];
-        if state.get_i64(&owned_path).unwrap_or(0) > 0 {
-            return Ok(BuyOutcome::rejected());
-        }
-        let currency = Currency::item(DIAMOND, Some("DIAMOND"));
-        if !charge(state, package, now, &currency, price)? {
-            return Ok(BuyOutcome::rejected());
-        }
-        record_purchase(state, "SKIN", good_id, 1)?;
-        let items = grant_rewards(
-            state,
-            package,
-            now,
-            &[RewardBundle::new(skin_id, 1, "CHAR_SKIN")],
-        )?;
-        Ok(BuyOutcome::accepted(items))
-    })
+    let table = tables.table(ShopListKind::Skin);
+    let Some(good) = find_good_list_good(table, "goodList", good_id) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if !good_window_open(&good, now) || field_str(&good, "currencyUnit") != Some("DIAMOND") {
+        return Ok(BuyOutcome::rejected());
+    }
+    let Some(skin_id) = field_str(&good, "skinId").map(str::to_string) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let price =
+        field_i64(&good, "price").ok_or_else(|| RuleError::internal("皮肤商品缺少价格"))?;
+    if price <= 0 {
+        return Err(RuleError::internal("皮肤商品价格无效"));
+    }
+    if !skin_exists(package, &skin_id) {
+        return Ok(BuyOutcome::rejected());
+    }
+    let owned_path = ["skin", "characterSkins", skin_id.as_str()];
+    if state.get_i64(&owned_path).unwrap_or(0) > 0 {
+        return Ok(BuyOutcome::rejected());
+    }
+    let currency = Currency::item(DIAMOND, Some("DIAMOND"));
+    if !charge(state, package, now, &currency, price)? {
+        return Ok(BuyOutcome::rejected());
+    }
+    record_purchase(state, "SKIN", good_id, 1)?;
+    let items = grant_rewards(
+        state,
+        package,
+        now,
+        &[RewardBundle::new(skin_id, 1, "CHAR_SKIN")],
+    )?;
+    Ok(BuyOutcome::accepted(items))
 }
 
-/// 盲盒皮肤购买：当前内容包与静态表都没有盲盒池商品 → 一律业务拒绝（响应仍可解析）。
 pub const REVIEW_SKIN_VOUCHER: &str = "voucher_skin_2";
 
 /// 最新已生效的罗德岛风尚回顾，不使用普通商店的 isRedeem 白名单。
@@ -1339,52 +1339,49 @@ pub(crate) fn blindbox_open(package: Option<&Package>, row: &Value, now: i64) ->
         && blindbox_options(package, row).is_some()
 }
 
-pub fn buy_gacha_skin_good(
+fn buy_gacha_skin_good(
     state: &mut PlayerState, package: Option<&Package>, tables: &ShopTables,
     now: i64, good_id: &str, seed: u64,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
-        let mut rows = tables.table(ShopListKind::Skin).get("gachaGoodList")
-            .and_then(Value::as_array).into_iter().flatten()
-            .filter(|row| row["goodId"].as_str() == Some(good_id));
-        let Some(row) = rows.next().filter(|row| rows.next().is_none() && blindbox_open(Some(package), row, now))
-        else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let cap = row["count"].as_i64().unwrap_or_default();
-        if exceeds_avail(state, "SKIN", good_id, 1, cap)
-            || review_skin_voucher_detail(Some(package), tables, now).is_none()
-        {
-            return Ok(BuyOutcome::rejected());
-        }
-        let pool = blindbox_options(package, row).expect("validated blindbox");
-        let eligible: Vec<_> = pool.into_iter().filter(|(id, _)| !owns_skin(state, id)).collect();
-        let (skin_id, reward) = if eligible.is_empty() {
-            (None, RewardBundle::new(REVIEW_SKIN_VOUCHER, 1, "VOUCHER_SKIN_V2"))
-        } else {
-            let total: u64 = eligible.iter().map(|item| item.1).sum();
-            let mut draw = crate::random::splitmix64(seed) % total;
-            let id = eligible.into_iter().find_map(|(id, weight)| {
-                if draw < weight { Some(id) } else { draw -= weight; None }
-            }).expect("positive blindbox weights");
-            (Some(id.to_owned()), RewardBundle::new(id, 1, "CHAR_SKIN"))
-        };
-        if !charge(state, Some(package), now, &Currency::item("4003", Some("DIAMOND_SHD")),
-            row["price"].as_i64().unwrap_or_default())? {
-            return Ok(BuyOutcome::rejected());
-        }
-        let items = grant_rewards(state, Some(package), now, &[reward])?;
-        if items.is_empty() {
-            return Ok(BuyOutcome::rejected());
-        }
-        record_purchase(state, "SKIN", good_id, 1)?;
-        Ok(BuyOutcome { accepted:true, items, skin_id })
-    })
+    let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
+    let mut rows = tables.table(ShopListKind::Skin).get("gachaGoodList")
+        .and_then(Value::as_array).into_iter().flatten()
+        .filter(|row| row["goodId"].as_str() == Some(good_id));
+    let Some(row) = rows.next().filter(|row| rows.next().is_none() && blindbox_open(Some(package), row, now))
+    else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let cap = row["count"].as_i64().unwrap_or_default();
+    if exceeds_avail(state, "SKIN", good_id, 1, cap)
+        || review_skin_voucher_detail(Some(package), tables, now).is_none()
+    {
+        return Ok(BuyOutcome::rejected());
+    }
+    let pool = blindbox_options(package, row).expect("validated blindbox");
+    let eligible: Vec<_> = pool.into_iter().filter(|(id, _)| !owns_skin(state, id)).collect();
+    let (skin_id, reward) = if eligible.is_empty() {
+        (None, RewardBundle::new(REVIEW_SKIN_VOUCHER, 1, "VOUCHER_SKIN_V2"))
+    } else {
+        let total: u64 = eligible.iter().map(|item| item.1).sum();
+        let mut draw = crate::random::splitmix64(seed) % total;
+        let id = eligible.into_iter().find_map(|(id, weight)| {
+            if draw < weight { Some(id) } else { draw -= weight; None }
+        }).expect("positive blindbox weights");
+        (Some(id.to_owned()), RewardBundle::new(id, 1, "CHAR_SKIN"))
+    };
+    if !charge(state, Some(package), now, &Currency::item("4003", Some("DIAMOND_SHD")),
+        row["price"].as_i64().unwrap_or_default())? {
+        return Ok(BuyOutcome::rejected());
+    }
+    let items = grant_rewards(state, Some(package), now, &[reward])?;
+    if items.is_empty() {
+        return Ok(BuyOutcome::rejected());
+    }
+    record_purchase(state, "SKIN", good_id, 1)?;
+    Ok(BuyOutcome { accepted:true, items, skin_id })
 }
 
-/// 礼包商店（GP）：外部支付通道未接入，`free_cash` 为 false 时一律拒绝；
-/// 月卡（monthlySub）仅供列表展示，不提供购买入口。
+/// 仅显式零价、有限购的非月卡礼包可免收据领取。
 pub fn gp_good_is_free(tables: &ShopTables, good_id: &str) -> bool {
     find_gp_pack(tables.table(ShopListKind::Gp), good_id)
         .is_some_and(|(pack, sub)| sub != "monthlySub" && is_free_gp(&pack))
@@ -1395,7 +1392,7 @@ fn is_free_gp(pack: &Value) -> bool {
         && field_i64(pack, "availCount").is_some_and(|count| count > 0)
 }
 
-pub fn buy_gp_good(
+pub(super) fn buy_gp_good(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -1403,57 +1400,55 @@ pub fn buy_gp_good(
     good_id: &str,
     paid_or_developer: bool,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        crate::shop::refresh_gp_shop(state, tables, now)?;
-        let gp = tables.table(ShopListKind::Gp);
-        let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
+    crate::shop::refresh_gp_shop(state, tables, now)?;
+    let gp = tables.table(ShopListKind::Gp);
+    let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
+    if sub == "monthlySub" || (!paid_or_developer && !is_free_gp(&pack)) {
+        return Ok(BuyOutcome::rejected());
+    }
+    if !tables.gp_pack_sellable(package, state, now, good_id, &pack, &sub) {
+        return Ok(BuyOutcome::rejected());
+    }
+    if sub == "backflow" {
+        let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
+        let Some(offer) = crate::backflow::pack_offer(state, package, now, good_id) else {
             return Ok(BuyOutcome::rejected());
         };
-        // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
-        if sub == "monthlySub" || (!paid_or_developer && !is_free_gp(&pack)) {
+        let mut items = match offer {
+            crate::backflow::PackOffer::Progress { .. } => Vec::new(),
+            crate::backflow::PackOffer::Once { .. } => {
+                let rewards = gp_pack_rewards(Some(package), &pack);
+                if rewards.is_empty() { return Ok(BuyOutcome::rejected()); }
+                crate::grant::grant_activity_rewards(state, package, now, "backflow", &rewards, None)?
+            }
+        };
+        let Some(reward) = crate::backflow::mark_pack_purchased(state, package, now, good_id)? else {
             return Ok(BuyOutcome::rejected());
-        }
-        if !tables.gp_pack_sellable(package, state, now, good_id, &pack, &sub) {
-            return Ok(BuyOutcome::rejected());
-        }
-        if sub == "backflow" {
-            let Some(package) = package else { return Ok(BuyOutcome::rejected()); };
-            let Some(offer) = crate::backflow::pack_offer(state, package, now, good_id) else {
-                return Ok(BuyOutcome::rejected());
-            };
-            let mut items = match offer {
-                crate::backflow::PackOffer::Progress { .. } => Vec::new(),
-                crate::backflow::PackOffer::Once { .. } => {
-                    let rewards = gp_pack_rewards(Some(package), &pack);
-                    if rewards.is_empty() { return Ok(BuyOutcome::rejected()); }
-                    crate::grant::grant_activity_rewards(state, package, now, "backflow", &rewards, None)?
-                }
-            };
-            let Some(reward) = crate::backflow::mark_pack_purchased(state, package, now, good_id)? else {
-                return Ok(BuyOutcome::rejected());
-            };
-            crate::grant::merge_items(&mut items, reward.items);
-            return Ok(BuyOutcome::accepted(items));
-        }
-        let avail = field_i64(&pack, "availCount").unwrap_or(0);
-        if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
-            return Ok(BuyOutcome::rejected());
-        }
-        let rewards = gp_pack_rewards(package, &pack);
-        if rewards.is_empty() {
-            return Ok(BuyOutcome::rejected());
-        }
-        if avail > 0 {
-            record_gp_purchase(state, &sub, good_id)?;
-        }
-        let items = grant_rewards(state, package, now, &rewards)?;
-        Ok(BuyOutcome::accepted(items))
-    })
+        };
+        crate::grant::merge_items(&mut items, reward.items);
+        return Ok(BuyOutcome::accepted(items));
+    }
+    let avail = field_i64(&pack, "availCount").unwrap_or(0);
+    if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
+        return Ok(BuyOutcome::rejected());
+    }
+    let rewards = gp_pack_rewards(package, &pack);
+    if rewards.is_empty() {
+        return Ok(BuyOutcome::rejected());
+    }
+    if avail > 0 {
+        record_gp_purchase(state, &sub, good_id)?;
+    }
+    let items = grant_rewards(state, package, now, &rewards)?;
+    Ok(BuyOutcome::accepted(items))
 }
 
 /// 用组合包票券（GIFTPACKAGE_TKT）兑换 GP 礼包：券价格档必须与礼包 `price` 相等；
 /// 月卡（monthlySub）仅供列表展示，不提供购买入口。
-pub fn buy_gp_good_with_ticket(
+fn buy_gp_good_with_ticket(
     state: &mut PlayerState,
     package: Option<&Package>,
     now: i64,
@@ -1461,53 +1456,51 @@ pub fn buy_gp_good_with_ticket(
     good_id: &str,
     ticket_id: &str,
 ) -> Result<BuyOutcome, RuleError> {
-    atomic_purchase(state, |state| {
-        crate::shop::refresh_gp_shop(state, tables, now)?;
-        let Some(package) = package else {
-            return Err(RuleError::internal("内容包未加载，无法校验组合包票券"));
-        };
-        let gp = tables.table(ShopListKind::Gp);
-        let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
-        if matches!(sub.as_str(), "monthlySub" | "backflow") {
-            return Ok(BuyOutcome::rejected());
-        }
-        if !tables.gp_pack_sellable(Some(package), state, now, good_id, &pack, &sub) {
-            return Ok(BuyOutcome::rejected());
-        }
-        let Some(pack_price) = field_i64(&pack, "price") else {
-            return Ok(BuyOutcome::rejected());
-        };
-        let Some(ticket_price) = gp_ticket_price(package, ticket_id) else {
-            return Ok(BuyOutcome::rejected());
-        };
-        if ticket_price != pack_price {
-            return Ok(BuyOutcome::rejected());
-        }
-        let avail = field_i64(&pack, "availCount").unwrap_or(0);
-        if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
-            return Ok(BuyOutcome::rejected());
-        }
-        let rewards = gp_pack_rewards(Some(package), &pack);
-        if rewards.is_empty() {
-            return Ok(BuyOutcome::rejected());
-        }
-        let ticket_ty = item_type_of(Some(package), ticket_id);
-        let currency = Currency::Item {
-            id: ticket_id.to_string(),
-            ty: ticket_ty,
-        };
-        if !charge(state, Some(package), now, &currency, 1)? {
-            return Ok(BuyOutcome::rejected());
-        }
-        if avail > 0 {
-            record_gp_purchase(state, &sub, good_id)?;
-        }
-        let items = grant_rewards(state, Some(package), now, &rewards)?;
-        Ok(BuyOutcome::accepted(items))
-    })
+    crate::shop::refresh_gp_shop(state, tables, now)?;
+    let Some(package) = package else {
+        return Err(RuleError::internal("内容包未加载，无法校验组合包票券"));
+    };
+    let gp = tables.table(ShopListKind::Gp);
+    let Some((pack, sub)) = find_gp_pack(gp, good_id) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    // 月卡（monthlySub）只随列表下发展示，官方出售走充值通道，不提供购买入口。
+    if matches!(sub.as_str(), "monthlySub" | "backflow") {
+        return Ok(BuyOutcome::rejected());
+    }
+    if !tables.gp_pack_sellable(Some(package), state, now, good_id, &pack, &sub) {
+        return Ok(BuyOutcome::rejected());
+    }
+    let Some(pack_price) = field_i64(&pack, "price") else {
+        return Ok(BuyOutcome::rejected());
+    };
+    let Some(ticket_price) = gp_ticket_price(package, ticket_id) else {
+        return Ok(BuyOutcome::rejected());
+    };
+    if ticket_price != pack_price {
+        return Ok(BuyOutcome::rejected());
+    }
+    let avail = field_i64(&pack, "availCount").unwrap_or(0);
+    if avail > 0 && gp_purchase_count(state, &sub, good_id) + 1 > avail {
+        return Ok(BuyOutcome::rejected());
+    }
+    let rewards = gp_pack_rewards(Some(package), &pack);
+    if rewards.is_empty() {
+        return Ok(BuyOutcome::rejected());
+    }
+    let ticket_ty = item_type_of(Some(package), ticket_id);
+    let currency = Currency::Item {
+        id: ticket_id.to_string(),
+        ty: ticket_ty,
+    };
+    if !charge(state, Some(package), now, &currency, 1)? {
+        return Ok(BuyOutcome::rejected());
+    }
+    if avail > 0 {
+        record_gp_purchase(state, &sub, good_id)?;
+    }
+    let items = grant_rewards(state, Some(package), now, &rewards)?;
+    Ok(BuyOutcome::accepted(items))
 }
 
 /// 潜能道具分解：把干员对应潜能道具按稀有度转换成凭证（参考实现 troop.decomposePotentialItem）。
@@ -1696,8 +1689,8 @@ pub fn use_voucher_skin(
     })
 }
 
-/// 每个公开写入口在副本上结算，业务拒绝和发奖错误均不提交部分状态。
-fn atomic_purchase(
+/// 支付发货、券兑换与分解在拒绝时保留调用方状态。
+pub(super) fn atomic_purchase(
     state: &mut PlayerState,
     apply: impl FnOnce(&mut PlayerState) -> Result<BuyOutcome, RuleError>,
 ) -> Result<BuyOutcome, RuleError> {
