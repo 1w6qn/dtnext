@@ -540,6 +540,11 @@ fn publish_selected_tags(state: &mut PlayerState, slot_id: i64) -> Result<bool, 
     write_slot_value(state, slot_id, "selectTags", json!(tags))
 }
 
+fn complete_normal_slot(state: &mut PlayerState, slot_id: i64) -> Result<bool, RuleError> {
+    let changed = write_slot_i64(state, slot_id, "state", 3)?;
+    Ok(publish_selected_tags(state, slot_id)? | changed)
+}
+
 /// 写空槽（cancel / buy 建槽 / finish 重置共用）。
 fn write_empty_slot(
     state: &mut PlayerState,
@@ -600,11 +605,10 @@ pub fn sync_normal_gacha(
         let Ok(slot_id) = raw_key.parse::<i64>() else {
             continue;
         };
-        let is_running = read_slot_i64(state, slot_id, "state") == Some(2);
+        let slot_state = read_slot_i64(state, slot_id, "state");
         let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
-        if is_running && finish_at != -1 && finish_at <= now {
-            changed |= write_slot_i64(state, slot_id, "state", 3)?;
-            changed |= publish_selected_tags(state, slot_id)?;
+        if matches!(slot_state, Some(2 | 3)) && finish_at >= 0 && finish_at <= now {
+            changed |= complete_normal_slot(state, slot_id)?;
         }
     }
     Ok(changed)
@@ -622,13 +626,14 @@ pub fn cancel_normal_gacha(
     check_slot_state(state, slot_id, &[2, 3])?;
     let finish_at = read_slot_i64(state, slot_id, "realFinishTs").unwrap_or(-1);
     if read_slot_i64(state, slot_id, "state") == Some(3) {
+        complete_normal_slot(state, slot_id)?;
         return Ok(read_slot_tags(state, slot_id));
     }
     if finish_at < 0 || now < 0 {
         return Err(RuleError::bad_request("招募槽位时间无效"));
     }
     if finish_at <= now {
-        write_slot_i64(state, slot_id, "state", 3)?;
+        complete_normal_slot(state, slot_id)?;
         return Ok(read_slot_tags(state, slot_id));
     }
     let data = load(package)?;
@@ -871,15 +876,13 @@ pub fn boost_normal_gacha(
     }
     // 不要求客户端先调用 sync；已经自然完成或已加急的招募不能重复扣许可。
     if finish_at <= now {
-        write_slot_i64(state, slot_id, "state", 3)?;
-        publish_selected_tags(state, slot_id)?;
+        complete_normal_slot(state, slot_id)?;
         return Ok(());
     }
     check_slot_state(state, slot_id, &[2])?;
     check_recruit_balance(state, "instantFinishTicket", 1, "加急许可")?;
     write_slot_i64(state, slot_id, "realFinishTs", now)?;
-    write_slot_i64(state, slot_id, "state", 3)?;
-    publish_selected_tags(state, slot_id)?;
+    complete_normal_slot(state, slot_id)?;
     deduct(
         state,
         "TKT_INST_FIN",

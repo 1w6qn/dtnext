@@ -363,6 +363,10 @@ impl ShopTables {
         out
     }
 
+    pub(crate) fn low_shop_ended(&self, now: i64) -> bool {
+        shop_window_ended(&self.low, now)
+    }
+
     fn apply_list_window(
         &self,
         kind: ShopListKind,
@@ -379,11 +383,7 @@ impl ShopTables {
         match policy {
             ListWindowPolicy::PassThrough => {}
             ListWindowPolicy::ShopEnd => {
-                if value
-                    .get("shopEndTime")
-                    .and_then(value_i64)
-                    .is_some_and(|end| end > 0 && now > end)
-                {
+                if shop_window_ended(value, now) {
                     let Some(goods) = value.get_mut("goodList").and_then(Value::as_array_mut) else {
                         return;
                     };
@@ -631,6 +631,13 @@ fn load_schedule(src: &dyn BlobSource) -> Result<Option<ShopSchedule>, RuleError
     })
 }
 
+fn shop_window_ended(value: &Value, now: i64) -> bool {
+    value
+        .get("shopEndTime")
+        .and_then(value_i64)
+        .is_some_and(|end| end > 0 && now > end)
+}
+
 fn default_list_window(kind: ShopListKind) -> ListWindowPolicy {
     match kind {
         ShopListKind::Low => ListWindowPolicy::ShopEnd,
@@ -848,8 +855,7 @@ pub fn refresh_ls_shop(
     if shop_id.is_empty() {
         return Ok(false);
     }
-    let end = low.get("shopEndTime").and_then(value_i64).unwrap_or(-1);
-    if end > 0 && now > end {
+    if tables.low_shop_ended(now) {
         return Ok(false);
     }
     let cur_shop = state

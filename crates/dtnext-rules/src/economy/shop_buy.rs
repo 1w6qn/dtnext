@@ -505,7 +505,11 @@ fn reset_scoped_progress(
     Ok(changed)
 }
 
-pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
+pub fn refresh_monthly_shop(
+    state: &mut PlayerState,
+    tables: &ShopTables,
+    now: i64,
+) -> Result<bool, RuleError> {
     let month = month_index(now);
     let stored = crate::ext::ext_get_i64(state, &["shop", "lsResetMonth"]);
     if stored == Some(month) {
@@ -529,7 +533,10 @@ pub fn refresh_monthly_shop(state: &mut PlayerState, now: i64) -> Result<bool, R
     }
     // —— 真正的月度重置（普通跨月，或首次见到已跨月的存档）——
     // 各分区只在存档里已有对应节点时清（不凭空建空节点，减少首同步 delta）。
-    if state.get(&["shop", "LS", "info"]).is_some() {
+    // Closed snapshot rows still use the previous period's purchase counts in the
+    // client. A new catalogue period resets LS in refresh_ls_shop; until then,
+    // do not remove the counts required by the sold-out projection.
+    if !tables.low_shop_ended(now) && state.get(&["shop", "LS", "info"]).is_some() {
         state.set_value(&["shop", "LS", "info"], json!([]))?;
     }
     // HS/CLASSIC 只归零「当月」阶梯进度（key 数字后缀 = 当月商品编号）。
@@ -560,7 +567,7 @@ fn buy_store_good(
     ) {
         // 凭证区：先做每月 1 日 04:00 重置，再校验限购/阶梯档位（否则上月买满后永久不可买）。
         // Extra 只在该入口顺带清 ES 的月度模组数据块记录（其余 ES 商品不定期轮换，不清）。
-        refresh_monthly_shop(state, now)?;
+        refresh_monthly_shop(state, tables, now)?;
     }
     if kind == ShopListKind::Low {
         // 资质凭证区期次轮转（官服 playerDataDelta 实证）：必须在限购校验前完成，
@@ -587,8 +594,7 @@ fn buy_store_good(
     };
     if kind == ShopListKind::Low {
         // 期次截止后不再售卖（官方 getLowGoodList 的 shopEndTime）。
-        let end = field_i64(table, "shopEndTime").unwrap_or(-1);
-        if end > 0 && now > end {
+        if tables.low_shop_ended(now) {
             return Ok(BuyOutcome::rejected());
         }
     }
