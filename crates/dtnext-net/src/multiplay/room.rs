@@ -1,5 +1,6 @@
 //! Socket-facing projection of the independent Multiplay application service.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
@@ -31,6 +32,9 @@ pub(super) struct Seat {
 
 impl Seat {
     pub fn send(&self, frame: Frame) -> io::Result<()> {
+        let Some(frame) = super::checkpoint::buffer(self, frame) else {
+            return Ok(());
+        };
         self.send.try_send(frame).map_err(|_| {
             self.close.notify_one();
             wire::invalid()
@@ -38,8 +42,9 @@ impl Seat {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub(super) struct Room {
+    #[serde(skip)]
     seats: BTreeMap<String, Seat>,
     pub scene: Option<Scene>,
 }

@@ -80,7 +80,7 @@ pub(super) fn initialize(state: &mut PlayerState, package: &Package) -> Result<(
         if !state.contains(&path) {
             if let Some(stage) = battle::resolve_stage(package, stage_id) {
                 if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                    state.set_value(&path, battle::default_stage_state(stage_id))?;
+                    state.seed_dungeon_stage(stage_id)?;
                 }
             }
         }

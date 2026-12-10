@@ -304,6 +304,8 @@ async fn run_server() -> anyhow::Result<()> {
         }));
         return Ok(());
     }
+    anyhow::ensure!(cfg.multiplay_authority.is_none() || history.is_none(),
+        "external Multiplay authority is not allowed for isolated history saves");
     let history_dir = if let (Some(history), Some(package)) = (&history, &history_package) {
         let address: std::net::SocketAddr = args.listen.as_deref()
             .unwrap_or(activity_history::DEFAULT_LISTEN)
@@ -351,6 +353,17 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.asset_distribution.as_ref(),
         ).await;
     }
+    // Validate the external authority and effective business clock before
+    // opening any mutable database. Config-only/asset-only commands skip I/O.
+    let external_multiplay = match (&cfg.multiplay_authority, args.check_asset_distribution) {
+        (Some(authority), false) => {
+            let secret = dtnext_net::multiplay::read_authority_secret(&authority.secret_env)?;
+            dtnext_net::multiplay::verify_authority(authority.endpoint, secret, authority.native_port, frozen)
+                .await.context("connect configured Multiplay authority")?;
+            Some((authority.endpoint, secret))
+        }
+        _ => None,
+    };
     // Refuse an incompatible instance before opening mutable config/account stores.
     // Asset-only checks and release preparation do not open the player store.
     if !args.check_asset_distribution && test_root.is_none() {
@@ -607,16 +620,21 @@ async fn run_server() -> anyhow::Result<()> {
         social,
         capture,
     ).with_user_accounts(cfg.user_accounts.as_ref())?;
-    let state = Arc::new(listeners.advertise(state, &cfg)
+    let state = listeners.advertise(state, &cfg)
         .with_arkhub_pixel_review(cfg.arkhub_pixel_review_token_env.as_deref(), cfg.arkhub_pixel_public_origin.as_deref())?
         .with_multiplay_policy(cfg.multiplay_policy)
         .context("open configured multiplayer diagnostic directory")?
-        .with_multiplay_outbox(cfg.log_dir.as_deref().map(|root| {
-            std::path::Path::new(root).join("multiplay-outbox.redb")
-        }).as_deref()).context("open multiplayer result outbox")?
         .with_survey_urls(&cfg.survey_urls)?
         .with_building_emoji_catalog(&cfg.building_emoji_catalog)?
-        .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?);
+        .with_external_pay(cfg.external_pay.as_ref(), cfg.log_dir.is_some(), cfg.shop_free_cash_purchase)?;
+    let state = if let Some((endpoint, secret)) = external_multiplay {
+        state.with_multiplay_authority(endpoint, secret)?
+    } else {
+        state.with_multiplay_outbox(cfg.log_dir.as_deref().map(|root| {
+            std::path::Path::new(root).join("multiplay-outbox.redb")
+        }).as_deref()).context("open multiplayer result outbox")?
+    };
+    let state = Arc::new(state);
     if let Some((dir, slot)) = history_dir.zip(history_start) {
         slot.commit(&config_store)?;
         tracing::info!(activity = ?args.history_activity, frozen_time = slot.time, work_dir = %dir.display(),
@@ -625,6 +643,9 @@ async fn run_server() -> anyhow::Result<()> {
     let backend = backend.with_social_server(state.clone());
     let clock = Clock::new(frozen);
     let mut listener_tasks = listeners.start(clock, &state);
+    if cfg.multiplay_authority.is_some() {
+        listener_tasks.spawn(dtnext_net::multiplay::remote_settlements(clock, state.clone()));
+    }
     // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，
     // 不影响游戏面（与 docs/gui-design.md §5.1 一致）。
     let admin_listen = cfg

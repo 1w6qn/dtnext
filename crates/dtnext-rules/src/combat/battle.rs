@@ -116,14 +116,6 @@ pub const FAIL_STATE: i64 = 1;
 pub const COMPLETE_STATE: i64 = 3;
 /// 首通奖励的掉落类型（DisplayDetailRewards.DropType）。
 const FIRST_CLEAR_DROP_TYPES: [i64; 2] = [1, 8];
-/// 新关卡默认条目的数值字段。
-const DEFAULT_STAGE_FIELDS: [(&str, i64); 5] = [
-    ("practiceTimes", 0),
-    ("completeTimes", 0),
-    ("startTimes", 0),
-    ("state", 0),
-    ("hasBattleReplay", 0),
-];
 
 /// 关卡静态配置的窄视图。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -399,67 +391,14 @@ fn roll_stage_drops(
     (normal, unusual, additional, furniture)
 }
 
-pub(crate) fn default_stage_state(stage_id: &str) -> Value {
-    json!({
-        "stageId": stage_id,
-        "practiceTimes": 0,
-        "completeTimes": 0,
-        "startTimes": 0,
-        "state": 0,
-        "hasBattleReplay": 0,
-        // 教学关（id 含 guide）首战免理智；其余关卡无免理智次数。
-        "noCostCnt": if stage_id.contains("guide") { 1 } else { 0 },
-    })
-}
-
-/// 读一次战斗涉及的关卡条目（只读这一条，不拉整个 260KB 的 dungeon 分区）。
-/// 条目缺失时按默认值构造；缺失字段补默认值（教学关补 1 次免理智）。
-pub(crate) fn read_stage_entry(state: &mut PlayerState, stage_id: &str) -> Value {
-    let mut entry = match state.get(&[DUNGEON, "stages", stage_id]) {
-        Some(value) if value.is_object() => value,
-        _ => default_stage_state(stage_id),
-    };
-    if let Some(map) = entry.as_object_mut() {
-        for (key, value) in DEFAULT_STAGE_FIELDS {
-            if map.get(key).and_then(Value::as_i64).is_none() {
-                map.insert(key.to_string(), json!(value));
-            }
-        }
-        if map.get("noCostCnt").and_then(Value::as_i64).is_none() {
-            let no_cost = if stage_id.contains("guide") { 1 } else { 0 };
-            map.insert("noCostCnt".to_string(), json!(no_cost));
-        }
-    }
-    entry
-}
-
-/// 写回一条关卡条目（只写这一条；delta 投影也只是 `stages.<id>` 这棵小子树）。
-pub(crate) fn write_stage_entry(
-    state: &mut PlayerState,
-    stage_id: &str,
-    entry: &Value,
-) -> Result<(), RuleError> {
-    state.set_value(&[DUNGEON, "stages", stage_id], entry.clone())?;
-    Ok(())
-}
-
 /// 写一次战斗凭证（`dnExt.battle.pendingBattle`，只更新这个小子对象）。
 fn write_pending_battle(state: &mut PlayerState, pending: &Value) -> Result<(), RuleError> {
     ext_set(state, &["battle", PENDING_BATTLE], pending.clone())?;
     Ok(())
 }
 
-fn set_i64_in(value: &mut Value, key: &str, next: i64) {
-    if let Some(map) = value.as_object_mut() {
-        map.insert(key.to_string(), json!(next));
-    }
-}
-
-fn get_i64_in(value: &Value, key: &str) -> i64 {
-    value.get(key).and_then(Value::as_i64).unwrap_or(0)
-}
-/// 出战编队干员实例 id（请求 shape：`{ slots: [{ charInstId }] }`）。
-/// 实时结算与 WAL 重放共用有序去重，历史重复槽位也只能累计一次信赖。
+/// 出战编队干员实例 ID（请求格式：`{ slots: [{ charInstId }] }`）。
+/// 有序去重，历史重复槽位也只能累计一次信赖。
 fn squad_inst_ids(squad: &Value) -> Vec<i64> {
     let Some(slots) = squad.get("slots").and_then(Value::as_array) else {
         return Vec::new();
@@ -1312,14 +1251,14 @@ fn apply_start(
     ap_debit: i64,
 ) -> Result<(), RuleError> {
     if writes.escort_task.is_none() {
-        let mut entry = read_stage_entry(state, writes.stage_id);
-        let start_times = get_i64_in(&entry, "startTimes") + 1;
-        set_i64_in(&mut entry, "startTimes", start_times);
+        let mut entry = state.dungeon_stage_entry_with_defaults(writes.stage_id);
+        let start_times = entry.get(DungeonStageField::StartTimes).unwrap_or(0) + 1;
+        entry.set(DungeonStageField::StartTimes, start_times);
         if writes.is_practice {
-            let practice_times = get_i64_in(&entry, "practiceTimes") + 1;
-            set_i64_in(&mut entry, "practiceTimes", practice_times);
+            let practice_times = entry.get(DungeonStageField::PracticeTimes).unwrap_or(0) + 1;
+            entry.set(DungeonStageField::PracticeTimes, practice_times);
         }
-        write_stage_entry(state, writes.stage_id, &entry)?;
+        state.put_dungeon_stage_entry(entry)?;
         // /quest/saveBattleReplay 通过最近一次可存录像的战斗反查 stageId。
         ext_set(
             state,
@@ -1736,15 +1675,15 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    let entry = read_stage_entry(state, &stage.stage_id);
-    let no_cost = get_i64_in(&entry, "noCostCnt") == 1;
+    let entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
+    let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0) == 1;
     let in_year5_chapter = stage.zone_id == year5::ZONE_ID;
     // EP14 再战激励只在未通关时标记保护，仍在开战时扣除理智。
     let in_ap_protect_period = ap_protect_period(package, &stage.zone_id, now)
-        && (!in_year5_chapter || get_i64_in(&entry, "state") < 2);
+        && (!in_year5_chapter || entry.get(DungeonStageField::State).unwrap_or(0) < 2);
     let mainss = crate::mainss::is_stage(package, &stage.stage_id);
     let full_first_fail_refund = mainss && in_ap_protect_period
-        && get_i64_in(&entry, "state") < 2;
+        && entry.get(DungeonStageField::State).unwrap_or(0) < 2;
     let ap_protected = no_cost
         || (in_ap_protect_period && !in_year5_chapter && !mainss)
         || stage.ap_cost == 0
@@ -2249,16 +2188,16 @@ fn battle_finish_checked(
     };
     // —— 演习：只把关卡 state 0 → 1，不发奖、不返理智 ——
     if is_practice {
-        let mut entry = read_stage_entry(state, &stage.stage_id);
-        let state_before = get_i64_in(&entry, "state");
+        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
+        let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
         if state_before == 0 {
-            set_i64_in(&mut entry, "state", FAIL_STATE);
+            entry.set(DungeonStageField::State, FAIL_STATE);
             outcome.state_after = FAIL_STATE;
         } else {
             outcome.state_after = state_before;
         }
         outcome.changed = true;
-        write_stage_entry(state, &stage.stage_id, &entry)?;
+        state.put_dungeon_stage_entry(entry)?;
         // 演习同样推进任务事件（参考实现 CompleteStage/CompleteStageAnyType 不受 isPractice 门控）。
         if complete_state >= 2 {
             crate::mission::on_battle_finish(
@@ -2358,23 +2297,23 @@ fn battle_finish_checked(
             .unwrap_or_default();
         let mut wrote_dex = false;
         {
-            let mut entry = read_stage_entry(state, &stage.stage_id);
-            let state_before = get_i64_in(&entry, "state");
+            let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
+            let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
             if state_before == 0 {
-                set_i64_in(&mut entry, "state", FAIL_STATE);
+                entry.set(DungeonStageField::State, FAIL_STATE);
                 outcome.state_after = FAIL_STATE;
                 wrote_dex = true;
             } else {
                 outcome.state_after = state_before;
             }
-            let no_cost = get_i64_in(&entry, "noCostCnt");
+            let no_cost = entry.get(DungeonStageField::NoCostCount).unwrap_or(0);
             if no_cost > 0 && !continuous && multiple.is_none() {
                 refund = stage.ap_cost;
                 let next = no_cost - 1;
-                set_i64_in(&mut entry, "noCostCnt", next);
+                entry.set(DungeonStageField::NoCostCount, next);
                 outcome.no_cost_cnt = Some(next);
             }
-            write_stage_entry(state, &stage.stage_id, &entry)?;
+            state.put_dungeon_stage_entry(entry)?;
         }
         if !wrote_dex {
             enemy_keys.clear();
@@ -2472,8 +2411,8 @@ fn battle_finish_checked(
         crate::mission::main_buff::battle_bonus(state, package, started_at, &stage)
     };
     let state_before = {
-        let mut entry = read_stage_entry(state, &stage.stage_id);
-        let state_before = get_i64_in(&entry, "state");
+        let mut entry = state.dungeon_stage_entry_with_defaults(&stage.stage_id);
+        let state_before = entry.get(DungeonStageField::State).unwrap_or(0);
         let first_clear = state_before != COMPLETE_STATE && victory_state == COMPLETE_STATE;
         outcome.first_clear = first_clear;
         // 已 COMPLETE 的关卡不再回退（重复通关只更新通关次数，不改档位）。
@@ -2483,14 +2422,14 @@ fn battle_finish_checked(
             state_before
         };
         outcome.state_after = state_after;
-        set_i64_in(&mut entry, "state", state_after);
+        entry.set(DungeonStageField::State, state_after);
         // 通关次数只按合法档位（PASS=2 / COMPLETE=3）累加；非法 completeState 不推进任何计数。
         if complete_state == 2 || complete_state == COMPLETE_STATE {
-            let times = get_i64_in(&entry, "completeTimes").saturating_add(runs);
-            set_i64_in(&mut entry, "completeTimes", times);
+            let times = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0).saturating_add(runs);
+            entry.set(DungeonStageField::CompleteTimes, times);
             outcome.complete_times_delta = runs;
         }
-        write_stage_entry(state, &stage.stage_id, &entry)?;
+        state.put_dungeon_stage_entry(entry)?;
         state_before
     };
     if complete_state >= 2 || campaign_entry {

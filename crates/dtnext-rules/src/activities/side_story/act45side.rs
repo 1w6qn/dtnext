@@ -119,7 +119,7 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                 battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
             })
         {
-            state.set_value(&path, battle::default_stage_state(stage_id))?;
+            state.seed_dungeon_stage(stage_id)?;
         }
     }
     Ok(())

@@ -2,7 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use crate::battle::{default_stage_state, STAGE_TABLE};
+use crate::battle::{STAGE_TABLE};
 use crate::item::ITEM_TYPE_ENUM;
 use crate::RuleError;
 
@@ -135,10 +135,7 @@ impl UnlockReceipt {
         }
         if !unlocked(state, &self.stage_id) {
             state.inventory_set(WARRANT_ID, self.warrants_left)?;
-            state.set_value(
-                &["dungeon", "stages", &self.stage_id],
-                default_stage_state(&self.stage_id),
-            )?;
+            state.seed_dungeon_stage(&self.stage_id)?;
         }
         Ok(())
     }

@@ -134,7 +134,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             if !state.contains(&path) && stage_open(package, stage, now) {
                 if let Some(config) = battle::resolve_stage(package, stage) {
                     if battle::stage_conditions_satisfied(state, &config.unlock_conditions) {
-                        state.set_value(&path, battle::default_stage_state(stage))?;
+                        state.seed_dungeon_stage(stage)?;
                     }
                 }
             }

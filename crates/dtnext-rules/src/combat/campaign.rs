@@ -4,7 +4,7 @@
 //! 提供理智返还和收益；训练场景不产出合成玉。
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::grant::{grant_rewards, RewardBundle};
@@ -479,14 +479,9 @@ fn seed_unlocked_campaigns(
         {
             continue;
         }
-        // 与 battle::default_stage_state 一致，只补缺失图，不覆盖旧进度或战斗计数。
-        changed |= state.set_value(
-            &["dungeon", "stages", &stage_id],
-            json!({
-                "stageId": stage_id, "practiceTimes": 0, "completeTimes": 0, "startTimes": 0,
-                "state": 0, "hasBattleReplay": 0, "noCostCnt": 0,
-            }),
-        )?;
+        let mut entry = DungeonStageEntry::new(&stage_id);
+        entry.set(DungeonStageField::NoCostCount, 0);
+        changed |= state.put_dungeon_stage_entry(entry)?;
     }
     Ok(changed)
 }

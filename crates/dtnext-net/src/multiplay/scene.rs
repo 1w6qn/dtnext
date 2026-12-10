@@ -5,6 +5,7 @@ use std::io;
 use std::time::Duration;
 
 use dtnext_match::{battle::Finish, Battle, SCENE_TIME};
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::{
@@ -17,8 +18,9 @@ const MAX_HISTORY: usize = 1024 * 1024;
 const HISTORY_BATCH: usize = 96 * 1024;
 const MAX_PENDING_ACTIONS: usize = 256;
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 struct SceneMember {
+    #[serde(skip)]
     seat: Option<Seat>,
     actions: Vec<Vec<u8>>,
 }
@@ -29,18 +31,46 @@ impl SceneMember {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 pub(super) struct Scene {
     pub id: String,
     players: BTreeMap<String, SceneMember>,
+    #[serde(skip, default = "Instant::now")]
     next_step: Instant,
+    #[serde(with = "history_codec")]
     history: Vec<Frame>,
     history_bytes: usize,
     checks: BTreeMap<i32, (String, u32, i32)>,
+    #[serde(with = "dtnext_match::time_codec::pause")]
     pause_request: Option<(String, Instant)>,
     paused: bool,
 }
 
 impl Scene {
+    pub fn validate_checkpoint(&self, battle: &Battle) -> anyhow::Result<()> {
+        anyhow::ensure!(self.id == battle.id(), "invalid Multiplay scene identity");
+        anyhow::ensure!(
+            self.players.keys().eq(battle.members().keys()),
+            "invalid Multiplay scene participants"
+        );
+        anyhow::ensure!(
+            self.history
+                .iter()
+                .map(|frame| frame.body.len())
+                .sum::<usize>()
+                == self.history_bytes
+                && self.history_bytes <= MAX_HISTORY,
+            "invalid Multiplay frame history"
+        );
+        anyhow::ensure!(
+            self.players
+                .values()
+                .all(|player| player.actions.len() <= MAX_PENDING_ACTIONS)
+                && self.checks.len() <= 1024,
+            "invalid Multiplay lockstep queue"
+        );
+        Ok(())
+    }
     pub fn new(battle: &Battle) -> Self {
         Self {
             id: battle.id().to_owned(),
@@ -279,10 +309,11 @@ impl Scene {
             -1
         };
         let frame = wire::step(index, STEP_MS, check, 0, &actions)?;
-        self.history_bytes += frame.body.len();
-        if self.history_bytes > MAX_HISTORY {
+        let next_bytes = self.history_bytes + frame.body.len();
+        if next_bytes > MAX_HISTORY {
             return Err(wire::invalid());
         }
+        self.history_bytes = next_bytes;
         self.broadcast(frame.clone());
         self.history.push(frame);
         Ok(())
@@ -354,4 +385,28 @@ impl Scene {
 
 fn wire_time(timestamp: i64) -> i32 {
     timestamp.clamp(0, i64::from(i32::MAX)) as i32
+}
+
+mod history_codec {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(frames: &[Frame], s: S) -> Result<S::Ok, S::Error> {
+        frames
+            .iter()
+            .map(|frame| (frame.message_id, STANDARD.encode(&frame.body)))
+            .collect::<Vec<_>>()
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Frame>, D::Error> {
+        Vec::<(u32, String)>::deserialize(d)?
+            .into_iter()
+            .map(|(message_id, encoded)| {
+                let body = STANDARD.decode(encoded).map_err(serde::de::Error::custom)?;
+                Ok(Frame { message_id, body })
+            })
+            .collect()
+    }
 }

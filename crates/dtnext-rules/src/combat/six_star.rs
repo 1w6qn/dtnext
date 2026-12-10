@@ -297,10 +297,7 @@ pub fn confirm_six_star_reward(
                     !id.is_empty() && package.record(STAGE_TABLE, STAGES_CONTAINER, id).is_some()
                 }).ok_or_else(invalid)?;
                 if !prepared.contains(&["dungeon", "stages", stage_id]) {
-                    prepared.set_value(
-                        &["dungeon", "stages", stage_id],
-                        crate::battle::default_stage_state(stage_id),
-                    )?;
+                    prepared.seed_dungeon_stage(stage_id)?;
                 }
             }
             _ => return Err(invalid()),

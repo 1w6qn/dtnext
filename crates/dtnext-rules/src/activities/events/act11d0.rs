@@ -113,7 +113,7 @@ pub(crate) fn seed_stage_entries(
         }
         if let Some(stage) = crate::battle::resolve_stage_at(package, id, now) {
             if crate::battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                state.set_value(&path, crate::battle::default_stage_state(id))?;
+                state.seed_dungeon_stage(id)?;
             }
         }
     }

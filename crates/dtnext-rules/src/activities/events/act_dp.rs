@@ -1,14 +1,13 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{List, Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::battle::{
-    STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, StandardBattleStage, default_stage_state,
-    read_stage_entry, resolve_stage_at,
-    stage_conditions_satisfied, write_stage_entry,
+    STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, StandardBattleStage, resolve_stage_at,
+    stage_conditions_satisfied,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
@@ -201,7 +200,7 @@ fn unlock_stages(
             let path = ["dungeon", "stages", stage];
             if !state.contains(&path) && open_stage(state, package, activity, stage, now).is_some()
             {
-                state.set_value(&path, default_stage_state(stage))?;
+                state.seed_dungeon_stage(stage)?;
                 unlocked.push(stage.to_owned());
             }
         }
@@ -298,9 +297,10 @@ pub fn start(
     };
     initialize(state, activity.id)?;
     unlock_stages(state, package, &activity, now)?;
-    let mut stage = read_stage_entry(state, stage_id);
-    stage["startTimes"] = json!(stage["startTimes"].as_i64().unwrap_or(0).saturating_add(1));
-    write_stage_entry(state, stage_id, &stage)?;
+    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id);
+    let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
+    stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
+    state.put_dungeon_stage_entry(stage)?;
     ext_set(state, PENDING, encode(&battle)?)?;
     Ok(())
 }
@@ -500,18 +500,14 @@ pub fn finish(
         activity_id: activity.id.to_owned(),
         ..Finish::default()
     };
-    let mut entry = read_stage_entry(state, &battle.stage_id);
-    let previous = entry["state"].as_i64().unwrap_or(0);
-    entry["state"] = json!(previous.max(rank));
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage_id);
+    let previous = entry.get(DungeonStageField::State).unwrap_or(0);
+    entry.set(DungeonStageField::State, previous.max(rank));
     if rank >= 2 {
-        entry["completeTimes"] = json!(
-            entry["completeTimes"]
-                .as_i64()
-                .unwrap_or(0)
-                .saturating_add(1)
-        );
+        let count = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0);
+        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
     }
-    write_stage_entry(state, &battle.stage_id, &entry)?;
+    state.put_dungeon_stage_entry(entry)?;
     merge_activity_battle_stats(&mut report, Some(request.battle_data));
     let (_, _, kills) = report_fields(&report);
     let stats = &report["battleData"]["stats"];

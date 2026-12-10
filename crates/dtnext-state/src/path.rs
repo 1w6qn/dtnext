@@ -7,16 +7,21 @@ use crate::{DeletedValue, Partition, PlayerState, Raw, EXT_PARTITION};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
+fn ensure_unowned_write(path: &[&str]) -> Result<()> {
+    crate::economy::ensure_unowned_write(path)?;
+    crate::dungeon::ensure_unowned_write(path)
+}
+
 impl PlayerState {
     /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
     pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
-        crate::economy::ensure_unowned_write(path)?;
+        ensure_unowned_write(path)?;
         self.remove_value_inner(path, false)
     }
 
     /// 删除一条状态路径并把删除投影到下一次 delta 的 `deleted` 段。
     pub fn remove_value_with_delta(&mut self, path: &[&str]) -> Result<bool> {
-        crate::economy::ensure_unowned_write(path)?;
+        ensure_unowned_write(path)?;
         self.remove_value_inner(path, true)
     }
 
@@ -194,13 +199,13 @@ impl PlayerState {
 
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
-        crate::economy::ensure_unowned_write(path)?;
+        ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_json(&value))
     }
 
     /// 写一个浮点标量（不构造 serde_json::Value；浮点以 Val::Float 存储）。
     pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
-        crate::economy::ensure_unowned_write(path)?;
+        ensure_unowned_write(path)?;
         self.set_leaf(path, Val::from_f64(value))
     }
 

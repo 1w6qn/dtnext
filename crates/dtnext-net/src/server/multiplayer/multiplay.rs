@@ -1,18 +1,29 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{Handler, request};
 use dtnext_clock::Clock;
+use dtnext_contract::{request, Handler};
 use dtnext_rules::multiplay::Action;
 use dtnext_shard::{ShardRequest, ShardResult};
 use http_body_util::Full;
 use hyper::Response;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 use crate::server::{bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
 
+use crate::multiplay::AuthorityRequest;
 type HttpResponse = Response<Full<Bytes>>;
+
+async fn authority(
+    gateway: &crate::multiplay::Gateway,
+    request: AuthorityRequest,
+) -> Result<Value, HttpResponse> {
+    gateway
+        .call(request)
+        .await
+        .map_err(|_| service_unavailable())
+}
 
 pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
@@ -126,8 +137,23 @@ pub(in crate::server) async fn dispatch(
         Handler::MultiplayBattleStart => {
             let request = parse!(Act17D1BattleStartRequest);
             let mut args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-            if let Some(battle) = gateway.start_battle(uid, &request.activity_id, &request.scene_id)
+            let battle = match authority(
+                gateway,
+                AuthorityRequest::Battle {
+                    uid: uid.to_owned(),
+                    activity: request.activity_id,
+                    scene: request.scene_id,
+                },
+            )
+            .await
             {
+                Ok(value) => serde_json::from_value::<Option<crate::multiplay::BattleStart>>(value),
+                Err(response) => return Ok(response),
+            };
+            let Ok(battle) = battle else {
+                return Ok(service_unavailable());
+            };
+            if let Some(battle) = battle {
                 args["sceneId"] = json!(battle.scene_id);
                 args["stageId"] = json!(battle.stage_id);
                 args["partnerUid"] = json!(battle.partner_uid);
@@ -277,26 +303,42 @@ async fn admission(
                 Action::CreateTeam => {
                     let stage = args["stageId"].as_str().unwrap_or_default();
                     if stage_eligible(&eligible[stage]) {
-                        gateway.create(
-                            uid,
-                            activity,
-                            address,
-                            profile,
-                            stage,
-                            args["pos"].as_i64().unwrap_or_default() as i32,
-                            args["isPublic"].as_i64() == Some(1),
+                        match authority(
+                            gateway,
+                            AuthorityRequest::Create {
+                                uid: uid.to_owned(),
+                                activity: activity.to_owned(),
+                                address,
+                                profile,
+                                stage: stage.to_owned(),
+                                position: args["pos"].as_i64().unwrap_or_default() as i32,
+                                public: args["isPublic"].as_i64() == Some(1),
+                            },
                         )
+                        .await
+                        {
+                            Ok(packet) => packet,
+                            Err(response) => return response,
+                        }
                     } else {
                         json!({"result": 3, "team": null})
                     }
                 }
-                Action::JoinTeam => gateway.join(
-                    uid,
-                    activity,
-                    args["teamId"].as_str().unwrap_or_default(),
-                    profile,
-                    &eligible,
-                ),
+                Action::JoinTeam => match authority(
+                    gateway,
+                    AuthorityRequest::Join {
+                        uid: uid.to_owned(),
+                        activity: activity.to_owned(),
+                        team: args["teamId"].as_str().unwrap_or_default().to_owned(),
+                        profile,
+                        eligible,
+                    },
+                )
+                .await
+                {
+                    Ok(packet) => packet,
+                    Err(response) => return response,
+                },
                 Action::StartMatch => {
                     let pairs: Vec<_> = args["matchPairList"]
                         .as_array()
@@ -313,7 +355,21 @@ async fn admission(
                     if pairs.is_empty() {
                         json!({"result": 3})
                     } else {
-                        gateway.queue(uid, activity, address, profile, &Value::Array(pairs))
+                        match authority(
+                            gateway,
+                            AuthorityRequest::Queue {
+                                uid: uid.to_owned(),
+                                activity: activity.to_owned(),
+                                address,
+                                profile,
+                                pairs: Value::Array(pairs),
+                            },
+                        )
+                        .await
+                        {
+                            Ok(packet) => packet,
+                            Err(response) => return response,
+                        }
                     }
                 }
                 _ => return bad_request(),
@@ -352,7 +408,18 @@ async fn lobby_status(
     let gateway = state.multiplay();
     if matches!(action, Action::GetFriendTeamList) {
         let friend_ids = state.social().read(|social| social.friend_ids(uid));
-        return value_response(json!({"list": gateway.friend_teams(activity, &friend_ids)}));
+        return match authority(
+            gateway,
+            AuthorityRequest::Friends {
+                activity: activity.to_owned(),
+                friends: friend_ids,
+            },
+        )
+        .await
+        {
+            Ok(list) => value_response(json!({"list": list})),
+            Err(response) => response,
+        };
     }
     if let Some(result) = fields
         .get("result")
@@ -361,7 +428,19 @@ async fn lobby_status(
     {
         return value_response(json!({"result": result, "team": null}));
     }
-    value_response(gateway.query(uid, activity, args["needLeave"].as_i64() == Some(1)))
+    match authority(
+        gateway,
+        AuthorityRequest::Query {
+            uid: uid.to_owned(),
+            activity: activity.to_owned(),
+            leave: args["needLeave"].as_i64() == Some(1),
+        },
+    )
+    .await
+    {
+        Ok(packet) => value_response(packet),
+        Err(response) => response,
+    }
 }
 
 async fn status(

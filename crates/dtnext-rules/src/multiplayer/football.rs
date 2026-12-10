@@ -6,7 +6,7 @@ pub(crate) mod training;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -111,7 +111,7 @@ fn unlock_stages(
             if state.get(&path).is_none_or(|value| value.is_null())
                 && stage_open(state, package, id, now)
             {
-                state.set_value(&path, battle::default_stage_state(id))?;
+                state.seed_dungeon_stage(id)?;
                 unlocked.push(id.to_owned());
             }
         }
@@ -167,9 +167,10 @@ pub fn start(
     initialize(state, &cup)?;
     unlock_stages(state, package, &cup, now)?;
     training::refresh(state, package, &cup)?;
-    let mut stage = battle::read_stage_entry(state, stage_id);
-    stage["startTimes"] = json!(integer(&stage["startTimes"]).unwrap_or(0).saturating_add(1));
-    battle::write_stage_entry(state, stage_id, &stage)?;
+    let mut stage = state.dungeon_stage_entry_with_defaults(stage_id);
+    let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
+    stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
+    state.put_dungeon_stage_entry(stage)?;
     ext_set(state, &[EXT, activity_id, "pending"], encode(&battle)?)?;
     Ok(())
 }
@@ -265,12 +266,12 @@ pub fn finish(
             score.net() > 0
         };
 
-    let mut entry = battle::read_stage_entry(state, &battle.stage);
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage);
     let score_path = ["activity", TYPE, activity_id, "stage", &battle.stage];
     let previous = state
         .get(&score_path)
         .and_then(|value| serde_json::from_value::<Score>(value).ok());
-    let previous_state = integer(&entry["state"]).unwrap_or(0);
+    let previous_state = entry.get(DungeonStageField::State).unwrap_or(0);
     let first =
         clear && previous_state < 2 && previous.as_ref().is_none_or(|score| score.net() <= 0);
     let new_record = !aborted
@@ -318,13 +319,12 @@ pub fn finish(
         state.set_i64(&point_path, milestone_before + milestone_add)?;
     }
     if clear {
-        entry["completeTimes"] = json!(integer(&entry["completeTimes"])
-            .unwrap_or(0)
-            .saturating_add(1));
+        let count = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0);
+        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
     }
     let stage_state = if clear { COMPLETE_STATE } else { FAIL_STATE };
-    entry["state"] = json!(previous_state.max(stage_state));
-    battle::write_stage_entry(state, &battle.stage, &entry)?;
+    entry.set(DungeonStageField::State, previous_state.max(stage_state));
+    state.put_dungeon_stage_entry(entry)?;
     let unlock_stages = unlock_stages(state, package, &cup, now)?;
     let trap_unlocks = training::refresh(state, package, &cup)?;
     let mut medals = medal_progress::record_battle_stats(

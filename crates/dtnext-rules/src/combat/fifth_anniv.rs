@@ -233,7 +233,7 @@ fn refresh_hidden_story(
     progress.entry("rts").or_insert(json!(-1));
     state.set_value(EG6_PATH, Value::Object(progress))?;
     if (ready || unlocked > 0) && !state.contains(&stage_path) {
-        state.set_value(&stage_path, crate::battle::default_stage_state(EG6))?;
+        state.seed_dungeon_stage(EG6)?;
     }
     Ok(())
 }

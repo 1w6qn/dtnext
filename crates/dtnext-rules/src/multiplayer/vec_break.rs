@@ -4,13 +4,13 @@ mod squad;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use self::content::{find_season, seasons, Season, StageKind};
 use crate::battle::{
-    default_stage_state, resolve_stage_at,
+    resolve_stage_at,
     stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -319,7 +319,7 @@ fn update_available_stages(
     for &(id, kind) in &season.stages {
         let path = ["dungeon", "stages", id];
         if state.get(&path).is_none() && stage_open(state, package, season, node, id, kind, now) {
-            state.set_value(&path, default_stage_state(id))?;
+            state.seed_dungeon_stage(id)?;
             unlocked.push(id.to_owned());
         }
     }
@@ -518,12 +518,11 @@ pub fn start_battle(
         assist_char,
         buffs,
     };
-    let path = ["dungeon", "stages", request.stage_id];
     let mut stage = state
-        .get(&path)
-        .unwrap_or_else(|| default_stage_state(request.stage_id));
-    stage["startTimes"] = json!(stat_number(stage.get("startTimes")).saturating_add(1));
-    state.set_value(&path, stage)?;
+        .dungeon_stage_entry(request.stage_id)?
+        .unwrap_or_else(|| DungeonStageEntry::new(request.stage_id));
+    stage.set(DungeonStageField::StartTimes, stat_number(stage.field_value(DungeonStageField::StartTimes)).saturating_add(1));
+    state.put_dungeon_stage_entry(stage)?;
     ext_set(
         state,
         &[EXT, "pending"],
@@ -722,17 +721,16 @@ pub fn finish_battle(
     {
         return Ok(outcome);
     }
-    let path = ["dungeon", "stages", battle.stage_id.as_str()];
     let mut stage = state
-        .get(&path)
-        .unwrap_or_else(|| default_stage_state(&battle.stage_id));
-    let previous = stat_number(stage.get("state"));
+        .dungeon_stage_entry(&battle.stage_id)?
+        .unwrap_or_else(|| DungeonStageEntry::new(&battle.stage_id));
+    let previous = stat_number(stage.field_value(DungeonStageField::State));
     let clear = rank >= 2;
-    stage["state"] = json!(previous.max(rank));
+    stage.set(DungeonStageField::State, previous.max(rank));
     if clear {
         let first = previous < 2
             && stat_number(node["defendStages"][&battle.stage_id].get("recvNormal")) == 0;
-        stage["completeTimes"] = json!(stat_number(stage.get("completeTimes")).saturating_add(1));
+        stage.set(DungeonStageField::CompleteTimes, stat_number(stage.field_value(DungeonStageField::CompleteTimes)).saturating_add(1));
         let (points, timed) = season.points(&battle.stage_id, first, now);
         let cap = season
             .milestones(package)
@@ -780,7 +778,7 @@ pub fn finish_battle(
             StageKind::Hard => {}
         }
     }
-    state.set_value(&path, stage)?;
+    state.put_dungeon_stage_entry(stage)?;
     ext_remove(state, &[EXT, "pending"])?;
     outcome.accepted = true;
     outcome.fin_ts = now;

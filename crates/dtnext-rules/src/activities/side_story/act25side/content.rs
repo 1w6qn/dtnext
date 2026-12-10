@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::RuleError;
-use crate::battle::{self, COMPLETE_STATE, StandardBattleStage};
+use crate::battle::{COMPLETE_STATE, StandardBattleStage};
 use crate::grant::RewardBundle;
 
 pub const ORIGINAL: &str = "act25side";
@@ -157,7 +157,7 @@ pub fn unlock_fog(
         return Err(RuleError::bad_request("特殊作战许可不足"));
     }
     state.inventory_set(item, balance - cost)?;
-    state.set_value(&path, battle::default_stage_state(stage))?;
+    state.seed_dungeon_stage(stage)?;
     Ok(())
 }
 

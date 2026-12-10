@@ -17,7 +17,7 @@ mod delta;
 mod dungeon;
 mod economy;
 
-pub use dungeon::DungeonStageField;
+pub use dungeon::{DungeonStageEntry, DungeonStageField};
 pub use economy::WalletCurrency;
 mod path;
 mod slots;

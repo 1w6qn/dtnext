@@ -355,7 +355,7 @@ pub fn refresh_compiled(
             }
             if let Some((stage, _)) = battle::resolve_player_stage_at(state, package, id, now) {
                 if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                    state.set_value(&path, battle::default_stage_state(id))?;
+                    state.seed_dungeon_stage(id)?;
                 }
             }
         }

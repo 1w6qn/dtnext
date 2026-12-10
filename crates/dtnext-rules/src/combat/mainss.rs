@@ -384,7 +384,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             && stage_open(package, stage, now) == Some(true)
             && player_stage_open(state, package, stage, now)
         {
-            state.set_value(&path, crate::battle::default_stage_state(stage))?;
+            state.seed_dungeon_stage(stage)?;
         }
         for &special in chapter.special_stories {
             let path = ["dungeon", "cowLevel", special];

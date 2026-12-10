@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::Instant;
 
+const CHECKPOINT: &str = "multiplay-authority-v1:checkpoint";
+pub const MAX_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
 const PREFIX: &str = "multiplay-outcome-v1:";
 const MAX_OUTCOMES: usize = 4096;
 const RETRY: Duration = Duration::from_secs(3);
@@ -115,18 +117,6 @@ pub struct Delivery {
     pub args: Value,
     key: String,
     attempt: u64,
-    store: Option<Arc<AuxStore>>,
-}
-
-impl Delivery {
-    /// Only call after the player shard confirms its durable receipt. A lost
-    /// response leaves this row intact; a retry uses exactly the same outcome.
-    pub fn acknowledge(&self) -> Result<()> {
-        if let Some(store) = &self.store {
-            store.aux_remove_durable(&self.key)?;
-        }
-        Ok(())
-    }
 }
 
 pub enum Work {
@@ -182,6 +172,43 @@ impl Outbox {
         })
     }
 
+    pub(crate) fn has_store(&self) -> bool {
+        self.store.is_some()
+    }
+
+    pub(crate) fn load_checkpoint(&self) -> Result<Option<Vec<u8>>> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        let bytes = store.aux_get(CHECKPOINT)?;
+        ensure!(
+            bytes
+                .as_ref()
+                .is_none_or(|row| row.len() <= MAX_CHECKPOINT_BYTES),
+            "Multiplay checkpoint size exceeds limit"
+        );
+        Ok(bytes)
+    }
+
+    // Advance the durable room state and remove a confirmed outbox row in
+    // one transaction. Recovery cannot forget which player already applied.
+    pub(crate) fn save_checkpoint(
+        &self,
+        bytes: Vec<u8>,
+        completed: Option<&Delivery>,
+    ) -> Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        ensure!(
+            bytes.len() <= MAX_CHECKPOINT_BYTES,
+            "Multiplay checkpoint size exceeds limit"
+        );
+        let removals = completed
+            .map(|row| vec![row.key.clone()])
+            .unwrap_or_default();
+        store.aux_apply_durable(&[(CHECKPOINT.to_owned(), bytes)], &removals)
+    }
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
@@ -281,7 +308,6 @@ impl Outbox {
                 args: row.record.args.clone(),
                 key: key.clone(),
                 attempt: self.next_attempt,
-                store: self.store.clone(),
             }));
         }
         work

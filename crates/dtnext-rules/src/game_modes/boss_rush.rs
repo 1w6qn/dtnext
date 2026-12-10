@@ -3,14 +3,13 @@ mod content;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use self::content::{rows, season, seasons, strings, wave_rewards, Season};
 use crate::battle::{
-    default_stage_state, read_stage_entry,
-    resolve_stage_at, stage_conditions_satisfied, write_stage_entry, STAGE_TABLE,
+    resolve_stage_at, stage_conditions_satisfied, STAGE_TABLE,
     STAGE_VALID_INFO_CONTAINER,
 };
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -214,7 +213,7 @@ fn unlock_stages(
         for stage in season.stage_ids() {
             let path = ["dungeon", "stages", stage];
             if state.get(&path).is_none() && stage_open(state, package, season, stage, now) {
-                state.set_value(&path, default_stage_state(stage))?;
+                state.seed_dungeon_stage(stage)?;
                 stages.push(stage.to_owned());
             }
         }
@@ -414,9 +413,9 @@ pub fn start(
         started_at: now,
         login_time: login_time_of(state),
     };
-    let mut entry = read_stage_entry(state, request.stage_id);
-    entry["startTimes"] = json!(stat_number(entry.get("startTimes")).saturating_add(1));
-    write_stage_entry(state, request.stage_id, &entry)?;
+    let mut entry = state.dungeon_stage_entry_with_defaults(request.stage_id);
+    entry.set(DungeonStageField::StartTimes, stat_number(entry.field_value(DungeonStageField::StartTimes)).saturating_add(1));
+    state.put_dungeon_stage_entry(entry)?;
     ext_set(
         state,
         PENDING,
@@ -473,8 +472,8 @@ pub fn finish(
     // 通关由战斗结果确认，最终波次未切换到奖励阶段时可能缺少波次统计。
     let wave = if clear { max_wave } else { recorded_wave };
 
-    let mut entry = read_stage_entry(state, &battle.stage);
-    let previous = stat_number(entry.get("state"));
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage);
+    let previous = stat_number(entry.field_value(DungeonStageField::State));
     let first = clear && previous < 2;
     let mut rewards = Vec::new();
     let mut first_rewards = Vec::new();
@@ -487,11 +486,11 @@ pub fn finish(
     let mut outcome = grant_battle_rewards(state, package, &season, now, rewards, first_rewards)?;
     outcome.accepted = true;
     outcome.wave = wave;
-    entry["state"] = json!(rank.max(previous));
+    entry.set(DungeonStageField::State, rank.max(previous));
     if clear {
-        entry["completeTimes"] = json!(stat_number(entry.get("completeTimes")).saturating_add(1));
+        entry.set(DungeonStageField::CompleteTimes, stat_number(entry.field_value(DungeonStageField::CompleteTimes)).saturating_add(1));
     }
-    write_stage_entry(state, &battle.stage, &entry)?;
+    state.put_dungeon_stage_entry(entry)?;
     if previous < 2 {
         let enemies: Vec<_> = stats["enemyList"]
             .as_object()

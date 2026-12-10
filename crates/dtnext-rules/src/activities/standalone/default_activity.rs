@@ -134,7 +134,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if playing(package, now) {
         let stages: Vec<_> = seedable_stages(state, package, now).collect();
         for id in stages {
-            battle::write_stage_entry(state, id, &battle::default_stage_state(id))?;
+            state.seed_dungeon_stage(id)?;
         }
     }
     Ok(())

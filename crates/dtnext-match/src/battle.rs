@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::{ensure, Result};
 use dtnext_rules::multiplay::{BattleCounters, Floor, Squad, ID};
 use rand::{rngs::OsRng, RngCore};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::Instant;
 
@@ -14,7 +15,7 @@ pub const SCENE_TIME: Duration = Duration::from_secs(900);
 const LOAD_TIME: Duration = Duration::from_secs(60);
 const SETTLE_TIME: Duration = Duration::from_secs(90);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Settlement {
     pub result: i32,
     pub checksum: u32,
@@ -23,7 +24,7 @@ pub struct Settlement {
     pub battle_stats: Value,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct BattleStart {
     pub scene_id: String,
     pub stage_id: String,
@@ -31,10 +32,12 @@ pub struct BattleStart {
     pub started_at: i64,
 }
 
+#[derive(Deserialize, Serialize)]
 pub struct Member {
     token: String,
     position: i32,
     squad: Squad,
+    #[serde(skip)]
     connection: Option<u64>,
     ready: bool,
     withdrawn: bool,
@@ -56,7 +59,9 @@ impl Member {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 struct End {
+    #[serde(with = "crate::time_codec")]
     when: Instant,
     timestamp: i64,
     reason: u32,
@@ -64,17 +69,21 @@ struct End {
 
 /// Authority for one shared scene. Rejoin tokens, connection generations,
 /// readiness, withdrawal and report agreement do not depend on TCP bindings.
+#[derive(Deserialize, Serialize)]
 pub struct Battle {
     id: String,
     stage: String,
     seed: i32,
     players: BTreeMap<String, Member>,
+    #[serde(with = "crate::time_codec")]
     created: Instant,
     created_at: i64,
     started_at: Option<i64>,
+    #[serde(with = "crate::time_codec::option")]
     settling: Option<Instant>,
     ended: Option<End>,
     matched: bool,
+    #[serde(skip)]
     enqueued: bool,
     attached: bool,
     stored: BTreeSet<String>,
@@ -408,6 +417,68 @@ impl Battles {
         })
     }
 
+    pub fn checkpoint_enabled(&self) -> bool {
+        self.outbox.has_store()
+    }
+
+    pub fn load_checkpoint(&self) -> Result<Option<Vec<u8>>> {
+        self.outbox.load_checkpoint()
+    }
+
+    pub fn save_checkpoint(&self, bytes: Vec<u8>, completed: Option<&Delivery>) -> Result<()> {
+        self.outbox.save_checkpoint(bytes, completed)
+    }
+
+    pub fn scenes(&self) -> &BTreeMap<String, Battle> {
+        &self.scenes
+    }
+
+    pub fn restore_scenes(&mut self, scenes: BTreeMap<String, Battle>) -> Result<()> {
+        ensure!(
+            scenes.len() <= 4096,
+            "too many Multiplay scenes in checkpoint"
+        );
+        let mut live = BTreeSet::new();
+        for (id, battle) in &scenes {
+            ensure!(
+                id == &battle.id && id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+                "invalid Multiplay scene identity"
+            );
+            ensure!(
+                battle.players.len() == 2
+                    && battle
+                        .players
+                        .keys()
+                        .all(|uid| !uid.is_empty() && uid.len() <= 256),
+                "invalid Multiplay participants"
+            );
+            ensure!(
+                battle
+                    .stored
+                    .iter()
+                    .all(|uid| battle.players.contains_key(uid)),
+                "invalid Multiplay settlement receipt"
+            );
+            ensure!(
+                !battle.ended()
+                    || battle.all_stored()
+                    || battle.frozen.as_ref().is_some_and(|rows| rows.len() == 2),
+                "missing sealed Multiplay outcomes"
+            );
+            if battle.attached {
+                ensure!(
+                    battle.players.keys().all(|uid| live.insert(uid)),
+                    "duplicate Multiplay scene participant"
+                );
+            }
+        }
+        self.scenes = scenes;
+        for battle in self.scenes.values_mut() {
+            // An already delivered detached scene is reclaimed next tick.
+            battle.enqueued = battle.all_stored();
+        }
+        Ok(())
+    }
     pub fn create(
         &mut self,
         stage: String,
@@ -471,10 +542,9 @@ impl Battles {
     pub fn work(&mut self, now: i64, limit: usize) -> Result<Vec<Work>> {
         for battle in self.scenes.values_mut() {
             battle.advance_time(now);
-            if battle.ended() && !battle.enqueued {
+            if battle.ended() && !battle.enqueued && !battle.all_stored() {
                 self.outbox.enqueue(&battle.id, battle.outcomes())?;
                 battle.enqueued = true;
-                battle.frozen = None;
             }
         }
         self.scenes.retain(|id, battle| {
@@ -487,11 +557,14 @@ impl Battles {
         self.outbox.prepared(preparation, success);
     }
 
-    pub fn delivered(&mut self, delivery: &Delivery, success: bool) {
+    pub fn delivered(&mut self, delivery: &Delivery, success: bool) -> bool {
         if self.outbox.delivered(delivery, success) {
             if let Some(battle) = self.scenes.get_mut(&delivery.scene) {
                 battle.stored.insert(delivery.uid.clone());
             }
+            true
+        } else {
+            false
         }
     }
 }

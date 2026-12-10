@@ -1,3 +1,5 @@
+mod authority;
+mod checkpoint;
 mod room;
 mod scene;
 mod wire;
@@ -23,12 +25,16 @@ use crate::{autochess::codec::Frame, ServerState};
 use room::{Room, Seat};
 use wire::Message;
 
+pub(crate) use authority::Request as AuthorityRequest;
+pub use authority::{read_authority_secret, run_authority};
 pub(crate) use dtnext_match::BattleStart;
 
 #[derive(Default)]
 struct Lobby {
     runtime: Service,
     rooms: BTreeMap<String, Room>,
+    digest: Option<[u8; 32]>,
+    fenced: bool,
 }
 
 impl Lobby {
@@ -62,6 +68,7 @@ impl Lobby {
 pub struct Gateway {
     address: Option<(u16, Option<String>)>,
     lobby: Mutex<Lobby>,
+    remote: Option<authority::Remote>,
 }
 
 impl Gateway {
@@ -75,6 +82,10 @@ impl Gateway {
     /// Configure only during server construction, before admitting connections.
     /// This opens an isolated versioned settlement journal, not a player save.
     pub fn with_outbox(mut self, path: Option<&Path>) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.remote.is_none(),
+            "cannot open a local Multiplay journal in external mode"
+        );
         let lobby = self
             .lobby
             .get_mut()
@@ -84,6 +95,7 @@ impl Gateway {
             "cannot replace an active Multiplay outbox"
         );
         lobby.runtime.battles = Service::open(path)?.battles;
+        checkpoint::restore(lobby)?;
         Ok(self)
     }
 
@@ -112,84 +124,123 @@ impl Gateway {
         self.lobby.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    pub(crate) fn create(
-        &self,
-        uid: &str,
-        activity: &str,
-        address: String,
-        profile: Value,
-        stage: &str,
-        position: i32,
-        public: bool,
-    ) -> Value {
-        let mut lobby = self.lobby();
-        let result = lobby
-            .runtime
-            .lobby
-            .create(uid, activity, address, profile, stage, position, public);
-        lobby.project_membership();
-        result
+    pub fn with_remote(mut self, endpoint: SocketAddr, secret: [u8; 32]) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            !self.lobby().runtime.battles.checkpoint_enabled(),
+            "Multiplay authority cannot be both local and external"
+        );
+        self.remote = Some(authority::Remote::new(endpoint, secret)?);
+        Ok(self)
     }
 
-    pub(crate) fn join(
-        &self,
-        uid: &str,
-        activity: &str,
-        team: &str,
-        profile: Value,
-        eligible: &Value,
-    ) -> Value {
-        let mut lobby = self.lobby();
-        let result = lobby
-            .runtime
-            .lobby
-            .join(uid, activity, team, profile, eligible);
-        lobby.project_membership();
-        result
-    }
-
-    pub(crate) fn queue(
-        &self,
-        uid: &str,
-        activity: &str,
-        address: String,
-        profile: Value,
-        pairs: &Value,
-    ) -> Value {
-        let mut lobby = self.lobby();
-        let result = lobby
-            .runtime
-            .lobby
-            .queue(uid, activity, address, profile, pairs);
-        lobby.project_membership();
-        result
-    }
-
-    pub(crate) fn query(&self, uid: &str, activity: &str, leave: bool) -> Value {
-        let mut lobby = self.lobby();
-        let result = lobby.runtime.lobby.query(uid, activity, leave);
-        lobby.project_membership();
-        // No scene is synchronously discarded here: tick releases the projection
-        // and freezes interruption receipts before reclaiming room state.
-        result
-    }
-
-    pub(crate) fn friend_teams(&self, activity: &str, friends: &[String]) -> Value {
-        self.lobby().runtime.lobby.friend_teams(activity, friends)
-    }
-
-    pub(crate) fn start_battle(
-        &self,
-        uid: &str,
-        activity: &str,
-        scene: &str,
-    ) -> Option<BattleStart> {
-        if activity != ID {
-            return None;
+    pub(crate) async fn call(&self, request: AuthorityRequest) -> io::Result<Value> {
+        if let Some(remote) = &self.remote {
+            return remote.call(request).await;
         }
-        self.lobby().runtime.battles.get(scene)?.start_for(uid)
+        self.dispatch(request)
     }
 
+    fn mutate<R>(
+        &self,
+        completed: Option<&Delivery>,
+        f: impl FnOnce(&mut Lobby) -> R,
+    ) -> io::Result<R> {
+        self.mutate_when(f, |_| completed)
+    }
+
+    fn mutate_when<'a, R>(
+        &self,
+        f: impl FnOnce(&mut Lobby) -> R,
+        completion: impl FnOnce(&R) -> Option<&'a Delivery>,
+    ) -> io::Result<R> {
+        let mut lobby = self.lobby();
+        if lobby.fenced {
+            return Err(io::Error::other("Multiplay authority is fenced"));
+        }
+        let persisted = lobby.runtime.battles.checkpoint_enabled();
+        let deferred = checkpoint::Deferred::begin(persisted);
+        let result = f(&mut lobby);
+        if persisted {
+            if let Err(error) = checkpoint::save(&mut lobby, completion(&result)) {
+                lobby.fenced = true;
+                tracing::error!(%error, "Multiplay authority fenced after failed checkpoint");
+                return Err(error);
+            }
+        }
+        deferred.publish();
+        Ok(result)
+    }
+
+    fn dispatch(&self, request: AuthorityRequest) -> io::Result<Value> {
+        use AuthorityRequest::*;
+        match request {
+            Friends { activity, friends } => {
+                let lobby = self.lobby();
+                if lobby.fenced {
+                    return Err(io::Error::other("Multiplay authority is fenced"));
+                }
+                Ok(lobby.runtime.lobby.friend_teams(&activity, &friends))
+            }
+            Battle {
+                uid,
+                activity,
+                scene,
+            } => {
+                let lobby = self.lobby();
+                if lobby.fenced {
+                    return Err(io::Error::other("Multiplay authority is fenced"));
+                }
+                let battle = if activity == ID {
+                    lobby
+                        .runtime
+                        .battles
+                        .get(&scene)
+                        .and_then(|b| b.start_for(&uid))
+                } else {
+                    None
+                };
+                serde_json::to_value(battle).map_err(io::Error::other)
+            }
+            request => self.mutate(None, |lobby| {
+                let runtime = &mut lobby.runtime.lobby;
+                let result = match request {
+                    Create {
+                        uid,
+                        activity,
+                        address,
+                        profile,
+                        stage,
+                        position,
+                        public,
+                    } => {
+                        runtime.create(&uid, &activity, address, profile, &stage, position, public)
+                    }
+                    Join {
+                        uid,
+                        activity,
+                        team,
+                        profile,
+                        eligible,
+                    } => runtime.join(&uid, &activity, &team, profile, &eligible),
+                    Queue {
+                        uid,
+                        activity,
+                        address,
+                        profile,
+                        pairs,
+                    } => runtime.queue(&uid, &activity, address, profile, &pairs),
+                    Query {
+                        uid,
+                        activity,
+                        leave,
+                    } => runtime.query(&uid, &activity, leave),
+                    _ => unreachable!("read and delivery calls are dispatched separately"),
+                };
+                lobby.project_membership();
+                result
+            }),
+        }
+    }
     fn connect(
         &self,
         binding: &Binding<'_>,
@@ -198,91 +249,17 @@ impl Gateway {
         seat: Seat,
         now: i64,
     ) -> Option<String> {
-        let mut lobby = self.lobby();
-        let id = if binding.battle {
-            lobby
-                .rooms
-                .iter()
-                .find(|(_, room)| room.scene.as_ref().is_some_and(|scene| scene.id == target))?
-                .0
-                .clone()
-        } else {
-            target.to_owned()
-        };
-        let Lobby {
-            runtime:
-                Service {
-                    lobby: runtime,
-                    battles,
-                },
-            rooms,
-        } = &mut *lobby;
-        let state = runtime.rooms_mut().get_mut(&id)?;
-        rooms
-            .get_mut(&id)?
-            .connect(
-                state,
-                battles,
-                &binding.uid,
-                token,
-                binding.battle,
-                seat,
-                now,
-            )
-            .ok()?;
-        Some(id)
-    }
-
-    fn disconnect(&self, binding: &Binding<'_>) {
-        let mut lobby = self.lobby();
-        let Lobby {
-            runtime:
-                Service {
-                    lobby: runtime,
-                    battles,
-                },
-            rooms,
-        } = &mut *lobby;
-        if let (Some(state), Some(room)) = (
-            runtime.rooms_mut().get_mut(&binding.room),
-            rooms.get_mut(&binding.room),
-        ) {
-            room.disconnect(state, battles, &binding.uid, binding.id, binding.battle);
-            let _ = room.flush(state, battles, None);
-        }
-    }
-
-    fn message(&self, binding: &Binding<'_>, message: Message, now: i64) -> io::Result<()> {
-        let mut lobby = self.lobby();
-        let Lobby {
-            runtime:
-                Service {
-                    lobby: runtime,
-                    battles,
-                },
-            rooms,
-        } = &mut *lobby;
-        let state = runtime
-            .rooms_mut()
-            .get_mut(&binding.room)
-            .ok_or_else(wire::invalid)?;
-        rooms
-            .get_mut(&binding.room)
-            .ok_or_else(wire::invalid)?
-            .message(
-                state,
-                battles,
-                &binding.uid,
-                binding.id,
-                binding.battle,
-                message,
-                now,
-            )
-    }
-
-    fn tick(&self, now: i64, limit: usize) -> Vec<Work> {
-        let mut lobby = self.lobby();
-        {
+        self.mutate(None, |lobby| {
+            let id = if binding.battle {
+                lobby
+                    .rooms
+                    .iter()
+                    .find(|(_, room)| room.scene.as_ref().is_some_and(|scene| scene.id == target))?
+                    .0
+                    .clone()
+            } else {
+                target.to_owned()
+            };
             let Lobby {
                 runtime:
                     Service {
@@ -290,48 +267,148 @@ impl Gateway {
                         battles,
                     },
                 rooms,
-            } = &mut *lobby;
-            runtime.expire_queue();
-            for (id, state) in runtime.rooms_mut() {
-                rooms
-                    .entry(id.clone())
-                    .or_default()
-                    .tick(state, battles, now)
+                ..
+            } = lobby;
+            let state = runtime.rooms_mut().get_mut(&id)?;
+            rooms
+                .get_mut(&id)?
+                .connect(
+                    state,
+                    battles,
+                    &binding.uid,
+                    token,
+                    binding.battle,
+                    seat,
+                    now,
+                )
+                .ok()?;
+            Some(id)
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn disconnect(&self, binding: &Binding<'_>) {
+        let _ = self.mutate(None, |lobby| {
+            let Lobby {
+                runtime:
+                    Service {
+                        lobby: runtime,
+                        battles,
+                    },
+                rooms,
+                ..
+            } = lobby;
+            if let (Some(state), Some(room)) = (
+                runtime.rooms_mut().get_mut(&binding.room),
+                rooms.get_mut(&binding.room),
+            ) {
+                room.disconnect(state, battles, &binding.uid, binding.id, binding.battle);
+                let _ = room.flush(state, battles, None);
             }
-        }
-        lobby.prune(now);
-        match lobby.runtime.battles.work(now, limit) {
-            Ok(work) => work,
-            Err(error) => {
-                tracing::error!(%error, "Multiplay settlement preparation failed");
-                Vec::new()
+        });
+    }
+
+    fn message(&self, binding: &Binding<'_>, message: Message, now: i64) -> io::Result<()> {
+        self.mutate(None, |lobby| {
+            let Lobby {
+                runtime:
+                    Service {
+                        lobby: runtime,
+                        battles,
+                    },
+                rooms,
+                ..
+            } = lobby;
+            let state = runtime
+                .rooms_mut()
+                .get_mut(&binding.room)
+                .ok_or_else(wire::invalid)?;
+            rooms
+                .get_mut(&binding.room)
+                .ok_or_else(wire::invalid)?
+                .message(
+                    state,
+                    battles,
+                    &binding.uid,
+                    binding.id,
+                    binding.battle,
+                    message,
+                    now,
+                )
+        })?
+    }
+
+    fn tick(&self, now: i64, limit: usize) -> Vec<Work> {
+        self.mutate(None, |lobby| {
+            {
+                let Lobby {
+                    runtime:
+                        Service {
+                            lobby: runtime,
+                            battles,
+                        },
+                    rooms,
+                    ..
+                } = lobby;
+                runtime.expire_queue();
+                for (id, state) in runtime.rooms_mut() {
+                    rooms
+                        .entry(id.clone())
+                        .or_default()
+                        .tick(state, battles, now)
+                }
             }
-        }
+            lobby.prune(now);
+            match lobby.runtime.battles.work(now, limit) {
+                Ok(work) => work,
+                Err(error) => {
+                    tracing::error!(%error, "Multiplay settlement preparation failed");
+                    Vec::new()
+                }
+            }
+        })
+        .unwrap_or_default()
     }
 
     fn prepared(&self, preparation: &Preparation, success: bool) {
         self.lobby().runtime.battles.prepared(preparation, success);
     }
 
-    fn delivered(&self, delivery: &Delivery, success: bool) {
-        let mut lobby = self.lobby();
-        let Lobby { runtime, rooms } = &mut *lobby;
-        runtime.battles.delivered(delivery, success);
-        if let Some(battle) = runtime.battles.get(&delivery.scene) {
-            if battle.all_stored() {
-                for room in rooms
-                    .values()
-                    .filter_map(|room| room.scene.as_ref())
-                    .filter(|scene| scene.id == delivery.scene)
-                {
-                    room.notify_end(battle);
+    fn delivered(&self, delivery: &Delivery, success: bool) -> io::Result<()> {
+        self.mutate_when(
+            |lobby| {
+                let Lobby { runtime, rooms, .. } = lobby;
+                let applied = runtime.battles.delivered(delivery, success);
+                if applied {
+                    if let Some(battle) = runtime
+                        .battles
+                        .get(&delivery.scene)
+                        .filter(|battle| battle.all_stored())
+                    {
+                        for scene in rooms
+                            .values()
+                            .filter_map(|room| room.scene.as_ref())
+                            .filter(|scene| scene.id == delivery.scene)
+                        {
+                            scene.notify_end(battle);
+                        }
+                    }
                 }
-            }
-        }
+                applied
+            },
+            |applied| applied.then_some(delivery),
+        )
+        .map(|_| ())
     }
 }
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
+    if state.multiplay().remote.is_some() {
+        return Err(io::Error::other(
+            "cannot listen for embedded Multiplay in external mode",
+        ));
+    }
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
     let clients = Arc::new(Semaphore::new(512));
     let commits = Arc::new(Semaphore::new(32));
@@ -357,7 +434,7 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                     let Ok(permit) = Arc::clone(&commits).try_acquire_owned() else {
                         match &work {
                             Work::Prepare(preparation) => state.multiplay().prepared(preparation, false),
-                            Work::Apply(delivery) => state.multiplay().delivered(delivery, false),
+                            Work::Apply(delivery) => { let _ = state.multiplay().delivered(delivery, false); }
                         }
                         continue;
                     };
@@ -373,24 +450,10 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
                                 state.multiplay().prepared(&preparation, success);
                             }
                             Work::Apply(delivery) => {
-                                let request = state.handle_for(&delivery.uid).request(|reply| ShardRequest::Multiplay {
-                                    uid: delivery.uid.clone(), now, action: Action::RecordOutcome,
-                                    args: delivery.args.clone(), reply,
-                                });
-                                // `result:0` comes from the player's committed scene
-                                // receipt (including duplicate delivery), not from a
-                                // transport ACK. Failures leave the outbox untouched.
-                                let applied = match time::timeout(Duration::from_secs(5), request).await {
-                                    Ok(Ok(Ok(reply))) => dtnext_json::from_slice::<Value>(&reply.bytes)
-                                        .is_ok_and(|value| value["result"].as_i64() == Some(0)),
-                                    _ => false,
-                                };
-                                let success = if applied {
-                                    let receipt = delivery.clone();
-                                    matches!(tokio::task::spawn_blocking(move || receipt.acknowledge()).await, Ok(Ok(())))
-                                } else { false };
-                                if !success { tracing::warn!(scene = %delivery.scene, "Multiplay player receipt unconfirmed; retaining retryable outcome"); }
-                                state.multiplay().delivered(&delivery, success);
+                                let applied = apply_outcome(&state, &delivery.uid, delivery.args.clone(), now).await;
+                                if !applied { tracing::warn!(scene = %delivery.scene, "Multiplay player receipt unconfirmed; retaining retryable outcome"); }
+                                let gateway = state.clone();
+                                let _ = tokio::task::spawn_blocking(move || gateway.multiplay().delivered(&delivery, applied)).await;
                             }
                         }
                     });
@@ -401,6 +464,77 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
     }
 }
 
+async fn apply_outcome(state: &ServerState, uid: &str, args: Value, now: i64) -> bool {
+    let request = state
+        .handle_for(uid)
+        .request(|reply| ShardRequest::Multiplay {
+            uid: uid.to_owned(),
+            now,
+            action: Action::RecordOutcome,
+            args,
+            reply,
+        });
+    match time::timeout(Duration::from_secs(5), request).await {
+        Ok(Ok(Ok(reply))) => dtnext_json::from_slice::<Value>(&reply.bytes)
+            .is_ok_and(|value| value["result"].as_i64() == Some(0)),
+        _ => false,
+    }
+}
+
+pub async fn verify_authority(
+    endpoint: SocketAddr,
+    secret: [u8; 32],
+    native_port: u16,
+    frozen_time: Option<i64>,
+) -> anyhow::Result<()> {
+    let remote = authority::Remote::new(endpoint, secret)?;
+    let health = remote.send(authority::Control::Health).await?;
+    anyhow::ensure!(
+        health["native_port"] == native_port
+            && health["frozen_time"] == serde_json::to_value(frozen_time)?,
+        "Multiplay authority native port or business clock mismatch"
+    );
+    Ok(())
+}
+
+/// Pull durable outcomes from the separate authority, then record each on
+/// its player shard. A timeout never sends a positive application receipt.
+pub async fn remote_settlements(clock: Clock, state: Arc<ServerState>) {
+    let Some(remote) = &state.multiplay().remote else {
+        return;
+    };
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut tick = time::interval(Duration::from_millis(150));
+    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let mut offline = false;
+    loop {
+        tokio::select! {
+            _ = tasks.join_next(), if !tasks.is_empty() => {}
+            _ = tick.tick(), if tasks.len() < 32 => {
+                match remote.send(authority::Control::Lease { limit: 32 - tasks.len() }).await
+                    .and_then(|value| serde_json::from_value::<Vec<authority::Offer>>(value).map_err(io::Error::other)) {
+                    Ok(offers) => {
+                        offline = false;
+                        for offer in offers {
+                            let state = state.clone();
+                            tasks.spawn(async move {
+                                let applied = apply_outcome(&state, &offer.uid, offer.args, clock.server_time_seconds()).await;
+                                if let Some(remote) = &state.multiplay().remote {
+                                    let _ = remote.send(authority::Control::Ack { lease: offer.lease, applied }).await;
+                                }
+                            });
+                        }
+                    }
+                    Err(error) if !offline => {
+                        offline = true;
+                        tracing::warn!(%error, "Multiplay authority unavailable; pending outcomes are retained");
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+}
 struct Binding<'a> {
     gateway: &'a Gateway,
     room: String,
