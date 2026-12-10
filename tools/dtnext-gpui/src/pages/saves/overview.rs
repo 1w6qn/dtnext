@@ -510,6 +510,9 @@ impl Desktop {
                 self.saves.library.edit = Edit::None;
                 self.saves.library.notice = None;
                 if before != self.profiles.active().id {
+                    if self.connections.target == crate::pages::remote_launch::LaunchTarget::Local {
+                        self.clear_launch_target_status();
+                    }
                     self.saves.invalidate_preview();
                     self.read_save_overview(cx);
                 }

@@ -157,7 +157,9 @@ impl Desktop {
                     &r.assets,
                     "-ServiceWork",
                 ])
-                .arg(path_text(&s.work));
+                .arg(path_text(&s.work))
+                .arg("-ServiceLog")
+                .arg(path_text(&s.log));
                 if !self.launch.resource_pinned {
                     cmd.arg("-RequireInstalledResourceMatch");
                 }

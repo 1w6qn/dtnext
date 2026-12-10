@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('private','configure-private','official','configure-official')][string]$Action,
     [string]$GameDir, [int]$ServiceId, [int]$Port,
-    [string]$ServiceWork, [string]$ClientVersion, [string]$ResourceVersion,
+    [string]$ServiceWork, [string]$ServiceLog, [string]$ClientVersion, [string]$ResourceVersion,
     [switch]$CheckOnly, [switch]$RequireInstalledResourceMatch
 )
 $ErrorActionPreference = 'Stop'
@@ -29,25 +29,46 @@ if ($isPrivate) {
         -not $ServiceWork.StartsWith((Join-Path $repo 'run/native-gpui/service') + '\',[StringComparison]::OrdinalIgnoreCase)) {
         throw '需要由当前 GPUI 启动的本机服务。'
     }
-    $deadline = [DateTime]::UtcNow.AddSeconds(45)
-    [Console]::Error.WriteLine('DTNEXT-PHASE 正在等待本机服务就绪并核对资源版本…')
-    $lastIssue = "游戏端口 $Port 尚未由本窗口的服务监听"
-    do {
-        $ready = $false
-        if (Test-DesktopListener $Port $ServiceId) {
-            $v = $null
+    $service = Get-Process -Id $ServiceId -ErrorAction SilentlyContinue
+    try {
+        # Hold a process handle for the readiness loop so its identity survives PID reuse.
+        if ($service) {
             try {
-                $v = Invoke-RestMethod "http://127.0.0.1:${Port}/config/prod/official/Windows/version" -TimeoutSec 2 -NoProxy -MaximumRedirection 0
-            } catch { $lastIssue = $_.Exception.Message }
-            if ($null -ne $v) {
-                $ready = $v.clientVersion -ceq $ClientVersion -and $v.resVersion -ceq $ResourceVersion
-                if (-not $ready) { throw "本机服务返回 PC $($v.clientVersion) / $($v.resVersion)，所选发布要求 PC $ClientVersion / $ResourceVersion。" }
+                [void]$service.SafeHandle
+            } catch {
+                if (-not $service.HasExited) { throw }
             }
         }
-        if (-not $ready) { Start-Sleep -Milliseconds 250 }
-    } until ($ready -or [DateTime]::UtcNow -ge $deadline)
-    if (-not $ready) { throw "本机服务未就绪：$lastIssue。" }
-    if (-not (Test-DesktopListener $Port $ServiceId)) { throw '本窗口的服务已停止监听，未改动客户端。' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
+        [Console]::Error.WriteLine('DTNEXT-PHASE 正在等待本机服务就绪并核对资源版本…')
+        $lastIssue = "游戏端口 $Port 尚未由本窗口的服务监听"
+        $ready = $false
+        while ($service -and -not $service.HasExited) {
+            if (Test-DesktopListener $Port $ServiceId) {
+                $v = $null
+                try {
+                    $v = Invoke-RestMethod "http://127.0.0.1:${Port}/config/prod/official/Windows/version" -TimeoutSec 2 -NoProxy -MaximumRedirection 0
+                } catch { $lastIssue = $_.Exception.Message }
+                if ($null -ne $v) {
+                    $ready = $v.clientVersion -ceq $ClientVersion -and $v.resVersion -ceq $ResourceVersion
+                    if (-not $ready) { throw "本机服务返回 PC $($v.clientVersion) / $($v.resVersion)，所选发布要求 PC $ClientVersion / $ResourceVersion。" }
+                }
+            }
+            if ($ready -or [DateTime]::UtcNow -ge $deadline) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not $service -or $service.HasExited) {
+            if ($ServiceLog -and (Get-Content -LiteralPath $ServiceLog -Tail 16 -ErrorAction SilentlyContinue |
+                Select-String -SimpleMatch '存档目录格式不兼容' | Select-Object -First 1)) {
+                throw '当前存档格式不兼容。请到「存档」页换用其他存档，或新建存档后再启动。'
+            }
+            throw '本机服务在就绪前已退出。请打开「服务器详情 → 日志」查看原因。'
+        }
+        if (-not $ready) { throw "本机服务未就绪：$lastIssue。" }
+        if (-not (Test-DesktopListener $Port $ServiceId)) { throw '本窗口的服务已停止监听，未改动客户端。' }
+    } finally {
+        if ($service) { $service.Dispose() }
+    }
     if ($RequireInstalledResourceMatch) {
         $installedResource = Get-InstalledResourceVersion $repo $dir
         if (-not $installedResource -or $ResourceVersion -cne $installedResource) {

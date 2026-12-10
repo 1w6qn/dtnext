@@ -310,6 +310,9 @@ fn bounded_line(reader: &mut impl BufRead, out: &mut Vec<u8>) -> std::io::Result
         truncated |= keep < content;
         reader.consume(consumed);
         if end.is_some() {
+            if !truncated && out.last() == Some(&b'\r') {
+                out.pop();
+            }
             return Ok(Some(truncated));
         }
     }
