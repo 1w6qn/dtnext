@@ -12,16 +12,15 @@ use serde_json::{json, Map, Value};
 use crate::server::{bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
 
-use crate::multiplay::AuthorityRequest;
+use crate::multiplay::RoomCommand;
 type HttpResponse = Response<Full<Bytes>>;
 
-async fn authority(
+fn room_command(
     gateway: &crate::multiplay::Gateway,
-    request: AuthorityRequest,
+    request: RoomCommand,
 ) -> Result<Value, HttpResponse> {
     gateway
-        .call(request)
-        .await
+        .dispatch(request)
         .map_err(|_| service_unavailable())
 }
 
@@ -137,15 +136,14 @@ pub(in crate::server) async fn dispatch(
         Handler::MultiplayBattleStart => {
             let request = parse!(Act17D1BattleStartRequest);
             let mut args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-            let battle = match authority(
+            let battle = match room_command(
                 gateway,
-                AuthorityRequest::Battle {
+                RoomCommand::Battle {
                     uid: uid.to_owned(),
                     activity: request.activity_id,
                     scene: request.scene_id,
                 },
             )
-            .await
             {
                 Ok(value) => serde_json::from_value::<Option<crate::multiplay::BattleStart>>(value),
                 Err(response) => return Ok(response),
@@ -303,9 +301,9 @@ async fn admission(
                 Action::CreateTeam => {
                     let stage = args["stageId"].as_str().unwrap_or_default();
                     if stage_eligible(&eligible[stage]) {
-                        match authority(
+                        match room_command(
                             gateway,
-                            AuthorityRequest::Create {
+                            RoomCommand::Create {
                                 uid: uid.to_owned(),
                                 activity: activity.to_owned(),
                                 address,
@@ -315,7 +313,6 @@ async fn admission(
                                 public: args["isPublic"].as_i64() == Some(1),
                             },
                         )
-                        .await
                         {
                             Ok(packet) => packet,
                             Err(response) => return response,
@@ -324,9 +321,9 @@ async fn admission(
                         json!({"result": 3, "team": null})
                     }
                 }
-                Action::JoinTeam => match authority(
+                Action::JoinTeam => match room_command(
                     gateway,
-                    AuthorityRequest::Join {
+                    RoomCommand::Join {
                         uid: uid.to_owned(),
                         activity: activity.to_owned(),
                         team: args["teamId"].as_str().unwrap_or_default().to_owned(),
@@ -334,7 +331,6 @@ async fn admission(
                         eligible,
                     },
                 )
-                .await
                 {
                     Ok(packet) => packet,
                     Err(response) => return response,
@@ -355,9 +351,9 @@ async fn admission(
                     if pairs.is_empty() {
                         json!({"result": 3})
                     } else {
-                        match authority(
+                        match room_command(
                             gateway,
-                            AuthorityRequest::Queue {
+                            RoomCommand::Queue {
                                 uid: uid.to_owned(),
                                 activity: activity.to_owned(),
                                 address,
@@ -365,7 +361,6 @@ async fn admission(
                                 pairs: Value::Array(pairs),
                             },
                         )
-                        .await
                         {
                             Ok(packet) => packet,
                             Err(response) => return response,
@@ -408,14 +403,13 @@ async fn lobby_status(
     let gateway = state.multiplay();
     if matches!(action, Action::GetFriendTeamList) {
         let friend_ids = state.social().read(|social| social.friend_ids(uid));
-        return match authority(
+        return match room_command(
             gateway,
-            AuthorityRequest::Friends {
+            RoomCommand::Friends {
                 activity: activity.to_owned(),
                 friends: friend_ids,
             },
         )
-        .await
         {
             Ok(list) => value_response(json!({"list": list})),
             Err(response) => response,
@@ -428,15 +422,14 @@ async fn lobby_status(
     {
         return value_response(json!({"result": result, "team": null}));
     }
-    match authority(
+    match room_command(
         gateway,
-        AuthorityRequest::Query {
+        RoomCommand::Query {
             uid: uid.to_owned(),
             activity: activity.to_owned(),
             leave: args["needLeave"].as_i64() == Some(1),
         },
     )
-    .await
     {
         Ok(packet) => value_response(packet),
         Err(response) => response,

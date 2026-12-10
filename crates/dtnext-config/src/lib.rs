@@ -32,8 +32,6 @@ pub struct Config {
     /// 客户端可达的主机名。缺省取游戏 HTTP 请求的 Host。
     pub multiplay_host: Option<String>,
     pub multiplay_policy: MultiplayPolicy,
-    /// Optional standalone V1 authority. V3 and other modes remain local.
-    pub multiplay_authority: Option<MultiplayAuthorityConfig>,
     /// TCP 网关监听地址。缺省沿用 HTTP 的监听 IP 并优先使用 8544。
     pub multiplay_v3_listen: Option<String>,
     /// 返回给客户端的网关主机名。缺省取当前 HTTP 请求的 Host。
@@ -352,14 +350,6 @@ impl Default for ManageConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MultiplayAuthorityConfig {
-    pub endpoint: std::net::SocketAddr,
-    pub native_port: u16,
-    pub secret_env: String,
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -377,7 +367,6 @@ impl Default for Config {
             multiplay_listen: None,
             multiplay_host: None,
             multiplay_policy: MultiplayPolicy::default(),
-            multiplay_authority: None,
             multiplay_v3_listen: None,
             multiplay_v3_host: None,
             autochess_hidden_boss: None,
@@ -471,37 +460,7 @@ impl Config {
         if config.custom_content_path.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
             return Err(crate::Error::config("custom_content_path must not be empty"));
         }
-        config.validate_multiplay_authority()?;
         Ok(config)
-    }
-
-    /// Validate static settings without accessing a secret or connecting to
-    /// an authority. This is also used by config-only checks.
-    fn validate_multiplay_authority(&self) -> crate::Result<()> {
-        let Some(authority) = &self.multiplay_authority else { return Ok(()) };
-        if !authority.endpoint.ip().is_loopback()
-            || authority.endpoint.port() == 0
-            || authority.native_port == 0
-            || authority.native_port == authority.endpoint.port()
-        {
-            return Err(crate::Error::config("[multiplay_authority] requires a loopback control address and distinct nonzero control/native ports"));
-        }
-        let mut env = authority.secret_env.bytes();
-        if !env.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-            || !env.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
-            return Err(crate::Error::config("[multiplay_authority].secret_env must be an environment variable name"));
-        }
-        if self.multiplay_listen.is_some() {
-            return Err(crate::Error::config("multiplay_listen conflicts with [multiplay_authority]"));
-        }
-        if self.log_dir.as_deref().is_none_or(|path| path.trim().is_empty()) {
-            return Err(crate::Error::config("[multiplay_authority] requires a durable player log_dir"));
-        }
-        if self.version_test_account_dir.is_some() {
-            return Err(crate::Error::config("[multiplay_authority] cannot share a version-test save profile"));
-        }
-        Ok(())
     }
 }
 

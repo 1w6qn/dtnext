@@ -219,13 +219,6 @@ impl ServerState {
         self
     }
 
-    pub fn with_multiplay_authority(
-        mut self, endpoint: std::net::SocketAddr, secret: [u8; 32],
-    ) -> anyhow::Result<Self> {
-        self.multiplay = self.multiplay.with_remote(endpoint, secret)?;
-        Ok(self)
-    }
-
     pub fn with_multiplay_outbox(mut self, path: Option<&std::path::Path>) -> anyhow::Result<Self> {
         self.multiplay = self.multiplay.with_outbox(path)?;
         Ok(self)

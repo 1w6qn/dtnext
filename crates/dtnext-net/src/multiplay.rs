@@ -1,4 +1,3 @@
-mod authority;
 mod checkpoint;
 mod room;
 mod scene;
@@ -25,8 +24,45 @@ use crate::{autochess::codec::Frame, ServerState};
 use room::{Room, Seat};
 use wire::Message;
 
-pub(crate) use authority::Request as AuthorityRequest;
-pub use authority::{read_authority_secret, run_authority};
+pub(crate) enum RoomCommand {
+    Create {
+        uid: String,
+        activity: String,
+        address: String,
+        profile: Value,
+        stage: String,
+        position: i32,
+        public: bool,
+    },
+    Join {
+        uid: String,
+        activity: String,
+        team: String,
+        profile: Value,
+        eligible: Value,
+    },
+    Queue {
+        uid: String,
+        activity: String,
+        address: String,
+        profile: Value,
+        pairs: Value,
+    },
+    Query {
+        uid: String,
+        activity: String,
+        leave: bool,
+    },
+    Friends {
+        activity: String,
+        friends: Vec<String>,
+    },
+    Battle {
+        uid: String,
+        activity: String,
+        scene: String,
+    },
+}
 pub(crate) use dtnext_match::BattleStart;
 
 #[derive(Default)]
@@ -68,7 +104,6 @@ impl Lobby {
 pub struct Gateway {
     address: Option<(u16, Option<String>)>,
     lobby: Mutex<Lobby>,
-    remote: Option<authority::Remote>,
 }
 
 impl Gateway {
@@ -82,10 +117,6 @@ impl Gateway {
     /// Configure only during server construction, before admitting connections.
     /// This opens an isolated versioned settlement journal, not a player save.
     pub fn with_outbox(mut self, path: Option<&Path>) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            self.remote.is_none(),
-            "cannot open a local Multiplay journal in external mode"
-        );
         let lobby = self
             .lobby
             .get_mut()
@@ -124,22 +155,6 @@ impl Gateway {
         self.lobby.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    pub fn with_remote(mut self, endpoint: SocketAddr, secret: [u8; 32]) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            !self.lobby().runtime.battles.checkpoint_enabled(),
-            "Multiplay authority cannot be both local and external"
-        );
-        self.remote = Some(authority::Remote::new(endpoint, secret)?);
-        Ok(self)
-    }
-
-    pub(crate) async fn call(&self, request: AuthorityRequest) -> io::Result<Value> {
-        if let Some(remote) = &self.remote {
-            return remote.call(request).await;
-        }
-        self.dispatch(request)
-    }
-
     fn mutate<R>(
         &self,
         completed: Option<&Delivery>,
@@ -171,8 +186,8 @@ impl Gateway {
         Ok(result)
     }
 
-    fn dispatch(&self, request: AuthorityRequest) -> io::Result<Value> {
-        use AuthorityRequest::*;
+    pub(crate) fn dispatch(&self, request: RoomCommand) -> io::Result<Value> {
+        use RoomCommand::*;
         match request {
             Friends { activity, friends } => {
                 let lobby = self.lobby();
@@ -404,11 +419,6 @@ impl Gateway {
 }
 
 pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>) -> io::Result<()> {
-    if state.multiplay().remote.is_some() {
-        return Err(io::Error::other(
-            "cannot listen for embedded Multiplay in external mode",
-        ));
-    }
     tracing::info!(listen = %listener.local_addr()?, "Multiplay TCP listening");
     let clients = Arc::new(Semaphore::new(512));
     let commits = Arc::new(Semaphore::new(32));
@@ -481,60 +491,6 @@ async fn apply_outcome(state: &ServerState, uid: &str, args: Value, now: i64) ->
     }
 }
 
-pub async fn verify_authority(
-    endpoint: SocketAddr,
-    secret: [u8; 32],
-    native_port: u16,
-    frozen_time: Option<i64>,
-) -> anyhow::Result<()> {
-    let remote = authority::Remote::new(endpoint, secret)?;
-    let health = remote.send(authority::Control::Health).await?;
-    anyhow::ensure!(
-        health["native_port"] == native_port
-            && health["frozen_time"] == serde_json::to_value(frozen_time)?,
-        "Multiplay authority native port or business clock mismatch"
-    );
-    Ok(())
-}
-
-/// Pull durable outcomes from the separate authority, then record each on
-/// its player shard. A timeout never sends a positive application receipt.
-pub async fn remote_settlements(clock: Clock, state: Arc<ServerState>) {
-    let Some(remote) = &state.multiplay().remote else {
-        return;
-    };
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut tick = time::interval(Duration::from_millis(150));
-    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let mut offline = false;
-    loop {
-        tokio::select! {
-            _ = tasks.join_next(), if !tasks.is_empty() => {}
-            _ = tick.tick(), if tasks.len() < 32 => {
-                match remote.send(authority::Control::Lease { limit: 32 - tasks.len() }).await
-                    .and_then(|value| serde_json::from_value::<Vec<authority::Offer>>(value).map_err(io::Error::other)) {
-                    Ok(offers) => {
-                        offline = false;
-                        for offer in offers {
-                            let state = state.clone();
-                            tasks.spawn(async move {
-                                let applied = apply_outcome(&state, &offer.uid, offer.args, clock.server_time_seconds()).await;
-                                if let Some(remote) = &state.multiplay().remote {
-                                    let _ = remote.send(authority::Control::Ack { lease: offer.lease, applied }).await;
-                                }
-                            });
-                        }
-                    }
-                    Err(error) if !offline => {
-                        offline = true;
-                        tracing::warn!(%error, "Multiplay authority unavailable; pending outcomes are retained");
-                    }
-                    Err(_) => {}
-                }
-            }
-        }
-    }
-}
 struct Binding<'a> {
     gateway: &'a Gateway,
     room: String,

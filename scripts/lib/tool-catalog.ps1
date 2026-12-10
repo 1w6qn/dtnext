@@ -3,7 +3,6 @@
 function Get-DtnextToolCatalog {
     [ordered]@{
         'server' = @{ Package='dtnext-bin'; WindowsPath='target/debug/dtnext.exe'; UnixPath='bin/dtnext'; Label='服务端'; Group='server'; Versioned=$true }
-        'match-authority' = @{ Package='dtnext-net'; WindowsPath='target/debug/dtnext-match-authority.exe'; UnixPath='bin/dtnext-match-authority'; Label='联机房间服务' }
         'data-package' = @{ Package='data-package'; WindowsPath='target/debug/data-package.exe'; UnixPath='bin/data-package'; Label='资源打包器'; Group='server'; Versioned=$true }
         'base-plan' = @{ Package='dtnext-base-plan'; WindowsPath='target/debug/dtnext-base-plan.exe'; UnixPath='bin/dtnext-base-plan'; Label='基建规划器'; Group='base-plan'; Versioned=$true }
         'battle-solver' = @{ Package='battle-solver'; WindowsPath='target/release/battle-solver.exe'; UnixPath='bin/battle-solver'; Label='原生战斗求解器'; Group='battle-solver'; Versioned=$true }
