@@ -6,7 +6,7 @@
 
 - 客户端契约决定 API 方法、路径、字段、响应信封和错误语义。游戏数值以当前内容包为准，机制按同版本客户端、官服实测和 [PRTS 知识库](kb/index.md) 核对。第三方服务端提供行为线索。
 - 玩家状态由所属分片独占。网络层负责协议和投递，规则层负责业务变更，分片协调状态发布与持久化。
-- 实时执行与 WAL 重放遵守同一业务语义。规则显式接收状态、内容包和业务时间，随机种子或结果可从 WAL 恢复。
+- 规则显式接收状态、内容包和业务时间。分片记录实际产生的状态，包括已确定的随机结果和后续仍需使用的种子。恢复只应用快照或变更分区。
 
 ### 客户端设计取舍
 
@@ -41,7 +41,7 @@
 
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。配置通过[配置库](../crates/dtnext-store/src/config_store.rs)读写，独立的社交、账号和房间库使用[辅助行库](../crates/dtnext-store/src/aux_store.rs)。玩家快照与相关业务行仍由分片在同一数据库事务中写入。分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
-离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层，不链接分片、网络或数据库。实时基建、WAL 重放和规划器共同使用规则层时间推进。
+离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层。实时基建与规划器共用规则层的时间推进。
 
 [卫戍协议离线休整期工具](../tools/stronghold-lab)单独构建，由自身的 Cargo 特性启用实验入口，不从正式服务包开启实验规则。
 
@@ -54,6 +54,95 @@
 诊断输出由 dtnext-log 统一：服务入口安装一次 subscriber，既有 HTTP/TCP/分片事件继续使用 tracing；独立工具保留 stdout 结果和进度协议。共享格式、脱敏及轮转适配不负责业务 WAL 或玩家审计。配置与退出边界见[诊断日志](configuration.md#诊断日志)。
 
 玩家库与应用 WAL 有独立的格式边界。运行时启动只读检查已有分片格式；缺少或不匹配的格式标记拒绝启动，不把旧实例当新实例打开。新版用独立 `log_dir`；用于初始化的玩家 JSON 与线上协议形状并不等于数据库内部编码。见[生产切换说明](operations/production.md#检查与切换)。
+
+### 服务端重构方案
+
+**提案，尚未实施。** 保留单进程和按 UID 串行执行的模型，重写玩法与分片之间的接口。目标是让维护者从协议路径直接找到规则，读一个玩法模块就能回答“改了谁的状态、什么时候生效、失败后能否重试”。新增普通玩家动作时，全局分发、分片循环和恢复代码的手工改动应为零。
+
+```mermaid
+flowchart LR
+    game[游戏 HTTP] --> bind[按玩法的契约绑定]
+    bind --> exec[玩家所属分片的执行器]
+    admin[管理控制通道] --> exec
+    room[房间的待结算记录] -->|按玩家投递| exec
+    exec -->|在候选态求值| rule[纯规则和领域状态视图]
+    exec -->|提交实际结果| store[DTL3 或同库收据事务]
+    exec -->|成功后发布并答复| reply[调用方]
+```
+
+#### 用烟花委托对照改造前后
+
+今天的 `/activity/act38side/completePuzzle` 已经有生成的请求解析器。网络层把它转为 `Act38SideCommand::CompletePuzzle`，外面再包 `ShardRequest::Act38Side`。分片循环拆开请求，活动处理函数又把命令转为借用版 `Action::Complete`。真正需要共同维护的是拼图校验、首次发奖、清除提示和结算勋章。重复提交正确解法时，现有规则返回空奖励。这条链可以逐段对照。[端点声明](../contracts/endpoints/activity-side-stories.json) · [网络适配](../crates/dtnext-net/src/server/activities/act38side.rs) · [分片适配](../crates/dtnext-shard/src/activities/side_story/act38side.rs) · [玩法规则](../crates/dtnext-rules/src/activities/side_story/act38side.rs)
+
+改造后，从端点清单沿 `handler` 直接找到同名绑定。绑定把请求转成一次拥有数据的 `CompletePuzzle`，指定规则、回包函数和执行策略。规则复用已有的奖励及勋章模块，在同一个候选玩家上完成结算。回包函数负责客户端所需的奖励字段（包括 `charGet: null`），执行器提供本次 delta。改拼图判定只动活动规则，改请求或回包形状才动契约和绑定。
+
+| 要改的东西 | 目标位置与公开接口 |
+| --- | --- |
+| 路径、鉴权、请求字段、响应布局 | `contracts/endpoints/`。扩展现有生成器，由迁移端点的 `handler` 指向领域绑定，在网络 crate 生成静态调用。未实现的端点保留现有状态，已绑定的端点缺函数会在编译时报错。 |
+| 客户端数据与领域类型的转换 | `dtnext-net/src/bindings/act38side.rs`。只处理烟花委托的输入、业务拒绝与输出。不同版本的客户端入口可以调用同一个领域动作。 |
+| 这期活动能做什么、改哪些字段 | `dtnext-rules/src/activities/side_story/act38side/`。动作、结果、期次选择、存档访问放在一起。内容包查询和纯规则也可供离线工具直接调用。 |
+| 排队、物化玩家、周期准备、提交与回执 | `dtnext-shard` 的玩家执行器。它只按执行方式调度。活动 ID、拼图 ID 和奖励结构均由绑定和规则解释。 |
+
+#### 玩家执行器
+
+下面是接口草图。`Update` 是编译期配对的规则和投影函数，输入及结果都是具体 Rust 类型。策略同时标明周期边界、操作标识、存储可用性要求与耐久级别。绑定在接入层组装，实际执行和响应准备都在所属分片完成。
+
+```rust
+// dtnext-net 的烟花委托绑定
+let command = CompletePuzzle::try_from(request)?;
+let update = Update::new(act38side::complete_puzzle, encode_completed)
+    .with_policy(FIREWORK_UPDATE);
+players.update(uid, now, update, command).await
+```
+
+规则函数的形状是 `(PlayerEdit, RuleInputs, Command) → Result<Outcome, RuleError>`，投影函数是 `(Outcome, ReplyView) → Result<ReplyBytes, EncodeError>`。两者由 `Outcome` 的具体类型配对。`RuleInputs` 按调用借用当前内容包或已固定的内容版本和业务时间，随机动作另取显式种子或已确定的输入。执行器内部的 `Prepared` 同时持有候选态和已编码回包，提交方法消费它。只有成功返回的提交结果可以发布。协议字段归契约生成器，周期和耐久策略归 Rust 绑定，可以随同一领域的操作复用。
+
+分片提供语义只读的 `read` 和有候选态的 `update`。读接口可做惰性解析，但没有业务写入或消费 delta 的能力。烟花 `getInfo` 会在读取前初始化活动进度，因此和 `completePuzzle` 一样走 `update`。全量同步、按需轮转的商店查询等另有专用入口，可复用同一个提交过程。规则只接收玩家视图、业务时间、所需内容及显式随机输入。[烟花初始化](../crates/dtnext-rules/src/activities/side_story/act38side.rs) · [现有请求周期策略](../crates/dtnext-shard/src/request.rs)
+
+队列仍有界。泛型请求在入队时封装成私有消息，隐藏具体参数类型和回执通道，调用方拿不到 `ShardWorker`。每个消息只带一次 UID、业务时间和回执。运行循环只需调度玩家工作、管理控制和维护任务。代价是普通请求多一次间接调用，首批迁移要保留同步大回包已有的共享字节和压缩缓存。[现有分片投递](../crates/dtnext-shard/src/router.rs) · [现有循环](../crates/dtnext-shard/src/runtime.rs)
+
+普通写入按以下顺序完成。执行器以现有 `commit_staged_request` 和 `PlayerWorker::fork_request` 为基础。[现有提交](../crates/dtnext-shard/src/commit.rs) · [玩家候选态](../crates/dtnext-shard/src/player.rs)
+
+1. 按需物化玩家，按绑定的策略处理周期。烟花操作沿用独立的前置刷新。任务领奖把任务跨期与发奖放进同一候选态，社交周期仍沿用原提交边界。
+2. 取得候选态，运行规则。响应函数在候选态上准备业务回包、有序推送和客户端 delta。规则拒绝或编码失败时丢弃本次候选态，已经独立提交的前置刷新仍然有效。
+3. 计算相对已发布状态的实际分区变化，按端点需要追加 DTL3。普通追加沿用 `Flush`，需要同步落盘的回执沿用 `Sync`。允许纯内存运行的动作和有变更就要求存储的动作分别声明。追加失败时停用故障写入端，保留已发布状态。
+4. 提交成功后发布候选态与相应缓存，再交付已准备好的回包。如果本次唯一变化是消费待发增量，也要发布这次消费，可跳过空 WAL。队列拒收可以明确报告未受理。入队后丢失回执则结果待确认。烟花首通可凭完成标记防重。允许重复购买的商品若没有请求级收据，自动重发会再扣款，应先查询订单或同步玩家状态。
+
+#### 玩家状态由谁写
+
+保留一份真实玩家状态和现有分区写时复制。给规则暴露按用途借用的视图，给分片保留候选态提交权。钱包和库存已有类型化写接口，可以直接沿用。玩法私有视图放在玩法目录，例如 `FireworkProgress` 只负责按期次读取委托、保存提示和标记完成。活动借用奖励、勋章接口修改其各自拥有的数据。操作同一玩家的多个领域顺序借用同一候选态，任何一步拒绝都能整体丢弃。[钱包与库存](../crates/dtnext-state/src/economy.rs) · [候选态共享方式](../crates/dtnext-state/src/transaction.rs)
+
+| 一次提交可以产生的结果 | 所有者与寿命 |
+| --- | --- |
+| 玩家分区的最终值 | 分片以 DTL3 变更分区或完整快照恢复。未识别的存档字段沿原分区透传。快照按持久化脏位写库，检查点持久化后才回收覆盖的日志。 |
+| 客户端全量、修改和删除 | 状态投影维护单独的客户端脏位和待发删除，按实际响应消费。`dnExt` 可持久化，只对服务端可见。 |
+| 奖励展示、按序推送、业务结果码 | 领域返回有类型的结果，绑定按契约编码。一次性展示随本次响应交付，重登所需的进度另有对应的玩家字段。 |
+| 本地业务收据 | 邮件领取、付款发货等仍用同分片数据库事务提交玩家变更与业务记录。收据决定是否已入账，重复请求的响应由各自契约决定。已领邮件返回空奖励，支付还区分发货与收据是否已展示。[邮件](../crates/dtnext-shard/src/mail.rs) · [订单](../crates/dtnext-shard/src/pay.rs) |
+
+这一区分允许淘汰玩法自行调用 `take_delta_part`、自行构造 WAL JSON 和直接发布玩家的路径。新视图只为真实的第二个调用方或必须保护的不变量引入。动态活动字段可通过有范围的子树借用访问，保留缺字段、显式 null 和未知字段的区别。[客户端增量](data/02-player-state.md) · [DTL3 结果格式](../crates/dtnext-shard/src/partition_wal.rs) · [分片快照](../crates/dtnext-shard/src/storage.rs)
+
+#### 超过一个玩家或一种玩法时
+
+| 真实用例 | 修改应落在哪里 |
+| --- | --- |
+| 一场普通战斗影响多个活动 | 战斗规则持有明确的调用顺序。在开战时冻结期次和必要输入，发奖前允许相关活动调整掉落，发奖后按序更新活动进度与推送。扩展函数接收该阶段的事实和同一候选态。先以愚人号已有的 `BattleFacts` 迁出一个活动专属结算字段。补全第二个活动后，再确定哪些结果确实共用。一次失败可以撤销整场玩家结算。[普通战斗](../crates/dtnext-rules/src/combat/battle.rs) · [愚人号](../crates/dtnext-rules/src/activities/side_story/act17side.rs) |
+| 游戏和管理面都能编辑好友 | 把关系写入和待投递通知提成独立的 `dtnext-social`，由启动层注入两种入口。它接收有类型的好友操作并返回领域拒绝。两个入口各自鉴权、投递和映射错误，管理面可删除拼游戏 URL、构造 JSON、再从 HTTP 响应取错误的调用链。好友关系库拥有关系，接收方玩家分片拥有红点，投递失败由关系侧续投。[管理调用](../crates/dtnext-bin/src/management/backend.rs) · [现有好友适配](../crates/dtnext-net/src/server/social.rs) |
+| 联机结算、双人交换 | 房间模块拥有房间和冻结的结算，交换协调方拥有已经持久化的决定。参与者以结算或交换身份在自己的分片提交状态和防重记录，确认后协调方才清理待办。后台重启从未确认项续投。TCP 连接、房间状态、双边决定各有自己的生命周期。[联机待投递队列](../crates/dtnext-match/src/outbox.rs) · [交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs) |
+
+服务器启动负责装配这些所有者。普通玩家调用的依赖方向是 `net → shard → state/store`，绑定引用纯规则，规则只依赖状态与内容等基础类型。管理面沿独立控制通道访问玩家。单玩家动作没有社交库、房间锁或网络句柄；确需跨所有者时，由对应的协调模块安排提交和补投。
+
+#### 切换顺序与删除条件
+
+| 批次 | 交付与退出条件 |
+| --- | --- |
+| 1 · 迁移烟花委托三个端点 | 贯通契约绑定、领域动作、玩家执行器和投影。用首次完成、重复正确解法、非法解法和首次打开 `getInfo` 对照既有状态与响应。完成后删除 `Act38SideCommand`、`ShardRequest::Act38Side`、周期总表中的该项和对应分发分支。装配工坊有自己的入口，单独迁移。 |
+| 2 · 迁移另一组普通写入 | 以商店购买验证同一接口能承载扣款、发货和 delta。按入口逐个移除手工生成分区结果及忽略 `_payload` 的提交包装。最后一个旧式在线调用迁走后，删除 `partition_wal::normalize` 的输入转换，保留 DTL3 结果校验。核对写入失败与成功后重启的玩家余额和库存。[商店结果包装](../crates/dtnext-shard/src/shop_wal.rs) |
+| 3 · 拆开跨领域用例 | 分别迁移战斗活动扩展和好友编辑。前者以掉落到账、进度和推送顺序为准，删除已迁活动在公共结算结构里的专属字段。后者以两种入口得到一致领域结果、通知可续投为准，删除管理端游戏 HTTP 适配。 |
+| 4 · 收掉旧入口 | 各领域逐批替换，一条路由在一个构建中只有一个写实现。最后一个使用方迁完后，删除原全局玩法枚举、逐动作循环分支和根模块的过渡重导出。同步、后台维护、同库业务收据和跨玩家协调分别保留其专用接口。 |
+
+切换单位是端点或一组有共同事务边界的动作。前两批沿用现行客户端协议、玩家分区、DTL3 格式以及完成标记、收据和辅助行的键与含义。两版均能正确读取对方写入的结果时，可停收新写入、排空已受理消息并正常关服，再换回前一构建。改变持久化语义需要单独的切换设计。
+
+最终用一次实际新增玩法动作检验方案。评审者应能从一条契约找到实现，指出该动作的提交点，并从差异确认分片循环和 WAL 恢复均无需修改。
 
 ## 3. 请求生命周期
 
@@ -74,7 +163,7 @@
 
 ## 5. 协议与契约生成
 
-在 `contracts/endpoints/` 的对应领域文件更新声明，新增领域文件登记在 `contracts/endpoints.json`。`tools/contract-gen` 对合并后的端点校验并生成 `dtnext-contract/src/generated.rs`。端点变更也需更新分发、规则及写操作的恢复分支。见[协议文档](data/03-protocol.md)。
+在 `contracts/endpoints/` 的对应领域文件更新声明，新增领域文件登记在 `contracts/endpoints.json`。`tools/contract-gen` 对合并后的端点校验并生成 `dtnext-contract/src/generated.rs`。现行端点变更还需更新手工分发与规则。写操作提交实际变更分区，共用 DTL3 恢复入口。见[协议文档](data/03-protocol.md)。
 
 ## 6. 内容包与资源发布
 
@@ -96,15 +185,15 @@
 
 ## 9. 规则层
 
-规则源码按领域分组：`activities` 放限时活动及其专属状态，`multiplayer` 放多人玩法与协作规则，`game_modes` 放危机合约、演算等独立模式。常驻规则分为 `base`（基建）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）、`account`（玩家、干员及社交）。集成战略继续沿用 `rlv2` 的主题目录，共用基础模块留在 crate 根。目录负责组织实现；`lib.rs` 保留原公开路径，分片、重放与外部调用无需改用新路径。
+规则源码按领域分组：`activities` 放限时活动及其专属状态，`multiplayer` 放多人玩法与协作规则，`game_modes` 放危机合约、演算等独立模式。常驻规则分为 `base`（基建）、`combat`（关卡与战斗）、`economy`（物品、商店及寻访）、`progression`（任务、勋章及剧情进度）、`account`（玩家、干员及社交）。集成战略继续沿用 `rlv2` 的主题目录，共用基础模块留在 crate 根。目前 `lib.rs` 仍向分片和工具重导出原有路径。
 
 规则层不做 IO、不直接读取系统时钟，影响结果的遍历保持确定顺序。新增写操作经分片的候选态提交；业务标识仅供诊断，恢复不根据标识重新执行规则。
 
-普通关卡结算、剧情通关和恢复共用[关卡进度](../crates/dtnext-rules/src/combat/stage_progress.rs)中的开放条件与解锁链。战斗勋章的计数、授予和恢复归入[战斗勋章](../crates/dtnext-rules/src/progression/medal_progress/battle.rs)。
+普通关卡结算与剧情通关共用[关卡进度](../crates/dtnext-rules/src/combat/stage_progress.rs)中的开放条件与解锁链。战斗勋章的计数与授予归入[战斗勋章](../crates/dtnext-rules/src/progression/medal_progress/battle.rs)。
 
 ### 基建
 
-分片协调时钟、内容包、WAL 和下次事件时间，实时同步与版本化 WAL 重放共用 `tick_elapsed`。版本开关由[激活表](../crates/dtnext-rules/src/base/building_timeline/activation.rs)统一声明；先读全部启用条件，再按原顺序在时间推进前后执行，最后按需重算技能投影。规则按业务秒分段，首次接管导入档沿用房间基线，之后先以旧速率结算到变化边界，再重新计算技能。`dnExt.building.elapsedThrough` 防止重复或逆序结算。制造与贸易的 10 条计时指令各自声明操作号和载荷版本。实时提交与重放共用[计时命令](../crates/dtnext-shard/src/building/timed.rs)。独立基建同步有状态变更时追加带版本的 `OP_BUILDING_ELAPSED_RECYCLE`，再发布候选态。见[共享基建时钟](../crates/dtnext-rules/src/base/building_timeline.rs)、[时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)。退役的基建 WAL op 3/280 不再重放或重新分配；若玩家仍有未落库的旧帧，加载会报错而不是跳过。升级前用旧版完成重放并确认各分片检查点；已落库的旧帧不受影响。
+分片协调业务时间、内容包、WAL 和下次事件时间。实时同步调用 `tick_elapsed`。版本开关由[激活表](../crates/dtnext-rules/src/base/building_timeline/activation.rs)统一声明；先读全部启用条件，再按原顺序在时间推进前后执行，最后按需重算技能投影。规则按业务秒分段，首次接管导入档沿用房间基线，之后先以旧速率结算到变化边界，再重新计算技能。`dnExt.building.elapsedThrough` 防止重复或逆序结算。制造与贸易的 10 条[计时命令](../crates/dtnext-shard/src/building/timed.rs)共用候选态提交。独立基建同步以 `OP_BUILDING_ELAPSED_RECYCLE` 标识本次操作，将实际变更分区追加到 DTL3 后发布。见[共享基建时钟](../crates/dtnext-rules/src/base/building_timeline.rs)、[时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)。旧格式实例的处置见[生产切换说明](operations/production.md#检查与切换)。
 
 客户端[响应适配](../crates/dtnext-shard/src/player/building.rs)按制造、贸易、设施、人员、加工、社交和专精划分，共用结算前的时间推进。制造收取、换配方和取消按实际收取的产物更新任务、勋章与工作日志。贸易的三种交付入口共用逐单回执，统计只消费成功交付的订单。
 
@@ -118,9 +207,9 @@
 | --- | --- |
 | 连续代理 | 2024 年国服协议通过 `battleType=1` 开始连续作战；当前服务端接受 2 至 10 场。通关 TR-6 后，可在支持代理的已三星关卡使用。开战扣不可退的理智，通关时扣余款。续战复用单场结算并创建下一张凭证，每场的奖励和进度即时入账。终局汇总已结算奖励。当前场次、历史奖励和最近的重试回执保存在 `dnExt.battle.pendingBattle.continuous`，与玩家分区同批写入 WAL。见[连战规则](../crates/dtnext-rules/src/combat/battle/continuous.rs)及[初版官宣](https://ak.hypergryph.com/news/2023105399.html)。 |
 | 隐秘战线与尘封密室 | 通关 14-5 和 14-23 分别开放两套玩法。战线在 `mainline.explore` 保存小队、在局决策、历史、继承和 27 项任务。密室在 `mainline.charVoiceRecord` 保存入场及五条留言的领奖状态，首次进入发放魔王。EG-6 读取关卡表的特殊条件，记录自有阿米娅的两次三星通关和 14-23 的剧情进度，领取地图源石后可播放。战线任务、EP14 战斗和剧情通关可解锁留言。进度与奖励随玩家分区提交，限时开放与常驻共用存档。见[规则入口](../crates/dtnext-rules/src/combat/fifth_anniv.rs)、[隐秘战线](https://prts.wiki/w/关卡一览/主题曲/隐秘战线)和[尘封密室](https://prts.wiki/w/关卡一览/主题曲/尘封密室)。 |
-| 集成战略 | `rlv2` 是分片实时执行和重放的共同入口。开局、探索、战斗、特殊区域和结算各自管理生命周期。通用阶段模块位于规则门面下：开局投影见 `opening`，场景与选项见 `scene`，内容表读取、抽样和背包状态写入分别见 `content`、`random` 和 `inventory`；主题专属规则按 RL01–RL06 分别归入 `phantom`、`caerula`、`sami`、`sarkaz`、`jiyuan` 和 `blackstream`，地图生成仍由 `rlv2_map` 负责。客户端状态写入 `current` 与 `outer`，随机状态和探索控制信息留在 `dnExt`。见 [规则门面](../crates/dtnext-rules/src/rlv2.rs)、[局外与黑流树海](research/rlv2-meta-flow.md)、[区域与零件](research/rlv2-zone-reward.md)、[商店与应急助力](research/rlv2-shop-data.md)。 |
-| 傀影与猩红孤钻 | RL01 复用 `/rlv2` 的开局、移动、战斗、商店和结算请求。地图按层生成，事件和已取得的路线藏品决定第五层首领、是否续行和第六层首领。开局、分队、深入调查目标及幕后筹备读取主题内容包。分片将战报事实随已有战斗结算操作写入 WAL，回放使用相同规则和业务时间。盲目节点真值、未领取剧目的真实 ID 及本局投资故障放在 `dnExt`。规则按重返古堡更新后的国服口径，事件基准权重和投资故障概率采用本地取值。[规则与数值](https://prts.wiki/w/傀影与猩红孤钻) · [重返古堡公告](https://ak.hypergryph.com/news/8506) |
-| 岁的界园志异 | 主地图、岁兽残识和五条结局沿用集成战略节点、待处理事件和战斗结算流程。钱盒、投钱、岁时、残识节点与局外进度按客户端结构投影。重投次数、事件检定、筹谋后续事件、残识返回点、祸乱战斗种子和累计动作快照及挑战计数留在 `dnExt`。投钱确认、开局和区域切换按既有 WAL 复算，战斗结算记录本次动作快照及结算所需计数。见[界园规则与证据](research/rlv2-meta-flow.md#rl05-界园志异)。 |
+| 集成战略 | 分片通过 `rlv2` 执行集成战略的实时规则。开局、探索、战斗、特殊区域和结算各自管理生命周期。通用阶段模块位于规则门面下：开局投影见 `opening`，场景与选项见 `scene`，内容表读取、抽样和背包状态写入分别见 `content`、`random` 和 `inventory`；主题专属规则按 RL01–RL06 分别归入 `phantom`、`caerula`、`sami`、`sarkaz`、`jiyuan` 和 `blackstream`，地图生成仍由 `rlv2_map` 负责。客户端状态写入 `current` 与 `outer`，随机状态和探索控制信息留在 `dnExt`。见 [规则门面](../crates/dtnext-rules/src/rlv2.rs)、[局外与黑流树海](research/rlv2-meta-flow.md)、[区域与零件](research/rlv2-zone-reward.md)、[商店与应急助力](research/rlv2-shop-data.md)。 |
+| 傀影与猩红孤钻 | RL01 复用 `/rlv2` 的开局、移动、战斗、商店和结算请求。地图按层生成，事件和已取得的路线藏品决定第五层首领、是否续行和第六层首领。开局、分队、深入调查目标及幕后筹备读取主题内容包。分片根据战报结算，并将已确定的分区结果写入 WAL。盲目节点真值、未领取剧目的真实 ID 及本局投资故障放在 `dnExt`。规则按重返古堡更新后的国服口径，事件基准权重和投资故障概率采用本地取值。[规则与数值](https://prts.wiki/w/傀影与猩红孤钻) · [重返古堡公告](https://ak.hypergryph.com/news/8506) |
+| 岁的界园志异 | 主地图、岁兽残识和五条结局沿用集成战略节点、待处理事件和战斗结算流程。钱盒、投钱、岁时、残识节点与局外进度按客户端结构投影。重投次数、事件检定、筹谋后续事件、残识返回点、祸乱战斗种子和累计动作快照及挑战计数留在 `dnExt`。投钱确认、开局和区域切换保存各自的分区结果，战斗结算记录本次动作快照及所需计数。见[界园规则与证据](research/rlv2-meta-flow.md#rl05-界园志异)。 |
 | 保全派驻 | `tower` 投影对局与赛季，`dnExt.tower` 保存战斗凭证、待入库报酬和独立的无助战纪录。规则按对局、编队与奖励组织，分片通过检查式分区 WAL 原子提交状态和物品，重放恢复已生成的候选与发放结果。见[保全派驻](research/tower-spec.md)。 |
 | 卫戍协议 | 个人局固定开局内容包并将局内状态保存在所属分片的 `dnExt`。联合换房在一次房间事务中更新席位与匹配索引。从联合排队转入个人局时，房间库暂存旧席位与队列，分片同步写入开局回执后确认切换。中断后按回执完成切换或恢复排队。分片同步落盘进度、余额与结算收据后，房间库才确认席位入账。HTTP 与独立 TCP 处理契约和投递。见[卫戍协议专题](research/stronghold-spec.md)。 |
 | 2024 首期卫戍协议 | `AUTOCHESS_VERIFY1` 由玩家分片串行处理对局、好友助战快照和领奖。旧客户端从活动分区读取对局投影，服务端校验和重试所需的数据保存在 `dnExt.autochessVerify1`。局内变化与结算通过通用分区 WAL 提交。见[首期卫戍协议](research/stronghold-spec.md#2024-首期卫戍协议)。 |
@@ -130,7 +219,7 @@ RL01 战斗开场通过 `BATTLE.unKeepBuff` 启用客户端原生效果。PC 2.7
 
 萨卡兹的无终奇语（`rogue_4`）按 PC 2.7.71 协议、2.7.91 内容包和 2025-01-20 国服抓包接入。思绪按实例保存，解读先消耗两缕思绪并生成可领取的候选，领奖后可继续解读。地图共用探索和战斗入口，剧情分支负责五个结局及诡谲断章，历史重构与印象重建分别维护局外成长和节点效果。讲述者、深入探索、委托与勋章在既有结算流程入账。服务端随机与计数留在 `dnExt`。六个 RL04 写端点通过检查式分区 WAL 保存已经确定的结果。[国服首开公告](https://ak.hypergryph.com/news/8635) · [国服拓展二公告](https://ak.hypergryph.com/news/0735)
 
-年代以离开节点为结算点，统一维护持续步数、档案和事件推送。年代、藏品改变负荷时按内容包基础值重算未使用思绪。刷新节点读取 `RollNodeData` 和藏品黑板，得偿所愿将候选和全选奖励写入事件，战斗重放使用原始战报提取的宝箱、年代之刺与漏怪统计。繁荣的宝箱概率倍率暂用 2，结绳线头暂用 10 个百分点加成，哲学的节点失效和额外解读失败率分别暂用 5/10/15%，普通解读失败率暂用 5%，固化后暂用 2%。自然年代基础率沿用 30%，同阶段候选采用等权。魔王禁撤与悖论外观使用 PC 2.7.71 的印痕标记和动态能力。[PRTS 年代追忆](https://prts.wiki/w/萨卡兹的无终奇语/巫仪档案库) · [PRTS 想象实体图鉴](https://prts.wiki/w/萨卡兹的无终奇语/想象实体图鉴)
+年代以离开节点为结算点，统一维护持续步数、档案和事件推送。年代、藏品改变负荷时按内容包基础值重算未使用思绪。刷新节点读取 `RollNodeData` 和藏品黑板，得偿所愿将候选和全选奖励写入事件，战斗结算使用从战报提取的宝箱、年代之刺与漏怪统计。繁荣的宝箱概率倍率暂用 2，结绳线头暂用 10 个百分点加成，哲学的节点失效和额外解读失败率分别暂用 5/10/15%，普通解读失败率暂用 5%，固化后暂用 2%。自然年代基础率沿用 30%，同阶段候选采用等权。魔王禁撤与悖论外观使用 PC 2.7.71 的印痕标记和动态能力。[PRTS 年代追忆](https://prts.wiki/w/萨卡兹的无终奇语/巫仪档案库) · [PRTS 想象实体图鉴](https://prts.wiki/w/萨卡兹的无终奇语/想象实体图鉴)
 
 抽样使用去重的 14 份货架、23 场战斗和 24 次解读。货架的 87 件藏品按 `NORMAL`、`RARE`、`SUPER_RARE` 的 32/20/35 次观测分档。战斗按节点抽取思绪数量、构想和同组藏品选项，内容包内的合格藏品保留基础权重。解读先应用固定公式或分队配方覆盖，再按配方概率与对应候选档抽取，稀有奖励的 30 个藏品选项中有 12 件 `RARE`、18 件 `SUPER_RARE`。高级解读池缺独立样本，等权抽取相应稀有度的合格项。样本权重适用于上述记录范围，未取证的权重为服务端估计。[战斗奖励样本](research/rlv2-battle-reward-gen.md) · [货架与价格样本](research/rlv2-shop-data.md)
 
