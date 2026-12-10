@@ -24148,9 +24148,10 @@ pub mod response {
     }
 
     /// /retro/getRetroTrailReward 的响应体（成功状态 200）。
-    pub fn retro_trail_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn retro_trail_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -25874,9 +25875,10 @@ pub mod response {
     }
 
     /// /storyreview/trailReward 的响应体（成功状态 200）。
-    pub fn storyreview_trail_reward_body(items: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn storyreview_trail_reward_body(items: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("items", Part::Json(items)),
+            ("pushMessage", Part::OptionalJson(push_message)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

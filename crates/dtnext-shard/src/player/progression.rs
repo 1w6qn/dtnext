@@ -604,7 +604,6 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #10：/storyreview/trailReward 的规则处理（items + delta）。
     pub(crate) fn story_review_trail_reward_response(
         &mut self,
         now: i64,
@@ -612,15 +611,15 @@ impl PlayerWorker {
         reward_ids: &[String],
         package: Option<&Package>,
     ) -> ShardResult {
-        let items =
-            dtnext_rules::trail_reward(&mut self.player, package, now, group_id, reward_ids)
-                .map_err(ShardError::from)?;
-        tracing::info!(group_id, items = items.len(), "trailReward");
-        let items = Self::granted_items_json(&items)?;
+        let outcome = dtnext_rules::trail_reward(&mut self.player, package, now, group_id, reward_ids)?;
+        tracing::info!(group_id, items = outcome.items.len(), "trailReward");
+        let items = Self::granted_items_json(&outcome.items)?;
+        let push = push::append_encoded(None, outcome.push_messages)?;
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::storyreview_trail_reward_body(
                 &items,
+                push.as_deref(),
                 part.as_bytes(),
             )),
             gzip: false,

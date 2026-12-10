@@ -354,6 +354,11 @@
           "kind": "json"
         },
         {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
+        },
+        {
           "name": "playerDataDelta",
           "kind": "delta"
         }
@@ -840,6 +845,11 @@
           "name": "items",
           "kind": "json",
           "source": "compat"
+        },
+        {
+          "name": "push_message",
+          "wire": "pushMessage",
+          "kind": "optional-json"
         },
         {
           "name": "playerDataDelta",

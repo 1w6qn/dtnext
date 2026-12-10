@@ -294,7 +294,7 @@ pub use resource_points::{
 };
 pub use retro::{
     retro_pass_reward, retro_trail_reward, retro_unlock_cost, unlock_retro_block,
-    RetroUnlockOutcome,
+    RestoreRewardOutcome, RetroUnlockOutcome,
 };
 pub use room::{
     add_preset_queue, assign_char, batch_change_work_char, batch_rest_char, delete_preset_queue,

@@ -33,6 +33,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
 use crate::grant::{grant_rewards, merge_items, RewardBundle};
+use crate::retro::{RestoreRewardOutcome, grant_restore_reward};
 use crate::{GrantedItem, RuleError};
 
 pub const STORY_REVIEW_TABLE: &str = "story_review_table";
@@ -752,27 +753,27 @@ pub fn trail_reward(
     now: i64,
     group_id: &str,
     reward_ids: &[String],
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> Result<RestoreRewardOutcome, RuleError> {
     let Some(package) = package else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     let Some(trial) = trial_group(package, group_id) else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     if trial.i64("RewardStartTime").unwrap_or(i64::MAX) > now {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     }
     let Some(reward_defs) = trial.list("RewardList") else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     let Some(definition) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     if !collection_archive_open(group_id, &definition, now) {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     }
     let Some(story_defs) = definition.list("InfoUnlockDatas") else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     let configured: BTreeSet<&str> = (0..story_defs.len())
         .filter_map(|index| story_defs.table(index).and_then(|story| story.str("StoryId")))
@@ -782,7 +783,7 @@ pub fn trail_reward(
     {
         let groups = groups_mut(&mut review);
         let Some(Value::Object(group)) = groups.get_mut(group_id) else {
-            return Ok(Vec::new());
+            return Ok(RestoreRewardOutcome::default());
         };
         let claimed: BTreeSet<&str> = match group.get("trailRewards") {
             Some(Value::Array(array)) => array.iter().filter_map(Value::as_str).collect(),
@@ -824,7 +825,7 @@ pub fn trail_reward(
             pending.push((trial_id, RewardBundle::from_record(package, item)));
         }
         if pending.is_empty() {
-            return Ok(Vec::new());
+            return Ok(RestoreRewardOutcome::default());
         }
     }
     let group = groups_mut(&mut review)
@@ -837,19 +838,20 @@ pub fn trail_reward(
         .as_array_mut()
         .expect("trial reward records were validated");
     let mut prepared = state.fork();
-    let mut items = Vec::new();
+    let mut outcome = RestoreRewardOutcome::default();
     for (id, reward) in pending {
-        let applied = crate::retro::grant_restore_reward(&mut prepared, package, now, reward)?;
-        if !applied.is_empty() {
+        let applied = grant_restore_reward(&mut prepared, package, now, reward)?;
+        if !applied.items.is_empty() {
             claimed.push(json!(id));
-            merge_items(&mut items, applied);
+            merge_items(&mut outcome.items, applied.items);
+            outcome.push_messages.extend(applied.push_messages);
         }
     }
-    if !items.is_empty() {
+    if !outcome.items.is_empty() {
         write_review(&mut prepared, review)?;
         *state = prepared;
     }
-    Ok(items)
+    Ok(outcome)
 }
 
 fn story_condition_met(

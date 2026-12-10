@@ -307,35 +307,48 @@ fn trail_reward_bundles(
     }
 }
 
+#[derive(Default)]
+pub struct RestoreRewardOutcome {
+    pub items: Vec<GrantedItem>,
+    pub push_messages: Vec<serde_json::Value>,
+}
+
 pub(crate) fn grant_restore_reward(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     reward: RewardBundle,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> Result<RestoreRewardOutcome, RuleError> {
     let ranks = (reward.item_type == crate::char_ops::FULL_POTENTIAL_VOUCHER
         && reward.count > 0)
         .then(|| crate::depot::full_potential_target(state, Some(package), &reward.id, None))
         .flatten()
         .and_then(|inst| crate::char_ops::potential_ranks(state, package, inst));
-    let items = if ranks.is_some_and(|(current, maximum)| current >= maximum) {
-        // 获得时已满潜的私人信件立即启封，信物和原有仓库余额保持原样。
-        crate::system_push::enqueue(state, "itemDestroyed", serde_json::json!({
-            "itemId":reward.id,"count":reward.count,"reason":"FULL_POTENTIAL",
-        }))?;
-        vec![GrantedItem {
-            id: reward.id,
-            count: reward.count,
-            ty: reward.item_type,
-        }]
+    let outcome = if ranks.is_some_and(|(current, maximum)| current >= maximum) {
+        // 领奖界面展示自动启封的信件，仓库及原有信物余额不变。
+        let message = serde_json::json!({
+            "path": "itemDestroyed",
+            "payload": {"itemId": reward.id, "count": reward.count, "reason": "FULL_POTENTIAL"},
+        });
+        RestoreRewardOutcome {
+            items: vec![GrantedItem {
+                id: reward.id,
+                count: reward.count,
+                ty: reward.item_type,
+            }],
+            push_messages: vec![message],
+        }
     } else {
         let bundles = trail_reward_bundles(state, package, reward);
-        crate::grant::grant_rewards(state, Some(package), now, &bundles)?
+        RestoreRewardOutcome {
+            items: crate::grant::grant_rewards(state, Some(package), now, &bundles)?,
+            push_messages: Vec::new(),
+        }
     };
-    if !items.is_empty() && ranks.is_some_and(|(current, _)| current > 0) {
+    if !outcome.items.is_empty() && ranks.is_some_and(|(current, _)| current > 0) {
         crate::medal_progress::record_full_potential_overflow(state, package, now)?;
     }
-    Ok(items)
+    Ok(outcome)
 }
 
 /// 领取一个回溯轨迹奖励；未达标/已领/未知奖励回空列表。
@@ -345,12 +358,12 @@ pub fn retro_trail_reward(
     now: i64,
     retro_id: &str,
     reward_id: &str,
-) -> Result<Vec<GrantedItem>, RuleError> {
+) -> Result<RestoreRewardOutcome, RuleError> {
     let Some(act) = package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id) else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     let Some(trail) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id) else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     if !act.bool("HaveTrail").unwrap_or(false)
         || [
@@ -362,10 +375,10 @@ pub fn retro_trail_reward(
         .any(|start| !start.is_some_and(|start| start > 0 && now >= start))
         || !flag(state, &["retro", "block", retro_id, "open"])
     {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     }
     let Some((star_need, item_id, count, ty)) = trail_reward(package, retro_id, reward_id) else {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     };
     if star_need > 0 {
         let mut stars: i64 = 0;
@@ -373,20 +386,19 @@ pub fn retro_trail_reward(
             stars += stage_stars(state, package, &stage);
         }
         if stars < star_need {
-            return Ok(Vec::new());
+            return Ok(RestoreRewardOutcome::default());
         }
     }
     let path = ["retro", "trail", retro_id, reward_id];
     if flag(state, &path) {
-        return Ok(Vec::new());
+        return Ok(RestoreRewardOutcome::default());
     }
     // 家具包已按唯一物品缺额展开，响应 items 与实际发放条目保持一致。
-    let items = grant_restore_reward(state, package, now, RewardBundle::new(item_id, count, ty))?;
-    if items.is_empty() {
-        return Ok(Vec::new());
+    let outcome = grant_restore_reward(state, package, now, RewardBundle::new(item_id, count, ty))?;
+    if !outcome.items.is_empty() {
+        state.set_i64(&path, 1)?;
     }
-    state.set_i64(&path, 1)?;
-    Ok(items)
+    Ok(outcome)
 }
 
 /// 历史复刻通关奖励补领；不是 battle pass，rewardPerm 也不是已领奖记录。
