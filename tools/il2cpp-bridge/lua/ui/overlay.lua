@@ -93,7 +93,7 @@ local function discard(root,checked)
   M.categoryButtons={}
   M.desktopBounds=nil; M.desktopMultiplier=nil
   M.widthButton=nil; M.sweepTail=nil; M.sweepCore=nil; M.sweep=nil
-  M.descriptionColor=nil
+  M.descriptionColor=nil; M.paintedStatus=nil
   M.drag = nil
   M.launcher=nil; M.launcherRect=nil; M.touchFinger=nil; M.touchGesture=nil; M.touchWait=true; M.touchBounds=nil; M.touchScale=nil
   M.alpha = 0
@@ -281,7 +281,12 @@ function M:Build()
     M.statusMark=box('StatusMark',X+14,221,8,8,'dim')
     M.detailStatus=label('PluginStatus',X+34,208,CW-48,34,14,'text',A.MiddleLeft)
     M.enableButton=button('Enable',W-184,112,160,40,'',function()
-      local mgr=manager(); if mgr then mgr:SetEnabled(M.selected,not mgr:Get(M.selected).enabled); M.dirty=true end
+      local mgr=manager()
+      if mgr then
+        local ok,message=mgr:SetEnabled(M.selected,not mgr:Get(M.selected).enabled)
+        if M.selected=='local-service' and message then M:Notify(message,ok and 'status' or 'error') end
+        M.dirty=true
+      end
     end,{size=17})
     for i=1,OPTION_ROWS do
       local y=256+(i-1)*54
@@ -315,6 +320,7 @@ end
 function M:Select(id)
   if not categoryForPage[id] then id='home' end
   local changed=M.selected~=id
+  if changed and M.selected=='stronghold-helper' then M:ResetStrongholdView() end
   M:CancelHotkey(); M:CloseMaaImport(); M:CloseBattleEdit()
   M.category=categoryForPage[id]
   M.categorySelection[M.category]=id
@@ -539,7 +545,8 @@ local function navigationStatus(plugin,serverSwitch)
   if plugin.error then return '异常','red' end
   if plugin.id=='local-service' and serverSwitch then
     if serverSwitch.phase=='restart-required' then return '待重启','yellow' end
-    if serverSwitch.pending then return '切换中','yellow' end
+    if serverSwitch.phase=='resource-update' then return '更新／登录','yellow' end
+    if serverSwitch.working then return '切换中','yellow' end
     return serverSwitch.target,'muted'
   end
   if plugin.status=='等待加载' then return '等待加载','muted' end
@@ -608,7 +615,8 @@ function M:Refresh(force)
   if windowPage then text(M.detailStatus,WINDOW.status(M.windowSession))
   elseif keyPage then text(M.detailStatus,M.hotkeyFeedback or '统一设置插件现有快捷键；战斗功能仍需分别启用')
   elseif not custom and not fullPage then text(M.detailStatus,plugin and plugin.status or (uiPage and '设置即时生效' or '')) end
-  local state=plugin and (plugin.error and 'red' or (plugin.enabled and 'blue' or 'dim')) or 'yellow'
+  local switching=M.selected=='local-service' and snapshot and snapshot.serverSwitch
+  local state=plugin and (plugin.error and 'red' or ((switching and switching.working) and 'yellow' or (plugin.enabled and 'blue' or 'dim'))) or 'yellow'
   if M.paintedStatus~=state then M.statusMark.color=tint(state); M.paintedStatus=state end
   if plugin then
     text(M.enableButton.label,M.selected=='local-service' and (plugin.enabled and '切换到官服' or '切换到私服') or (plugin.enabled and '停用插件' or '启用插件'))
@@ -730,7 +738,11 @@ end
 function M:SyncScene()
   local c,ui
   if DTNEXT_BATTLE then c,ui=DTNEXT_BATTLE.context() end
-  if c~=M.lastBattle then M:CloseBattleEdit(); if c then M:SetVisible(false) end; M.lastBattle=c end
+  if c~=M.lastBattle then
+    M:CloseBattleEdit(); M:ResetStrongholdView()
+    if c then M:SetVisible(false) end
+    M.lastBattle=c
+  end
   if TOUCH then
     -- Mobile has no PC software cursor: keep the owned ScreenSpaceOverlay canvas.
     local overlay=CS.UnityEngine.RenderMode.ScreenSpaceOverlay

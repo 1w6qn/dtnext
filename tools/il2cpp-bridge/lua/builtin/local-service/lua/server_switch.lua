@@ -49,9 +49,11 @@ function S:saveOfficialForRestart(before)
   if not config then notify(err); return false,tostring(err) end
   self.restartFrom=before
   self.pending=nil
+  self.resourceScene=nil
   self.oldPlayerModel=nil
   self.error=nil
   self.sequence=self.sequence+1
+  self.sawHotUpdate=false; self.loginCleared=false; self.sequenceCleared=false; self.playerDataReplaced=false
   self.phase='restart-required'
   mgr.config=config
   notify(restartMessage); return true,mgr.message
@@ -99,7 +101,7 @@ function S:change(key,value,reset)
   mgr.config=config
   self.sequence=self.sequence+1
   self.pending={target=copy(config.plugins['local-service']),started=B.clock(),from=mode(before.enabled)}
-  self.phase='resetting'; self.error=nil; self.sawHotUpdate=false
+  self.phase='resetting'; self.error=nil; self.sawHotUpdate=false; self.resourceScene=nil
   self.loginCleared=false; self.sequenceCleared=false; self.playerDataReplaced=false
   self.oldPlayerModel=playerModel
   -- Block old login callbacks while the native reset clears UI/Lua senders,
@@ -143,22 +145,28 @@ function S:change(key,value,reset)
 end
 function S:update()
   if not self.pending and self.phase=='resource-update' then
-    if CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene().name=='home' then
+    local scene=activeScene()
+    if scene=='home' then
       self.playerDataReplaced=CS.Torappu.PlayerData.instance.data~=self.oldPlayerModel
       self.oldPlayerModel=nil
       self.phase=self.playerDataReplaced and 'complete' or 'error'
+      self.resourceScene=nil
       if not self.playerDataReplaced then self.error='新登录尚未替换玩家数据' end
+      notify(self.error or ('已完成切换：'..mode(mgr:Get('local-service').enabled)))
+    elseif scene~=self.resourceScene then
+      self.resourceScene=scene
+      mgr.revision=mgr.revision+1
     end
     return
   end
   if not self.pending or self.phase=='error' then return end
-  local scene=CS.UnityEngine.SceneManagement.SceneManager.GetActiveScene().name
+  local scene=activeScene()
   if scene=='hot_update' then
     self.sawHotUpdate=true
     local target=self.pending.target
     service:configure(target)
     if target.enabled then service:enable() end
-    self.phase='resource-update'; self.pending=nil
+    self.phase='resource-update'; self.pending=nil; self.resourceScene=scene
     mgr.applied['local-service']=true; mgr.errors['local-service']=nil
     notify('已切换到'..mode(target.enabled)..'，正在检查资源更新')
   elseif B.clock()-self.pending.started>45 then
@@ -168,6 +176,7 @@ function S:update()
 end
 function S:state()
   return {phase=self.phase,sequence=self.sequence,pending=self.pending~=nil,
+    working=self.phase~='error' and (self.pending~=nil or self.phase=='resource-update'),
     target=self.restartFrom and mode(false) or (self.pending and mode(self.pending.target.enabled) or mode(mgr:Get('local-service').enabled)),
     sawHotUpdate=self.sawHotUpdate==true,loginCleared=self.loginCleared==true,
     sequenceCleared=self.sequenceCleared==true,playerDataReplaced=self.playerDataReplaced==true,error=self.error}
@@ -212,7 +221,11 @@ function mgr:Snapshot()
   result.serverSwitch=S:state()
   for _,row in ipairs(result.plugins) do if row.id=='local-service' then
     if S.restartFrom then row.status='官服模式已保存，重启后生效'
-    else row.status=S.error and '切换失败' or (S.pending and '正在返回资源更新' or ('当前：'..mode(row.enabled))) end
+    elseif S.error then row.status='切换失败：'..S.error
+    elseif S.pending then row.status='正在返回资源更新'
+    elseif S.phase=='resource-update' then
+      row.status=S.resourceScene=='login' and '等待登录完成' or '正在进行资源更新'
+    else row.status='当前：'..mode(row.enabled) end
     row.error=S.error or row.error
   end end
   return result
