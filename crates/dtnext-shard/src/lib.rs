@@ -2398,7 +2398,7 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, operation, |player, _| {
             let state = &mut player.player;
             if matches!(kind, Kind::Low | Kind::High | Kind::Classic | Kind::Extra) {
-                dtnext_rules::refresh_monthly_shop(state, now)?;
+                dtnext_rules::refresh_monthly_shop(state, &tables, now)?;
             }
             match kind {
                 Kind::Low => { dtnext_rules::refresh_ls_shop(state, &tables, now)?; }
