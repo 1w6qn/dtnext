@@ -1,12 +1,13 @@
 //! 「愚人号」的探索地图、审判庭纪要、宝箱与小帮手。
 
+pub(crate) mod battle;
 mod content;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use self::content::{Group, Source};
@@ -92,107 +93,6 @@ pub(crate) fn is_stage(stage: &str) -> bool {
     stage.starts_with("act17side_")
 }
 
-pub(crate) fn battle_group(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage: &str,
-    is_retro: bool,
-) -> Result<Option<String>, RuleError> {
-    let Some(group) = current_group(state, package, now)? else {
-        return Ok(None);
-    };
-    if is_retro && group.id != RETRO || !group.is_stage_open(package, stage, now) {
-        return Ok(None);
-    }
-    let Some(node) = group.stage_node(stage) else {
-        return Ok(None);
-    };
-    let Some(place) = group.nodes[node].str("PlaceId") else {
-        return Ok(None);
-    };
-    let zone = place_zone(&group, place)?;
-    let ready = zone_ready(state, &group, package, now, zone)
-        && (stage_state(state, stage) >= 2
-            || (step(state, "places", place) == DONE
-                && node_unlockable(state, &group, node, group.nodes[node])));
-    Ok(ready.then(|| group.id.to_owned()))
-}
-
-pub(crate) fn equipped(
-    state: &mut PlayerState,
-    package: &Package,
-    group_id: &str,
-) -> Result<Vec<String>, RuleError> {
-    let Some(group) = Group::load(package, group_id)? else {
-        return Ok(Vec::new());
-    };
-    Ok(group
-        .tech_trees
-        .keys()
-        .copied()
-        .filter_map(|tech| {
-            let branch = state.get_str(&[SAVE, "techTrees", tech, "branch"])?;
-            (state.get_i64(&[SAVE, "techTrees", tech, "state"]) == Some(DONE)
-                && group
-                    .branches
-                    .get(branch.as_str())
-                    .and_then(|row| row.str("TechTreeId"))
-                    == Some(tech))
-            .then(|| tech.to_owned())
-        })
-        .collect())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BattleFacts {
-    pub group: String,
-    pub tech: Option<Vec<String>>,
-    pub enemy: Value,
-    pub extra: Value,
-    pub compass: i64,
-}
-
-pub fn settle_battle(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage: &str,
-    complete_state: i64,
-    facts: &BattleFacts,
-) -> Result<(), RuleError> {
-    if complete_state < 2 {
-        return Ok(());
-    }
-    let Some(group) = Group::load(package, &facts.group)? else {
-        return Ok(());
-    };
-    if let Some(node) = group.stage_node(stage) {
-        if let Some(place) = group.nodes[node].str("PlaceId") {
-            advance(state, "places", place, DONE)?;
-        }
-        complete_node(state, node)?;
-    }
-    crate::mission::on_deepsea_battle_finish(
-        state,
-        package,
-        now,
-        &crate::mission::DeepSeaBattleMissionCtx {
-            activity_id: group.id,
-            stage_id: stage,
-            complete_state,
-            is_practice: false,
-            enemy_stats: &facts.enemy,
-            extra_info: &facts.extra,
-            tech_tree_ids: facts.tech.as_deref().unwrap_or(&[]),
-            tech_recorded: facts.tech.is_some(),
-            compass_gain: facts.compass,
-        },
-    )?;
-    refresh_group(state, package, &group, now)
-}
-
 pub(crate) fn compass_group(item: &str) -> Option<&'static str> {
     match item {
         ORIGINAL_COMPASS => Some(ORIGINAL),
@@ -250,36 +150,6 @@ fn shop_id(group: &str) -> &'static str {
     } else {
         REISSUE_SHOP
     }
-}
-
-pub(crate) fn first_compass(stage: &str, ap: i64) -> i64 {
-    match stage.strip_prefix("act17side_") {
-        Some("01" | "02" | "03") => 30,
-        Some("04" | "05") => 40,
-        Some("06" | "07") => 60,
-        Some("08" | "09" | "10") => 80,
-        Some("ex01" | "ex02") => 40,
-        Some("ex03" | "ex04" | "ex05" | "ex06") => 60,
-        Some("ex07" | "ex08") => 80,
-        Some("s01_a" | "s01_b") => 40,
-        Some("s02_a" | "s02_b") => 60,
-        Some("s03_a" | "s03_b" | "s04_a" | "s04_b") => 80,
-        Some("s05") => 100,
-        _ => ap,
-    }
-}
-
-pub(crate) fn battle_favor(
-    state: &mut PlayerState,
-    group: Option<&str>,
-    inst: &str,
-    base: i64,
-) -> f64 {
-    let boosted = matches!(group, Some(ORIGINAL | REISSUE))
-        && state
-            .get_str(&["troop", "chars", inst, "charId"])
-            .is_some_and(|id| FAVOR_BONUS_CHARS.contains(&id.as_str()));
-    base as f64 * if boosted { 1.5 } else { 1.0 }
 }
 
 fn denied(message: &str) -> RuleError {

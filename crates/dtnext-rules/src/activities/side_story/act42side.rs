@@ -9,15 +9,16 @@ use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
 use crate::activities::shared::sidestory::stage_cleared as passed;
+use crate::battle::activity::GrantedBattle;
+use crate::battle::squad_inst_ids;
 use crate::RuleError;
-use crate::ext::{ext_get, ext_get_i64, ext_set, ext_set_i64};
+use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::grant::grant_rewards_with_chars;
 use crate::reset::game_day_key;
 
 use content::{Activity, TYPE};
 
-const EXT: &str = "act42side";
-const PENDING: &[&str] = &["battle", "pendingBattle", EXT];
+pub(crate) const EXT: &str = "act42side";
 const MAIN_ENTRY: &str = "main_01-10";
 const LOCKED: i64 = 0;
 const UNLOCKED: i64 = 1;
@@ -331,17 +332,14 @@ pub fn apply(
     Ok(outcome)
 }
 
-pub(crate) fn prepare_battle(
+pub(crate) fn freeze_orders(
     state: &mut PlayerState,
     package: &Package,
     now: i64,
     stage: &str,
-) -> Result<(), RuleError> {
-    if !stage_belongs(stage) {
-        return Ok(());
-    }
+) -> Result<Value, RuleError> {
     let Some(id) = content::edition_at(package, now, false) else {
-        return Ok(());
+        return Ok(json!({"rewardActivityId": content::edition_at(package, now, true)}));
     };
     let activity = content::load(package, id)?;
     let tasks = activity
@@ -351,59 +349,103 @@ pub(crate) fn prepare_battle(
             (config.stage == stage && task_state(state, id, task) == ACCEPTED).then_some(task)
         })
         .collect::<Vec<_>>();
-    if !tasks.is_empty() {
-        ext_set(state, PENDING, json!({"activityId": id, "tasks": tasks}))?;
-    }
-    Ok(())
+    Ok(json!({"activityId": id, "tasks": tasks}))
 }
 
-pub(crate) fn settle_battle(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    stage: &str,
-    rank: i64,
-    stats: &Value,
-    own_chars: &[String],
-) -> Result<Vec<Value>, RuleError> {
-    let mut push = Vec::new();
-    if rank < 2 || !stage_belongs(stage) {
-        return Ok(push);
-    }
-    let Some(id) = content::edition_at(package, now, true) else {
-        return Ok(push);
-    };
-    let activity = content::load(package, id)?;
-    if stage == activity.entry && refresh_entry(state, id, &activity, now)? {
-        push.push(json!({"path": "act42sideOuterOpen", "payload": {"actId": id}}));
-    }
-    if rank != crate::battle::COMPLETE_STATE {
-        return Ok(push);
-    }
-    let active = ext_get(state, PENDING);
-    let Some(active) = active.filter(|active| active["activityId"] == id) else {
-        return Ok(push);
-    };
-    for task in active["tasks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if activity
-            .tasks
-            .get(task)
-            .is_some_and(|config| config.stage == stage)
-            && task_state(state, id, task) == ACCEPTED
-            && objectives::matches(package, task, stats, own_chars)
-        {
-            set_task(state, id, task, CAN_SUBMIT)?;
-            push.push(
-                json!({"path": "act42sideTaskComplete", "payload": {"actId": id, "taskId": task}}),
-            );
+pub(crate) struct Battle<'a> {
+    edition: Option<&'a str>,
+    reward_edition: Option<&'a str>,
+    orders: Option<&'a Value>,
+}
+
+impl<'a> Battle<'a> {
+    pub(crate) fn from_pending(
+        package: &Package,
+        stage: &str,
+        started_at: i64,
+        pending: &'a Value,
+    ) -> Option<Self> {
+        if !stage_belongs(stage) {
+            return None;
         }
+        let orders = pending.get(EXT);
+        let (edition, reward_edition) = if let Some(row) = orders {
+            let id = row["activityId"].as_str();
+            (id, id.or_else(|| row["rewardActivityId"].as_str()))
+        } else {
+            // 已有的无订单凭证只记录开战时间。
+            let id = content::edition_at(package, started_at, false);
+            (id, id.or_else(|| content::edition_at(package, started_at, true)))
+        };
+        Some(Self {
+            edition,
+            reward_edition,
+            orders,
+        })
     }
-    Ok(push)
+
+    pub(crate) fn after_grant(
+        &self,
+        state: &mut PlayerState,
+        package: &Package,
+        battle: &GrantedBattle<'_>,
+        push: &mut Vec<Value>,
+    ) -> Result<(), RuleError> {
+        if let Some(id) = self.reward_edition {
+            if content::edition_at(package, battle.now, true) == Some(id) {
+                self.update_orders(state, package, battle, id, push)?;
+            }
+        }
+        if let Some(id) = self.edition {
+            crate::mission::record_gunsmith_battle(state, package, id, battle.stage, battle.rank)?;
+        }
+        Ok(())
+    }
+
+    fn update_orders(
+        &self,
+        state: &mut PlayerState,
+        package: &Package,
+        battle: &GrantedBattle<'_>,
+        id: &str,
+        push: &mut Vec<Value>,
+    ) -> Result<(), RuleError> {
+        if battle.rank < 2 {
+            return Ok(());
+        }
+        let activity = content::load(package, id)?;
+        if battle.stage == activity.entry && refresh_entry(state, id, &activity, battle.now)? {
+            push.push(json!({"path": "act42sideOuterOpen", "payload": {"actId": id}}));
+        }
+        if battle.rank != crate::battle::COMPLETE_STATE {
+            return Ok(());
+        }
+        let Some(tasks) = self.orders
+            .and_then(|row| row["tasks"].as_array())
+            .filter(|tasks| !tasks.is_empty())
+        else {
+            return Ok(());
+        };
+        let own_chars = squad_inst_ids(battle.squad)
+            .into_iter()
+            .filter_map(|inst| state.get_str(&["troop", "chars", &inst.to_string(), "charId"]))
+            .collect::<Vec<_>>();
+        for task in tasks.iter().filter_map(Value::as_str) {
+            if activity
+                .tasks
+                .get(task)
+                .is_some_and(|config| config.stage == battle.stage)
+                && task_state(state, id, task) == ACCEPTED
+                && objectives::matches(package, task, battle.stats, &own_chars)
+            {
+                set_task(state, id, task, CAN_SUBMIT)?;
+                push.push(
+                    json!({"path": "act42sideTaskComplete", "payload": {"actId": id, "taskId": task}}),
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn medal_progress(state: &mut PlayerState, package: &Package, now: i64) -> Option<i64> {
