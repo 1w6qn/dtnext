@@ -351,6 +351,11 @@ impl ShardRouter {
             .then(|| self.social_directory.snapshot())
     }
 
+    pub fn social_name_candidates(&self, name: &str) -> Option<Vec<String>> {
+        self.handles.iter().all(|handle| !handle.tx.is_closed())
+            .then(|| self.social_directory.candidates(name))
+    }
+
     pub fn is_team_quest(&self, id: &str) -> bool {
         self.team_quest_ids.contains(id)
     }

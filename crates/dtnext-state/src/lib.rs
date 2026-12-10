@@ -205,7 +205,40 @@ struct DeletedValue {
 /// 同一客户端会话跨驻留淘汰时暂存尚未投递的删除。
 pub struct PendingDeletes(Vec<DeletedValue>);
 
+impl PendingDeletes {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let rows: Vec<(Vec<String>, Option<String>)> = dtnext_json::from_slice(bytes)?;
+        let mut values = Vec::with_capacity(rows.len());
+        for (path, old) in rows {
+            anyhow::ensure!(path.len() >= 2, "invalid pending deletion path");
+            let object = old.as_deref().map(|old| Obj::parse_object(old.as_bytes()))
+                .transpose()?.map(Arc::new);
+            values.push(DeletedValue { path, object });
+        }
+        Ok(Self(values))
+    }
+}
+
 impl PlayerState {
+    pub fn has_pending_deletes(&self) -> bool {
+        !self.deleted.is_empty()
+    }
+
+    pub fn encode_pending_deletes(&self) -> Result<Option<Vec<u8>>> {
+        if self.deleted.is_empty() {
+            return Ok(None);
+        }
+        let rows: Vec<_> = self.deleted.iter().map(|removed| {
+            let old = removed.object.as_ref().map(|object| {
+                let mut shape = Vec::new();
+                object.encode_deletion_shape(&mut shape);
+                String::from_utf8(shape).expect("deletion shape is JSON")
+            });
+            (&removed.path, old)
+        }).collect();
+        Ok(Some(serde_json::to_vec(&rows)?))
+    }
+
     pub fn take_pending_deletes(&mut self) -> Option<PendingDeletes> {
         if self.deleted.is_empty() {
             return None;

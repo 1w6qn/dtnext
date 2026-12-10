@@ -23,6 +23,7 @@ mod multiplay_v3;
 mod multiplay_verify2;
 mod building;
 mod persist;
+mod partition_wal;
 mod response_push;
 mod response_gzip;
 mod player;
@@ -5147,14 +5148,16 @@ impl ShardWorker {
                 repair.apply(&mut state)?;
                 state.clear_dirty();
             }
-            if let Some(deletes) = self.evicted_deletes.remove(uid) {
-                state.restore_pending_deletes(deletes);
+            if self.store.is_none() {
+                if let Some(deletes) = self.evicted_deletes.remove(uid) {
+                    state.restore_pending_deletes(deletes);
+                }
             }
+            self.social_directory.observe_name(self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state));
             self.players.insert(
                 uid.to_owned(),
                 PlayerWorker::new(state, self.resources.package.clone()),
             );
-            self.social_directory.insert(self.shard_id, uid);
         }
         Ok(self.touch_player(uid, promote))
     }

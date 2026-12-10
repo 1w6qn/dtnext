@@ -46,6 +46,12 @@ impl ShardWorker {
         let reply = before_publish(self, &mut staged.player, result)?;
         // 响应可能消费了既有待发 delta，即使业务值未变也要提交其发送边界。
         let player = self.players.get_mut(uid).expect("player was prepared");
+        if !player.player.shares_partition(&staged.player, "status") {
+            let name = dtnext_rules::social_profile::nickname(&mut staged.player);
+            if name != dtnext_rules::social_profile::nickname(&mut player.player) {
+                self.social_directory.observe_name(self.shard_id, uid, name);
+            }
+        }
         player.publish_request(staged);
         Ok(reply)
     }
@@ -131,9 +137,16 @@ impl ShardWorker {
             let partitions = persist::changed_partitions(&mut player.player, staged);
             if !partitions.is_empty() {
                 let payload = UserCommitPayload { operation, partitions };
-                let bytes = serde_json::to_vec(&payload)
+                let full = serde_json::to_vec(&payload)
                     .map_err(|error| ShardError::internal(error.to_string()))?;
-                store.append_with_durability(now, uid, persist::OP_USER_COMMIT_V2, &bytes, durability)
+                let sparse = crate::partition_wal::encode_if_smaller(
+                    operation, &mut player.player, &payload.partitions, full.len(),
+                ).map_err(anyhow_to_shard)?;
+                let (op, bytes) = match sparse {
+                    Some(bytes) => (persist::OP_USER_COMMIT_SPARSE, bytes),
+                    None => (persist::OP_USER_COMMIT_V2, full),
+                };
+                store.append_with_durability(now, uid, op, &bytes, durability)
                     .map_err(anyhow_to_shard)?;
             }
             Ok(reply)

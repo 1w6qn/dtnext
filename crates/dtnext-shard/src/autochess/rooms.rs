@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::Path, sync::Mutex};
+use std::{
+    collections::BTreeMap, path::Path,
+    sync::{atomic::{AtomicU64, Ordering}, Mutex},
+};
 
 use dtnext_rules::autochess::{
     season,
@@ -42,6 +45,7 @@ pub(crate) struct RoomJournal {
     store: dtnext_store::AuxStore,
     // Room state, membership, and the matching index are written in one database transaction.
     writer: Mutex<BTreeMap<String, (u8, i32)>>,
+    room_generation: AtomicU64,
     switches: Mutex<BTreeMap<String, SingleSwitch>>,
 }
 
@@ -57,6 +61,7 @@ impl RoomJournal {
         Ok(Self {
             store,
             writer: Mutex::new(BTreeMap::new()),
+            room_generation: AtomicU64::new(0),
             switches: Mutex::new(switches),
         })
     }
@@ -138,7 +143,9 @@ impl RoomJournal {
     }
 
     fn commit(&self, changes: &RoomChanges) -> Result<(), ShardError> {
-        self.store.aux_apply_durable(&changes.upserts, &changes.removals).map_err(anyhow_to_shard)
+        self.store.aux_apply_durable(&changes.upserts, &changes.removals).map_err(anyhow_to_shard)?;
+        self.room_generation.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     fn stage_room(
@@ -206,8 +213,10 @@ impl RoomJournal {
         ];
         let switch = SingleSwitch { previous, receipt, now };
         let bytes = serde_json::to_vec(&switch).map_err(|error| ShardError::internal(error.to_string()))?;
-        self.store.aux_apply_durable(&[(format!("{SINGLE_SWITCH}{uid}"), bytes)], &removals)
-            .map_err(anyhow_to_shard)?;
+        self.commit(&RoomChanges {
+            upserts: vec![(format!("{SINGLE_SWITCH}{uid}"), bytes)],
+            removals: removals.into(),
+        })?;
         self.switches().insert(uid.to_owned(), switch);
         Ok(())
     }
@@ -277,7 +286,6 @@ impl RoomJournal {
     }
 
     pub(super) fn socket_activity(&self, uid: &str, server_id: &str) -> Result<Option<String>, ShardError> {
-        let _lock = self.lock()?;
         Ok(self.member_room(uid)?
             .filter(|room| room.id() == server_id || room.scene_id() == server_id)
             .map(|room| room.activity().to_owned()))
@@ -476,41 +484,30 @@ impl RoomJournal {
                 }
                 let trophy = Room::player_trophy(state, activity);
                 let prefix = format!("{MATCH}{activity}:{mode}:");
-                const PAGE: usize = 32;
                 let mut after = None;
-                loop {
-                    let queue = self.store.aux_scan_page(&prefix, after.as_deref(), PAGE)
-                        .map_err(anyhow_to_shard)?;
-                    let last_page = queue.len() < PAGE;
-                    after = queue.last().map(|(key, _)| key.clone());
-                    for (_, id) in queue {
-                        let id = std::str::from_utf8(&id)
-                            .map_err(|error| ShardError::internal(error.to_string()))?;
-                        let Some(mut candidate) = self.read(id)? else {
-                            continue;
-                        };
-                        if !candidate.matches(activity, mode, trophy, range, now) {
-                            continue;
-                        }
-                        let previous = members(&candidate);
-                        if candidate.join(
-                            state,
-                            package,
-                            data,
-                            uid,
-                            now,
-                            identity(String::new()),
-                            false,
-                        )? == 0
-                        {
-                            candidate.set_address(uid, string(args, "serverAddress"))?;
-                            self.write(&candidate, &previous, now)?;
-                            return Ok(Some(reply(json!({"result":0}))));
-                        }
+                let qualifies = |candidate: &Room| candidate.matches(activity, mode, trophy, range, now);
+                let generation = self.room_generation.load(Ordering::Relaxed);
+                drop(frames);
+                let optimistic = self.next_matching_room(&prefix, &mut after, &qualifies);
+                // A room or membership mutation during the scan invalidates its priority.
+                let _match_writer = self.lock()?;
+                let mut next = if generation == self.room_generation.load(Ordering::Relaxed) {
+                    optimistic?
+                } else {
+                    if let Some(room) = self.active(uid, now)? {
+                        return Ok(Some(reply(json!({"result": i32::from(room.activity() != activity || room.mode() != mode)}))));
                     }
-                    if last_page {
-                        break;
+                    after = None;
+                    self.next_matching_room(&prefix, &mut after, &qualifies)?
+                };
+                while let Some(mut candidate) = next {
+                    let previous = members(&candidate);
+                    if candidate.join(state, package, data, uid, now, identity(String::new()), false)? == 0 {
+                        candidate.set_address(uid, string(args, "serverAddress"))?;
+                        self.write(&candidate, &previous, now)?;
+                        return Ok(Some(reply(json!({"result":0}))));
                     }
+                    next = self.next_matching_room(&prefix, &mut after, &qualifies)?;
                 }
                 let args = json!({"activityId":activity, "modeId":mode, "matchOpt":range, "matchFlag":true,
                     "serverAddress":string(args, "serverAddress")});
@@ -639,6 +636,27 @@ impl RoomJournal {
             }
         };
         Ok(Some(RoomReply { value, settled }))
+    }
+
+    fn next_matching_room(
+        &self,
+        prefix: &str,
+        after: &mut Option<String>,
+        qualifies: impl Fn(&Room) -> bool,
+    ) -> Result<Option<Room>, ShardError> {
+        const PAGE: usize = 32;
+        loop {
+            let queue = self.store.aux_scan_page(prefix, after.as_deref(), PAGE).map_err(anyhow_to_shard)?;
+            let exhausted = queue.len() < PAGE;
+            for (key, id) in queue {
+                *after = Some(key);
+                let id = std::str::from_utf8(&id).map_err(|error| ShardError::internal(error.to_string()))?;
+                if let Some(room) = self.read(id)?.filter(&qualifies) {
+                    return Ok(Some(room));
+                }
+            }
+            if exhausted { return Ok(None); }
+        }
     }
 
     fn new_room_identity(&self, legacy: bool) -> Result<RunIdentity, ShardError> {

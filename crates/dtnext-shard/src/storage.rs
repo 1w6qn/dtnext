@@ -36,6 +36,7 @@ pub(super) struct ShardStore {
     dirty: HashSet<String>,
     /// 需要写入完整基线的玩家，包括新账号和整档导入。
     full_save: HashSet<String>,
+    delete_epoch: [u8; 16],
 }
 
 pub(super) struct StorageStatus {
@@ -121,6 +122,7 @@ impl ShardStore {
             snapshot_cycle: None,
             dirty: HashSet::new(),
             full_save: HashSet::new(),
+            delete_epoch: rand::random(),
         }))
     }
 
@@ -239,14 +241,19 @@ impl ShardStore {
         state: &mut PlayerState,
         row: (String, Vec<u8>),
     ) -> Result<()> {
-        let removed = if self.full_save.contains(uid) {
-            self.removed_partitions(uid, state)?
-        } else {
-            Vec::new()
-        };
-        let parts = state.snapshot_partitions(true);
-        self.db
-            .save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, &[row])?;
+        self.save_player_and_aux_rows(uid, state, &[row])
+    }
+
+    pub(super) fn save_player_and_aux_rows(
+        &mut self,
+        uid: &str,
+        state: &mut PlayerState,
+        rows: &[(String, Vec<u8>)],
+    ) -> Result<()> {
+        let full = self.full_save.contains(uid);
+        let removed = if full { self.removed_partitions(uid, state)? } else { Vec::new() };
+        let parts = state.snapshot_partitions(full);
+        self.db.save_player_and_aux_durable(uid, self.next_seq, &parts, &removed, rows)?;
         state.acknowledge_snapshot();
         self.dirty.remove(uid);
         self.full_save.remove(uid);
@@ -274,16 +281,34 @@ impl ShardStore {
     }
 
     fn save_evicted(&mut self, uid: &str, state: &PlayerState) -> Result<()> {
-        if !self.dirty.contains(uid) && !self.full_save.contains(uid)
+        let pending = state.encode_pending_deletes()?;
+        if pending.is_none() && !self.dirty.contains(uid) && !self.full_save.contains(uid)
             && state.persist_dirty_partitions().is_empty()
         {
             return Ok(());
         }
         let snapshot = self.prepare_snapshot(uid, state)?;
-        self.db.save_player_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
+        if let Some(body) = pending {
+            let mut row = self.delete_epoch.to_vec();
+            row.extend(body);
+            let rows = [(format!("pending-delta:{uid}"), row)];
+            self.db.save_player_and_aux_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed, &rows)?;
+        } else {
+            self.db.save_player_durable(uid, self.next_seq, &snapshot.parts, &snapshot.removed)?;
+        }
         self.full_save.remove(uid);
         self.dirty.remove(uid);
         Ok(())
+    }
+
+    // The row is a handoff for this service run, not a delta for a later login.
+    pub(super) fn take_evicted_deletes(&self, uid: &str) -> Result<Option<dtnext_state::PendingDeletes>> {
+        let key = format!("pending-delta:{uid}");
+        let Some(row) = self.db.aux_get(&key)? else { return Ok(None) };
+        let deletes = row.strip_prefix(self.delete_epoch.as_slice())
+            .map(dtnext_state::PendingDeletes::decode).transpose()?;
+        self.db.aux_apply_durable(&[], &[key])?;
+        Ok(deletes)
     }
 
     fn prepare_snapshot(&self, uid: &str, state: &PlayerState) -> Result<PlayerSnapshot> {
@@ -438,7 +463,10 @@ impl ShardStore {
         context: &replay::Context<'_>,
         uid: &str,
     ) -> Result<PlayerState> {
-        let state = self.rebuild_player(seed, context, uid)?;
+        let mut state = self.rebuild_player(seed, context, uid)?;
+        if let Some(deletes) = self.take_evicted_deletes(uid)? {
+            state.restore_pending_deletes(deletes);
+        }
         self.pending.remove(uid);
         Ok(state)
     }
@@ -585,17 +613,26 @@ fn store_log_bytes(dir: &Path) -> u64 {
 impl ShardWorker {
     /// LRU 淘汰：持久化启用时将离开内存的分区写入状态库。
     pub(super) fn evict_lru(&mut self) -> Result<()> {
-        let Some((&seq, uid)) = self.resident_order.first_key_value() else { return Ok(()) };
+        let victim = if self.store.is_some() || self.evicted_deletes.len() < self.max_players {
+            self.resident_order.first_key_value()
+        } else {
+            // With no disk spool, preserve deletions instead of dropping old client deltas.
+            Some(self.resident_order.iter()
+                .find(|(_, uid)| !self.players[uid.as_str()].player.has_pending_deletes())
+                .context("in-memory shard pending deletion limit reached")?)
+        };
+        let Some((&seq, uid)) = victim else { return Ok(()) };
         let uid = uid.clone();
         if let Some(store) = self.store.as_mut() {
             store
                 .save_evicted(&uid, &self.players[&uid].player)
                 .with_context(|| format!("save evicted player {uid}"))?;
         }
-        if let Some(deletes) = self.players.remove(&uid)
-            .and_then(|mut worker| worker.player.take_pending_deletes())
-        {
-            self.evicted_deletes.insert(uid.clone(), deletes);
+        let mut worker = self.players.remove(&uid).expect("eviction victim is resident");
+        if self.store.is_none() {
+            if let Some(deletes) = worker.player.take_pending_deletes() {
+                self.evicted_deletes.insert(uid.clone(), deletes);
+            }
         }
         self.resident_order.remove(&seq);
         self.hot_order.remove(&seq);

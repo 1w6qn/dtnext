@@ -222,6 +222,7 @@ impl ShardWorker {
                         ],
                     )
                     .map_err(storage)?;
+                self.social_directory.observe_name(self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut candidate));
                 self.players
                     .get_mut(uid)
                     .expect("restore source is resident")
