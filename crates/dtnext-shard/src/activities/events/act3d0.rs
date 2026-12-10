@@ -1,7 +1,8 @@
+use crate::player_ops::activity::Act3D0Command;
 use dtnext_rules::act3d0;
 
 use crate::{
-    anyhow_to_shard, persist, response, Act3D0Command, ShardError, ShardResult, ShardWorker,
+    anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker,
 };
 
 impl ShardWorker {

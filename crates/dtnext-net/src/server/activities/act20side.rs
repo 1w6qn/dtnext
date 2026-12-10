@@ -7,9 +7,9 @@ use http_body_util::Full;
 use hyper::Response;
 use serde_json::{json, Value};
 
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act20SideCommand, Act20SideScope, ShardRequest};
+use dtnext_shard::player_ops::side_story::{Act20SideCommand, Act20SideExhibitionProfile, Act20SideScope};
 
 use crate::server::{bad_request, send_to_shard, shard_reply, social};
 use crate::state::{AuthMode, ServerState};
@@ -102,13 +102,7 @@ pub(in crate::server) async fn dispatch(
         _ => unreachable!("non-act20side handler {handler:?}"),
     };
 
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Act20Side {
-        uid: uid.to_owned(),
-        now,
-        command,
-        reply,
-    })
-    .await;
+    let out = send_to_shard(state, uid, now, command).await;
     if handler == Handler::Act20sidePick
         && out.as_ref().is_some_and(Result::is_ok)
         && social::social_drain(state, uid, now).await.is_err()
@@ -177,15 +171,8 @@ async fn exhibition_candidates(state: &ServerState, uid: &str, id: &str, now: i6
 }
 
 async fn exhibition_profile(state: &ServerState, uid: &str, id: &str, now: i64) -> Option<Value> {
-    let result = send_to_shard(state, uid, |reply| {
-        ShardRequest::Act20SideExhibitionProfile {
-            uid: uid.to_owned(),
-            activity_id: id.to_owned(),
-            now,
-            reply,
-        }
-    })
-    .await?
+    let result = send_to_shard(state, uid, now, Act20SideExhibitionProfile { activity_id: id.to_owned() })
+        .await?
     .ok()?;
     let profile = dtnext_json::from_slice::<Value>(&result.bytes).ok()?;
     profile.is_object().then_some(profile)

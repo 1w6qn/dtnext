@@ -1,5 +1,6 @@
 //! 社交领域分片适配：社交事件、好友名片、消息板与拜访。
 
+use crate::player_ops::social::{SocialOutboxEntry, SocialProfileContext};
 use super::*;
 
 pub(super) fn record_battle_assist(

@@ -4,9 +4,9 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::EventRoutes as Handler, request};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act21SideCommand, ShardRequest};
+use dtnext_shard::player_ops::side_story::{Act21Side, Act21SideCommand};
 
 use crate::server::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -88,12 +88,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("non-siracusa-map handler {handler:?}"),
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Act21Side {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act21Side {
         group_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

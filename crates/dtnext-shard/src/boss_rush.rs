@@ -1,8 +1,9 @@
+use crate::player_ops::boss_rush::BossRushCommand;
 use dtnext_rules::boss_rush;
 use serde_json::{json, to_vec};
 
 use super::{
-    persist, random_battle_id, response, BossRushCommand, ShardError, ShardResult, ShardWorker,
+    persist, random_battle_id, response, ShardError, ShardResult, ShardWorker,
 };
 
 impl ShardWorker {

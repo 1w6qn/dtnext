@@ -1,9 +1,9 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::EventRoutes as Handler, request};
 use dtnext_clock::Clock;
-use dtnext_shard::{ShardRequest, StoryCollectionLegacyCommand};
+use dtnext_shard::player_ops::activity::{StoryCollectionLegacy, StoryCollectionLegacyCommand};
 use http_body_util::Full;
 use hyper::Response;
 
@@ -57,12 +57,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("non-story-collection-legacy handler {handler:?}"),
     };
-    let result = send_to_shard(state, uid, |reply| ShardRequest::StoryCollectionLegacy {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let result = send_to_shard(state, uid, clock.server_time_seconds(), StoryCollectionLegacy {
         activity_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(result, status))

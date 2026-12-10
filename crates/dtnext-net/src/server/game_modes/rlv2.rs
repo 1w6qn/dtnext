@@ -6,10 +6,10 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::Expeditions as Handler, request};
 use dtnext_clock::Clock;
 use dtnext_rules::rlv2::CopperCommand;
-use dtnext_shard::{Rlv2Command, Rlv2SarkazCommand, ShardRequest};
+use dtnext_shard::player_ops::rlv2::{NodeMissionAction, Rlv2Command, Rlv2SarkazCommand};
 
 use crate::server::{assist, bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -105,15 +105,15 @@ pub(in crate::server) async fn dispatch(
         }
         Handler::Rlv2NodeMissionConfirm => {
             parse!(RoguelikeConfirmNodeMissionRequest);
-            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::Confirm)
+            Rlv2Command::NodeMission(NodeMissionAction::Confirm)
         }
         Handler::Rlv2NodeMissionGiveUp => {
             parse!(RoguelikeGiveUpNodeMissionRequest);
-            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::GiveUp)
+            Rlv2Command::NodeMission(NodeMissionAction::GiveUp)
         }
         Handler::Rlv2NodeMissionCloseTip => {
             parse!(RoguelikeReadMissionTipRequest);
-            Rlv2Command::NodeMission(dtnext_shard::NodeMissionAction::CloseTip)
+            Rlv2Command::NodeMission(NodeMissionAction::CloseTip)
         }
         Handler::Rlv2SetPinned => Rlv2Command::SetPinned {
             id: parse!(RoguelikePinTopicRequest).id,
@@ -332,12 +332,6 @@ pub(in crate::server) async fn dispatch(
     };
 
     let now = clock.server_time_seconds();
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Rlv2 {
-        uid: uid.to_owned(),
-        now,
-        command,
-        reply,
-    })
-    .await;
+    let out = send_to_shard(state, uid, now, command).await;
     Ok(shard_reply(out, status))
 }

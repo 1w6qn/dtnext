@@ -1,9 +1,9 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act42D0Command, ShardRequest};
+use dtnext_shard::player_ops::activity::{Act42D0, Act42D0Command};
 use http_body_util::Full;
 use hyper::Response;
 
@@ -97,7 +97,7 @@ pub(in crate::server) async fn dispatch(
             if !squad.is_null() && !squad.is_object() {
                 return Ok(bad_request());
             }
-            *assist_friend = match resolve_assist_snapshot(state, uid, assist_friend).await {
+            *assist_friend = match resolve_assist_snapshot(state, uid, clock.server_time_seconds(), assist_friend).await {
                 Ok(snapshot) => snapshot,
                 Err(response) => return Ok(response),
             };
@@ -107,12 +107,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => {}
     }
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Act42D0 {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act42D0 {
         activity_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

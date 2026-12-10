@@ -1,8 +1,9 @@
+use crate::player_ops::side_story::Act12SideCommand;
 use dtnext_rules::act12side::{self, Outcome};
 use dtnext_rules::item::GrantedItem;
 use serde_json::to_vec;
 
-use crate::{persist, response, Act12SideCommand, ShardError, ShardResult, ShardWorker};
+use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act12side(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {

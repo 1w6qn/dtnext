@@ -10,9 +10,12 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-use dtnext_contract::Handler;
+use dtnext_contract::handler::Account::OnlineLoginout;
+use dtnext_contract::handler::MultiplayerRoutes::{ArkhubReviewPixelArt, ArkhubSavePixelArt, MultiplayUploadClientLog};
+use dtnext_contract::handler::Payments::{PayConfirmOrderAppstore, PayConfirmOrderAppstoreNew, PayCreateOrder, PayCreateOrderAppstore};
+use dtnext_contract::{PostRoute, Route};
 use dtnext_clock::Clock;
-use dtnext_shard::{ShardRequest, ShardResult};
+use dtnext_shard::{PlayerOperation, ShardResult};
 
 use crate::state::ServerState;
 
@@ -35,7 +38,6 @@ mod activities {
     pub(super) mod halfidle;
     pub(super) mod mainline_bp;
     pub(super) mod missions;
-    pub(super) mod side;
     pub(super) mod story_collection_legacy;
 }
 
@@ -138,12 +140,10 @@ pub async fn serve(
     }
 }
 
-fn is_appstore_payment(handler: Handler) -> bool {
+fn is_appstore_payment(post: PostRoute) -> bool {
     matches!(
-        handler,
-        Handler::PayCreateOrderAppstore
-            | Handler::PayConfirmOrderAppstore
-            | Handler::PayConfirmOrderAppstoreNew
+        post,
+        PostRoute::Payments(PayCreateOrderAppstore | PayConfirmOrderAppstore | PayConfirmOrderAppstoreNew)
     )
 }
 
@@ -151,7 +151,7 @@ fn is_appstore_payment(handler: Handler) -> bool {
 pub(crate) fn is_appstore_payment_path(path: &str) -> bool {
     path.starts_with("/pay/")
         && dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path)
-            .and_then(|endpoint| endpoint.handler)
+            .and_then(|endpoint| endpoint.post_route())
             .is_some_and(is_appstore_payment)
 }
 
@@ -229,25 +229,19 @@ async fn handle_inner(
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = req.method().clone();
 
-    // 路由唯一来源是契约表：path + method 查 endpoint，再按生成的 handler 分发。
-    // 未实现（planned）端点与未知路径一样返回 404（与旧行为一致）。
     let request_path = req.uri().path();
     let Some(endpoint) = contract_endpoint(&method, request_path) else {
         return Ok(not_found(&method, request_path));
     };
     let path = endpoint.path;
-    let Some(handler) = endpoint.handler else {
-        return Ok(not_found(&method, path));
-    };
-
-    let post = match handlers::classify(handler) {
-        handlers::Route::Read(read) if method == Method::GET => {
-            return Ok(read
-                .dispatch(&state, clock, path, req.uri().query().unwrap_or_default())
-                .await);
+    let post = match endpoint.route {
+        Some(Route::Read(read)) => {
+            return Ok(handlers::read_routes::dispatch(
+                read, &state, clock, path, req.uri().query().unwrap_or_default(),
+            ).await);
         }
-        handlers::Route::Post(post) if method == Method::POST => post,
-        _ => return Ok(not_found(&method, path)),
+        Some(Route::Post(post)) => post,
+        None => return Ok(not_found(&method, path)),
     };
 
     let uid = if endpoint.auth {
@@ -271,7 +265,8 @@ async fn handle_inner(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.as_bytes().windows(4).any(|part| part.eq_ignore_ascii_case(b"gzip")))
         .unwrap_or(false);
-    let arkhub = path.starts_with("/activity/arkhub/") || handler == Handler::ArkhubReviewPixelArt;
+    let review_pixel_art = post == PostRoute::MultiplayerRoutes(ArkhubReviewPixelArt);
+    let arkhub = path.starts_with("/activity/arkhub/") || review_pixel_art;
     let gallery = path.starts_with("/gallery/");
     let has_media_body = arkhub || gallery;
     let content_type = if has_media_body {
@@ -289,17 +284,17 @@ async fn handle_inner(
         String::new()
     };
     let external = path.starts_with("/pay/external/");
-    let payment_request = external || handler == Handler::PayCreateOrder;
+    let payment_request = external || post == PostRoute::Payments(PayCreateOrder);
     let external_headers = payment_request.then(|| req.headers().clone());
-    let pixel_reviewer = handler == Handler::ArkhubReviewPixelArt && state.arkhub_pixel_reviewer(req.headers());
-    let multiplay_log = handler == Handler::MultiplayUploadClientLog;
-    let sdk_sensitive = handlers::account::is_account_handler(handler);
-    let loginout_secret = (handler == Handler::OnlineLoginout && state.auth_mode() == crate::AuthMode::Managed)
+    let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
+    let multiplay_log = post == PostRoute::MultiplayerRoutes(MultiplayUploadClientLog);
+    let sdk_sensitive = handlers::account::is_account_handler(post);
+    let loginout_secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode() == crate::AuthMode::Managed)
         .then(|| req.headers().get("secret").cloned())
         .flatten();
     let limit = if sdk_sensitive {
         8 * 1024
-    } else if payment_request || is_appstore_payment(handler) {
+    } else if payment_request || is_appstore_payment(post) {
         external_pay::BODY_LIMIT
     } else if arkhub {
         crate::arkhub::BODY_LIMIT
@@ -320,7 +315,7 @@ async fn handle_inner(
         return Ok(response);
     };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if payment_request || sdk_sensitive || handler == Handler::ArkhubSavePixelArt || multiplay_log {
+    if payment_request || sdk_sensitive || post == PostRoute::MultiplayerRoutes(ArkhubSavePixelArt) || multiplay_log {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -332,8 +327,7 @@ async fn handle_inner(
         return Ok(bad_request());
     }
 
-    post.dispatch(handlers::PostContext {
-        handler,
+    handlers::dispatch(post, handlers::PostContext {
         endpoint,
         path,
         clock,
@@ -351,14 +345,13 @@ async fn handle_inner(
     .await
 }
 
-/// 从契约表解析 (method, path) → endpoint；只返回已实现端点。
 fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_contract::Endpoint> {
     let contract_method = match *method {
         Method::GET => dtnext_contract::Method::Get,
         Method::POST => dtnext_contract::Method::Post,
         _ => return None,
     };
-    dtnext_contract::find_endpoint(contract_method, path).filter(|endpoint| endpoint.implemented)
+    dtnext_contract::find_endpoint(contract_method, path)
 }
 
 /// 统一的 400 响应体（与旧行为逐字节一致）。
@@ -373,12 +366,13 @@ fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> 
 }
 
 /// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。
-async fn send_to_shard<T>(
+async fn send_to_shard<C: PlayerOperation>(
     state: &ServerState,
     uid: &str,
-    make: impl FnOnce(tokio::sync::oneshot::Sender<T>) -> ShardRequest,
-) -> Option<T> {
-    state.handle_for(uid).request(make).await.ok()
+    now: i64,
+    operation: C,
+) -> Option<ShardResult<C::Output>> {
+    state.handle_for(uid).execute(uid, now, operation).await.ok()
 }
 
 /// 统一错误响应：状态码与 body 都来自契约表（contracts/errors.json）。

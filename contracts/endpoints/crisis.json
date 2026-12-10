@@ -1043,6 +1043,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "recal-rune-battle-finish",
     "auth": true,
     "response_layout": {
@@ -1137,6 +1138,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "recal-rune-battle-start",
     "auth": true,
     "response_layout": {
@@ -1193,6 +1195,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "recal-rune-gain-season-reward",
     "auth": true,
     "response_layout": {
@@ -1254,6 +1257,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "rune-battle-finish",
     "auth": true,
     "response_layout": {
@@ -1450,6 +1454,7 @@
         }
       ]
     },
+    "post_domain": "challenge_modes",
     "handler": "rune-battle-start",
     "auth": true,
     "response_layout": {

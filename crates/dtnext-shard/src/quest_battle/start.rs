@@ -1,3 +1,4 @@
+use crate::player_ops::battle::NativeQuestAssist;
 use super::*;
 
 impl ShardWorker {

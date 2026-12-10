@@ -20,7 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dtnext_clock::Clock;
-use dtnext_shard::{ArkhubCommand, ShardRequest, ShardResult};
+use dtnext_shard::ShardResult;
+use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;
 use tokio::net::tcp::OwnedReadHalf;
@@ -570,12 +571,7 @@ async fn send(
     now: i64,
     command: ArkhubCommand,
 ) -> Option<ShardResult> {
-    let request = shard.request(|reply| ShardRequest::Arkhub {
-        uid: uid.to_string(),
-        now,
-        command,
-        reply,
-    });
+    let request = shard.execute(uid, now, command);
     tokio::time::timeout(IO_TIMEOUT, request).await.ok()?.ok()
 }
 

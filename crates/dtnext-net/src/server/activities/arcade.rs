@@ -4,9 +4,10 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act12SideCommand, ArcadeCommand, ShardRequest};
+use dtnext_shard::player_ops::arcade::ArcadeCommand;
+use dtnext_shard::player_ops::side_story::Act12SideCommand;
 
 use super::act12side;
 use crate::server::{bad_request, send_to_shard, shard_reply, start_battle_assist};
@@ -87,12 +88,6 @@ pub(in crate::server) async fn dispatch(
         }
         command => command,
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Arcade {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
-        command,
-        reply,
-    })
-    .await;
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), command).await;
     Ok(shard_reply(out, status))
 }

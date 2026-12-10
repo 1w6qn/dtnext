@@ -1,7 +1,8 @@
+use crate::player_ops::side_story::Act44SideCommand;
 use dtnext_rules::act44side::{self, Action};
 use serde_json::json;
 
-use crate::{persist, response, Act44SideCommand, ShardError, ShardResult, ShardWorker};
+use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn refresh_act44side(

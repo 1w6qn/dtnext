@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use dtnext_shard::{ArkhubCommand, ShardDispatchError, ShardRequest, ShardResult};
+use dtnext_shard::{ShardDispatchError, ShardResult};
+use dtnext_shard::player_ops::arkhub::ArkhubCommand;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 
@@ -298,10 +299,6 @@ async fn shard(context: &Context, uid: &str, action: &'static str, args: Value) 
 async fn exchange_request(
     context: &Context, uid: &str, action: &'static str, args: Value,
 ) -> Result<ShardResult, ShardDispatchError> {
-    context.state.handle_for(uid).try_request(|reply| ShardRequest::Arkhub {
-        uid: uid.to_owned(),
-        now: context.clock.server_time_seconds(),
-        command: ArkhubCommand::Exchange { action, args },
-        reply,
-    }).await
+    let command = ArkhubCommand::Exchange { action, args };
+    context.state.handle_for(uid).try_execute(uid, context.clock.server_time_seconds(), command).await
 }

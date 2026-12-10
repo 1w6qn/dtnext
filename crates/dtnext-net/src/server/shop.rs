@@ -4,9 +4,9 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::Handler;
+use dtnext_contract::handler::Economy as Handler;
 use dtnext_clock::Clock;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops;
 
 use super::{bad_request, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -27,13 +27,9 @@ async fn send_shop_list(
     char_id_list: Option<Vec<String>>,
 ) -> Option<dtnext_shard::ShardResult> {
     let now = clock.server_time_seconds();
-    let uid_for_shard = uid.to_owned();
-    send_to_shard(state, uid, |reply| ShardRequest::ShopList {
-        uid: uid_for_shard,
-        now,
+    send_to_shard(state, uid, now, player_ops::shop::ShopList {
         kind: kind.to_owned(),
         char_id_list,
-        reply,
     })
     .await
 }
@@ -114,70 +110,48 @@ pub(super) async fn dispatch(
         }
         Handler::ShopGoodPurchaseState => {
             let request = parse!(dtnext_contract::request::GetGoodPurchaseStateRequest);
-            let uid_for_shard = uid.to_owned();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopPurchaseState {
-                uid: uid_for_shard,
-                good_id_map: Some(request.good_id_map),
-                reply,
-            })
+            send_to_shard(
+                state,
+                uid,
+                clock.server_time_seconds(),
+                player_ops::shop::ShopPurchaseState { good_id_map: Some(request.good_id_map) },
+            )
             .await
         }
         Handler::ShopCashPurchaseResult => {
             let _ = parse!(dtnext_contract::request::ShopCashGoodPurchaseRequest);
-            let uid_for_shard = uid.to_owned();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopCashPurchaseResult {
-                uid: uid_for_shard,
-                reply,
-            })
-            .await
+            send_to_shard(state, uid, clock.server_time_seconds(), player_ops::shop::ShopCashPurchaseResult {}).await
         }
         Handler::ShopCheckForbidden => {
             let _ = parse!(dtnext_contract::request::PlayerSyncParam);
-            let uid_for_shard = uid.to_owned();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopCheckForbidden {
-                uid: uid_for_shard,
-                reply,
-            })
-            .await
+            send_to_shard(state, uid, clock.server_time_seconds(), player_ops::shop::ShopCheckForbidden {}).await
         }
         Handler::ShopDecomposePotentialItem => {
             let request = parse!(dtnext_contract::request::DecomposePotentialItemRequest);
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.to_owned();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopDecomposePotential {
-                uid: uid_for_shard,
-                now,
+            send_to_shard(state, uid, now, player_ops::shop::ShopDecomposePotential {
                 classic: false,
                 char_inst_ids: request.char_inst_id_list,
-                reply,
             })
             .await
         }
         Handler::ShopDecomposeClassicPotentialItem => {
             let request = parse!(dtnext_contract::request::DecomposeClassicPotentialItemRequest);
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.to_owned();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopDecomposePotential {
-                uid: uid_for_shard,
-                now,
+            send_to_shard(state, uid, now, player_ops::shop::ShopDecomposePotential {
                 classic: true,
                 char_inst_ids: request.char_inst_id_list,
-                reply,
             })
             .await
         }
         Handler::ShopUseVoucherSkin => {
             let request = parse!(dtnext_contract::request::VoucherSkinUseRequest);
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.to_owned();
-            send_to_shard(state, uid, |reply| ShardRequest::ShopUseVoucherSkin {
-                uid: uid_for_shard,
-                now,
+            send_to_shard(state, uid, now, player_ops::shop::ShopUseVoucherSkin {
                 good_id: request.good_id,
                 skin_id: request.skin_id,
                 item_id: request.item_id,
                 inst_id: request.inst_id,
-                reply,
             })
             .await
         }

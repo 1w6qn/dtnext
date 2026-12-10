@@ -6,7 +6,7 @@ use std::{
 };
 
 use dtnext_clock::Clock;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::autochess::AutoChess;
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -96,12 +96,9 @@ impl Ticket<'_> {
         let deadline = time::Instant::now() + JOIN_TIMEOUT;
         let admission = state
             .handle_for(self.join.uid)
-            .enqueue(|reply| ShardRequest::AutoChess {
-                uid: self.join.uid.to_owned(),
-                now: clock.server_time_seconds(),
+            .enqueue_operation(self.join.uid, clock.server_time_seconds(), AutoChess {
                 action: "socket",
                 args,
-                reply,
             });
         let reply = time::timeout_at(deadline, admission).await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "AutoChess shard queue timeout"))?

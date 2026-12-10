@@ -24,6 +24,7 @@
         }
       ]
     },
+    "post_domain": "mail",
     "handler": "get-meta-info-list",
     "auth": true
   },
@@ -71,6 +72,7 @@
         }
       ]
     },
+    "post_domain": "mail",
     "handler": "list-mail-box",
     "auth": true,
     "response_layout": {
@@ -138,6 +140,7 @@
         }
       ]
     },
+    "post_domain": "mail",
     "handler": "receive-all-mail",
     "auth": true,
     "response_layout": {
@@ -189,6 +192,7 @@
         }
       ]
     },
+    "post_domain": "mail",
     "handler": "receive-mail",
     "auth": true,
     "response_layout": {
@@ -253,6 +257,7 @@
         }
       ]
     },
+    "post_domain": "mail",
     "handler": "remove-all-received-mail",
     "auth": true,
     "response_layout": {

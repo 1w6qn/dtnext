@@ -1,7 +1,8 @@
 use dtnext_data::Package;
 use dtnext_rules::{PlayerEdit, RuleError};
 
-use crate::{ShardError, ShardReply, ShardResult, ShardWorker};
+use crate::execution::{Operation, Periods};
+use crate::{PlayerOperation, ShardError, ShardReply, ShardResult, ShardWorker};
 
 mod shop;
 
@@ -51,24 +52,35 @@ impl<C, O> PlayerUpdate<C, O> {
         }
     }
 
-    pub(super) fn execute(
-        self,
-        worker: &mut ShardWorker,
-        uid: &str,
-        now: i64,
-        command: C,
-    ) -> ShardResult {
-        worker.prepare_social_period(uid, now)?;
-        worker.prepare_mission_period(uid, now)?;
-        match self.rule {
+    pub fn bind(self, command: C) -> impl PlayerOperation<Output = ShardReply>
+    where
+        C: Send + 'static,
+        O: 'static,
+    {
+        BoundUpdate { update: self, command }
+    }
+}
+
+struct BoundUpdate<C, O> {
+    update: PlayerUpdate<C, O>,
+    command: C,
+}
+
+impl<C: Send + 'static, O: 'static> Operation for BoundUpdate<C, O> {
+    type Output = ShardReply;
+    const PERIODS: Periods = Periods::Ordinary;
+
+    fn run(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult {
+        let Self { update, command } = self;
+        match update.rule {
             UpdateRule::WithPackage { missing_package, apply } => {
-                worker.commit_update(uid, now, self.operation, self.project, |player, package| {
+                worker.commit_update(uid, now, update.operation, update.project, |player, package| {
                     let package = package.ok_or_else(|| ShardError::unavailable(missing_package))?;
                     Ok(apply(player, package, now, command)?)
                 })
             }
             UpdateRule::WithShardResources(apply) => {
-                apply(worker, uid, now, command, self.operation, self.project)
+                apply(worker, uid, now, command, update.operation, update.project)
             }
         }
     }

@@ -1,10 +1,10 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
 use dtnext_clock::Clock;
 use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::autochess::AutoChess;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::{json, Value};
@@ -22,12 +22,9 @@ pub(super) async fn invite(
 ) -> Response<Full<Bytes>> {
     args["activityId"] = json!(activity);
     args["legacySeason"] = json!(dtnext_rules::autochess::data::is_legacy_activity(activity));
-    let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
-        uid: uid.to_owned(),
-        now,
+    let result = send_to_shard(state, uid, now, AutoChess {
         action,
         args,
-        reply,
     }).await;
     shard_reply(result, 200)
 }
@@ -305,13 +302,9 @@ pub(in crate::server) async fn dispatch(
     if action == "createTeam" {
         args["phaseNow"] = json!(clock.for_realtime_phases().server_time_seconds());
     }
-    let uid_for_shard = uid.to_string();
-    let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
-        uid: uid_for_shard,
-        now,
+    let result = send_to_shard(state, uid, now, AutoChess {
         action,
         args,
-        reply,
     })
     .await;
     Ok(shard_reply(result, 200))
@@ -324,12 +317,9 @@ async fn assist_candidate(
     args: &Value,
     system: bool,
 ) -> Result<Value, Response<Full<Bytes>>> {
-    let result = send_to_shard(state, uid, |reply| ShardRequest::AutoChess {
-        uid: uid.to_owned(),
-        now,
+    let result = send_to_shard(state, uid, now, AutoChess {
         action: if system { "systemAssistCandidate" } else { "assistCandidate" },
         args: args.clone(),
-        reply,
     })
     .await;
     match result {

@@ -1,8 +1,9 @@
 use super::*;
+use dtnext_contract::handler::Mail as Handler;
+use dtnext_shard::player_ops;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -17,13 +18,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailMeta {
-                uid: uid_for_shard,
-                now,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, player_ops::mail::MailMeta {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::ListMailBox => {
@@ -31,14 +26,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailList {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::mail::MailList {
                 mail_ids: req.mail_id_list.unwrap_or_default(),
                 sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
                 survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -51,13 +42,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             let Ok(mail_type) = mail_type_text(&req.mail_type) else {
                 return Ok(bad_request());
             };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailReceive {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::mail::MailReceive {
                 mail_id: req.mail_id,
                 mail_type,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -68,14 +55,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailReceiveAll {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::mail::MailReceiveAll {
                 mail_ids: req.mail_id_list.unwrap_or_default(),
                 sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
                 survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -87,14 +70,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailRemoveAll {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::mail::MailRemoveAll {
                 mail_ids: req.mail_id_list.unwrap_or_default(),
                 sys_mail_ids: req.sys_mail_id_list.unwrap_or_default(),
                 survey_mail_ids: req.survey_mail_id_list.unwrap_or_default(),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -105,14 +84,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             else {
                 return Ok(bad_request());
             };
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::MailCollectionSnapshot {
-                uid: uid.clone(),
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, clock.server_time_seconds(), player_ops::mail::MailCollectionSnapshot {}).await;
             Ok(shard_reply(out, endpoint.status))
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }
 

@@ -1,8 +1,9 @@
+use crate::player_ops::side_story::Act17SideCommand;
 use dtnext_contract::encode::{body, Part};
 use dtnext_rules::act17side;
 use serde_json::json;
 
-use crate::{persist, response, Act17SideCommand, ShardError, ShardResult, ShardWorker};
+use crate::{persist, response, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn act17side_command(

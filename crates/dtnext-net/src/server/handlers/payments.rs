@@ -1,8 +1,9 @@
 use super::*;
+use dtnext_contract::handler::Payments as Handler;
+use dtnext_shard::player_ops::pay::{PayConfirmOrder, PayCreateOrder, PayGetUnconfirmedOrderIdList};
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -32,15 +33,8 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             else {
                 return Ok(bad_request());
             };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::PayGetUnconfirmedOrderIdList {
-                    uid: uid_for_shard,
-                    now: clock.server_time_seconds(),
-                    reply,
-                }
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, clock.server_time_seconds(), PayGetUnconfirmedOrderIdList {})
+                .await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::PayCreateOrder => {
@@ -60,13 +54,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 (None, None) => {}
                 _ => return Ok(bad_request()),
             }
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PayCreateOrder {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, PayCreateOrder {
                 store_id: req.store_id,
                 good_id: req.good_id,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -77,14 +67,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::PayConfirmOrder {
-                uid: uid_for_shard,
-                now,
-                order_id: req.order_id,
-                reply,
-            })
-            .await;
+            let out = send_to_shard(&state, &uid, now, PayConfirmOrder { order_id: req.order_id }).await;
             Ok(shard_reply(out, endpoint.status))
         }
         Handler::PayCreateOrderAppstore
@@ -100,6 +83,5 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 ),
             ))
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }

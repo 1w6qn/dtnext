@@ -1,8 +1,11 @@
+use crate::player_ops::arcade::ArcadeCommand;
+use crate::player_ops::boss_rush::BossRushCommand;
+use crate::player_ops::football::FootballCommand;
 use dtnext_rules::{act27side, act35side, act44side, act_dp, arcade, boss_rush, enemy_duel, football, vec_break};
 use serde_json::json;
 
 use super::{
-    persist, response, ArcadeCommand, BossRushCommand, FootballCommand, ShardError, ShardResult,
+    persist, response, ShardError, ShardResult,
     ShardWorker,
 };
 
@@ -40,7 +43,7 @@ impl ShardWorker {
                     uid,
                     now,
                     activity_id,
-                    crate::TeamQuestCommand::Claim { milestone_id: milestone_id.clone() },
+                    crate::player_ops::team_quest::TeamQuestCommand::Claim { milestone_id: milestone_id.clone() },
                 );
             }
             if self.resources.package.as_deref().is_some_and(|package| {

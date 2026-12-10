@@ -1,8 +1,8 @@
 use super::*;
+use dtnext_contract::handler::Expeditions as Handler;
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -160,6 +160,5 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             )
             .await
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }

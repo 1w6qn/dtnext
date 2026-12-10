@@ -13,7 +13,7 @@ use std::time::Duration;
 use dtnext_clock::Clock;
 use dtnext_match::{Delivery, Preparation, Service, Work};
 use dtnext_rules::multiplay::{Action, ID};
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::multiplay::Multiplay;
 use rand::{rngs::OsRng, RngCore};
 use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
@@ -477,12 +477,9 @@ pub async fn serve(listener: TcpListener, clock: Clock, state: Arc<ServerState>)
 async fn apply_outcome(state: &ServerState, uid: &str, args: Value, now: i64) -> bool {
     let request = state
         .handle_for(uid)
-        .request(|reply| ShardRequest::Multiplay {
-            uid: uid.to_owned(),
-            now,
+        .execute(uid, now, Multiplay {
             action: Action::RecordOutcome,
             args,
-            reply,
         });
     match time::timeout(Duration::from_secs(5), request).await {
         Ok(Ok(Ok(reply))) => dtnext_json::from_slice::<Value>(&reply.bytes)

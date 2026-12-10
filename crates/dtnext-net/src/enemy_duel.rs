@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use dtnext_clock::Clock;
 use dtnext_rules::enemy_duel::Mode;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::enemy_duel::EnemyDuelCommand;
 use rand::{rngs::OsRng, Rng, RngCore};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
@@ -325,12 +325,9 @@ pub(crate) async fn record_outcome(
 ) -> Option<dtnext_shard::ShardResult> {
     let request = state
         .handle_for(uid)
-        .request(|reply| ShardRequest::EnemyDuelCommand {
-            uid: uid.to_owned(),
-            now,
+        .execute(uid, now, EnemyDuelCommand {
             action: "recordMulti".to_owned(),
             args: data,
-            reply,
         });
     time::timeout(Duration::from_secs(5), request)
         .await

@@ -1,10 +1,10 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::Expeditions as Handler, request};
 use dtnext_clock::Clock;
 use dtnext_rules::sandbox_v2::Action;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::sandbox::SandboxV2;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::json;
@@ -164,12 +164,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("sandboxV2 handler"),
     };
-    let result = send_to_shard(state, uid, |reply| ShardRequest::SandboxV2 {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let result = send_to_shard(state, uid, clock.server_time_seconds(), SandboxV2 {
         action,
         args,
-        reply,
     })
     .await;
     Ok(shard_reply(result, status))

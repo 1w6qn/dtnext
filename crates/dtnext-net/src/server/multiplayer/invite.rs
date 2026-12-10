@@ -2,7 +2,9 @@ use bytes::Bytes;
 use dtnext_contract::{encode::EMPTY_DELTA, request, response};
 use dtnext_clock::Clock;
 use dtnext_rules::autochess::data::{is_legacy_activity, ACTIVITY_ID};
-use dtnext_shard::{ShardRequest, TeamQuestCommand, ARKHUB_ACTIVITY_ID};
+use dtnext_shard::ARKHUB_ACTIVITY_ID;
+use dtnext_shard::player_ops::activity::InviteSwitchAccept;
+use dtnext_shard::player_ops::team_quest::TeamQuestCommand;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::json;
@@ -247,13 +249,10 @@ pub(in crate::server) async fn switch_accept(
         }
         Mode::Other => return json_ok(response::invite_switch_accept_body(1, EMPTY_DELTA)),
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::InviteSwitchAccept {
-        uid: uid.to_owned(),
-        now,
+    let out = send_to_shard(state, uid, now, InviteSwitchAccept {
         invite_type,
         invite_id: req.invite_id.unwrap_or_default(),
         operate: req.operate.unwrap_or(0),
-        reply,
     })
     .await;
     shard_reply(out, status)

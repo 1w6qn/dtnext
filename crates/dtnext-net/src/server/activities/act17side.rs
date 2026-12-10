@@ -1,9 +1,9 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act17SideCommand as Command, Act17SideTechBranch, ShardRequest};
+use dtnext_shard::player_ops::side_story::{Act17Side, Act17SideCommand as Command, Act17SideTechBranch};
 use http_body_util::Full;
 use hyper::Response;
 
@@ -21,12 +21,9 @@ pub(in crate::server) async fn dispatch(
     let Some((group_id, command)) = parse(handler, body) else {
         return Ok(bad_request());
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Act17Side {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act17Side {
         group_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

@@ -1,7 +1,10 @@
 //! 两种助战查询共用真实提供者、关系快照及原生名片投影。
 
+use dtnext_shard::player_ops::rlv2::Rlv2Command;
+use dtnext_shard::player_ops;
+
 use super::{
-    ServerState, ShardRequest, bad_request, json_ok, send_to_shard, service_unavailable,
+    ServerState, bad_request, json_ok, send_to_shard, service_unavailable,
     shard_reply,
 };
 use bytes::Bytes;
@@ -103,16 +106,12 @@ pub(super) async fn ticket_list(
     };
     let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
     let page = entry.ticket_rotations[index];
-    let assist_list = match providers(state, uid, page, true).await {
+    let assist_list = match providers(state, uid, now, page, true).await {
         Ok(profiles) => profiles,
         Err(reply) => return reply,
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Rlv2 {
-        uid: uid.to_owned(),
-        now,
-        command: dtnext_shard::Rlv2Command::GetTicketAssistList { ticket_index, profession, assist_list },
-        reply,
-    }).await;
+    let command = Rlv2Command::GetTicketAssistList { ticket_index, profession, assist_list };
+    let out = send_to_shard(state, uid, now, command).await;
     if matches!(out, Some(Ok(_))) {
         entry.ticket_rotations[index] = page.wrapping_add(1);
     }
@@ -132,11 +131,7 @@ pub(super) async fn quest_list(
     }
     let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
     let (excluded, last_battle): (BTreeSet<String>, Option<String>) =
-        match send_to_shard(state, uid, |reply| ShardRequest::QuestAssistContext {
-            uid: uid.to_string(),
-            squad_id,
-            reply,
-        })
+        match send_to_shard(state, uid, now, player_ops::battle::QuestAssistContext { squad_id })
         .await
         {
             Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
@@ -147,7 +142,7 @@ pub(super) async fn quest_list(
         };
     let mut candidate = entry.clone();
     let (rotation, allow_ask) = candidate.view(now, ask_refresh, last_battle);
-    let profiles = match providers(state, uid, rotation, false).await {
+    let profiles = match providers(state, uid, now, rotation, false).await {
         Ok(profiles) => profiles,
         Err(out) => return Ok(out),
     };
@@ -162,10 +157,7 @@ pub(super) async fn quest_list(
     let (professions, limit): (Vec<Option<String>>, usize) = if ids.is_empty() {
         (Vec::new(), 0)
     } else {
-        match send_to_shard(state, uid, |reply| ShardRequest::QuestCharProfessions {
-            char_ids: ids.clone(),
-            reply,
-        })
+        match send_to_shard(state, uid, now, player_ops::battle::QuestCharProfessions { char_ids: ids.clone() })
         .await
         {
             Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
@@ -272,6 +264,7 @@ fn stranger_indices(registered: usize, excluded: &[usize], offset: usize, limit:
 async fn providers(
     state: &ServerState,
     uid: &str,
+    now: i64,
     rotation: usize,
     ticket: bool,
 ) -> Result<Vec<Value>, Reply> {
@@ -314,12 +307,10 @@ async fn providers(
     // 每批并行、按原顺序收集，既不串行等待所有分片，也不填满单个分片邮箱。
     for batch in candidates.chunks(16) {
         let calls = batch.iter().map(|candidate| {
-            send_to_shard(state, &candidate.uid, |reply| ShardRequest::SocialProfile {
-                uid: candidate.uid.clone(),
+            send_to_shard(state, &candidate.uid, now, player_ops::social::SocialProfile {
                 context: None,
                 sort_keys: Vec::new(),
                 nickname: None,
-                reply,
             })
         });
         for (candidate, out) in batch.iter().zip(futures_util::future::join_all(calls).await) {

@@ -2,13 +2,18 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_shard::{PlayerUpdate, ShardHandle};
+use dtnext_shard::{PlayerOperation, PlayerUpdate, ShardHandle, ShardReply};
 
 use crate::server::shard_reply;
 
 pub(crate) mod act38side;
 pub(crate) mod shop;
+mod side_story;
 pub(crate) mod template_shop;
+
+pub(crate) use side_story::{
+    act25side, act27side, act29side, act35side, act42side, act44side, act45side, act54side,
+};
 
 pub(crate) type PlayerResponse = Response<Full<Bytes>>;
 
@@ -20,12 +25,16 @@ pub(crate) struct PlayerContext<'a> {
 }
 
 impl PlayerContext<'_> {
+    async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
+        let result = self.shard.execute(self.uid, self.now, operation).await;
+        shard_reply(result.ok(), self.status)
+    }
+
     async fn update<C: Send + 'static, O: 'static>(
         self,
         update: PlayerUpdate<C, O>,
         command: C,
     ) -> PlayerResponse {
-        let result = self.shard.update(self.uid, self.now, update, command).await;
-        shard_reply(result.ok(), self.status)
+        self.execute(update.bind(command)).await
     }
 }

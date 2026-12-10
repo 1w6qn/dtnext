@@ -1,10 +1,9 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::Progression as Handler};
 use dtnext_clock::Clock;
 use dtnext_rules::fifth_anniv::{ArchiveClaim, Command, ExploreCommand};
-use dtnext_shard::ShardRequest;
 use http_body_util::Full;
 use hyper::Response;
 
@@ -82,12 +81,6 @@ pub(in crate::server) async fn dispatch(
         return Ok(bad_request());
     };
     let now = clock.server_time_seconds();
-    let out = send_to_shard(state, uid, |reply| ShardRequest::FifthAnniv {
-        uid: uid.to_owned(),
-        now,
-        command,
-        reply,
-    })
-    .await;
+    let out = send_to_shard(state, uid, now, command).await;
     Ok(shard_reply(out, status))
 }

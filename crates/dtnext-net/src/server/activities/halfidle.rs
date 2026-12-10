@@ -1,10 +1,10 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
 use dtnext_rules::halfidle::{Action, Upgrade};
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::halfidle::Halfidle;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::json;
@@ -132,7 +132,7 @@ pub(in crate::server) async fn dispatch(
         }
         Handler::HalfidleSetAssistChar => {
             let r = parse!(Act1VHalfIdleSetAssistRequest, body);
-            let snapshot = match resolve_assist_snapshot(state, uid, &r.assist_friend).await {
+            let snapshot = match resolve_assist_snapshot(state, uid, clock.server_time_seconds(), &r.assist_friend).await {
                 Ok(snapshot) => snapshot,
                 Err(response) => return Ok(response),
             };
@@ -151,12 +151,9 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("non-halfidle handler {handler:?}"),
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Halfidle {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), Halfidle {
         activity_id,
         command,
-        reply,
     })
     .await;
     Ok(shard_reply(out, status))

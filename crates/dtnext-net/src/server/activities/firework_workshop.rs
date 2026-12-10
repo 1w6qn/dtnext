@@ -2,8 +2,8 @@ use std::convert::Infallible;
 
 use bytes::Bytes;
 use dtnext_clock::Clock;
-use dtnext_contract::{request, Handler};
-use dtnext_shard::{FireworkWorkshopCommand, ShardRequest};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
+use dtnext_shard::player_ops::side_story::FireworkWorkshopCommand;
 use http_body_util::Full;
 use hyper::Response;
 
@@ -36,11 +36,6 @@ pub(in crate::server) async fn dispatch(
         }
         _ => unreachable!("non-workshop handler {handler:?}"),
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::FireworkWorkshop {
-        uid: uid.to_owned(),
-        now: clock.server_time_seconds(),
-        command,
-        reply,
-    }).await;
+    let out = send_to_shard(state, uid, clock.server_time_seconds(), command).await;
     Ok(shard_reply(out, status))
 }

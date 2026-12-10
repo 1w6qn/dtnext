@@ -1,5 +1,6 @@
 //! RLV2 分片处理器：把协议请求适配到规则、WAL 与响应编码。
 
+use crate::player_ops::rlv2::Rlv2SarkazCommand;
 use super::*;
 use crate::persist::{
     OP_RLV2_SARKAZ,
@@ -905,7 +906,7 @@ impl ShardWorker {
         &mut self,
         uid: &str,
         now: i64,
-        action: crate::NodeMissionAction,
+        action: crate::player_ops::rlv2::NodeMissionAction,
     ) -> ShardResult {
         self.commit_prepared_request_checked(
             uid,

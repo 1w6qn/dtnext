@@ -1,10 +1,10 @@
 use std::{collections::BTreeMap, convert::Infallible};
 
 use bytes::Bytes;
-use dtnext_contract::{Handler, request};
+use dtnext_contract::{handler::MultiplayerRoutes as Handler, request};
 use dtnext_clock::Clock;
 use dtnext_rules::multiplay_verify2::Action;
-use dtnext_shard::ShardRequest;
+use dtnext_shard::player_ops::multiplay::MultiplayVerify2;
 use http_body_util::Full;
 use hyper::Response;
 use serde_json::{Value, json};
@@ -133,12 +133,9 @@ pub(in crate::server) async fn dispatch(
     } else {
         String::new()
     };
-    let out = send_to_shard(state, uid, |reply| ShardRequest::MultiplayVerify2 {
-        uid: uid.to_owned(),
-        now,
+    let out = send_to_shard(state, uid, now, MultiplayVerify2 {
         action,
         args: args.clone(),
-        reply,
     })
     .await;
     if !matches!(

@@ -1,8 +1,9 @@
+use crate::player_ops::interlock::InterlockCommand;
 use dtnext_rules::{interlock, StandardBattleFinishOutcome};
 use serde_json::{json, to_vec};
 
 use super::{persist, random_battle_id, response};
-use super::{InterlockCommand, PlayerWorker, ShardError, ShardResult, ShardWorker};
+use super::{PlayerWorker, ShardError, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(super) fn refresh_interlock(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {

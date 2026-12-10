@@ -1,8 +1,9 @@
+use crate::player_ops::activity::MainlineBpClaim;
 use bytes::Bytes;
 use dtnext_rules::mainline_bp::{self, Claim};
 
 use super::{
-    MainlineBpClaim, ShardError, ShardReply, ShardResult, ShardWorker, persist,
+    ShardError, ShardReply, ShardResult, ShardWorker, persist,
     response,
 };
 

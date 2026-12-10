@@ -1,8 +1,8 @@
 use std::convert::Infallible;
 
 use bytes::Bytes;
-use dtnext_contract::{request, Handler};
-use dtnext_shard::{ShardRequest, TeamQuestCommand};
+use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
+use dtnext_shard::player_ops::team_quest::{TeamQuest, TeamQuestCommand};
 use http_body_util::Full;
 use hyper::Response;
 
@@ -70,12 +70,9 @@ pub(super) async fn send(
     command: TeamQuestCommand,
     status: u16,
 ) -> Response<Full<Bytes>> {
-    let out = send_to_shard(state, uid, |reply| ShardRequest::TeamQuest {
-        uid: uid.to_owned(),
-        now,
+    let out = send_to_shard(state, uid, now, TeamQuest {
         activity_id: activity_id.to_owned(),
         command,
-        reply,
     })
     .await;
     shard_reply(out, status)

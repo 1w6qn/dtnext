@@ -4,9 +4,9 @@ use bytes::Bytes;
 use http_body_util::Full;
 use hyper::Response;
 
-use dtnext_contract::{request, Handler};
+use dtnext_contract::{request, handler::EventRoutes as Handler};
 use dtnext_clock::Clock;
-use dtnext_shard::{Act24SideCommand, ShardRequest};
+use dtnext_shard::player_ops::side_story::{Act24Side, Act24SideCommand};
 
 use crate::server::{bad_request, finish_battle_reply, resolve_battle_assist, send_to_shard, shard_reply};
 use crate::state::ServerState;
@@ -60,7 +60,7 @@ pub(in crate::server) async fn dispatch(
         ),
         Handler::Act24sideBattleStart => {
             let req = parse!(Act24sideBattleStartRequest);
-            let assist = match resolve_battle_assist(state, uid, &req.assist_friend).await {
+            let assist = match resolve_battle_assist(state, uid, now, &req.assist_friend).await {
                 Ok(assist) => assist,
                 Err(response) => return Ok(response),
             };
@@ -90,12 +90,9 @@ pub(in crate::server) async fn dispatch(
         _ => unreachable!("non-act24side handler {handler:?}"),
     };
 
-    let out = send_to_shard(state, uid, |reply| ShardRequest::Act24Side {
-        uid: uid.to_owned(),
-        now,
+    let out = send_to_shard(state, uid, now, Act24Side {
         activity_id,
         command,
-        reply,
     })
     .await;
 

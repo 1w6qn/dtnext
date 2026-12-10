@@ -1,9 +1,10 @@
 use super::*;
+use dtnext_contract::handler::Combat as Handler;
+use dtnext_shard::player_ops;
 use super::battle_support::{finish_battle_reply, resolve_battle_assist, resolve_legacy_battle_assist};
 
-pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
+pub(super) async fn dispatch(handler: Handler, ctx: PostContext<'_>) -> Result<Response<Full<Bytes>>, Infallible> {
     let PostContext {
-        handler,
         clock,
         state,
         uid,
@@ -41,8 +42,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 _ => return Ok(bad_request()),
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let assist = match resolve_battle_assist(&state, &uid, &req.assist_friend).await {
+            let assist = match resolve_battle_assist(&state, &uid, now, &req.assist_friend).await {
                 Ok(assist) => assist,
                 Err(response) => return Ok(response),
             };
@@ -58,9 +58,7 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                         .map(str::to_string)
                         .collect::<Vec<_>>()
                 });
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleStart {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::battle::QuestBattleStart {
                 stage_id: req.stage_id,
                 start_ts: req.start_ts,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
@@ -73,7 +71,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 is_retro: req.is_retro.unwrap_or(false),
                 six_star_tags,
                 auto_deploy,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -84,13 +81,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleContinue {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::battle::QuestBattleContinue {
                 data: req.data,
                 battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -101,14 +94,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestBattleFinish {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::battle::QuestBattleFinish {
                 data: req.data,
                 battle_data: (!req.battle_data.is_null()).then_some(req.battle_data),
                 lone_trail_entry: handler == Handler::Act25sideBattleFinish,
-                reply,
             })
             .await;
             Ok(finish_battle_reply(&state, &uid, now, out, endpoint.status, "quest").await)
@@ -120,16 +109,10 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::CharBuildAddonBattleStart {
-                    uid: uid_for_shard,
-                    now,
-                    char_id: req.char_id,
-                    stage_id: Some(req.stage_id),
-                    squad: req.squad,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, now, player_ops::battle::CharBuildAddonBattleStart {
+                char_id: req.char_id,
+                stage_id: Some(req.stage_id),
+                squad: req.squad,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -141,15 +124,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::CharBuildAddonBattleFinish {
-                    uid: uid_for_shard,
-                    now,
-                    data: req.data,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::battle::CharBuildAddonBattleFinish { data: req.data },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -158,12 +138,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
             else {
                 return Ok(bad_request());
             };
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestGetBattleReplay {
-                uid: uid_for_shard,
-                stage_id: req.stage_id,
-                reply,
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                clock.server_time_seconds(),
+                player_ops::battle::QuestGetBattleReplay { stage_id: req.stage_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -173,13 +153,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::QuestSaveBattleReplay {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::battle::QuestSaveBattleReplay {
                 battle_id: req.battle_id,
                 battle_replay: req.battle_replay,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -190,15 +166,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let assist = match resolve_legacy_battle_assist(&state, &uid, &req.assist_friend).await {
+            let assist = match resolve_legacy_battle_assist(&state, &uid, now, &req.assist_friend).await {
                 Ok(assist) => assist,
                 Err(response) => return Ok(response),
             };
             let is_replay = req.is_replay.unwrap_or(false);
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleStart {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::campaign::CampaignV2BattleStart {
                 stage_id: req.stage_id,
                 use_practice_ticket: req.use_practice_ticket.unwrap_or(false),
                 squad: req.squad,
@@ -206,7 +179,6 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 provider_uid: assist.provider_uid,
                 provider_is_friend: assist.provider_is_friend,
                 is_replay,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -218,13 +190,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignV2BattleFinish {
-                uid: uid_for_shard,
+            let out = send_to_shard(
+                &state,
+                &uid,
                 now,
-                data: req.data,
-                reply,
-            })
+                player_ops::campaign::CampaignV2BattleFinish { data: req.data },
+            )
             .await;
             Ok(finish_battle_reply(&state, &uid, now, out, endpoint.status, "campaign").await)
         }
@@ -235,15 +206,12 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::TrainingGroundBattleStart {
-                    uid: uid_for_shard,
-                    now,
-                    stage_id: req.stage_id,
-                    reply,
-                }
-            })
+            let out = send_to_shard(
+                &state,
+                &uid,
+                now,
+                player_ops::battle::TrainingGroundBattleStart { stage_id: req.stage_id },
+            )
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
@@ -261,15 +229,9 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                     .map(str::to_string)
             });
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| {
-                ShardRequest::TrainingGroundBattleFinish {
-                    uid: uid_for_shard,
-                    now,
-                    data: req.data,
-                    is_cheat,
-                    reply,
-                }
+            let out = send_to_shard(&state, &uid, now, player_ops::battle::TrainingGroundBattleFinish {
+                data: req.data,
+                is_cheat,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
@@ -280,18 +242,13 @@ pub(super) async fn dispatch(ctx: PostContext<'_>) -> Result<Response<Full<Bytes
                 return Ok(bad_request());
             };
             let now = clock.server_time_seconds();
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::CampaignBattleSweep {
-                uid: uid_for_shard,
-                now,
+            let out = send_to_shard(&state, &uid, now, player_ops::campaign::CampaignBattleSweep {
                 stage_id: req.stage_id,
                 item_id: req.item_id.unwrap_or_default(),
                 inst_id: req.inst_id,
-                reply,
             })
             .await;
             Ok(shard_reply(out, endpoint.status))
         }
-        _ => unreachable!("handler dispatched to the wrong domain"),
     }
 }

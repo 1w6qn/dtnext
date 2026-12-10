@@ -1,7 +1,7 @@
 //! Managed local accounts. The operator's gateway sends SMS and verifies identity;
 //! it never receives passwords, session tokens or player state.
 use anyhow::{bail, ensure, Context, Result};
-use dtnext_contract::{Body, Handler};
+use dtnext_contract::{Body, handler::Account as Handler};
 use dtnext_config::UserAccountsConfig;
 use dtnext_store::AuxStore;
 use rand::{rngs::OsRng, Rng, RngCore};
