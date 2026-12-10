@@ -33,3 +33,4 @@
 - 规则入口：[官方商店载荷调研](official-shop-payloads.md)、[商店月轮转调研](shop-monthly-rotation-notes.md)、[商店写入规格](shop-write-spec.md)；代码入口：`crates/dtnext-rules/src/economy/shop.rs`、`shop_buy.rs`、`credit_shop.rs`、`limited_shop.rs`、`template_shop.rs`。
 - 资质凭证区与信用商店的 04:00 边界、商品窗口字段和各表的实际载荷来自仓库记录的官服抓包/存档及内容包；机制说明可对照 [PRTS 采购中心](https://prts.wiki/w/采购中心)。
 - `data/shop/*.json` 是可更新的载荷/配置，不保证代表最新官方完整商品目录。标准池合同轮换、采购凭证区补货、EPGS/REP 关闭时间等没有足够数据时不从相邻日期或商品 `startTime` 猜算。
+- 阿的「妙手玄心」属于往期活动时装，可在高级和通用凭证区兑换。Windows 2.8.01 的时装商店图集缺少其直购商品图，旧直购条目会触发 `Missing Portrait`。[官服公告](https://ak.hypergryph.com/news/3064) · [PC 路由审计](../audit/pc-client-routes-2026-11-28.md#客户端错误日志)
