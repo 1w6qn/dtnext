@@ -31,6 +31,7 @@ pub struct AutoChessData {
     pub versions: Value,
     pub seasons: Value,
     pub hidden_boss_gate: super::hidden_boss::HiddenBossGate,
+    pub(super) catherine_device_limit: usize,
     legacy_reward_ends: Option<BTreeMap<String, i64>>,
 }
 
@@ -39,7 +40,7 @@ impl AutoChessData {
     /// remain integers because the package schema does not retain their enum types.
     pub fn load(package: &Package) -> Option<Self> {
         if let Some(bytes) = package.tables.get(TABLE)?.json.as_deref() {
-            return Self::load_regulation_json(package.content_hash.clone(), bytes)
+            return Self::load_regulation_json(package, package.content_hash.clone(), bytes)
                 .or_else(|| Self::load_legacy_json(package.content_hash.clone(), bytes));
         }
         let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;
@@ -69,14 +70,14 @@ impl AutoChessData {
                 },
             );
         }
-        Self::from_current(package.content_hash.clone(), shared, seasons)
+        Self::from_current(package, package.content_hash.clone(), shared, seasons)
     }
 
-    pub fn load_regulation_json(content_hash: String, bytes: &[u8]) -> Option<Self> {
+    pub fn load_regulation_json(package: &Package, content_hash: String, bytes: &[u8]) -> Option<Self> {
         let mut table: Value = dtnext_json::from_slice(bytes).ok()?;
         let shared = table.get_mut("autoChessData")?.take();
         let seasons = table.get_mut("activity")?.get_mut("AUTOCHESS")?.take();
-        Self::from_current(content_hash, shared, seasons)
+        Self::from_current(package, content_hash, shared, seasons)
     }
 
     pub fn load_legacy_json(content_hash: String, bytes: &[u8]) -> Option<Self> {
@@ -97,14 +98,21 @@ impl AutoChessData {
         })
     }
 
-    fn from_current(content_hash: String, shared: Value, seasons: Value) -> Option<Self> {
+    fn from_current(package: &Package, content_hash: String, shared: Value, seasons: Value) -> Option<Self> {
         let versions = shared.get("versionInfoDict")?.clone();
+        let catherine_device_limit = package
+            .record("character_table", "Characters", "token_10041_cathy_catsld")
+            .and_then(|token| token.list("Phases")?.table(0)?
+                .list("AttributesKeyFrames")?.table(0)?.table("Data")?.i64("MaxDeployCount"))
+            .and_then(|count| usize::try_from(count).ok())
+            .unwrap_or(2);
         let data = Self {
             content_hash,
             shared,
             versions,
             seasons,
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::regulation_default(),
+            catherine_device_limit,
             legacy_reward_ends: None,
         };
         for id in [VERSION_ID, REGULATION_EXPANSION_ID] {
@@ -214,6 +222,7 @@ impl AutoChessData {
             versions: Value::Object(versions),
             seasons,
             hidden_boss_gate: super::hidden_boss::HiddenBossGate::default(),
+            catherine_device_limit: 0,
             legacy_reward_ends: Some(reward_ends),
         })
     }

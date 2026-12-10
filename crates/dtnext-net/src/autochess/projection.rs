@@ -282,6 +282,7 @@ impl<'a> SeatBoard<'a> {
             })
             .collect();
         let positions = values(&economy["positions"])
+            .chain(list(&economy["tokenPositions"]))
             .map(|value| ChessPosition {
                 instance_id: number(value, "instId") as i32,
                 position: number(value, "position") as i32,
