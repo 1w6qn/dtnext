@@ -33,16 +33,30 @@ pub enum EnvelopeKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Route {
-    Read(ReadRoute),
+    Get(GetRoute),
     Post(PostRoute),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ReadRoute {
-    ArkhubPixel,
-    ServerTimeAuth,
+pub enum GetRoute {
+    ArkhubDownload,
+    AccountServerTimeAuth,
     GalleryThumbnail,
-    ServerTime,
+    AccountServerTime,
+}
+
+#[macro_export]
+macro_rules! define_get_dispatch {
+    ($bindings:ident, $ctx:ident, $reply:ty, $bad:path) => {
+        pub(super) async fn dispatch_get(route: $crate::GetRoute, ctx: $ctx<'_>, query: &str) -> $reply {
+            match route {
+                $crate::GetRoute::ArkhubDownload => match $crate::query::ArkhubDownloadQuery::parse(query) { Some(req) => $bindings::arkhub::download(ctx, req).await, None => $bad() },
+                $crate::GetRoute::AccountServerTimeAuth => $bindings::account::server_time_auth(ctx).await,
+                $crate::GetRoute::GalleryThumbnail => match $crate::query::GalleryThumbnailQuery::parse(query) { Some(req) => $bindings::gallery::thumbnail(ctx, req).await, None => $bad() },
+                $crate::GetRoute::AccountServerTime => $bindings::account::server_time(ctx).await,
+            }
+        }
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2331,7 +2345,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/arkhub/enterHall", path: "/activity/arkhub/enterHall", method: Method::Post, request: Some("ActArkhubEnterHallRequest"), response: "ActArkhubEnterHallResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::EnterHall))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/getFriendUidList", path: "/activity/arkhub/getFriendUidList", method: Method::Post, request: Some("ActArkhubGetFriendUidListRequest"), response: "ActArkhubGetFriendUidListResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::GetFriendUidList))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/getPixelArt", path: "/activity/arkhub/getPixelArt", method: Method::Post, request: Some("ActArkhubGetPixelArtRequest"), response: "ActArkhubGetPixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::GetPixelArt))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/activity/arkhub/pixel", path: "/activity/arkhub/pixel", method: Method::Get, request: None, response: "ArkhubPixelImage", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server", route: Some(Route::Read(ReadRoute::ArkhubPixel)), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/activity/arkhub/pixel", path: "/activity/arkhub/pixel", method: Method::Get, request: None, response: "ArkhubPixelImage", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server", route: Some(Route::Get(GetRoute::ArkhubDownload)), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/report", path: "/activity/arkhub/report", method: Method::Post, request: Some("ActivityReportPlayerRequest"), response: "ActivityReportPlayerResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::Report))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/savePixelArt", path: "/activity/arkhub/savePixelArt", method: Method::Post, request: Some("ActArkhubSavePixelArtRequest"), response: "ActArkhubSavePixelArtResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::SavePixelArt))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/activity/arkhub/setSecretary", path: "/activity/arkhub/setSecretary", method: Method::Post, request: Some("ActArkhubSetSecretaryRequest"), response: "ActArkhubSetSecretaryResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkhub(handler::Arkhub::SetSecretary))), auth: true, client_surface: false, client_types: false },
@@ -2526,7 +2540,7 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/arkodc/restart", path: "/arkodc/restart", method: Method::Post, request: Some("ArkOdcTaskRestartRequest"), response: "ArkOdcTaskRestartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkodc(handler::Arkodc::ArkOdcRestart))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/arkodc/savePosition", path: "/arkodc/savePosition", method: Method::Post, request: Some("ArkOdcTaskSavePositionRequest"), response: "ArkOdcTaskSavePositionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkodc(handler::Arkodc::ArkOdcSavePosition))), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/arkodc/triggerInteraction", path: "/arkodc/triggerInteraction", method: Method::Post, request: Some("ArkOdcTriggerActionRequest"), response: "ArkOdcTriggerActionResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Arkodc(handler::Arkodc::ArkOdcTriggerInteraction))), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", route: Some(Route::Read(ReadRoute::ServerTimeAuth)), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/general/v1/server_time", path: "/auth/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", route: Some(Route::Get(GetRoute::AccountServerTimeAuth)), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/buyGood", path: "/autoChessPerm/buyGood", method: Method::Post, request: Some("TemplateBuyGoodRequest"), response: "TemplateBuyGoodResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-inferred", route: Some(Route::Post(PostRoute::Autochess(handler::Autochess::BuyGood))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/chooseSkin", path: "/autoChessPerm/chooseSkin", method: Method::Post, request: Some("AutoChessChooseSkinRequest"), response: "AutoChessChooseSkinResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Autochess(handler::Autochess::ChooseSkin))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/autoChessPerm/chooseSkinVoice", path: "/autoChessPerm/chooseSkinVoice", method: Method::Post, request: Some("AutoChessChooseSkinVoiceRequest"), response: "AutoChessChooseSkinVoiceResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Autochess(handler::Autochess::ChooseSkinVoice))), auth: true, client_surface: false, client_types: false },
@@ -2730,8 +2744,8 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/gallery/getThumbnailUrl", path: "/gallery/getThumbnailUrl", method: Method::Post, request: Some("ArtMagazineGetThumbnailUrlRequest"), response: "ArtMagazineGetThumbnailUrlResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Gallery(handler::Gallery::GetThumbnailUrl))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/gallery/saveDiyMagazineV1", path: "/gallery/saveDiyMagazineV1", method: Method::Post, request: Some("ArtMagazineSaveDiyMagazineV1Request"), response: "ArtMagazineSaveDiyMagazineV1Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Gallery(handler::Gallery::SaveDiyMagazineV1))), auth: true, client_surface: false, client_types: false },
     Endpoint { service: "/gallery/saveDiyMagazineV2", path: "/gallery/saveDiyMagazineV2", method: Method::Post, request: Some("ArtMagazineSaveDiyMagazineV2Request"), response: "ArtMagazineSaveDiyMagazineV2Response", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", route: Some(Route::Post(PostRoute::Gallery(handler::Gallery::SaveDiyMagazineV2))), auth: true, client_surface: false, client_types: false },
-    Endpoint { service: "/gallery/thumbnail", path: "/gallery/thumbnail", method: Method::Get, request: None, response: "GalleryThumbnailImage", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server", route: Some(Route::Read(ReadRoute::GalleryThumbnail)), auth: false, client_surface: false, client_types: false },
-    Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", route: Some(Route::Read(ReadRoute::ServerTime)), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/gallery/thumbnail", path: "/gallery/thumbnail", method: Method::Get, request: None, response: "GalleryThumbnailImage", envelope: EnvelopeKind::Plain, priority: 1, status: 200, implemented: true, source: "server", route: Some(Route::Get(GetRoute::GalleryThumbnail)), auth: false, client_surface: false, client_types: false },
+    Endpoint { service: "/general/v1/server_time", path: "/general/v1/server_time", method: Method::Get, request: None, response: "ServerTimeResponse", envelope: EnvelopeKind::Plain, priority: 0, status: 200, implemented: true, source: "client-observed", route: Some(Route::Get(GetRoute::AccountServerTime)), auth: false, client_surface: false, client_types: false },
     Endpoint { service: "/homeTheme/change", path: "/homeTheme/change", method: Method::Post, request: Some("HomeThemeChangeRequest"), response: "HomeThemeChangeResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Profile(handler::Profile::HomeThemeChange))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/invite/processInvite", path: "/invite/processInvite", method: Method::Post, request: Some("ProcessInviteRequest"), response: "ProcessInviteResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Invite(handler::Invite::Process))), auth: true, client_surface: true, client_types: false },
     Endpoint { service: "/invite/refreshInviteList", path: "/invite/refreshInviteList", method: Method::Post, request: Some("InvitedRefreshRequest"), response: "InvitedRefreshResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-observed", route: Some(Route::Post(PostRoute::Invite(handler::Invite::Refresh))), auth: true, client_surface: true, client_types: false },
@@ -3093,6 +3107,51 @@ pub fn implemented() -> impl Iterator<Item = &'static Endpoint> {
 
 #[cfg(feature = "routes")]
 pub use routes::*;
+
+#[cfg(feature = "routes")]
+pub mod query {
+    use crate::query::{fields, Encoding};
+
+    #[derive(Debug)]
+    pub struct ArkhubDownloadQuery {
+        pub id: std::num::NonZeroU64,
+        pub key: String,
+    }
+
+    impl ArkhubDownloadQuery {
+        pub fn valid_key(value: &str) -> bool {
+            value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+
+        pub fn parse(raw: &str) -> Option<Self> {
+            let [id, key] = fields(raw, ["id", "key"], true, Encoding::Raw)?;
+            if !Self::valid_key(&key) { return None; }
+            Some(Self {
+                id: id.parse().ok()?,
+                key: key.into_owned(),
+            })
+        }
+    }
+
+    #[derive(Debug)]
+    pub struct GalleryThumbnailQuery {
+        pub uid: String,
+        pub leaf_id: String,
+        pub version: i64,
+    }
+
+    impl GalleryThumbnailQuery {
+        pub fn parse(raw: &str) -> Option<Self> {
+            let [uid, leaf_id, version] = fields(raw, ["uid", "leafId", "version"], false, Encoding::Percent { max_value_bytes: 512 })?;
+            Some(Self {
+                uid: uid.into_owned(),
+                leaf_id: leaf_id.into_owned(),
+                version: version.parse().ok()?,
+            })
+        }
+    }
+
+}
 
 /// 客户端 ServiceCode 面（contracts/service-codes.json 生成）：全量服务码与覆盖情况。
 /// implemented 表示该路径已被端点表实现（不是 planned）。

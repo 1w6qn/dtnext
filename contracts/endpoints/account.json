@@ -174,7 +174,8 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "server-time-auth",
+    "handler": "account::server_time_auth",
+    "input": "ignored",
     "auth": false,
     "surface": "generic",
     "type_source": "internal"
@@ -517,7 +518,8 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "server-time",
+    "handler": "account::server_time",
+    "input": "ignored",
     "auth": false,
     "surface": "generic",
     "type_source": "internal"

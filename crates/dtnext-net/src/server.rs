@@ -64,7 +64,7 @@ mod multiplayer {
 pub(crate) mod assist;
 mod building;
 mod handlers;
-pub(crate) use handlers::PostContext;
+pub(crate) use handlers::{GetContext, PostContext};
 pub(crate) use handlers::account::is_account_capture_path;
 use handlers::battle_support::{finish_battle_reply, resolve_assist_snapshot, resolve_battle_assist, start_battle_assist};
 pub(crate) mod external_pay;
@@ -235,10 +235,9 @@ async fn handle_inner(
     };
     let path = endpoint.path;
     let post = match endpoint.route {
-        Some(Route::Read(read)) => {
-            return Ok(handlers::read_routes::dispatch(
-                read, &state, clock, path, req.uri().query().unwrap_or_default(),
-            ).await);
+        Some(Route::Get(get)) => {
+            let ctx = GetContext { endpoint, state: &state, now: clock.server_time_seconds() };
+            return Ok(handlers::dispatch_get(get, ctx, req.uri().query().unwrap_or_default()).await);
         }
         Some(Route::Post(post)) => post,
         None => return Ok(not_found(&method, path)),
@@ -359,7 +358,7 @@ fn authenticate(req: &Request<Incoming>, state: &ServerState) -> Option<String> 
 }
 
 /// 投递到 uid 所属分片并等待响应（分片内同步执行；reactor 不阻塞其它连接）。
-async fn send_to_shard<C: PlayerOperation>(
+pub(crate) async fn send_to_shard<C: PlayerOperation>(
     state: &ServerState,
     uid: &str,
     now: i64,
@@ -445,7 +444,7 @@ pub(crate) fn json_status(status: StatusCode, body: Vec<u8>) -> Response<Full<By
 }
 
 /// 复刻 Express 默认 404（旧实现行为：未匹配方法与路径返回 HTML）。
-fn not_found(method: &Method, path: &str) -> Response<Full<Bytes>> {
+pub(crate) fn not_found(method: &Method, path: &str) -> Response<Full<Bytes>> {
     let text = format!("Cannot {} {}", method, path);
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{}</pre>\n</body>\n</html>\n",

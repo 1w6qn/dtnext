@@ -2,13 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
-fn is_handler_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
 pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
     let mut items = Declarations::default();
     let mut requests = BTreeMap::new();
@@ -29,10 +22,7 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
             }
         }
         if let Some(handler) = &row.handler {
-            let domain = match &handler.target {
-                HandlerTarget::Post { domain, .. } => Some(domain.as_str()),
-                _ => None,
-            };
+            let domain = (row.method == Method::Post).then_some(handler.domain.as_str());
             let key = (row.method, domain, handler.variant.as_str());
             match variants.insert(key, handler) {
                 Some(previous) if previous != handler => {
@@ -47,7 +37,7 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
         }
         if row.response_layout.is_some() {
             let handler = row.handler.as_ref().context("response layout without handler")?;
-            let encoder = row.encoder.clone().unwrap_or_else(|| handler.name.replace("::", "_").replace('-', "_"));
+            let encoder = row.encoder.clone().unwrap_or_else(|| handler.name.replace("::", "_"));
             if !is_rust_ident(&encoder) { bail!("invalid response encoder {encoder} at {}", row.path); }
             let function = format!("{encoder}_body");
             if !functions.insert(function.clone()) {
@@ -57,7 +47,7 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
         }
     }
     for handler in &items.handlers {
-        if let HandlerTarget::Post { input: PostInput::Request(request) | PostInput::Fallible(request), .. } = &handler.target {
+        if let HandlerInput::Post(PostInput::Request(request) | PostInput::Fallible(request)) = &handler.input {
             if !requests.contains_key(request.as_str()) {
                 bail!("unknown request decoder {request} for {}", handler.name);
             }
@@ -66,7 +56,7 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
     Ok(items)
 }
 
-fn is_rust_ident(name: &str) -> bool {
+pub(super) fn is_rust_ident(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(first) if first.is_ascii_lowercase() || first == '_' => {}
@@ -80,17 +70,19 @@ fn parse_handler(
     endpoint: &EndpointDef,
     method: Method,
 ) -> Result<HandlerDecl> {
-    let (target, variant) = match method {
+    let (domain, action) = name.split_once("::")
+        .filter(|(domain, action)| is_rust_ident(domain) && is_rust_ident(action))
+        .with_context(|| format!("expected a domain::action {} binding at {}", method.as_str(), endpoint.path))?;
+    let (input, variant) = match method {
         Method::Get => {
-            if !is_handler_name(name) || endpoint.input.is_some() {
-                bail!("invalid GET handler or input at {}", endpoint.path);
+            match (&endpoint.query, endpoint.input.as_deref()) {
+                (Some(query), None) => query.validate(&endpoint.path)?,
+                (None, Some("ignored")) => {}
+                _ => bail!("GET requires query fields or ignored input at {}", endpoint.path),
             }
-            (HandlerTarget::Read, handler_variant(name))
+            (HandlerInput::Get(endpoint.query.clone()), handler_variant(name))
         }
         Method::Post => {
-            let (domain, action) = name.split_once("::")
-                .filter(|(domain, action)| is_rust_ident(domain) && is_rust_ident(action))
-                .with_context(|| format!("expected a domain::action POST binding at {}", endpoint.path))?;
             let request = || endpoint.request.clone()
                 .with_context(|| format!("binding without a request at {}", endpoint.path));
             let input = match endpoint.input.as_deref() {
@@ -104,7 +96,7 @@ fn parse_handler(
                         PostInput::Request(parser.to_owned()),
                 _ => bail!("missing or invalid POST input at {}", endpoint.path),
             };
-            (HandlerTarget::Post { domain: domain.to_owned(), action: action.to_owned(), input }, handler_variant(action))
+            (HandlerInput::Post(input), handler_variant(action))
         }
     };
     if !variant.starts_with(|c: char| c.is_ascii_alphabetic()) || variant == "Self" {
@@ -113,7 +105,9 @@ fn parse_handler(
     Ok(HandlerDecl {
         name: name.to_owned(),
         variant,
-        target,
+        domain: domain.to_owned(),
+        action: action.to_owned(),
+        input,
     })
 }
 
@@ -171,6 +165,12 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
             bail!("endpoint path must start with '/': {}", e.path);
         }
         let method = Method::parse(&e.method)?;
+        if e.query.is_some() && (method != Method::Get || e.handler.is_none()) {
+            bail!("query requires a GET binding at {}", e.path);
+        }
+        if method == Method::Get && e.body.is_some() {
+            bail!("GET cannot declare a body at {}", e.path);
+        }
         if !seen.insert((e.path.clone(), method)) {
             bail!("duplicate endpoint: {} {}", method.as_str(), e.path);
         }

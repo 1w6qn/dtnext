@@ -145,7 +145,8 @@ shard.execute(uid, now, update.bind(command)).await
 | 2 · 商店购买，已迁移 | 15 个 `/shop/buy*` 和 `/templateShop/buyGood` 已接入玩家执行器。普通购买按实际变更提交 DTL3，付费直购沿用订单收据事务。商店列表由查询操作按需触发轮转。 |
 | 3 · 战斗活动扩展与好友编辑，已迁移 | 愚人号和众生行记持有各自的结算规则，普通战斗结果共用有序活动推送。游戏端和管理端使用同一组好友命令，关系库负责红点续投。 |
 | 4 · 全部玩家操作，已迁移 | 各域的类型化玩家操作共用分片执行器。跨玩家协调方按参与者投递操作，同库业务收据由各自的事务处理。八个支线活动的 35 个端点在这一批接入类型化绑定。[支线活动绑定](../crates/dtnext-net/src/bindings/side_story.rs) |
-| 5 · 全部游戏 POST，已迁移 | 本批完成时，824 个 POST 均由契约声明输入和绑定函数，覆盖账号、支付回调、媒体上传及玩家操作。4 个 GET 继续使用独立的读取路由。[端点清单](../contracts/endpoints/) |
+| 5 · 全部游戏 POST，已迁移 | 824 个 POST 均由契约声明输入和绑定函数，覆盖账号、支付回调、媒体上传及玩家操作。[端点清单](../contracts/endpoints/) |
+| 6 · 全部游戏 GET，已迁移 | 两个服务器时间端点、图库缩略图和 ArkHub 像素画下载均由契约绑定到所属领域。图片查询的字段与解码规则在端点清单中维护。[查询契约](data/03-protocol.md#请求体与路由) |
 
 这次入口迁移沿用客户端协议、玩家分区、DTL3 格式以及完成标记、收据和辅助行的键与含义。两版均能读取对方的存储结果时，可停收新写入、排空已受理消息并正常关服，再切换构建。改变持久化语义需要单独的切换设计。
 
@@ -158,7 +159,7 @@ shard.execute(uid, now, update.bind(command)).await
 3. 准备态流程依次执行 `fork → 规则与响应 → WAL → 发布候选状态`。检查式追加失败时不发布候选状态。见 [commit.rs](../crates/dtnext-shard/src/commit.rs)。WAL 只保存经过校验的分区结果或全部状态，不保存需要调用规则的旧指令。普通作战仍由所属域准备候选结果，和其他玩法共用恢复协议。
 4. 账号全量、在线状态与推送同步共用[推送汇集与提交](../crates/dtnext-shard/src/sync.rs)。分片在请求候选态收集各入口对应的通知。三个入口都读取报纸解锁，全量和推送同步还读取基建、保全及系统通知。分片编码响应，再将本次分区变更写入 WAL 并发布。编码或 WAL 失败可重取待发通知。普通与集成战略助战按请求玩家串行刷新，成功获取并组装候选后才推进冷却与轮换。候选共用有序账号目录，启动从分片库和 WAL 恢复，物化、导入及内存模式淘汰即时更新；只有成员变化后才重建共享快照。候选轮换仍按原来的全局顺序，陌生人先按索引截取，不为每次查询扫描分片库。见[玩家响应](../crates/dtnext-shard/src/player)。
 
-`server.rs` 按端点鉴权，在大小与时间限制内读完正文，将 `PostContext` 与请求字节分别传给 POST 分发入口。`define_post_dispatch!` 在网络 crate 内展开各域的分发函数，按端点声明准备输入，静态调用对应的 `域::动作`。绑定签名由编译器校验。单玩家绑定通过 `ctx.player()` 取得当前玩家的分片、业务时间和响应状态码，跨玩家绑定按实际参与者投递操作。GET 交给独立的读取路由。[网络入口](../crates/dtnext-net/src/server.rs) · [分发生成器](../tools/contract-gen/src/contract/render.rs) · [读取路由](../crates/dtnext-net/src/server/handlers/read_routes.rs)
+`server.rs` 查到端点后，把公开 GET 的查询字符串和本次业务时间交给生成的 GET 分发函数。POST 按端点鉴权，在大小与时间限制内读完正文，再将 `PostContext` 与请求字节交给 POST 分发函数。两个入口都按契约准备输入并静态调用 `域::动作`，绑定签名由编译器校验。单玩家 POST 绑定通过 `ctx.player()` 取得当前玩家的分片、业务时间和响应状态码，跨玩家绑定按实际参与者投递操作。[网络入口](../crates/dtnext-net/src/server.rs) · [分发生成器](../tools/contract-gen/src/contract/render.rs)
 
 路由表按路径与 HTTP 方法排序，精确二分查找；已注册和已实现的判定不变。没有轮转或写入的商店查询直接借用玩家状态，只在生成响应时复制可见的商品项；可能触发轮转的分支仍走原候选态和 WAL。同步中的角色模板通知仅按存档顺序读取需要的字符串字段，不展开整个干员列表。
 
@@ -170,7 +171,7 @@ shard.execute(uid, now, update.bind(command)).await
 
 ## 5. 协议与契约生成
 
-在 `contracts/endpoints/` 的相应文件维护端点，新增清单文件时将其路径加入 `contracts/endpoints.json` 的 `files` 数组。生成器校验各清单后生成路由表、输入解析、POST 绑定分发与响应编码。字段声明和修改步骤见[协议契约](data/03-protocol.md)。
+在 `contracts/endpoints/` 的相应文件维护端点，新增清单文件时将其路径加入 `contracts/endpoints.json` 的 `files` 数组。生成器校验各清单后生成路由表、输入解析、GET 与 POST 绑定分发以及响应编码。字段声明和修改步骤见[协议契约](data/03-protocol.md)。
 
 ## 6. 内容包与资源发布
 

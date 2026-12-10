@@ -164,7 +164,15 @@
     "source": "server",
     "type_source": "internal",
     "surface": "generic",
-    "handler": "arkhub-pixel",
+    "handler": "arkhub::download",
+    "query": {
+      "ordered": true,
+      "values": { "encoding": "raw" },
+      "fields": [
+        { "name": "id", "type": "nonzero-u64" },
+        { "name": "key", "type": "string", "hex_digits": 32 }
+      ]
+    },
     "auth": false,
     "note": "Private binary download URL returned by ArkHub getPixelArt."
   },

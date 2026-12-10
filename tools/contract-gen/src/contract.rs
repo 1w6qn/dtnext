@@ -3,6 +3,7 @@
 mod render;
 mod report;
 mod validate;
+mod query;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -94,13 +95,15 @@ struct Declarations {
 struct HandlerDecl {
     name: String,
     variant: String,
-    target: HandlerTarget,
+    domain: String,
+    action: String,
+    input: HandlerInput,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-enum HandlerTarget {
-    Read,
-    Post { domain: String, action: String, input: PostInput },
+enum HandlerInput {
+    Get(Option<query::QueryDef>),
+    Post(PostInput),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -531,10 +534,11 @@ struct EndpointDef {
     /// 请求体描述（可选）：有它才生成 parse 与字段提取。
     #[serde(default)]
     body: Option<BodyDef>,
+    query: Option<query::QueryDef>,
     /// 响应体描述（可选）：有它才生成 `response::<handler>_body` 编码器。
     #[serde(default)]
     response_layout: Option<ResponseDef>,
-    /// 业务 handler 的 kebab-case 名或玩家 POST 绑定的 module::action 路径。
+    /// 网络绑定的 module::action 路径。
     #[serde(default)]
     handler: Option<String>,
     /// 缺省使用端点声明的请求类型。

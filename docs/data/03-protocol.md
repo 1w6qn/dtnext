@@ -5,7 +5,7 @@
 | 文件 | 维护内容 |
 | --- | --- |
 | [端点索引](../../contracts/endpoints.json) | 版本 3 的 `files` 数组列出各清单相对于索引的路径 |
-| [各域端点](../../contracts/endpoints/) | 每个文件是端点数组。`handler` 指定路由，`request`、`body` 和可选的 `input` 确定 POST 绑定的输入。端点同时声明鉴权、状态码、响应类型、信封和响应布局 |
+| [各域端点](../../contracts/endpoints/) | `handler` 指定领域绑定。GET 用 `query` 声明查询字段，POST 用 `request`、`body` 和可选的 `input` 声明请求体。端点同时声明鉴权、状态码、响应类型、信封和响应布局 |
 | `contracts/service-codes.json` | 客户端服务码与路径证据 |
 | `contracts/type-map.json` | 客户端路径与类型映射 |
 | `contracts/type-overrides.json` | 有人工证据的类型映射覆盖 |
@@ -16,7 +16,7 @@
 
 ## 生成链
 
-`scripts/contract.ps1` 调用 `tools/contract-gen`，合并所有域的端点后，统一检查方法与路径的唯一性、校验客户端类型并排序，输出 `crates/dtnext-contract/src/generated.rs`。手写解析共用逻辑在 `body.rs`，响应拼装共用逻辑在 `encode.rs`。
+`scripts/contract.ps1` 调用 `tools/contract-gen`，合并所有域的端点后，统一检查方法与路径的唯一性、校验客户端类型并排序，输出 `crates/dtnext-contract/src/generated.rs`。
 
 ```powershell
 pwsh -NoProfile -File scripts/contract.ps1
@@ -26,7 +26,14 @@ pwsh -NoProfile -File scripts/contract.ps1
 
 ## 请求体与路由
 
-GET 的 `handler` 使用短横线名称，生成独立的 `ReadRoute`。每个 POST 的 `handler` 使用 `域::动作`，例如 `act25side::investigate`。生成器根据绑定名定位网络函数，由该函数把解析后的 `area_id` 交给活动的调查命令。[支线活动契约](../../contracts/endpoints/activity-side-stories.json) · [支线活动绑定](../../crates/dtnext-net/src/bindings/side_story.rs)
+GET 与 POST 均以 `域::动作` 绑定网络函数。例如 `gallery::thumbnail` 接收类型化的查询，`act25side::investigate` 把从正文解析出的 `area_id` 交给活动的调查命令。[图库契约](../../contracts/endpoints/collectibles.json) · [支线活动绑定](../../crates/dtnext-net/src/bindings/side_story.rs)
+
+声明 `query` 的 GET 绑定接收 `GetContext` 和按绑定名生成的查询类型。每个字段按原文键匹配，必须恰好出现一次。额外字段、缺少等号或字段值无效都在调用绑定前返回 HTTP 400。声明 `input: "ignored"` 的两个时钟绑定只接收 `GetContext`，任何查询字符串都会被忽略。
+
+| 图片查询 | 线上的参数规则 |
+| --- | --- |
+| 图库缩略图 | `uid`、`leafId`、`version` 可换序。每个值的查询原文上限为 512 字节，严格按 `%HH` 解码为 UTF-8，保留字面量 `+`。`version` 按 `i64` 解析 |
+| ArkHub 像素画 | `ordered: true` 要求先传 `id`，再传 `key`。值按原文读取。`id` 是非零 `u64`，`key` 是 32 个 ASCII 十六进制字符，匹配存储的下载密钥时区分大小写 |
 
 | POST 端点的声明 | 绑定函数的第二个参数 |
 | --- | --- |
@@ -84,7 +91,7 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 ## 修改一个端点
 
-先修改端点清单并重新生成。新增 POST 时，在 `handler` 指定的模块实现同名异步函数，接收 `PostContext` 与所声明的输入，返回 HTTP 响应。首次使用新域时，在网络入口的 `bindings` 模块中导出该域。[网络绑定入口](../../crates/dtnext-net/src/server/handlers.rs)
+先修改端点清单并重新生成。在 `handler` 指定的模块实现同名异步函数，接收对应方法的上下文与契约声明的输入，返回 HTTP 响应。首次使用新域时，在网络入口的 `bindings` 模块中导出该域。[网络绑定入口](../../crates/dtnext-net/src/server/handlers.rs)
 
 需要操作当前玩家时，用 `ctx.player()` 将领域操作投递到所属分片。新玩家操作在 `player_ops/<领域>.rs` 声明业务参数、返回类型和周期策略，也可通过 `PlayerUpdate::bind` 组合命令、规则与回包函数。普通写入提交实际变更分区，已付款订单的领取沿用支付收据事务。[领域操作](../../crates/dtnext-shard/src/player_ops) · [烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [玩家执行器](../design.md#玩家执行器)
 

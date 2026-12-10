@@ -1,9 +1,12 @@
 //! 形艺特辑的传输边界：V1 JSON、V2 multipart 与 JPEG；不在网络线程访问玩家状态。
 use crate::bindings::PlayerResponse;
-use crate::server::{bad_request, PostContext};
+use crate::server::{bad_request, not_found, send_to_shard, shard_reply, GetContext, PostContext};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
-use dtnext_shard::player_ops::gallery::GalleryCommand;
+use dtnext_contract::query::GalleryThumbnailQuery;
+use dtnext_shard::player_ops::gallery::{GalleryCommand, GalleryThumbnail};
+use http_body_util::Full;
+use hyper::{Method, Response, StatusCode};
 use serde_json::{Map, Value};
 
 pub const BODY_LIMIT: usize = 4 * 1024 * 1024;
@@ -55,6 +58,24 @@ pub(crate) async fn get_thumbnail_url(ctx: PostContext<'_>, args: Value) -> Play
         return bad_request();
     }
     json_command(ctx, "getThumbnailUrl", args).await
+}
+
+pub(crate) async fn thumbnail(ctx: GetContext<'_>, query: GalleryThumbnailQuery) -> PlayerResponse {
+    let GalleryThumbnailQuery { uid, leaf_id, version } = query;
+    let result = send_to_shard(ctx.state, &uid, ctx.now, GalleryThumbnail { leaf_id, version }).await;
+    let Some(Ok(reply)) = result else {
+        return shard_reply(result, ctx.endpoint.status);
+    };
+    let Some(bytes) = decode_image(&reply.bytes) else {
+        return not_found(&Method::GET, ctx.endpoint.path);
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(hyper::header::CONTENT_TYPE, "image/jpeg")
+        .header(hyper::header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(Full::new(Bytes::from(bytes)))
+        .expect("valid gallery image")
 }
 
 pub(crate) async fn save_diy_magazine_v1(ctx: PostContext<'_>, mut args: Value) -> PlayerResponse {
@@ -135,50 +156,10 @@ fn jpeg(bytes: &[u8]) -> bool {
         && bytes.ends_with(&[0xff, 0xd9])
 }
 
-pub fn decode_image(text: &[u8]) -> Option<Vec<u8>> {
+fn decode_image(text: &[u8]) -> Option<Vec<u8>> {
     if text.len() > IMAGE_LIMIT.div_ceil(3) * 4 {
         return None;
     }
     let data = STANDARD.decode(text).ok()?;
     jpeg(&data).then_some(data)
-}
-
-pub fn query(query: &str) -> Option<(String, String, i64)> {
-    let mut fields = Map::new();
-    for part in query.split('&') {
-        let (key, value) = part.split_once('=')?;
-        let decoded = unescape(value)?;
-        if fields
-            .insert(key.to_string(), Value::String(decoded))
-            .is_some()
-        {
-            return None;
-        }
-    }
-    if fields.len() != 3 {
-        return None;
-    }
-    Some((
-        fields.get("uid")?.as_str()?.to_string(),
-        fields.get("leafId")?.as_str()?.to_string(),
-        fields.get("version")?.as_str()?.parse().ok()?,
-    ))
-}
-
-fn unescape(value: &str) -> Option<String> {
-    if value.len() > 512 {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let mut input = value.bytes();
-    while let Some(b) = input.next() {
-        bytes.push(if b == b'%' {
-            let hi = (input.next()? as char).to_digit(16)?;
-            let lo = (input.next()? as char).to_digit(16)?;
-            (hi * 16 + lo) as u8
-        } else {
-            b
-        });
-    }
-    String::from_utf8(bytes).ok()
 }
