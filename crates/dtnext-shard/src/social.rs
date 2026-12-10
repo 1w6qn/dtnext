@@ -60,16 +60,6 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::internal("社交内容包未加载"))?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let no_change = match action {
-            "flag" => args
-                .get("hasRequest")
-                .and_then(serde_json::Value::as_bool)
-                .is_some_and(|flag| {
-                    player
-                        .player
-                        .get_i64(&["pushFlags", "hasFriendRequest"])
-                        .unwrap_or(0)
-                        == i64::from(flag)
-                }),
             "receive" => args
                 .get("id")
                 .and_then(serde_json::Value::as_str)
@@ -150,10 +140,15 @@ impl ShardWorker {
     }
 
     pub(super) fn existing_social_player(&mut self, uid: &str) -> ShardResult<&mut PlayerWorker> {
+        self.find_social_player(uid)?
+            .ok_or_else(|| RuleError::bad_request("玩家不存在").into())
+    }
+
+    fn find_social_player(&mut self, uid: &str) -> ShardResult<Option<&mut PlayerWorker>> {
         if !self.known_player(uid).map_err(anyhow_to_shard)? {
-            return Err(RuleError::bad_request("玩家不存在").into());
+            return Ok(None);
         }
-        self.player_mut(uid).map_err(anyhow_to_shard)
+        self.player_mut(uid).map(Some).map_err(anyhow_to_shard)
     }
 
     pub(super) fn social_context(&mut self, uid: &str, now: i64) -> ShardResult<SocialProfileContext> {
@@ -179,14 +174,13 @@ impl ShardWorker {
         Ok(batch)
     }
 
-    pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult {
+    pub(super) fn social_friend_access(&mut self, uid: &str) -> ShardResult<Option<bool>> {
+        Ok(self.find_social_player(uid)?.map(|p| dtnext_rules::social_profile::accepts_friend_requests(&mut p.player)))
+    }
+
+    pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult<Option<usize>> {
         let package = self.resources.package.clone();
-        let player = self.existing_social_player(uid)?;
-        let limit = dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut player.player);
-        Ok(ShardReply {
-            bytes: Bytes::from(limit.to_string()),
-            gzip: false,
-        })
+        Ok(self.find_social_player(uid)?.map(|p| dtnext_rules::meeting_board::friend_limit(package.as_deref(), &mut p.player)))
     }
 
     pub(super) fn social_profile(
@@ -238,14 +232,33 @@ impl ShardWorker {
         Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
     }
 
-    pub(super) fn set_push_flag(
+    pub(super) fn friend_request_flag(
         &mut self,
         uid: &str,
         now: i64,
-        key: &str,
-        value: i64,
+        pending: bool,
+        take_delta: bool,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_SET_PUSH_FLAG, |p, _| p.set_push_flag_response(key, value))
+        let path = &["pushFlags", "hasFriendRequest"];
+        let flag = i64::from(pending);
+        let Some(player) = self.find_social_player(uid)? else {
+            return if !pending && !take_delta {
+                Self::tower_bytes(Vec::new())
+            } else {
+                Err(RuleError::bad_request("玩家不存在").into())
+            };
+        };
+        if !take_delta && player.player.get_i64(path).unwrap_or(0) == flag {
+            return Self::tower_bytes(Vec::new());
+        }
+        self.prepare_social_period(uid, now)?;
+        self.prepare_mission_period(uid, now)?;
+        // 关系库收到成功回执后可删除待投记录。持久化分片在此同步落盘。
+        self.commit_user_partitions(uid, now, OP_SET_PUSH_FLAG, dtnext_store::wal::AppendDurability::Sync, |candidate, _| {
+            candidate.player.set_i64(path, flag).map_err(anyhow_to_shard)?;
+            let bytes = if take_delta { candidate.take_delta_part().into_bytes() } else { Vec::new() };
+            Self::tower_bytes(bytes)
+        })
     }
 
     pub(super) fn message_board_snapshot(&mut self, uid: &str, now: i64) -> ShardResult {

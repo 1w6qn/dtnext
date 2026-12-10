@@ -61,14 +61,6 @@ pub fn apply(
             crate::social_credit::refresh_daily(state, package, now)?;
             Ok(Value::Null)
         }
-        "flag" => {
-            let flag = args
-                .get("hasRequest")
-                .and_then(Value::as_bool)
-                .ok_or_else(|| RuleError::bad_request("缺少申请状态"))?;
-            state.set_i64(&["pushFlags", "hasFriendRequest"], i64::from(flag))?;
-            Ok(Value::Null)
-        }
         "ack" => {
             let id = text(args, "id")?;
             ext_remove(state, &["socialOutbox", id])?;

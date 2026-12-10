@@ -19,6 +19,7 @@ members = [
     "crates/dtnext-state",
     "crates/dtnext-store",
     "crates/dtnext-shard",
+    "crates/dtnext-social",
     "crates/dtnext-rules",
     "crates/dtnext-manage",
     "tools/apk-build",

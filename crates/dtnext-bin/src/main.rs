@@ -569,8 +569,9 @@ async fn run_server() -> anyhow::Result<()> {
                 .unwrap_or_else(|| "data/mails.json".to_string()),
         )),
     };
-    let router =
-        dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?;
+    let router = Arc::new(
+        dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?,
+    );
     if test_root.is_some() {
         let release = resource_release.as_ref().context("版本测试发布未加载")?;
         let created = version_test_account::prepare(&router, &cfg.server_uid,
@@ -587,7 +588,7 @@ async fn run_server() -> anyhow::Result<()> {
         .social_path
         .clone()
         .unwrap_or_else(|| "data/social.redb".to_string());
-    let social = dtnext_net::SocialStore::open(&social_path)
+    let mut social = dtnext_social::SocialStore::open(&social_path, router.clone())
         .with_context(|| format!("open social state: {social_path}"))?;
     // 旧 data/social.json 首次启动一次性导入控制面库；之后以库为准。
     // 旧 JSON 损坏/不可读时拒绝启动（与旧实现「文件损坏 fail-fast」一致），不静默丢社交关系。
@@ -605,7 +606,7 @@ async fn run_server() -> anyhow::Result<()> {
         cfg.capture.capacity,
         cfg.capture.max_body_bytes,
     );
-    let backend = management::backend::RouterBackend::new(&router, capture.clone());
+    let backend = management::backend::RouterBackend::new(&router, capture.clone(), social.clone());
     let listeners = listeners::GameListeners::bind(game_address.ip(), &cfg).await?;
     let state = dtnext_net::ServerState::new(
         cfg.server_uid.clone(),
@@ -631,9 +632,17 @@ async fn run_server() -> anyhow::Result<()> {
         tracing::info!(activity = ?args.history_activity, frozen_time = slot.time, work_dir = %dir.display(),
             address = %game_address, "history roam ready");
     }
-    let backend = backend.with_social_server(state.clone());
     let clock = Clock::new(frozen);
     let mut listener_tasks = listeners.start(clock, &state);
+    let friends = state.social().clone();
+    listener_tasks.spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            friends.retry_pending(clock.server_time_seconds()).await;
+        }
+    });
     // 管理面：独立 OS 线程 + 独立 current_thread runtime。绑定/配置文件失败只禁用管理面，
     // 不影响游戏面（与 docs/gui-design.md §5.1 一致）。
     let admin_listen = cfg

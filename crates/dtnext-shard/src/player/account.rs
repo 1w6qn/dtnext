@@ -1,7 +1,7 @@
 //! 玩家资料、展示设置与道具消费响应。
 
 use super::PlayerWorker;
-use crate::{anyhow_to_shard, ShardError, ShardReply, ShardResult};
+use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
@@ -182,18 +182,6 @@ impl PlayerWorker {
         let req = dtnext_rules::UseItemRequest::new(item_id, inst_id.map(str::to_owned), count);
         let outcome = dtnext_rules::use_item(&package, &mut self.player, now, &req)?;
         self.item_receipt(outcome, response::use_item_body)
-    }
-
-    /// 社交：写 pushFlags[key] 并回传 delta 内层（好友申请红点）。
-    pub(crate) fn set_push_flag_response(&mut self, key: &str, value: i64) -> ShardResult {
-        self.player
-            .set_i64(&["pushFlags", key], value)
-            .map_err(anyhow_to_shard)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(part.into_bytes()),
-            gzip: false,
-        })
     }
 
     /// 社交：写 social.assistCharList 并回传 delta 信封（setAssistCharList）。

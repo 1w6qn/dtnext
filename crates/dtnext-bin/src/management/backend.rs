@@ -17,6 +17,9 @@ use dtnext_shard::{
     ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter,
     ShardRouter,
 };
+use dtnext_social::{EditError, SocialStore};
+
+mod friends;
 
 /// 单次控制请求超时：管理面读路径必须短于 HTTP 超时（2s）。
 const CONTROL_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -25,23 +28,16 @@ pub struct RouterBackend {
     controls: ControlRouter,
     /// 服务端抓包环（与 dtnext-net reactor 共享同一个 Arc）。
     capture: Arc<Capture>,
-    social_server: Option<Arc<dtnext_net::ServerState>>,
+    social: SocialStore,
 }
 
 impl RouterBackend {
-    pub fn new(router: &ShardRouter, capture: Arc<Capture>) -> Self {
+    pub fn new(router: &ShardRouter, capture: Arc<Capture>, social: SocialStore) -> Self {
         Self {
             controls: router.control_router(),
             capture,
-            social_server: None,
+            social,
         }
-    }
-}
-
-impl RouterBackend {
-    pub fn with_social_server(mut self, state: Arc<dtnext_net::ServerState>) -> Self {
-        self.social_server = Some(state);
-        self
     }
 }
 
@@ -202,20 +198,22 @@ impl Backend for RouterBackend {
     }
 
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError> {
-        let state = self.social_server.as_ref().ok_or_else(|| BackendError("social server not available".into()))?;
         if self.player_meta(uid).await?.is_none() { return Ok(None); }
-        Ok(Some(dtnext_net::server::admin_friend_list(state, uid).await))
+        Ok(Some(self.friend_list_view(uid).await))
     }
 
     async fn friend_edit(
         &self, uid: &str, clock: dtnext_clock::Clock, operation: &serde_json::Value,
     ) -> Result<Result<(), String>, BackendError> {
-        let state = self.social_server.as_ref().ok_or_else(|| BackendError("social server not available".into()))?;
         if self.player_meta(uid).await?.is_none() { return Ok(Err("本机存档尚无此玩家".into())); }
-        match dtnext_net::server::admin_friend_edit(state.clone(), uid, clock, operation).await {
-            Ok(()) => Ok(Ok(())),
-            Err(Some(error)) => Ok(Err(error)),
-            Err(None) => Err(BackendError("social edit unavailable".into())),
+        let command = match friends::parse_edit(uid, operation) {
+            Ok(command) => command,
+            Err(message) => return Ok(Err(message.to_owned())),
+        };
+        match self.social.edit(uid, command, clock.server_time_seconds(), false).await {
+            Ok(_) => Ok(Ok(())),
+            Err(EditError::Rejected(reason)) => Ok(Err(reason.message())),
+            Err(EditError::Shard(_) | EditError::Unavailable) => Err(BackendError("好友服务暂不可用".into())),
         }
     }
 

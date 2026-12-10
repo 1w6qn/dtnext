@@ -4,7 +4,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 use dtnext_contract::Handler;
 use dtnext_clock::Clock;
+use dtnext_rules::social::SocialReject;
 use dtnext_shard::{ShardRequest, ShardResult};
+use dtnext_social::{EditError, EditOutcome, FriendEdit};
 use http_body_util::Full;
 use hyper::{Response, StatusCode};
 
@@ -429,211 +431,68 @@ pub(super) async fn dispatch(
         }
 
         Handler::SendFriendRequest => {
-            let Some(req) = dtnext_contract::request::SendFriendRequest::parse(&body).ok() else {
+            let Ok(req) = dtnext_contract::request::SendFriendRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let friend_id = req.friend_id.unwrap_or_default();
-            if friend_id.is_empty() {
-                return Ok(social_bad_request("缺少好友 uid"));
-            }
-            let now = clock.server_time_seconds();
-            if friend_id == uid {
-                return Ok(social_reject(&dtnext_rules::social::SocialReject::SelfRequest));
-            }
-            let mut profiles = match social_profiles(&state, std::slice::from_ref(&friend_id)).await {
-                Ok(profiles) => profiles,
-                Err(response) => return Ok(response),
-            };
-            let Some(profile) = profiles.pop().and_then(|profile| {
-                dtnext_json::from_slice::<serde_json::Value>(&profile).ok()
-            }) else {
-                return Ok(service_unavailable());
-            };
-            if profile["friendPrivate"].as_bool() != Some(false) {
-                return Ok(social_bad_request("对方不接收好友申请"));
-            }
-            let actor = uid.clone();
-            let target = friend_id.clone();
-            match state
-                .social()
-                .update(vec![uid.clone(), friend_id.clone()], move |social| social.send_request(&actor, &target, now)).await
-            {
-                Ok(Ok(())) => {}
-                Ok(Err(reject)) => return Ok(social_reject(&reject)),
-                Err(err) => {
-                    tracing::error!(error=%err, "persist social request failed");
-                    return Ok(service_unavailable());
-                }
-            }
-            let target_for_shard = friend_id.clone();
-            let out = send_to_shard(&state, &friend_id, |reply| ShardRequest::SetPushFlag {
-                uid: target_for_shard,
-                now,
-                key: "hasFriendRequest".to_string(),
-                value: 1,
-                reply,
-            })
-            .await;
-            if !matches!(out, Some(Ok(_))) {
-                tracing::warn!(
-                    uid,
-                    friend_id,
-                    "friend request committed; red dot repair deferred"
-                );
-            }
-            // 红点属于收件人，不能把收件人的 delta 应用到发件人的模型。
-            Ok(json_ok(
-                dtnext_contract::response::send_friend_request_body(
-                    0,
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
+            let edit = FriendEdit::Send(req.friend_id.unwrap_or_default());
+            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
+                dtnext_contract::response::send_friend_request_body(0, dtnext_contract::encode::EMPTY_DELTA)
+            }).await)
         }
 
         Handler::ProcessFriendRequest => {
-            let Some(req) = dtnext_contract::request::ProcessFriendRequest::parse(&body).ok()
-            else {
+            let Ok(req) = dtnext_contract::request::ProcessFriendRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let friend_id = req.friend_id;
-            let action = req.action;
-            if friend_id.is_empty() {
-                return Ok(social_bad_request("缺少好友 uid"));
+            if req.friend_id.is_empty() {
+                return Ok(social_bad_request(&SocialReject::MissingTarget.message()));
             }
-            let now = clock.server_time_seconds();
-            let limits = if action == 1 && uid != friend_id {
-                match tokio::try_join!(
-                    social_friend_limit(&state, &uid),
-                    social_friend_limit(&state, &friend_id),
-                ) {
-                    Ok(limits) => Some(limits),
-                    Err(response) => return Ok(response),
-                }
-            } else {
-                None
+            let edit = match req.action {
+                0 => FriendEdit::Reject(req.friend_id),
+                1 => FriendEdit::Accept(req.friend_id),
+                _ => return Ok(social_bad_request(&SocialReject::InvalidAction.message())),
             };
-            let actor = uid.clone();
-            let target = friend_id.clone();
-            let (processed, clear_red_dot) = match state.social().update(vec![uid.clone(), friend_id.clone()], move |social| {
-                let processed = social.process_request(&actor, &target, action, now, limits);
-                let clear_red_dot = social.requests(&actor).is_empty();
-                (processed, clear_red_dot)
-            }).await {
-                Ok(value) => value,
-                Err(err) => {
-                    tracing::error!(error=%err, "persist social process failed");
-                    return Ok(service_unavailable());
-                }
-            };
-            let result = match processed {
-                Ok(_) => 0,
-                Err(reject) => return Ok(social_reject(&reject)),
-            };
-            if !clear_red_dot {
-                return Ok(json_ok(
-                    dtnext_contract::response::process_friend_request_body(
-                        result,
-                        dtnext_contract::encode::EMPTY_DELTA,
-                    ),
-                ));
-            }
-            let uid_for_shard = uid.clone();
-            let out = send_to_shard(&state, &uid, |reply| ShardRequest::SetPushFlag {
-                uid: uid_for_shard,
-                now,
-                key: "hasFriendRequest".to_string(),
-                value: 0,
-                reply,
-            })
-            .await;
-            if !matches!(out, Some(Ok(_))) {
-                tracing::warn!(
-                    uid,
-                    "friend processing committed; red dot reconciliation deferred"
-                );
-                return Ok(json_ok(
-                    dtnext_contract::response::process_friend_request_body(
-                        result,
-                        dtnext_contract::encode::EMPTY_DELTA,
-                    ),
-                ));
-            }
-            Ok(social_delta_reply(out, |delta| {
-                dtnext_contract::response::process_friend_request_body(result, delta)
-            }))
+            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
+                let delta = outcome.delta.as_deref().unwrap_or(dtnext_contract::encode::EMPTY_DELTA);
+                dtnext_contract::response::process_friend_request_body(0, delta)
+            }).await)
         }
 
         Handler::DeleteFriend => {
-            let Some(req) = dtnext_contract::request::DeleteFriendRequest::parse(&body).ok() else {
+            let Ok(req) = dtnext_contract::request::DeleteFriendRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let friend_id = req.friend_id.unwrap_or_default();
-            if friend_id.is_empty() {
-                return Ok(social_bad_request("缺少好友 uid"));
-            }
-            let actor = uid.clone();
-            let target = friend_id.clone();
-            if let Err(err) = state
-                .social()
-                .update(vec![uid.clone(), friend_id.clone()], move |social| social.delete_friend(&actor, &target)).await
-            {
-                tracing::error!(error=%err, "persist social deletion failed");
-                return Ok(service_unavailable());
-            }
-            Ok(json_ok(dtnext_contract::response::delete_friend_body(
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            let edit = FriendEdit::Delete(req.friend_id.unwrap_or_default());
+            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
+                dtnext_contract::response::delete_friend_body(dtnext_contract::encode::EMPTY_DELTA)
+            }).await)
         }
 
         Handler::SetFriendAlias => {
-            let Some(req) = dtnext_contract::request::SetFriendAliasRequest::parse(&body).ok()
-            else {
+            let Ok(req) = dtnext_contract::request::SetFriendAliasRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let friend_id = req.friend_id.unwrap_or_default();
-            if friend_id.is_empty() {
-                return Ok(social_bad_request("缺少好友 uid"));
-            }
-            let alias = req.alias.unwrap_or_default();
-            let actor = uid.clone();
-            match state.social().update(vec![uid.clone()], move |social| social.set_alias(&actor, &friend_id, &alias)).await {
-                Ok(true) => {}
-                Ok(false) => return Ok(social_bad_request("好友关系已解除，请刷新好友列表")),
-                Err(err) => {
-                    tracing::error!(error=%err, "persist social alias failed");
-                    return Ok(service_unavailable());
-                }
-            }
-            Ok(json_ok(dtnext_contract::response::set_friend_alias_body(
-                b"0",
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            let edit = FriendEdit::Alias {
+                target: req.friend_id.unwrap_or_default(),
+                alias: req.alias.unwrap_or_default(),
+            };
+            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
+                dtnext_contract::response::set_friend_alias_body(b"0", dtnext_contract::encode::EMPTY_DELTA)
+            }).await)
         }
 
         Handler::SetStarFriendList => {
-            let Some(req) = dtnext_contract::request::SetStarFriendListRequest::parse(&body).ok()
-            else {
+            let Ok(req) = dtnext_contract::request::SetStarFriendListRequest::parse(&body) else {
                 return Ok(bad_request());
             };
-            let id_list = req.id_list.unwrap_or_default();
-            let actor = uid.clone();
-            let applied = match state
-                .social()
-                .update(vec![uid.clone()], move |social| social.set_star(&actor, &id_list, dtnext_rules::social::MAX_STAR_FRIENDS)).await
-            {
-                Ok(value) => value,
-                Err(err) => {
-                    tracing::error!(error=%err, "persist social stars failed");
-                    return Ok(service_unavailable());
-                }
-            };
-            Ok(json_ok(
+            let edit = FriendEdit::Stars(req.id_list.unwrap_or_default());
+            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
                 dtnext_contract::response::set_star_friend_list_body(
                     b"0",
-                    &json_serialize(&applied),
+                    &json_serialize(&outcome.stars),
                     dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
+                )
+            }).await)
         }
 
         Handler::SearchPlayer => {
@@ -927,15 +786,20 @@ pub(super) async fn dispatch(
     }
 }
 
-async fn social_friend_limit(
+async fn friend_edit_reply(
     state: &ServerState,
     uid: &str,
-) -> Result<usize, Response<Full<Bytes>>> {
-    let out = social_query(state, uid, |reply| ShardRequest::SocialFriendLimit {
-        uid: uid.to_string(),
-        reply,
-    }).await?;
-    dtnext_json::from_slice(&out.bytes).map_err(|_| service_unavailable())
+    now: i64,
+    edit: FriendEdit,
+    encode: impl FnOnce(EditOutcome) -> Vec<u8>,
+) -> Response<Full<Bytes>> {
+    let take_delta = matches!(&edit, FriendEdit::Accept(_) | FriendEdit::Reject(_));
+    match state.social().edit(uid, edit, now, take_delta).await {
+        Ok(outcome) => json_ok(encode(outcome)),
+        Err(EditError::Rejected(reason)) => social_bad_request(&reason.message()),
+        Err(EditError::Shard(err)) => shard_reply(Some(Err(err)), 200),
+        Err(EditError::Unavailable) => service_unavailable(),
+    }
 }
 
 pub(super) async fn social_profiles(
@@ -991,18 +855,7 @@ pub(super) async fn social_drain(
     Ok(())
 }
 pub(super) async fn social_reconcile(state: &ServerState, uid: &str, now: i64) {
-    let has_request = state.social().read(|s| !s.requests(uid).is_empty());
-    if social_command(
-        state,
-        uid,
-        now,
-        "flag",
-        serde_json::json!({"hasRequest":has_request}),
-        false,
-    )
-    .await
-    .is_err()
-    {
+    if state.social().reconcile(uid, now).await.is_err() {
         tracing::warn!(uid, "social flag reconciliation deferred");
     }
     if social_drain(state, uid, now).await.is_err() {
@@ -1179,26 +1032,6 @@ fn social_bad_request(msg: &str) -> Response<Full<Bytes>> {
         StatusCode::BAD_REQUEST,
         dtnext_contract::errors::body_with_msg(dtnext_contract::errors::RULE_BAD_REQUEST, msg),
     )
-}
-
-/// 社交规则拒绝 → 400。
-fn social_reject(reject: &dtnext_rules::social::SocialReject) -> Response<Full<Bytes>> {
-    social_bad_request(&reject.message())
-}
-
-/// 把分片返回的 delta 内层片段包进社交响应体；分片错误/不可用原样透传。
-fn social_delta_reply(
-    out: Option<ShardResult>,
-    encode: impl FnOnce(&[u8]) -> Vec<u8>,
-) -> Response<Full<Bytes>> {
-    match out {
-        Some(Ok(reply)) => json_ok(encode(&reply.bytes)),
-        Some(Err(err)) => json_status(
-            StatusCode::from_u16(err.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            err.body.to_vec(),
-        ),
-        None => service_unavailable(),
-    }
 }
 
 /// 好友 uid 列表（社交关系存储，调用方不在好友图里 → 空）。
@@ -1378,70 +1211,4 @@ fn card_medal_boards(
             template_group: optional_text(row.get("templateGroup"))?,
         })
     }).collect()
-}
-
-
-/// Local management sends only these four game-social operations. The caller has
-/// already authorized actor UID and write scope; game handlers retain all checks.
-pub async fn admin_friend_edit(
-    state: Arc<ServerState>, uid: &str, clock: Clock, operation: &serde_json::Value,
-) -> Result<(), Option<String>> {
-    let reject = |why: &str| Some(why.to_owned());
-    let action = operation["action"].as_str().ok_or_else(|| reject("缺少好友操作"))?;
-    let target = operation["target"].as_str().filter(|value| {
-        !value.is_empty() && value.len() <= 64
-            && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-    }).ok_or_else(|| reject("好友 UID 格式错误"))?;
-    if target == uid { return Err(reject("不能操作自己的好友关系")); }
-    use serde_json::json;
-    let (path, body) = match action {
-        "send" => ("/social/sendFriendRequest", json!({"friendId":target})),
-        "accept" => ("/social/processFriendRequest", json!({"friendId":target,"action":1})),
-        "reject" => ("/social/processFriendRequest", json!({"friendId":target,"action":0})),
-        "delete" => ("/social/deleteFriend", json!({"friendId":target})),
-        "alias" => {
-            let alias = operation["alias"].as_str().filter(|alias| {
-                alias.chars().count() <= 32 && !alias.chars().any(char::is_control)
-            }).ok_or_else(|| reject("备注最多 32 字，不能包含控制字符"))?;
-            ("/social/setFriendAlias", json!({"friendId":target,"alias":alias}))
-        }
-        _ => return Err(reject("不支持的好友操作")),
-    };
-    let endpoint = dtnext_contract::find_endpoint(dtnext_contract::Method::Post, path).ok_or(None)?;
-    let response = dispatch(endpoint.handler.ok_or(None)?, Context {
-        endpoint, state, uid: uid.to_owned(), body: Bytes::from(body.to_string()), clock,
-    }).await.map_err(|never| -> Option<String> { match never {} })?;
-    let status = response.status();
-    if status.is_success() { return Ok(()); }
-    if status.is_client_error() {
-        use http_body_util::BodyExt;
-        let payload = response.into_body().collect().await.map_err(|never| -> Option<String> { match never {} })?.to_bytes();
-        let body: serde_json::Value = dtnext_json::from_slice(&payload).unwrap_or_default();
-        return Err(Some(body["msg"].as_str().unwrap_or("好友操作未通过校验").to_owned()));
-    }
-    Err(None)
-}
-
-pub async fn admin_friend_list(state: &ServerState, uid: &str) -> serde_json::Value {
-    use serde_json::json;
-    let (friends, incoming, outgoing) = state.social().read(|social| {
-        (social.friends(uid), social.requests(uid), social.sent_request_targets(uid))
-    });
-    let ids: Vec<_> = friends.iter().map(|friend| friend.uid.clone())
-        .chain(incoming.iter().cloned()).chain(outgoing.iter().cloned())
-        .collect::<std::collections::BTreeSet<_>>().into_iter().take(120).collect();
-    // Optional labels. On a slow shard the bounded relationship list is still usable by UID.
-    let names: std::collections::BTreeMap<_, _> = tokio::time::timeout(
-        std::time::Duration::from_millis(750), social_profiles_with(state, &ids, None, &[], true, None),
-    ).await.ok().and_then(Result::ok).into_iter().flatten().filter_map(|(id, profile)| {
-        let doc: serde_json::Value = dtnext_json::from_slice(&profile).ok()?;
-        let name = doc["nickName"].as_str()?.trim();
-        (!name.is_empty()).then(|| (id, name.to_owned()))
-    }).collect();
-    let friends: Vec<_> = friends.into_iter().map(|friend| json!({
-        "uid":friend.uid,"name":names.get(&friend.uid),"alias":friend.alias,"star":friend.star
-    })).collect();
-    let peer = |id: String| json!({"uid":id,"name":names.get(&id)});
-    json!({"uid":uid,"friends":friends,"incoming":incoming.into_iter().map(peer).collect::<Vec<_>>(),
-        "outgoing":outgoing.into_iter().map(peer).collect::<Vec<_>>()})
 }

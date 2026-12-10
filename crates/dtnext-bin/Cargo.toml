@@ -29,6 +29,7 @@ dtnext-data = { path = "../dtnext-data" }
 dtnext-net = { path = "../dtnext-net" }
 dtnext-state = { path = "../dtnext-state" }
 dtnext-shard = { path = "../dtnext-shard" }
+dtnext-social = { path = "../dtnext-social" }
 dtnext-rules = { path = "../dtnext-rules" }
 dtnext-store = { path = "../dtnext-store" }
 dtnext-manage = { path = "../dtnext-manage" }

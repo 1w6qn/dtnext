@@ -1,0 +1,15 @@
+[package]
+name = "dtnext-social"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes.workspace = true
+dtnext-json.workspace = true
+dtnext-rules = { path = "../dtnext-rules" }
+dtnext-shard = { path = "../dtnext-shard" }
+dtnext-store = { path = "../dtnext-store" }
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true

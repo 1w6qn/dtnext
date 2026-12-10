@@ -1,7 +1,6 @@
 //! 社交关系（好友 / 好友申请 / 星标 / 备注 / 申请冷却）的纯状态机。
 //!
-//! 关系数据是跨玩家的，不能放进单个玩家存档，因此单独持有：
-//! reactor 侧 SocialStore 负责加载/落盘，本模块只做内存状态与规则校验。
+//! 跨账号关系由 dtnext-social 持有，玩家分片维护本账号的提醒。
 //! 客户端契约与内容包约束：
 //! - 接受申请与删除好友均由本状态机双向维护；
 //! - 好友申请是「收件箱」语义（to 收到 from 的申请）；
@@ -71,9 +70,13 @@ pub struct PlayerSocial {
     pub request_log: Vec<RequestLog>,
 }
 
-/// 社交业务拒绝（reactor 侧统一映射成 400 BAD_REQUEST + 文案）。
+/// 好友编辑的领域拒绝。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocialReject {
+    MissingTarget,
+    PlayerNotFound,
+    Private,
+    NotFriends,
     /// 不能向自己发申请。
     SelfRequest,
     /// 对方已是好友。
@@ -96,6 +99,10 @@ impl SocialReject {
     /// 展示文案（写入 400 响应体的 msg）。
     pub fn message(&self) -> String {
         match self {
+            SocialReject::MissingTarget => "缺少好友 uid".to_string(),
+            SocialReject::PlayerNotFound => "玩家不存在".to_string(),
+            SocialReject::Private => "对方不接收好友申请".to_string(),
+            SocialReject::NotFriends => "好友关系已解除，请刷新好友列表".to_string(),
             SocialReject::SelfRequest => "不能向自己发送好友请求".to_string(),
             SocialReject::AlreadyFriend => "对方已是你的好友".to_string(),
             SocialReject::AlreadyRequested => "好友请求已发送，请勿重复发送".to_string(),
