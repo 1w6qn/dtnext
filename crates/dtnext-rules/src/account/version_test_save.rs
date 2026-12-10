@@ -1,19 +1,23 @@
 //! 由当前内容表构造独立测试服的初始存档；不借用玩家数据或发放真实购买凭证。
 
-use std::collections::BTreeSet;
-
 use dtnext_data::{Package, Record};
-use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
+use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 
-use crate::battle::{
-    GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, STAGES_CONTAINER,
-    STAGE_TABLE,
-};
+use crate::battle::{GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP};
 use crate::char_ops::{
     patch_default_skin, CHARACTER_TABLE, CHARS_CONTAINER, CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER,
 };
 use crate::{load_max_favor, RuleError};
+
+#[path = "version_test_save/collections.rs"]
+mod collections;
+#[path = "version_test_save/modes.rs"]
+mod modes;
+#[path = "version_test_save/progress.rs"]
+mod progress;
+#[path = "version_test_save/rogue.rs"]
+mod rogue;
 
 const MATERIAL_STOCK: i64 = 9_999;
 
@@ -121,69 +125,8 @@ fn profile(
     json!({"skinId":skin,"defaultSkillIndex":default,"skills":skills,"equip":equip,"currentEquip":current_equip})
 }
 
-fn starter_progress(package: &Package) -> Result<(Map<String, Value>, String), RuleError> {
-    let keys = package
-        .keys(STAGE_TABLE, STAGES_CONTAINER)
-        .ok_or_else(|| RuleError::internal("测试账号缺少关卡表索引"))?;
-    let mut passed = BTreeSet::new();
-    let mut progress = None;
-    for id in keys {
-        let starter = id.starts_with("main_00-")
-            || id
-                .strip_prefix("main_01-")
-                .and_then(|part| part.parse::<u32>().ok())
-                .is_some_and(|number| number <= 10);
-        if starter {
-            if id == "main_01-10" {
-                progress = Some(id.clone());
-            }
-            passed.insert(id);
-        }
-    }
-    // 只预置模式入口和升变门槛，不伪造任何回放或把活动关卡判为通关。
-    for id in package
-        .keys(CHAR_PATCH_TABLE, "UnlockConds")
-        .unwrap_or_default()
-    {
-        let Some(conditions) = package
-            .record(CHAR_PATCH_TABLE, "UnlockConds", &id)
-            .and_then(|record| record.list("Conds"))
-        else {
-            continue;
-        };
-        for index in 0..conditions.len() {
-            let Some(cond) = conditions.table(index) else {
-                continue;
-            };
-            let Some(stage) = cond.str("StageId") else {
-                continue;
-            };
-            if package
-                .record(STAGE_TABLE, STAGES_CONTAINER, stage)
-                .is_some()
-            {
-                passed.insert(stage.to_owned());
-            }
-        }
-    }
-    let progress = progress.ok_or_else(|| RuleError::internal("测试账号内容包缺少主线 1-10"))?;
-    let stages = passed
-        .into_iter()
-        .map(|id| {
-            let mut entry = DungeonStageEntry::new(&id);
-            entry.set(DungeonStageField::State, 3);
-            entry.set(DungeonStageField::CompleteTimes, 1);
-            entry.set(DungeonStageField::StartTimes, 1);
-            entry.set(DungeonStageField::NoCostCount, 0);
-            let wire = entry.into_wire();
-            (id, wire)
-        })
-        .collect();
-    Ok((stages, progress))
-}
-
-/// 只在测试服启动时调用一次。返回导入专用的玩家对象，存档由所属分片负责创建。
-pub fn version_test_save(package: &Package, now: i64) -> Result<Value, RuleError> {
+/// 构造满配档的基础资产，再补齐当前内容包的解锁进度。
+pub fn version_test_save(package: &Package, now: i64) -> Result<PlayerState, RuleError> {
     let mut keys = package
         .keys(CHARACTER_TABLE, CHARS_CONTAINER)
         .ok_or_else(|| RuleError::internal("测试账号缺少干员表索引"))?;
@@ -305,7 +248,6 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<Value, RuleError
             inventory.insert(id, json!(MATERIAL_STOCK));
         }
     }
-    let (stages, progress) = starter_progress(package)?;
     let (doctor_level, max_ap) = package
         .root_record(GAME_DATA_TABLE, GAME_DATA_CLASS)
         .and_then(|record| record.list(PLAYER_AP_MAP))
@@ -318,7 +260,7 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<Value, RuleError
     save["status"].as_object_mut().expect("minimal seed status").extend(
         json!({"nickName":"版本测试博士","level":doctor_level,"exp":0,"maxAp":max_ap,"ap":max_ap,
             "registerTs":now,"lastRefreshTs":now,"lastApAddTime":now,"currentTs":now,
-            "mainStageProgress":progress,"secretary":secretary,"secretarySkinId":format!("{secretary}#1"),
+            "secretary":secretary,"secretarySkinId":format!("{secretary}#1"),
             "gold":100_000_000,"diamondShard":1_000_000,"androidDiamond":10_000,"iosDiamond":10_000,
             "gachaTicket":1000,"tenGachaTicket":1000,"recruitLicense":9999,"instantFinishTicket":9999,
             "hggShard":9999,"lggShard":9999,"classicShard":9999,"socialPoint":9999})
@@ -328,6 +270,23 @@ pub fn version_test_save(package: &Package, now: i64) -> Result<Value, RuleError
     save["troop"]["chars"] = Value::Object(chars);
     save["dexNav"]["character"] = Value::Object(dex);
     save["inventory"] = Value::Object(inventory);
-    save["dungeon"]["stages"] = Value::Object(stages);
-    Ok(save)
+    let mut state = PlayerState::from_save_json(
+        &serde_json::to_vec(&save).map_err(|err| RuleError::internal(err.to_string()))?,
+    )?;
+    complete_version_test_save(&mut state, package, now)?;
+    Ok(state)
+}
+
+/// 只在满配测试档启动时调用。调用方准备候选态并提交变更。
+pub fn complete_version_test_save(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    progress::complete_stages(state, package, now)?;
+    modes::complete_modes(state, package, now)?;
+    rogue::complete_roguelike(state, package, now)?;
+    collections::complete_collections(state, package, now)?;
+    progress::complete_stories(state, package, now)?;
+    Ok(())
 }

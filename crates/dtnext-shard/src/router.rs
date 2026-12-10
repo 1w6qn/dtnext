@@ -154,6 +154,11 @@ pub enum ControlRequest {
         mode: SaveImportMode,
         reply: oneshot::Sender<std::result::Result<SaveImport, SaveImportError>>,
     },
+    PrepareVersionTestSave {
+        uid: String,
+        now: i64,
+        reply: oneshot::Sender<anyhow::Result<bool>>,
+    },
     /// 健康探针：确认分片线程仍在转。
     Ping {
         reply: tokio::sync::oneshot::Sender<ControlResult>,

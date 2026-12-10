@@ -4173,6 +4173,11 @@ impl ShardWorker {
                     let _ = reply.send(self.control_import_save(&uid, &body, mode));
                 }
             }
+            ControlRequest::PrepareVersionTestSave { uid, now, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.control_prepare_version_test_save(&uid, now));
+                }
+            }
         }
     }
 

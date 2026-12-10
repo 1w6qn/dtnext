@@ -37,7 +37,7 @@ fn common(pkg: &Package) -> Option<Record<'_>> {
         .table("CommonDevelopment")
 }
 
-fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
+pub(crate) fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
         "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl01")?.list("Developments"),
@@ -334,7 +334,7 @@ fn development_runes(vals: impl Fn(&str) -> i64) -> Vec<Value> {
     out
 }
 
-pub(super) fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
+pub(crate) fn unlock_difficulty_links(list: List<'_>, unlocked: &mut Value) {
     // 难度节点接通不消费成长点，EnableGrade 控制当局生效。
     while let Some(id) = nodes(list)
         .filter(|(id, node)| {

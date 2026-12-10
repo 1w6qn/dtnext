@@ -106,7 +106,7 @@ pub use campaign::{
 pub use char_grant::{grant_char, seed_history_roster, CharGetOutcome, CharPotent};
 #[path = "account/version_test_save.rs"]
 mod version_test_save;
-pub use version_test_save::version_test_save;
+pub use version_test_save::{complete_version_test_save, version_test_save};
 pub use char_growth::{
     evolve_char, evolve_char_use_item, upgrade_char, upgrade_char_level_max_use_item,
     upgrade_specialized_skill_use_item, GrowthOutcome,

@@ -540,11 +540,6 @@ fn clean_room_plan(
             });
         }
     }
-    let built_passage = match target.i64("Category") {
-        Some(8 | 128) => Some(ELEVATOR_ROOM),
-        Some(16 | 256) => Some(CORRIDOR_ROOM),
-        _ => None,
-    };
     Ok((
         BuildCost {
             items,
@@ -552,8 +547,16 @@ fn clean_room_plan(
             labor: target.i64("CostLabor").unwrap_or(0),
         },
         target.i64("ProvideLabor").unwrap_or(0).max(0),
-        built_passage,
+        passage_room(target.i64("Category")),
     ))
+}
+
+fn passage_room(category: Option<i64>) -> Option<&'static str> {
+    match category {
+        Some(8 | 128) => Some(ELEVATOR_ROOM),
+        Some(16 | 256) => Some(CORRIDOR_ROOM),
+        _ => None,
+    }
 }
 
 /// 清理未开辟的建造槽位。普通舱室清理后为空舱，通道在清理后即可使用。
@@ -578,30 +581,7 @@ pub fn clean_room_slot(
     }
     apply_cost(&mut staged, package, now, &cost)?;
 
-    let slot = ["building", "roomSlots", room_slot_id];
-    staged.set_i64(
-        &[slot[0], slot[1], slot[2], "state"],
-        if passage.is_some() { 2 } else { 0 },
-    )?;
-    staged.set_value(
-        &[slot[0], slot[1], slot[2], "roomId"],
-        Value::from(passage.unwrap_or("NONE")),
-    )?;
-    staged.set_i64(
-        &[slot[0], slot[1], slot[2], "level"],
-        i64::from(passage.is_some()),
-    )?;
-    staged.set_value(
-        &[slot[0], slot[1], slot[2], "charInstIds"],
-        Value::Array(Vec::new()),
-    )?;
-    staged.set_i64(&[slot[0], slot[1], slot[2], "completeConstructTime"], -1)?;
-    if let Some(room_id) = passage {
-        let path = ["building", "rooms", room_id, room_slot_id];
-        if staged.get(&path).is_none() {
-            staged.set_value(&path, Value::Object(serde_json::Map::new()))?;
-        }
-    }
+    write_cleared_slot(&mut staged, room_slot_id, passage, i64::from(passage.is_some()))?;
 
     for field in ["value", "maxValue"] {
         let path = ["building", "status", "labor", field];
@@ -610,6 +590,92 @@ pub fn clean_room_slot(
     }
     *state = staged;
     Ok(None)
+}
+
+fn write_cleared_slot(
+    state: &mut PlayerState,
+    slot: &str,
+    room: Option<&str>,
+    level: i64,
+) -> Result<(), RuleError> {
+    let prefix = ["building", "roomSlots", slot];
+    state.set_i64(&[prefix[0], prefix[1], prefix[2], "state"], if room.is_some() { 2 } else { 0 })?;
+    state.set_value(&[prefix[0], prefix[1], prefix[2], "roomId"], Value::from(room.unwrap_or("NONE")))?;
+    state.set_i64(&[prefix[0], prefix[1], prefix[2], "level"], level)?;
+    state.set_value(&[prefix[0], prefix[1], prefix[2], "charInstIds"], Value::Array(Vec::new()))?;
+    state.set_i64(&[prefix[0], prefix[1], prefix[2], "completeConstructTime"], -1)?;
+    if let Some(room) = room {
+        let path = ["building", "rooms", room, slot];
+        if !state.contains(&path) {
+            state.set_value(&path, Value::Object(serde_json::Map::new()))?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn seed_maxed_slots(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let Some(root) = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData") else {
+        return Ok(());
+    };
+    let Some(control) = root.str("ControlSlotId") else {
+        return Ok(());
+    };
+    let layout = state.get_str(&["building", "layout"]).unwrap_or_else(|| "v0".into());
+    let Some(slots) = package.record(BUILDING_TABLE, "Layouts", &layout)
+        .and_then(|row| row.list("Slots"))
+    else {
+        return Ok(());
+    };
+    let rows = (0..slots.len()).filter_map(|index| slots.table(index)?.table("Value"));
+    let max_control = room_max_level(package, "CONTROL");
+    if max_control <= 0 || !rows.clone().any(|slot| slot.str("Id") == Some(control)) {
+        return Ok(());
+    }
+    let mut added_labor: i64 = 0;
+    for slot in rows {
+        let Some(id) = slot.str("Id").filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let path = ["building", "roomSlots", id];
+        if id == control {
+            let level = [path[0], path[1], path[2], "level"];
+            if !state.contains(&path) {
+                write_cleared_slot(state, id, Some("CONTROL"), max_control)?;
+            } else if state.get_i64(&[path[0], path[1], path[2], "state"]) == Some(2)
+                && state.get_i64(&level).unwrap_or(0) < max_control
+            {
+                state.set_i64(&level, max_control)?;
+            }
+            if let Some(level) = state.get_i64(&level) {
+                let status = state.get_i64(&[path[0], path[1], path[2], "state"]).unwrap_or(0);
+                touch_max_level(state, "CONTROL", completed_slot_level(status, level))?;
+            }
+        } else if !state.contains(&path) {
+            let passage = passage_room(slot.i64("Category"));
+            write_cleared_slot(state, id, passage, i64::from(passage.is_some()))?;
+            added_labor = added_labor.saturating_add(slot.i64("ProvideLabor").unwrap_or(0).max(0));
+        }
+    }
+    let labor = ["building", "status", "labor"];
+    let initial = root.i64("InitMaxLabor").unwrap_or(0).max(0);
+    if !state.contains(&labor) {
+        let capacity = initial.saturating_add(added_labor);
+        state.set_value(&labor, serde_json::json!({
+            "value":capacity,"maxValue":capacity,"lastUpdateTime":now,"buffSpeed":0,
+        }))?;
+    } else if added_labor > 0 {
+        let max = ["building", "status", "labor", "maxValue"];
+        let maximum = state.get_i64(&max).unwrap_or(initial).saturating_add(added_labor);
+        state.set_i64(&max, maximum)?;
+        let current = ["building", "status", "labor", "value"];
+        let value = state.get_f64(&current).unwrap_or(0.0) + added_labor as f64;
+        state.set_value(&current, serde_json::json!(value.min(maximum as f64)))?;
+    }
+    Ok(())
 }
 
 fn slots(state: &mut PlayerState) -> serde_json::Map<String, Value> {

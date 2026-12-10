@@ -93,6 +93,7 @@ pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
 /// First playable role initialization, recorded as a partition commit.
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
+pub const OP_VERSION_TEST_UNLOCKS: u16 = 387;
 
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;
 

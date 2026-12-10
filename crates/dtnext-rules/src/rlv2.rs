@@ -97,7 +97,6 @@ use inventory::{
 use opening::{
     buff_unlocked,
     challenge_explore_tool_items,
-    ensure_outer_theme,
     equivalent_grade,
     find_init_row,
     has_reached_zone3,
@@ -110,6 +109,7 @@ use opening::{
     startbuff_choices,
     startbuff_scene,
 };
+pub(crate) use opening::ensure_outer_theme;
 use random::{
     active_pool_config,
     pick_n,
