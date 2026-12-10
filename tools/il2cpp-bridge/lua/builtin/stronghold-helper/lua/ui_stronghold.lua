@@ -5,6 +5,12 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
   local rows,pageControls={},{}
   local waveRound,wavePage
   local peerSeat,nextPeer,refreshPeers
+  function M:ResetStrongholdView()
+    self.strongholdWaves=nil; self.strongholdTeammates=nil; self.strongholdSettings=nil
+    self.strongholdWaveRound=nil; self.strongholdPreviousRound=nil; self.strongholdNextRound=nil
+    waveRound,wavePage=nil,nil
+    peerSeat,nextPeer,refreshPeers=nil,nil,nil
+  end
   local function enemyName(key)
     local ok,name=pcall(function() return CS.Torappu.EnemyDB.instance:GetEnemyName(key) end)
     if ok and type(name)=='string' and name~='' then return name:gsub('[%c]',' ') end
@@ -132,7 +138,9 @@ function DTNEXT_UI_STRONGHOLD(M,U,C,pages)
         if teammates then
           left,right,status,nextPeer=dashboard.formatTeammates(view,peerSeat)
         elseif strongholdWaves then
-          if not (view and view.waves and view.waves.available) then M.strongholdWaveRound=nil end
+          if not (view and not view.stale and view.waves and view.waves.available) then
+            M.strongholdWaveRound=nil; waveRound,wavePage=nil,nil
+          end
           left,right,status,M.strongholdPreviousRound,M.strongholdNextRound,detail=
             dashboard.formatWaves(view,M.strongholdWaveRound,wavePage)
           if detail and waveRound~=detail.round and (wavePage or 1)~=1 then
