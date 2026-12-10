@@ -30,7 +30,7 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
         }
         if let Some(handler) = &row.handler {
             let domain = match &handler.target {
-                HandlerTarget::Post { domain } => Some(domain.as_str()),
+                HandlerTarget::Post { domain, .. } => Some(domain.as_str()),
                 _ => None,
             };
             let key = (row.method, domain, handler.variant.as_str());
@@ -47,11 +47,20 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
         }
         if row.response_layout.is_some() {
             let handler = row.handler.as_ref().context("response layout without handler")?;
-            let function = format!("{}_body", handler.name.replace("::", "_").replace('-', "_"));
+            let encoder = row.encoder.clone().unwrap_or_else(|| handler.name.replace("::", "_").replace('-', "_"));
+            if !is_rust_ident(&encoder) { bail!("invalid response encoder {encoder} at {}", row.path); }
+            let function = format!("{encoder}_body");
             if !functions.insert(function.clone()) {
                 bail!("duplicate generated response function: {function}");
             }
             items.response_functions.push((index, function));
+        }
+    }
+    for handler in &items.handlers {
+        if let HandlerTarget::Post { input: PostInput::Request(request) | PostInput::Fallible(request), .. } = &handler.target {
+            if !requests.contains_key(request.as_str()) {
+                bail!("unknown request decoder {request} for {}", handler.name);
+            }
         }
     }
     Ok(items)
@@ -70,37 +79,34 @@ fn parse_handler(
     name: &str,
     endpoint: &EndpointDef,
     method: Method,
-    default_domain: &str,
 ) -> Result<HandlerDecl> {
-    let target = if name.contains("::") {
-        if !name.split("::").all(is_rust_ident) {
-            bail!("invalid Rust binding path {name} at {}", endpoint.path);
-        }
-        if method != Method::Post || !endpoint.auth || endpoint.body.is_none() {
-            bail!("binding {name} requires an authenticated POST with a declared body");
-        }
-        HandlerTarget::Bound {
-            request: endpoint.request.clone().context("binding without request type")?,
-        }
-    } else {
-        if !is_handler_name(name) {
-            bail!("handler must be a kebab-case name or a Rust binding path: {name}");
-        }
-        match method {
-            Method::Get => HandlerTarget::Read,
-            Method::Post => {
-                let domain = endpoint.post_domain.as_deref().unwrap_or(default_domain);
-                if !is_rust_ident(domain) || !domain.starts_with(|c: char| c.is_ascii_lowercase()) {
-                    bail!("invalid POST domain {domain:?} at {}", endpoint.path);
-                }
-                HandlerTarget::Post { domain: domain.to_owned() }
+    let (target, variant) = match method {
+        Method::Get => {
+            if !is_handler_name(name) || endpoint.input.is_some() {
+                bail!("invalid GET handler or input at {}", endpoint.path);
             }
+            (HandlerTarget::Read, handler_variant(name))
+        }
+        Method::Post => {
+            let (domain, action) = name.split_once("::")
+                .filter(|(domain, action)| is_rust_ident(domain) && is_rust_ident(action))
+                .with_context(|| format!("expected a domain::action POST binding at {}", endpoint.path))?;
+            let request = || endpoint.request.clone()
+                .with_context(|| format!("binding without a request at {}", endpoint.path));
+            let input = match endpoint.input.as_deref() {
+                None if endpoint.body.is_some() => PostInput::Request(request()?),
+                Some("raw") => PostInput::Raw,
+                Some("ignored") => PostInput::Ignored,
+                Some("object") => PostInput::Object,
+                Some("fallible") if endpoint.body.is_some() => PostInput::Fallible(request()?),
+                Some(parser) if parser.starts_with(|c: char| c.is_ascii_uppercase())
+                    && parser.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                        PostInput::Request(parser.to_owned()),
+                _ => bail!("missing or invalid POST input at {}", endpoint.path),
+            };
+            (HandlerTarget::Post { domain: domain.to_owned(), action: action.to_owned(), input }, handler_variant(action))
         }
     };
-    if endpoint.post_domain.is_some() && !matches!(target, HandlerTarget::Post { .. }) {
-        bail!("post_domain requires a regular POST handler at {}", endpoint.path);
-    }
-    let variant = handler_variant(name);
     if !variant.starts_with(|c: char| c.is_ascii_alphabetic()) || variant == "Self" {
         bail!("invalid generated handler variant {variant:?} for {name}");
     }
@@ -122,9 +128,9 @@ fn normalize_service(raw: &str) -> String {
 /// 值域约束必须与该字段类型相容（fail-closed：写错组合直接让生成失败）。
 fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Result<()> {
     match ty {
-        FieldTy::StrOrNumber => {
+        FieldTy::StrOrNumber | FieldTy::StrOrInteger => {
             bail!(
-                "body field {name} in {path} is string-or-number; value checks are not supported"
+                "body field {name} in {path} has multiple wire types; value checks are not supported"
             );
         }
         FieldTy::I64 => {
@@ -157,10 +163,10 @@ fn validate_check(check: &CheckDef, ty: FieldTy, name: &str, path: &str) -> Resu
     Ok(())
 }
 
-pub(super) fn build_rows(endpoints: &[(&str, EndpointDef)]) -> Result<Vec<Row>> {
+pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
     let mut rows = Vec::with_capacity(endpoints.len());
     let mut seen: BTreeSet<(String, Method)> = BTreeSet::new();
-    for (default_domain, e) in endpoints {
+    for e in endpoints {
         if e.path.is_empty() || !e.path.starts_with('/') {
             bail!("endpoint path must start with '/': {}", e.path);
         }
@@ -329,10 +335,10 @@ pub(super) fn build_rows(endpoints: &[(&str, EndpointDef)]) -> Result<Vec<Row>> 
             }
         };
         let handler = e.handler.as_deref()
-            .map(|name| parse_handler(name, e, method, default_domain))
+            .map(|name| parse_handler(name, e, method))
             .transpose()?;
-        if handler.is_none() && e.post_domain.is_some() {
-            bail!("post_domain requires a handler at {}", e.path);
+        if handler.is_none() && e.input.is_some() {
+            bail!("input requires a handler at {}", e.path);
         }
         let client_surface = match e.surface.as_deref() {
             None | Some("client") => true,
@@ -371,6 +377,7 @@ pub(super) fn build_rows(endpoints: &[(&str, EndpointDef)]) -> Result<Vec<Row>> 
             source: e.source.clone(),
             body,
             response_layout,
+            encoder: e.response_layout.as_ref().and_then(|r| r.encoder.clone()),
             handler,
             auth: e.auth,
             client_surface,
@@ -630,8 +637,8 @@ fn check_body_fields(row: &Row, request: &TypeRefDef) -> Result<()> {
 }
 
 fn allowed_field_types(client_ty: &str) -> Option<&'static [FieldTy]> {
-    const STR: &[FieldTy] = &[FieldTy::Str, FieldTy::NullableStr, FieldTy::StrOrNumber];
-    const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StrOrNumber];
+    const STR: &[FieldTy] = &[FieldTy::Str, FieldTy::NullableStr, FieldTy::StrOrNumber, FieldTy::StrOrInteger];
+    const INT: &[FieldTy] = &[FieldTy::I64, FieldTy::StrOrNumber, FieldTy::StrOrInteger];
     const INT_LIST: &[FieldTy] = &[FieldTy::I64List];
     const STR_LIST: &[FieldTy] = &[FieldTy::StringList];
     match client_ty.trim() {

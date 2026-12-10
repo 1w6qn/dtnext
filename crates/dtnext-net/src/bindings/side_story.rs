@@ -4,7 +4,8 @@ use dtnext_shard::player_ops::side_story::{
     Act44SideCommand, Act45SideAction, Act54SideCommand,
 };
 
-use super::{PlayerContext, PlayerResponse};
+use super::PlayerResponse;
+use crate::server::PostContext;
 
 macro_rules! side_story_bindings {
     ($(
@@ -15,8 +16,8 @@ macro_rules! side_story_bindings {
         $(pub(crate) mod $module {
             use super::*;
 
-            $(pub(crate) async fn $action(player: PlayerContext<'_>, $req: request::$parser) -> PlayerResponse {
-                player.execute(side_story::$family { $id: $req.$wire_id, $op: $command }).await
+            $(pub(crate) async fn $action(ctx: PostContext<'_>, $req: request::$parser) -> PlayerResponse {
+                ctx.player().execute(side_story::$family { $id: $req.$wire_id, $op: $command }).await
             })+
         })+
     };

@@ -13,7 +13,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 #[derive(Deserialize)]
 struct Manifest {
     version: u32,
-    files: BTreeMap<PathBuf, String>,
+    files: Vec<PathBuf>,
 }
 
 pub(crate) struct Contracts {
@@ -47,9 +47,9 @@ impl Contracts {
         }
         let base = manifest_path.parent().unwrap_or(Path::new("."));
         let mut endpoints = Vec::new();
-        for (file, post_domain) in &manifest.files {
+        for file in &manifest.files {
             let domain: Vec<EndpointDef> = read_json(&base.join(file))?;
-            endpoints.extend(domain.into_iter().map(|endpoint| (post_domain.as_str(), endpoint)));
+            endpoints.extend(domain);
         }
         let rows = validate::build_rows(&endpoints)?;
         let declarations = validate::declarations(&rows)?;
@@ -100,8 +100,16 @@ struct HandlerDecl {
 #[derive(Clone, PartialEq, Eq)]
 enum HandlerTarget {
     Read,
-    Post { domain: String },
-    Bound { request: String },
+    Post { domain: String, action: String, input: PostInput },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum PostInput {
+    Request(String),
+    Fallible(String),
+    Raw,
+    Ignored,
+    Object,
 }
 
 fn handler_variant(name: &str) -> String {
@@ -249,7 +257,7 @@ struct FieldInfoDef {
 /// 请求体描述：决定生成的 `parse` 的宽松程度与字段提取方式。
 #[derive(Debug, Clone, Deserialize)]
 struct BodyDef {
-    /// lenient | nullable-object | optional-object | strict-object
+    /// lenient | nullable-object | optional-object | strict-object | json-object
     mode: String,
     #[serde(default)]
     fields: Vec<FieldDef>,
@@ -297,6 +305,7 @@ impl CheckDef {
 /// 响应体结构（可选）：声明顶层字段顺序与种类，由生成器产出 `response::<handler>_body`。
 #[derive(Debug, Clone, Deserialize)]
 struct ResponseDef {
+    encoder: Option<String>,
     fields: Vec<ResponseFieldDef>,
 }
 
@@ -362,6 +371,7 @@ enum GenBodyMode {
     NullableObject,
     OptionalObject,
     StrictObject,
+    JsonObject,
 }
 
 impl GenBodyMode {
@@ -371,6 +381,7 @@ impl GenBodyMode {
             "nullable-object" => Ok(Self::NullableObject),
             "optional-object" => Ok(Self::OptionalObject),
             "strict-object" => Ok(Self::StrictObject),
+            "json-object" => Ok(Self::JsonObject),
             other => bail!("unsupported body mode: {other}"),
         }
     }
@@ -380,6 +391,7 @@ impl GenBodyMode {
             Self::NullableObject => "nullable-object",
             Self::OptionalObject => "optional-object",
             Self::StrictObject => "strict-object",
+            Self::JsonObject => "json-object",
         }
     }
     fn rust(self) -> &'static str {
@@ -388,6 +400,7 @@ impl GenBodyMode {
             Self::NullableObject => "BodyMode::NullableObject",
             Self::OptionalObject => "BodyMode::OptionalObject",
             Self::StrictObject => "BodyMode::StrictObject",
+            Self::JsonObject => "BodyMode::JsonObject",
         }
     }
 }
@@ -397,6 +410,7 @@ enum FieldTy {
     Str,
     NullableStr,
     StrOrNumber,
+    StrOrInteger,
     I64,
     I64List,
     StringList,
@@ -410,6 +424,7 @@ impl FieldTy {
             "string" => Ok(Self::Str),
             "string-or-null" => Ok(Self::NullableStr),
             "string-or-number" => Ok(Self::StrOrNumber),
+            "string-or-integer" => Ok(Self::StrOrInteger),
             "i64" => Ok(Self::I64),
             "i64-list" => Ok(Self::I64List),
             "string-list" => Ok(Self::StringList),
@@ -420,7 +435,7 @@ impl FieldTy {
     }
     fn rust_type(self, optional: bool) -> &'static str {
         let base = match self {
-            Self::Str | Self::StrOrNumber => "String",
+            Self::Str | Self::StrOrNumber | Self::StrOrInteger => "String",
             Self::NullableStr => "Option<String>",
             Self::I64 => "i64",
             Self::I64List => "Vec<i64>",
@@ -432,7 +447,7 @@ impl FieldTy {
             return base;
         }
         match self {
-            Self::Str | Self::StrOrNumber => "Option<String>",
+            Self::Str | Self::StrOrNumber | Self::StrOrInteger => "Option<String>",
             Self::NullableStr => "Option<String>",
             Self::I64 => "Option<i64>",
             Self::I64List => "Option<Vec<i64>>",
@@ -446,6 +461,7 @@ impl FieldTy {
             Self::Str => "string",
             Self::NullableStr => "string-or-null",
             Self::StrOrNumber => "string-or-number",
+            Self::StrOrInteger => "string-or-integer",
             Self::I64 => "i64",
             Self::I64List => "i64-list",
             Self::StringList => "string-list",
@@ -459,6 +475,8 @@ impl FieldTy {
             (Self::Str, true) => "required_string",
             (Self::NullableStr, false) => "nullable_string",
             (Self::NullableStr, true) => "required_nullable_string",
+            (Self::StrOrInteger, false) => "string_or_integer",
+            (Self::StrOrInteger, true) => "required_string_or_integer",
             (Self::StrOrNumber, false) => "string_or_number",
             (Self::StrOrNumber, true) => "required_string",
             (Self::I64, false) => "i64",
@@ -519,8 +537,8 @@ struct EndpointDef {
     /// 业务 handler 的 kebab-case 名或玩家 POST 绑定的 module::action 路径。
     #[serde(default)]
     handler: Option<String>,
-    /// 普通 POST 由其他网络模块处理时覆盖清单的默认模块。
-    post_domain: Option<String>,
+    /// 缺省使用端点声明的请求类型。
+    input: Option<String>,
     /// 是否需要 uid/secret 鉴权（默认 true；server_time 这类公开端点为 false）。
     #[serde(default = "default_auth")]
     auth: bool,
@@ -686,6 +704,7 @@ struct Row {
     body: Option<BodyRow>,
     /// 响应体字段顺序（声明的顶层键）。
     response_layout: Option<Vec<ResponseFieldRow>>,
+    encoder: Option<String>,
     handler: Option<HandlerDecl>,
     auth: bool,
     /// 是否要求该路径能对上客户端 ServiceCode（generic 端点不要求）。

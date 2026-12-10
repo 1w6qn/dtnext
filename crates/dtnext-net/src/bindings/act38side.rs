@@ -4,23 +4,24 @@ use dtnext_rules::GrantedItem;
 use dtnext_shard::{PlayerUpdate, UpdatePolicy, OP_ACT38SIDE};
 use serde_json::{to_vec, Value};
 
-use super::{PlayerContext, PlayerResponse};
+use super::PlayerResponse;
+use crate::server::PostContext;
 use crate::server::bad_request;
 
 const FIREWORK_UPDATE: UpdatePolicy =
     UpdatePolicy::ordinary(OP_ACT38SIDE, "烟花筹委会内容包不可用");
 
 pub(crate) async fn get_info(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::FireworkPuzzleGetInfoRequest,
 ) -> PlayerResponse {
     let command = GetInfo { activity_id: request.activity_id };
     let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::get_info, encode_info);
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn complete_puzzle(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::FireworkCompletePuzzleRequest,
 ) -> PlayerResponse {
     let Ok(solution) = serde_json::from_value(request.solution_list) else {
@@ -32,11 +33,11 @@ pub(crate) async fn complete_puzzle(
         solution,
     };
     let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::complete_puzzle, encode_completed);
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn use_hint(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::FireworkUseHintRequest,
 ) -> PlayerResponse {
     let Ok(solution) = serde_json::from_value(request.solution_list) else {
@@ -48,7 +49,7 @@ pub(crate) async fn use_hint(
         solution,
     };
     let update = PlayerUpdate::new(FIREWORK_UPDATE, act38side::use_hint, encode_hint);
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 fn encode_info(info: PuzzleInfo, delta: &[u8]) -> serde_json::Result<Vec<u8>> {

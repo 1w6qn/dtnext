@@ -25,7 +25,7 @@
         }
       ]
     },
-    "handler": "get-char-gacha-voucher-detail",
+    "handler": "inventory::get_char_gacha_voucher_detail",
     "auth": true
   },
   {
@@ -54,7 +54,7 @@
         }
       ]
     },
-    "handler": "get-material-voucher-detail",
+    "handler": "inventory::get_material_voucher_detail",
     "auth": true
   },
   {
@@ -92,7 +92,7 @@
         }
       ]
     },
-    "handler": "get-voucher-detail",
+    "handler": "inventory::get_voucher_detail",
     "auth": true
   },
   {
@@ -130,9 +130,10 @@
         }
       ]
     },
-    "handler": "use-char-gacha-voucher",
+    "handler": "inventory::use_char_gacha_voucher",
     "auth": true,
     "response_layout": {
+      "encoder": "use_char_gacha_voucher",
       "fields": [
         {
           "name": "char_get",
@@ -190,9 +191,10 @@
         }
       ]
     },
-    "handler": "use-full-potential-item",
+    "handler": "inventory::use_full_potential_item",
     "auth": true,
     "response_layout": {
+      "encoder": "use_full_potential_item",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -245,9 +247,10 @@
         }
       ]
     },
-    "handler": "use-material-voucher",
+    "handler": "inventory::use_material_voucher",
     "auth": true,
     "response_layout": {
+      "encoder": "use_material_voucher",
       "fields": [
         {
           "name": "item_get",
@@ -314,9 +317,10 @@
         }
       ]
     },
-    "handler": "use-option-voucher",
+    "handler": "inventory::use_option_voucher",
     "auth": true,
     "response_layout": {
+      "encoder": "use_option_voucher",
       "fields": [
         {
           "name": "item_get",
@@ -374,9 +378,10 @@
         }
       ]
     },
-    "handler": "voucher-gacha",
+    "handler": "inventory::voucher_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "voucher_gacha",
       "fields": [
         {
           "name": "items",
@@ -433,9 +438,10 @@
         }
       ]
     },
-    "handler": "advanced-gacha",
+    "handler": "gacha::advanced_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "advanced_gacha",
       "fields": [
         {
           "name": "result",
@@ -489,9 +495,10 @@
         }
       ]
     },
-    "handler": "boost-normal-gacha",
+    "handler": "recruit::boost_normal_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "boost_normal_gacha",
       "fields": [
         {
           "name": "result",
@@ -530,9 +537,10 @@
         }
       ]
     },
-    "handler": "buy-recruit-slot",
+    "handler": "recruit::buy_recruit_slot",
     "auth": true,
     "response_layout": {
+      "encoder": "buy_recruit_slot",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -567,9 +575,10 @@
         }
       ]
     },
-    "handler": "cancel-normal-gacha",
+    "handler": "recruit::cancel_normal_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "cancel_normal_gacha",
       "fields": [
         {
           "name": "result",
@@ -617,9 +626,10 @@
         }
       ]
     },
-    "handler": "choose-pool-up",
+    "handler": "gacha::choose_pool_up",
     "auth": true,
     "response_layout": {
+      "encoder": "choose_pool_up",
       "fields": [
         {
           "name": "result",
@@ -658,9 +668,10 @@
         }
       ]
     },
-    "handler": "finish-normal-gacha",
+    "handler": "recruit::finish_normal_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "finish_normal_gacha",
       "fields": [
         {
           "name": "result",
@@ -711,9 +722,10 @@
         }
       ]
     },
-    "handler": "get-free-char",
+    "handler": "gacha::get_free_char",
     "auth": true,
     "response_layout": {
+      "encoder": "get_free_char",
       "fields": [
         {
           "name": "result",
@@ -767,9 +779,10 @@
         }
       ]
     },
-    "handler": "get-pool-detail",
+    "handler": "gacha::get_pool_detail",
     "auth": true,
     "response_layout": {
+      "encoder": "get_pool_detail",
       "fields": [
         {
           "name": "detail_info",
@@ -850,9 +863,10 @@
         }
       ]
     },
-    "handler": "normal-gacha",
+    "handler": "recruit::normal_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "normal_gacha",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -887,9 +901,10 @@
         }
       ]
     },
-    "handler": "refresh-tags",
+    "handler": "recruit::refresh_tags",
     "auth": true,
     "response_layout": {
+      "encoder": "refresh_tags",
       "fields": [
         {
           "name": "push_message",
@@ -916,9 +931,10 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "sync-normal-gacha",
+    "handler": "recruit::sync_normal_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "sync_normal_gacha",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -975,9 +991,10 @@
         }
       ]
     },
-    "handler": "ten-advanced-gacha",
+    "handler": "gacha::ten_advanced_gacha",
     "auth": true,
     "response_layout": {
+      "encoder": "ten_advanced_gacha",
       "fields": [
         {
           "name": "result",
@@ -1032,10 +1049,10 @@
         }
       ]
     },
-    "post_domain": "payments",
-    "handler": "pay-confirm-order",
+    "handler": "payments::confirm_order",
     "auth": true,
     "response_layout": {
+      "encoder": "pay_confirm_order",
       "fields": [
         {
           "name": "result",
@@ -1077,10 +1094,10 @@
       "mode": "lenient",
       "fields": []
     },
-    "post_domain": "payments",
-    "handler": "pay-confirm-order-appstore",
+    "handler": "payments::appstore_unavailable",
     "auth": true,
     "response_layout": {
+      "encoder": "pay_confirm_order_appstore",
       "fields": [
         {
           "name": "result",
@@ -1092,7 +1109,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "service": "pay/confirmOrderAppstoreNew",
@@ -1110,10 +1128,10 @@
       "mode": "lenient",
       "fields": []
     },
-    "post_domain": "payments",
-    "handler": "pay-confirm-order-appstore-new",
+    "handler": "payments::appstore_unavailable",
     "auth": true,
     "response_layout": {
+      "encoder": "pay_confirm_order_appstore_new",
       "fields": [
         {
           "name": "result",
@@ -1125,7 +1143,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "service": "pay/createOrder",
@@ -1180,10 +1199,10 @@
         }
       ]
     },
-    "post_domain": "payments",
-    "handler": "pay-create-order",
+    "handler": "payments::create_order",
     "auth": true,
     "response_layout": {
+      "encoder": "pay_create_order",
       "fields": [
         {
           "name": "result",
@@ -1232,10 +1251,10 @@
       "mode": "lenient",
       "fields": []
     },
-    "post_domain": "payments",
-    "handler": "pay-create-order-appstore",
+    "handler": "payments::appstore_unavailable",
     "auth": true,
     "response_layout": {
+      "encoder": "pay_create_order_appstore",
       "fields": [
         {
           "name": "result",
@@ -1247,7 +1266,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "service": "/pay/external/create",
@@ -1261,9 +1281,9 @@
     "source": "server-defined",
     "surface": "generic",
     "type_source": "internal",
-    "post_domain": "payments",
-    "handler": "pay-external-create",
-    "auth": true
+    "handler": "payments::external_create",
+    "auth": true,
+    "input": "raw"
   },
   {
     "service": "/pay/external/notify/alipay",
@@ -1277,9 +1297,9 @@
     "source": "server-defined",
     "surface": "generic",
     "type_source": "internal",
-    "post_domain": "payments",
-    "handler": "pay-external-notify-alipay",
-    "auth": false
+    "handler": "payments::notify_alipay",
+    "auth": false,
+    "input": "raw"
   },
   {
     "service": "/pay/external/notify/wechat",
@@ -1293,9 +1313,9 @@
     "source": "server-defined",
     "surface": "generic",
     "type_source": "internal",
-    "post_domain": "payments",
-    "handler": "pay-external-notify-wechat",
-    "auth": false
+    "handler": "payments::notify_wechat",
+    "auth": false,
+    "input": "raw"
   },
   {
     "service": "/pay/external/status",
@@ -1309,9 +1329,9 @@
     "source": "server-defined",
     "surface": "generic",
     "type_source": "internal",
-    "post_domain": "payments",
-    "handler": "pay-external-status",
-    "auth": true
+    "handler": "payments::external_status",
+    "auth": true,
+    "input": "raw"
   },
   {
     "service": "pay/getUnconfirmedOrderIdList",
@@ -1329,10 +1349,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "payments",
-    "handler": "pay-get-unconfirmed-order-id-list",
+    "handler": "payments::get_unconfirmed",
     "auth": true,
     "response_layout": {
+      "encoder": "pay_get_unconfirmed_order_id_list",
       "fields": [
         {
           "name": "order_id_list",

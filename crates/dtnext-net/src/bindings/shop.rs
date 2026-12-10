@@ -1,9 +1,13 @@
+mod lists;
+pub(crate) use lists::*;
+
 use dtnext_contract::{request, response};
 use dtnext_rules::{BuyOutcome, GrantedItem, ShopListKind, ShopPurchase};
 use dtnext_shard::{self as shard, PlayerUpdate};
 use serde_json::to_vec;
 
-use super::{PlayerContext, PlayerResponse};
+use super::PlayerResponse;
+use crate::server::PostContext;
 
 fn items_json(items: &[GrantedItem]) -> serde_json::Result<Vec<u8>> {
     to_vec(&items.iter().map(GrantedItem::to_json).collect::<Vec<_>>())
@@ -20,7 +24,7 @@ fn with_result(
 macro_rules! store_good {
     ($binding:ident, $request:ident, $kind:ident, $op:ident, $body:ident) => {
         pub(crate) async fn $binding(
-            player: PlayerContext<'_>,
+            ctx: PostContext<'_>,
             request: request::$request,
         ) -> PlayerResponse {
             let command = ShopPurchase::Store {
@@ -31,7 +35,7 @@ macro_rules! store_good {
             let update = PlayerUpdate::shop(shard::$op, |outcome, delta| {
                 with_result(outcome, delta, response::$body)
             });
-            player.update(update, command).await
+            ctx.player().update(update, command).await
         }
     };
 }
@@ -46,7 +50,7 @@ store_good!(buy_rep_good, BuyREPGoodRequest, Rep, OP_SHOP_BUY_REP_GOOD, shop_buy
 store_good!(buy_social_good, BuySocialGoodRequest, Social, OP_SHOP_BUY_SOCIAL_GOOD, shop_buy_social_good_body);
 
 pub(crate) async fn buy_furni_good(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuildingBuyFurnitureGoodRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::FurniGood {
@@ -57,11 +61,11 @@ pub(crate) async fn buy_furni_good(
     let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_FURNI_GOOD, |outcome, delta| {
         with_result(outcome, delta, response::shop_buy_furni_good_body)
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn buy_furni_group(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuyFurnGroupRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::FurniGroup {
@@ -72,22 +76,22 @@ pub(crate) async fn buy_furni_group(
     let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_FURNI_GROUP, |outcome, delta| {
         with_result(outcome, delta, response::shop_buy_furni_group_body)
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn buy_skin_good(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuySkinGoodRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::Skin { good_id: request.good_id };
     let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_SKIN_GOOD, |_, delta| {
         Ok(response::shop_buy_skin_good_body(delta))
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn buy_gacha_skin_good(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuyBlindboxRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::GachaSkin { good_id: request.good_id };
@@ -98,33 +102,33 @@ pub(crate) async fn buy_gacha_skin_good(
             delta,
         ))
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn buy_cash_good(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuyCashGoodRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::Cash { good_id: request.good_id };
     let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_CASH_GOOD, |outcome, delta| {
         Ok(response::shop_buy_cash_good_body(&items_json(&outcome.items)?, delta))
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn buy_gp_good(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuyGPGoodRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::Gp { good_id: request.good_id };
     let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_GP_GOOD, |outcome, delta| {
         Ok(response::shop_buy_gp_good_body(&items_json(&outcome.items)?, delta))
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }
 
 pub(crate) async fn buy_gp_good_with_ticket(
-    player: PlayerContext<'_>,
+    ctx: PostContext<'_>,
     request: request::BuyGpGoodWithTicketRequest,
 ) -> PlayerResponse {
     let command = ShopPurchase::GpWithTicket {
@@ -134,5 +138,5 @@ pub(crate) async fn buy_gp_good_with_ticket(
     let update = PlayerUpdate::shop(shard::OP_SHOP_BUY_GP_GOOD_WITH_TICKET, |outcome, delta| {
         with_result(outcome, delta, response::shop_buy_gp_good_with_ticket_body)
     });
-    player.update(update, command).await
+    ctx.player().update(update, command).await
 }

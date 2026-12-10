@@ -1,97 +1,85 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
-
-use dtnext_contract::{handler::EventRoutes as Handler, request};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::PostContext;
+use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{Act21Side, Act21SideCommand};
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
+pub(crate) async fn siracusa_map_avg_item_card_gain(
+    ctx: PostContext<'_>,
+    req: request::SiracusaMapAvgItemCardGainRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act21Side {
+            group_id: req.group_id,
+            command: Act21SideCommand::AvgItemCardGain {
+                task_id: req.task_id,
+                item_card_id: req.item_card_id,
+            },
+        })
+        .await
+}
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
-    }
+pub(crate) async fn siracusa_map_avg_option_select(
+    ctx: PostContext<'_>,
+    req: request::SiracusaMapAvgOptionSelectRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act21Side {
+            group_id: req.group_id,
+            command: Act21SideCommand::AvgOptionSelect {
+                task_id: req.task_id,
+                option_id: req.option_id,
+            },
+        })
+        .await
+}
 
-    let (group_id, command) = match handler {
-        Handler::SiracusaMapAvgItemCardGain => {
-            let req = parse!(SiracusaMapAvgItemCardGainRequest);
-            (
-                req.group_id,
-                Act21SideCommand::AvgItemCardGain {
-                    task_id: req.task_id,
-                    item_card_id: req.item_card_id,
-                },
-            )
-        }
-        Handler::SiracusaMapAvgOptionSelect => {
-            let req = parse!(SiracusaMapAvgOptionSelectRequest);
-            (
-                req.group_id,
-                Act21SideCommand::AvgOptionSelect {
-                    task_id: req.task_id,
-                    option_id: req.option_id,
-                },
-            )
-        }
-        Handler::SiracusaMapAvgTaskFinish => {
-            let req = parse!(SiracusaMapAvgTaskFinishRequest);
-            (
-                req.group_id,
-                Act21SideCommand::AvgTaskFinish {
-                    task_id: req.task_id,
-                },
-            )
-        }
-        Handler::SiracusaMapCardSelect => {
-            let req = parse!(SiracusaMapCharCardSelectRequest);
-            (
-                req.group_id,
-                Act21SideCommand::CardSelect {
-                    card_id: req.card_id.unwrap_or_default(),
-                },
-            )
-        }
-        Handler::SiracusaMapOperaCommentLike => {
-            let req = parse!(SiracusaMapOperaCommentLikeRequest);
-            (
-                req.group_id,
-                Act21SideCommand::OperaCommentLike {
-                    opera_id: req.opera_id,
-                    comment_id: req.comment_id,
-                },
-            )
-        }
-        Handler::SiracusaMapTaskRingGainReward => {
-            let req = parse!(SiracusaTaskRingGainRewardRequest);
-            (
-                req.group_id,
-                Act21SideCommand::TaskRingGainReward {
-                    task_ring_id: req.task_ring_id,
-                },
-            )
-        }
-        _ => unreachable!("non-siracusa-map handler {handler:?}"),
-    };
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act21Side {
-        group_id,
-        command,
-    })
-    .await;
-    Ok(shard_reply(out, status))
+pub(crate) async fn siracusa_map_avg_task_finish(
+    ctx: PostContext<'_>,
+    req: request::SiracusaMapAvgTaskFinishRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act21Side {
+            group_id: req.group_id,
+            command: Act21SideCommand::AvgTaskFinish { task_id: req.task_id },
+        })
+        .await
+}
+
+pub(crate) async fn siracusa_map_card_select(
+    ctx: PostContext<'_>,
+    req: request::SiracusaMapCharCardSelectRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act21Side {
+            group_id: req.group_id,
+            command: Act21SideCommand::CardSelect { card_id: req.card_id.unwrap_or_default() },
+        })
+        .await
+}
+
+pub(crate) async fn siracusa_map_opera_comment_like(
+    ctx: PostContext<'_>,
+    req: request::SiracusaMapOperaCommentLikeRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act21Side {
+            group_id: req.group_id,
+            command: Act21SideCommand::OperaCommentLike {
+                opera_id: req.opera_id,
+                comment_id: req.comment_id,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn siracusa_map_task_ring_gain_reward(
+    ctx: PostContext<'_>,
+    req: request::SiracusaTaskRingGainRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act21Side {
+            group_id: req.group_id,
+            command: Act21SideCommand::TaskRingGainReward { task_ring_id: req.task_ring_id },
+        })
+        .await
 }

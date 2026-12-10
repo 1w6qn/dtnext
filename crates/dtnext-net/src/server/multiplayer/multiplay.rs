@@ -1,16 +1,14 @@
-use std::convert::Infallible;
-
 use bytes::Bytes;
-use dtnext_clock::Clock;
-use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
+use dtnext_contract::request;
 use dtnext_rules::multiplay::Action;
-use dtnext_shard::player_ops::multiplay::Multiplay;
 use dtnext_shard::ShardResult;
+use dtnext_shard::player_ops::multiplay::Multiplay;
 use http_body_util::Full;
 use hyper::Response;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::server::{bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
+use crate::bindings::PlayerResponse;
+use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
 
 use crate::multiplay::RoomCommand;
@@ -27,199 +25,259 @@ fn room_command(
 
 pub(in crate::server) const UPLOAD_BODY_LIMIT: usize = 1024 * 1024;
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    host: &str,
-) -> Result<HttpResponse, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {
-            match request::$request::parse(body) {
-                Ok(request) => request,
-                Err(_) => return Ok(bad_request()),
-            }
-        };
+pub(crate) async fn copy_squad(
+    ctx: PostContext<'_>,
+    request: request::Act17D1CopySquadRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({"activityId": request.activity_id, "stageGroupId": request.stage_group_id});
+    player
+        .execute(Multiplay {
+            action: Action::CopySquad,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn squad_formation(
+    ctx: PostContext<'_>,
+    request: request::Act17D1EditSquadRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    if !request.slots.is_array() {
+        return bad_request();
     }
+    let args = json!({
+        "activityId": request.activity_id,
+        "stageGroupId": request.stage_group_id,
+        "index": request.index,
+        "slots": request.slots,
+    });
+    player
+        .execute(Multiplay {
+            action: Action::SquadFormation,
+            args,
+        })
+        .await
+}
 
-    let gateway = state.multiplay();
-    let now = clock.server_time_seconds();
-    let (action, args) = match handler {
-        Handler::MultiplayCopySquad => {
-            let request = parse!(Act17D1CopySquadRequest);
-            (
-                Action::CopySquad,
-                json!({"activityId": request.activity_id, "stageGroupId": request.stage_group_id}),
-            )
-        }
-        Handler::MultiplaySquadFormation => {
-            let request = parse!(Act17D1EditSquadRequest);
-            if !request.slots.is_array() {
-                return Ok(bad_request());
-            }
-            (
-                Action::SquadFormation,
-                json!({
-                    "activityId": request.activity_id,
-                    "stageGroupId": request.stage_group_id,
-                    "index": request.index,
-                    "slots": request.slots,
-                }),
-            )
-        }
-        Handler::MultiplaySetSquadName => {
-            let request = parse!(Act17D1RenameSquadRequest);
-            (
-                Action::SetSquadName,
-                json!({
-                    "activityId": request.activity_id,
-                    "stageGroupId": request.stage_group_id,
-                    "index": request.index,
-                    "name": request.name,
-                }),
-            )
-        }
-        Handler::MultiplayCreateTeam => {
-            let request = parse!(Act17D1CreateTeamRequest);
-            if !matches!(request.pos, 1 | 2) || !matches!(request.is_public, 0 | 1) {
-                return Ok(bad_request());
-            }
-            (
-                Action::CreateTeam,
-                json!({
-                    "activityId": request.activity_id,
-                    "stageId": request.stage_id,
-                    "pos": request.pos,
-                    "isPublic": request.is_public,
-                }),
-            )
-        }
-        Handler::MultiplayJoinTeam => {
-            let request = parse!(Act17D1JoinTeamRequest);
-            (
-                Action::JoinTeam,
-                json!({"activityId": request.activity_id, "teamId": request.team_id}),
-            )
-        }
-        Handler::MultiplayGetFriendTeamList => {
-            let request = parse!(Act17D1GetFriendTeamListRequest);
-            (
-                Action::GetFriendTeamList,
-                json!({"activityId": request.activity_id}),
-            )
-        }
-        Handler::MultiplayStartMatch => {
-            let request = parse!(StartMatchRequest);
-            if !request.match_pair_list.is_array() {
-                return Ok(bad_request());
-            }
-            (
-                Action::StartMatch,
-                json!({
-                    "activityId": request.activity_id,
-                    "matchPairList": request.match_pair_list,
-                }),
-            )
-        }
-        Handler::MultiplayQueryMatch => {
-            let request = parse!(QueryMatchRequest);
-            let need_leave = request.need_leave.unwrap_or(0);
-            if !matches!(need_leave, 0 | 1) {
-                return Ok(bad_request());
-            }
-            (
-                Action::QueryMatch,
-                json!({"activityId": request.activity_id, "needLeave": need_leave}),
-            )
-        }
-        Handler::MultiplayBattleStart => {
-            let request = parse!(Act17D1BattleStartRequest);
-            let mut args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-            let battle = match room_command(
-                gateway,
-                RoomCommand::Battle {
-                    uid: uid.to_owned(),
-                    activity: request.activity_id,
-                    scene: request.scene_id,
-                },
-            )
-            {
-                Ok(value) => serde_json::from_value::<Option<crate::multiplay::BattleStart>>(value),
-                Err(response) => return Ok(response),
-            };
-            let Ok(battle) = battle else {
-                return Ok(service_unavailable());
-            };
-            if let Some(battle) = battle {
-                args["sceneId"] = json!(battle.scene_id);
-                args["stageId"] = json!(battle.stage_id);
-                args["partnerUid"] = json!(battle.partner_uid);
-                args["startedAt"] = json!(battle.started_at);
-            }
-            (Action::BattleStart, args)
-        }
-        Handler::MultiplayBattleFinish => {
-            let request = parse!(Act17D1BattleFinishRequest);
-            (
-                Action::BattleFinish,
-                json!({"activityId": request.activity_id}),
-            )
-        }
-        Handler::MultiplayGetForbiddenStatus => {
-            let request = parse!(Act17D1GetForbiddenStatusRequest);
-            (
-                Action::GetForbiddenStatus,
-                json!({"activityId": request.activity_id}),
-            )
-        }
-        Handler::MultiplayUploadClientLog => {
-            let request = parse!(UploadLogRequest);
-            if request.scene_id.is_empty()
-                || request.scene_id.len() > 128
-                || request.data.trim().is_empty()
-            {
-                return Ok(bad_request());
-            }
-            let Some(sink) = &state.multiplay_client_logs else {
-                return Ok(service_unavailable());
-            };
-            let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
-            if let Err(response) =
-                command_fields(state, uid, now, Action::UploadClientLog, args).await
-            {
-                return Ok(response);
-            }
-            if !sink
-                .save(uid, request.activity_id, request.scene_id, request.data)
-                .await
-            {
-                return Ok(service_unavailable());
-            }
-            return Ok(json_ok(
-                dtnext_contract::response::multiplay_upload_client_log_body(
-                    b"\"modified\":{},\"deleted\":{}",
-                    None,
-                ),
-            ));
-        }
-        _ => return Ok(bad_request()),
-    };
+pub(crate) async fn set_squad_name(
+    ctx: PostContext<'_>,
+    request: request::Act17D1RenameSquadRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let args = json!({
+        "activityId": request.activity_id,
+        "stageGroupId": request.stage_group_id,
+        "index": request.index,
+        "name": request.name,
+    });
+    player
+        .execute(Multiplay {
+            action: Action::SetSquadName,
+            args,
+        })
+        .await
+}
 
-    let response = match action {
-        Action::CreateTeam | Action::JoinTeam | Action::StartMatch => {
-            admission(state, uid, now, host, action, args).await
-        }
-        Action::QueryMatch | Action::GetFriendTeamList => {
-            lobby_status(state, uid, now, action, args).await
-        }
-        Action::BattleFinish | Action::GetForbiddenStatus => {
-            status(state, uid, now, host, action, args).await
-        }
-        _ => shard_reply(command(state, uid, now, action, args).await, 200),
+pub(crate) async fn create_team(
+    ctx: PostContext<'_>,
+    request: request::Act17D1CreateTeamRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if !matches!(request.pos, 1 | 2) || !matches!(request.is_public, 0 | 1) {
+        return bad_request();
+    }
+    let args = json!({
+        "activityId": request.activity_id,
+        "stageId": request.stage_id,
+        "pos": request.pos,
+        "isPublic": request.is_public,
+    });
+    admission(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::CreateTeam,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn join_team(
+    ctx: PostContext<'_>,
+    request: request::Act17D1JoinTeamRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "teamId": request.team_id});
+    admission(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::JoinTeam,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn get_friend_team_list(
+    ctx: PostContext<'_>,
+    request: request::Act17D1GetFriendTeamListRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id});
+    lobby_status(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        Action::GetFriendTeamList,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn start_match(
+    ctx: PostContext<'_>,
+    request: request::StartMatchRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if !request.match_pair_list.is_array() {
+        return bad_request();
+    }
+    let args = json!({
+        "activityId": request.activity_id,
+        "matchPairList": request.match_pair_list,
+    });
+    admission(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::StartMatch,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn query_match(
+    ctx: PostContext<'_>,
+    request: request::QueryMatchRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let need_leave = request.need_leave.unwrap_or(0);
+    if !matches!(need_leave, 0 | 1) {
+        return bad_request();
+    }
+    let args = json!({"activityId": request.activity_id, "needLeave": need_leave});
+    lobby_status(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        Action::QueryMatch,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn battle_start(
+    ctx: PostContext<'_>,
+    request: request::Act17D1BattleStartRequest,
+) -> PlayerResponse {
+    let player = ctx.player();
+    let uid = ctx.uid.as_str();
+    let mut args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
+    let battle = match room_command(
+        ctx.state.multiplay(),
+        RoomCommand::Battle {
+            uid: uid.to_owned(),
+            activity: request.activity_id,
+            scene: request.scene_id,
+        },
+    ) {
+        Ok(value) => serde_json::from_value::<Option<crate::multiplay::BattleStart>>(value),
+        Err(response) => return response,
     };
-    Ok(response)
+    let Ok(battle) = battle else {
+        return service_unavailable();
+    };
+    if let Some(battle) = battle {
+        args["sceneId"] = json!(battle.scene_id);
+        args["stageId"] = json!(battle.stage_id);
+        args["partnerUid"] = json!(battle.partner_uid);
+        args["startedAt"] = json!(battle.started_at);
+    }
+    player
+        .execute(Multiplay {
+            action: Action::BattleStart,
+            args,
+        })
+        .await
+}
+
+pub(crate) async fn battle_finish(
+    ctx: PostContext<'_>,
+    request: request::Act17D1BattleFinishRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id});
+    status(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::BattleFinish,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn get_forbidden_status(
+    ctx: PostContext<'_>,
+    request: request::Act17D1GetForbiddenStatusRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id});
+    status(
+        ctx.state.as_ref(),
+        ctx.uid.as_str(),
+        now,
+        ctx.host,
+        Action::GetForbiddenStatus,
+        args,
+    )
+    .await
+}
+
+pub(crate) async fn upload_client_log(
+    ctx: PostContext<'_>,
+    request: request::UploadLogRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let uid = ctx.uid.as_str();
+    let state = ctx.state.as_ref();
+    if request.scene_id.is_empty() || request.scene_id.len() > 128 || request.data.trim().is_empty()
+    {
+        return bad_request();
+    }
+    let Some(sink) = &state.multiplay_client_logs else {
+        return service_unavailable();
+    };
+    let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
+    if let Err(response) = command_fields(state, uid, now, Action::UploadClientLog, args).await {
+        return response;
+    }
+    if !sink
+        .save(uid, request.activity_id, request.scene_id, request.data)
+        .await
+    {
+        return service_unavailable();
+    }
+    json_ok(dtnext_contract::response::multiplay_upload_client_log_body(
+        b"\"modified\":{},\"deleted\":{}",
+        None,
+    ))
 }
 
 async fn command(

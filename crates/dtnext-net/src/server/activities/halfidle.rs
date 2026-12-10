@@ -1,160 +1,156 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, resolve_assist_snapshot, PostContext};
+use dtnext_contract::request;
 use dtnext_rules::halfidle::{Action, Upgrade};
 use dtnext_shard::player_ops::halfidle::Halfidle;
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::json;
 
-use crate::server::{bad_request, resolve_assist_snapshot, send_to_shard, shard_reply};
-use crate::state::ServerState;
-
-macro_rules! parse {
-    ($request:ident, $body:expr) => {
-        match request::$request::parse($body) {
-            Ok(request) => request,
-            Err(_) => return Ok(bad_request()),
-        }
-    };
+pub(crate) async fn battle_start(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleBattleStartRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::Start { stage: r.stage_id, slots: r.slots, traps: r.traps },
+        })
+        .await
 }
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let (activity_id, command) = match handler {
-        Handler::HalfidleBattleStart => {
-            let r = parse!(Act1VHalfIdleBattleStartRequest, body);
-            (
-                r.activity_id,
-                Action::Start {
-                    stage: r.stage_id,
-                    slots: r.slots,
-                    traps: r.traps,
-                },
-            )
-        }
-        Handler::HalfidleBattleFinish => {
-            let r = parse!(Act1VHalfIdleBattleFinishRequest, body);
-            (
-                r.activity_id,
-                Action::Finish {
-                    data: r.data,
-                    stats: r.battle_data,
-                    settlement: r.halfidle_data,
-                },
-            )
-        }
-        Handler::HalfidleRefreshProduct => {
-            let r = parse!(Act1VHalfIdleRefreshRequest, body);
-            (r.activity_id, Action::RefreshProduct)
-        }
-        Handler::HalfidleHarvest => {
-            let r = parse!(Act1VHalfIdleHarvestRequest, body);
-            (r.activity_id, Action::Harvest)
-        }
-        Handler::HalfidleUnlockTech => {
-            let r = parse!(Act1VHalfIdleUnlockTechRequest, body);
-            (r.activity_id, Action::UnlockTech(r.tech_id))
-        }
-        Handler::HalfidleRecruitNormal => {
-            let r = parse!(Act1VHalfIdleRecruitNormalRequest, body);
-            (
-                r.activity_id,
-                Action::RecruitNormal {
-                    pool: r.pool_id,
-                    count: r.count,
-                },
-            )
-        }
-        Handler::HalfidleRecruitDirect => {
-            let r = parse!(Act1VHalfIdleRecruitDirectRequest, body);
-            (
-                r.activity_id,
-                Action::RecruitDirect {
-                    pool: r.pool_id,
-                    character: r.char_id,
-                },
-            )
-        }
-        Handler::HalfidleUpgradeChar => {
-            let r = parse!(Act1VHalfIdleCharUpgradeLevelRequest, body);
-            (
-                r.activity_id,
-                Action::Upgrade {
-                    character: r.char_id,
-                    target: r.dest_lvl,
-                    kind: Upgrade::Level,
-                },
-            )
-        }
-        Handler::HalfidleUpgradeSkill => {
-            let r = parse!(Act1VHalfIdleCharUpgradeSkillRequest, body);
-            (
-                r.activity_id,
-                Action::Upgrade {
-                    character: r.char_id,
-                    target: r.dest_lvl,
-                    kind: Upgrade::Skill,
-                },
-            )
-        }
-        Handler::HalfidleEvolveChar => {
-            let r = parse!(Act1VHalfIdleCharUpgradeEliteRequest, body);
-            (
-                r.activity_id,
-                Action::Upgrade {
-                    character: r.char_id,
-                    target: r.dest_evolve_phase,
-                    kind: Upgrade::Evolve,
-                },
-            )
-        }
-        Handler::HalfidleReplaceRate => {
-            let r = parse!(Act1VHalfIdleReplaceIncomeRequest, body);
-            if !matches!(r.replace, 0 | 1) {
-                return Ok(bad_request());
-            }
-            (
-                r.activity_id,
-                Action::ReplaceRate {
-                    stage: r.stage_id,
-                    replace: r.replace == 1,
-                },
-            )
-        }
-        Handler::HalfidleSetAssistChar => {
-            let r = parse!(Act1VHalfIdleSetAssistRequest, body);
-            let snapshot = match resolve_assist_snapshot(state, uid, clock.server_time_seconds(), &r.assist_friend).await {
-                Ok(snapshot) => snapshot,
-                Err(response) => return Ok(response),
-            };
-            let friend = if snapshot.is_null() {
-                snapshot
-            } else {
-                json!({"assistChar": snapshot})
-            };
-            (
-                r.activity_id,
-                Action::SetAssist {
-                    index: r.index,
-                    friend,
-                },
-            )
-        }
-        _ => unreachable!("non-halfidle handler {handler:?}"),
+pub(crate) async fn battle_finish(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleBattleFinishRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::Finish { data: r.data, stats: r.battle_data, settlement: r.halfidle_data },
+        })
+        .await
+}
+
+pub(crate) async fn refresh_product(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleRefreshRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Halfidle { activity_id: r.activity_id, command: Action::RefreshProduct }).await
+}
+
+pub(crate) async fn harvest(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleHarvestRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Halfidle { activity_id: r.activity_id, command: Action::Harvest }).await
+}
+
+pub(crate) async fn unlock_tech(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleUnlockTechRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle { activity_id: r.activity_id, command: Action::UnlockTech(r.tech_id) })
+        .await
+}
+
+pub(crate) async fn recruit_normal(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleRecruitNormalRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::RecruitNormal { pool: r.pool_id, count: r.count },
+        })
+        .await
+}
+
+pub(crate) async fn recruit_direct(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleRecruitDirectRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::RecruitDirect { pool: r.pool_id, character: r.char_id },
+        })
+        .await
+}
+
+pub(crate) async fn upgrade_char(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleCharUpgradeLevelRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::Upgrade { character: r.char_id, target: r.dest_lvl, kind: Upgrade::Level },
+        })
+        .await
+}
+
+pub(crate) async fn upgrade_skill(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleCharUpgradeSkillRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::Upgrade { character: r.char_id, target: r.dest_lvl, kind: Upgrade::Skill },
+        })
+        .await
+}
+
+pub(crate) async fn evolve_char(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleCharUpgradeEliteRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::Upgrade {
+                character: r.char_id,
+                target: r.dest_evolve_phase,
+                kind: Upgrade::Evolve,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn replace_rate(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleReplaceIncomeRequest,
+) -> PlayerResponse {
+    if !matches!(r.replace, 0 | 1) {
+        return bad_request();
+    }
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::ReplaceRate { stage: r.stage_id, replace: r.replace == 1 },
+        })
+        .await
+}
+
+pub(crate) async fn set_assist_char(
+    ctx: PostContext<'_>,
+    r: request::Act1VHalfIdleSetAssistRequest,
+) -> PlayerResponse {
+    let snapshot = match resolve_assist_snapshot(
+        &ctx.state,
+        &ctx.uid,
+        ctx.clock.server_time_seconds(),
+        &r.assist_friend,
+    )
+    .await
+    {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
     };
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), Halfidle {
-        activity_id,
-        command,
-    })
-    .await;
-    Ok(shard_reply(out, status))
+    let friend = if snapshot.is_null() { snapshot } else { json!({"assistChar": snapshot}) };
+    ctx.player()
+        .execute(Halfidle {
+            activity_id: r.activity_id,
+            command: Action::SetAssist { index: r.index, friend },
+        })
+        .await
 }

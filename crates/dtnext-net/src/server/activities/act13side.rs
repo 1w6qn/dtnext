@@ -1,16 +1,9 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, PostContext};
 use serde::Deserialize;
 
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
+use dtnext_contract::request;
 use dtnext_shard::player_ops::side_story::{Act13Side, Act13SideAction};
-
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
 
 #[derive(Deserialize)]
 struct SearchReward {
@@ -19,110 +12,103 @@ struct SearchReward {
     item_type: Option<String>,
 }
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
-    }
-
-    let (activity_id, action) = match handler {
-        Handler::Act13sideDailyMissionRandom => {
-            let req = parse!(Act13SideDailyMissionSearchRequest);
-            let Ok(reward) = serde_json::from_value::<Option<SearchReward>>(req.reward) else {
-                return Ok(bad_request());
-            };
-            let (reward_id, reward_type) = reward
-                .map(|reward| (reward.id, reward.item_type))
-                .unwrap_or_default();
-            (
-                req.activity_id,
-                Act13SideAction::Search {
-                    org_id: req.org_id,
-                    reward_id,
-                    reward_type,
-                },
-            )
-        }
-        Handler::Act13sideDailyMissionAccept => {
-            let req = parse!(Act13SideDailyMissionAcceptRequest);
-            (
-                req.activity_id,
-                Act13SideAction::Accept {
-                    pool_idx: req.pool_idx,
-                },
-            )
-        }
-        Handler::Act13sideDailyMissionCancel => {
-            let req = parse!(Act13SideDailyMissionCancelRequest);
-            (
-                req.activity_id,
-                Act13SideAction::Cancel {
-                    board_idx: req.board_idx,
-                },
-            )
-        }
-        Handler::Act13sideDailyMissionCommit => {
-            let req = parse!(Act13SideDailyMissionCommitRequest);
-            (
-                req.activity_id,
-                Act13SideAction::CommitDaily {
-                    board_idx: req.board_idx,
-                },
-            )
-        }
-        Handler::Act13sideDailyMissionReplace => {
-            let req = parse!(Act13SideDailyMissionReplaceRequest);
-            (
-                req.activity_id,
-                Act13SideAction::Replace {
-                    board_idxs: req.board_idxs,
-                    pool_idx: req.pool_idx,
-                },
-            )
-        }
-        Handler::Act13sideLongMissionCommit => {
-            let req = parse!(Act13SideLongTermMissionCommitRequest);
-            (
-                req.activity_id,
-                Act13SideAction::CommitLong {
-                    mission_id: req.mission_id,
-                },
-            )
-        }
-        Handler::Act13sideLongMissionCommitBatch => {
-            let req = parse!(Act13SideLongTermMissionAllCommitRequest);
-            (
-                req.activity_id,
-                Act13SideAction::CommitGroup {
-                    group_id: req.group_id,
-                },
-            )
-        }
-        Handler::Act13sideClearFlag => {
-            let req = parse!(Act13SideClearFlagRequest);
-            (
-                req.activity_id,
-                Act13SideAction::ClearFlag { flag: req.flag },
-            )
-        }
-        _ => unreachable!("non-act13side handler {handler:?}"),
+pub(crate) async fn daily_mission_random(
+    ctx: PostContext<'_>,
+    req: request::Act13SideDailyMissionSearchRequest,
+) -> PlayerResponse {
+    let Ok(reward) = serde_json::from_value::<Option<SearchReward>>(req.reward) else {
+        return bad_request();
     };
+    let (reward_id, reward_type) =
+        reward.map(|reward| (reward.id, reward.item_type)).unwrap_or_default();
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::Search { org_id: req.org_id, reward_id, reward_type },
+        })
+        .await
+}
 
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act13Side {
-        activity_id,
-        action,
-    })
-    .await;
-    Ok(shard_reply(out, status))
+pub(crate) async fn daily_mission_accept(
+    ctx: PostContext<'_>,
+    req: request::Act13SideDailyMissionAcceptRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::Accept { pool_idx: req.pool_idx },
+        })
+        .await
+}
+
+pub(crate) async fn daily_mission_cancel(
+    ctx: PostContext<'_>,
+    req: request::Act13SideDailyMissionCancelRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::Cancel { board_idx: req.board_idx },
+        })
+        .await
+}
+
+pub(crate) async fn daily_mission_commit(
+    ctx: PostContext<'_>,
+    req: request::Act13SideDailyMissionCommitRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::CommitDaily { board_idx: req.board_idx },
+        })
+        .await
+}
+
+pub(crate) async fn daily_mission_replace(
+    ctx: PostContext<'_>,
+    req: request::Act13SideDailyMissionReplaceRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::Replace { board_idxs: req.board_idxs, pool_idx: req.pool_idx },
+        })
+        .await
+}
+
+pub(crate) async fn long_mission_commit(
+    ctx: PostContext<'_>,
+    req: request::Act13SideLongTermMissionCommitRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::CommitLong { mission_id: req.mission_id },
+        })
+        .await
+}
+
+pub(crate) async fn long_mission_commit_batch(
+    ctx: PostContext<'_>,
+    req: request::Act13SideLongTermMissionAllCommitRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::CommitGroup { group_id: req.group_id },
+        })
+        .await
+}
+
+pub(crate) async fn clear_flag(
+    ctx: PostContext<'_>,
+    req: request::Act13SideClearFlagRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act13Side {
+            activity_id: req.activity_id,
+            action: Act13SideAction::ClearFlag { flag: req.flag },
+        })
+        .await
 }

@@ -1,66 +1,40 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use dtnext_contract::{handler::EventRoutes as Handler, request};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::PostContext;
+use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::{StoryCollectionLegacy, StoryCollectionLegacyCommand};
-use http_body_util::Full;
-use hyper::Response;
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
+pub(crate) async fn get_reward(
+    ctx: PostContext<'_>,
+    req: request::Act4D0MileStoneRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(StoryCollectionLegacy {
+            activity_id: req.activity_id,
+            command: StoryCollectionLegacyCommand::ClaimReward { reward_id: req.reward_id },
+        })
+        .await
+}
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
-    }
+pub(crate) async fn unlock_story(
+    ctx: PostContext<'_>,
+    req: request::Act4D0UnlockStoryRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(StoryCollectionLegacy {
+            activity_id: req.activity_id,
+            command: StoryCollectionLegacyCommand::UnlockStory { reward_id: req.reward_id },
+        })
+        .await
+}
 
-    let (activity_id, command) = match handler {
-        Handler::StoryCollectionLegacyGetReward => {
-            let req = parse!(Act4D0MileStoneRequest);
-            (
-                req.activity_id,
-                StoryCollectionLegacyCommand::ClaimReward {
-                    reward_id: req.reward_id,
-                },
-            )
-        }
-        Handler::StoryCollectionLegacyUnlockStory => {
-            let req = parse!(Act4D0UnlockStoryRequest);
-            (
-                req.activity_id,
-                StoryCollectionLegacyCommand::UnlockStory {
-                    reward_id: req.reward_id,
-                },
-            )
-        }
-        Handler::StoryCollectionLegacyFinishStory => {
-            let req = parse!(Act4D0FinishStoryRequest);
-            (
-                req.activity_id,
-                StoryCollectionLegacyCommand::FinishStory {
-                    story_id: req.story_id,
-                },
-            )
-        }
-        _ => unreachable!("non-story-collection-legacy handler {handler:?}"),
-    };
-    let result = send_to_shard(state, uid, clock.server_time_seconds(), StoryCollectionLegacy {
-        activity_id,
-        command,
-    })
-    .await;
-    Ok(shard_reply(result, status))
+pub(crate) async fn finish_story(
+    ctx: PostContext<'_>,
+    req: request::Act4D0FinishStoryRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(StoryCollectionLegacy {
+            activity_id: req.activity_id,
+            command: StoryCollectionLegacyCommand::FinishStory { story_id: req.story_id },
+        })
+        .await
 }

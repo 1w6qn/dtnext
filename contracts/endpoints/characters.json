@@ -26,9 +26,10 @@
         }
       ]
     },
-    "handler": "change-mark-star",
+    "handler": "operators::change_mark_star",
     "auth": true,
     "response_layout": {
+      "encoder": "change_mark_star",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -72,10 +73,10 @@
         }
       ]
     },
-    "post_domain": "combat",
-    "handler": "char-build-addon-battle-finish",
+    "handler": "combat::char_build_addon_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "char_build_addon_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -217,10 +218,10 @@
         }
       ]
     },
-    "post_domain": "combat",
-    "handler": "char-build-addon-battle-start",
+    "handler": "combat::char_build_addon_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "char_build_addon_battle_start",
       "fields": [
         {
           "name": "result",
@@ -277,7 +278,7 @@
     "path": "/charBuild/addonStory/unlock",
     "request": "HandBookUnlockStoryCharBuildRequest",
     "response": "HandBookUnlockStoryCharBuildResponse",
-    "handler": "char-build-addon-story-unlock",
+    "handler": "operators::char_build_addon_story_unlock",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -302,6 +303,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_build_addon_story_unlock",
       "fields": [
         {
           "name": "rewards",
@@ -345,9 +347,10 @@
         }
       ]
     },
-    "handler": "batch-set-char-voice-lan",
+    "handler": "operators::batch_set_char_voice_lan",
     "auth": true,
     "response_layout": {
+      "encoder": "batch_set_char_voice_lan",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -400,9 +403,10 @@
         }
       ]
     },
-    "handler": "boost-potential",
+    "handler": "operators::boost_potential",
     "auth": true,
     "response_layout": {
+      "encoder": "boost_potential",
       "fields": [
         {
           "name": "result",
@@ -450,9 +454,10 @@
         }
       ]
     },
-    "handler": "change-char-skin",
+    "handler": "operators::change_char_skin",
     "auth": true,
     "response_layout": {
+      "encoder": "change_char_skin",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -496,9 +501,10 @@
         }
       ]
     },
-    "handler": "change-char-template",
+    "handler": "operators::change_char_template",
     "auth": true,
     "response_layout": {
+      "encoder": "change_char_template",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -542,9 +548,10 @@
         }
       ]
     },
-    "handler": "change-skin-sp-state",
+    "handler": "operators::change_skin_sp_state",
     "auth": true,
     "response_layout": {
+      "encoder": "change_skin_sp_state",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -566,12 +573,13 @@
     "path": "/charBuild/completeUpgradeSpecialization",
     "request": "CharBuildCompleteUpgradeSpecializationRequest",
     "response": "CharBuildCompleteUpgradeSpecializationResponse",
-    "handler": "char-build-complete-upgrade-specialization",
+    "handler": "operators::char_build_complete_upgrade_specialization",
     "body": {
       "mode": "optional-object",
       "fields": []
     },
     "response_layout": {
+      "encoder": "char_build_complete_upgrade_specialization",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -616,9 +624,10 @@
         }
       ]
     },
-    "handler": "evolve-char",
+    "handler": "operators::evolve_char",
     "auth": true,
     "response_layout": {
+      "encoder": "evolve_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -671,9 +680,10 @@
         }
       ]
     },
-    "handler": "evolve-char-use-item",
+    "handler": "operators::evolve_char_use_item",
     "auth": true,
     "response_layout": {
+      "encoder": "evolve_char_use_item",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -695,7 +705,7 @@
     "path": "/charBuild/getSpCharMissionReward",
     "request": "GetSpCharMissionRewardRequest",
     "response": "GetSpCharMissionRewardResponse",
-    "handler": "char-build-get-sp-char-mission-reward",
+    "handler": "operators::char_build_get_sp_char_mission_reward",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -720,6 +730,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_build_get_sp_char_mission_reward",
       "fields": [
         {
           "name": "items",
@@ -758,9 +769,10 @@
         }
       ]
     },
-    "handler": "lock-char",
+    "handler": "operators::lock_char",
     "auth": true,
     "response_layout": {
+      "encoder": "lock_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -795,9 +807,10 @@
         }
       ]
     },
-    "handler": "sell-char",
+    "handler": "operators::sell_char",
     "auth": true,
     "response_layout": {
+      "encoder": "sell_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -841,9 +854,10 @@
         }
       ]
     },
-    "handler": "set-char-voice-lan",
+    "handler": "operators::set_char_voice_lan",
     "auth": true,
     "response_layout": {
+      "encoder": "set_char_voice_lan",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -887,9 +901,10 @@
         }
       ]
     },
-    "handler": "set-default-skill",
+    "handler": "operators::set_default_skill",
     "auth": true,
     "response_layout": {
+      "encoder": "set_default_skill",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -942,9 +957,10 @@
         }
       ]
     },
-    "handler": "set-equipment",
+    "handler": "operators::set_equipment",
     "auth": true,
     "response_layout": {
+      "encoder": "set_equipment",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -997,9 +1013,10 @@
         }
       ]
     },
-    "handler": "unlock-equipment",
+    "handler": "operators::unlock_equipment",
     "auth": true,
     "response_layout": {
+      "encoder": "unlock_equipment",
       "fields": [
         {
           "name": "result",
@@ -1047,9 +1064,10 @@
         }
       ]
     },
-    "handler": "upgrade-char",
+    "handler": "operators::upgrade_char",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1104,9 +1122,10 @@
         }
       ]
     },
-    "handler": "upgrade-char-level-max-use-item",
+    "handler": "operators::upgrade_char_level_max_use_item",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_char_level_max_use_item",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1168,9 +1187,10 @@
         }
       ]
     },
-    "handler": "upgrade-equipment",
+    "handler": "operators::upgrade_equipment",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_equipment",
       "fields": [
         {
           "name": "result",
@@ -1218,9 +1238,10 @@
         }
       ]
     },
-    "handler": "upgrade-skill",
+    "handler": "operators::upgrade_skill",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_skill",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1242,7 +1263,7 @@
     "path": "/charBuild/upgradeSpecialization",
     "request": "CharBuildUpgradeSpecializationRequest",
     "response": "CharBuildUpgradeSpecializationResponse",
-    "handler": "char-build-upgrade-specialization",
+    "handler": "operators::char_build_upgrade_specialization",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -1276,6 +1297,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_build_upgrade_specialization",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1339,9 +1361,10 @@
         }
       ]
     },
-    "handler": "upgrade-specialized-skill-use-item",
+    "handler": "operators::upgrade_specialized_skill_use_item",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_specialized_skill_use_item",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1362,14 +1385,14 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "post_domain": "profile",
-    "handler": "char-rotation-create-preset",
+    "handler": "profile::char_rotation_create_preset",
     "auth": true,
     "body": {
       "mode": "optional-object",
       "fields": []
     },
     "response_layout": {
+      "encoder": "char_rotation_create_preset",
       "fields": [
         {
           "name": "inst_id",
@@ -1395,8 +1418,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "post_domain": "profile",
-    "handler": "char-rotation-delete-preset",
+    "handler": "profile::char_rotation_delete_preset",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -1413,6 +1435,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_rotation_delete_preset",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1433,8 +1456,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "post_domain": "profile",
-    "handler": "char-rotation-set-current",
+    "handler": "profile::char_rotation_set_current",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -1451,6 +1473,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_rotation_set_current",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1470,8 +1493,7 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "post_domain": "profile",
-    "handler": "char-rotation-set-preset-random",
+    "handler": "profile::char_rotation_set_preset_random",
     "auth": true,
     "body": {
       "mode": "strict-object",
@@ -1497,6 +1519,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_rotation_set_preset_random",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1517,8 +1540,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "post_domain": "profile",
-    "handler": "char-rotation-update-preset",
+    "handler": "profile::char_rotation_update_preset",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -1553,6 +1575,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "char_rotation_update_preset",
       "fields": [
         {
           "name": "result",
@@ -1600,8 +1623,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "template-trap-set-trap-squad",
+    "handler": "event_routes::template_trap_set_trap_squad",
     "auth": true
   },
   {
@@ -1637,8 +1659,9 @@
         }
       ]
     },
-    "handler": "troop-unlock-special-operator-node",
+    "handler": "operators::troop_unlock_special_operator_node",
     "response_layout": {
+      "encoder": "troop_unlock_special_operator_node",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1674,8 +1697,9 @@
         }
       ]
     },
-    "handler": "troop-pin-special-operator",
+    "handler": "operators::troop_pin_special_operator",
     "response_layout": {
+      "encoder": "troop_pin_special_operator",
       "fields": [
         {
           "name": "playerDataDelta",

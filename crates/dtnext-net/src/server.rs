@@ -11,8 +11,8 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
 use dtnext_contract::handler::Account::OnlineLoginout;
-use dtnext_contract::handler::MultiplayerRoutes::{ArkhubReviewPixelArt, ArkhubSavePixelArt, MultiplayUploadClientLog};
-use dtnext_contract::handler::Payments::{PayConfirmOrderAppstore, PayConfirmOrderAppstoreNew, PayCreateOrder, PayCreateOrderAppstore};
+use dtnext_contract::handler::{Arkhub, Multiplay};
+use dtnext_contract::handler::Payments;
 use dtnext_contract::{PostRoute, Route};
 use dtnext_clock::Clock;
 use dtnext_shard::{PlayerOperation, ShardResult};
@@ -64,10 +64,10 @@ mod multiplayer {
 pub(crate) mod assist;
 mod building;
 mod handlers;
+pub(crate) use handlers::PostContext;
 pub(crate) use handlers::account::is_account_capture_path;
 use handlers::battle_support::{finish_battle_reply, resolve_assist_snapshot, resolve_battle_assist, start_battle_assist};
 pub(crate) mod external_pay;
-mod shop;
 mod social;
 
 // JSON battle reports and replays need room for their wire encoding and envelope.
@@ -143,7 +143,7 @@ pub async fn serve(
 fn is_appstore_payment(post: PostRoute) -> bool {
     matches!(
         post,
-        PostRoute::Payments(PayCreateOrderAppstore | PayConfirmOrderAppstore | PayConfirmOrderAppstoreNew)
+        PostRoute::Payments(Payments::AppstoreUnavailable)
     )
 }
 
@@ -265,7 +265,7 @@ async fn handle_inner(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.as_bytes().windows(4).any(|part| part.eq_ignore_ascii_case(b"gzip")))
         .unwrap_or(false);
-    let review_pixel_art = post == PostRoute::MultiplayerRoutes(ArkhubReviewPixelArt);
+    let review_pixel_art = post == PostRoute::Arkhub(Arkhub::ReviewPixelArt);
     let arkhub = path.starts_with("/activity/arkhub/") || review_pixel_art;
     let gallery = path.starts_with("/gallery/");
     let has_media_body = arkhub || gallery;
@@ -284,10 +284,10 @@ async fn handle_inner(
         String::new()
     };
     let external = path.starts_with("/pay/external/");
-    let payment_request = external || post == PostRoute::Payments(PayCreateOrder);
+    let payment_request = external || post == PostRoute::Payments(Payments::CreateOrder);
     let external_headers = payment_request.then(|| req.headers().clone());
     let pixel_reviewer = review_pixel_art && state.arkhub_pixel_reviewer(req.headers());
-    let multiplay_log = post == PostRoute::MultiplayerRoutes(MultiplayUploadClientLog);
+    let multiplay_log = post == PostRoute::Multiplay(Multiplay::UploadClientLog);
     let sdk_sensitive = handlers::account::is_account_handler(post);
     let loginout_secret = (post == PostRoute::Account(OnlineLoginout) && state.auth_mode() == crate::AuthMode::Managed)
         .then(|| req.headers().get("secret").cloned())
@@ -315,7 +315,7 @@ async fn handle_inner(
         return Ok(response);
     };
     // SDK 请求和客户端诊断日志可能携带个人资料，抓包仅保留请求体字节数。
-    if payment_request || sdk_sensitive || post == PostRoute::MultiplayerRoutes(ArkhubSavePixelArt) || multiplay_log {
+    if payment_request || sdk_sensitive || post == PostRoute::Arkhub(Arkhub::SavePixelArt) || multiplay_log {
         draft.omit_request_body(body.len());
     } else {
         draft.set_request_body(&body);
@@ -323,17 +323,11 @@ async fn handle_inner(
 
     draft.set_uid(&uid);
 
-    if !handlers::account::valid_user_body(path, &body) {
-        return Ok(bad_request());
-    }
-
-    handlers::dispatch(post, handlers::PostContext {
+    Ok(handlers::dispatch(post, PostContext {
         endpoint,
-        path,
         clock,
         state,
         uid,
-        body,
         accept_gzip,
         content_type,
         origin,
@@ -341,8 +335,7 @@ async fn handle_inner(
         external_headers,
         pixel_reviewer,
         loginout_secret,
-    })
-    .await
+    }, body).await)
 }
 
 fn contract_endpoint(method: &Method, path: &str) -> Option<&'static dtnext_contract::Endpoint> {

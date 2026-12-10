@@ -1,15 +1,16 @@
-use std::convert::Infallible;
-
 use bytes::Bytes;
-use dtnext_contract::{request, handler::MultiplayerRoutes as Handler};
-use dtnext_clock::Clock;
+use dtnext_contract::request;
 use dtnext_rules::autochess::chess_pool::system_assist_chess_id;
 use dtnext_shard::player_ops::autochess::AutoChess;
 use http_body_util::Full;
 use hyper::Response;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::server::{assist::select_strangers, bad_request, send_to_shard, service_unavailable, shard_reply};
+use crate::bindings::PlayerResponse;
+use crate::server::PostContext;
+use crate::server::{
+    assist::select_strangers, bad_request, send_to_shard, service_unavailable, shard_reply,
+};
 use crate::state::ServerState;
 
 pub(super) async fn invite(
@@ -29,285 +30,333 @@ pub(super) async fn invite(
     shard_reply(result, 200)
 }
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    host: &str,
-    legacy_season: bool,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ty) => {
-            match <$request>::parse(body) {
-                Ok(request) => request,
-                Err(_) => return Ok(bad_request()),
-            }
-        };
-    }
-    let now = clock.server_time_seconds();
-    let (action, mut args) = match handler {
-        Handler::AutoChessSyncInfo => {
-            let request = parse!(request::ActAutoChessSyncInfoRequest);
-            ("syncInfo", json!({"actId": request.act_id}))
-        }
-        Handler::AutoChessSeasonSyncInfo => {
-            let request = parse!(request::ActAutoChessSyncInfoRequest);
-            (
-                "syncInfo",
-                json!({"actId": request.act_id, "serverAddress": state.autochess_address(host)}),
-            )
-        }
-        Handler::AutoChessCreateTeam => {
-            let request = parse!(request::AutoChessCreateTeamRequest);
-            let Some(server_address) = state.autochess_address(host) else {
-                return Ok(service_unavailable());
-            };
-            (
-                "createTeam",
-                json!({
-                    "activityId": request.activity_id,
-                    "modeId": request.mode_id,
-                    "matchOpt": request.match_opt,
-                    "matchFlag": request.match_flag,
-                    "serverAddress": server_address,
-                }),
-            )
-        }
-        Handler::AutoChessJoinTeam => {
-            let request = parse!(request::AutoChessJoinTeamRequest);
-            (
-                "joinTeam",
-                json!({
-                    "activityId":request.activity_id, "teamId":request.team_id,
-                    "serverAddress":state.autochess_address(host),
-                }),
-            )
-        }
-        Handler::AutoChessStartMatch => {
-            let request = parse!(request::AutoChessStartMatchRequest);
-            let Some(address) = state.autochess_address(host) else {
-                return Ok(service_unavailable());
-            };
-            (
-                "startMatch",
-                json!({
-                    "activityId":request.activity_id, "option":request.option, "serverAddress":address,
-                }),
-            )
-        }
-        Handler::AutoChessQueryMatch => {
-            let request = parse!(request::AutoChessQueryMatchRequest);
-            (
-                "queryMatch",
-                json!({"activityId":request.activity_id, "needLeave":request.need_leave}),
-            )
-        }
-        Handler::AutoChessGetSceneInfo => {
-            let request = parse!(request::ActAutoChessGetSceneInfoRequest);
-            (
-                "getSceneInfo",
-                json!({
-                    "actId": request.act_id,
-                    "gameId": request.game_id,
-                    "serverAddress": state.autochess_address(host),
-                }),
-            )
-        }
-        Handler::AutoChessQuitGame => {
-            let request = parse!(request::AutoChessQuitGameRequest);
-            (
-                "quitGame",
-                json!({"activityId": request.activity_id, "gameId": request.game_id}),
-            )
-        }
-        Handler::AutoChessQuitSingleGame => {
-            let request = parse!(request::AutoChessQuitSingleGameRequest);
-            (
-                "quitSingleGame",
-                json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
-            )
-        }
-        Handler::AutoChessSetChessPoolDeploy => {
-            let request = parse!(request::AutoChessSetChessPoolDeployRequest);
-            (
-                "setChessPoolDeploy",
-                json!({"actId": request.act_id, "chessPool": request.chess_pool}),
-            )
-        }
-        Handler::AutoChessSetChessPoolDiyChar => {
-            let request = parse!(request::AutoChessSetChessPoolDiyCharRequest);
-            (
-                "setChessPoolDiyChar",
-                json!({"actId": request.act_id, "diyChessPool": request.diy_chess_pool}),
-            )
-        }
-        Handler::AutoChessGetFriendCharAssistList => {
-            let request = parse!(request::AutoChessGetFriendAssistListRequest);
-            if request.char_id.is_empty() {
-                return Ok(bad_request());
-            }
-            let lookup = json!({
-                "actId": request.act_id,
-                "charId": request.char_id,
-                "legacySeason": legacy_season,
-            });
-            let entries = match assist_list(state, uid, now, &lookup).await {
-                Ok(entries) => entries,
-                Err(response) => return Ok(response),
-            };
-            (
-                "getFriendCharAssistList",
-                json!({"actId": request.act_id, "assistList": entries}),
-            )
-        }
-        Handler::AutoChessSetChessPoolAssist => {
-            let request = parse!(request::AutoChessSetFriendAssistRequest);
-            let lender = &request.assist_uid;
-            let system_chess_id = system_assist_chess_id(lender);
-            let system = system_chess_id.is_some();
-            if lender == uid
-                || system_chess_id.is_some_and(|id| id != request.assist_chess_id)
-                || (!system && !state.autochess_uid_is_valid(lender))
-                || request.assist_chess_id.is_empty()
-            {
-                return Ok(bad_request());
-            }
-            let alias = state.social().read(|social| {
-                social
-                    .friends(uid)
-                    .into_iter()
-                    .find(|friend| friend.uid == *lender)
-                    .map_or_else(String::new, |friend| friend.alias)
-            });
-            let mut args = json!({
-                "actId": request.act_id,
-                "assistChessId": request.assist_chess_id,
-                "assistUid": lender,
-                "legacySeason": legacy_season,
-            });
-            let lookup = if system {
-                assist_candidate(state, uid, now, &args, true).await
-            } else {
-                assist_candidate(state, lender, now, &args, false).await
-            };
-            let mut candidate = match lookup {
-                Ok(candidate) if candidate["slot"].is_object() => candidate,
-                Ok(_) => return Ok(bad_request()),
-                Err(response) => return Ok(response),
-            };
-            candidate["slot"]["assistInfo"]["alias"] = json!(alias);
-            args["candidate"] = candidate;
-            ("setChessPoolAssist", args)
-        }
-        Handler::AutoChessRemoveChessPoolChar => {
-            let request = parse!(request::AutoChessRemoveChessPoolCharRequest);
-            (
-                "removeChessPoolChar",
-                json!({"actId": request.act_id, "chessId": request.chess_id}),
-            )
-        }
-        Handler::AutoChessStartGuideBattle => {
-            let request = parse!(request::AutoChessTrainingBattleStartRequest);
-            (
-                "startGuideBattle",
-                json!({"activityId": request.activity_id, "stageId": request.stage_id}),
-            )
-        }
-        Handler::AutoChessFinishGuideBattle => {
-            let request = parse!(request::AutoChessTrainingBattleFinishRequest);
-            (
-                "finishGuideBattle",
-                json!({
-                    "activityId": request.activity_id, "data": request.data, "battleData": request.battle_data,
-                }),
-            )
-        }
-        Handler::AutoChessMultiBattleStart => {
-            let request = parse!(request::AutoChessMultiBattleStartRequest);
-            (
-                "multiBattleStart",
-                json!({"activityId": request.activity_id, "sceneId": request.scene_id}),
-            )
-        }
-        Handler::AutoChessMultiBattleFinish => {
-            let request = parse!(request::AutoChessMultiBattleFinishRequest);
-            (
-                "multiBattleFinish",
-                json!({
-                    "activityId": request.activity_id,
-                    "sceneId": request.scene_id,
-                    "data": request.data,
-                    "battleData": request.battle_data,
-                }),
-            )
-        }
-        Handler::AutoChessSettleGame => {
-            let request = parse!(request::AutoChessSettleGameRequest);
-            (
-                "settleGame",
-                json!({"activityId": request.activity_id, "quitBattle": request.quit_battle}),
-            )
-        }
-        Handler::AutoChessSettleLike => {
-            let request = parse!(request::AutoChessSettleLikeRequest);
-            (
-                "settleLike",
-                json!({"activityId": request.activity_id, "uid":request.uid}),
-            )
-        }
-        Handler::AutoChessSeasonReport => {
-            let request = parse!(request::ActivityReportPlayerRequest);
-            (
-                "report",
-                json!({
-                    "activityId": request.activity_id, "uid": request.uid, "reasons": request.reasons,
-                }),
-            )
-        }
-        Handler::AutoChessGetGoodList => {
-            let request = parse!(request::TemplateGetGoodListRequest);
-            ("getGoodList", json!({"shopId": request.shop_id}))
-        }
-        Handler::AutoChessBuyGood => {
-            let request = parse!(request::TemplateBuyGoodRequest);
-            (
-                "buyGood",
-                json!({"shopId": request.shop_id, "goodId": request.good_id, "count": request.count}),
-            )
-        }
-        Handler::AutoChessRecvAccumulativePrize => {
-            let request = parse!(request::TemplateRecvAccumulativePrizeRequest);
-            ("recvAccumulativePrize", json!({"shopId": request.shop_id}))
-        }
-        Handler::AutoChessChooseSkin => {
-            let request = parse!(request::AutoChessChooseSkinRequest);
-            ("chooseSkin", json!({"skinId": request.skin_id}))
-        }
-        Handler::AutoChessChooseSkinVoice => {
-            let request = parse!(request::AutoChessChooseSkinVoiceRequest);
-            (
-                "chooseSkinVoice",
-                json!({"skinId": request.skin_id, "voiceLan": request.voice_lan}),
-            )
-        }
-        _ => return Ok(bad_request()),
+pub(crate) async fn sync_info(
+    ctx: PostContext<'_>,
+    request: request::ActAutoChessSyncInfoRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"actId": request.act_id});
+    execute(&ctx, now, "syncInfo", args).await
+}
+
+pub(crate) async fn season_sync_info(
+    ctx: PostContext<'_>,
+    request: request::ActAutoChessSyncInfoRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args =
+        json!({"actId": request.act_id, "serverAddress": ctx.state.autochess_address(ctx.host)});
+    execute(&ctx, now, "syncInfo", args).await
+}
+
+pub(crate) async fn create_team(
+    ctx: PostContext<'_>,
+    request: request::AutoChessCreateTeamRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let Some(server_address) = ctx.state.autochess_address(ctx.host) else {
+        return service_unavailable();
     };
-    if legacy_season {
+    // 房间的首个阶段截止时间与网关使用同一持续推进的时钟。
+    let args = json!({
+        "activityId": request.activity_id,
+        "modeId": request.mode_id,
+        "matchOpt": request.match_opt,
+        "matchFlag": request.match_flag,
+        "serverAddress": server_address,
+        "phaseNow": ctx.clock.for_realtime_phases().server_time_seconds(),
+    });
+    execute(&ctx, now, "createTeam", args).await
+}
+
+pub(crate) async fn join_team(
+    ctx: PostContext<'_>,
+    request: request::AutoChessJoinTeamRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({
+        "activityId":request.activity_id, "teamId":request.team_id,
+        "serverAddress":ctx.state.autochess_address(ctx.host),
+    });
+    execute(&ctx, now, "joinTeam", args).await
+}
+
+pub(crate) async fn start_match(
+    ctx: PostContext<'_>,
+    request: request::AutoChessStartMatchRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let Some(address) = ctx.state.autochess_address(ctx.host) else {
+        return service_unavailable();
+    };
+    let args = json!({
+        "activityId":request.activity_id, "option":request.option, "serverAddress":address,
+    });
+    execute(&ctx, now, "startMatch", args).await
+}
+
+pub(crate) async fn query_match(
+    ctx: PostContext<'_>,
+    request: request::AutoChessQueryMatchRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId":request.activity_id, "needLeave":request.need_leave});
+    execute(&ctx, now, "queryMatch", args).await
+}
+
+pub(crate) async fn get_scene_info(
+    ctx: PostContext<'_>,
+    request: request::ActAutoChessGetSceneInfoRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({
+        "actId": request.act_id,
+        "gameId": request.game_id,
+        "serverAddress": ctx.state.autochess_address(ctx.host),
+    });
+    execute(&ctx, now, "getSceneInfo", args).await
+}
+
+pub(crate) async fn quit_game(
+    ctx: PostContext<'_>,
+    request: request::AutoChessQuitGameRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "gameId": request.game_id});
+    execute(&ctx, now, "quitGame", args).await
+}
+
+pub(crate) async fn quit_single_game(
+    ctx: PostContext<'_>,
+    request: request::AutoChessQuitSingleGameRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
+    execute(&ctx, now, "quitSingleGame", args).await
+}
+
+pub(crate) async fn set_chess_pool_deploy(
+    ctx: PostContext<'_>,
+    request: request::AutoChessSetChessPoolDeployRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"actId": request.act_id, "chessPool": request.chess_pool});
+    execute(&ctx, now, "setChessPoolDeploy", args).await
+}
+
+pub(crate) async fn set_chess_pool_diy_char(
+    ctx: PostContext<'_>,
+    request: request::AutoChessSetChessPoolDiyCharRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"actId": request.act_id, "diyChessPool": request.diy_chess_pool});
+    execute(&ctx, now, "setChessPoolDiyChar", args).await
+}
+
+pub(crate) async fn get_friend_char_assist_list(
+    ctx: PostContext<'_>,
+    request: request::AutoChessGetFriendAssistListRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    if request.char_id.is_empty() {
+        return bad_request();
+    }
+    let lookup = json!({
+        "actId": request.act_id,
+        "charId": request.char_id,
+        "legacySeason": ctx.endpoint.path.starts_with("/activity/autochessSeason/"),
+    });
+    let entries = match assist_list(ctx.state.as_ref(), ctx.uid.as_str(), now, &lookup).await {
+        Ok(entries) => entries,
+        Err(response) => return response,
+    };
+    let args = json!({"actId": request.act_id, "assistList": entries});
+    execute(&ctx, now, "getFriendCharAssistList", args).await
+}
+
+pub(crate) async fn set_chess_pool_assist(
+    ctx: PostContext<'_>,
+    request: request::AutoChessSetFriendAssistRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let uid = ctx.uid.as_str();
+    let state = ctx.state.as_ref();
+    let lender = &request.assist_uid;
+    let system_chess_id = system_assist_chess_id(lender);
+    let system = system_chess_id.is_some();
+    if lender == uid
+        || system_chess_id.is_some_and(|id| id != request.assist_chess_id)
+        || (!system && !state.autochess_uid_is_valid(lender))
+        || request.assist_chess_id.is_empty()
+    {
+        return bad_request();
+    }
+    let alias = state.social().read(|social| {
+        social
+            .friends(uid)
+            .into_iter()
+            .find(|friend| friend.uid == *lender)
+            .map_or_else(String::new, |friend| friend.alias)
+    });
+    let mut args = json!({
+        "actId": request.act_id,
+        "assistChessId": request.assist_chess_id,
+        "assistUid": lender,
+        "legacySeason": ctx.endpoint.path.starts_with("/activity/autochessSeason/"),
+    });
+    let lookup = if system {
+        assist_candidate(state, uid, now, &args, true).await
+    } else {
+        assist_candidate(state, lender, now, &args, false).await
+    };
+    let mut candidate = match lookup {
+        Ok(candidate) if candidate["slot"].is_object() => candidate,
+        Ok(_) => return bad_request(),
+        Err(response) => return response,
+    };
+    candidate["slot"]["assistInfo"]["alias"] = json!(alias);
+    args["candidate"] = candidate;
+    execute(&ctx, now, "setChessPoolAssist", args).await
+}
+
+pub(crate) async fn remove_chess_pool_char(
+    ctx: PostContext<'_>,
+    request: request::AutoChessRemoveChessPoolCharRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"actId": request.act_id, "chessId": request.chess_id});
+    execute(&ctx, now, "removeChessPoolChar", args).await
+}
+
+pub(crate) async fn start_guide_battle(
+    ctx: PostContext<'_>,
+    request: request::AutoChessTrainingBattleStartRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "stageId": request.stage_id});
+    execute(&ctx, now, "startGuideBattle", args).await
+}
+
+pub(crate) async fn finish_guide_battle(
+    ctx: PostContext<'_>,
+    request: request::AutoChessTrainingBattleFinishRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({
+        "activityId": request.activity_id, "data": request.data, "battleData": request.battle_data,
+    });
+    execute(&ctx, now, "finishGuideBattle", args).await
+}
+
+pub(crate) async fn multi_battle_start(
+    ctx: PostContext<'_>,
+    request: request::AutoChessMultiBattleStartRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "sceneId": request.scene_id});
+    execute(&ctx, now, "multiBattleStart", args).await
+}
+
+pub(crate) async fn multi_battle_finish(
+    ctx: PostContext<'_>,
+    request: request::AutoChessMultiBattleFinishRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({
+        "activityId": request.activity_id,
+        "sceneId": request.scene_id,
+        "data": request.data,
+        "battleData": request.battle_data,
+    });
+    execute(&ctx, now, "multiBattleFinish", args).await
+}
+
+pub(crate) async fn settle_game(
+    ctx: PostContext<'_>,
+    request: request::AutoChessSettleGameRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "quitBattle": request.quit_battle});
+    execute(&ctx, now, "settleGame", args).await
+}
+
+pub(crate) async fn settle_like(
+    ctx: PostContext<'_>,
+    request: request::AutoChessSettleLikeRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"activityId": request.activity_id, "uid":request.uid});
+    execute(&ctx, now, "settleLike", args).await
+}
+
+pub(crate) async fn season_report(
+    ctx: PostContext<'_>,
+    request: request::ActivityReportPlayerRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({
+        "activityId": request.activity_id, "uid": request.uid, "reasons": request.reasons,
+    });
+    execute(&ctx, now, "report", args).await
+}
+
+pub(crate) async fn get_good_list(
+    ctx: PostContext<'_>,
+    request: request::TemplateGetGoodListRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"shopId": request.shop_id});
+    execute(&ctx, now, "getGoodList", args).await
+}
+
+pub(crate) async fn buy_good(
+    ctx: PostContext<'_>,
+    request: request::TemplateBuyGoodRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args =
+        json!({"shopId": request.shop_id, "goodId": request.good_id, "count": request.count});
+    execute(&ctx, now, "buyGood", args).await
+}
+
+pub(crate) async fn recv_accumulative_prize(
+    ctx: PostContext<'_>,
+    request: request::TemplateRecvAccumulativePrizeRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"shopId": request.shop_id});
+    execute(&ctx, now, "recvAccumulativePrize", args).await
+}
+
+pub(crate) async fn choose_skin(
+    ctx: PostContext<'_>,
+    request: request::AutoChessChooseSkinRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"skinId": request.skin_id});
+    execute(&ctx, now, "chooseSkin", args).await
+}
+
+pub(crate) async fn choose_skin_voice(
+    ctx: PostContext<'_>,
+    request: request::AutoChessChooseSkinVoiceRequest,
+) -> PlayerResponse {
+    let now = ctx.clock.server_time_seconds();
+    let args = json!({"skinId": request.skin_id, "voiceLan": request.voice_lan});
+    execute(&ctx, now, "chooseSkinVoice", args).await
+}
+
+async fn execute(
+    ctx: &PostContext<'_>,
+    now: i64,
+    action: &'static str,
+    mut args: Value,
+) -> PlayerResponse {
+    if ctx.endpoint.path.starts_with("/activity/autochessSeason/") {
         args["legacySeason"] = json!(true);
     }
-    // Keep selection and availability on the calendar clock. Only the first
-    // room deadline shares the continuously advancing socket clock.
-    if action == "createTeam" {
-        args["phaseNow"] = json!(clock.for_realtime_phases().server_time_seconds());
-    }
-    let result = send_to_shard(state, uid, now, AutoChess {
-        action,
-        args,
-    })
-    .await;
-    Ok(shard_reply(result, 200))
+    let out = send_to_shard(&ctx.state, &ctx.uid, now, AutoChess { action, args }).await;
+    shard_reply(out, 200)
 }
 
 async fn assist_candidate(

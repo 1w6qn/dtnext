@@ -125,9 +125,9 @@ pub(super) async fn quest_list(
     profession: &str,
     squad_id: Option<String>,
     ask_refresh: bool,
-) -> Result<Reply, std::convert::Infallible> {
+) -> Reply {
     if !PLAYABLE_PROFESSIONS.contains(&profession) {
-        return Ok(bad_request());
+        return bad_request();
     }
     let mut entry = state.assist_refresh.entry(uid, now).lock_owned().await;
     let (excluded, last_battle): (BTreeSet<String>, Option<String>) =
@@ -136,15 +136,15 @@ pub(super) async fn quest_list(
         {
             Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
                 Ok(context) => context,
-                Err(_) => return Ok(service_unavailable()),
+                Err(_) => return service_unavailable(),
             },
-            out => return Ok(shard_reply(out, 200)),
+            out => return shard_reply(out, 200),
         };
     let mut candidate = entry.clone();
     let (rotation, allow_ask) = candidate.view(now, ask_refresh, last_battle);
     let profiles = match providers(state, uid, now, rotation, false).await {
         Ok(profiles) => profiles,
-        Err(out) => return Ok(out),
+        Err(out) => return out,
     };
     let ids: Vec<String> = profiles
         .iter()
@@ -162,9 +162,9 @@ pub(super) async fn quest_list(
         {
             Some(Ok(out)) => match dtnext_json::from_slice(&out.bytes) {
                 Ok(values) => values,
-                Err(_) => return Ok(service_unavailable()),
+                Err(_) => return service_unavailable(),
             },
-            out => return Ok(shard_reply(out, 200)),
+            out => return shard_reply(out, 200),
         }
     };
     let allowed: BTreeSet<_> = ids
@@ -199,7 +199,7 @@ pub(super) async fn quest_list(
         ),
     );
     *entry = candidate;
-    Ok(response)
+    response
 }
 
 fn slots(profile: &Value) -> impl Iterator<Item = (usize, &str, &str)> {

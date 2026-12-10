@@ -11,7 +11,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "set-background",
+    "handler": "profile::set_background",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -29,6 +29,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "set_background",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -50,8 +51,7 @@
     "path": "/businessCard/editNameCard",
     "request": "EditNameCardRequest",
     "response": "EditNameCardResponse",
-    "post_domain": "base_routes",
-    "handler": "business-card-edit-name-card",
+    "handler": "social::business_card_edit_name_card",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -76,6 +76,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "business_card_edit_name_card",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -97,8 +98,7 @@
     "path": "/businessCard/getOtherPlayerNameCard",
     "request": "GetOtherPlayerNameCardRequest",
     "response": "GetOtherPlayerNameCardResponse",
-    "post_domain": "base_routes",
-    "handler": "business-card-get-other-player-name-card",
+    "handler": "social::business_card_get_other_player_name_card",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -115,6 +115,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "business_card_get_other_player_name_card",
       "fields": [
         {
           "name": "name_card",
@@ -156,9 +157,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "cg-add-collection",
+    "handler": "progression::cg_add_collection",
     "response_layout": {
+      "encoder": "cg_add_collection",
       "fields": [
         {
           "name": "cg_list",
@@ -189,9 +190,9 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "progression",
-    "handler": "cg-get-collection",
+    "handler": "progression::cg_get_collection",
     "response_layout": {
+      "encoder": "cg_get_collection",
       "fields": [
         {
           "name": "cg_list",
@@ -232,9 +233,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "cg-remove-collection",
+    "handler": "progression::cg_remove_collection",
     "response_layout": {
+      "encoder": "cg_remove_collection",
       "fields": [
         {
           "name": "cg_list",
@@ -272,10 +273,10 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "charm-set-squad",
+    "handler": "act12side::charm_set_squad",
     "auth": true,
     "response_layout": {
+      "encoder": "charm_set_squad",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -310,7 +311,7 @@
         }
       ]
     },
-    "handler": "gallery-change-magazine-squad",
+    "handler": "gallery::change_magazine_squad",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -320,7 +321,8 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
+    "input": "object"
   },
   {
     "service": "gallery/getCollectionRewards",
@@ -356,7 +358,7 @@
         }
       ]
     },
-    "handler": "gallery-get-collection-rewards",
+    "handler": "gallery::get_collection_rewards",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -370,7 +372,8 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
+    "input": "object"
   },
   {
     "service": "gallery/getFirstRewards",
@@ -389,7 +392,7 @@
       "mode": "lenient",
       "fields": []
     },
-    "handler": "gallery-get-first-rewards",
+    "handler": "gallery::get_first_rewards",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -403,7 +406,8 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
+    "input": "object"
   },
   {
     "service": "gallery/getThumbnailUrl",
@@ -431,7 +435,7 @@
         }
       ]
     },
-    "handler": "gallery-get-thumbnail-url",
+    "handler": "gallery::get_thumbnail_url",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -445,7 +449,8 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
+    "input": "object"
   },
   {
     "service": "gallery/saveDiyMagazineV1",
@@ -481,7 +486,7 @@
         }
       ]
     },
-    "handler": "gallery-save-diy-magazine-v1",
+    "handler": "gallery::save_diy_magazine_v1",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -491,7 +496,8 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
+    "input": "object"
   },
   {
     "service": "gallery/saveDiyMagazineV2",
@@ -519,7 +525,7 @@
         }
       ]
     },
-    "handler": "gallery-save-diy-magazine-v2",
+    "handler": "gallery::save_diy_magazine_v2",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -529,7 +535,8 @@
         }
       ]
     },
-    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest."
+    "note": "Torappu.UI.ArtMagazine.ArtMagazineServiceCode; Torappu.Network.ArtMagazine*Request/Response; 2.7.91 metadata fields verified. Module service codes are outside the global ServiceCode manifest.",
+    "input": "raw"
   },
   {
     "service": "gallery/thumbnail",
@@ -559,7 +566,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "home-theme-change",
+    "handler": "profile::home_theme_change",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -576,6 +583,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "home_theme_change",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -600,8 +608,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "mail",
-    "handler": "mail-collection-get-list",
+    "handler": "mail::mail_collection_get_list",
     "auth": true
   },
   {
@@ -616,7 +623,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "npc-audio-change-lan",
+    "handler": "profile::npc_audio_change_lan",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -642,6 +649,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "npc_audio_change_lan",
       "fields": [
         {
           "name": "result",
@@ -680,8 +688,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "arkhub-review-pixel-art",
+    "handler": "arkhub::review_pixel_art",
     "auth": false,
     "response_layout": {
       "fields": [
@@ -699,6 +706,7 @@
         }
       ]
     },
-    "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); Privileged moderation callback; uses a dedicated Bearer token rather than player auth."
+    "note": "Torappu.UI.ActArkhub.ActArkhubService (2.7.71/2.7.91); Privileged moderation callback; uses a dedicated Bearer token rather than player auth.",
+    "input": "raw"
   }
 ]

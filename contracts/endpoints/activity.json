@@ -35,8 +35,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/act1dp/battleFinish",
@@ -95,7 +96,7 @@
         }
       ]
     },
-    "handler": "act-dp-battle-finish",
+    "handler": "act_dp::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -238,7 +239,7 @@
         }
       ]
     },
-    "handler": "act-dp-battle-start",
+    "handler": "act_dp::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -328,7 +329,7 @@
         }
       ]
     },
-    "handler": "halfidle-battle-finish",
+    "handler": "halfidle::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -464,7 +465,7 @@
         }
       ]
     },
-    "handler": "halfidle-battle-start",
+    "handler": "halfidle::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -527,7 +528,7 @@
         }
       ]
     },
-    "handler": "halfidle-evolve-char",
+    "handler": "halfidle::evolve_char",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -584,7 +585,7 @@
         }
       ]
     },
-    "handler": "halfidle-harvest",
+    "handler": "halfidle::harvest",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -652,7 +653,7 @@
         }
       ]
     },
-    "handler": "halfidle-recruit-direct",
+    "handler": "halfidle::recruit_direct",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -710,7 +711,7 @@
         }
       ]
     },
-    "handler": "halfidle-recruit-normal",
+    "handler": "halfidle::recruit_normal",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -762,7 +763,7 @@
         }
       ]
     },
-    "handler": "halfidle-refresh-product",
+    "handler": "halfidle::refresh_product",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -815,7 +816,7 @@
         }
       ]
     },
-    "handler": "halfidle-replace-rate",
+    "handler": "halfidle::replace_rate",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -873,7 +874,7 @@
         }
       ]
     },
-    "handler": "halfidle-set-assist-char",
+    "handler": "halfidle::set_assist_char",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -918,7 +919,7 @@
         }
       ]
     },
-    "handler": "halfidle-unlock-tech",
+    "handler": "halfidle::unlock_tech",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -986,7 +987,7 @@
         }
       ]
     },
-    "handler": "halfidle-upgrade-char",
+    "handler": "halfidle::upgrade_char",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1049,7 +1050,7 @@
         }
       ]
     },
-    "handler": "halfidle-upgrade-skill",
+    "handler": "halfidle::upgrade_skill",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1111,7 +1112,7 @@
         }
       ]
     },
-    "handler": "act42d0-battle-finish",
+    "handler": "act42d0::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1261,7 +1262,7 @@
         }
       ]
     },
-    "handler": "act42d0-battle-start",
+    "handler": "act42d0::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1322,7 +1323,7 @@
         }
       ]
     },
-    "handler": "act42d0-challenge-finish",
+    "handler": "act42d0::challenge_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1459,7 +1460,7 @@
         }
       ]
     },
-    "handler": "act42d0-challenge-start",
+    "handler": "act42d0::challenge_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1512,7 +1513,7 @@
         }
       ]
     },
-    "handler": "act42d0-recv-milestone",
+    "handler": "act42d0::recv_milestone",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1577,8 +1578,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actBlessOnly/getCheckInReward",
@@ -1625,8 +1627,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actCheckinAccess/getCheckInReward",
@@ -1655,8 +1658,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actCheckinvs/sign",
@@ -1694,8 +1698,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actFlip/getGrandReward",
@@ -1724,8 +1729,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actFlip/raffle",
@@ -1763,8 +1769,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actMainlineBP/rewardAll",
@@ -1799,7 +1806,7 @@
         }
       ]
     },
-    "handler": "mainline-bp-reward-all",
+    "handler": "mainline_bp::reward_all",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1847,7 +1854,7 @@
         }
       ]
     },
-    "handler": "mainline-bp-reward-inf",
+    "handler": "mainline_bp::reward_inf",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1895,7 +1902,7 @@
         }
       ]
     },
-    "handler": "mainline-bp-reward-milestone",
+    "handler": "mainline_bp::reward_milestone",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1946,8 +1953,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/actRewardOnly/setChoice",
@@ -1985,8 +1993,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/arcade/battleFinish",
@@ -2028,9 +2037,10 @@
         }
       ]
     },
-    "handler": "activity-arcade-battle-finish",
+    "handler": "arcade::activity_arcade_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_arcade_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -2193,9 +2203,10 @@
         }
       ]
     },
-    "handler": "activity-arcade-battle-start",
+    "handler": "arcade::activity_arcade_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_arcade_battle_start",
       "fields": [
         {
           "name": "result",
@@ -2277,7 +2288,7 @@
         }
       ]
     },
-    "handler": "boss-rush-battle-finish",
+    "handler": "boss_rush::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2455,7 +2466,7 @@
         }
       ]
     },
-    "handler": "boss-rush-battle-start",
+    "handler": "boss_rush::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2507,7 +2518,7 @@
         }
       ]
     },
-    "handler": "boss-rush-relic-select",
+    "handler": "boss_rush::relic_select",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2550,7 +2561,7 @@
         }
       ]
     },
-    "handler": "boss-rush-relic-upgrade",
+    "handler": "boss_rush::relic_upgrade",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2606,8 +2617,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/checkinAllPlayer/getActivityCheckInReward",
@@ -2645,8 +2657,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/checkinAllPlayer/getAllBehaviorReward",
@@ -2684,8 +2697,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/checkinAllPlayer/syncBehaviorData",
@@ -2714,8 +2728,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/confirmActivityMission",
@@ -2752,10 +2767,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "activity-confirm-mission",
+    "handler": "activity_missions::confirm_mission",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_confirm_mission",
       "fields": [
         {
           "name": "items",
@@ -2803,10 +2818,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "activity-confirm-mission-group",
+    "handler": "activity_missions::confirm_mission_group",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_confirm_mission_group",
       "fields": [
         {
           "name": "items",
@@ -2854,10 +2869,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "activity-confirm-mission-list",
+    "handler": "activity_missions::confirm_mission_list",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_confirm_mission_list",
       "fields": [
         {
           "name": "items",
@@ -2904,8 +2919,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-create-team",
+    "handler": "enemy_duel::create_team",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2959,8 +2973,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-join-team",
+    "handler": "enemy_duel::join_team",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3046,8 +3059,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-multi-battle-finish",
+    "handler": "enemy_duel::multi_battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3203,8 +3215,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-multi-battle-start",
+    "handler": "enemy_duel::multi_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3279,8 +3290,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-query-match",
+    "handler": "enemy_duel::query_match",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3375,8 +3385,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-single-battle-finish",
+    "handler": "enemy_duel::single_battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3532,8 +3541,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-single-battle-start",
+    "handler": "enemy_duel::single_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3608,8 +3616,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "enemy-duel-start-match",
+    "handler": "enemy_duel::start_match",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3665,9 +3672,10 @@
         }
       ]
     },
-    "handler": "default-activity-exchange-shop",
+    "handler": "event_routes::default_activity_exchange_shop",
     "auth": true,
     "response_layout": {
+      "encoder": "default_activity_exchange_shop",
       "fields": [
         {
           "name": "item",
@@ -3718,6 +3726,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "activity_float_parade_raffle",
       "fields": [
         {
           "name": "awards",
@@ -3736,7 +3745,7 @@
         }
       ]
     },
-    "handler": "activity-float-parade-raffle",
+    "handler": "event_routes::float_parade_raffle",
     "auth": true
   },
   {
@@ -3783,10 +3792,10 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "activity-football-battle-finish",
+    "handler": "football::battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_football_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -3982,10 +3991,10 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "activity-football-battle-start",
+    "handler": "football::battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_football_battle_start",
       "fields": [
         {
           "name": "result",
@@ -4074,8 +4083,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/getActivityCheckInVideoReward",
@@ -4113,8 +4123,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/getActivityCollectionReward",
@@ -4151,10 +4162,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "activity-get-collection-reward",
+    "handler": "activity_missions::get_collection_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_get_collection_reward",
       "fields": [
         {
           "name": "items",
@@ -4191,9 +4202,10 @@
         }
       ]
     },
-    "handler": "default-activity-shop-info",
+    "handler": "event_routes::default_activity_shop_info",
     "auth": true,
     "response_layout": {
+      "encoder": "default_activity_shop_info",
       "fields": [
         {
           "name": "shop_list",
@@ -4220,9 +4232,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "activity-get-chain-log-in-final-rewards",
+    "handler": "event_routes::activity_get_chain_log_in_final_rewards",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_get_chain_log_in_final_rewards",
       "fields": [
         {
           "name": "rewards",
@@ -4262,9 +4275,10 @@
         }
       ]
     },
-    "handler": "activity-get-chain-log-in-reward",
+    "handler": "event_routes::activity_get_chain_log_in_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_get_chain_log_in_reward",
       "fields": [
         {
           "name": "reward",
@@ -4323,8 +4337,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/getOpenServerCheckInReward",
@@ -4352,9 +4367,10 @@
         }
       ]
     },
-    "handler": "activity-get-open-server-check-in-reward",
+    "handler": "event_routes::activity_get_open_server_check_in_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_get_open_server_check_in_reward",
       "fields": [
         {
           "name": "reward",
@@ -4404,8 +4420,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/gridGacha/gacha",
@@ -4434,8 +4451,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/gridGachaV2/doTodayGacha",
@@ -4464,8 +4482,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/interlock/battleFinish",
@@ -4508,8 +4527,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-battle-finish",
+    "handler": "interlock::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -4647,8 +4665,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-battle-start",
+    "handler": "interlock::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -4734,8 +4751,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-final-battle-finish",
+    "handler": "interlock::final_battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -4899,8 +4915,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-final-battle-start",
+    "handler": "interlock::final_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -4978,8 +4993,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-milestone",
+    "handler": "interlock::milestone",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5024,8 +5038,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-milestone-batch",
+    "handler": "interlock::milestone_batch",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5078,8 +5091,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-refresh-squad",
+    "handler": "interlock::refresh_squad",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5141,8 +5153,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-set-defend",
+    "handler": "interlock::set_defend",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5199,8 +5210,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "interlock-set-squad",
+    "handler": "interlock::set_squad",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5243,8 +5253,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/loginOnlyUnique/getReward",
@@ -5273,8 +5284,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/prayOnly/getReward",
@@ -5312,8 +5324,9 @@
         }
       ]
     },
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "activity/recycleCharms",
@@ -5339,9 +5352,10 @@
         }
       ]
     },
-    "handler": "activity-recycle-charms",
+    "handler": "act12side::activity_recycle_charms",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_recycle_charms",
       "fields": [
         {
           "name": "settles",
@@ -5387,9 +5401,10 @@
         }
       ]
     },
-    "handler": "activity-reward-all-milestone",
+    "handler": "arcade::activity_reward_all_milestone",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_reward_all_milestone",
       "fields": [
         {
           "name": "milestone_list",
@@ -5445,9 +5460,10 @@
         }
       ]
     },
-    "handler": "activity-reward-milestone",
+    "handler": "arcade::activity_reward_milestone",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_reward_milestone",
       "fields": [
         {
           "name": "items",
@@ -5501,8 +5517,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "team-quest-confirm-mission-list",
+    "handler": "team_quest::confirm_mission_list",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5552,8 +5567,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "team-quest-join-team",
+    "handler": "team_quest::join_team",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5603,8 +5617,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "team-quest-leave-team",
+    "handler": "team_quest::leave_team",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5645,8 +5658,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "team-quest-refresh-info",
+    "handler": "team_quest::refresh_info",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5681,9 +5693,10 @@
         }
       ]
     },
-    "handler": "activity-try-get-charm-first-reward",
+    "handler": "act12side::activity_try_get_charm_first_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "activity_try_get_charm_first_reward",
       "fields": [
         {
           "name": "settles",
@@ -5743,7 +5756,7 @@
         }
       ]
     },
-    "handler": "act3d0-gacha",
+    "handler": "act3d0::gacha",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5790,7 +5803,7 @@
         }
       ]
     },
-    "handler": "act3d0-get-gacha-info",
+    "handler": "act3d0::get_gacha_info",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5833,7 +5846,7 @@
         }
       ]
     },
-    "handler": "act3d0-get-milestone-reward",
+    "handler": "act3d0::get_milestone_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5880,7 +5893,7 @@
         }
       ]
     },
-    "handler": "act3d0-select-faction",
+    "handler": "act3d0::select_faction",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5923,7 +5936,7 @@
         }
       ]
     },
-    "handler": "story-collection-legacy-finish-story",
+    "handler": "story_collection_legacy::finish_story",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -5966,7 +5979,7 @@
         }
       ]
     },
-    "handler": "story-collection-legacy-get-reward",
+    "handler": "story_collection_legacy::get_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -6013,7 +6026,7 @@
         }
       ]
     },
-    "handler": "story-collection-legacy-unlock-story",
+    "handler": "story_collection_legacy::unlock_story",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -6067,9 +6080,10 @@
         }
       ]
     },
-    "handler": "act5d0-get-reward",
+    "handler": "event_routes::act5d0_get_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "act5d0_get_reward",
       "fields": [
         {
           "name": "reward",
@@ -6132,9 +6146,10 @@
         }
       ]
     },
-    "handler": "act5d1-buy-goods",
+    "handler": "event_routes::act5d1_buy_goods",
     "auth": true,
     "response_layout": {
+      "encoder": "act5d1_buy_goods",
       "fields": [
         {
           "name": "item",
@@ -6196,9 +6211,10 @@
         }
       ]
     },
-    "handler": "act5d1-buy-rune",
+    "handler": "event_routes::act5d1_buy_rune",
     "auth": true,
     "response_layout": {
+      "encoder": "act5d1_buy_rune",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -6234,9 +6250,10 @@
         }
       ]
     },
-    "handler": "act5d1-get-goods-list",
+    "handler": "event_routes::act5d1_get_goods_list",
     "auth": true,
     "response_layout": {
+      "encoder": "act5d1_get_goods_list",
       "fields": [
         {
           "name": "good_list",
@@ -6286,9 +6303,10 @@
         }
       ]
     },
-    "handler": "act5d1-get-info",
+    "handler": "event_routes::act5d1_get_info",
     "auth": true,
     "response_layout": {
+      "encoder": "act5d1_get_info",
       "fields": [
         {
           "name": "act_data",
@@ -6330,9 +6348,10 @@
         }
       ]
     },
-    "handler": "type-act9d0-read-news",
+    "handler": "event_routes::type_act9d0_read_news",
     "auth": true,
     "response_layout": {
+      "encoder": "type_act9d0_read_news",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -6376,10 +6395,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-original-battle-finish",
+    "handler": "challenge_modes::vec_break_original_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_original_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -6514,10 +6533,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-original-battle-start",
+    "handler": "challenge_modes::vec_break_original_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_original_battle_start",
       "fields": [
         {
           "name": "result",
@@ -6581,10 +6600,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-original-set-defend",
+    "handler": "challenge_modes::vec_break_original_set_defend",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_original_set_defend",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -6628,10 +6647,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-battle-finish",
+    "handler": "challenge_modes::vec_break_v2_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -6794,10 +6813,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-battle-start",
+    "handler": "challenge_modes::vec_break_v2_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_battle_start",
       "fields": [
         {
           "name": "result",
@@ -6876,10 +6895,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-change-buff-list",
+    "handler": "challenge_modes::vec_break_v2_change_buff_list",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_change_buff_list",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -6923,10 +6942,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-defend-finish",
+    "handler": "challenge_modes::vec_break_v2_defend_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_defend_finish",
       "fields": [
         {
           "name": "result",
@@ -7080,10 +7099,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-defend-start",
+    "handler": "challenge_modes::vec_break_v2_defend_start",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_defend_start",
       "fields": [
         {
           "name": "result",
@@ -7171,10 +7190,10 @@
         }
       ]
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-set-defend",
+    "handler": "challenge_modes::vec_break_v2_set_defend",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_set_defend",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -7223,7 +7242,7 @@
         }
       ]
     },
-    "handler": "activity-checkin",
+    "handler": "event_routes::year5_general_inf_reward",
     "auth": true
   },
   {
@@ -7260,9 +7279,10 @@
         }
       ]
     },
-    "handler": "april-fool-act3-battle-finish",
+    "handler": "event_routes::april_fool_act3_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act3_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -7397,9 +7417,10 @@
         }
       ]
     },
-    "handler": "april-fool-act3-battle-start",
+    "handler": "event_routes::april_fool_act3_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act3_battle_start",
       "fields": [
         {
           "name": "result",
@@ -7472,9 +7493,10 @@
         }
       ]
     },
-    "handler": "april-fool-act4-battle-finish",
+    "handler": "event_routes::april_fool_act4_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act4_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -7600,9 +7622,10 @@
         }
       ]
     },
-    "handler": "april-fool-act4-battle-start",
+    "handler": "event_routes::april_fool_act4_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act4_battle_start",
       "fields": [
         {
           "name": "result",
@@ -7675,9 +7698,10 @@
         }
       ]
     },
-    "handler": "april-fool-act4-live-settle",
+    "handler": "event_routes::april_fool_act4_live_settle",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act4_live_settle",
       "fields": [
         {
           "name": "ending",
@@ -7708,9 +7732,10 @@
       "mode": "strict-object",
       "fields": []
     },
-    "handler": "april-fool-act4-recv-mission",
+    "handler": "event_routes::april_fool_act4_recv_mission",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act4_recv_mission",
       "fields": [
         {
           "name": "items",
@@ -7758,9 +7783,10 @@
         }
       ]
     },
-    "handler": "april-fool-act5-battle-finish",
+    "handler": "event_routes::april_fool_act5_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act5_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -7900,9 +7926,10 @@
         }
       ]
     },
-    "handler": "april-fool-act5-battle-start",
+    "handler": "event_routes::april_fool_act5_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act5_battle_start",
       "fields": [
         {
           "name": "result",
@@ -7975,9 +8002,10 @@
         }
       ]
     },
-    "handler": "april-fool-act6-battle-finish",
+    "handler": "event_routes::april_fool_act6_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act6_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -8113,9 +8141,10 @@
         }
       ]
     },
-    "handler": "april-fool-act6-battle-start",
+    "handler": "event_routes::april_fool_act6_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act6_battle_start",
       "fields": [
         {
           "name": "result",
@@ -8160,9 +8189,10 @@
         }
       ]
     },
-    "handler": "april-fool-act6-recv-reward",
+    "handler": "event_routes::april_fool_act6_recv_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act6_recv_reward",
       "fields": [
         {
           "name": "items",
@@ -8210,9 +8240,10 @@
         }
       ]
     },
-    "handler": "april-fool-act7-battle-finish",
+    "handler": "event_routes::april_fool_act7_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act7_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -8339,9 +8370,10 @@
         }
       ]
     },
-    "handler": "april-fool-act7-battle-start",
+    "handler": "event_routes::april_fool_act7_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "april_fool_act7_battle_start",
       "fields": [
         {
           "name": "result",
@@ -8428,9 +8460,10 @@
         }
       ]
     },
-    "handler": "ark-odc-battle-finish",
+    "handler": "arkodc::ark_odc_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "ark_odc_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -8556,9 +8589,10 @@
         }
       ]
     },
-    "handler": "ark-odc-battle-start",
+    "handler": "arkodc::ark_odc_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "ark_odc_battle_start",
       "fields": [
         {
           "name": "result",
@@ -8628,7 +8662,7 @@
         }
       ]
     },
-    "handler": "ark-odc-restart",
+    "handler": "arkodc::ark_odc_restart",
     "auth": true
   },
   {
@@ -8687,7 +8721,7 @@
         }
       ]
     },
-    "handler": "ark-odc-save-position",
+    "handler": "arkodc::ark_odc_save_position",
     "auth": true
   },
   {
@@ -8754,9 +8788,10 @@
         }
       ]
     },
-    "handler": "ark-odc-trigger-interaction",
+    "handler": "arkodc::ark_odc_trigger_interaction",
     "auth": true,
     "response_layout": {
+      "encoder": "ark_odc_trigger_interaction",
       "fields": [
         {
           "name": "items",
@@ -8793,7 +8828,7 @@
         }
       ]
     },
-    "handler": "act20side-battle-car",
+    "handler": "act20side::battle_car",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -8836,7 +8871,7 @@
         }
       ]
     },
-    "handler": "deep-sea-branch",
+    "handler": "act17side::deep_sea_branch",
     "auth": true
   },
   {
@@ -8891,7 +8926,7 @@
         }
       ]
     },
-    "handler": "deep-sea-choice",
+    "handler": "act17side::deep_sea_choice",
     "auth": true
   },
   {
@@ -8942,7 +8977,7 @@
         }
       ]
     },
-    "handler": "deep-sea-event",
+    "handler": "act17side::deep_sea_event",
     "auth": true
   },
   {
@@ -8985,7 +9020,7 @@
         }
       ]
     },
-    "handler": "deep-sea-node",
+    "handler": "act17side::deep_sea_node",
     "auth": true
   },
   {
@@ -9020,7 +9055,7 @@
         }
       ]
     },
-    "handler": "deep-sea-place",
+    "handler": "act17side::deep_sea_place",
     "auth": true
   },
   {
@@ -9071,7 +9106,7 @@
         }
       ]
     },
-    "handler": "deep-sea-story",
+    "handler": "act17side::deep_sea_story",
     "auth": true
   },
   {
@@ -9106,7 +9141,7 @@
         }
       ]
     },
-    "handler": "deep-sea-tech-tree-active",
+    "handler": "act17side::deep_sea_tech_tree_active",
     "auth": true
   },
   {
@@ -9157,7 +9192,7 @@
         }
       ]
     },
-    "handler": "deep-sea-tech-tree-unlock",
+    "handler": "act17side::deep_sea_tech_tree_unlock",
     "auth": true
   },
   {
@@ -9208,9 +9243,10 @@
         }
       ]
     },
-    "handler": "deep-sea-treasure",
+    "handler": "act17side::deep_sea_treasure",
     "auth": true,
     "response_layout": {
+      "encoder": "deep_sea_treasure",
       "fields": [
         {
           "name": "items",
@@ -9250,8 +9286,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-single",
+    "handler": "fifth_anniv::explore_single",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9295,8 +9330,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-all",
+    "handler": "fifth_anniv::explore_all",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9330,8 +9364,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-pass",
+    "handler": "fifth_anniv::explore_pass",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9360,8 +9393,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-give-up",
+    "handler": "fifth_anniv::explore_give_up",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9404,8 +9436,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-event",
+    "handler": "fifth_anniv::explore_event",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9470,8 +9501,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-init",
+    "handler": "fifth_anniv::explore_init",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9514,8 +9544,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-target",
+    "handler": "fifth_anniv::explore_target",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9544,8 +9573,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-explore-settle",
+    "handler": "fifth_anniv::explore_settle",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -9573,10 +9601,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "challenge_modes",
-    "handler": "vec-break-v2-get-season-record",
+    "handler": "challenge_modes::vec_break_v2_get_season_record",
     "auth": true,
     "response_layout": {
+      "encoder": "vec_break_v2_get_season_record",
       "fields": [
         {
           "name": "seasons",

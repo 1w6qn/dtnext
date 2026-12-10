@@ -12,7 +12,7 @@
     "path": "/medal/rewardMedal",
     "request": "GetRewardMedalRequest",
     "response": "GetRewardMedalResponse",
-    "handler": "medal-reward-medal",
+    "handler": "progression::medal_reward_medal",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -37,6 +37,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "medal_reward_medal",
       "fields": [
         {
           "name": "items",
@@ -67,7 +68,7 @@
     "path": "/medal/setCustomData",
     "request": "MedalSetCustomDataRequest",
     "response": "MedalSetCustomDataResponse",
-    "handler": "medal-set-custom-data",
+    "handler": "progression::medal_set_custom_data",
     "body": {
       "mode": "optional-object",
       "fields": [
@@ -92,6 +93,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "medal_set_custom_data",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -125,9 +127,10 @@
         }
       ]
     },
-    "handler": "auto-confirm-missions",
+    "handler": "progression::auto_confirm_missions",
     "auth": true,
     "response_layout": {
+      "encoder": "auto_confirm_missions",
       "fields": [
         {
           "name": "items",
@@ -165,9 +168,10 @@
         }
       ]
     },
-    "handler": "confirm-mission",
+    "handler": "progression::confirm_mission",
     "auth": true,
     "response_layout": {
+      "encoder": "confirm_mission",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -201,9 +205,10 @@
         }
       ]
     },
-    "handler": "confirm-mission-group",
+    "handler": "progression::confirm_mission_group",
     "auth": true,
     "response_layout": {
+      "encoder": "confirm_mission_group",
       "fields": [
         {
           "name": "items",
@@ -242,9 +247,10 @@
         }
       ]
     },
-    "handler": "confirm-mission-list",
+    "handler": "progression::confirm_mission_list",
     "auth": true,
     "response_layout": {
+      "encoder": "confirm_mission_list",
       "fields": [
         {
           "name": "items",
@@ -293,9 +299,10 @@
         }
       ]
     },
-    "handler": "confirm-multi-group-mission-list",
+    "handler": "progression::confirm_multi_group_mission_list",
     "auth": true,
     "response_layout": {
+      "encoder": "confirm_multi_group_mission_list",
       "fields": [
         {
           "name": "items",
@@ -333,9 +340,10 @@
         }
       ]
     },
-    "handler": "exchange-mission-rewards",
+    "handler": "progression::exchange_mission_rewards",
     "auth": true,
     "response_layout": {
+      "encoder": "exchange_mission_rewards",
       "fields": [
         {
           "name": "playerDataDelta",

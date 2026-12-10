@@ -1,6 +1,6 @@
 mod duel_round;
 mod exchange;
-mod http;
+pub(crate) mod http;
 pub(crate) use http::{process_invite, refresh_invites, send_invite};
 mod messages;
 mod multiplayer;
@@ -10,9 +10,7 @@ mod play;
 mod scene;
 mod wire;
 
-pub(crate) use http::{
-    dispatch as http_dispatch, download as http_download, Request as HttpRequest, BODY_LIMIT,
-};
+pub(crate) use http::{download as http_download, BODY_LIMIT};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;

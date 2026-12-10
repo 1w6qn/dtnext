@@ -4,8 +4,8 @@
 
 | 文件 | 维护内容 |
 | --- | --- |
-| [端点索引](../../contracts/endpoints.json) | 版本 2 的 `files` 将每个清单的相对路径映射到普通 POST 的默认网络处理模块 |
-| [各域端点](../../contracts/endpoints/) | 每个文件是端点数组，包含方法、路径、请求／响应类型、信封、鉴权、handler、body 与 response_layout。普通 POST 可用 `post_domain` 覆盖文件默认模块 |
+| [端点索引](../../contracts/endpoints.json) | 版本 3 的 `files` 数组列出各清单相对于索引的路径 |
+| [各域端点](../../contracts/endpoints/) | 每个文件是端点数组。`handler` 指定路由，`request`、`body` 和可选的 `input` 确定 POST 绑定的输入。端点同时声明鉴权、状态码、响应类型、信封和响应布局 |
 | `contracts/service-codes.json` | 客户端服务码与路径证据 |
 | `contracts/type-map.json` | 客户端路径与类型映射 |
 | `contracts/type-overrides.json` | 有人工证据的类型映射覆盖 |
@@ -26,13 +26,22 @@ pwsh -NoProfile -File scripts/contract.ps1
 
 ## 请求体与路由
 
-- 请求字段、别名、必填、类型和值域在 `body` 声明；不要在网络分发中另起一套不一致的解析。
-- `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定空体、null 与对象的处理；宽松模式也不是任意字节都接受。
+GET 的 `handler` 使用短横线名称，生成独立的 `ReadRoute`。每个 POST 的 `handler` 使用 `域::动作`，例如 `act25side::investigate`。生成器根据绑定名定位网络函数，由该函数把解析后的 `area_id` 交给活动的调查命令。[支线活动契约](../../contracts/endpoints/activity-side-stories.json) · [支线活动绑定](../../crates/dtnext-net/src/bindings/side_story.rs)
+
+| POST 端点的声明 | 绑定函数的第二个参数 |
+| --- | --- |
+| 声明 `request` 和 `body`，省略 `input` | 由 `body` 生成的 `request` 类型。字段、别名、必填、类型和值域由契约校验，解析失败返回 HTTP 400 |
+| `input` 为已有请求类型名 | 复用该类型的解析器。例如 `/act25side/battleStart` 使用 `DefaultStartBattleRequest` |
+| `input: "fallible"` | 端点自身请求类型的解析结果 `Result`，由绑定处理失败。例如 `/account/login` 在解析失败时以空 token 进入登录处理 |
+| `input: "object"` | 包含完整 JSON 对象的 `serde_json::Value`，保留领域使用的扩展字段 |
+| `input: "raw"` | 原始请求字节 `Bytes`。例如形艺特辑的 `saveDiyMagazineV2` 按 Content-Type 解码 JSON 或 multipart |
+| `input: "ignored"` | 单元值 `()`。接入层读完受大小限制的正文后，绑定直接执行动作，例如基建同步 |
+
+`body.mode` 的 `lenient`、`nullable-object`、`optional-object`、`strict-object` 决定请求解析器如何处理空体、null 和对象。`/user/` 的 `json-object` 直接按 JSON 对象解码，在同一次解析中保留原有的对象校验及 JSON 空白规则。绑定的第一个参数 `PostContext` 提供端点、服务器状态和请求元数据，正文按上表单独传入。[输入解析](../../crates/dtnext-contract/src/body.rs) · [分发生成器](../../tools/contract-gen/src/contract/render.rs)
+
 - 游戏 HTTP POST 的正文默认上限为 16 MiB，账号、支付、图库与诊断等入口沿用专用上限。正文须在 30 秒内读完。读取失败按请求错误处理，与契约允许的空体分别判定。
 - PC 2.8.01 的 /charRotation/setPresetRandom 使用 enabled 与 instId。开启只保存随机开关，预设轮换由客户端本地完成；关闭可固定到客户端当时展示的预设。没有旧版助理字段的预设不会改全局助理。
 - PC 2.8.01 的 `/social/setCardShowMedal` 接受有序 `medalBoardList`（每项 `type/customIndex/templateGroup`）；空列表清除展示。先校验整批，再提交玩家状态。旧客户端单套请求仍可用。自己的同步与增量使用 `type/customIndex/templateGroupId`；好友名片列表则下发展开后的自定义布局或模板勋章，保留旧版首项投影。
-- 普通 POST 的 `handler` 使用短横线名称。生成器按文件默认模块或端点的 `post_domain`，将该动作写入所属领域的枚举。网络模块须匹配本域的全部动作。例如经济清单中的支付端点指定 `payments`，路由表将创建订单记为 `PostRoute::Payments(handler::Payments::PayCreateOrder)`。[经济端点](../../contracts/endpoints/economy.json) · [生成的路由](../../crates/dtnext-contract/src/generated.rs) · [支付处理](../../crates/dtnext-net/src/server/handlers/payments.rs)
-- 已声明请求体且要求鉴权的玩家 POST 可以将 `handler` 写为 `模块::动作`。生成器将请求解析器与 `dtnext-net/src/bindings/` 下的同名函数静态配对。烟花委托、商店购买以及八个支线活动的 35 个端点使用这种绑定。例如 `act25side::investigate` 将请求中的 `area_id` 传入该活动的调查命令。[支线活动契约](../../contracts/endpoints/activity-side-stories.json) · [支线活动绑定](../../crates/dtnext-net/src/bindings/side_story.rs)
 - 客户端可能有动态活动路径和 multipart 请求。涉及这类端点时查看该客户端证据及当前网络处理，不能从 JSON 小请求类推。
 - 常驻回归的 `backflow.currentV2`、回归档位和私服领奖入口见[回归系统](../research/backflow.md)。
 - 刻俄柏的灰蕈迷境使用 `/activity/roguelike/*` 的六个局外端点和 `/roguelike/*` 的十三个局内端点。局外 DTO 见 PC 2.7.71 的 `Torappu.Activity.Act12D6`，局内 DTO、节点和战报字段核对 EN 4.0.02 原生客户端。每次 `chooseInitialRecruit` 领取一张开局券。旧战斗入口为 `battleStart`、`battleEnd`，结算使用登录令牌加密的战报，局内奖励随地图节点下发。现行 PC 客户端的集成战略作战入口使用 `/rlv2/*`。[限时活动架构](../design.md#限时活动)
@@ -71,11 +80,13 @@ match_close = false
 
 HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 200 判定业务成功，也不把所有拒绝统一改成同一种 result。以端点清单及错误／结果定义为准。
 
-响应编码按声明顺序拼装。调用方传入的原始 JSON 片段必须合法，空 delta 使用共用定义，避免重复手写信封。
+响应编码按 `response_layout.fields` 的声明顺序拼装。调用方传入的原始 JSON 片段必须合法，空 delta 使用共用定义。生成的编码函数默认以绑定名生成，例如 `act38side::complete_puzzle` 对应 `act38side_complete_puzzle_body`。绑定改名而已有调用方需要原函数名时，可用 `response_layout.encoder` 指定原名称的前缀，生成器会追加 `_body`。
 
 ## 修改一个端点
 
-先修改端点清单并重新生成。普通 POST 在所属网络模块处理新增的本域枚举项。玩家绑定在同名函数中将请求转换为领域操作，或通过 `PlayerUpdate::bind` 将命令交给对应的规则和回包函数。需要新增玩家操作时，在 `player_ops/<领域>.rs` 声明业务参数、返回类型和周期策略，通过分片句柄投递。普通写入提交实际变更分区，已付款订单的领取沿用支付收据事务。[领域操作](../../crates/dtnext-shard/src/player_ops) · [烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [玩家执行器](../design.md#玩家执行器)
+先修改端点清单并重新生成。新增 POST 时，在 `handler` 指定的模块实现同名异步函数，接收 `PostContext` 与所声明的输入，返回 HTTP 响应。首次使用新域时，在网络入口的 `bindings` 模块中导出该域。[网络绑定入口](../../crates/dtnext-net/src/server/handlers.rs)
+
+需要操作当前玩家时，用 `ctx.player()` 将领域操作投递到所属分片。新玩家操作在 `player_ops/<领域>.rs` 声明业务参数、返回类型和周期策略，也可通过 `PlayerUpdate::bind` 组合命令、规则与回包函数。普通写入提交实际变更分区，已付款订单的领取沿用支付收据事务。[领域操作](../../crates/dtnext-shard/src/player_ops) · [烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [玩家执行器](../design.md#玩家执行器)
 
 只改本轮涉及的字段和分支。已有报告可从[审计导航](../audit/README.md)定位，运行检查遵循 [AGENTS.md](../../AGENTS.md)。
 

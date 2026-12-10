@@ -24,8 +24,7 @@
         }
       ]
     },
-    "post_domain": "mail",
-    "handler": "get-meta-info-list",
+    "handler": "mail::get_meta_info_list",
     "auth": true
   },
   {
@@ -72,10 +71,10 @@
         }
       ]
     },
-    "post_domain": "mail",
-    "handler": "list-mail-box",
+    "handler": "mail::list_mail_box",
     "auth": true,
     "response_layout": {
+      "encoder": "list_mail_box",
       "fields": [
         {
           "name": "mail_list",
@@ -140,10 +139,10 @@
         }
       ]
     },
-    "post_domain": "mail",
-    "handler": "receive-all-mail",
+    "handler": "mail::receive_all_mail",
     "auth": true,
     "response_layout": {
+      "encoder": "receive_all_mail",
       "fields": [
         {
           "name": "items",
@@ -192,10 +191,10 @@
         }
       ]
     },
-    "post_domain": "mail",
-    "handler": "receive-mail",
+    "handler": "mail::receive_mail",
     "auth": true,
     "response_layout": {
+      "encoder": "receive_mail",
       "fields": [
         {
           "name": "result",
@@ -257,10 +256,10 @@
         }
       ]
     },
-    "post_domain": "mail",
-    "handler": "remove-all-received-mail",
+    "handler": "mail::remove_all_received_mail",
     "auth": true,
     "response_layout": {
+      "encoder": "remove_all_received_mail",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -295,9 +294,10 @@
         }
       ]
     },
-    "handler": "delete-friend",
+    "handler": "social::delete_friend",
     "auth": true,
     "response_layout": {
+      "encoder": "delete_friend",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -322,9 +322,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-friend-and-request-send-list",
+    "handler": "social::get_friend_and_request_send_list",
     "auth": true,
     "response_layout": {
+      "encoder": "get_friend_and_request_send_list",
       "fields": [
         {
           "name": "friends_list",
@@ -366,9 +367,10 @@
         }
       ]
     },
-    "handler": "get-friend-list",
+    "handler": "social::get_friend_list",
     "auth": true,
     "response_layout": {
+      "encoder": "get_friend_list",
       "fields": [
         {
           "name": "friends",
@@ -419,9 +421,10 @@
         }
       ]
     },
-    "handler": "get-friend-request-list",
+    "handler": "social::get_friend_request_list",
     "auth": true,
     "response_layout": {
+      "encoder": "get_friend_request_list",
       "fields": [
         {
           "name": "request_list",
@@ -454,7 +457,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
-    "handler": "get-name-card-with-status",
+    "handler": "social::get_name_card_with_status",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -471,6 +474,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "get_name_card_with_status",
       "fields": [
         {
           "name": "friend_status",
@@ -534,9 +538,10 @@
         }
       ]
     },
-    "handler": "get-sort-list-info",
+    "handler": "social::get_sort_list_info",
     "auth": true,
     "response_layout": {
+      "encoder": "get_sort_list_info",
       "fields": [
         {
           "name": "result",
@@ -590,9 +595,10 @@
         }
       ]
     },
-    "handler": "process-friend-request",
+    "handler": "social::process_friend_request",
     "auth": true,
     "response_layout": {
+      "encoder": "process_friend_request",
       "fields": [
         {
           "name": "result",
@@ -621,9 +627,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "receive-social-point",
+    "handler": "social::receive_social_point",
     "auth": true,
     "response_layout": {
+      "encoder": "receive_social_point",
       "fields": [
         {
           "name": "reward",
@@ -661,9 +668,10 @@
         }
       ]
     },
-    "handler": "search-player",
+    "handler": "social::search_player",
     "auth": true,
     "response_layout": {
+      "encoder": "search_player",
       "fields": [
         {
           "name": "players",
@@ -715,9 +723,10 @@
         }
       ]
     },
-    "handler": "send-friend-request",
+    "handler": "social::send_friend_request",
     "auth": true,
     "response_layout": {
+      "encoder": "send_friend_request",
       "fields": [
         {
           "name": "result",
@@ -756,9 +765,10 @@
         }
       ]
     },
-    "handler": "set-assist-char-list",
+    "handler": "social::set_assist_char_list",
     "auth": true,
     "response_layout": {
+      "encoder": "set_assist_char_list",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -819,9 +829,10 @@
         }
       ]
     },
-    "handler": "set-card-show-medal",
+    "handler": "social::set_card_show_medal",
     "auth": true,
     "response_layout": {
+      "encoder": "set_card_show_medal",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -865,9 +876,10 @@
         }
       ]
     },
-    "handler": "set-friend-alias",
+    "handler": "social::set_friend_alias",
     "auth": true,
     "response_layout": {
+      "encoder": "set_friend_alias",
       "fields": [
         {
           "name": "result",
@@ -906,9 +918,10 @@
         }
       ]
     },
-    "handler": "set-star-friend-list",
+    "handler": "social::set_star_friend_list",
     "auth": true,
     "response_layout": {
+      "encoder": "set_star_friend_list",
       "fields": [
         {
           "name": "result",

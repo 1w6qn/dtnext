@@ -1,59 +1,68 @@
 //! 契约路由的静态分发；各业务模块负责请求与响应。
 
 use super::*;
-use crate::bindings::{self, PlayerContext};
-use dtnext_contract::BoundHandler;
+use crate::bindings::{PlayerContext, PlayerResponse};
 
 pub(super) mod account;
-mod base_routes;
-mod combat;
+pub(super) mod battle_support;
 mod challenge_modes;
+mod combat;
 mod crisis;
-mod economy;
 mod event_routes;
-mod expeditions;
-mod mail;
-mod multiplayer_routes;
 mod operators;
 mod payments;
 mod profile;
 mod progression;
-mod tower;
 pub(super) mod read_routes;
-pub(super) mod battle_support;
+mod sdk;
+mod tower;
 
-pub(super) struct PostContext<'a> {
-    pub(super) endpoint: &'static dtnext_contract::Endpoint,
-    pub(super) path: &'static str,
-    pub(super) clock: Clock,
-    pub(super) state: Arc<ServerState>,
-    pub(super) uid: String,
-    pub(super) body: Bytes,
-    pub(super) accept_gzip: bool,
-    pub(super) content_type: String,
-    pub(super) origin: String,
-    pub(super) host: &'a str,
-    pub(super) external_headers: Option<hyper::HeaderMap>,
-    pub(super) pixel_reviewer: bool,
-    pub(super) loginout_secret: Option<hyper::header::HeaderValue>,
+pub(crate) struct PostContext<'a> {
+    pub(crate) endpoint: &'static dtnext_contract::Endpoint,
+    pub(crate) clock: Clock,
+    pub(crate) state: Arc<ServerState>,
+    pub(crate) uid: String,
+    pub(crate) accept_gzip: bool,
+    pub(crate) content_type: String,
+    pub(crate) origin: String,
+    pub(crate) host: &'a str,
+    pub(crate) external_headers: Option<hyper::HeaderMap>,
+    pub(crate) pixel_reviewer: bool,
+    pub(crate) loginout_secret: Option<hyper::header::HeaderValue>,
 }
 
-pub(super) async fn dispatch(
-    post: PostRoute,
-    ctx: PostContext<'_>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    dtnext_contract::dispatch_post!(post, self, ctx)
+impl PostContext<'_> {
+    pub(crate) fn player(&self) -> PlayerContext<'_> {
+        PlayerContext {
+            shard: self.state.handle_for(&self.uid),
+            uid: &self.uid,
+            now: self.clock.server_time_seconds(),
+            status: self.endpoint.status,
+        }
+    }
 }
 
-async fn bound(
-    binding: BoundHandler,
-    ctx: PostContext<'_>,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let player = PlayerContext {
-        shard: ctx.state.handle_for(&ctx.uid),
-        uid: &ctx.uid,
-        now: ctx.clock.server_time_seconds(),
-        status: ctx.endpoint.status,
+mod bindings {
+    pub(super) use super::{
+        account, challenge_modes, combat, crisis, event_routes, operators, payments, profile,
+        progression, sdk, tower,
     };
-    Ok(dtnext_contract::dispatch_bound!(binding, bindings, player, &ctx.body, bad_request))
+    pub(super) use crate::bindings::{
+        act25side, act27side, act29side, act35side, act38side, act42side, act44side, act45side,
+        act54side, gacha, inventory, mail, recruit, shop, template_shop,
+    };
+    pub(super) use crate::server::activities::{
+        act_dp, act3d0, act12d6, act12side, act13side, act17side, act20side, act21side, act24side,
+        act42d0, act46side, arcade, arkodc, fifth_anniv, firework_workshop, halfidle, mainline_bp,
+        missions as activity_missions, story_collection_legacy,
+    };
+    pub(super) use crate::server::game_modes::{boss_rush, rlv2, sandbox_v2, sandbox_v3};
+    pub(super) use crate::server::multiplayer::{
+        autochess, autochess_verify1, enemy_duel, football, interlock, invite, multiplay,
+        multiplay_v3, multiplay_verify2, team_quest,
+    };
+    pub(super) use crate::server::{building, social};
+    pub(super) use crate::{arkhub::http as arkhub, gallery};
 }
+
+dtnext_contract::define_post_dispatch!(bindings, PostContext, Bytes, PlayerResponse, bad_request);

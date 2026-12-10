@@ -1,80 +1,54 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::Response;
-
-use dtnext_contract::{request, handler::Progression as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::PostContext;
+use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::{
     ActivityMissionClaim, ClaimCollectionRewards, ConfirmActivityMission,
 };
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
-
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let (activity_id, claim) = match handler {
-        Handler::ActivityConfirmMission => {
-            let Ok(request) = request::ActivityConfirmMissionRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (
-                request.activity_id,
-                ActivityMissionClaim::Single(request.mission_id),
-            )
-        }
-        Handler::ActivityConfirmMissionGroup => {
-            let Ok(request) = request::ActivityConfirmMissionGroupRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (
-                request.activity_id,
-                ActivityMissionClaim::Group(request.group_id),
-            )
-        }
-        Handler::ActivityConfirmMissionList => {
-            let Ok(request) = request::ActivityMissionCheckRequest::parse(body) else {
-                return Ok(bad_request());
-            };
-            (
-                request.activity_id,
-                ActivityMissionClaim::List(request.mission_ids),
-            )
-        }
-        _ => unreachable!("non-activity-mission handler {handler:?}"),
-    };
-    let now = clock.server_time_seconds();
-    let reply = send_to_shard(state, uid, now, ConfirmActivityMission {
-        activity_id,
-        claim,
-    })
-    .await;
-    Ok(shard_reply(reply, status))
+pub(crate) async fn confirm_mission(
+    ctx: PostContext<'_>,
+    req: request::ActivityConfirmMissionRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(ConfirmActivityMission {
+            activity_id: req.activity_id,
+            claim: ActivityMissionClaim::Single(req.mission_id),
+        })
+        .await
 }
 
-pub(in crate::server) async fn claim_collection_rewards(
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let Ok(request) = request::ActivityGetCollectionRewardRequest::parse(body) else {
-        return Ok(bad_request());
-    };
-    let now = clock.server_time_seconds();
-    let reply = send_to_shard(state, uid, now, ClaimCollectionRewards {
-        activity_id: request.activity_id,
-        index: request.index,
-    })
-    .await;
-    Ok(shard_reply(reply, status))
+pub(crate) async fn confirm_mission_group(
+    ctx: PostContext<'_>,
+    req: request::ActivityConfirmMissionGroupRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(ConfirmActivityMission {
+            activity_id: req.activity_id,
+            claim: ActivityMissionClaim::Group(req.group_id),
+        })
+        .await
+}
+
+pub(crate) async fn confirm_mission_list(
+    ctx: PostContext<'_>,
+    req: request::ActivityMissionCheckRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(ConfirmActivityMission {
+            activity_id: req.activity_id,
+            claim: ActivityMissionClaim::List(req.mission_ids),
+        })
+        .await
+}
+
+pub(crate) async fn get_collection_reward(
+    ctx: PostContext<'_>,
+    req: request::ActivityGetCollectionRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(ClaimCollectionRewards {
+            activity_id: req.activity_id,
+            index: req.index,
+        })
+        .await
 }

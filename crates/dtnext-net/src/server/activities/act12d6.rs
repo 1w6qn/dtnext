@@ -1,186 +1,241 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use dtnext_contract::{request, handler::EventRoutes as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, PostContext};
+use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::{Act12D6, Act12D6Command};
-use http_body_util::Full;
-use hyper::Response;
 use serde_json::Value;
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
+pub(crate) async fn create_game(
+    ctx: PostContext<'_>,
+    req: request::Act12D6CreateGameRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: req.activity_id,
+            command: Act12D6Command::Create { mode: req.mode },
+        })
+        .await
+}
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    macro_rules! parse {
-        ($request:ident) => {{
-            let Ok(parsed) = request::$request::parse(body) else {
-                return Ok(bad_request());
-            };
-            parsed
-        }};
-    }
+pub(crate) async fn give_up_game(
+    ctx: PostContext<'_>,
+    req: request::Act12D6GiveUpGameRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Act12D6 { activity_id: req.activity_id, command: Act12D6Command::GiveUp }).await
+}
 
-    let (activity_id, command) = match handler {
-        Handler::Act12d6CreateGame => {
-            let req = parse!(Act12D6CreateGameRequest);
-            (
-                Some(req.activity_id),
-                Act12D6Command::Create { mode: req.mode },
-            )
-        }
-        Handler::Act12d6GiveUpGame => {
-            let req = parse!(Act12D6GiveUpGameRequest);
-            (Some(req.activity_id), Act12D6Command::GiveUp)
-        }
-        Handler::Act12d6FinishGame => {
-            let req = parse!(Act12D6FinishGameRequest);
-            (Some(req.activity_id), Act12D6Command::Finish)
-        }
-        Handler::Act12d6UpgradeOutBuff => {
-            let req = parse!(Act12D6UpgradeOutBuffRequest);
-            (
-                Some(req.activity_id),
-                Act12D6Command::Upgrade {
-                    buff_id: req.buff_id,
-                },
-            )
-        }
-        Handler::Act12d6MilestoneReward => {
-            let req = parse!(Act12D6MileStoneRewardRequest);
-            (
-                Some(req.activity_id),
-                Act12D6Command::Claim {
-                    milestone_id: req.mid,
-                },
-            )
-        }
-        Handler::Act12d6MilestoneRewardTryBest => {
-            let req = parse!(Act12D6MileStoneRewardTryBestRequest);
-            (Some(req.activity_id), Act12D6Command::ClaimAll)
-        }
-        Handler::Act12d6ChooseInitialRelic => (
-            None,
-            Act12D6Command::ChooseInitialRelic {
-                select: parse!(RoguelikeSelectInitialRelicRequest).select,
-            },
-        ),
-        Handler::Act12d6ChooseInitialScene => (
-            None,
-            Act12D6Command::ChooseInitialScene {
-                choice_id: parse!(RoguelikeSelectInitialChoiceRequest).choice_id,
-            },
-        ),
-        Handler::Act12d6ChooseInitialRecruit => (
-            None,
-            Act12D6Command::ChooseInitialRecruit {
-                select: parse!(RoguelikeSelectInitialRecruitRequest).select,
-            },
-        ),
-        Handler::Act12d6MoveTo => {
-            let req = parse!(RoguelikeMoveToRequest);
-            let Some((x, y)) = node_position(&req.to) else {
-                return Ok(bad_request());
-            };
-            (None, Act12D6Command::MoveTo { x, y })
-        }
-        Handler::Act12d6FinishNode => {
-            parse!(RoguelikeFinishNodeRequest);
-            (None, Act12D6Command::FinishNode)
-        }
-        Handler::Act12d6BuyGoods => (
-            None,
-            Act12D6Command::BuyGoods {
-                select: parse!(RoguelikeBuyGoodsRequest).select,
-            },
-        ),
-        Handler::Act12d6SelectReward => {
-            let req = parse!(RoguelikeSelectRewardRequest);
-            if !req.select.is_array() {
-                return Ok(bad_request());
-            }
-            (None, Act12D6Command::SelectReward { select: req.select })
-        }
-        Handler::Act12d6SelectChoice => (
-            None,
-            Act12D6Command::SelectChoice {
-                choice: parse!(RoguelikeSelectChoiceRequest).choice,
-            },
-        ),
-        Handler::Act12d6ActivateTicket => (
-            None,
-            Act12D6Command::ActivateTicket {
-                ticket_index: parse!(RoguelikeActivateTicketRequest).ticket_index,
-            },
-        ),
-        Handler::Act12d6RecruitChar => {
-            let req = parse!(RoguelikeRecruitCharRequest);
-            (
-                None,
-                Act12D6Command::RecruitChar {
-                    ticket_index: req.ticket_index,
-                    inst_id: req.inst_id,
-                },
-            )
-        }
-        Handler::Act12d6UpgradeChar => {
-            let req = parse!(RoguelikeUpgradeCharRequest);
-            (
-                None,
-                Act12D6Command::UpgradeChar {
-                    ticket_index: req.ticket_index,
-                    inst_id: req.inst_id,
-                },
-            )
-        }
-        Handler::Act12d6BattleStart => {
-            let req = parse!(RoguelikeStartBattleRequest);
-            let (Some((x, y)), Some(stage_id)) = (node_position(&req.to), req.stage_id) else {
-                return Ok(bad_request());
-            };
-            if !req.squad.is_null() && !req.squad.is_object() {
-                return Ok(bad_request());
-            }
-            (
-                None,
-                Act12D6Command::BattleStart {
-                    x,
-                    y,
-                    stage_id,
-                    squad: req.squad,
-                },
-            )
-        }
-        Handler::Act12d6BattleEnd => {
-            let req = parse!(RoguelikeFinishBattleRequest);
-            if !req.battle_data.is_object() {
-                return Ok(bad_request());
-            }
-            (
-                None,
-                Act12D6Command::BattleEnd {
-                    data: req.data,
-                    battle_data: req.battle_data,
-                    battle_log: req.battle_log,
-                },
-            )
-        }
-        _ => unreachable!("non-ACT12D6 handler {handler:?}"),
+pub(crate) async fn finish_game(
+    ctx: PostContext<'_>,
+    req: request::Act12D6FinishGameRequest,
+) -> PlayerResponse {
+    ctx.player().execute(Act12D6 { activity_id: req.activity_id, command: Act12D6Command::Finish }).await
+}
+
+pub(crate) async fn upgrade_out_buff(
+    ctx: PostContext<'_>,
+    req: request::Act12D6UpgradeOutBuffRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: req.activity_id,
+            command: Act12D6Command::Upgrade { buff_id: req.buff_id },
+        })
+        .await
+}
+
+pub(crate) async fn milestone_reward(
+    ctx: PostContext<'_>,
+    req: request::Act12D6MileStoneRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: req.activity_id,
+            command: Act12D6Command::Claim { milestone_id: req.mid },
+        })
+        .await
+}
+
+pub(crate) async fn milestone_reward_try_best(
+    ctx: PostContext<'_>,
+    req: request::Act12D6MileStoneRewardTryBestRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 { activity_id: req.activity_id, command: Act12D6Command::ClaimAll })
+        .await
+}
+
+pub(crate) async fn choose_initial_relic(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeSelectInitialRelicRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::ChooseInitialRelic { select: req.select },
+        })
+        .await
+}
+
+pub(crate) async fn choose_initial_scene(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeSelectInitialChoiceRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::ChooseInitialScene { choice_id: req.choice_id },
+        })
+        .await
+}
+
+pub(crate) async fn choose_initial_recruit(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeSelectInitialRecruitRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::ChooseInitialRecruit { select: req.select },
+        })
+        .await
+}
+
+pub(crate) async fn move_to(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeMoveToRequest,
+) -> PlayerResponse {
+    let Some((x, y)) = node_position(&req.to) else {
+        return bad_request();
     };
+    ctx.player()
+        .execute(Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::MoveTo { x, y } })
+        .await
+}
 
-    let out = send_to_shard(state, uid, clock.server_time_seconds(), Act12D6 {
-        activity_id: activity_id.unwrap_or_else(|| "act12d6".to_owned()),
-        command,
-    })
-    .await;
-    Ok(shard_reply(out, status))
+pub(crate) async fn finish_node(
+    ctx: PostContext<'_>,
+    _: request::RoguelikeFinishNodeRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::FinishNode })
+        .await
+}
+
+pub(crate) async fn buy_goods(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeBuyGoodsRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::BuyGoods { select: req.select },
+        })
+        .await
+}
+
+pub(crate) async fn select_reward(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeSelectRewardRequest,
+) -> PlayerResponse {
+    if !req.select.is_array() {
+        return bad_request();
+    }
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::SelectReward { select: req.select },
+        })
+        .await
+}
+
+pub(crate) async fn select_choice(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeSelectChoiceRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::SelectChoice { choice: req.choice },
+        })
+        .await
+}
+
+pub(crate) async fn activate_ticket(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeActivateTicketRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::ActivateTicket { ticket_index: req.ticket_index },
+        })
+        .await
+}
+
+pub(crate) async fn recruit_char(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeRecruitCharRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::RecruitChar {
+                ticket_index: req.ticket_index,
+                inst_id: req.inst_id,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn upgrade_char(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeUpgradeCharRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::UpgradeChar {
+                ticket_index: req.ticket_index,
+                inst_id: req.inst_id,
+            },
+        })
+        .await
+}
+
+pub(crate) async fn battle_start(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeStartBattleRequest,
+) -> PlayerResponse {
+    let (Some((x, y)), Some(stage_id)) = (node_position(&req.to), req.stage_id) else {
+        return bad_request();
+    };
+    if !req.squad.is_null() && !req.squad.is_object() {
+        return bad_request();
+    }
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::BattleStart { x, y, stage_id, squad: req.squad },
+        })
+        .await
+}
+
+pub(crate) async fn battle_end(
+    ctx: PostContext<'_>,
+    req: request::RoguelikeFinishBattleRequest,
+) -> PlayerResponse {
+    if !req.battle_data.is_object() {
+        return bad_request();
+    }
+    ctx.player()
+        .execute(Act12D6 {
+            activity_id: "act12d6".to_owned(),
+            command: Act12D6Command::BattleEnd {
+                data: req.data,
+                battle_data: req.battle_data,
+                battle_log: req.battle_log,
+            },
+        })
+        .await
 }
 
 fn node_position(to: &Value) -> Option<(i64, i64)> {

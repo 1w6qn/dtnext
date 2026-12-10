@@ -42,9 +42,10 @@
         }
       ]
     },
-    "handler": "accelerate-order",
+    "handler": "building::accelerate_order",
     "auth": true,
     "response_layout": {
+      "encoder": "accelerate_order",
       "fields": [
         {
           "name": "result",
@@ -92,9 +93,10 @@
         }
       ]
     },
-    "handler": "accelerate-solution",
+    "handler": "building::accelerate_solution",
     "auth": true,
     "response_layout": {
+      "encoder": "accelerate_solution",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -139,9 +141,10 @@
         }
       ]
     },
-    "handler": "add-preset-queue",
+    "handler": "building::add_preset_queue",
     "auth": true,
     "response_layout": {
+      "encoder": "add_preset_queue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -182,9 +185,10 @@
         }
       ]
     },
-    "handler": "assign-char",
+    "handler": "building::assign_char",
     "auth": true,
     "response_layout": {
+      "encoder": "assign_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -230,9 +234,10 @@
         }
       ]
     },
-    "handler": "batch-change-work-char",
+    "handler": "building::batch_change_work_char",
     "auth": true,
     "response_layout": {
+      "encoder": "batch_change_work_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -274,9 +279,10 @@
         }
       ]
     },
-    "handler": "batch-rest-char",
+    "handler": "building::batch_rest_char",
     "auth": true,
     "response_layout": {
+      "encoder": "batch_rest_char",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -302,7 +308,7 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "boost-recycle-room",
+    "handler": "building::boost_recycle_room",
     "auth": true,
     "body": {
       "mode": "strict-object",
@@ -326,6 +332,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "boost_recycle_room",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -366,9 +373,10 @@
         }
       ]
     },
-    "handler": "build-room",
+    "handler": "building::build_room",
     "auth": true,
     "response_layout": {
+      "encoder": "build_room",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -420,9 +428,10 @@
         }
       ]
     },
-    "handler": "buy-labor",
+    "handler": "building::buy_labor",
     "auth": true,
     "response_layout": {
+      "encoder": "buy_labor",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -459,9 +468,10 @@
         }
       ]
     },
-    "handler": "change-bgm",
+    "handler": "building::change_bgm",
     "auth": true,
     "response_layout": {
+      "encoder": "change_bgm",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -505,9 +515,10 @@
         }
       ]
     },
-    "handler": "change-diy-solution",
+    "handler": "building::change_diy_solution",
     "auth": true,
     "response_layout": {
+      "encoder": "change_diy_solution",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -556,9 +567,10 @@
         }
       ]
     },
-    "handler": "change-manufacture-solution",
+    "handler": "building::change_manufacture_solution",
     "auth": true,
     "response_layout": {
+      "encoder": "change_manufacture_solution",
       "fields": [
         {
           "name": "change",
@@ -625,9 +637,10 @@
         }
       ]
     },
-    "handler": "change-preset-name",
+    "handler": "building::change_preset_name",
     "auth": true,
     "response_layout": {
+      "encoder": "change_preset_name",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -689,9 +702,10 @@
         }
       ]
     },
-    "handler": "change-sale-solution",
+    "handler": "building::change_sale_solution",
     "auth": true,
     "response_layout": {
+      "encoder": "change_sale_solution",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -734,9 +748,10 @@
         }
       ]
     },
-    "handler": "change-strategy",
+    "handler": "building::change_strategy",
     "auth": true,
     "response_layout": {
+      "encoder": "change_strategy",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -770,9 +785,10 @@
         }
       ]
     },
-    "handler": "clean-room-slot",
+    "handler": "building::clean_room_slot",
     "auth": true,
     "response_layout": {
+      "encoder": "clean_room_slot",
       "fields": [
         {
           "name": "result",
@@ -817,9 +833,10 @@
         }
       ]
     },
-    "handler": "complete-upgrade-room",
+    "handler": "building::complete_upgrade_room",
     "auth": true,
     "response_layout": {
+      "encoder": "complete_upgrade_room",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -844,9 +861,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "complete-upgrade-specialization",
+    "handler": "building::complete_upgrade_specialization",
     "auth": true,
     "response_layout": {
+      "encoder": "complete_upgrade_specialization",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -871,9 +889,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "confirm-message-board-reward",
+    "handler": "building::confirm_message_board_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "confirm_message_board_reward",
       "fields": [
         {
           "name": "reward",
@@ -911,9 +930,10 @@
         }
       ]
     },
-    "handler": "confirm-private-dorm-intimacy",
+    "handler": "building::confirm_private_dorm_intimacy",
     "auth": true,
     "response_layout": {
+      "encoder": "confirm_private_dorm_intimacy",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -954,9 +974,10 @@
         }
       ]
     },
-    "handler": "degrade-room",
+    "handler": "building::degrade_room",
     "auth": true,
     "response_layout": {
+      "encoder": "degrade_room",
       "fields": [
         {
           "name": "payback",
@@ -1003,9 +1024,10 @@
         }
       ]
     },
-    "handler": "delete-order",
+    "handler": "building::delete_order",
     "auth": true,
     "response_layout": {
+      "encoder": "delete_order",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1048,9 +1070,10 @@
         }
       ]
     },
-    "handler": "delete-own-clue",
+    "handler": "building::delete_own_clue",
     "auth": true,
     "response_layout": {
+      "encoder": "delete_own_clue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1094,9 +1117,10 @@
         }
       ]
     },
-    "handler": "delete-preset-queue",
+    "handler": "building::delete_preset_queue",
     "auth": true,
     "response_layout": {
+      "encoder": "delete_preset_queue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1139,9 +1163,10 @@
         }
       ]
     },
-    "handler": "delete-receive-clue",
+    "handler": "building::delete_receive_clue",
     "auth": true,
     "response_layout": {
+      "encoder": "delete_receive_clue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1175,9 +1200,10 @@
         }
       ]
     },
-    "handler": "delivery-batch-order",
+    "handler": "building::delivery_batch_order",
     "auth": true,
     "response_layout": {
+      "encoder": "delivery_batch_order",
       "fields": [
         {
           "name": "delivered",
@@ -1224,9 +1250,10 @@
         }
       ]
     },
-    "handler": "delivery-order",
+    "handler": "building::delivery_order",
     "auth": true,
     "response_layout": {
+      "encoder": "delivery_order",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1280,9 +1307,10 @@
         }
       ]
     },
-    "handler": "edit-lock-queue",
+    "handler": "building::edit_lock_queue",
     "auth": true,
     "response_layout": {
+      "encoder": "edit_lock_queue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1336,9 +1364,10 @@
         }
       ]
     },
-    "handler": "edit-preset-queue",
+    "handler": "building::edit_preset_queue",
     "auth": true,
     "response_layout": {
+      "encoder": "edit_preset_queue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1362,9 +1391,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "gain-all-intimacy",
+    "handler": "building::gain_all_intimacy",
     "auth": true,
     "response_layout": {
+      "encoder": "gain_all_intimacy",
       "fields": [
         {
           "name": "normal",
@@ -1418,9 +1448,10 @@
         }
       ]
     },
-    "handler": "gain-assist-intimacy",
+    "handler": "building::gain_assist_intimacy",
     "auth": true,
     "response_layout": {
+      "encoder": "gain_assist_intimacy",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1460,9 +1491,10 @@
         }
       ]
     },
-    "handler": "gain-intimacy",
+    "handler": "building::gain_intimacy",
     "auth": true,
     "response_layout": {
+      "encoder": "gain_intimacy",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1487,9 +1519,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-assist-report",
+    "handler": "building::get_assist_report",
     "auth": true,
     "response_layout": {
+      "encoder": "get_assist_report",
       "fields": [
         {
           "name": "reports",
@@ -1518,9 +1551,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-clue-box",
+    "handler": "building::get_clue_box",
     "auth": true,
     "response_layout": {
+      "encoder": "get_clue_box",
       "fields": [
         {
           "name": "clue_box",
@@ -1550,9 +1584,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-clue-friend-list",
+    "handler": "social::get_clue_friend_list",
     "auth": true,
     "response_layout": {
+      "encoder": "get_clue_friend_list",
       "fields": [
         {
           "name": "result",
@@ -1581,9 +1616,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-daily-clue",
+    "handler": "building::get_daily_clue",
     "auth": true,
     "response_layout": {
+      "encoder": "get_daily_clue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1608,9 +1644,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-info-share-reward",
+    "handler": "social::get_info_share_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "get_info_share_reward",
       "fields": [
         {
           "name": "list",
@@ -1640,9 +1677,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-info-share-visitors-num",
+    "handler": "social::get_info_share_visitors_num",
     "auth": true,
     "response_layout": {
+      "encoder": "get_info_share_visitors_num",
       "fields": [
         {
           "name": "num",
@@ -1672,9 +1710,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-meetingroom-reward",
+    "handler": "building::get_meetingroom_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "get_meetingroom_reward",
       "fields": [
         {
           "name": "rewards",
@@ -1722,9 +1761,10 @@
         }
       ]
     },
-    "handler": "get-message-board-content",
+    "handler": "building::get_message_board_content",
     "auth": true,
     "response_layout": {
+      "encoder": "get_message_board_content",
       "fields": [
         {
           "name": "this_week_visitors",
@@ -1803,9 +1843,10 @@
         }
       ]
     },
-    "handler": "get-others-message-board-content",
+    "handler": "building::get_others_message_board_content",
     "auth": true,
     "response_layout": {
+      "encoder": "get_others_message_board_content",
       "fields": [
         {
           "name": "this_week_visitors",
@@ -1835,9 +1876,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "get-recent-visitors",
+    "handler": "social::get_recent_visitors",
     "auth": true,
     "response_layout": {
+      "encoder": "get_recent_visitors",
       "fields": [
         {
           "name": "visitors",
@@ -1876,9 +1918,10 @@
         }
       ]
     },
-    "handler": "get-thumbnail-url",
+    "handler": "building::get_thumbnail_url",
     "auth": true,
     "response_layout": {
+      "encoder": "get_thumbnail_url",
       "fields": [
         {
           "name": "url",
@@ -1925,9 +1968,10 @@
         }
       ]
     },
-    "handler": "put-clue-to-the-board",
+    "handler": "building::put_clue_to_the_board",
     "auth": true,
     "response_layout": {
+      "encoder": "put_clue_to_the_board",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1952,9 +1996,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "put-clue-to-the-board-auto",
+    "handler": "building::put_clue_to_the_board_auto",
     "auth": true,
     "response_layout": {
+      "encoder": "put_clue_to_the_board_auto",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1997,9 +2042,10 @@
         }
       ]
     },
-    "handler": "receive-clue-to-stock",
+    "handler": "building::receive_clue_to_stock",
     "auth": true,
     "response_layout": {
+      "encoder": "receive_clue_to_stock",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2070,9 +2116,10 @@
         }
       ]
     },
-    "handler": "save-diy-preset-solution",
+    "handler": "building::save_diy_preset_solution",
     "auth": true,
     "response_layout": {
+      "encoder": "save_diy_preset_solution",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2124,9 +2171,10 @@
         }
       ]
     },
-    "handler": "send-clue",
+    "handler": "social::send_clue",
     "auth": true,
     "response_layout": {
+      "encoder": "send_clue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2151,9 +2199,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "send-clue-auto",
+    "handler": "social::send_clue_auto",
     "auth": true,
     "response_layout": {
+      "encoder": "send_clue_auto",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2197,9 +2246,10 @@
         }
       ]
     },
-    "handler": "send-emoji",
+    "handler": "social::send_emoji",
     "auth": true,
     "response_layout": {
+      "encoder": "send_emoji",
       "fields": [
         {
           "name": "next_ts",
@@ -2245,9 +2295,10 @@
         }
       ]
     },
-    "handler": "set-building-assist",
+    "handler": "building::set_building_assist",
     "auth": true,
     "response_layout": {
+      "encoder": "set_building_assist",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2299,9 +2350,10 @@
         }
       ]
     },
-    "handler": "set-private-dorm-owner",
+    "handler": "building::set_private_dorm_owner",
     "auth": true,
     "response_layout": {
+      "encoder": "set_private_dorm_owner",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2342,9 +2394,10 @@
         }
       ]
     },
-    "handler": "settle-manufacture",
+    "handler": "building::settle_manufacture",
     "auth": true,
     "response_layout": {
+      "encoder": "settle_manufacture",
       "fields": [
         {
           "name": "supplement",
@@ -2368,7 +2421,7 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "settle-recycle-room",
+    "handler": "building::settle_recycle_room",
     "auth": true,
     "body": {
       "mode": "strict-object",
@@ -2384,6 +2437,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "settle_recycle_room",
       "fields": [
         {
           "name": "rewards",
@@ -2421,9 +2475,10 @@
         }
       ]
     },
-    "handler": "settle-sale",
+    "handler": "building::settle_sale",
     "auth": true,
     "response_layout": {
+      "encoder": "settle_sale",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2448,9 +2503,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "start-info-share",
+    "handler": "social::start_info_share",
     "auth": true,
     "response_layout": {
+      "encoder": "start_info_share",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2470,7 +2526,7 @@
     "status": 200,
     "state": "implemented",
     "source": "traffic-top",
-    "handler": "building-sync",
+    "handler": "building::sync",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2483,7 +2539,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "service": "building/takeClueFromBoard",
@@ -2510,9 +2567,10 @@
         }
       ]
     },
-    "handler": "take-clue-from-board",
+    "handler": "building::take_clue_from_board",
     "auth": true,
     "response_layout": {
+      "encoder": "take_clue_from_board",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2537,9 +2595,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "upgrade-diy-level",
+    "handler": "building::upgrade_diy_level",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_diy_level",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2580,9 +2639,10 @@
         }
       ]
     },
-    "handler": "upgrade-room",
+    "handler": "building::upgrade_room",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_room",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2635,9 +2695,10 @@
         }
       ]
     },
-    "handler": "upgrade-specialization",
+    "handler": "building::upgrade_specialization",
     "auth": true,
     "response_layout": {
+      "encoder": "upgrade_specialization",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2681,9 +2742,10 @@
         }
       ]
     },
-    "handler": "use-one-preset-queue",
+    "handler": "building::use_one_preset_queue",
     "auth": true,
     "response_layout": {
+      "encoder": "use_one_preset_queue",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2718,9 +2780,10 @@
         }
       ]
     },
-    "handler": "visit-building",
+    "handler": "social::visit_building",
     "auth": true,
     "response_layout": {
+      "encoder": "visit_building",
       "fields": [
         {
           "name": "snapshot",
@@ -2783,9 +2846,10 @@
         }
       ]
     },
-    "handler": "workshop-decomposition",
+    "handler": "building::workshop_decomposition",
     "auth": true,
     "response_layout": {
+      "encoder": "workshop_decomposition",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -2826,9 +2890,10 @@
         }
       ]
     },
-    "handler": "workshop-synthesis",
+    "handler": "building::workshop_synthesis",
     "auth": true,
     "response_layout": {
+      "encoder": "workshop_synthesis",
       "fields": [
         {
           "name": "results",

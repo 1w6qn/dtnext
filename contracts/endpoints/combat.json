@@ -52,9 +52,10 @@
         }
       ]
     },
-    "handler": "campaign-v2-battle-finish",
+    "handler": "combat::campaign_v2_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "campaign_v2_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -244,9 +245,10 @@
         }
       ]
     },
-    "handler": "campaign-v2-battle-start",
+    "handler": "combat::campaign_v2_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "campaign_v2_battle_start",
       "fields": [
         {
           "name": "result",
@@ -333,9 +335,10 @@
         }
       ]
     },
-    "handler": "battle-sweep",
+    "handler": "combat::battle_sweep",
     "auth": true,
     "response_layout": {
+      "encoder": "battle_sweep",
       "fields": [
         {
           "name": "result",
@@ -447,10 +450,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "get-break-reward",
+    "handler": "progression::get_break_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "get_break_reward",
       "fields": [
         {
           "name": "fee_add",
@@ -495,10 +498,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "get-ex-mission-reward",
+    "handler": "progression::get_ex_mission_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "get_ex_mission_reward",
       "fields": [
         {
           "name": "fee_add",
@@ -550,8 +553,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-archive-claim",
+    "handler": "fifth_anniv::archive_claim",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -595,8 +597,7 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "fifth-anniv-archive-enter",
+    "handler": "fifth_anniv::archive_enter",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -640,9 +641,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "mainline-clue-rewards",
+    "handler": "progression::mainline_clue_rewards",
     "response_layout": {
+      "encoder": "mainline_clue_rewards",
       "fields": [
         {
           "name": "items",
@@ -682,9 +683,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "mainline-clue-read",
+    "handler": "progression::mainline_clue_read",
     "response_layout": {
+      "encoder": "mainline_clue_read",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -720,9 +721,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "mainline-clue-unlock",
+    "handler": "progression::mainline_clue_unlock",
     "response_layout": {
+      "encoder": "mainline_clue_unlock",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -765,9 +766,10 @@
         }
       ]
     },
-    "handler": "quest-battle-continue",
+    "handler": "combat::quest_battle_continue",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_battle_continue",
       "fields": [
         {
           "name": "result",
@@ -844,9 +846,10 @@
         }
       ]
     },
-    "handler": "quest-battle-finish",
+    "handler": "combat::quest_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -1066,9 +1069,10 @@
         }
       ]
     },
-    "handler": "quest-battle-start",
+    "handler": "combat::quest_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_battle_start",
       "fields": [
         {
           "name": "result",
@@ -1151,10 +1155,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-change-squad-name",
+    "handler": "progression::quest_change_squad_name",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_change_squad_name",
       "fields": [
         {
           "name": "result",
@@ -1204,9 +1208,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-confirm-six-star-reward",
+    "handler": "progression::quest_confirm_six_star_reward",
     "response_layout": {
+      "encoder": "quest_confirm_six_star_reward",
       "fields": [
         {
           "name": "items",
@@ -1255,9 +1259,9 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-edit-stage-six-star-tag",
+    "handler": "progression::quest_edit_stage_six_star_tag",
     "response_layout": {
+      "encoder": "quest_edit_stage_six_star_tag",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1292,10 +1296,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-finish-story-stage",
+    "handler": "progression::quest_finish_story_stage",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_finish_story_stage",
       "fields": [
         {
           "name": "rewards",
@@ -1357,10 +1361,10 @@
         }
       ]
     },
-    "post_domain": "base_routes",
-    "handler": "quest-get-assist-list",
+    "handler": "social::quest_get_assist_list",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_get_assist_list",
       "fields": [
         {
           "name": "allow_ask_ts",
@@ -1409,9 +1413,10 @@
         }
       ]
     },
-    "handler": "quest-get-battle-replay",
+    "handler": "combat::quest_get_battle_replay",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_get_battle_replay",
       "fields": [
         {
           "name": "battle_replay",
@@ -1452,10 +1457,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-get-cow-level-reward",
+    "handler": "progression::quest_get_cow_level_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_get_cow_level_reward",
       "fields": [
         {
           "name": "rewards",
@@ -1485,10 +1490,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "progression",
-    "handler": "quest-get-mainline-cache",
+    "handler": "progression::quest_get_mainline_cache",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_get_mainline_cache",
       "fields": [
         {
           "name": "items",
@@ -1528,10 +1533,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-get-mainline-record-rewards",
+    "handler": "progression::quest_get_mainline_record_rewards",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_get_mainline_record_rewards",
       "fields": [
         {
           "name": "items",
@@ -1580,9 +1585,10 @@
         }
       ]
     },
-    "handler": "quest-save-battle-replay",
+    "handler": "combat::quest_save_battle_replay",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_save_battle_replay",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1635,10 +1641,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-squad-formation",
+    "handler": "progression::quest_squad_formation",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_squad_formation",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1673,10 +1679,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-unlock-hide-stage",
+    "handler": "progression::quest_unlock_hide_stage",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_unlock_hide_stage",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1714,10 +1720,10 @@
         }
       ]
     },
-    "post_domain": "progression",
-    "handler": "quest-unlock-stage-fog",
+    "handler": "progression::quest_unlock_stage_fog",
     "auth": true,
     "response_layout": {
+      "encoder": "quest_unlock_stage_fog",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1779,9 +1785,10 @@
         }
       ]
     },
-    "handler": "training-ground-battle-finish",
+    "handler": "combat::training_ground_battle_finish",
     "auth": true,
     "response_layout": {
+      "encoder": "training_ground_battle_finish",
       "fields": [
         {
           "name": "result",
@@ -1827,9 +1834,10 @@
         }
       ]
     },
-    "handler": "training-ground-battle-start",
+    "handler": "combat::training_ground_battle_start",
     "auth": true,
     "response_layout": {
+      "encoder": "training_ground_battle_start",
       "fields": [
         {
           "name": "result",

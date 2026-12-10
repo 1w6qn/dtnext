@@ -32,8 +32,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-create-game",
+    "handler": "act12d6::create_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -75,8 +74,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-finish-game",
+    "handler": "act12d6::finish_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -138,8 +136,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-give-up-game",
+    "handler": "act12d6::give_up_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -189,8 +186,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-milestone-reward",
+    "handler": "act12d6::milestone_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -236,8 +232,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-milestone-reward-try-best",
+    "handler": "act12d6::milestone_reward_try_best",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -291,8 +286,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-upgrade-out-buff",
+    "handler": "act12d6::upgrade_out_buff",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -339,7 +333,7 @@
         }
       ]
     },
-    "handler": "rlv2-active-recruit-ticket",
+    "handler": "rlv2::active_recruit_ticket",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -382,7 +376,7 @@
         }
       ]
     },
-    "handler": "rlv2-alchemy",
+    "handler": "rlv2::alchemy",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -422,7 +416,7 @@
         }
       ]
     },
-    "handler": "rlv2-alchemy-reward",
+    "handler": "rlv2::alchemy_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -450,7 +444,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "rlv2-bank-put",
+    "handler": "rlv2::bank_put",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -460,7 +454,8 @@
         }
       ]
     },
-    "surface": "generic"
+    "surface": "generic",
+    "input": "ignored"
   },
   {
     "service": "rlv2/bankWithdraw",
@@ -488,7 +483,7 @@
         }
       ]
     },
-    "handler": "rlv2-bank-withdraw",
+    "handler": "rlv2::bank_withdraw",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -553,7 +548,7 @@
         }
       ]
     },
-    "handler": "rlv2-battle-finish",
+    "handler": "rlv2::battle_finish",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -609,7 +604,7 @@
         }
       ]
     },
-    "handler": "rlv2-purchase-levels",
+    "handler": "rlv2::purchase_levels",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -656,7 +651,7 @@
         }
       ]
     },
-    "handler": "rlv2-claim-samples",
+    "handler": "rlv2::claim_samples",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -706,7 +701,7 @@
         }
       ]
     },
-    "handler": "rlv2-buy-goods",
+    "handler": "rlv2::buy_goods",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -753,7 +748,7 @@
         }
       ]
     },
-    "handler": "rlv2-choose-battle-reward",
+    "handler": "rlv2::choose_battle_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -795,7 +790,7 @@
         }
       ]
     },
-    "handler": "rlv2-choose-initial-explore-tool",
+    "handler": "rlv2::choose_initial_explore_tool",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -839,7 +834,7 @@
         }
       ]
     },
-    "handler": "rlv2-choose-initial-recruit-set",
+    "handler": "rlv2::choose_initial_recruit_set",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -876,7 +871,7 @@
         }
       ]
     },
-    "handler": "rlv2-choose-initial-relic",
+    "handler": "rlv2::choose_initial_relic",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -919,7 +914,7 @@
         }
       ]
     },
-    "handler": "rlv2-close-recruit-ticket",
+    "handler": "rlv2::close_recruit_ticket",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -946,7 +941,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-confirm-predict",
+    "handler": "rlv2::confirm_predict",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -970,7 +965,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "rlv2-confirm-trader-return",
+    "handler": "rlv2::confirm_trader_return",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -980,7 +975,8 @@
         }
       ]
     },
-    "surface": "generic"
+    "surface": "generic",
+    "input": "ignored"
   },
   {
     "service": "rlv2/confirmZoneReward",
@@ -1008,7 +1004,7 @@
         }
       ]
     },
-    "handler": "rlv2-confirm-zone-reward",
+    "handler": "rlv2::confirm_zone_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1052,7 +1048,7 @@
         }
       ]
     },
-    "handler": "rlv2-copper-change",
+    "handler": "rlv2::copper_change",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1086,7 +1082,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-copper-confirm-draw",
+    "handler": "rlv2::copper_confirm_draw",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1136,7 +1132,7 @@
         }
       ]
     },
-    "handler": "rlv2-copper-gild",
+    "handler": "rlv2::copper_gild",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1179,7 +1175,7 @@
         }
       ]
     },
-    "handler": "rlv2-copper-redraw",
+    "handler": "rlv2::copper_redraw",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1277,7 +1273,7 @@
         }
       ]
     },
-    "handler": "rlv2-create-game",
+    "handler": "rlv2::create_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1321,7 +1317,7 @@
         }
       ]
     },
-    "handler": "rlv2-dice-choice",
+    "handler": "rlv2::dice_choice",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1368,7 +1364,7 @@
         }
       ]
     },
-    "handler": "rlv2-expedition-choice",
+    "handler": "rlv2::expedition_choice",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1406,7 +1402,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-finish-battle-reward",
+    "handler": "rlv2::finish_battle_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1438,7 +1434,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-finish-event",
+    "handler": "rlv2::finish_event",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1469,7 +1465,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-confirm-expedition-return",
+    "handler": "rlv2::confirm_expedition_return",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1502,7 +1498,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-game-settle",
+    "handler": "rlv2::game_settle",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1565,7 +1561,7 @@
         }
       ]
     },
-    "handler": "rlv2-get-ticket-assist-list",
+    "handler": "rlv2::get_ticket_assist_list",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1592,7 +1588,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-give-up-game",
+    "handler": "rlv2::give_up_game",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1626,7 +1622,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-grid-zone-empty-step",
+    "handler": "rlv2::grid_zone_empty_step",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1685,7 +1681,7 @@
         }
       ]
     },
-    "handler": "rlv2-grid-zone-move-and-battle-start",
+    "handler": "rlv2::grid_zone_move_and_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1756,7 +1752,7 @@
         }
       ]
     },
-    "handler": "rlv2-grid-zone-move-to",
+    "handler": "rlv2::grid_zone_move_to",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1789,7 +1785,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-grid-zone-read-step-zero",
+    "handler": "rlv2::grid_zone_read_step_zero",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1818,7 +1814,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "rlv2-leave-shop",
+    "handler": "rlv2::leave_shop",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1828,7 +1824,8 @@
         }
       ]
     },
-    "surface": "generic"
+    "surface": "generic",
+    "input": "ignored"
   },
   {
     "service": "rlv2/loseFragment",
@@ -1854,7 +1851,7 @@
         }
       ]
     },
-    "handler": "rlv2-lose-fragment",
+    "handler": "rlv2::lose_fragment",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1914,7 +1911,7 @@
         }
       ]
     },
-    "handler": "rlv2-move-and-battle-start",
+    "handler": "rlv2::move_and_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1963,7 +1960,7 @@
         }
       ]
     },
-    "handler": "rlv2-move-to",
+    "handler": "rlv2::move_to",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -1996,7 +1993,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-node-mission-close-tip",
+    "handler": "rlv2::node_mission_close_tip",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2024,7 +2021,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-node-mission-confirm",
+    "handler": "rlv2::node_mission_confirm",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2052,7 +2049,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-node-mission-give-up",
+    "handler": "rlv2::node_mission_give_up",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2096,7 +2093,7 @@
         }
       ]
     },
-    "handler": "rlv2-refresh-month-mission",
+    "handler": "rlv2::refresh_month_mission",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2139,7 +2136,7 @@
         }
       ]
     },
-    "handler": "rlv2-unlock-buff",
+    "handler": "rlv2::unlock_buff",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2166,7 +2163,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-read-ending-change",
+    "handler": "rlv2::read_ending_change",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2231,7 +2228,7 @@
         }
       ]
     },
-    "handler": "rlv2-recruit-assist-char",
+    "handler": "rlv2::recruit_assist_char",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2287,7 +2284,7 @@
         }
       ]
     },
-    "handler": "rlv2-recruit-char",
+    "handler": "rlv2::recruit_char",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2320,7 +2317,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "rlv2-refresh-shop",
+    "handler": "rlv2::refresh_shop",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2336,7 +2333,8 @@
         }
       ]
     },
-    "surface": "generic"
+    "surface": "generic",
+    "input": "ignored"
   },
   {
     "service": "rlv2/rerollNode",
@@ -2364,7 +2362,7 @@
         }
       ]
     },
-    "handler": "rlv2-reroll-node",
+    "handler": "rlv2::reroll_node",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2406,7 +2404,7 @@
         }
       ]
     },
-    "handler": "rlv2-sacrifice-choice",
+    "handler": "rlv2::sacrifice_choice",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2453,7 +2451,7 @@
         }
       ]
     },
-    "handler": "rlv2-scrap-change-vehicle",
+    "handler": "rlv2::scrap_change_vehicle",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2497,7 +2495,7 @@
         }
       ]
     },
-    "handler": "rlv2-scrap-identify",
+    "handler": "rlv2::scrap_identify",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2545,7 +2543,7 @@
         }
       ]
     },
-    "handler": "rlv2-scrap-lose-scrap",
+    "handler": "rlv2::scrap_lose_scrap",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2587,7 +2585,7 @@
         }
       ]
     },
-    "handler": "rlv2-select-choice",
+    "handler": "rlv2::select_choice",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2633,7 +2631,7 @@
         }
       ]
     },
-    "handler": "rlv2-set-pinned",
+    "handler": "rlv2::set_pinned",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2669,7 +2667,7 @@
         }
       ]
     },
-    "handler": "rlv2-set-troop-carry",
+    "handler": "rlv2::set_troop_carry",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2729,7 +2727,7 @@
         }
       ]
     },
-    "handler": "rlv2-shop-action",
+    "handler": "rlv2::shop_action",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2762,7 +2760,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-shop-battle-start",
+    "handler": "rlv2::shop_battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2790,7 +2788,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "handler": "rlv2-special-zone-leave",
+    "handler": "rlv2::special_zone_leave",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2833,7 +2831,7 @@
         }
       ]
     },
-    "handler": "rlv2-stash-recruit-ticket",
+    "handler": "rlv2::stash_recruit_ticket",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2868,7 +2866,7 @@
         }
       ]
     },
-    "handler": "rlv2-upgrade-node",
+    "handler": "rlv2::upgrade_node",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2908,7 +2906,7 @@
         }
       ]
     },
-    "handler": "rlv2-use-inspiration",
+    "handler": "rlv2::use_inspiration",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2950,7 +2948,7 @@
         }
       ]
     },
-    "handler": "rlv2-use-stashed-ticket",
+    "handler": "rlv2::use_stashed_ticket",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -2994,7 +2992,7 @@
         }
       ]
     },
-    "handler": "rlv2-use-totem",
+    "handler": "rlv2::use_totem",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3041,8 +3039,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-activate-ticket",
+    "handler": "act12d6::activate_ticket",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3100,8 +3097,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-battle-end",
+    "handler": "act12d6::battle_end",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3192,8 +3188,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-battle-start",
+    "handler": "act12d6::battle_start",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3249,8 +3244,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-buy-goods",
+    "handler": "act12d6::buy_goods",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3296,8 +3290,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-choose-initial-recruit",
+    "handler": "act12d6::choose_initial_recruit",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3343,8 +3336,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-choose-initial-relic",
+    "handler": "act12d6::choose_initial_relic",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3390,8 +3382,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-choose-initial-scene",
+    "handler": "act12d6::choose_initial_scene",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3428,8 +3419,7 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-finish-node",
+    "handler": "act12d6::finish_node",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3471,8 +3461,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-move-to",
+    "handler": "act12d6::move_to",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3522,8 +3511,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-recruit-char",
+    "handler": "act12d6::recruit_char",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3569,8 +3557,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-select-choice",
+    "handler": "act12d6::select_choice",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3616,8 +3603,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-select-reward",
+    "handler": "act12d6::select_reward",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -3671,8 +3657,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "act12d6-upgrade-char",
+    "handler": "act12d6::upgrade_char",
     "auth": true,
     "response_layout": {
       "fields": [

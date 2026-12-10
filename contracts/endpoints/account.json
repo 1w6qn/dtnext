@@ -23,8 +23,9 @@
         }
       ]
     },
-    "handler": "login",
-    "auth": false
+    "handler": "account::login",
+    "auth": false,
+    "input": "fallible"
   },
   {
     "service": "account/syncData",
@@ -37,8 +38,9 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "sync-data",
-    "auth": true
+    "handler": "account::sync_data",
+    "auth": true,
+    "input": "ignored"
   },
   {
     "service": "account/syncPushMessage",
@@ -51,10 +53,11 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "sync-push-message",
+    "handler": "account::sync_push_message",
     "auth": true,
     "type_source": "internal",
     "response_layout": {
+      "encoder": "sync_push_message",
       "fields": [
         {
           "name": "now",
@@ -74,7 +77,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "service": "account/syncStatus",
@@ -87,9 +91,10 @@
     "status": 200,
     "state": "implemented",
     "source": "client-observed",
-    "handler": "sync-status",
+    "handler": "account::sync_status",
     "auth": true,
     "response_layout": {
+      "encoder": "sync_status",
       "fields": [
         {
           "name": "ts",
@@ -110,7 +115,8 @@
           "kind": "delta"
         }
       ]
-    }
+    },
+    "input": "ignored"
   },
   {
     "service": "admin/cheat",
@@ -138,7 +144,7 @@
         }
       ]
     },
-    "handler": "admin-cheat",
+    "handler": "account::admin_cheat",
     "auth": true
   },
   {
@@ -153,8 +159,9 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "admin-get-version",
-    "auth": true
+    "handler": "account::admin_get_version",
+    "auth": true,
+    "input": "ignored"
   },
   {
     "service": "/general/v1/server_time",
@@ -214,10 +221,10 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-claim",
+    "handler": "event_routes::backflow_claim",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_claim",
       "fields": [
         {
           "name": "result",
@@ -251,10 +258,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-v2-auto-get-reward",
+    "handler": "event_routes::backflow_v2_auto_get_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_v2_auto_get_reward",
       "fields": [
         {
           "name": "result",
@@ -288,10 +295,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-v2-get-disposable-reward",
+    "handler": "event_routes::backflow_v2_get_disposable_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_v2_get_disposable_reward",
       "fields": [
         {
           "name": "result",
@@ -335,10 +342,10 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-v2-get-mission-reward",
+    "handler": "event_routes::backflow_v2_get_mission_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_v2_get_mission_reward",
       "fields": [
         {
           "name": "result",
@@ -372,10 +379,10 @@
       "mode": "optional-object",
       "fields": []
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-v2-get-point-reward",
+    "handler": "event_routes::backflow_v2_get_point_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_v2_get_point_reward",
       "fields": [
         {
           "name": "result",
@@ -419,10 +426,10 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-v2-get-show-detail",
+    "handler": "event_routes::backflow_v2_get_show_detail",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_v2_get_show_detail",
       "fields": [
         {
           "name": "result",
@@ -463,10 +470,10 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "backflow-v2-get-sign-in-reward",
+    "handler": "event_routes::backflow_v2_get_sign_in_reward",
     "auth": true,
     "response_layout": {
+      "encoder": "backflow_v2_get_sign_in_reward",
       "fields": [
         {
           "name": "result",
@@ -495,8 +502,9 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "captcha-register",
-    "auth": false
+    "handler": "account::captcha_register",
+    "auth": false,
+    "input": "ignored"
   },
   {
     "service": "/general/v1/server_time",
@@ -576,8 +584,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "invite-process",
+    "handler": "invite::process",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -627,10 +634,10 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "invite-refresh-list",
+    "handler": "invite::refresh",
     "auth": true,
     "response_layout": {
+      "encoder": "invite_refresh_list",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -683,8 +690,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "invite-send",
+    "handler": "invite::send",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -744,8 +750,7 @@
         }
       ]
     },
-    "post_domain": "multiplayer_routes",
-    "handler": "invite-switch-accept",
+    "handler": "invite::switch_accept",
     "auth": true,
     "response_layout": {
       "fields": [
@@ -778,20 +783,25 @@
       "fields": [
         {
           "name": "token",
-          "wire": ["token"],
+          "wire": [
+            "token"
+          ],
           "ty": "string",
           "required": true
         },
         {
           "name": "transition",
-          "wire": ["type"],
+          "wire": [
+            "type"
+          ],
           "ty": "i64",
           "required": true
         }
       ]
     },
-    "handler": "online-loginout",
-    "auth": true
+    "handler": "account::online_loginout",
+    "auth": true,
+    "input": "fallible"
   },
   {
     "service": "online/v1/ping",
@@ -805,8 +815,9 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "online-ping",
-    "auth": true
+    "handler": "account::online_ping",
+    "auth": true,
+    "input": "ignored"
   },
   {
     "service": "openServerV3/getCheckInReward",
@@ -835,9 +846,9 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "openServerV3/getMilestoneReward",
@@ -866,9 +877,9 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "activity-checkin",
-    "auth": true
+    "handler": "event_routes::checkin",
+    "auth": true,
+    "input": "object"
   },
   {
     "service": "setting/friendPrivate",
@@ -882,8 +893,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
-    "post_domain": "profile",
-    "handler": "set-friend-private",
+    "handler": "profile::set_friend_private",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -904,6 +914,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "set_friend_private",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -924,8 +935,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "post_domain": "profile",
-    "handler": "set-low-power",
+    "handler": "profile::set_low_power",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -946,6 +956,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "set_low_power",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -966,8 +977,7 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
-    "post_domain": "progression",
-    "handler": "confirm-share-mission",
+    "handler": "progression::confirm_share_mission",
     "auth": true,
     "body": {
       "mode": "optional-object",
@@ -984,6 +994,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "confirm_share_mission",
       "fields": [
         {
           "name": "items",
@@ -1025,6 +1036,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "survey_start_survey",
       "fields": [
         {
           "name": "url",
@@ -1032,8 +1044,7 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "survey-start-survey",
+    "handler": "event_routes::survey_start_survey",
     "auth": true
   },
   {
@@ -1049,7 +1060,7 @@
     "source": "client-observed",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1062,7 +1073,7 @@
         }
       ]
     },
-    "handler": "user-auth",
+    "handler": "sdk::user_auth",
     "auth": false
   },
   {
@@ -1077,10 +1088,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "user-authenticate-identity",
+    "handler": "sdk::user_authenticate_identity",
     "auth": false,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1125,11 +1136,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "client",
-    "post_domain": "profile",
-    "handler": "bind-birthday",
+    "handler": "profile::bind_birthday",
     "auth": true,
     "body": {
-      "mode": "optional-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "month",
@@ -1160,6 +1170,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "bind_birthday",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1180,7 +1191,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "nick_name",
@@ -1193,10 +1204,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "bind-nick-name",
+    "handler": "profile::bind_nick_name",
     "auth": true,
     "response_layout": {
+      "encoder": "bind_nick_name",
       "fields": [
         {
           "name": "result",
@@ -1222,13 +1233,13 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "optional-object",
+      "mode": "json-object",
       "fields": []
     },
-    "post_domain": "profile",
-    "handler": "buy-ap",
+    "handler": "profile::buy_ap",
     "auth": true,
     "response_layout": {
+      "encoder": "buy_ap",
       "fields": [
         {
           "name": "result",
@@ -1253,7 +1264,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "avatar_type",
@@ -1275,10 +1286,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "change-avatar",
+    "handler": "profile::change_avatar",
     "auth": true,
     "response_layout": {
+      "encoder": "change_avatar",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1300,7 +1311,7 @@
     "source": "client-observed",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1325,7 +1336,7 @@
         }
       ]
     },
-    "handler": "user-change-password",
+    "handler": "sdk::user_change_password",
     "auth": false
   },
   {
@@ -1341,7 +1352,7 @@
     "source": "client-observed",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1373,7 +1384,7 @@
         }
       ]
     },
-    "handler": "user-change-phone",
+    "handler": "sdk::user_change_phone",
     "auth": false
   },
   {
@@ -1388,10 +1399,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "user-change-phone-check",
+    "handler": "sdk::user_change_phone_check",
     "auth": false,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1415,7 +1426,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "resume",
@@ -1428,10 +1439,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "change-resume",
+    "handler": "profile::change_resume",
     "auth": true,
     "response_layout": {
+      "encoder": "change_resume",
       "fields": [
         {
           "name": "result",
@@ -1457,7 +1468,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "char_inst_id",
@@ -1479,10 +1490,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "change-secretary",
+    "handler": "profile::change_secretary",
     "auth": true,
     "response_layout": {
+      "encoder": "change_secretary",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1503,10 +1514,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "user-check-id-card",
+    "handler": "sdk::user_check_id_card",
     "auth": false,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1538,13 +1549,13 @@
     "path": "/user/checkIn",
     "request": "CheckInRequest",
     "response": "CheckInResponse",
-    "post_domain": "event_routes",
-    "handler": "user-check-in",
+    "handler": "event_routes::user_check_in",
     "body": {
-      "mode": "optional-object",
+      "mode": "json-object",
       "fields": []
     },
     "response_layout": {
+      "encoder": "user_check_in",
       "fields": [
         {
           "name": "sign_in_rewards",
@@ -1577,7 +1588,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "count",
@@ -1590,10 +1601,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "exchange-diamond-shard",
+    "handler": "profile::exchange_diamond_shard",
     "auth": true,
     "response_layout": {
+      "encoder": "exchange_diamond_shard",
       "fields": [
         {
           "name": "playerDataDelta",
@@ -1615,7 +1626,7 @@
     "source": "client-observed",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "account",
@@ -1643,7 +1654,7 @@
           "wire": [
             "platform"
           ],
-          "ty": "string"
+          "ty": "string-or-integer"
         },
         {
           "name": "captcha",
@@ -1654,7 +1665,7 @@
         }
       ]
     },
-    "handler": "user-login",
+    "handler": "sdk::user_login",
     "auth": false
   },
   {
@@ -1670,7 +1681,7 @@
     "source": "client-observed",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "account",
@@ -1698,7 +1709,7 @@
           "wire": [
             "platform"
           ],
-          "ty": "string"
+          "ty": "string-or-integer"
         },
         {
           "name": "captcha",
@@ -1709,7 +1720,7 @@
         }
       ]
     },
-    "handler": "user-login-by-sms-code",
+    "handler": "sdk::user_login_by_sms_code",
     "auth": false
   },
   {
@@ -1725,10 +1736,9 @@
     "path": "/user/receiveTeamCollectionReward",
     "request": "ReceiveTeamCollectionRewardRequest",
     "response": "ReceiveTeamCollectionRewardResponse",
-    "post_domain": "profile",
-    "handler": "user-receive-team-collection-reward",
+    "handler": "profile::user_receive_team_collection_reward",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "reward_id",
@@ -1742,6 +1752,7 @@
       ]
     },
     "response_layout": {
+      "encoder": "user_receive_team_collection_reward",
       "fields": [
         {
           "name": "items",
@@ -1769,7 +1780,7 @@
     "type_source": "internal",
     "auth": true,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "group_id",
@@ -1782,9 +1793,9 @@
         }
       ]
     },
-    "post_domain": "event_routes",
-    "handler": "user-recv-long-term-check-in-reward",
+    "handler": "event_routes::user_recv_long_term_check_in_reward",
     "response_layout": {
+      "encoder": "user_recv_long_term_check_in_reward",
       "fields": [
         {
           "name": "rewards",
@@ -1810,7 +1821,7 @@
     "source": "client-observed",
     "type_source": "internal",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "account",
@@ -1838,7 +1849,7 @@
           "wire": [
             "platform"
           ],
-          "ty": "string"
+          "ty": "string-or-integer"
         },
         {
           "name": "device_id",
@@ -1856,7 +1867,7 @@
         }
       ]
     },
-    "handler": "user-register",
+    "handler": "sdk::user_register",
     "auth": false
   },
   {
@@ -1871,10 +1882,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "user-send-sms-code",
+    "handler": "sdk::user_send_sms_code",
     "auth": false,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "account",
@@ -1912,10 +1923,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "user-update-agreement",
+    "handler": "sdk::user_update_agreement",
     "auth": false,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "token",
@@ -1939,7 +1950,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "item_id",
@@ -1971,10 +1982,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "use-item",
+    "handler": "profile::use_item",
     "auth": true,
     "response_layout": {
+      "encoder": "use_item",
       "fields": [
         {
           "name": "items",
@@ -1999,7 +2010,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "items",
@@ -2012,10 +2023,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "use-items",
+    "handler": "profile::use_items",
     "auth": true,
     "response_layout": {
+      "encoder": "use_items",
       "fields": [
         {
           "name": "items",
@@ -2040,7 +2051,7 @@
     "state": "implemented",
     "source": "client-observed",
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "item_id",
@@ -2071,10 +2082,10 @@
         }
       ]
     },
-    "post_domain": "profile",
-    "handler": "use-rename-card",
+    "handler": "profile::use_rename_card",
     "auth": true,
     "response_layout": {
+      "encoder": "use_rename_card",
       "fields": [
         {
           "name": "result",
@@ -2100,10 +2111,10 @@
     "state": "implemented",
     "source": "client-observed",
     "type_source": "internal",
-    "handler": "user-guest-login",
+    "handler": "sdk::user_guest_login",
     "auth": false,
     "body": {
-      "mode": "strict-object",
+      "mode": "json-object",
       "fields": [
         {
           "name": "device_id",

@@ -1,10 +1,10 @@
 use dtnext_shard::player_ops::social::SocialProfileContext;
-use std::convert::Infallible;
 use std::sync::Arc;
 
+use crate::bindings::PlayerResponse;
+use crate::server::PostContext;
 use bytes::Bytes;
-use dtnext_contract::handler::BaseRoutes as Handler;
-use dtnext_clock::Clock;
+use dtnext_contract::request;
 use dtnext_rules::social::SocialReject;
 use dtnext_shard::{player_ops, PlayerOperation};
 use dtnext_social::{EditError, EditOutcome, FriendEdit};
@@ -13,763 +13,830 @@ use hyper::{Response, StatusCode};
 
 use super::{bad_request, json_ok, json_status, send_to_shard, service_unavailable, shard_reply};
 use crate::state::ServerState;
-pub(super) struct Context {
-    pub(super) endpoint: &'static dtnext_contract::Endpoint,
-    pub(super) state: Arc<ServerState>,
-    pub(super) uid: String,
-    pub(super) body: Bytes,
-    pub(super) clock: Clock,
-}
 
-pub(super) async fn dispatch(
-    handler: Handler,
-    context: Context,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let Context {
-        endpoint,
+pub(crate) async fn send_clue(
+    ctx: PostContext<'_>,
+    req: request::BuildingMeetingClueAutoSendClueRequest,
+) -> PlayerResponse {
+    let PostContext {
         state,
         uid,
-        body,
         clock,
-    } = context;
-    match handler {
-        Handler::SendClue => {
-            let Some(req) =
-                dtnext_contract::request::BuildingMeetingClueAutoSendClueRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let target = req.friend_id.unwrap_or_default();
-            if target == uid || !state.social().read(|s| s.has_friend(&uid, &target)) {
-                return Ok(social_bad_request("只能赠送给真实好友"));
-            }
-            if let Err(r) = social_profiles(&state, now, std::slice::from_ref(&target)).await {
-                return Ok(r);
-            }
-            let value=match social_command(&state,&uid,now,"gift",serde_json::json!({"target":target,"clueId":req.clue_id.or(req.id).unwrap_or_default(),"manual":true}),true).await{Ok(v)=>v,Err(r)=>return Ok(r)};
-            if social_drain(&state, &uid, now).await.is_err() {
-                tracing::warn!(uid, "clue committed to durable outbox; delivery deferred");
-            }
-            Ok(json_status(
-                StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-                dtnext_contract::response::send_clue_body(&social_command_delta(&value)),
-            ))
-        }
+        endpoint,
+        ..
+    } = ctx;
+    let now = clock.server_time_seconds();
+    let target = req.friend_id.unwrap_or_default();
+    if target == uid || !state.social().read(|s| s.has_friend(&uid, &target)) {
+        return social_bad_request("只能赠送给真实好友");
+    }
+    if let Err(r) = social_profiles(&state, now, std::slice::from_ref(&target)).await {
+        return r;
+    }
+    let args = serde_json::json!({
+        "target": target,
+        "clueId": req.clue_id.or(req.id).unwrap_or_default(),
+        "manual": true
+    });
+    let value = match social_command(&state, &uid, now, "gift", args, true).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    if social_drain(&state, &uid, now).await.is_err() {
+        tracing::warn!(uid, "clue committed to durable outbox; delivery deferred");
+    }
+    json_status(
+        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        dtnext_contract::response::send_clue_body(&social_command_delta(&value)),
+    )
+}
 
-        Handler::SendClueAuto => {
-            let Some(_req) =
-                dtnext_contract::request::BuildingMeetingClueSendClueAutoRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let Some(target) = social_friend_ids(&state, &uid)
+pub(crate) async fn send_clue_auto(
+    ctx: PostContext<'_>,
+    _: request::BuildingMeetingClueSendClueAutoRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state,
+        uid,
+        clock,
+        endpoint,
+        ..
+    } = ctx;
+    let now = clock.server_time_seconds();
+    let Some(target) = social_friend_ids(&state, &uid)
+        .into_iter()
+        .filter(|s| s != &uid)
+        .min()
+    else {
+        return social_bad_request("没有可接收线索的好友");
+    };
+    if let Err(r) = social_profiles(&state, now, std::slice::from_ref(&target)).await {
+        return r;
+    }
+    let value = match social_command(
+        &state,
+        &uid,
+        now,
+        "gift",
+        serde_json::json!({"target":target,"manual":false}),
+        true,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if social_drain(&state, &uid, now).await.is_err() {
+        tracing::warn!(uid, "automatic clue delivery deferred");
+    }
+    json_status(
+        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        dtnext_contract::response::send_clue_auto_body(&social_command_delta(&value)),
+    )
+}
+
+pub(crate) async fn start_info_share(
+    ctx: PostContext<'_>,
+    _: request::BuildingMeetingClueStartInfoShareRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state,
+        uid,
+        clock,
+        endpoint,
+        ..
+    } = ctx;
+    let now = clock.server_time_seconds();
+    let value = match social_command(
+        &state,
+        &uid,
+        now,
+        "startShare",
+        serde_json::Value::Null,
+        true,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    json_status(
+        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        dtnext_contract::response::start_info_share_body(&social_command_delta(&value)),
+    )
+}
+
+pub(crate) async fn get_clue_friend_list(
+    ctx: PostContext<'_>,
+    _: request::BuildingGetClueFriendListRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let profiles = social_friend_profiles(&state, &uid, clock.server_time_seconds()).await;
+    let result: Vec<serde_json::Value> = profiles.iter().map(clue_friend_entry).collect();
+    json_ok(dtnext_contract::response::get_clue_friend_list_body(
+        &json_serialize(&result),
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
+
+pub(crate) async fn get_info_share_reward(
+    ctx: PostContext<'_>,
+    _: request::BuildingMeetingClueGetInfoShareRewardRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let now = clock.server_time_seconds();
+    let snapshot = match building_visitor_snapshot(&state, &uid, now).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let visitors = building_visitor_records(&snapshot, "sharing");
+    // 名片读取在提交奖励前完成，读取故障不会吞掉一次性领奖的访客展示。
+    let profiles = match building_visitor_profiles(&state, now, &visitors).await {
+        Ok(profiles) => profiles,
+        Err(response) => return response,
+    };
+    let share = snapshot
+        .get("share")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    let value = match social_command(
+        &state,
+        &uid,
+        now,
+        "shareReward",
+        serde_json::json!({"share":share}),
+        true,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let claimed = value
+        .get("data")
+        .and_then(|data| data.get("claimed"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let list: Vec<serde_json::Value> = if claimed {
+        profiles
+            .iter()
+            .map(|(profile, ts)| info_share_visitor_entry(profile, *ts))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    json_ok(dtnext_contract::response::get_info_share_reward_body(
+        &json_serialize(&list),
+        &social_command_delta(&value),
+    ))
+}
+
+pub(crate) async fn get_info_share_visitors_num(
+    ctx: PostContext<'_>,
+    _: request::BuildingGetInfoShareVisitorsNumRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let now = clock.server_time_seconds();
+    let snapshot = match building_visitor_snapshot(&state, &uid, now).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let num = building_visitor_records(&snapshot, "sharing").len() as i64;
+    json_ok(dtnext_contract::response::get_info_share_visitors_num_body(
+        num,
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
+
+pub(crate) async fn get_recent_visitors(
+    ctx: PostContext<'_>,
+    _: request::BuildingGetRecentVisitorsRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let now = clock.server_time_seconds();
+    let snapshot = match building_visitor_snapshot(&state, &uid, now).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let records = building_visitor_records(&snapshot, "recent");
+    let profiles = match building_visitor_profiles(&state, now, &records).await {
+        Ok(profiles) => profiles,
+        Err(response) => return response,
+    };
+    let visitors: Vec<serde_json::Value> = profiles
+        .iter()
+        .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
+        .collect();
+    json_ok(dtnext_contract::response::get_recent_visitors_body(
+        &json_serialize(&visitors),
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
+
+pub(crate) async fn visit_building(
+    ctx: PostContext<'_>,
+    req: request::BuildingVisitBuildingRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state,
+        uid,
+        clock,
+        endpoint,
+        ..
+    } = ctx;
+    // 只对真实好友计次（参考实现 fail-closed：任意字符串不算访问）；自己/空 → 空 delta。
+    let credited_friend = !req.friend_id.is_empty()
+        && req.friend_id != uid
+        && state
+            .social()
+            .read(|social| social.has_friend(&uid, &req.friend_id));
+    if !credited_friend {
+        return json_status(
+            StatusCode::ACCEPTED,
+            dtnext_contract::response::visit_building_body(
+                b"null",
+                b"[]",
+                b"[]",
+                0,
+                dtnext_contract::encode::EMPTY_DELTA,
+            ),
+        );
+    }
+    let now = clock.server_time_seconds();
+    let snapshot = match send_to_shard(
+        &state,
+        &req.friend_id,
+        now,
+        player_ops::building::BuildingVisitSnapshot {},
+    )
+    .await
+    {
+        Some(Ok(reply)) => reply.bytes,
+        err => return shard_reply(err, endpoint.status),
+    };
+    // Read the host's already recorded visitors before crediting this visit.
+    // Doing all dependent reads first prevents an error response after credit
+    // or the host's visitor state has already been committed.
+    let visitors = match building_visitor_snapshot(&state, &req.friend_id, now).await {
+        Ok(snapshot) => snapshot,
+        Err(response) => return response,
+    };
+    let records = building_visitor_records(&visitors, "recent");
+    let profiles = match building_visitor_profiles(&state, now, &records).await {
+        Ok(profiles) => profiles,
+        Err(response) => return response,
+    };
+    let visitor_list: Vec<_> = profiles
+        .iter()
+        .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
+        .collect();
+    let share = visitors["share"].as_i64().unwrap_or(0);
+    let value = match social_command(
+        &state,
+        &uid,
+        now,
+        "visit",
+        serde_json::json!({"target":req.friend_id,"share":share}),
+        true,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if social_drain(&state, &uid, now).await.is_err() {
+        tracing::warn!(uid, "visit receipt delivery deferred");
+    }
+    let awarded = value["data"]["awarded"].as_i64().unwrap_or(0);
+    let rewards = if awarded > 0 {
+        serde_json::to_vec(
+            &serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":awarded}]),
+        )
+        .unwrap_or_else(|_| b"[]".to_vec())
+    } else {
+        b"[]".to_vec()
+    };
+    json_status(
+        StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
+        dtnext_contract::response::visit_building_body(
+            &snapshot,
+            &json_serialize(&visitor_list),
+            &rewards,
+            0,
+            &social_command_delta(&value),
+        ),
+    )
+}
+
+pub(crate) async fn send_emoji(
+    ctx: PostContext<'_>,
+    req: request::BuildingSendEmojiRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    if req.friend_id.is_empty()
+        || req.friend_id == uid
+        || !state
+            .social()
+            .read(|graph| graph.has_friend(&uid, &req.friend_id))
+    {
+        return bad_request();
+    }
+    let now = clock.server_time_seconds();
+    let themes = state.building_emoji_catalog.get(&req.emoji);
+    if !state.building_emoji_catalog.is_empty() && themes.is_none() {
+        return bad_request();
+    }
+    let value = match social_command(
+        &state,
+        &uid,
+        now,
+        "boardEmoji",
+        serde_json::json!({"target":req.friend_id,"emoji":req.emoji,"unlockItems":themes}),
+        true,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(reply) => return reply,
+    };
+    if social_drain(&state, &uid, now).await.is_err() {
+        tracing::warn!(uid, "board emoji delivery deferred");
+    }
+    let next = value["data"]["nextTs"].as_i64().unwrap_or(now);
+    json_status(
+        StatusCode::ACCEPTED,
+        dtnext_contract::response::send_emoji_body(next, &social_command_delta(&value)),
+    )
+}
+
+pub(crate) async fn get_friend_list(
+    ctx: PostContext<'_>,
+    req: request::GetFriendListRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let id_list = req.id_list.unwrap_or_default();
+    let (profiles, id_list) =
+        match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
+            .await
+        {
+            Ok(rows) => rows
                 .into_iter()
-                .filter(|s| s != &uid)
-                .min()
-            else {
-                return Ok(social_bad_request("没有可接收线索的好友"));
-            };
-            if let Err(r) = social_profiles(&state, now, std::slice::from_ref(&target)).await {
-                return Ok(r);
-            }
-            let value = match social_command(
-                &state,
-                &uid,
-                now,
-                "gift",
-                serde_json::json!({"target":target,"manual":false}),
-                true,
-            )
+                .map(|(id, row)| (row, id))
+                .unzip::<_, _, Vec<_>, Vec<_>>(),
+            Err(response) => return response,
+        };
+    // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
+    // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
+    let aliases = state.social().read(|social| {
+        let friends = social.friends(&uid);
+        id_list
+            .iter()
+            .map(|id| {
+                friends
+                    .iter()
+                    .find(|friend| &friend.uid == id)
+                    .map(|friend| friend.alias.clone())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+    });
+    json_ok(dtnext_contract::response::get_friend_list_body(
+        &json_array(&profiles),
+        &json_serialize(&aliases),
+        &json_serialize(&id_list),
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
+
+pub(crate) async fn get_friend_and_request_send_list(
+    ctx: PostContext<'_>,
+    _: request::GetFriendAndRequestSendListRequest,
+) -> PlayerResponse {
+    let PostContext { state, uid, .. } = ctx;
+
+    // 响应无 playerDataDelta（客户端类不继承 PlayerDeltaResponse）：
+    // friendsList = [{uid, friendAlias}]，requestSendIdList = 已发出且未处理的申请目标。
+    let (friends_list, request_send_id_list) = state.social().read(|social| {
+        let friends_list = social
+            .friends(&uid)
+            .iter()
+            .map(friend_simple_json)
+            .collect::<Vec<_>>();
+        (friends_list, social.sent_request_targets(&uid))
+    });
+    json_ok(
+        dtnext_contract::response::get_friend_and_request_send_list_body(
+            &json_array(&friends_list),
+            &json_serialize(&request_send_id_list),
+        ),
+    )
+}
+
+pub(crate) async fn get_friend_request_list(
+    ctx: PostContext<'_>,
+    req: request::GetFriendRequestListRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let id_list = req.id_list.unwrap_or_default();
+    let (profiles, id_list) =
+        match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
             .await
-            {
-                Ok(v) => v,
-                Err(r) => return Ok(r),
-            };
-            if social_drain(&state, &uid, now).await.is_err() {
-                tracing::warn!(uid, "automatic clue delivery deferred");
-            }
-            Ok(json_status(
-                StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-                dtnext_contract::response::send_clue_auto_body(&social_command_delta(&value)),
-            ))
-        }
+        {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|(id, row)| (row, id))
+                .unzip::<_, _, Vec<_>, Vec<_>>(),
+            Err(response) => return response,
+        };
+    json_ok(dtnext_contract::response::get_friend_request_list_body(
+        &json_array(&profiles),
+        &json_serialize(&id_list),
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
 
-        Handler::StartInfoShare => {
-            let Some(_req) =
-                dtnext_contract::request::BuildingMeetingClueStartInfoShareRequest::parse(&body)
-                    .ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let value = match social_command(
-                &state,
-                &uid,
-                now,
-                "startShare",
-                serde_json::Value::Null,
-                true,
-            )
+pub(crate) async fn send_friend_request(
+    ctx: PostContext<'_>,
+    req: request::SendFriendRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let edit = FriendEdit::Send(req.friend_id.unwrap_or_default());
+    friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
+        dtnext_contract::response::send_friend_request_body(0, dtnext_contract::encode::EMPTY_DELTA)
+    })
+    .await
+}
+
+pub(crate) async fn process_friend_request(
+    ctx: PostContext<'_>,
+    req: request::ProcessFriendRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    if req.friend_id.is_empty() {
+        return social_bad_request(&SocialReject::MissingTarget.message());
+    }
+    let edit = match req.action {
+        0 => FriendEdit::Reject(req.friend_id),
+        1 => FriendEdit::Accept(req.friend_id),
+        _ => return social_bad_request(&SocialReject::InvalidAction.message()),
+    };
+    friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
+        let delta = outcome
+            .delta
+            .as_deref()
+            .unwrap_or(dtnext_contract::encode::EMPTY_DELTA);
+        dtnext_contract::response::process_friend_request_body(0, delta)
+    })
+    .await
+}
+
+pub(crate) async fn delete_friend(
+    ctx: PostContext<'_>,
+    req: request::DeleteFriendRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let edit = FriendEdit::Delete(req.friend_id.unwrap_or_default());
+    friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
+        dtnext_contract::response::delete_friend_body(dtnext_contract::encode::EMPTY_DELTA)
+    })
+    .await
+}
+
+pub(crate) async fn set_friend_alias(
+    ctx: PostContext<'_>,
+    req: request::SetFriendAliasRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let edit = FriendEdit::Alias {
+        target: req.friend_id.unwrap_or_default(),
+        alias: req.alias.unwrap_or_default(),
+    };
+    friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
+        dtnext_contract::response::set_friend_alias_body(b"0", dtnext_contract::encode::EMPTY_DELTA)
+    })
+    .await
+}
+
+pub(crate) async fn set_star_friend_list(
+    ctx: PostContext<'_>,
+    req: request::SetStarFriendListRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let edit = FriendEdit::Stars(req.id_list.unwrap_or_default());
+    friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
+        dtnext_contract::response::set_star_friend_list_body(
+            b"0",
+            &json_serialize(&outcome.stars),
+            dtnext_contract::encode::EMPTY_DELTA,
+        )
+    })
+    .await
+}
+
+pub(crate) async fn search_player(
+    ctx: PostContext<'_>,
+    req: request::SearchPlayerRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let id_list = req.id_list.unwrap_or_default();
+    let (profiles, id_list) =
+        match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
             .await
-            {
-                Ok(value) => value,
-                Err(response) => return Ok(response),
-            };
-            Ok(json_status(
-                StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-                dtnext_contract::response::start_info_share_body(&social_command_delta(&value)),
-            ))
-        }
+        {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|(id, row)| (row, id))
+                .unzip::<_, _, Vec<_>, Vec<_>>(),
+            Err(response) => return response,
+        };
+    let statuses = state.social().read(|social| {
+        id_list
+            .iter()
+            .map(|other| social.friend_status(&uid, other))
+            .collect::<Vec<_>>()
+    });
+    json_ok(dtnext_contract::response::search_player_body(
+        &json_array(&profiles),
+        &json_serialize(&statuses),
+        &json_serialize(&id_list),
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
 
-        Handler::GetClueFriendList => {
-            let Some(_req) =
-                dtnext_contract::request::BuildingGetClueFriendListRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let profiles = social_friend_profiles(&state, &uid, clock.server_time_seconds()).await;
-            let result: Vec<serde_json::Value> = profiles.iter().map(clue_friend_entry).collect();
-            Ok(json_ok(
-                dtnext_contract::response::get_clue_friend_list_body(
-                    &json_serialize(&result),
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-
-        Handler::GetInfoShareReward => {
-            let Some(_req) =
-                dtnext_contract::request::BuildingMeetingClueGetInfoShareRewardRequest::parse(
-                    &body,
+pub(crate) async fn get_sort_list_info(
+    ctx: PostContext<'_>,
+    req: request::GetSortListInfoRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    let sort_keys = req.sort_key_list.unwrap_or_default();
+    let param = req.param;
+    let result: Vec<serde_json::Value> = match req.service_type {
+        0 => {
+            // SEARCH_FRIEND：按完整昵称（nickName#nickNumber）在已登记账号里精确匹配。
+            let nick_name = param
+                .get("nickName")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let nick_number = param
+                .get("nickNumber")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            if nick_name.is_empty() {
+                Vec::new()
+            } else {
+                let Some(candidates) = state.social_name_candidates(nick_name) else {
+                    return service_unavailable();
+                };
+                let profiles = match social_profiles_matching(
+                    &state,
+                    &uid,
+                    clock.server_time_seconds(),
+                    &candidates,
+                    &sort_keys,
+                    Some(Arc::new((nick_name.to_owned(), nick_number.to_owned()))),
                 )
-                .ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let snapshot = match building_visitor_snapshot(&state, &uid, now).await {
-                Ok(snapshot) => snapshot,
-                Err(response) => return Ok(response),
-            };
-            let visitors = building_visitor_records(&snapshot, "sharing");
-            // 名片读取在提交奖励前完成，读取故障不会吞掉一次性领奖的访客展示。
-            let profiles = match building_visitor_profiles(&state, now, &visitors).await {
-                Ok(profiles) => profiles,
-                Err(response) => return Ok(response),
-            };
-            let share = snapshot
-                .get("share")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0);
-            let value = match social_command(
-                &state,
-                &uid,
-                now,
-                "shareReward",
-                serde_json::json!({"share":share}),
-                true,
-            )
-            .await
-            {
-                Ok(value) => value,
-                Err(response) => return Ok(response),
-            };
-            let claimed = value
-                .get("data")
-                .and_then(|data| data.get("claimed"))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let list: Vec<serde_json::Value> = if claimed {
+                .await
+                {
+                    Ok(profiles) => profiles,
+                    Err(response) => return response,
+                };
                 profiles
                     .iter()
-                    .map(|(profile, ts)| info_share_visitor_entry(profile, *ts))
+                    .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
+                    .map(|profile| profile_pick(&profile, &["level".to_string()]))
                     .collect()
-            } else {
-                Vec::new()
-            };
-            Ok(json_ok(
-                dtnext_contract::response::get_info_share_reward_body(
-                    &json_serialize(&list),
-                    &social_command_delta(&value),
-                ),
-            ))
+            }
         }
-
-        Handler::GetInfoShareVisitorsNum => {
-            let Some(_req) =
-                dtnext_contract::request::BuildingGetInfoShareVisitorsNumRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
+        1 => {
+            // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
+            let ids = social_friend_ids(&state, &uid);
             let now = clock.server_time_seconds();
-            let snapshot = match building_visitor_snapshot(&state, &uid, now).await {
-                Ok(snapshot) => snapshot,
-                Err(response) => return Ok(response),
-            };
-            let num = building_visitor_records(&snapshot, "sharing").len() as i64;
-            Ok(json_ok(
-                dtnext_contract::response::get_info_share_visitors_num_body(
-                    num,
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-
-        Handler::GetRecentVisitors => {
-            let Some(_req) =
-                dtnext_contract::request::BuildingGetRecentVisitorsRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let snapshot = match building_visitor_snapshot(&state, &uid, now).await {
-                Ok(snapshot) => snapshot,
-                Err(response) => return Ok(response),
-            };
-            let records = building_visitor_records(&snapshot, "recent");
-            let profiles = match building_visitor_profiles(&state, now, &records).await {
+            let profiles = match social_profiles_for(&state, &uid, now, &ids, &sort_keys).await {
                 Ok(profiles) => profiles,
-                Err(response) => return Ok(response),
+                Err(response) => return response,
             };
-            let visitors: Vec<serde_json::Value> = profiles
+            let multiplay_activities: Vec<_> = sort_keys
                 .iter()
-                .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
+                .filter_map(|key| key.strip_prefix("activity.MULTIPLAY_V3."))
+                .filter(|activity| state.is_multiplay_v3(activity))
                 .collect();
-            Ok(json_ok(
-                dtnext_contract::response::get_recent_visitors_body(
-                    &json_serialize(&visitors),
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-
-        Handler::VisitBuilding => {
-            let Some(req) =
-                dtnext_contract::request::BuildingVisitBuildingRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            // 只对真实好友计次（参考实现 fail-closed：任意字符串不算访问）；自己/空 → 空 delta。
-            let credited_friend = !req.friend_id.is_empty()
-                && req.friend_id != uid
-                && state
-                    .social()
-                    .read(|social| social.has_friend(&uid, &req.friend_id));
-            if !credited_friend {
-                return Ok(json_status(
-                    StatusCode::ACCEPTED,
-                    dtnext_contract::response::visit_building_body(
-                        b"null", b"[]", b"[]", 0, dtnext_contract::encode::EMPTY_DELTA,
-                    ),
-                ));
-            }
-            let now = clock.server_time_seconds();
-            let snapshot = match send_to_shard(
-                &state,
-                &req.friend_id,
-                now,
-                player_ops::building::BuildingVisitSnapshot {},
-            ).await {
-                Some(Ok(reply)) => reply.bytes,
-                err => return Ok(shard_reply(err, endpoint.status)),
-            };
-            // Read the host's already recorded visitors before crediting this visit.
-            // Doing all dependent reads first prevents an error response after credit
-            // or the host's visitor state has already been committed.
-            let visitors = match building_visitor_snapshot(&state, &req.friend_id, now).await {
-                Ok(snapshot) => snapshot,
-                Err(response) => return Ok(response),
-            };
-            let records = building_visitor_records(&visitors, "recent");
-            let profiles = match building_visitor_profiles(&state, now, &records).await {
-                Ok(profiles) => profiles,
-                Err(response) => return Ok(response),
-            };
-            let visitor_list: Vec<_> = profiles
+            profiles
                 .iter()
-                .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
-                .collect();
-            let share = visitors["share"].as_i64().unwrap_or(0);
-            let value = match social_command(
-                &state,
-                &uid,
-                now,
-                "visit",
-                serde_json::json!({"target":req.friend_id,"share":share}),
-                true,
-            )
-            .await
-            {
-                Ok(v) => v,
-                Err(r) => return Ok(r),
-            };
-            if social_drain(&state, &uid, now).await.is_err() {
-                tracing::warn!(uid, "visit receipt delivery deferred");
-            }
-            let awarded = value["data"]["awarded"].as_i64().unwrap_or(0);
-            let rewards = if awarded > 0 {
-                serde_json::to_vec(&serde_json::json!([{"id":"SOCIAL_PT","type":"SOCIAL_PT","count":awarded}]))
-                    .unwrap_or_else(|_| b"[]".to_vec())
-            } else {
-                b"[]".to_vec()
-            };
-            Ok(json_status(
-                StatusCode::from_u16(endpoint.status).unwrap_or(StatusCode::OK),
-                dtnext_contract::response::visit_building_body(
-                    &snapshot, &json_serialize(&visitor_list), &rewards, 0, &social_command_delta(&value),
-                ),
-            ))
-        }
-
-        Handler::SendEmoji => {
-            let Ok(req) = dtnext_contract::request::BuildingSendEmojiRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            if req.friend_id.is_empty() || req.friend_id == uid
-                || !state.social().read(|graph| graph.has_friend(&uid, &req.friend_id)) {
-                return Ok(bad_request());
-            }
-            let now = clock.server_time_seconds();
-            let themes = state.building_emoji_catalog.get(&req.emoji);
-            if !state.building_emoji_catalog.is_empty() && themes.is_none() {
-                return Ok(bad_request());
-            }
-            let value = match social_command(&state,&uid,now,"boardEmoji",
-                serde_json::json!({"target":req.friend_id,"emoji":req.emoji,"unlockItems":themes}),true).await {
-                Ok(value) => value, Err(reply) => return Ok(reply),
-            };
-            if social_drain(&state,&uid,now).await.is_err() {
-                tracing::warn!(uid, "board emoji delivery deferred");
-            }
-            let next = value["data"]["nextTs"].as_i64().unwrap_or(now);
-            Ok(json_status(StatusCode::ACCEPTED,dtnext_contract::response::send_emoji_body(
-                next, &social_command_delta(&value),
-            )))
-        }
-
-        Handler::GetFriendList => {
-            let Some(req) = dtnext_contract::request::GetFriendListRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let id_list = req.id_list.unwrap_or_default();
-            let (profiles, id_list) =
-                match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
-                    .await
-                {
-                    Ok(rows) => rows.into_iter().map(|(id, row)| (row, id)).unzip::<_, _, Vec<_>, Vec<_>>(),
-                    Err(response) => return Ok(response),
-                };
-            // friendAlias 必须与 friends 同序同子集：客户端按 friends 下标取 alias
-            // （CommonInviteDialog.cs:850），分页/子集请求时顺序错位会显示错备注。
-            let aliases = state.social().read(|social| {
-                let friends = social.friends(&uid);
-                id_list
-                    .iter()
-                    .map(|id| {
-                        friends
-                            .iter()
-                            .find(|friend| &friend.uid == id)
-                            .map(|friend| friend.alias.clone())
-                            .unwrap_or_default()
-                    })
-                    .collect::<Vec<_>>()
-            });
-            Ok(json_ok(dtnext_contract::response::get_friend_list_body(
-                &json_array(&profiles),
-                &json_serialize(&aliases),
-                &json_serialize(&id_list),
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
-        }
-
-        Handler::GetFriendAndRequestSendList => {
-            // 官方请求类零字段（GetFriendAndRequestSendListRequest）；仍解析以拒绝坏 JSON。
-            let Some(_req) =
-                dtnext_contract::request::GetFriendAndRequestSendListRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            // 响应无 playerDataDelta（客户端类不继承 PlayerDeltaResponse）：
-            // friendsList = [{uid, friendAlias}]，requestSendIdList = 已发出且未处理的申请目标。
-            let (friends_list, request_send_id_list) = state.social().read(|social| {
-                let friends_list = social
-                    .friends(&uid)
-                    .iter()
-                    .map(friend_simple_json)
-                    .collect::<Vec<_>>();
-                (friends_list, social.sent_request_targets(&uid))
-            });
-            Ok(json_ok(
-                dtnext_contract::response::get_friend_and_request_send_list_body(
-                    &json_array(&friends_list),
-                    &json_serialize(&request_send_id_list),
-                ),
-            ))
-        }
-
-        Handler::GetFriendRequestList => {
-            let Some(req) =
-                dtnext_contract::request::GetFriendRequestListRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let id_list = req.id_list.unwrap_or_default();
-            let (profiles, id_list) =
-                match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
-                    .await
-                {
-                    Ok(rows) => rows.into_iter().map(|(id, row)| (row, id)).unzip::<_, _, Vec<_>, Vec<_>>(),
-                    Err(response) => return Ok(response),
-                };
-            Ok(json_ok(
-                dtnext_contract::response::get_friend_request_list_body(
-                    &json_array(&profiles),
-                    &json_serialize(&id_list),
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-
-        Handler::SendFriendRequest => {
-            let Ok(req) = dtnext_contract::request::SendFriendRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let edit = FriendEdit::Send(req.friend_id.unwrap_or_default());
-            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
-                dtnext_contract::response::send_friend_request_body(0, dtnext_contract::encode::EMPTY_DELTA)
-            }).await)
-        }
-
-        Handler::ProcessFriendRequest => {
-            let Ok(req) = dtnext_contract::request::ProcessFriendRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            if req.friend_id.is_empty() {
-                return Ok(social_bad_request(&SocialReject::MissingTarget.message()));
-            }
-            let edit = match req.action {
-                0 => FriendEdit::Reject(req.friend_id),
-                1 => FriendEdit::Accept(req.friend_id),
-                _ => return Ok(social_bad_request(&SocialReject::InvalidAction.message())),
-            };
-            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
-                let delta = outcome.delta.as_deref().unwrap_or(dtnext_contract::encode::EMPTY_DELTA);
-                dtnext_contract::response::process_friend_request_body(0, delta)
-            }).await)
-        }
-
-        Handler::DeleteFriend => {
-            let Ok(req) = dtnext_contract::request::DeleteFriendRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let edit = FriendEdit::Delete(req.friend_id.unwrap_or_default());
-            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
-                dtnext_contract::response::delete_friend_body(dtnext_contract::encode::EMPTY_DELTA)
-            }).await)
-        }
-
-        Handler::SetFriendAlias => {
-            let Ok(req) = dtnext_contract::request::SetFriendAliasRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let edit = FriendEdit::Alias {
-                target: req.friend_id.unwrap_or_default(),
-                alias: req.alias.unwrap_or_default(),
-            };
-            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |_| {
-                dtnext_contract::response::set_friend_alias_body(b"0", dtnext_contract::encode::EMPTY_DELTA)
-            }).await)
-        }
-
-        Handler::SetStarFriendList => {
-            let Ok(req) = dtnext_contract::request::SetStarFriendListRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            let edit = FriendEdit::Stars(req.id_list.unwrap_or_default());
-            Ok(friend_edit_reply(&state, &uid, clock.server_time_seconds(), edit, |outcome| {
-                dtnext_contract::response::set_star_friend_list_body(
-                    b"0",
-                    &json_serialize(&outcome.stars),
-                    dtnext_contract::encode::EMPTY_DELTA,
-                )
-            }).await)
-        }
-
-        Handler::SearchPlayer => {
-            let Some(req) = dtnext_contract::request::SearchPlayerRequest::parse(&body).ok() else {
-                return Ok(bad_request());
-            };
-            let id_list = req.id_list.unwrap_or_default();
-            let (profiles, id_list) =
-                match social_profiles_for_rows(&state, &uid, clock.server_time_seconds(), &id_list, &[])
-                    .await
-                {
-                    Ok(rows) => rows.into_iter().map(|(id, row)| (row, id)).unzip::<_, _, Vec<_>, Vec<_>>(),
-                    Err(response) => return Ok(response),
-                };
-            let statuses = state.social().read(|social| {
-                id_list
-                    .iter()
-                    .map(|other| social.friend_status(&uid, other))
-                    .collect::<Vec<_>>()
-            });
-            Ok(json_ok(dtnext_contract::response::search_player_body(
-                &json_array(&profiles),
-                &json_serialize(&statuses),
-                &json_serialize(&id_list),
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
-        }
-
-        Handler::GetSortListInfo => {
-            let Some(req) = dtnext_contract::request::GetSortListInfoRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let sort_keys = req.sort_key_list.unwrap_or_default();
-            let param = req.param;
-            let result: Vec<serde_json::Value> = match req.service_type {
-                0 => {
-                    // SEARCH_FRIEND：按完整昵称（nickName#nickNumber）在已登记账号里精确匹配。
-                    let nick_name = param
-                        .get("nickName")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default();
-                    let nick_number = param
-                        .get("nickNumber")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default();
-                    if nick_name.is_empty() {
-                        Vec::new()
-                    } else {
-                        let Some(candidates) = state.social_name_candidates(nick_name) else {
-                            return Ok(service_unavailable());
-                        };
-                        let profiles = match social_profiles_matching(
-                            &state,
-                            &uid,
-                            clock.server_time_seconds(),
-                            &candidates,
-                            &sort_keys,
-                            Some(Arc::new((nick_name.to_owned(), nick_number.to_owned()))),
-                        )
-                        .await
-                        {
-                            Ok(profiles) => profiles,
-                            Err(response) => return Ok(response),
-                        };
-                        profiles
-                            .iter()
-                            .filter_map(|bytes| {
-                                dtnext_json::from_slice::<serde_json::Value>(bytes).ok()
-                            })
-                            .map(|profile| profile_pick(&profile, &["level".to_string()]))
-                            .collect()
+                .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
+                .map(|mut profile| {
+                    project_multiplay_presence(&state, &mut profile, &multiplay_activities, now);
+                    let arkhub_key = "activity.ARK_HUB.act1arkhub";
+                    if sort_keys.iter().any(|key| key == arkhub_key) {
+                        if let Some(uid) = profile["uid"].as_str() {
+                            let presence = state.arkhub().battle_expire(uid, now);
+                            profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
+                                dtnext_rules::social_sort::battle_presence(presence);
+                        }
                     }
-                }
-                1 => {
-                    // GET_FRIEND_LIST：好友名片按客户端给的 sortKeyList 裁剪（uid 必带）。
-                    let ids = social_friend_ids(&state, &uid);
-                    let now = clock.server_time_seconds();
-                    let profiles =
-                        match social_profiles_for(&state, &uid, now, &ids, &sort_keys).await {
-                            Ok(profiles) => profiles,
-                            Err(response) => return Ok(response),
-                        };
-                    let multiplay_activities: Vec<_> = sort_keys
-                        .iter()
-                        .filter_map(|key| key.strip_prefix("activity.MULTIPLAY_V3."))
-                        .filter(|activity| state.is_multiplay_v3(activity))
-                        .collect();
-                    profiles
-                        .iter()
-                        .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
-                        .map(|mut profile| {
-                            project_multiplay_presence(
-                                &state,
-                                &mut profile,
-                                &multiplay_activities,
-                                now,
-                            );
-                            let arkhub_key = "activity.ARK_HUB.act1arkhub";
-                            if sort_keys.iter().any(|key| key == arkhub_key) {
-                                if let Some(uid) = profile["uid"].as_str() {
-                                    let presence = state.arkhub().battle_expire(uid, now);
-                                    profile["activity"]["ARK_HUB"][dtnext_shard::ARKHUB_ACTIVITY_ID] =
-                                        dtnext_rules::social_sort::battle_presence(presence);
-                                }
-                            }
-                            profile_pick(&profile, &sort_keys)
-                        })
-                        .collect()
-                }
-                2 => {
-                    // GET_FRIEND_REQUEST：收件箱申请者的完整名片。
-                    let ids = state.social().read(|social| social.requests(&uid));
-                    let sort_keys: Vec<_> = sort_keys.into_iter()
-                        .filter(|key| !key.starts_with("activity.AUTOCHESS_SEASON."))
-                        .collect();
-                    let profiles = match social_profiles_for(
-                        &state,
-                        &uid,
-                        clock.server_time_seconds(),
-                        &ids,
-                        &sort_keys,
-                    )
-                    .await
-                    {
-                        Ok(profiles) => profiles,
-                        Err(response) => return Ok(response),
-                    };
-                    profiles
-                        .iter()
-                        .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
-                        .collect()
-                }
-                _ => return Ok(social_bad_request("未知社交排序类型")),
-            };
-            let stars = state.social().read(|social| social.stars(&uid));
-            Ok(json_ok(dtnext_contract::response::get_sort_list_info_body(
-                &json_serialize(&result),
-                &json_serialize(&stars),
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+                    profile_pick(&profile, &sort_keys)
+                })
+                .collect()
         }
-
-        Handler::ReceiveSocialPoint => {
-            let Some(_req) = dtnext_contract::request::ReceiveSocialPointRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::social::ReceiveSocialPoint {}).await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-
-        Handler::SetAssistCharList => {
-            let Some(req) = dtnext_contract::request::SetAssistCharListRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let Some(entries) = req.assist_char_list.as_array().cloned() else {
-                return Ok(social_bad_request("assistCharList 必须是数组"));
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(
-                &state,
-                &uid,
-                now,
-                player_ops::social::SetAssistCharList { assist_char_list: entries },
-            )
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-
-        Handler::SetCardShowMedal => {
-            let Some(req) = dtnext_contract::request::SetCardShowMedalRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            let Some(boards) = card_medal_boards(req) else { return Ok(bad_request()); };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::social::SetCardShowMedal { boards }).await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-
-        Handler::QuestGetAssistList => {
-            let Some(req) =
-                dtnext_contract::request::GetFriendAssistCharListRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            super::assist::quest_list(
-                state.as_ref(), &uid, clock.server_time_seconds(),
-                &req.profession, req.curr_squad_id, req.ask_refresh.unwrap_or(false),
-            ).await
-        }
-
-        Handler::BusinessCardEditNameCard => {
-            let Some(req) = dtnext_contract::request::EditNameCardRequest::parse(&body).ok() else {
-                return Ok(bad_request());
-            };
-            let now = clock.server_time_seconds();
-            let out = send_to_shard(&state, &uid, now, player_ops::profile::EditNameCard {
-                flag: req.flag.unwrap_or(0),
-                content: req.content,
-            })
-            .await;
-            Ok(shard_reply(out, endpoint.status))
-        }
-
-        Handler::GetNameCardWithStatus => {
-            let Ok(req) = dtnext_contract::request::GetNameCardWithStatusRequest::parse(&body) else {
-                return Ok(bad_request());
-            };
-            if req.uid.is_empty() {
-                return Ok(social_bad_request("uid 不能为空"));
-            }
+        2 => {
+            // GET_FRIEND_REQUEST：收件箱申请者的完整名片。
+            let ids = state.social().read(|social| social.requests(&uid));
+            let sort_keys: Vec<_> = sort_keys
+                .into_iter()
+                .filter(|key| !key.starts_with("activity.AUTOCHESS_SEASON."))
+                .collect();
             let profiles = match social_profiles_for(
                 &state,
                 &uid,
                 clock.server_time_seconds(),
-                std::slice::from_ref(&req.uid),
-                &[],
-            ).await {
+                &ids,
+                &sort_keys,
+            )
+            .await
+            {
                 Ok(profiles) => profiles,
-                Err(response) => return Ok(response),
+                Err(response) => return response,
             };
-            let Some(name_card) = profiles.first() else {
-                return Ok(service_unavailable());
-            };
-            let friend_status = if req.uid == uid {
-                -1 // FriendStatus.NONE：自己没有好友关系。
-            } else {
-                state.social().read(|social| social.friend_status(&uid, &req.uid))
-            };
-            Ok(json_ok(dtnext_contract::response::get_name_card_with_status_body(
-                friend_status,
-                name_card,
-                dtnext_contract::encode::EMPTY_DELTA,
-            )))
+            profiles
+                .iter()
+                .filter_map(|bytes| dtnext_json::from_slice::<serde_json::Value>(bytes).ok())
+                .collect()
         }
+        _ => return social_bad_request("未知社交排序类型"),
+    };
+    let stars = state.social().read(|social| social.stars(&uid));
+    json_ok(dtnext_contract::response::get_sort_list_info_body(
+        &json_serialize(&result),
+        &json_serialize(&stars),
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
 
-        Handler::BusinessCardGetOtherPlayerNameCard => {
-            let Some(req) =
-                dtnext_contract::request::GetOtherPlayerNameCardRequest::parse(&body).ok()
-            else {
-                return Ok(bad_request());
-            };
-            if req.uid.is_empty() {
-                return Ok(social_bad_request("uid 不能为空"));
-            }
-            let target_uid = req.uid;
-            let Some(out) =
-                send_to_shard(
-                    &state,
-                    &target_uid,
-                    clock.server_time_seconds(),
-                    player_ops::social::SocialNameCard {},
-                )
-                .await
-            else {
-                return Ok(service_unavailable());
-            };
-            let name_card = match out {
-                Ok(profile) => profile.bytes,
-                Err(err) => return Ok(shard_reply(Some(Err(err)), endpoint.status)),
-            };
-            Ok(json_ok(
-                dtnext_contract::response::business_card_get_other_player_name_card_body(
-                    &name_card,
-                    dtnext_contract::encode::EMPTY_DELTA,
-                ),
-            ))
-        }
-        _ => unreachable!("social route dispatch called for a non-social handler"),
+pub(crate) async fn receive_social_point(
+    ctx: PostContext<'_>,
+    _: request::ReceiveSocialPointRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::social::ReceiveSocialPoint {})
+        .await
+}
+
+pub(crate) async fn set_assist_char_list(
+    ctx: PostContext<'_>,
+    req: request::SetAssistCharListRequest,
+) -> PlayerResponse {
+    let Some(entries) = req.assist_char_list.as_array().cloned() else {
+        return social_bad_request("assistCharList 必须是数组");
+    };
+    ctx.player()
+        .execute(player_ops::social::SetAssistCharList {
+            assist_char_list: entries,
+        })
+        .await
+}
+
+pub(crate) async fn set_card_show_medal(
+    ctx: PostContext<'_>,
+    req: request::SetCardShowMedalRequest,
+) -> PlayerResponse {
+    let Some(boards) = card_medal_boards(req) else {
+        return bad_request();
+    };
+    ctx.player()
+        .execute(player_ops::social::SetCardShowMedal { boards })
+        .await
+}
+
+pub(crate) async fn quest_get_assist_list(
+    ctx: PostContext<'_>,
+    req: request::GetFriendAssistCharListRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    super::assist::quest_list(
+        state.as_ref(),
+        &uid,
+        clock.server_time_seconds(),
+        &req.profession,
+        req.curr_squad_id,
+        req.ask_refresh.unwrap_or(false),
+    )
+    .await
+}
+
+pub(crate) async fn business_card_edit_name_card(
+    ctx: PostContext<'_>,
+    req: request::EditNameCardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(player_ops::profile::EditNameCard {
+            flag: req.flag.unwrap_or(0),
+            content: req.content,
+        })
+        .await
+}
+
+pub(crate) async fn get_name_card_with_status(
+    ctx: PostContext<'_>,
+    req: request::GetNameCardWithStatusRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state, uid, clock, ..
+    } = ctx;
+    if req.uid.is_empty() {
+        return social_bad_request("uid 不能为空");
     }
+    let profiles = match social_profiles_for(
+        &state,
+        &uid,
+        clock.server_time_seconds(),
+        std::slice::from_ref(&req.uid),
+        &[],
+    )
+    .await
+    {
+        Ok(profiles) => profiles,
+        Err(response) => return response,
+    };
+    let Some(name_card) = profiles.first() else {
+        return service_unavailable();
+    };
+    let friend_status = if req.uid == uid {
+        -1 // FriendStatus.NONE：自己没有好友关系。
+    } else {
+        state
+            .social()
+            .read(|social| social.friend_status(&uid, &req.uid))
+    };
+    json_ok(dtnext_contract::response::get_name_card_with_status_body(
+        friend_status,
+        name_card,
+        dtnext_contract::encode::EMPTY_DELTA,
+    ))
+}
+
+pub(crate) async fn business_card_get_other_player_name_card(
+    ctx: PostContext<'_>,
+    req: request::GetOtherPlayerNameCardRequest,
+) -> PlayerResponse {
+    let PostContext {
+        state,
+        clock,
+        endpoint,
+        ..
+    } = ctx;
+    if req.uid.is_empty() {
+        return social_bad_request("uid 不能为空");
+    }
+    let target_uid = req.uid;
+    let Some(out) = send_to_shard(
+        &state,
+        &target_uid,
+        clock.server_time_seconds(),
+        player_ops::social::SocialNameCard {},
+    )
+    .await
+    else {
+        return service_unavailable();
+    };
+    let name_card = match out {
+        Ok(profile) => profile.bytes,
+        Err(err) => return shard_reply(Some(Err(err)), endpoint.status),
+    };
+    json_ok(
+        dtnext_contract::response::business_card_get_other_player_name_card_body(
+            &name_card,
+            dtnext_contract::encode::EMPTY_DELTA,
+        ),
+    )
 }
 
 async fn friend_edit_reply(

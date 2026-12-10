@@ -1,86 +1,109 @@
-use std::convert::Infallible;
-
-use bytes::Bytes;
-use dtnext_contract::{request, handler::Progression as Handler};
-use dtnext_clock::Clock;
+use crate::bindings::PlayerResponse;
+use crate::server::{bad_request, PostContext};
+use dtnext_contract::request;
 use dtnext_rules::fifth_anniv::{ArchiveClaim, Command, ExploreCommand};
-use http_body_util::Full;
-use hyper::Response;
 
-use crate::server::{bad_request, send_to_shard, shard_reply};
-use crate::state::ServerState;
-
-fn decode(handler: Handler, body: &[u8]) -> Option<Command> {
-    Some(match handler {
-        Handler::FifthAnnivArchiveEnter => {
-            let req = request::MissionArchiveClaimEntryRewardRequest::parse(body).ok()?;
-            Command::Archive {
-                topic_id: req.topic_id,
-                claim: ArchiveClaim::Entry,
-            }
-        }
-        Handler::FifthAnnivArchiveClaim => {
-            let req = request::MissionArchiveClaimNodeRewardRequest::parse(body).ok()?;
-            Command::Archive {
-                topic_id: req.topic_id,
-                claim: ArchiveClaim::Node(req.node_id),
-            }
-        }
-        Handler::FifthAnnivExploreSingle => {
-            let req = request::ExploreClaimSingleMissionRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::ClaimMission(req.id))
-        }
-        Handler::FifthAnnivExploreAll => {
-            let req = request::ExploreClaimAllMissionRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::ClaimMissions(req.id_list))
-        }
-        Handler::FifthAnnivExploreInit => {
-            let req = request::ExploreSelectInitGroupRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::SelectGroup {
-                group_id: req.group_id,
-                heritage: req.heritage,
-            })
-        }
-        Handler::FifthAnnivExploreEvent => {
-            let req = request::ExploreSelectEventOptionRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::SelectEvent {
-                index: usize::try_from(req.index).ok()?,
-            })
-        }
-        Handler::FifthAnnivExploreTarget => {
-            let req = request::ExploreSelectTargetOptionRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::SelectTarget {
-                index: usize::try_from(req.index).ok()?,
-            })
-        }
-        Handler::FifthAnnivExplorePass => {
-            request::ExploreConfirmPassTargetRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::ConfirmPassTarget)
-        }
-        Handler::FifthAnnivExploreSettle => {
-            request::ExploreSettleGameRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::Settle)
-        }
-        Handler::FifthAnnivExploreGiveUp => {
-            request::ExploreGiveUpGameRequest::parse(body).ok()?;
-            Command::Explore(ExploreCommand::GiveUp)
-        }
-        _ => return None,
-    })
+pub(crate) async fn archive_enter(
+    ctx: PostContext<'_>,
+    req: request::MissionArchiveClaimEntryRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Archive {
+            topic_id: req.topic_id,
+            claim: ArchiveClaim::Entry,
+        })
+        .await
 }
 
-pub(in crate::server) async fn dispatch(
-    handler: Handler,
-    state: &ServerState,
-    uid: &str,
-    body: &[u8],
-    clock: Clock,
-    status: u16,
-) -> Result<Response<Full<Bytes>>, Infallible> {
-    let Some(command) = decode(handler, body) else {
-        return Ok(bad_request());
+pub(crate) async fn archive_claim(
+    ctx: PostContext<'_>,
+    req: request::MissionArchiveClaimNodeRewardRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Archive {
+            topic_id: req.topic_id,
+            claim: ArchiveClaim::Node(req.node_id),
+        })
+        .await
+}
+
+pub(crate) async fn explore_single(
+    ctx: PostContext<'_>,
+    req: request::ExploreClaimSingleMissionRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::ClaimMission(req.id)))
+        .await
+}
+
+pub(crate) async fn explore_all(
+    ctx: PostContext<'_>,
+    req: request::ExploreClaimAllMissionRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::ClaimMissions(req.id_list)))
+        .await
+}
+
+pub(crate) async fn explore_init(
+    ctx: PostContext<'_>,
+    req: request::ExploreSelectInitGroupRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::SelectGroup {
+            group_id: req.group_id,
+            heritage: req.heritage,
+        }))
+        .await
+}
+
+pub(crate) async fn explore_event(
+    ctx: PostContext<'_>,
+    req: request::ExploreSelectEventOptionRequest,
+) -> PlayerResponse {
+    let Ok(index) = usize::try_from(req.index) else {
+        return bad_request();
     };
-    let now = clock.server_time_seconds();
-    let out = send_to_shard(state, uid, now, command).await;
-    Ok(shard_reply(out, status))
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::SelectEvent { index }))
+        .await
+}
+
+pub(crate) async fn explore_target(
+    ctx: PostContext<'_>,
+    req: request::ExploreSelectTargetOptionRequest,
+) -> PlayerResponse {
+    let Ok(index) = usize::try_from(req.index) else {
+        return bad_request();
+    };
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::SelectTarget { index }))
+        .await
+}
+
+pub(crate) async fn explore_pass(
+    ctx: PostContext<'_>,
+    _: request::ExploreConfirmPassTargetRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::ConfirmPassTarget))
+        .await
+}
+
+pub(crate) async fn explore_settle(
+    ctx: PostContext<'_>,
+    _: request::ExploreSettleGameRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::Settle))
+        .await
+}
+
+pub(crate) async fn explore_give_up(
+    ctx: PostContext<'_>,
+    _: request::ExploreGiveUpGameRequest,
+) -> PlayerResponse {
+    ctx.player()
+        .execute(Command::Explore(ExploreCommand::GiveUp))
+        .await
 }

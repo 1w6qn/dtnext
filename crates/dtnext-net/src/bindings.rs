@@ -6,6 +6,10 @@ use dtnext_shard::{PlayerOperation, PlayerUpdate, ShardHandle, ShardReply};
 
 use crate::server::shard_reply;
 
+pub(crate) mod gacha;
+pub(crate) mod inventory;
+pub(crate) mod mail;
+pub(crate) mod recruit;
 pub(crate) mod act38side;
 pub(crate) mod shop;
 mod side_story;
@@ -25,7 +29,7 @@ pub(crate) struct PlayerContext<'a> {
 }
 
 impl PlayerContext<'_> {
-    async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
+    pub(crate) async fn execute(self, operation: impl PlayerOperation<Output = ShardReply>) -> PlayerResponse {
         let result = self.shard.execute(self.uid, self.now, operation).await;
         shard_reply(result.ok(), self.status)
     }
