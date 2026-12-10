@@ -1,12 +1,14 @@
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
+use redb::{ReadOnlyDatabase, ReadableDatabase, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 const MAX_CATALOG_BYTES: u64 = 128 * 1024;
@@ -59,6 +61,47 @@ impl Slot {
             "state/logs/shard-0/state.redb"
         })
     }
+
+    fn idle_lease(&self, repo: &Path) -> Result<Option<fs::File>> {
+        let lock_path = self.work_dir(repo).join("launcher.lock");
+        if !lock_path.try_exists()? {
+            return Ok(None);
+        }
+        ensure!(lock_path.canonicalize()? == lock_path, "存档锁指向其他位置");
+        let mut lock = OpenOptions::new();
+        lock.read(true);
+        #[cfg(windows)]
+        lock.share_mode(0);
+        let file = lock.open(lock_path).context("此存档正在另一窗口运行，不能移入回收区")?;
+        Ok(Some(file))
+    }
+}
+
+fn is_legacy_snapshot(path: &Path) -> Result<bool> {
+    for marker in [
+        path.with_extension("redb.format"),
+        path.with_extension("redb.format.new"),
+    ] {
+        if !matches!(marker.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(false);
+        }
+    }
+    if path.canonicalize()? != path {
+        return Ok(false);
+    }
+    let db = ReadOnlyDatabase::open(path)?;
+    let tx = db.begin_read()?;
+    let meta = tx.open_table(TableDefinition::<&str, &[u8]>::new("shard_meta"))?;
+    if meta.get("player_store_format")?.is_some() {
+        return Ok(false);
+    }
+    tx.open_table(TableDefinition::<&str, &[u8]>::new("aux"))?;
+    tx.open_table(TableDefinition::<&str, &[u8]>::new("parts"))?;
+    let players = tx.open_table(TableDefinition::<&str, &[u8]>::new("player_meta"))?;
+    // A v2 initialization interrupted before writing its marker can have empty tables.
+    // Only recycle a store with evidence that it had already committed player state.
+    let has_snapshot = meta.get("snapshot_seq")?.is_some_and(|row| row.value().len() == 8);
+    Ok(has_snapshot || !players.is_empty()?)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -173,6 +216,14 @@ impl Profiles {
         action: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
         let _lease = Self::catalog_lock(repo)?;
+        self.update_locked(repo, action)
+    }
+
+    fn update_locked(
+        &mut self,
+        repo: &Path,
+        action: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         let root = repo.join("run/native-gpui");
         ensure!(
             Self::load(repo, false)?.revision == self.revision,
@@ -205,6 +256,45 @@ impl Profiles {
         }
         *self = next;
         Ok(())
+    }
+
+    pub(crate) fn recycle_legacy(&mut self, repo: &Path) -> Result<usize> {
+        let mut candidates = self.slots.iter()
+            .filter(|slot| !slot.removed)
+            .filter_map(|slot| {
+                let path = slot.snapshot_path(repo);
+                (path.is_file() && !path.with_extension("redb.format").exists()).then_some((slot, path))
+            })
+            .peekable();
+        if candidates.peek().is_none() {
+            return Ok(0);
+        }
+        let _catalog_lease = Self::catalog_lock(repo)?;
+        let retired: BTreeMap<_, _> = candidates.filter_map(|(slot, path)| {
+            let lease = slot.idle_lease(repo).ok()?;
+            matches!(is_legacy_snapshot(&path), Ok(true)).then(|| (slot.id.clone(), lease))
+        }).collect();
+        if retired.is_empty() {
+            return Ok(0);
+        }
+
+        self.update_locked(repo, |next| {
+            let template = next.active().template;
+            for slot in &mut next.slots {
+                if retired.contains_key(&slot.id) {
+                    slot.removed = true;
+                }
+            }
+            if retired.contains_key(&next.selected) {
+                if let Some(slot) = next.slots.iter().find(|slot| !slot.removed && slot.template == template) {
+                    next.selected = slot.id.clone();
+                } else {
+                    next.create(repo, template)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(retired.len())
     }
 
     pub(crate) fn set_official_origin(
@@ -273,20 +363,7 @@ impl Profiles {
             .context("请至少保留一个可用存档")?
             .id
             .clone();
-        let lock_path = self.active().work_dir(repo).join("launcher.lock");
-        let _slot_lease = if lock_path.try_exists()? {
-            ensure!(lock_path.canonicalize()? == lock_path, "存档锁指向其他位置");
-            let mut lock = OpenOptions::new();
-            lock.read(true);
-            #[cfg(windows)]
-            lock.share_mode(0);
-            Some(
-                lock.open(lock_path)
-                    .context("此存档正在另一窗口运行，不能删除")?,
-            )
-        } else {
-            None
-        };
+        let _slot_lease = self.active().idle_lease(repo)?;
         self.slots
             .iter_mut()
             .find(|s| s.id == self.selected)

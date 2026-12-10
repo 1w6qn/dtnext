@@ -122,6 +122,7 @@ struct Desktop {
     finding_external_server: bool,
     profiles: save_profiles::Profiles,
     profile_error: Option<String>,
+    profile_cleanup: Option<String>,
     allow_save_writes: bool,
     saves: pages::saves::SavesPage,
     official: pages::official::OfficialPage,
@@ -192,9 +193,16 @@ impl Desktop {
         let empty = String::new();
         let game_directory = pages::connection::preferred_game_directory(&repo);
         let prefer_maxed = launch_value("MAXED") == "1";
-        let (profiles, profile_error) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
-            Ok(profiles) => (profiles, None),
-            Err(error) => (save_profiles::Profiles::defaults(prefer_maxed), Some(format!("{error:#}"))),
+        let (profiles, profile_error, profile_cleanup) = match save_profiles::Profiles::load(&repo, prefer_maxed) {
+            Ok(mut profiles) => {
+                let notice = match profiles.recycle_legacy(&repo) {
+                    Ok(0) => None,
+                    Ok(count) => Some(format!("已将 {count} 个旧格式存档移入回收区。")),
+                    Err(error) => Some(format!("自动回收旧存档失败：{error:#}")),
+                };
+                (profiles, None, notice)
+            }
+            Err(error) => (save_profiles::Profiles::defaults(prefer_maxed), Some(format!("{error:#}")), None),
         };
         let mut this = Self {
             workspace_focus: cx.focus_handle(),
@@ -231,6 +239,7 @@ impl Desktop {
             finding_external_server: false,
             profiles,
             profile_error,
+            profile_cleanup,
             allow_save_writes: false,
             saves: pages::saves::SavesPage::new(window, cx),
             game_port: input(
