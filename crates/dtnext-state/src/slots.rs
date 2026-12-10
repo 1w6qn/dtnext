@@ -74,6 +74,20 @@ impl Obj {
         shape
     }
 
+    pub(crate) fn encode_deletion_shape(&self, out: &mut Vec<u8>) {
+        out.push(b'{');
+        for (index, entry) in self.entries.iter().enumerate() {
+            if index != 0 { out.push(b','); }
+            out.extend_from_slice(&encode_key_json(&entry.key));
+            out.push(b':');
+            match &entry.val {
+                Val::Obj(object) => object.encode_deletion_shape(out),
+                _ => out.push(b'0'),
+            }
+        }
+        out.push(b'}');
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }

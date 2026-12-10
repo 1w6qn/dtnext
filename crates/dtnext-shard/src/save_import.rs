@@ -121,7 +121,7 @@ impl ShardWorker {
         state.clear_dirty();
 
         store.append_save_import(uid, state.storage_bytes(), resident)?;
-        self.social_directory.insert(self.shard_id, uid);
+        self.social_directory.observe_name(self.shard_id, uid, dtnext_rules::social_profile::nickname(&mut state));
         if let Some(player) = self.players.get_mut(uid) {
             player.publish_state(state);
         }

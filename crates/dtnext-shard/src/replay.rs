@@ -356,6 +356,9 @@ impl<'a> Context<'a> {
             return rlv2::apply(self, state, record);
         }
         match record.op {
+            persist::OP_USER_COMMIT_SPARSE => {
+                crate::partition_wal::replay(state, crate::partition_wal::decode(&record.payload)?)?;
+            }
             persist::OP_USER_COMMIT_V2 | persist::OP_RETRO_REFRESH | persist::OP_SOCIAL_COMMIT => {
                 let payload = read_payload(record)?;
                 if record.op == persist::OP_SOCIAL_COMMIT {
@@ -1543,6 +1546,10 @@ fn overlaps_quest_counters(quest: &Record, medal: &Record) -> bool {
 
 fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
     let op = record.op;
+    if op == persist::OP_USER_COMMIT_SPARSE {
+        crate::partition_wal::decode(&record.payload)?;
+        return Ok(());
+    }
     let Some(format) = pending_format(op) else {
         return Ok(());
     };

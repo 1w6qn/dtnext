@@ -292,6 +292,22 @@ struct DirectoryEntries {
     // shard after an operator changes the shard count. Readers see unique IDs.
     members: std::collections::BTreeSet<(String, usize)>,
     snapshot: Option<std::sync::Arc<[String]>>,
+    unresolved: std::collections::BTreeSet<String>,
+    names: std::collections::BTreeMap<String, String>,
+    by_name: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
+impl DirectoryEntries {
+    fn remove_name(&mut self, uid: &str) {
+        if let Some(old) = self.names.remove(uid) {
+            if let std::collections::btree_map::Entry::Occupied(mut bucket) = self.by_name.entry(old) {
+                bucket.get_mut().remove(uid);
+                if bucket.get().is_empty() {
+                    bucket.remove();
+                }
+            }
+        }
+    }
 }
 
 impl SocialDirectory {
@@ -306,20 +322,44 @@ impl SocialDirectory {
                     .map(|uid| (uid, shard)));
             }
         }
+        entries.unresolved = entries.members.iter().map(|(uid, _)| uid.clone()).collect();
         Ok(Self { inner: std::sync::RwLock::new(entries) })
     }
 
-    pub(super) fn insert(&self, shard: usize, uid: &str) {
+    pub(super) fn observe_name(&self, shard: usize, uid: &str, name: String) {
         let mut entries = self.inner.write().unwrap_or_else(|e| e.into_inner());
         if entries.members.insert((uid.to_owned(), shard)) {
             entries.snapshot = None;
         }
+        entries.unresolved.remove(uid);
+        if entries.names.get(uid) == Some(&name) {
+            return;
+        }
+        entries.remove_name(uid);
+        if !name.is_empty() {
+            entries.by_name.entry(name.clone()).or_default().insert(uid.to_owned());
+        }
+        entries.names.insert(uid.to_owned(), name);
     }
 
     pub(super) fn remove(&self, shard: usize, uid: &str) {
         let mut entries = self.inner.write().unwrap_or_else(|e| e.into_inner());
         if entries.members.remove(&(uid.to_owned(), shard)) {
             entries.snapshot = None;
+            entries.remove_name(uid);
+            if entries.members.range((uid.to_owned(), 0)..).next().is_some_and(|(other, _)| other == uid) {
+                entries.unresolved.insert(uid.to_owned());
+            } else {
+                entries.unresolved.remove(uid);
+            }
+        }
+    }
+
+    pub(super) fn candidates(&self, name: &str) -> Vec<String> {
+        let entries = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        match entries.by_name.get(name) {
+            Some(matched) => entries.unresolved.union(matched).cloned().collect(),
+            None => entries.unresolved.iter().cloned().collect(),
         }
     }
 

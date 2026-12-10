@@ -367,6 +367,10 @@ impl ServerState {
         self.router.registered_social_ids()
     }
 
+    pub(crate) fn social_name_candidates(&self, name: &str) -> Option<Vec<String>> {
+        self.router.social_name_candidates(name)
+    }
+
     pub fn shard_count(&self) -> usize {
         self.router.len()
     }

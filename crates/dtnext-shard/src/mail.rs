@@ -8,6 +8,13 @@ use dtnext_rules::mail::{MailItem, MailState};
 
 /// 状态库 aux 里邮箱行的 key 前缀（"mail:<uid>"）。
 const MAIL_ROW_PREFIX: &str = "mail:";
+const MAIL_RECEIPTS_PREFIX: &str = "mail-claims:";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ReceiptInbox<T> {
+    version: u8,
+    inbox: T,
+}
 /// 邮件 id 计数器（跨账号单调，起始 1000000）。
 const MAIL_SEQ_KEY: &str = "mail:seq";
 /// 旧邮件库导入标记（每个分片库一次）。
@@ -24,6 +31,21 @@ enum MailReplyKind {
     Single,
     Batch,
     Remove,
+}
+
+fn decode_mail<T: serde::de::DeserializeOwned + 'static>(bytes: &[u8]) -> Result<T, ShardError> {
+    dtnext_json::from_slice(bytes).map_err(|err| ShardError::internal(format!("decode mail state: {err}")))
+}
+
+fn encode_mail<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, ShardError> {
+    serde_json::to_vec(value).map_err(|err| ShardError::internal(format!("encode mail state: {err}")))
+}
+
+fn legacy_inbox_rows(uid: &str, body: Vec<u8>) -> Vec<(String, Vec<u8>)> {
+    vec![
+        (format!("{MAIL_ROW_PREFIX}{uid}"), body),
+        (format!("{MAIL_RECEIPTS_PREFIX}{uid}"), b"null".to_vec()),
+    ]
 }
 
 fn next_mail_id(sequence: &mut i64) -> Result<i64, ShardError> {
@@ -45,6 +67,30 @@ impl ShardWorker {
         let Some(bytes) = bytes else {
             return Ok(None);
         };
+        if bytes.first() == Some(&b'{') {
+            let row: ReceiptInbox<Vec<MailItem>> = decode_mail(&bytes)?;
+            if row.version != 1 {
+                return Err(ShardError::internal("unsupported mail inbox version".to_owned()));
+            }
+            let receipts = self.mail_claim_receipts(uid)?
+                .ok_or_else(|| ShardError::internal("missing mail claim receipts".to_owned()))?;
+            let mut inbox = row.inbox;
+            let mut matched = 0;
+            for mail in &mut inbox {
+                if let Some(&received) = receipts.get(&mail.mail_id) {
+                    if mail.receive_at != -1 || mail.is_survey() {
+                        return Err(ShardError::internal("inconsistent mail claim receipt".to_owned()));
+                    }
+                    mail.receive_at = received;
+                    mail.state = 1;
+                    matched += 1;
+                }
+            }
+            if matched != receipts.len() {
+                return Err(ShardError::internal("orphaned mail claim receipt".to_owned()));
+            }
+            return Ok(Some(inbox));
+        }
         match dtnext_json::from_slice::<Vec<MailItem>>(&bytes) {
             Ok(list) => Ok(Some(list)),
             Err(err) => Err(ShardError::internal(format!("邮件存储损坏：{err}"))),
@@ -59,6 +105,15 @@ impl ShardWorker {
         };
         self.refresh_collection(uid, now)?;
         self.mail_deliver_collection_refunds(uid, list)
+    }
+
+    fn mail_claim_receipts(&self, uid: &str) -> Result<Option<BTreeMap<i64, i64>>, ShardError> {
+        let store = self.store.as_ref().ok_or_else(|| ShardError::internal("mail store not available".to_owned()))?;
+        let bytes = store.aux_get(&format!("{MAIL_RECEIPTS_PREFIX}{uid}")).map_err(anyhow_to_shard)?;
+        match bytes {
+            Some(bytes) => decode_mail(&bytes),
+            None => Ok(None),
+        }
     }
 
     fn mail_sequence(&self) -> Result<i64, ShardError> {
@@ -99,7 +154,7 @@ impl ShardWorker {
     ) -> Result<(), ShardError> {
         let row = serde_json::to_vec(list)
             .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
-        let mut rows = vec![(format!("{MAIL_ROW_PREFIX}{uid}"), row)];
+        let mut rows = legacy_inbox_rows(uid, row);
         if let Some(sequence) = sequence {
             let counter = serde_json::to_vec(&sequence)
                 .map_err(|err| ShardError::internal(format!("encode mail sequence: {err}")))?;
@@ -153,7 +208,7 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
         // 先保留邮件编号。需要重试时可以跳号，待发记录和邮箱仍在同一事务结清。
         store.aux_set(MAIL_SEQ_KEY, &sequence).map_err(anyhow_to_shard)?;
-        store.save_player_and_aux_durable(uid, &mut prepared, (format!("{MAIL_ROW_PREFIX}{uid}"), row))
+        store.save_player_and_aux_rows(uid, &mut prepared, &legacy_inbox_rows(uid, row))
             .map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         self.players.get_mut(uid).expect("player was prepared").publish_state(prepared);
@@ -206,7 +261,7 @@ impl ShardWorker {
                     continue;
                 }
             };
-            match store.aux_set(&format!("{MAIL_ROW_PREFIX}{uid}"), &row) {
+            match store.aux_apply_durable(&legacy_inbox_rows(uid, row)) {
                 Ok(()) => imported += 1,
                 Err(err) => {
                     tracing::warn!(uid = %uid, error = %err, "import legacy mail row failed");
@@ -515,15 +570,28 @@ impl ShardWorker {
             })).collect();
             crate::response_push::attach(&encoded, messages, false)?
         };
-        let row = serde_json::to_vec(inbox)
-            .map_err(|err| ShardError::internal(format!("encode mail row: {err}")))?;
+        let rows = if matches!(kind, MailReplyKind::Remove) {
+            legacy_inbox_rows(uid, encode_mail(inbox)?)
+        } else if let Some(mut receipts) = self.mail_claim_receipts(uid)? {
+            receipts.extend(claim.claims.iter().copied());
+            vec![(format!("{MAIL_RECEIPTS_PREFIX}{uid}"), encode_mail(&receipts)?)]
+        } else if inbox.iter().map(|mail| mail.mail_id).collect::<HashSet<_>>().len() == inbox.len() {
+            // The object envelope makes old servers reject the migrated inbox
+            // rather than read stale attachment flags and grant again.
+            vec![
+                (format!("{MAIL_ROW_PREFIX}{uid}"), encode_mail(&ReceiptInbox { version: 1, inbox })?),
+                (format!("{MAIL_RECEIPTS_PREFIX}{uid}"), b"{}".to_vec()),
+            ]
+        } else {
+            legacy_inbox_rows(uid, encode_mail(inbox)?)
+        };
         let store = self
             .store
             .as_mut()
             .ok_or_else(|| ShardError::unavailable("邮件存储需要分片持久化"))?;
         // 当前工作区已经包含 seq < next_seq 的所有操作；与邮箱一起提交这个恢复边界。
         store
-            .save_player_and_aux_durable(uid, &mut staged.player, (format!("{MAIL_ROW_PREFIX}{uid}"), row))
+            .save_player_and_aux_rows(uid, &mut staged.player, &rows)
             .map_err(anyhow_to_shard)?;
         self.invalidate_mail_meta(uid);
         let player = self.players.get_mut(uid).expect("player was prepared");

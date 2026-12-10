@@ -615,6 +615,8 @@ pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
 /// 已校验并编码成功的玩家状态提交（payload {operation,partitions}）。
 /// 保存实际改变的分区，旧 op 继续按旧规则重放；拒绝请求不进入此日志。
 pub const OP_USER_COMMIT_V2: u16 = 265;
+/// Hash-checked sparse partition changes. V2 remains readable and is the size fallback.
+pub const OP_USER_COMMIT_SPARSE: u16 = 387;
 /// 回溯初始化与周机会刷新；冻结实际分区，旧 syncData WAL 不追加新行为。
 pub const OP_RETRO_REFRESH: u16 = 266;
 /// 社交事实提交：已验证的分区 patch（含源 outbox／接收去重），旧记录不重算新规则。

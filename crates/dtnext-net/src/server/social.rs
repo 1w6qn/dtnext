@@ -683,7 +683,7 @@ pub(super) async fn dispatch(
                     if nick_name.is_empty() {
                         Vec::new()
                     } else {
-                        let Some(candidates) = state.registered_social_ids() else {
+                        let Some(candidates) = state.social_name_candidates(nick_name) else {
                             return Ok(service_unavailable());
                         };
                         let profiles = match social_profiles_matching(
