@@ -1,6 +1,7 @@
 mod adapt;
 mod burst;
 mod client_solver;
+mod export;
 mod hold;
 mod input;
 mod level;
@@ -16,8 +17,8 @@ mod search;
 mod simulation;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -344,13 +345,6 @@ fn show(r: &Value) {
     }
 }
 
-fn exporter() -> Command {
-    let mut cmd = Command::new("python");
-    cmd.args(["-B", "-X", "utf8"])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("export_solution.py"));
-    cmd
-}
-
 fn run(args: Args) -> Result<ExitCode> {
     let exact_native = args.draft_index.is_some();
     let pkg = input::package(
@@ -429,19 +423,7 @@ fn run(args: Args) -> Result<ExitCode> {
         show(&report);
     }
     if let Some(dir) = &args.export_dir {
-        let mut cmd = exporter();
-        cmd.arg("-").arg("--out").arg(dir);
-        cmd.arg("--format")
-            .arg(args.export_format.as_deref().unwrap_or("text,maa"));
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .spawn()
-            .context("启动操作导出器")?;
-        let sent =
-            serde_json::to_writer(child.stdin.take().context("导出输入管道不可用")?, &report);
-        let status = child.wait()?;
-        ensure!(status.success(), "操作导出失败（{status}）");
-        sent.context("传递求解结果")?;
+        export::write_report(&report, dir, args.export_format.as_deref().unwrap_or("text,maa"))?;
     }
     Ok(match report["status"].as_str() {
         Some("predicted" | "verified") => ExitCode::SUCCESS,
@@ -458,17 +440,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let sub = args.next();
     let result = if sub.as_deref().is_some_and(|sub| sub == "export") {
-        exporter()
-            .args(args)
-            .status()
-            .context("启动操作导出器")
-            .map(|status| {
-                if status.success() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::from(2)
-                }
-            })
+        export::run(args)
     } else if sub.as_deref().is_some_and(|sub| sub == "realtime") {
         client_solver::run(args)
     } else if sub.as_deref().is_some_and(|sub| sub == "matrix-list") {
