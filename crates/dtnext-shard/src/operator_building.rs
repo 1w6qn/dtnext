@@ -1,7 +1,7 @@
 mod room_management;
 
 use crate::{building, persist, ShardError, ShardWorker};
-use dtnext_core::ops_building::{
+use dtnext_core::operations::building::{
     FastForward, FastForwardError as Error, FastForwardResult, MAX_DELTA_TIME,
 };
 use dtnext_rules::ext::{ext_get_i64, ext_set_i64};

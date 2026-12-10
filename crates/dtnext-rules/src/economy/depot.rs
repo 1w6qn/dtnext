@@ -15,6 +15,8 @@ use crate::item::{deduct, is_consumable_type, item_type_name, status_field, Gran
 use crate::random::fnv1a_add;
 use crate::RuleError;
 
+mod material_vouchers;
+
 
 /// 物品表/容器。
 pub const ITEM_TABLE: &str = "item_table";
@@ -348,35 +350,10 @@ pub fn material_pool(package: Option<&Package>, voucher_id: &str) -> Vec<Voucher
     let Some(package) = package else {
         return Vec::new();
     };
-    let Some(voucher_ty) = item_type_name(package, voucher_id) else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for relation in package.voucher_relations(voucher_id) {
-        let key = &relation.item_id;
-        if package.enum_name(crate::item::ITEM_TYPE_ENUM, relation.voucher_item_type)
-            != Some(voucher_ty.as_str()) || !seen.insert(key)
-        {
-            continue;
-        }
-        let Some(row) = package.record(ITEM_TABLE, ITEMS_CONTAINER, key) else {
-            continue;
-        };
-        let Some(ty) = real_type(package, key) else {
-            continue;
-        };
-        found.push((
-            row.i64("SortId").unwrap_or(i64::MAX),
-            VoucherItem {
-                id: key.clone(),
-                count: 1,
-                ty,
-            },
-        ));
-    }
-    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
-    found.into_iter().map(|(_, item)| item).collect()
+    package
+        .cached_projection(|| material_vouchers::MaterialVoucherPools::compile(package))
+        .items(voucher_id)
+        .to_vec()
 }
 
 /// 已有官方关系时使用官方白名单；本包 CharVoucherItems 仅有 Id/DisplayType，不含池。

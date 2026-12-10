@@ -1,0 +1,228 @@
+use crate::{Desktop, input, flows::history_launch::HistoryLaunchFlow};
+use anyhow::{Context as _, Result};
+use chrono::{DateTime, Datelike, FixedOffset};
+use gpui::{Context, Entity, Window};
+use gpui_component::input::{InputEvent, InputState};
+use serde::Deserialize;
+use std::path::PathBuf;
+pub(crate) struct HistoryPage {
+    pub(super) catalog: Option<Vec<Activity>>,
+    pub(super) catalog_requested: bool,
+    pub(super) home_catalog_for: Option<PathBuf>,
+    pub(super) page: usize,
+    pub(super) category: Option<Category>,
+    pub(super) edition: Option<bool>,
+    pub(super) year: Option<i32>,
+    pub(super) selected: Option<usize>,
+    pub(crate) search: Entity<InputState>,
+    pub(crate) slot: Entity<InputState>,
+    pub(crate) day: Entity<InputState>,
+    pub(super) phase: Phase,
+    pub(super) advanced: bool,
+    pub(crate) standalone: bool,
+    pub(crate) starting_roster: bool,
+    pub(super) flow: HistoryLaunchFlow,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Activity {
+    pub(super) id: String,
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) kind: String,
+    pub(super) is_replicate: Option<bool>,
+    pub(super) start: i64,
+    pub(super) end: i64,
+    pub(super) reward_end: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Category {
+    SideStory,
+    MiniStory,
+    MainStory,
+    Rewards,
+    CoOp,
+    Challenge,
+    GameMode,
+    Other,
+}
+
+impl Category {
+    pub(super) const ALL: [Self; 8] = [
+        Self::SideStory,
+        Self::MiniStory,
+        Self::MainStory,
+        Self::Rewards,
+        Self::CoOp,
+        Self::Challenge,
+        Self::GameMode,
+        Self::Other,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::SideStory => "Side Story",
+            Self::MiniStory => "故事集",
+            Self::MainStory => "主线",
+            Self::Rewards => "签到与福利",
+            Self::CoOp => "联机",
+            Self::Challenge => "挑战",
+            Self::GameMode => "主题玩法",
+            Self::Other => "其他",
+        }
+    }
+
+    pub(super) fn classify(kind: &str, id: &str) -> Self {
+        match kind {
+            "TYPE_ACT3D0" | "TYPE_ACT5D0" | "TYPE_ACT9D0" => Self::SideStory,
+            kind if kind.starts_with("TYPE_ACT") && kind.ends_with("SIDE") => Self::SideStory,
+            "MINISTORY" | "TYPE_ACT4D0" => Self::MiniStory,
+            "TYPE_MAINSS" | "MAIN_BUFF" | "MAINLINE_BP" => Self::MainStory,
+            "LOGIN_ONLY" | "PRAY_ONLY" | "BLESS_ONLY" | "FLIP_ONLY" | "RECRUIT_ONLY"
+            | "GRID_GACHA" | "GRID_GACHA_V2" => Self::Rewards,
+            kind if kind.starts_with("CHECKIN_") => Self::Rewards,
+            "TEAM_QUEST" | "ENEMY_DUEL" => Self::CoOp,
+            kind if kind == "MULTIPLAY" || kind.starts_with("MULTIPLAY_") => Self::CoOp,
+            "TYPE_ACT5D1" | "TYPE_ACT42D0" | "BOSS_RUSH" | "VEC_BREAK" | "VEC_BREAK_V2"
+            | "INTERLOCK" => Self::Challenge,
+            "ROGUELIKE" | "AUTOCHESS_VERIFY1" | "HALFIDLE_VERIFY1" | "ARCADE" | "ARK_HUB"
+            | "ACT_FOOTBALL" => Self::GameMode,
+            // Older schemas lack an enum entry for these verified catalog rows.
+            "" | "ENUM" => match id {
+                "1stact" | "act54side" | "act55side" => Self::SideStory,
+                "act1reward" => Self::Rewards,
+                "act38d1" => Self::Challenge,
+                "act1autochess" | "act2autochess" | "act1sandbox" => Self::GameMode,
+                _ => Self::Other,
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
+pub(super) fn beijing_time(seconds: i64) -> Option<DateTime<FixedOffset>> {
+    let zone = FixedOffset::east_opt(8 * 3600).expect("UTC+8");
+    DateTime::from_timestamp(seconds, 0).map(|time| time.with_timezone(&zone))
+}
+
+impl Activity {
+    pub(super) fn name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    pub(super) fn search_label(&self) -> String {
+        format!("{} · {} · {}", self.name(), self.category().label(), self.id)
+    }
+
+    pub(super) fn start_year(&self) -> Option<i32> {
+        beijing_time(self.start).map(|time| time.year())
+    }
+
+    pub(super) fn matches_filters(&self, query: &str, category: Option<Category>, edition: Option<bool>, year: Option<i32>) -> bool {
+        category.is_none_or(|value| self.category() == value)
+            && year.is_none_or(|value| self.start_year() == Some(value))
+            // Older activity tables may not specify an edition. Unknown is not original.
+            && edition.is_none_or(|value| self.is_replicate == Some(value))
+            && (query.trim().is_empty()
+                || crate::search_select::matches(query, &self.id, &self.search_label()))
+    }
+
+    pub(super) fn category(&self) -> Category {
+        Category::classify(&self.kind, &self.id)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Phase {
+    Resume,
+    Day,
+    Rewards,
+}
+
+impl HistoryPage {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Desktop>) -> Self {
+        let page = Self {
+            catalog: None,
+            catalog_requested: false,
+            home_catalog_for: None,
+            page: 0,
+            category: None,
+            edition: None,
+            year: None,
+            selected: None,
+            search: input(window, cx, "搜索活动名称或 ID", String::new()),
+            slot: input(window, cx, "存档槽名", "default".into()),
+            day: input(window, cx, "1–366", "1".into()),
+            phase: Phase::Resume,
+            advanced: false,
+            standalone: false,
+            starting_roster: false,
+            flow: HistoryLaunchFlow::default(),
+        };
+        cx.subscribe(&page.search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.history.page = 0;
+                cx.notify();
+            }
+        })
+        .detach();
+        for field in [&page.slot, &page.day] {
+            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        page
+    }
+
+    pub(crate) fn invalidate_catalog(&mut self) {
+        self.catalog = None;
+        self.catalog_requested = false;
+        self.page = 0;
+        self.category = None;
+        self.edition = None;
+        self.year = None;
+        self.selected = None;
+        self.flow.clear();
+    }
+
+    pub(super) fn matching_activities<'a>(&'a self, query: &'a str) -> impl Iterator<Item = &'a Activity> + 'a {
+        self.catalog
+            .iter()
+            .flatten()
+            .filter(move |row| row.matches_filters(query, self.category, self.edition, self.year))
+    }
+
+    pub(crate) fn search_choices(&self, query: &str) -> Vec<crate::search_select::Candidate> {
+        use crate::search_select::Candidate;
+        self.matching_activities(query)
+            .take(128)
+            .map(|row| Candidate::new(row.id.clone(), row.search_label()))
+            .collect()
+    }
+
+    pub(crate) fn select(&mut self, id: &str) -> Result<()> {
+        let index = self
+            .catalog
+            .as_ref()
+            .and_then(|rows| rows.iter().position(|row| row.id == id))
+            .with_context(|| format!("当前目录没有活动 {id}"))?;
+        self.selected = Some(index);
+        self.phase = Phase::Resume;
+        self.advanced = false;
+        self.flow.clear();
+        Ok(())
+    }
+
+    pub(super) fn activity(&self) -> Option<&Activity> {
+        self.catalog.as_ref()?.get(self.selected?)
+    }
+}

@@ -1,5 +1,5 @@
 use crate::ShardWorker;
-use dtnext_core::ops_gold::{GoldEdit, GoldError, GoldResult};
+use dtnext_core::operations::gold::{GoldEdit, GoldError, GoldResult};
 use serde_json::json;
 
 impl ShardWorker {

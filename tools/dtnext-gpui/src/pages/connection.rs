@@ -39,12 +39,12 @@ enum Bridge {
 }
 
 fn matching_resource(
-    releases: &[crate::backend::Release],
+    releases: &[crate::catalog::resources::Release],
     preferred: usize,
     client: &str,
     assets: &str,
 ) -> Option<usize> {
-    let matches = |release: &crate::backend::Release| {
+    let matches = |release: &crate::catalog::resources::Release| {
         release.client == client && release.assets == assets
     };
     if releases.get(preferred).is_some_and(matches) {

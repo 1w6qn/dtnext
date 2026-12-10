@@ -1403,7 +1403,7 @@ struct HookSlot {
 static HOOK_SLOTS: Mutex<[Option<HookSlot>; LUA_HOOK_SLOTS]> =
     Mutex::new([const { None }; LUA_HOOK_SLOTS]);
 
-#[path = "lua_sources.rs"]
+#[path = "../lua/sources.rs"]
 mod lua_sources;
 
 unsafe fn arg_str(ffi: &LuaFfi, state: LuaState, index: c_int) -> Option<String> {

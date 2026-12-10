@@ -7,6 +7,8 @@ use serde_json::Value;
 use std::ops::ControlFlow;
 
 mod activity;
+mod commit;
+pub(crate) mod recovery;
 mod receipt;
 mod reply;
 mod start;
@@ -127,29 +129,4 @@ impl ShardWorker {
         )
     }
 
-    fn append_activity_battle(
-        &mut self,
-        uid: &str,
-        now: i64,
-        operation: u16,
-        prepared: &mut dtnext_state::PlayerState,
-    ) -> Result<(), ShardError> {
-        let current = &mut self
-            .players
-            .get_mut(uid)
-            .expect("prepared battle player")
-            .player;
-        let partitions = persist::changed_partitions(current, prepared);
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "operation": operation,
-            "partitions": partitions,
-        }))
-        .map_err(|error| ShardError::internal(error.to_string()))?;
-        self.store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-            .append_checked(now, uid, persist::OP_USER_COMMIT_V2, &payload)
-            .map_err(anyhow_to_shard)?;
-        Ok(())
-    }
 }

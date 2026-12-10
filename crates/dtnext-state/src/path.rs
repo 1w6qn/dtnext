@@ -1,0 +1,258 @@
+//! 按路径访问槽树；保持增量与落库脏位语义。
+
+use std::sync::Arc;
+
+use crate::{DeletedValue, EXT_PARTITION, Partition, PlayerState, Raw};
+use crate::slots::{Obj, Val};
+use anyhow::{anyhow, Result};
+use serde_json::Value;
+
+impl PlayerState {
+    /// 删除一条状态路径（不存在返回 false）；只标持久化脏位，不产生 delta（迁移用）。
+    pub fn remove_value(&mut self, path: &[&str]) -> Result<bool> {
+        self.remove_value_inner(path, false)
+    }
+
+    /// 删除一条状态路径并把删除投影到下一次 delta 的 `deleted` 段。
+    pub fn remove_value_with_delta(&mut self, path: &[&str]) -> Result<bool> {
+        self.remove_value_inner(path, true)
+    }
+
+    fn remove_value_inner(&mut self, path: &[&str], record_delta: bool) -> Result<bool> {
+        let Some((head, rest)) = path.split_first() else {
+            return Err(anyhow!("empty state path"));
+        };
+        let Some(&idx) = self.index.get(*head) else {
+            return Ok(false);
+        };
+        if rest.is_empty() {
+            return Ok(false);
+        }
+        let part = &mut self.parts[idx];
+        if part.has_reusable_content() && !part.tree_ref()?.contains_at(rest) {
+            return Ok(false);
+        }
+        let Some(removed) = part.tree_mut()?.remove_at(rest) else {
+            return Ok(false);
+        };
+        part.persist_dirty = true;
+        if record_delta && part.key != EXT_PARTITION {
+            let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
+            if !self.deleted.iter().any(|deleted| deleted.path == full) {
+                let object = match removed {
+                    Val::Obj(obj) => Some(Arc::new(obj)),
+                    _ => None,
+                };
+                self.deleted.push(DeletedValue { path: full, object });
+            }
+        }
+        self.full = None;
+        self.version += 1;
+        Ok(true)
+    }
+
+    /// 读一个路径的当前值（返回克隆的 Value；热路径请用 get_i64）。
+    pub fn get(&mut self, path: &[&str]) -> Option<Value> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let tree = self.parts[idx].tree_ref().ok()?;
+        if rest.is_empty() {
+            return Some(tree.to_value());
+        }
+        tree.value_at(rest)
+    }
+
+    pub fn get_i64(&mut self, path: &[&str]) -> Option<i64> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        if rest.is_empty() {
+            return None;
+        }
+        let tree = self.parts[idx].tree_ref().ok()?;
+        tree.i64_at(rest)
+    }
+
+    /// 读一个路径上的字符串字段。
+    pub fn get_str(&mut self, path: &[&str]) -> Option<String> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let value = self.parts[idx].tree_ref().ok()?.get_at(rest)?;
+        Some(value.string_value()?.into_owned())
+    }
+
+    /// 按存档键序查找子对象的字符串字段。只读取指定列，首个返回 Some 的成员胜出。
+    pub fn find_map_str_field<T>(
+        &mut self,
+        path: &[&str],
+        field: &str,
+        mut select: impl FnMut(&str, &str) -> Option<T>,
+    ) -> Option<T> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let root = self.parts[idx].tree_ref().ok()?;
+        let rows = if rest.is_empty() {
+            root
+        } else {
+            let Val::Obj(rows) = root.get_at(rest)? else { return None };
+            rows
+        };
+        rows.entries().find_map(|(key, value)| {
+            let Val::Obj(row) = value else { return None };
+            let text = row.get(field)?.string_value()?;
+            select(key, &text)
+        })
+    }
+
+    /// 读取对象中的成员数，不克隆对象、键名或内容。
+    pub fn object_len(&mut self, path: &[&str]) -> Option<usize> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let tree = self.parts[idx].tree_ref().ok()?;
+        if rest.is_empty() {
+            return Some(tree.len());
+        }
+        let Val::Obj(object) = tree.get_at(rest)? else { return None };
+        Some(object.len())
+    }
+
+    /// 对象路径下的键名列表（返回排序后的键；避免为取键名克隆整棵子树）。
+    pub fn object_keys(&mut self, path: &[&str]) -> Option<Vec<String>> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        let tree = self.parts[idx].tree_ref().ok()?;
+        let obj = if rest.is_empty() {
+            tree
+        } else {
+            let mut cur = tree;
+            for seg in rest {
+                cur = match cur.get(seg)? {
+                    Val::Obj(obj) => obj,
+                    _ => return None,
+                };
+            }
+            cur
+        };
+        let mut keys: Vec<String> = obj.keys().map(str::to_string).collect();
+        keys.sort();
+        Some(keys)
+    }
+
+    /// 把指定分区的完整 JSON 字节追加到 out（未改时直拷原始/共享字节）；
+    /// 返回分区是否存在。用于恒下发整分区的端点（building/sync），省掉中间 String。
+    pub fn append_partition_json(&mut self, key: &str, out: &mut Vec<u8>) -> bool {
+        let Some(&idx) = self.index.get(key) else {
+            return false;
+        };
+        self.parts[idx].write_into(out);
+        true
+    }
+
+    /// 路径是否存在（只查键，不克隆值；热路径的存在性判断用）。
+    pub fn contains(&mut self, path: &[&str]) -> bool {
+        let Some((head, rest)) = path.split_first() else {
+            return false;
+        };
+        let Some(&idx) = self.index.get(*head) else {
+            return false;
+        };
+        if rest.is_empty() {
+            return true;
+        }
+        let Ok(tree) = self.parts[idx].tree_ref() else {
+            return false;
+        };
+        tree.contains_at(rest)
+    }
+
+    /// 读数组路径的元素个数（只扫描原始字节，不构造 Value；贸易站库存上限判断每 tick 用）。
+    pub fn array_len(&mut self, path: &[&str]) -> Option<usize> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        if rest.is_empty() {
+            return None;
+        }
+        self.parts[idx].tree_ref().ok()?.array_len_at(rest)
+    }
+
+    /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
+    ///
+    /// 直接读槽树，不构造 serde_json::Value（AP/信赖结算每 tick 读数百次）。
+    pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
+        let (head, rest) = path.split_first()?;
+        let idx = *self.index.get(*head)?;
+        if rest.is_empty() {
+            return None;
+        }
+        self.parts[idx].tree_ref().ok()?.f64_at(rest)
+    }
+
+    /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
+    pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
+        self.set_leaf(path, Val::from_json(&value))
+    }
+
+    /// 写一个浮点标量（不构造 serde_json::Value；浮点以 Val::Float 存储）。
+    pub fn set_f64(&mut self, path: &[&str], value: f64) -> Result<bool> {
+        self.set_leaf(path, Val::from_f64(value))
+    }
+
+    fn set_leaf(&mut self, path: &[&str], next: Val) -> Result<bool> {
+        let (head, rest) = path
+            .split_first()
+            .ok_or_else(|| anyhow!("empty state path"))?;
+        let idx = self.ensure_partition(head)?;
+        let changed = if rest.is_empty() {
+            // 整个分区替换：只保留编码后的字节，标记 whole。
+            let mut bytes = Vec::new();
+            next.encode(&mut bytes);
+            let part = &mut self.parts[idx];
+            if part.encoded() == bytes {
+                false
+            } else {
+                part.tree = None;
+                part.size_hint = bytes.len();
+                part.raw = Some(Raw::Owned(Arc::new(bytes)));
+                true
+            }
+        } else {
+            let part = &mut self.parts[idx];
+            let unchanged = part.has_reusable_content()
+                && part.tree_ref()?.get_at(rest).is_some_and(|old| old.matches_write(&next));
+            !unchanged && part.tree_mut()?.set_at(rest, next)?
+        };
+        if changed {
+            self.mark_dirty(idx, rest);
+        }
+        Ok(changed)
+    }
+
+    pub fn set_i64(&mut self, path: &[&str], value: i64) -> Result<bool> {
+        self.set_value(path, Value::from(value))
+    }
+
+    // ---- 常用业务读改（M0/M1 只覆盖物品/货币；后续由生成的结构体方法替代）----
+
+    pub fn inventory_count(&mut self, item_id: &str) -> i64 {
+        self.get_i64(&["inventory", item_id]).unwrap_or(0)
+    }
+
+    /// 增减物品，返回新数量；数量归零保留键（旧实现同样保留）。
+    pub fn inventory_add(&mut self, item_id: &str, delta: i64) -> Result<i64> {
+        let next = self.inventory_count(item_id).saturating_add(delta);
+        self.set_i64(&["inventory", item_id], next)?;
+        Ok(next)
+    }
+
+    fn ensure_partition(&mut self, key: &str) -> Result<usize> {
+        if let Some(&idx) = self.index.get(key) {
+            return Ok(idx);
+        }
+        let idx = self.parts.len();
+        self.index.insert(key.to_string(), idx);
+        let mut part = Partition::new(key.to_string(), None);
+        part.tree = Some(Arc::new(Obj::empty()));
+        self.parts.push(part);
+        self.full = None;
+        Ok(idx)
+    }
+}

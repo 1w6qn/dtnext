@@ -37,11 +37,15 @@
 | 管理 HTTP 与 Web 控制台 | [dtnext-manage](../crates/dtnext-manage)，通过分片控制通道访问玩家 |
 | 内容打包、契约生成、基准与本机启动 | [tools](../tools)、[scripts](../scripts) |
 
+管理命令及回执统一从 `dtnext_core::operations::<domain>` 引入；管理适配仍由 `dtnext-bin` 装配，HTTP 与数据库各自独立。`dtnext-state` 的路径访问、候选态和快照编码分属 `path.rs`、`transaction.rs` 和 `snapshot.rs`，共享现有脏位与底层槽，不将数据库或玩法事务引入状态 crate。
+
 存储层由 [玩家分片后端入口](../crates/dtnext-store/src/player.rs)、[redb](../crates/dtnext-store/src/redb_backend.rs)、[SQLite](../crates/dtnext-store/src/sqlite.rs)和[业务 WAL 文件](../crates/dtnext-store/src/wal.rs)组成。配置通过[配置库](../crates/dtnext-store/src/config_store.rs)读写，独立的社交、账号和房间库使用[辅助行库](../crates/dtnext-store/src/aux_store.rs)。玩家快照与相关业务行仍由分片在同一数据库事务中写入。分片决定何时记日志、落快照和重放。玩家状态模型不依赖数据库，管理面监听及鉴权也不并入游戏 HTTP 接入。
 
 离线[基建规划 CLI](../tools/dtnext-base-plan/usage.md)独立构建，只依赖内容包、玩家内存状态和规则层，不链接分片、网络或数据库。实时基建、WAL 重放和规划器共同使用规则层时间推进。
 
 [卫戍协议离线休整期工具](../tools/stronghold-lab)单独构建，由自身的 Cargo 特性启用实验入口，不从正式服务包开启实验规则。
+
+领域改动按 HTTP 契约、分片执行和规则分层追踪，例如危机合约从 `server/handlers/crisis.rs` 进入分片 `crisis.rs`，规则仍在 `game_modes/crisis/`。旧版多人模式的匹配队列、成员与就绪状态由 `dtnext-shard::multiplay_room` 持有；`dtnext-net` 负责连接、帧编码和场景同步。此整理不改变房间原本只在进程内存中存活的边界。内容包只提供读取和版本范围内的投影缓存；提货券选项池的类型筛选与排序由经济规则持有。
 
 协议契约默认只提供解析、编码、错误与结果。HTTP 接入显式启用 routes；客户端服务码与类型映射放进可选 catalog，分片和默认服务构建都不编译审计索引。服务器时间值由核心时钟提供，两个不同的响应外层在契约层编码。
 
@@ -53,7 +57,7 @@
 
 1. 网络层按生成契约完成鉴权与解码，再投递到玩家所属分片。普通请求异步等待有界队列容量。卫戍 TCP 在同一截止时间内分别等待入队和回执，ArkHub 交换区分未入队与受理后丢失回执。基建同步、制造、贸易与回收的[路由](../crates/dtnext-net/src/server/building.rs)共用 [BuildingCommand](../crates/dtnext-shard/src/request/building.rs)，业务时间与回复通道随请求送达一次。
 2. 分片按需恢复玩家。写操作先完成校验，再扣费、发奖或推进状态。
-3. 准备态流程依次执行 `fork → 规则与响应 → WAL → 发布候选状态`。检查式追加失败时不发布候选状态。旧分支仍存在先记日志的流程，失败处理由各提交入口决定。见 [commit.rs](../crates/dtnext-shard/src/commit.rs)。
+3. 准备态流程依次执行 `fork → 规则与响应 → WAL → 发布候选状态`。检查式追加失败时不发布候选状态。旧分支仍存在先记日志的流程，失败处理由各提交入口决定。见 [commit.rs](../crates/dtnext-shard/src/commit.rs)。普通作战的提交与恢复分别由 `quest_battle/commit.rs`、`quest_battle/recovery.rs` 持有，集中分发器只转交已识别的操作；目录调整不修改 WAL 编号或载荷。
 4. 账号全量、在线状态与推送同步共用[推送汇集与提交](../crates/dtnext-shard/src/sync.rs)。分片在请求候选态收集各入口对应的通知。三个入口都读取报纸解锁，全量和推送同步还读取基建、保全及系统通知。分片编码响应，再将本次分区变更写入 WAL 并发布。编码或 WAL 失败可重取待发通知。任务领奖与兑换在各自的候选态内处理跨期，其他请求先提交独立的周期刷新。普通与集成战略助战按请求玩家串行刷新，成功获取并组装候选后才推进冷却与轮换。候选共用有序账号目录，启动从分片库和 WAL 恢复，物化、导入及内存模式淘汰即时更新；只有成员变化后才重建共享快照。候选轮换仍按原来的全局顺序，陌生人先按索引截取，不为每次查询扫描分片库。见[玩家响应](../crates/dtnext-shard/src/player)。
 
 接入文件 server.rs 只负责监听、HTTP 前处理和转发。Handler 的业务实现按领域放入 [server/handlers](../crates/dtnext-net/src/server/handlers) 或已存在的领域模块；分发按契约 Handler 静态穷尽，不为业务新增平行路由表。

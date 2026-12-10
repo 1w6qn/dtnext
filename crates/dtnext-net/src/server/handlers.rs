@@ -6,6 +6,7 @@ pub(super) mod account;
 mod base_routes;
 mod combat;
 mod challenge_modes;
+mod crisis;
 mod economy;
 mod event_routes;
 mod expeditions;
@@ -46,6 +47,7 @@ pub(super) enum PostRoute {
     BaseRoutes,
     Combat,
     ChallengeModes,
+    Crisis,
     Economy,
     EventRoutes,
     Expeditions,
@@ -68,6 +70,7 @@ impl PostRoute {
             Self::BaseRoutes => base_routes::dispatch(ctx).await,
             Self::Combat => combat::dispatch(ctx).await,
             Self::ChallengeModes => challenge_modes::dispatch(ctx).await,
+            Self::Crisis => crisis::dispatch(ctx).await,
             Self::Economy => economy::dispatch(ctx).await,
             Self::EventRoutes => event_routes::dispatch(ctx).await,
             Self::Expeditions => expeditions::dispatch(ctx).await,
@@ -203,8 +206,7 @@ pub(super) fn classify(handler: Handler) -> Route {
         | Handler::TrainingGroundBattleStart
         | Handler::TrainingGroundBattleFinish
         | Handler::BattleSweep => Post(PostRoute::Combat),
-        Handler::VecBreakV2GetSeasonRecord
-        | Handler::CrisisGetInfo
+        Handler::CrisisGetInfo
         | Handler::CrisisBattleStart
         | Handler::CrisisBattleFinish
         | Handler::CrisisChallengeRewardTask
@@ -221,7 +223,8 @@ pub(super) fn classify(handler: Handler) -> Route {
         | Handler::CrisisV2GetSnapshot
         | Handler::CrisisV2GetGoodList
         | Handler::CrisisV2ConfirmMissions
-        | Handler::CrisisV2BuyGood
+        | Handler::CrisisV2BuyGood => Post(PostRoute::Crisis),
+        Handler::VecBreakV2GetSeasonRecord
         | Handler::RuneBattleStart
         | Handler::RuneBattleFinish
         | Handler::VecBreakOriginalSetDefend

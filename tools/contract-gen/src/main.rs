@@ -33,6 +33,9 @@ struct Args {
     /// 打印按域覆盖率报告后退出（不写文件）。
     #[arg(long)]
     report: bool,
+    /// 输出当前实现的端点索引 JSON；不包含历史客户端验收结论。
+    #[arg(long, conflicts_with_all = ["check", "report"])]
+    route_index: bool,
 }
 
 fn main_inner() -> Result<()> {
@@ -44,6 +47,10 @@ fn main_inner() -> Result<()> {
         &args.errors,
         &args.results,
     )?;
+    if args.route_index {
+        contracts.write_route_index(std::io::stdout().lock())?;
+        return Ok(());
+    }
     if args.report {
         contracts.print_report();
         return Ok(());

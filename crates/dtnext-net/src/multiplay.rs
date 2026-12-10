@@ -10,19 +10,16 @@ use std::time::Duration;
 
 use dtnext_core::Clock;
 use dtnext_rules::multiplay::{Action, ID};
-use dtnext_shard::ShardRequest;
-use rand::{rngs::OsRng, seq::SliceRandom, Rng, RngCore};
-use serde_json::{json, Value};
+use dtnext_shard::{ShardRequest, multiplay_room::Lobby as RoomRuntime};
+use rand::{RngCore, rngs::OsRng};
+use serde_json::Value;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, Notify, Semaphore};
-use tokio::time::{self, Instant};
+use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::time::{self};
 
-use crate::{autochess::codec::Frame, ServerState};
+use crate::{ServerState, autochess::codec::Frame};
 use room::{Room, Seat};
 use wire::Message;
-
-const MAX_ROOMS: usize = 1024;
-const MATCH_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone)]
 pub(crate) struct BattleStart {
@@ -39,17 +36,26 @@ struct Delivery {
     args: Value,
 }
 
-struct Queued {
-    profile: Value,
-    address: String,
-    choices: Vec<(String, i32)>,
-    expires: Instant,
-}
-
 #[derive(Default)]
 struct Lobby {
+    runtime: RoomRuntime,
     rooms: BTreeMap<String, Room>,
-    queue: BTreeMap<String, Queued>,
+}
+
+impl Lobby {
+    fn project_membership(&mut self) {
+        for (id, state) in self.runtime.rooms_mut() {
+            // HTTP membership commands do not start scenes. The runtime emits
+            // status/kick effects; frame encoding and queueing stay in net.
+            let _ = self.rooms.entry(id.clone()).or_default().flush(state, None);
+        }
+    }
+
+    fn prune(&mut self) {
+        self.runtime.prune();
+        self.rooms
+            .retain(|id, _| self.runtime.rooms().contains_key(id));
+    }
 }
 
 #[derive(Default)]
@@ -101,39 +107,12 @@ impl Gateway {
         position: i32,
         public: bool,
     ) -> Value {
-        if activity != ID || !matches!(position, 1 | 2) {
-            return team_reply(3, Value::Null);
-        }
         let mut lobby = self.lobby();
-        if let Some(room) = lobby.rooms.values().find(|room| room.contains(uid)) {
-            return if room.owner == uid
-                && !room.matched
-                && room.stage == stage
-                && room.scene.is_none()
-            {
-                team_reply(0, room.ticket_for(uid))
-            } else {
-                team_reply(3, Value::Null)
-            };
-        }
-        if lobby.rooms.len() >= MAX_ROOMS {
-            return team_reply(2, Value::Null);
-        }
-        lobby.queue.remove(uid);
-        let id = lobby.room_id();
-        let room = Room::new(
-            id.clone(),
-            uid,
-            address,
-            stage.to_owned(),
-            position,
-            profile,
-            public,
-            false,
-        );
-        let reply = team_reply(0, room.ticket_for(uid));
-        lobby.rooms.insert(id, room);
-        reply
+        let result = lobby
+            .runtime
+            .create(uid, activity, address, profile, stage, position, public);
+        lobby.project_membership();
+        result
     }
 
     pub(crate) fn join(
@@ -145,33 +124,9 @@ impl Gateway {
         eligible: &Value,
     ) -> Value {
         let mut lobby = self.lobby();
-        if activity != ID
-            || lobby
-                .rooms
-                .iter()
-                .any(|(id, room)| id != team && room.contains(uid))
-        {
-            return team_reply(1, Value::Null);
-        }
-        let Some(room) = lobby.rooms.get_mut(team).filter(|room| !room.matched) else {
-            return team_reply(3, Value::Null);
-        };
-        if room.contains(uid) {
-            return team_reply(0, room.ticket_for(uid));
-        }
-        if room.scene.is_some() || room.members.len() != 1 {
-            return team_reply(6, Value::Null);
-        }
-        if eligible[&room.stage]["unlocked"] != true {
-            return team_reply(5, Value::Null);
-        }
-        if eligible[&room.stage]["hasSquad"] != true {
-            return team_reply(4, Value::Null);
-        }
-        room.add(uid, profile);
-        let reply = team_reply(0, room.ticket_for(uid));
-        lobby.queue.remove(uid);
-        reply
+        let result = lobby.runtime.join(uid, activity, team, profile, eligible);
+        lobby.project_membership();
+        result
     }
 
     pub(crate) fn queue(
@@ -182,122 +137,24 @@ impl Gateway {
         profile: Value,
         pairs: &Value,
     ) -> Value {
-        let mut choices: Vec<_> = pairs
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|pair| {
-                let stage = pair["stage"].as_str()?.to_owned();
-                let pos = pair["position"].as_i64()?;
-                matches!(pos, 1 | 2).then_some((stage, pos as i32))
-            })
-            .collect();
-        choices.sort_unstable();
-        choices.dedup();
-        if activity != ID || choices.is_empty() {
-            return json!({"result":1});
-        }
         let mut lobby = self.lobby();
-        if let Some(room) = lobby.rooms.values().find(|room| room.contains(uid)) {
-            return json!({"result": i32::from(!room.matched)});
-        }
-        if lobby.rooms.len() >= MAX_ROOMS || lobby.queue.len() >= MAX_ROOMS {
-            return json!({"result":2});
-        }
-        let opponent = lobby
-            .queue
-            .iter()
-            .filter(|(other, entry)| other.as_str() != uid && Instant::now() < entry.expires)
-            .filter_map(|(other, entry)| {
-                let common: Vec<_> = choices
-                    .iter()
-                    .filter(|(stage, pos)| {
-                        entry.choices.iter().any(|(their_stage, their_pos)| {
-                            their_stage == stage && their_pos != pos
-                        })
-                    })
-                    .collect();
-                common
-                    .choose(&mut OsRng)
-                    .map(|pair| (entry.expires, other.clone(), (*pair).clone()))
-            })
-            .min_by_key(|(expires, _, _)| *expires);
-        if let Some((_, other, (stage, pos))) = opponent {
-            let opponent = lobby
-                .queue
-                .remove(&other)
-                .expect("matched queue entry exists");
-            lobby.queue.remove(uid);
-            let id = lobby.room_id();
-            let mut room = Room::new(
-                id.clone(),
-                &other,
-                opponent.address,
-                stage,
-                3 - pos,
-                opponent.profile,
-                false,
-                true,
-            );
-            room.add(uid, profile);
-            lobby.rooms.insert(id, room);
-        } else {
-            lobby.queue.insert(
-                uid.to_owned(),
-                Queued {
-                    profile,
-                    address,
-                    choices,
-                    expires: Instant::now() + MATCH_WAIT,
-                },
-            );
-        }
-        json!({"result":0})
+        let result = lobby.runtime.queue(uid, activity, address, profile, pairs);
+        lobby.project_membership();
+        result
     }
 
     pub(crate) fn query(&self, uid: &str, activity: &str, leave: bool) -> Value {
         let mut lobby = self.lobby();
-        if activity != ID {
-            return team_reply(1, Value::Null);
+        let result = lobby.runtime.query(uid, activity, leave);
+        lobby.project_membership();
+        if activity == ID && leave {
+            lobby.prune();
         }
-        if leave {
-            lobby.queue.remove(uid);
-            lobby.rooms.retain(|_, room| {
-                if room.matched && room.contains(uid) && room.scene.is_none() {
-                    room.close();
-                }
-                !room.closed
-            });
-            return team_reply(0, Value::Null);
-        }
-        if let Some(room) = lobby
-            .rooms
-            .values()
-            .find(|room| room.matched && room.contains(uid))
-        {
-            return team_reply(0, room.ticket_for(uid));
-        }
-        team_reply(
-            if lobby.queue.contains_key(uid) { 0 } else { 2 },
-            Value::Null,
-        )
+        result
     }
 
     pub(crate) fn friend_teams(&self, activity: &str, friends: &[String]) -> Value {
-        let lobby = self.lobby();
-        let list: Vec<_> = lobby
-            .rooms
-            .values()
-            .filter(|room| {
-                activity == ID
-                    && room.public
-                    && room.scene.is_none()
-                    && room.members.len() == 1
-                    && friends.contains(&room.owner)
-            })
-            .map(Room::friend_item)
-            .collect();
-        json!(list)
+        self.lobby().runtime.friend_teams(activity, friends)
     }
 
     pub(crate) fn start_battle(
@@ -306,11 +163,10 @@ impl Gateway {
         activity: &str,
         scene: &str,
     ) -> Option<BattleStart> {
-        let lobby = self.lobby();
         if activity != ID {
             return None;
         }
-        lobby.rooms.values().find_map(|room| {
+        self.lobby().rooms.values().find_map(|room| {
             room.scene
                 .as_ref()
                 .filter(|battle| battle.id == scene)?
@@ -327,47 +183,70 @@ impl Gateway {
         now: i64,
     ) -> Option<String> {
         let mut lobby = self.lobby();
-        let room = if binding.battle {
+        let id = if binding.battle {
             lobby
                 .rooms
-                .values_mut()
-                .find(|room| room.scene.as_ref().is_some_and(|scene| scene.id == target))?
+                .iter()
+                .find(|(_, room)| room.scene.as_ref().is_some_and(|scene| scene.id == target))?
+                .0
+                .clone()
         } else {
-            lobby.rooms.get_mut(target)?
+            target.to_owned()
         };
-        room.connect(&binding.uid, token, binding.battle, seat, now)
+        let Lobby { runtime, rooms } = &mut *lobby;
+        let state = runtime.rooms_mut().get_mut(&id)?;
+        rooms
+            .get_mut(&id)?
+            .connect(state, &binding.uid, token, binding.battle, seat, now)
             .ok()?;
-        Some(room.id.clone())
+        Some(id)
     }
 
     fn disconnect(&self, binding: &Binding<'_>) {
-        if let Some(room) = self.lobby().rooms.get_mut(&binding.room) {
-            room.disconnect(&binding.uid, binding.id, binding.battle);
+        let mut lobby = self.lobby();
+        let Lobby { runtime, rooms } = &mut *lobby;
+        if let (Some(state), Some(room)) = (
+            runtime.rooms_mut().get_mut(&binding.room),
+            rooms.get_mut(&binding.room),
+        ) {
+            room.disconnect(state, &binding.uid, binding.id, binding.battle);
+            let _ = room.flush(state, None);
         }
     }
 
     fn message(&self, binding: &Binding<'_>, message: Message, now: i64) -> io::Result<()> {
         let mut lobby = self.lobby();
-        let room = lobby
-            .rooms
+        let Lobby { runtime, rooms } = &mut *lobby;
+        let state = runtime
+            .rooms_mut()
             .get_mut(&binding.room)
             .ok_or_else(wire::invalid)?;
-        room.message(&binding.uid, binding.id, binding.battle, message, now)
+        rooms
+            .get_mut(&binding.room)
+            .ok_or_else(wire::invalid)?
+            .message(
+                state,
+                &binding.uid,
+                binding.id,
+                binding.battle,
+                message,
+                now,
+            )
     }
 
     fn tick(&self, now: i64, limit: usize) -> Vec<Delivery> {
         let mut lobby = self.lobby();
-        lobby
-            .queue
-            .retain(|_, entry| Instant::now() < entry.expires);
+        let Lobby { runtime, rooms } = &mut *lobby;
+        runtime.expire_queue();
         let mut deliveries = Vec::new();
-        lobby.rooms.retain(|id, room| {
-            room.tick(now);
+        for (id, state) in runtime.rooms_mut() {
+            let room = rooms.entry(id.clone()).or_default();
+            room.tick(state, now);
             if let Some(scene) = room.scene.as_mut() {
-                scene.deliveries(id, room.matched, &mut deliveries, limit);
+                scene.deliveries(id, state.matched(), &mut deliveries, limit);
             }
-            !room.closed
-        });
+        }
+        lobby.prune();
         deliveries
     }
 
@@ -382,21 +261,6 @@ impl Gateway {
             scene.delivered(&delivery.uid, success);
         }
     }
-}
-
-impl Lobby {
-    fn room_id(&self) -> String {
-        loop {
-            let id = OsRng.gen_range(10_000_000..100_000_000).to_string();
-            if !self.rooms.contains_key(&id) {
-                return id;
-            }
-        }
-    }
-}
-
-fn team_reply(result: i32, team: Value) -> Value {
-    json!({"result":result,"team":team})
 }
 
 fn token() -> String {

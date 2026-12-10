@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use dtnext_core::ops_backup::{BackupAction, BackupError, BackupOperation};
-use dtnext_core::ops_gold::{GoldEdit, GoldError};
-use dtnext_core::ops_mail::{MailDraft, MailError, MailOperation};
+use dtnext_core::operations::backup::{BackupAction, BackupError, BackupOperation};
+use dtnext_core::operations::gold::{GoldEdit, GoldError};
+use dtnext_core::operations::mail::{MailDraft, MailError, MailOperation};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{HeaderMap, HeaderValue, CONTENT_TYPE, SET_COOKIE};
@@ -383,7 +383,7 @@ async fn route<B: Backend>(
                 Ok(json_ok(rid, result))
             }
             ("players", uid, "stronghold") if d == "save" => {
-                use dtnext_core::ops_stronghold::SaveError;
+                use dtnext_core::operations::stronghold::SaveError;
                 let edit = if method == Method::GET {
                     require_read(state, &headers)?;
                     if !state.local_listener {
@@ -542,7 +542,7 @@ async fn stronghold<B: Backend>(
     body: &Bytes,
     rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    use dtnext_core::ops_stronghold::{Close, Command, Error, MAX_ROOMS, valid_key};
+    use dtnext_core::operations::stronghold::{Close, Command, Error, MAX_ROOMS, valid_key};
     let command = match path {
         [rooms] if rooms == "rooms" => {
             only_get(method)?;
@@ -582,9 +582,9 @@ async fn stronghold<B: Backend>(
 }
 
 async fn building_fast_forward<B: Backend>(
-    state: &State<B>, uid: &str, edit: dtnext_core::ops_building::FastForward, rid: &str,
+    state: &State<B>, uid: &str, edit: dtnext_core::operations::building::FastForward, rid: &str,
 ) -> Result<Response<Full<Bytes>>, ApiError> {
-    use dtnext_core::ops_building::FastForwardError;
+    use dtnext_core::operations::building::FastForwardError;
     let result = state.ctx.backend.building_fast_forward(uid, state.ctx.clock.server_time_seconds(), edit)
         .await.map_err(|err| match err {
             FastForwardError::Invalid => ApiError::invalid_param("deltaTime 必须为 1–86400 整数秒，expectedSerial 必须为非负整数"),

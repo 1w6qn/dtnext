@@ -217,18 +217,11 @@ impl Desktop {
         let has_rewards = row.reward_end > row.end;
         let verified = self.verified_history(cx).ok().map(|(_, result)| result);
         let slot = self.value(Field::HistorySlot, cx);
-        let checked_slot = self
-            .history
-            .launch
-            .as_ref()
-            .filter(|plan| {
-                plan.selection.slot == slot && plan.selection.standalone == self.history.standalone
-            })
-            .and_then(|plan| plan.verified.as_ref());
+        let checked_slot = self.history.flow.verified_slot(&slot, self.history.standalone);
         let back = button("history-back", "返回活动目录", false, !busy)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.history.selected = None;
-                this.history.launch = None;
+                this.history.flow.clear();
                 cx.notify();
             }));
         let cover = self.activity_thumbnail(row, 80., 96.);

@@ -232,10 +232,8 @@ impl<'a> Context<'a> {
         if record.op == persist::OP_GALLERY_COMMIT {
             return gallery::replay(state, &read_payload(record)?);
         }
-        if is_quest_commit(record.op) {
-            let payload = read_payload(record)?;
-            let parts = payload["partitions"].as_object().context("quest WAL missing partitions")?;
-            return persist::apply_partitions(state, parts);
+        if quest_battle::recovery::apply_quest_commit(state, record)? {
+            return Ok(());
         }
         if record.op == persist::OP_UNLOCK_STAGE_FOG {
             return stage_fog::replay(state, &record.payload);
@@ -361,6 +359,11 @@ impl<'a> Context<'a> {
             }
             persist::OP_USER_COMMIT_V2 | persist::OP_RETRO_REFRESH | persist::OP_SOCIAL_COMMIT => {
                 let payload = read_payload(record)?;
+                if record.op == persist::OP_USER_COMMIT_V2
+                    && quest_battle::recovery::apply_battle_result(state, &payload)?
+                {
+                    return Ok(());
+                }
                 if record.op == persist::OP_SOCIAL_COMMIT {
                     anyhow::ensure!(payload["version"].as_i64() == Some(1), "unsupported social commit version");
                 }
@@ -1429,17 +1432,6 @@ impl<'a> Context<'a> {
     }
 }
 
-fn is_quest_commit(op: u16) -> bool {
-    matches!(op, OP_SQUAD_FORMATION
-                | OP_CHANGE_SQUAD_NAME
-                | OP_UNLOCK_HIDE_STAGE
-                | OP_FINISH_STORY_STAGE
-                | OP_GET_MAINLINE_CACHE
-                | OP_GET_COW_LEVEL_REWARD
-                | OP_GET_MAINLINE_RECORD_REWARDS
-                | OP_QUEST_SAVE_REPLAY)
-}
-
 fn is_story_review_commit(op: u16) -> bool {
     matches!(op, OP_STORY_REVIEW_MARK_ACCE_KNOWN
                 | OP_STORY_REVIEW_READ
@@ -1484,7 +1476,7 @@ fn pending_format(op: u16) -> Option<PendingFormat> {
         }
         OP_DEPOT_VOUCHER_GACHA | OP_DEPOT_USE_CHAR_VOUCHER | OP_DEPOT_USE_MATERIAL_VOUCHER
         | OP_DEPOT_USE_OPTION_VOUCHER => JsonVersion("depotVersion", 2),
-        _ if is_quest_commit(op) => JsonVersion("questVersion", 2),
+        _ if quest_battle::recovery::is_quest_commit(op) => JsonVersion("questVersion", 2),
         _ if is_story_review_commit(op) => JsonVersion("storyReviewVersion", 2),
         OP_MEDAL_REWARD | OP_MEDAL_SET_CUSTOM => JsonVersion("missionMedalVersion", persist::MedalRecord::for_op(op)?.version()),
         _ => return building::pending_format(op).or_else(|| {
@@ -1500,7 +1492,7 @@ pub(super) fn validate_pending_formats(
     let mut previous: Option<Record> = None;
     for record in records {
         let record = record?;
-        if let Some(quest) = previous.as_ref().filter(|quest| overlaps_quest_counters(quest, &record)) {
+        if let Some(quest) = previous.as_ref().filter(|quest| quest_battle::recovery::overlaps_quest_counters(quest, &record)) {
             anyhow::bail!(
                 "overlapping quest medal WAL for uid {} at seq {} and {}; restore a verified player checkpoint",
                 record.uid, quest.seq, record.seq
@@ -1511,39 +1503,6 @@ pub(super) fn validate_pending_formats(
     }
     Ok(())
 }
-fn overlaps_quest_counters(quest: &Record, medal: &Record) -> bool {
-    if medal.op != OP_MEDAL_BATTLE_ACHIEVE
-        || quest.op != persist::OP_USER_COMMIT_V2
-        || quest.seq.checked_add(1) != Some(medal.seq)
-        || quest.ts != medal.ts
-        || quest.uid != medal.uid
-    {
-        return false;
-    }
-    use serde_json::Value;
-    let (Ok(commit), Ok(event)) = (
-        dtnext_json::from_slice::<Value>(&quest.payload),
-        dtnext_json::from_slice::<Value>(&medal.payload),
-    ) else {
-        return false;
-    };
-    if commit["operation"].as_u64() != Some(u64::from(OP_QUEST_BATTLE_FINISH)) {
-        return false;
-    }
-    let Some(totals) = commit.pointer("/partitions/dnExt/medal/counters").and_then(Value::as_object)
-    else {
-        return false;
-    };
-    event["counters"].as_array().is_some_and(|counters| {
-        counters.iter().any(|row| {
-            let (Some(key), Some(increment)) = (row[0].as_str(), row[1].as_i64()) else {
-                return false;
-            };
-            increment > 0 && totals.get(key).and_then(Value::as_i64).is_some_and(|total| total >= increment)
-        })
-    })
-}
-
 fn validate_pending_format(record: &Record) -> anyhow::Result<()> {
     let op = record.op;
     if op == persist::OP_USER_COMMIT_SPARSE {
