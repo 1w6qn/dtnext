@@ -1,12 +1,9 @@
-//! 分片业务操作码与写日志前的候选分区差异。
+//! Semantic operation labels for live commits. All vnext WAL records use a
+//! single versioned applied-state envelope; old command payloads are never replayed.
 
 use dtnext_state::PlayerState;
 use serde_json::{Map, Value};
 
-/// 返回候选状态中相对当前状态真正变化的持久化分区。
-///
-/// 持久化脏位可能来自更早的操作。跳过仍与当前状态共享内容的分区，
-/// 对其余分区比较实际值，避免把写后恢复原值的操作写入 WAL。
 pub(super) fn changed_partitions(
     current: &mut PlayerState,
     staged: &mut PlayerState,
@@ -51,112 +48,72 @@ pub(super) fn apply_partitions(
 ) -> anyhow::Result<()> {
     let mut staged = state.fork();
     for (key, value) in parts {
-        staged.set_value(&[key], value.clone())?;
+        staged.restore_partition(key, value.clone())?;
     }
     *state = staged;
     Ok(())
 }
 
-/// 加载期玩家字段修复：version=1 + 冻结分区 patch（含隐藏的原值备份）。
-pub const OP_SAVE_REPAIR: u16 = 271;
-/// 账号同步响应中的分区结果随 OP_USER_COMMIT_V2 提交。
 pub const OP_SYNC_DATA: u16 = 1;
-/// WAL 操作码：useItem（payload = {itemId,instId,count}，ts=请求 now）。
 pub const OP_USE_ITEM: u16 = 2;
 // 3：旧基建同步，已退役，不再分配。
-/// WAL 操作码：building/settleManufacture（payload = {roomSlotIdList,supplement}，ts=请求 now）。
 pub const OP_SETTLE_MANUFACTURE: u16 = 4;
-/// WAL 操作码：building/assignChar（payload = {roomSlotId,charInstIdList}，ts=请求 now）。
 pub const OP_ASSIGN_CHAR: u16 = 5;
-/// WAL 操作码：building/batchChangeWorkChar（payload = {roomSlotId?,charInstIdList?}，ts=请求 now）。
 pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
 
 /// 模块 #2：/building/batchRestChar（显式清岗 + 自动补宿舍）。
 pub const OP_BATCH_REST_CHAR: u16 = 12;
 
-/// /building/useOnePresetQueue：payload 可含 index；显式索引应用该组，缺省兼容旧自动推荐。
 pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
 
-/// /building/changeBGM：payload {musicId}，重放按同一权威表校验后写 selected/inUse。
 pub const OP_CHANGE_BGM: u16 = 17;
 
-/// 历史副手名单记录：payload {type,charInstId}。实时写入由 OP_USER_COMMIT_V2 保存分区结果。
 pub const OP_SET_BUILDING_ASSIST: u16 = 18;
-/// 模块 #2：/building/addPresetQueue（payload = {slotId,charInstIdList?}，ts=请求 now）。
 pub const OP_ADD_PRESET_QUEUE: u16 = 14;
-/// 模块 #2：/building/deletePresetQueue（payload = {slotId,index?}，ts=请求 now）。
 pub const OP_DELETE_PRESET_QUEUE: u16 = 15;
-/// 模块 #2：/building/editPresetQueue（payload = {slotId,index?,queue}，ts=请求 now）。
 pub const OP_EDIT_PRESET_QUEUE: u16 = 16;
-/// WAL 操作码：building/changeManufactureSolution（payload = {roomSlotId,targetFormulaId,solutionCount}）。
 pub const OP_CHANGE_MANUFACTURE_SOLUTION: u16 = 7;
-/// 建造房间（payload {roomSlotId, roomId}；重放按条件重新判定，成本扣减幂等来自状态）。
 pub const OP_BUILD_ROOM: u16 = 8;
-/// /building/upgradeRoom：payload {roomSlotId,targetLevel}，重放=重新过解锁/成本/电力校验。
 pub const OP_UPGRADE_ROOM: u16 = 9;
-/// /building/completeUpgradeRoom：v2 为 {version,roomSlotId,targetLevel}；旧空 payload 保留全量完工。
 pub const OP_COMPLETE_UPGRADE_ROOM: u16 = 10;
-/// /building/degradeRoom：payload {roomSlotId}。
 pub const OP_DEGRADE_ROOM: u16 = 11;
-/// 加工站合成（payload {formulaId, times}；合成是确定性的，重放逐字重算）。
 pub const OP_WORKSHOP_SYNTHESIS: u16 = 19;
 pub const OP_BUY_LABOR: u16 = 20;
 
-/// 模块 #2：/building/setPrivateDormOwner（payload = {slotId,charInstId?}，ts=请求 now）。
 pub const OP_SET_PRIVATE_DORM_OWNER: u16 = 21;
 
-/// 清理未开辟的建造区域（payload = {roomSlotId}）。
-/// 不复用旧编号 22，旧空操作不能在重放时扣费。
 pub const OP_CLEAR_CONSTRUCTION_SLOT: u16 = 379;
 pub const OP_BACKFLOW: u16 = 380;
-/// 基建快进，分区与操作序号由 OP_USER_COMMIT_V2 原子保存。
 pub const OP_BUILDING_FAST_FORWARD: u16 = 381;
-/// 名片勋章展示列表；实际改动通过 OP_USER_COMMIT_V2 原子保存。
 pub const OP_SET_CARD_SHOW_MEDALS: u16 = 382;
 /// 界面配置随机轮换开关；与选中预设的改变一起提交。
 pub const OP_CHAR_ROTATION_SET_PRESET_RANDOM: u16 = 383;
 /// 本机管理操作：拆除一级舱室（通过分区提交持久化）。
 pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
-/// Local Stronghold edit; OP_USER_COMMIT_V2 replays the saved partition.
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
 /// First playable role initialization, recorded as a partition commit.
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
 
-/// 模块 #2：/building/changePresetName（payload = {slotId,name?}，ts=请求 now）。
 pub const OP_CHANGE_PRESET_NAME: u16 = 37;
 
-/// 模块 #2：/building/saveDiyPresetSolution（payload = {name?,solutionId?,solution}，ts=请求 now）。
 pub const OP_SAVE_DIY_PRESET_SOLUTION: u16 = 38;
 
-/// 模块 #2：/building/changeDiySolution（payload = {roomSlotId,solution}，ts=请求 now）。
 pub const OP_CHANGE_DIY_SOLUTION: u16 = 39;
 
-/// 模块 #2：/building/editLockQueue（payload = {lockPos?,slotId?,locked?}，ts=请求 now）。
 pub const OP_EDIT_LOCK_QUEUE: u16 = 40;
 
-/// 模块 #2：/building/accelerateSolution（payload = {slotId,cost?}，ts=请求 now）。
 pub const OP_ACCELERATE_SOLUTION: u16 = 41;
 
-/// 模块 #2：/building/upgradeSpecialization（payload = {charInstId,skillIndex,instant}）。
 pub const OP_UPGRADE_SPECIALIZATION: u16 = 42;
 
-/// 模块 #2：/building/completeUpgradeSpecialization（payload = {charInstId,targetSkill}）。
 pub const OP_COMPLETE_UPGRADE_SPECIALIZATION: u16 = 43;
 
-/// 社交：好友申请红点（payload = {key,value}，重放=写 pushFlags[key]）。
 pub const OP_SET_PUSH_FLAG: u16 = 44;
 
-/// 模块 #2：/building/visitBuilding（payload = {friendId}，ts=请求 now；访客信用每日计次）。
 pub const OP_VISIT_BUILDING: u16 = 45;
 
-/// 退役：旧助战名单日志，编号保留。
-pub const OP_SET_ASSIST_CHAR_LIST: u16 = 46;
 
-/// 退役：旧名片勋章日志，编号保留。
-pub const OP_SET_CARD_SHOW_MEDAL: u16 = 47;
 
-/// 退役：旧信用领取日志，编号保留。
-pub const OP_RECEIVE_SOCIAL_POINT: u16 = 48;
 pub const OP_CHANGE_SECRETARY: u16 = 49;
 pub const OP_CHANGE_AVATAR: u16 = 50;
 pub const OP_CHANGE_RESUME: u16 = 51;
@@ -174,132 +131,83 @@ pub const OP_CONFIRM_MISSION_GROUP: u16 = 60;
 pub const OP_CONFIRM_MULTI_GROUP_MISSION_LIST: u16 = 61;
 pub const OP_EXCHANGE_MISSION_REWARDS: u16 = 62;
 
-/// 模块 #5：/charBuild/setDefaultSkill（payload {charInstId, defaultSkillIndex}）。
 pub const OP_SET_DEFAULT_SKILL: u16 = 63;
 /// /charBuild/upgradeSkill 的分区提交标识；旧输入帧已退役。
 pub const OP_UPGRADE_SKILL: u16 = 64;
-/// 模块 #5：/charBuild/changeCharSkin（payload {charInstId, skinId}）。
 pub const OP_CHANGE_CHAR_SKIN: u16 = 65;
-/// 模块 #5：/charBuild/changeCharTemplate（payload {charInstId, templateId}）。
 pub const OP_CHANGE_CHAR_TEMPLATE: u16 = 66;
-/// 模块 #5：/charBuild/changeSkinSpState（payload {skinId, isSpecial}）。
 pub const OP_CHANGE_SKIN_SP_STATE: u16 = 67;
-/// 模块 #5：/charBuild/boostPotential（payload {charInstId, itemId, targetRank}）。
 pub const OP_BOOST_POTENTIAL: u16 = 68;
-/// 模块 #5：/charBuild/setCharVoiceLan（payload {charList, voiceLan}）。
 pub const OP_SET_CHAR_VOICE_LAN: u16 = 69;
-/// 模块 #5：/charBuild/batchSetCharVoiceLan（payload {voiceLan}）。
 pub const OP_BATCH_SET_CHAR_VOICE_LAN: u16 = 70;
-/// 模块 #5：/char/changeMarkStar（payload {set}）。
 pub const OP_CHANGE_MARK_STAR: u16 = 71;
 
-/// 模块 #6：/charBuild/upgradeChar（payload {charInstId,expMats}）。
 pub const OP_UPGRADE_CHAR: u16 = 72;
-/// 模块 #6：/charBuild/evolveChar（payload {charInstId,destEvolvePhase}）。
 pub const OP_EVOLVE_CHAR: u16 = 73;
-/// 模块 #6：/charBuild/evolveCharUseItem（payload {charInstId,itemId}）。
 pub const OP_EVOLVE_CHAR_USE_ITEM: u16 = 74;
-/// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem（payload {charInstId,itemId}）。
 pub const OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM: u16 = 75;
-/// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem（payload {charInstId,skillIndex,itemId}）。
 pub const OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM: u16 = 76;
-/// 模块 #6：/charBuild/setEquipment（payload {charInstId,templateId?,equipId}）。
 pub const OP_SET_EQUIPMENT: u16 = 77;
-/// 模块 #6：/charBuild/unlockEquipment（payload {charInstId,templateId?,equipId}）。
 pub const OP_UNLOCK_EQUIPMENT: u16 = 78;
-/// 模块 #6：/charBuild/upgradeEquipment（payload {charInstId,templateId?,equipId,targetLevel}）。
 pub const OP_UPGRADE_EQUIPMENT: u16 = 79;
 
-/// 模块 #7：/homeTheme/change（payload {themeId}）。
 pub const OP_SET_HOME_THEME: u16 = 80;
-/// 模块 #7：/background/setBackground（payload {bgId}）。
 pub const OP_SET_BACKGROUND: u16 = 81;
-/// 模块 #7：/setting/perf/setLowPower（payload {newValue}）。
 pub const OP_SET_LOW_POWER: u16 = 82;
-/// 模块 #7：/npcAudio/changeLan（payload {charId,voiceLan}）。
 pub const OP_NPC_AUDIO_CHANGE_LAN: u16 = 83;
-/// 模块 #7：/charRotation/setCurrent（payload {instId}）。
 pub const OP_CHAR_ROTATION_SET_CURRENT: u16 = 84;
-/// 模块 #7：/charRotation/createPreset（payload {}）。
 pub const OP_CHAR_ROTATION_CREATE_PRESET: u16 = 85;
-/// 模块 #7：/charRotation/deletePreset（payload {instId}）。
 pub const OP_CHAR_ROTATION_DELETE_PRESET: u16 = 86;
-/// 模块 #7：/charRotation/updatePreset（payload {instId,data}）。
 pub const OP_CHAR_ROTATION_UPDATE_PRESET: u16 = 87;
-/// 模块 #2：/building/settleSale（payload = {roomSlotIdList}，ts=请求 now）。
 pub const OP_SETTLE_SALE: u16 = 23;
 
-/// 模块 #2：/building/deliveryOrder（payload = {slotId,orderId?}，ts=请求 now）。
 pub const OP_DELIVERY_ORDER: u16 = 24;
 
-/// 模块 #2：/building/deliveryBatchOrder（payload = {slotList}，ts=请求 now）。
 pub const OP_DELIVERY_BATCH_ORDER: u16 = 25;
 
-/// 模块 #2：/building/accelerateOrder（payload = {slotId,orderId,cost?}，ts=请求 now）。
 pub const OP_ACCELERATE_ORDER: u16 = 26;
 
-/// 模块 #2：会客室/线索（payload = {op, 参数...}，ts=请求 now；11 个端点共用）。
 pub const OP_CLUE: u16 = 27;
 
-/// 模块 #2：/building/gainIntimacy（payload = {charInstId}，ts=请求 now）。
 pub const OP_GAIN_INTIMACY: u16 = 28;
 
-/// 模块 #2：/building/gainAllIntimacy（payload 为空，ts=请求 now）。
 pub const OP_GAIN_ALL_INTIMACY: u16 = 29;
 
 /// /building/gainAssistIntimacy：v3 含 charInstId/maxFavor，按人消费；v2 全量气泡，旧空体固定全量。
 pub const OP_GAIN_ASSIST_INTIMACY: u16 = 30;
 
-/// 模块 #2：/building/confirmPrivateDormIntimacy（payload = {charInstId,maxFavor}）。
 pub const OP_CONFIRM_PRIVATE_DORM_INTIMACY: u16 = 31;
 
-/// 模块 #2：/building/upgradeDiyLevel（payload 为空，ts=请求 now）。
 pub const OP_UPGRADE_DIY_LEVEL: u16 = 32;
 
-/// 模块 #2：/building/changeStrategy（payload = {slotId,strategy}）。
 pub const OP_CHANGE_STRATEGY: u16 = 33;
 
-/// 模块 #2：/building/changeSaleSolution（payload = {slotId,targetFormulaId,solutionCount}）。
 pub const OP_CHANGE_SALE_SOLUTION: u16 = 34;
 
-/// 模块 #2：/building/deleteOrder（payload = {slotId,orderId}）。
 pub const OP_DELETE_ORDER: u16 = 35;
 
-/// 模块 #2：/building/workshopDecomposition（payload = {furniId,times}）。
 pub const OP_WORKSHOP_DECOMPOSITION: u16 = 36;
 
-/// 模块 #6：邮件附件发放（payload = {items:[{type,id,count}]}，ts=请求 now）。
 pub const OP_GRANT_MAIL_ITEMS: u16 = 88;
 
-/// 模块 #8：/quest/squadFormation（payload = {squadId,slots}）。
 pub const OP_SQUAD_FORMATION: u16 = 89;
 
-/// 模块 #8：/quest/changeSquadName（payload = {squadId,name}）。
 pub const OP_CHANGE_SQUAD_NAME: u16 = 90;
 
-/// 模块 #8：/quest/unlockHideStage（payload = {stageId}）。
 pub const OP_UNLOCK_HIDE_STAGE: u16 = 91;
 
-/// 模块 #8：/quest/finishStoryStage（payload = {stageId}，ts=请求 now）。
 pub const OP_FINISH_STORY_STAGE: u16 = 92;
 
-/// 模块 #8：/quest/getMainlineCache（payload 为空，ts=请求 now）。
 pub const OP_GET_MAINLINE_CACHE: u16 = 93;
 
-/// 模块 #8：/quest/getCowLevelReward（payload = {stageId}，ts=请求 now）。
 pub const OP_GET_COW_LEVEL_REWARD: u16 = 94;
 
-/// 模块 #8：/quest/getMainlineRecordRewards（payload = {stageIds:[...]}，ts=请求 now）。
 pub const OP_GET_MAINLINE_RECORD_REWARDS: u16 = 95;
 
-/// 模块 #9：保险库存取（payload = {op,itemId,instId?,count}；op 取 lockInventory /
-/// unlockInventory / lockConsumable / unlockConsumable 四值）。
 pub const OP_RESLOCK: u16 = 96;
 
-/// 模块 #9：/medal/rewardMedal（payload = {medalId,group}，ts=请求 now）。
 pub const OP_MEDAL_REWARD: u16 = 97;
 
-/// 模块 #9：/medal/setCustomData（payload = {index,data}）。
 pub const OP_MEDAL_SET_CUSTOM: u16 = 98;
 
 #[derive(Clone, Copy)]
@@ -309,75 +217,41 @@ pub(super) enum MedalRecord {
     Layout = OP_MEDAL_SET_CUSTOM,
 }
 
-impl MedalRecord {
-    pub(super) fn for_op(op: u16) -> Option<Self> {
-        match op {
-            OP_MEDAL_REWARD => Some(Self::Reward),
-            OP_MEDAL_SET_CUSTOM => Some(Self::Layout),
-            _ => None,
-        }
-    }
 
-    pub(super) fn version(self) -> u64 {
-        match self {
-            Self::Reward => 3,
-            Self::Layout => 2,
-        }
-    }
-}
-
-/// 模块 #9：/businessCard/editNameCard（payload = {flag,content}）。
 pub const OP_EDIT_NAME_CARD: u16 = 99;
 
-/// 模块 #9：/user/checkIn（payload 为空，ts=请求 now）。
 pub const OP_CHECK_IN: u16 = 100;
 
-/// 模块 #9：/user/receiveTeamCollectionReward（payload = {rewardId}，ts=请求 now）。
 pub const OP_TEAM_COLLECTION_REWARD: u16 = 101;
 
-/// 模块 #10：/storyreview/markStoryAcceKnown（payload 为空，ts=请求 now）。
 pub const OP_STORY_REVIEW_MARK_ACCE_KNOWN: u16 = 102;
 
-/// 模块 #10：/storyreview/readStory（payload = {storyId}，ts=请求 now）。
 pub const OP_STORY_REVIEW_READ: u16 = 103;
 
-/// 模块 #10：/storyreview/unlockStoryByCoin（payload = {storyId}，ts=请求 now）。
 pub const OP_STORY_REVIEW_UNLOCK_BY_COIN: u16 = 104;
 
-/// 模块 #10：/storyreview/rewardGroup（payload = {groupId}，ts=请求 now）。
 pub const OP_STORY_REVIEW_REWARD_GROUP: u16 = 105;
 
-/// 模块 #10：/storyreview/trailReward（payload = {groupId,rewardIdList}，ts=请求 now）。
 pub const OP_STORY_REVIEW_TRAIL_REWARD: u16 = 106;
 
-/// 模块 #10：/story/finishStory（payload = {storyId}，ts=请求 now）。
 pub const OP_FINISH_STORY: u16 = 107;
 
-/// 模块 #11：/charBuild/getSpCharMissionReward（payload = {charId,missionId}，ts=请求 now）。
 pub const OP_SP_CHAR_MISSION_REWARD: u16 = 108;
 
-/// 模块 #11：/charBuild/addonStory/unlock（payload = {charId,storyId}，ts=请求 now）。
 pub const OP_ADDON_STORY_UNLOCK: u16 = 109;
 
-/// 模块 #12：/gacha/syncNormalGacha（payload = {gachaVersion:3}，ts=请求 now）。
 pub const OP_RECRUIT_SYNC: u16 = 110;
 
-/// 模块 #12：/gacha/cancelNormalGacha（版本 3 payload 记录 {slotId,tags}）。
 pub const OP_RECRUIT_CANCEL: u16 = 111;
 
-/// 模块 #12：/gacha/buyRecruitSlot（版本 3 payload 记录 {slotId,tags}）。
 pub const OP_RECRUIT_BUY_SLOT: u16 = 112;
 
-/// 模块 #12：/gacha/normalGacha（版本 3 payload 记录 {slotId,tagList,duration,tags}）。
 pub const OP_RECRUIT_NORMAL: u16 = 113;
 
-/// 模块 #12：/gacha/boostNormalGacha（版本 3 payload 记录 {slotId}）。
 pub const OP_RECRUIT_BOOST: u16 = 114;
 
-/// 模块 #12：/gacha/finishNormalGacha（版本 3 payload 记录 {slotId,charId,filterTags,tags}）。
 pub const OP_RECRUIT_FINISH: u16 = 115;
 
-/// 模块 #12：/gacha/refreshTags（版本 3 payload 含 {slotId,tags,stock,hireElapsed}）。
 pub const OP_RECRUIT_REFRESH_TAGS: u16 = 116;
 /// 模块 #13：/retro/unlockRetroBlock（{retroId}）。
 pub const OP_RETRO_UNLOCK_BLOCK: u16 = 117;
@@ -392,61 +266,34 @@ pub const OP_CAMPAIGN_EX_MISSION_REWARD: u16 = 120;
 
 /// 模块 #14：/campaignV2/battleSweep（{stageId,itemId,instId}）。
 pub const OP_CAMPAIGN_BATTLE_SWEEP: u16 = 121;
-/// 邀请：开关接受邀请（payload {inviteType, inviteId, operate}）。
 pub const OP_INVITE_SWITCH_ACCEPT: u16 = 125;
-/// 邀请：处理（删除）一条邀请（payload {inviteType, inviteId, fromUid, fromIdx}）。
 // op126 原为通用邀请桩，已停用，不重新分配。
-/// 陷阱队：设置领域队伍（payload {trapDomainId, trapSquad}）。
 pub const OP_TEMPLATE_TRAP_SET_SQUAD: u16 = 127;
-/// 演出剧情：开始（解锁；payload {storyId}）。
 pub const OP_PERFORMANCE_STORY_START: u16 = 128;
-/// 仓库凭证：选人/选物（payload {itemId, instId, charId}）。
 pub const OP_DEPOT_VOUCHER_GACHA: u16 = 129;
-/// 仓库凭证：使用干员凭证（payload {itemId, instId, charId?}）。
 pub const OP_DEPOT_USE_CHAR_VOUCHER: u16 = 130;
-/// 仓库凭证：使用材料凭证（payload {itemId, instId, count}）。
 pub const OP_DEPOT_USE_MATERIAL_VOUCHER: u16 = 131;
-/// 仓库凭证：使用满潜能凭证（payload {itemId, charInstId?}）。
 pub const OP_DEPOT_USE_FULL_POTENTIAL: u16 = 132;
-/// 仓库凭证：使用选项凭证（payload {itemId, instId, choices, voucherCount}）。
 pub const OP_DEPOT_USE_OPTION_VOUCHER: u16 = 133;
 
 // 134..=145 原用于保全派驻命令日志，保留编号。
-/// 商店写端点：购买低价值商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_LOW_GOOD: u16 = 146;
-/// 商店写端点：购买高价值商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_HIGH_GOOD: u16 = 147;
-/// 商店写端点：购买经典凭证商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_CLASSIC_GOOD: u16 = 148;
-/// 商店写端点：购买额外商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_EXTRA_GOOD: u16 = 149;
-/// 商店写端点：购买限定组合包商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_LMTGS_GOOD: u16 = 150;
-/// 商店写端点：购买 EPGS 商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_EPGS_GOOD: u16 = 151;
-/// 商店写端点：购买复刻商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_REP_GOOD: u16 = 152;
-/// 商店写端点：购买信用商店商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_SOCIAL_GOOD: u16 = 153;
-/// 商店写端点：购买现金商品（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_CASH_GOOD: u16 = 154;
-/// 商店写端点：购买家具（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_FURNI_GOOD: u16 = 155;
-/// 商店写端点：购买家具套装（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_FURNI_GROUP: u16 = 156;
-/// 商店写端点：购买皮肤（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_SKIN_GOOD: u16 = 157;
-/// 商店写端点：购买盲盒皮肤（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_GACHA_SKIN_GOOD: u16 = 158;
-/// 商店写端点：购买组合包（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_GP_GOOD: u16 = 159;
-/// 商店写端点：用组合包凭证兑换（payload {kind,goodId,count…}）。
 pub const OP_SHOP_BUY_GP_GOOD_WITH_TICKET: u16 = 160;
-/// 商店写端点：分解潜能道具（payload {kind,goodId,count…}）。
 pub const OP_SHOP_DECOMPOSE_POTENTIAL: u16 = 161;
-/// 商店写端点：分解经典潜能道具（payload {kind,goodId,count…}）。
 pub const OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL: u16 = 162;
-/// 商店写端点：使用皮肤凭证（payload {kind,goodId,count…}）。
 pub const OP_SHOP_USE_VOUCHER_SKIN: u16 = 163;
 /// crisis/getInfo（dirty 才记）
 pub const OP_CRISIS_GET_INFO: u16 = 164;
@@ -483,13 +330,9 @@ pub const OP_CRISIS_V2_BUY_GOOD: u16 = 180;
 /// crisisV2/confirmMissions
 pub const OP_CRISIS_V2_CONFIRM_MISSIONS: u16 = 181;
 
-/// /gacha/advancedGacha（高级寻访单抽；payload {poolId,useTkt,itemId,charIds}）。
 pub const OP_GACHA_ADVANCED: u16 = 182;
-/// /gacha/tenAdvancedGacha（高级寻访十连；payload {poolId,useTkt,itemList,charIds}）。
 pub const OP_GACHA_TEN_ADVANCED: u16 = 183;
-/// /gacha/choosePoolUp（选择卡池 UP；payload {poolId,chooseChar}）。
 pub const OP_GACHA_CHOOSE_POOL_UP: u16 = 184;
-/// /gacha/getFreeChar（限定池 300 抽赠送；payload {poolId}）。
 pub const OP_GACHA_FREE_CHAR: u16 = 185;
 
 /// /recalRune/battleStart 的分区提交标识；旧输入帧已退役。
@@ -498,15 +341,8 @@ pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
 pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
 /// /recalRune/gainSeasonReward 的分区提交标识；旧领奖帧已退役。
 pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
-/// 退役：旧模板商店读列表补币记录，编号保留。
-pub const OP_TEMPLATE_SHOP_GET: u16 = 189;
-/// 模板商店购买只重放 shopVersion:2 的结果收据。
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
-/// 退役：旧支付发货日志。现行确认将订单与玩家分区原子落盘。
-pub const OP_PAY_CONFIRM: u16 = 191;
-/// 模块 #25：/trainingGround/battleStart（payload {stageId,battleId}）。
 pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
-/// 模块 #25：/trainingGround/battleFinish（payload {stageId,first,items}）。
 pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
 /// /campaignV2/battleStart（通用战斗内核）。
 pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
@@ -518,110 +354,57 @@ pub const OP_QUEST_BATTLE_START: u16 = 196;
 pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
 /// /quest/saveBattleReplay（questVersion=2 的分区收据）。
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
-/// 退役：旧符文开战日志，编号保留。
-pub const OP_RUNE_BATTLE_START: u16 = 200;
-/// 退役：旧符文结算日志，编号保留。
-pub const OP_RUNE_BATTLE_FINISH: u16 = 201;
 
 /// /charBuild/addonStage/battleStart 的分区提交标识；旧开战帧已退役。
 pub const OP_CHAR_BUILD_ADDON_START: u16 = 208;
 /// /charBuild/addonStage/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
 
-/// 退役的独立战斗勋章帧，编号保留。
-pub const OP_MEDAL_BATTLE_ACHIEVE: u16 = 210;
 
-/// 退役的独立模组任务进度帧，编号保留。
-pub const OP_EQUIP_MISSION_PROGRESS: u16 = 211;
 
-/// 凭证区月度轮转（payload 空，ts=请求 now；重放按同一 `dnExt.shop.lsResetMonth`
-/// 基线与记录时间戳重算，幂等）。列表端点触发轮转时写一条，保证崩溃后轮转与
-/// 之后的购买记录按原顺序重放。
 pub const OP_SHOP_REFRESH_MONTHLY: u16 = 212;
 
-/// GP 礼包周/月组轮转（payload 空，ts=请求 now；重放按同一官方载荷与记录时间戳重算，
-/// 幂等）。列表端点触发组 id 变化时写一条，保证崩溃后轮转与购买记录按原顺序生效。
 pub const OP_SHOP_REFRESH_GP: u16 = 213;
 
-/// /rlv2/createGame（payload {theme,mode,modeGrade,predefinedId,activityId}；重放用
-/// record.ts 作 now，pending 里的确定性随机因此与实时一致）。
 pub const OP_RLV2_CREATE_GAME: u16 = 214;
-/// /rlv2/chooseInitialRelic（payload {select}）。
 pub const OP_RLV2_CHOOSE_INITIAL_RELIC: u16 = 215;
-/// /rlv2/chooseInitialRecruitSet（payload {select}）。
 pub const OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET: u16 = 216;
 /// /rlv2/giveUpGame（无业务参数）。
 pub const OP_RLV2_GIVE_UP_GAME: u16 = 217;
-/// /rlv2/finishEvent（确认开局事件或进入第 1 层，无业务参数；重放使用请求时间）。
 pub const OP_RLV2_FINISH_EVENT: u16 = 218;
-/// /rlv2/confirmPredict（确认预测，payload 空）。
 pub const OP_RLV2_CONFIRM_PREDICT: u16 = 219;
-/// /rlv2/moveAndBattleStart（payload {to:{x,y},battleId}；重放用 record.ts 作 now 复算 stage/fts）。
 pub const OP_RLV2_MOVE_AND_BATTLE_START: u16 = 220;
-/// /rlv2/battleFinish（payload {completeState,killCnt,interrupt,giveUp}，已解密的权威结果）。
 pub const OP_RLV2_BATTLE_FINISH: u16 = 221;
-/// /rlv2/chooseBattleReward（payload {index,sub}；领取一组战斗奖励）。
 pub const OP_RLV2_CHOOSE_BATTLE_REWARD: u16 = 222;
-/// /rlv2/finishBattleReward（payload 空；清 BATTLE_REWARD 并回到 WAIT_MOVE）。
 pub const OP_RLV2_FINISH_BATTLE_REWARD: u16 = 223;
-/// /rlv2/moveTo（payload {to:{x,y}}；重放用 record.ts 作 now 复算 fts/场景/商店随机）。
 pub const OP_RLV2_MOVE_TO: u16 = 224;
-/// /rlv2/selectChoice（payload {choice}；重放用 record.ts 作 now 复算发奖/链式场景/进层地图）。
 pub const OP_RLV2_SELECT_CHOICE: u16 = 225;
-/// /rlv2/activeRecruitTicket（payload {id}；重放用 record.ts 作 now 复算候选 list）。
 pub const OP_RLV2_ACTIVE_RECRUIT_TICKET: u16 = 226;
-/// /rlv2/recruitChar（payload {ticketIndex,optionId}；候选与希望都在存档里，重放确定）。
 pub const OP_RLV2_RECRUIT_CHAR: u16 = 227;
-/// /rlv2/closeRecruitTicket（payload {id}）。
 pub const OP_RLV2_CLOSE_RECRUIT_TICKET: u16 = 228;
-/// /rlv2/diceChoice（payload {choice}；LEAVE/REROLL，重放用 record.ts 复算 REROLL 投点）。
 pub const OP_RLV2_DICE_CHOICE: u16 = 229;
-/// /rlv2/gameSettle（payload 空；消费 pending 里的 GAME_SETTLE，重放确定性来自已写入的 brief/record）。
 pub const OP_RLV2_GAME_SETTLE: u16 = 230;
 
-/// 独立任务周期刷新，按 OP_USER_COMMIT_V2 提交实际变更的分区。
 pub const OP_MISSION_PERIOD_REFRESH: u16 = 231;
 
-/// /rlv2/shopAction（以及 2.7.91 的 buyGoods/leaveShop 别名；payload {buy,recycle,leave}）。
-///
-/// 232-250 在历史版本中已被旧 rlv2 商店/任务实现占用；即使当前工作树删除了
-/// 那些模块，旧 WAL 仍可能重放，因此新版统一入口使用 251，避免语义串线。
 pub const OP_RLV2_SHOP_ACTION: u16 = 251;
-/// /rlv2/refreshShop（payload 空；r2 保留延迟换货 marker，重放仍按记录时间复算）。
 pub const OP_RLV2_REFRESH_SHOP: u16 = 252;
-/// /rlv2/bankPut（payload 空；每次投入 1 源石锭并结算 BankRewards）。
 pub const OP_RLV2_BANK_PUT: u16 = 253;
-/// /rlv2/bankWithdraw（payload {count?}；fee_add/exchange 两种取款语义）。
 pub const OP_RLV2_BANK_WITHDRAW: u16 = 254;
-/// /rlv2/confirmTraderReturn（payload 空；消费 player.status.traderReturn）。
 pub const OP_RLV2_CONFIRM_TRADER_RETURN: u16 = 255;
-/// /rlv2/shopBattleStart（payload 空；开商店战斗并冻结商店为战后零价状态）。
 pub const OP_RLV2_SHOP_BATTLE_START: u16 = 256;
-/// /rlv2/readEndingChange（payload 空；确认结局变化提示并回 WAIT_MOVE）。
 pub const OP_RLV2_READ_ENDING_CHANGE: u16 = 257;
-/// /rlv2/setPinned（payload {id:string|null}；全局置顶主题，单值）。
 pub const OP_RLV2_SET_PINNED: u16 = 258;
-/// /rlv2/chooseInitialExploreTool（payload {select}；消费开局探索工具 pending）。
 pub const OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL: u16 = 259;
-/// /rlv2/confirmZoneReward（payload {itemType}；消费区域奖励展示 key）。
 pub const OP_RLV2_CONFIRM_ZONE_REWARD: u16 = 260;
-/// /rlv2/rerollNode（payload {nodeIndex}；rogue_4 节点变化）。
 pub const OP_RLV2_REROLL_NODE: u16 = 261;
 /// /social/setAssistCharList 的分区提交标识；旧名单帧已退役。
 pub const OP_SET_ASSIST_CHAR_LIST_V2: u16 = 262;
-pub const OP_SET_CARD_SHOW_MEDAL_V2: u16 = 263;
 /// /social/receiveSocialPoint 的分区提交标识；旧领取帧已退役。
 pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
-/// 已校验并编码成功的玩家状态提交（payload {operation,partitions}）。
-/// 保存实际改变的分区，旧 op 继续按旧规则重放；拒绝请求不进入此日志。
 pub const OP_USER_COMMIT_V2: u16 = 265;
-/// Hash-checked sparse partition changes. V2 remains readable and is the size fallback.
-pub const OP_USER_COMMIT_SPARSE: u16 = 387;
-/// 回溯初始化与周机会刷新；冻结实际分区，旧 syncData WAL 不追加新行为。
 pub const OP_RETRO_REFRESH: u16 = 266;
-/// 社交事实提交：已验证的分区 patch（含源 outbox／接收去重），旧记录不重算新规则。
 pub const OP_SOCIAL_COMMIT: u16 = 267;
-/// 回溯通关奖励补领的业务操作号；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_RETRO_PASS_REWARD: u16 = 268;
 
 /// 明确以 Minimal 创建的新账号的 v3 寻访来源见证；导入与旧日志不推定新账号。
@@ -634,54 +417,32 @@ pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 pub const OP_GALLERY_COMMIT: u16 = 272;
 /// 愚人节活动：version=1 的已提交分区结果，包含独立战斗/直播凭证与实际奖励。
 pub const OP_APRIL_FOOL_COMMIT: u16 = 273;
-/// /user/recvLongTermCheckInReward（累计签到奖励）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_LONG_TERM_CHECK_IN_REWARD: u16 = 274;
-/// /quest/editStageSixStarTag（六星关卡词条保存）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_EDIT_SIX_STAR_TAG: u16 = 275;
-/// /quest/confirmSixStarReward（六星里程碑领奖）；成功变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_CONFIRM_SIX_STAR_REWARD: u16 = 276;
-/// /cg/addCgCollection 与 /cg/removeCgCollection；收藏列表变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_CG_COLLECTION: u16 = 277;
-/// /mainlineClue/*（解锁、阅读、领奖）；变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_MAINLINE_CLUE: u16 = 278;
-/// /troop/pinSpecialOperator；置顶 charId 变更由 OP_USER_COMMIT_V2 冻结实际分区。
 pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
-/// 特勤节点。本次写入的分区随 OP_USER_COMMIT_V2 提交。
 pub const OP_UNLOCK_SPECIAL_OPERATOR_NODE: u16 = 303;
 // 280：旧基建时间推进，已退役，不再分配。
-/// 当前基建时钟的版本化 WAL 操作码；实时请求和新版历史重放共用。
 pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
-/// /building/settleRecycleRoom（payload: {roomSlotIdList}）。
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
-/// /building/boostRecycleRoom（payload: {roomSlotId,costItemList}）。
 pub const OP_BOOST_RECYCLE_ROOM: u16 = 283;
 /// /rlv2/getTicketAssistList：通用分区提交的操作标识，冻结候选及其一次性招募效果。
 pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 284;
 /// /rlv2/recruitAssistChar；结果从招募券上已冻结的助战列表读取。
 pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 285;
-/// /rlv2/stashRecruitTicket（payload {index}）。
 pub const OP_RLV2_STASH_RECRUIT_TICKET: u16 = 286;
-/// /rlv2/useStashedTicket（payload {id}；record.ts 决定重建候选）。
 pub const OP_RLV2_USE_STASHED_TICKET: u16 = 287;
-/// /rlv2/specialZone/leave（payload 空）。
 pub const OP_RLV2_SPECIAL_ZONE_LEAVE: u16 = 288;
-/// /rlv2/gridZone/moveTo（payload {route}）。
 pub const OP_RLV2_GRID_ZONE_MOVE_TO: u16 = 289;
-/// /rlv2/gridZone/moveAndBattleStart（payload {route,stageId,squad,battleId}）。
 pub const OP_RLV2_GRID_ZONE_MOVE_AND_BATTLE_START: u16 = 290;
-/// /rlv2/gridZone/emptyStep（payload 空）。
 pub const OP_RLV2_GRID_ZONE_EMPTY_STEP: u16 = 291;
-/// /rlv2/gridZone/readStepZero（payload 空）。
 pub const OP_RLV2_GRID_ZONE_READ_STEP_ZERO: u16 = 292;
-/// /rlv2/scrap/changeVehicle（payload {instId}；null 表示步行）。
 pub const OP_RLV2_SCRAP_CHANGE_VEHICLE: u16 = 293;
-/// /rlv2/scrap/loseScrap（payload {instId}）。
 pub const OP_RLV2_SCRAP_DISCARD: u16 = 294;
-/// /rlv2/scrap/identify（payload {count}；以 record.ts 重算结果）。
 pub const OP_RLV2_SCRAP_IDENTIFY: u16 = 295;
-/// /rlv2/sacrificeChoice 的 rogue_6 废品交换（payload {choice,leave}）。
 pub const OP_RLV2_SCRAP_SACRIFICE_CHOICE: u16 = 296;
-/// /rlv2/normal/unlockBuff（payload {theme,buff}）。
 pub const OP_RLV2_UNLOCK_BUFF: u16 = 297;
 pub const OP_RLV2_EXPEDITION_CHOICE: u16 = 298;
 pub const OP_RLV2_CONFIRM_EXPEDITION_RETURN: u16 = 299;
@@ -690,19 +451,15 @@ pub const OP_RLV2_PURCHASE_LEVELS: u16 = 301;
 pub const OP_RLV2_REFRESH_MONTH_MISSION: u16 = 302;
 /// 官服存档导入后的完整玩家镜像，包含经校验的目标 UID。
 pub const OP_SAVE_IMPORT: u16 = 304;
-/// 活动登录与签到；已提交分区由 OP_USER_COMMIT_V2 冻结并恢复。
 pub const OP_ACTIVITY_CHECKIN: u16 = 305;
-/// 奇象巡展玩家状态，使用 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ARKHUB: u16 = 306;
 pub const OP_AUTOCHESS: u16 = 307;
 pub const OP_ACT46SIDE: u16 = 308;
-/// 视相博物馆玩家状态，使用 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ARCADE: u16 = 309;
 pub const OP_ACT35SIDE: u16 = 310;
 pub const OP_ARKODC: u16 = 311;
 pub const OP_ACT55SIDE: u16 = 312;
 pub const OP_ACT38SIDE: u16 = 313;
-/// 相谈室·御影玩家状态，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT44SIDE: u16 = 314;
 pub const OP_ACT54SIDE: u16 = 315;
 pub const OP_ACT29SIDE: u16 = 316;
@@ -717,86 +474,55 @@ pub const OP_ACT12SIDE: u16 = 321;
 pub const OP_ACT13D5: u16 = 322;
 pub const OP_ACT24SIDE: u16 = 323;
 pub const OP_ACT13SIDE: u16 = 324;
-/// 愚人号地图进度与奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT17SIDE: u16 = 325;
 pub const OP_ACT20SIDE: u16 = 326;
-/// 叙拉古人地图进度与奖励，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT21SIDE: u16 = 327;
-/// 孤星调查、关卡和技术转化，共用已提交分区的重放。
 pub const OP_ACT25SIDE: u16 = 328;
-/// 火山旅梦营业、关卡进度与奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT27SIDE: u16 = 329;
-/// 泰拉饭图鉴进度与奖励，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT36SIDE: u16 = 330;
-/// 制铳师之夜订单、收益及战斗，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT42SIDE: u16 = 331;
-/// 无忧梦呓的大厅、关卡和奖励，随 OP_USER_COMMIT_V2 记录已提交分区。
 pub const OP_ACT45SIDE: u16 = 332;
-/// 绿野幻梦关卡和解密进度，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT19SIDE: u16 = 333;
-/// 水晶箭行动，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT32SIDE: u16 = 334;
 
 /// 矢量突破的活动刷新及 V2 业务，以已提交分区记录。
 pub const OP_VEC_BREAK: u16 = 335;
-/// 故事集限时进度、里程碑和战斗奖励以 OP_USER_COMMIT_V2 记录已结算分区。
 pub const OP_STORY_COLLECTION: u16 = 336;
 pub const OP_BOSS_RUSH: u16 = 337;
 pub const OP_MAINLINE_BP: u16 = 338;
-/// 特别公开招募入口以 OP_USER_COMMIT_V2 保存。
 pub const OP_RECRUIT_ONLY: u16 = 339;
-/// 争锋频道玩家进度及结算回执，随 OP_USER_COMMIT_V2 保存。
 pub const OP_ENEMY_DUEL: u16 = 340;
-/// 逐影集趣的活动状态、战斗凭证和领奖结果随 OP_USER_COMMIT_V2 保存。
 pub const OP_ACT_DP: u16 = 341;
 pub const OP_FLOAT_PARADE: u16 = 342;
 pub const OP_MAIN_BUFF: u16 = 343;
 pub const OP_ACT5D0: u16 = 344;
 pub const OP_MAINSS: u16 = 345;
-/// 限时收集进度与领奖，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_COLLECTION: u16 = 346;
-/// 阵地足球进度、战斗凭证和奖励，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_ACT_FOOTBALL: u16 = 347;
 pub const OP_ACT42D0: u16 = 348;
-/// 共竞目标投影与玩家领奖，随 OP_USER_COMMIT_V2 恢复已提交分区。
 pub const OP_TEAM_QUEST: u16 = 349;
-/// 次生预案的活动进度、生产余量和战斗回执由 OP_USER_COMMIT_V2 恢复。
 pub const OP_HALFIDLE: u16 = 350;
-/// 别传活动的钱包、战斗凭证及结算分区随 OP_USER_COMMIT_V2 恢复。
 pub const OP_ACT9D0: u16 = 351;
-/// 促融共竞赛季进度、奖励和对局回执，随 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_MULTIPLAY_V3: u16 = 352;
-/// 联锁竞赛的编队、驻守、战斗与奖励由 OP_USER_COMMIT_V2 保存已提交分区。
 pub const OP_INTERLOCK: u16 = 353;
 /// 隐秘战线与尘封密室的结算、解锁与奖励以已提交分区记录。
 pub const OP_FIFTH_ANNIV: u16 = 354;
-/// 多维合作的活动状态随 OP_USER_COMMIT_V2 保存。
 pub const OP_MULTIPLAY: u16 = 355;
 pub const OP_MULTIPLAY_VERIFY2: u16 = 356;
-/// 初版矢量突破的战斗、驻防和领奖，随 OP_USER_COMMIT_V2 保存。
 pub const OP_VEC_BREAK_ORIGINAL: u16 = 357;
 pub const OP_RLV2_COPPER: u16 = 367;
 pub const OP_DEFAULT_ACTIVITY: u16 = 370;
-/// 首期卫戍协议的对局、任务和奖励随 OP_USER_COMMIT_V2 保存。
 pub const OP_AUTOCHESS_VERIFY1: u16 = 358;
-/// 保全派驻的对局、候选、战斗凭证与奖励随 OP_USER_COMMIT_V2 保存。
 pub const OP_TOWER: u16 = 359;
-/// 回流剿灭训练窗口与客户端投影，随 OP_USER_COMMIT_V2 恢复已提交分区。
 pub const OP_CAMPAIGN_RETURN_TRAINING: u16 = 360;
-/// 萨卡兹的无终奇语局内操作，由 OP_USER_COMMIT_V2 记录变更分区。
 pub const OP_RLV2_SARKAZ: u16 = 362;
 
-/// 好友隐私设置，随 OP_USER_COMMIT_V2 记录变更分区。
 pub const OP_SET_FRIEND_PRIVATE: u16 = 371;
-/// 生日绑定与分享计数/奖励分区，由 OP_USER_COMMIT_V2 原子保存。
 pub const OP_BIND_BIRTHDAY: u16 = 372;
 pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 
-/// 沙洲遗闻的演算进度、存档和战斗凭证，随 OP_USER_COMMIT_V2 保存。
 pub const OP_SANDBOX_V2: u16 = 374;
-/// 重启锚点的演算、战斗凭证和发奖分区随 OP_USER_COMMIT_V2 保存。
 pub const OP_SANDBOX_V3: u16 = 375;
-/// 灰蕈迷境的对局、进度和发奖由 OP_USER_COMMIT_V2 恢复已提交分区。
 pub const OP_ACT12D6: u16 = 376;
 // 377、378 为已退役的独立基建与系统推送标识，保留编号。
 // 377、378 原为单独消费基建和系统推送的标签，已并入账号同步。

@@ -5,7 +5,7 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Subcommand};
-use dtnext_core::{plugin_catalog as sign, plugin_repository as repo};
+use dtnext_plugins::{catalog as sign, repository as repo};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

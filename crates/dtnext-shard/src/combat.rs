@@ -21,7 +21,7 @@ impl ShardWorker {
     ) -> ShardResult {
         let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let (outcome, mut prepared) = {
+        let (outcome, prepared) = {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             let mut prepared = player.player.fork();
             let outcome = dtnext_rules::battle::campaign_battle_start(
@@ -59,49 +59,18 @@ impl ShardWorker {
             }
             (outcome, prepared)
         };
-        if outcome.result == 0 {
-            let campaign_kind =
-                prepared.get_i64(&["dnExt", "battle", "pendingBattle", "campaignKind"]);
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": &outcome.stage_id,
-                "battleId": &outcome.battle_id,
-                "isPractice": use_practice_ticket,
-                "apCharged": outcome.ap_charged,
-                "apFailReturn": outcome.ap_fail_return,
-                "practiceCost": outcome.practice_cost,
-                "loginTime": outcome.login_time,
-                "squad": squad,
-                "assistFriend": assist_friend,
-                "providerUid": provider_uid,
-                "providerIsFriend": provider_is_friend,
-                "isReplay": is_replay,
-                "campaignKind": campaign_kind,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-                .append_checked(now, uid, OP_CAMPAIGN_V2_BATTLE_START, &payload)
-                .map_err(anyhow_to_shard)?;
-            let player = self.players.get_mut(uid).expect("prepared battle player");
-            player.publish_state(prepared);
-        }
-        let part = self.tower_part(uid);
-        tracing::info!(
-            stage_id = stage_id.unwrap_or(""),
-            result = outcome.result,
-            "campaignV2 battleStart"
-        );
+        let mut staged = self.players.get(uid).expect("prepared battle player").fork_request();
+        if outcome.result == 0 { staged.player = prepared; }
+        let part = staged.take_delta_part();
+        tracing::info!(stage_id = stage_id.unwrap_or(""), result = outcome.result, "campaignV2 battleStart");
         let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-        Self::tower_bytes(response::campaign_v2_battle_start_body(
-            outcome.result,
-            &battle_id,
-            outcome.ap_fail_return,
-            outcome.is_ap_protect,
-            outcome.in_ap_protect_period,
-            outcome.notify_power_score_not_enough_if_failed,
-            part.as_bytes(),
-        ))
+        let reply = Self::tower_bytes(response::campaign_v2_battle_start_body(
+            outcome.result, &battle_id, outcome.ap_fail_return, outcome.is_ap_protect,
+            outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed, part.as_bytes(),
+        ))?;
+        self.append_player_result(uid, now, OP_CAMPAIGN_V2_BATTLE_START, &mut staged.player)?;
+        self.players.get_mut(uid).expect("prepared battle player").publish_request(staged);
+        Ok(reply)
     }
 
     /// /campaignV2/battleFinish 将战果、勋章与模组进度合并提交。
@@ -355,33 +324,16 @@ impl ShardWorker {
             .map_err(ShardError::from)?;
             (started, prepared)
         };
-        if started.result == 0 {
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": stage_id.unwrap_or("").trim(),
-                "battleId": &started.battle_id,
-                "loginTime": started.login_time,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-                .append_checked(now, uid, OP_TRAINING_GROUND_BATTLE_START, &payload)
-                .map_err(anyhow_to_shard)?;
-            let player = self.players.get_mut(uid).expect("prepared training player");
-            player.player = prepared;
-            player.invalidate_user_response();
-        }
-        let part = self.tower_part(uid);
+        let mut staged = self.players.get(uid).expect("prepared training player").fork_request();
+        if started.result == 0 { staged.player = prepared; }
+        let part = staged.take_delta_part();
         let battle_id = serde_json::to_vec(&started.battle_id).unwrap_or_default();
-        Self::tower_bytes(response::training_ground_battle_start_body(
-            started.result,
-            &battle_id,
-            0,
-            0,
-            false,
-            false,
-            part.as_bytes(),
-        ))
+        let reply = Self::tower_bytes(response::training_ground_battle_start_body(
+            started.result, &battle_id, 0, 0, false, false, part.as_bytes(),
+        ))?;
+        self.append_player_result(uid, now, OP_TRAINING_GROUND_BATTLE_START, &mut staged.player)?;
+        self.players.get_mut(uid).expect("prepared training player").publish_request(staged);
+        Ok(reply)
     }
 
     /// 训练场结算：先验证及准备状态，WAL 追加成功后才发布进度和奖励。
@@ -406,31 +358,14 @@ impl ShardWorker {
             .map_err(ShardError::from)?;
             (outcome, prepared)
         };
-        if outcome.applied {
-            let items: Vec<serde_json::Value> =
-                outcome.items.iter().map(|item| item.to_json()).collect();
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "stageId": outcome.stage_id.clone().unwrap_or_default(),
-                "first": outcome.first,
-                "items": items,
-            }))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("战斗持久化不可用"))?
-                .append_checked(now, uid, OP_TRAINING_GROUND_BATTLE_FINISH, &payload)
-                .map_err(anyhow_to_shard)?;
-            let player = self.players.get_mut(uid).expect("prepared training player");
-            player.player = prepared;
-            player.invalidate_user_response();
-        }
-        let part = self.tower_part(uid);
+        let mut staged = self.players.get(uid).expect("prepared training player").fork_request();
+        if outcome.applied { staged.player = prepared; }
+        let part = staged.take_delta_part();
         let items = Self::granted_items_json(&outcome.items)?;
-        Self::tower_bytes(response::training_ground_battle_finish_body(
-            outcome.result,
-            &items,
-            part.as_bytes(),
-        ))
+        let reply = Self::tower_bytes(response::training_ground_battle_finish_body(outcome.result, &items, part.as_bytes()))?;
+        self.append_player_result(uid, now, OP_TRAINING_GROUND_BATTLE_FINISH, &mut staged.player)?;
+        self.players.get_mut(uid).expect("prepared training player").publish_request(staged);
+        Ok(reply)
     }
 
 }

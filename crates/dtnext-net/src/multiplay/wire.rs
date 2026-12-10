@@ -4,9 +4,9 @@
 
 use std::io::{self, Read};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use dtnext_rules::multiplay::Squad;
-use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -69,14 +69,7 @@ pub(super) enum Message {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Settlement {
-    pub result: i32,
-    pub checksum: u32,
-    pub hp: i32,
-    pub kills: i32,
-    pub battle_stats: Value,
-}
+pub(super) use dtnext_match::Settlement;
 
 impl Message {
     fn decode(frame: Frame) -> io::Result<Self> {

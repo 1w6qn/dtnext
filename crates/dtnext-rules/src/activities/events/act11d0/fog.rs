@@ -134,7 +134,7 @@ impl UnlockReceipt {
             return Err(RuleError::internal("迷雾解锁回执无效"));
         }
         if !unlocked(state, &self.stage_id) {
-            state.set_i64(&["inventory", WARRANT_ID], self.warrants_left)?;
+            state.inventory_set(WARRANT_ID, self.warrants_left)?;
             state.set_value(
                 &["dungeon", "stages", &self.stage_id],
                 default_stage_state(&self.stage_id),

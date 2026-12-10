@@ -1,3 +1,8 @@
+//! Process configuration and validation, independent of network and storage implementations.
+
+mod error;
+pub use error::{Error, Result};
+
 use serde::Deserialize;
 
 /// 服务端配置；由 Default 单独定义缺省值。

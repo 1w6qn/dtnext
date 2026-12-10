@@ -239,7 +239,7 @@ fn spend_rumors(state: &mut PlayerState, id: &str, activity: &Activity) -> Resul
     }
     let remaining = tokens - activity.token_cost;
     state.set_i64(&["activity", TYPE, id, "informantPt"], remaining)?;
-    state.set_i64(&["inventory", &activity.token_id], remaining)?;
+    state.inventory_set(&activity.token_id, remaining)?;
     Ok(())
 }
 
@@ -305,7 +305,7 @@ pub(crate) fn grant_currency(
     for id in [ORIGINAL, RERUN] {
         if let Some((shop, coin)) = shop_currency(id).filter(|(_, coin)| *coin == item) {
             let amount = currency_balance(state, id, coin, shop).saturating_add(reward.count);
-            state.set_i64(&["inventory", coin], amount)?;
+            state.inventory_set(coin, amount)?;
             set_shop_balance(state, id, shop, amount)?;
             return Ok(true);
         }
@@ -316,7 +316,7 @@ pub(crate) fn grant_currency(
         _ => return Ok(false),
     };
     let amount = currency_count(state, id, item, "informantPt").saturating_add(reward.count);
-    state.set_i64(&["inventory", item], amount)?;
+    state.inventory_set(item, amount)?;
     state.set_i64(&["activity", TYPE, id, "informantPt"], amount)?;
     Ok(true)
 }

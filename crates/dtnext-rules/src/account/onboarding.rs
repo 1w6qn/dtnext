@@ -93,13 +93,17 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
         ("ap", ap),
         ("maxAp", ap),
     ] {
-        state.set_i64(&["status", key], val)?;
+        if key == "ap" {
+            state.wallet_set(dtnext_state::WalletCurrency::Ap, val)?;
+        } else {
+            state.set_i64(&["status", key], val)?;
+        }
     }
     // The native controller opens its naming screen only before a nickname exists.
     state.set_value(&["status", "nickName"], json!(""))?;
     for (id, placeholder) in [("2001", 10), ("30011", 5)] {
         if state.get_i64(&["inventory", id]) == Some(placeholder) {
-            state.remove_value(&["inventory", id])?;
+            state.inventory_remove(id)?;
         }
     }
     state.set_i64(PHASE, STARTED)?;

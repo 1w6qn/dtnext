@@ -69,7 +69,7 @@ impl ActivityWallet<'_> {
             self.fill_shop_fields(state, false)?;
         }
         if inventory > 0 {
-            state.remove_value_with_delta(&["inventory", self.token])?;
+            state.inventory_remove_with_delta(self.token)?;
         }
         Ok(())
     }

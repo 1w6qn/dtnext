@@ -1,7 +1,8 @@
 //! Read-only delivery of signed notices and separately managed Lua repository artifacts.
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use dtnext_core::{config::PluginDeliveryConfig, plugin_catalog, plugin_repository as repo};
+use dtnext_config::PluginDeliveryConfig;
+use dtnext_plugins::{catalog as plugin_catalog, repository as repo};
 use http::{header, Method, Request, Response, StatusCode};
 use std::{fs::File, path::PathBuf};
 

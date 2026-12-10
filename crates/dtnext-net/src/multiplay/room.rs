@@ -1,14 +1,17 @@
-//! Socket-facing projection of the shard-owned Multiplay team runtime.
+//! Socket-facing projection of the independent Multiplay application service.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
-use dtnext_shard::multiplay_room::{Command, Effect, Room as RoomState};
-use tokio::sync::{Notify, mpsc};
+use dtnext_match::{
+    battle::Battles,
+    lobby::{Command, Effect, Room as RoomState},
+};
+use tokio::sync::{mpsc, Notify};
 
 use super::{
-    scene::{Scene, SceneMember},
+    scene::Scene,
     wire::{self, Message},
 };
 use crate::autochess::codec::Frame;
@@ -57,6 +60,7 @@ impl Room {
     pub fn connect(
         &mut self,
         state: &mut RoomState,
+        battles: &mut Battles,
         uid: &str,
         token: &str,
         battle: bool,
@@ -67,11 +71,9 @@ impl Room {
             return Err(wire::invalid());
         }
         if battle {
-            return self
-                .scene
-                .as_mut()
-                .ok_or_else(wire::invalid)?
-                .connect(uid, token, seat);
+            let scene = self.scene.as_mut().ok_or_else(wire::invalid)?;
+            let battle = battles.get_mut(&scene.id).ok_or_else(wire::invalid)?;
+            return scene.connect(battle, uid, token, seat);
         }
         if !state.authorize(uid, token, now) {
             return Err(wire::invalid());
@@ -79,13 +81,22 @@ impl Room {
         seat.send(wire::team_join(0, "")?)?;
         state.attach(uid, seat.id);
         self.seats.insert(uid.to_owned(), seat);
-        self.flush(state, Some(now))
+        self.flush(state, battles, Some(now))
     }
 
-    pub fn disconnect(&mut self, state: &mut RoomState, uid: &str, id: u64, battle: bool) {
+    pub fn disconnect(
+        &mut self,
+        state: &mut RoomState,
+        battles: &mut Battles,
+        uid: &str,
+        id: u64,
+        battle: bool,
+    ) {
         if battle {
             if let Some(scene) = &mut self.scene {
-                scene.disconnect(uid, id);
+                if let Some(battle) = battles.get_mut(&scene.id) {
+                    scene.disconnect(battle, uid, id);
+                }
             }
         } else if self.seats.get(uid).is_some_and(|seat| seat.id == id) {
             self.seats.remove(uid);
@@ -93,7 +104,7 @@ impl Room {
         }
     }
 
-    fn status_for(&self, state: &RoomState, viewer: &str) -> io::Result<Frame> {
+    fn status_for(&self, state: &RoomState, battles: &Battles, viewer: &str) -> io::Result<Frame> {
         let players: Vec<_> = state
             .members()
             .iter()
@@ -136,13 +147,21 @@ impl Room {
             owner_id: state.owner(),
             force_end_ts: state.deadline_ts(),
             players: &players,
-            scene: self.scene_info(state, viewer),
+            scene: self.scene_info(state, battles, viewer),
         })
     }
 
-    fn scene_info<'a>(&'a self, state: &'a RoomState, uid: &str) -> wire::SceneInfo<'a> {
+    fn scene_info<'a>(
+        &'a self,
+        state: &'a RoomState,
+        battles: &'a Battles,
+        uid: &str,
+    ) -> wire::SceneInfo<'a> {
         if let Some(scene) = &self.scene {
-            if let Some(token) = scene.token_for(uid) {
+            if let Some(token) = battles
+                .get(&scene.id)
+                .and_then(|battle| battle.token_for(uid))
+            {
                 return wire::SceneInfo {
                     scene_id: &scene.id,
                     address: state.address(),
@@ -157,9 +176,9 @@ impl Room {
         }
     }
 
-    fn status(&self, state: &RoomState) {
+    fn status(&self, state: &RoomState, battles: &Battles) {
         for uid in state.members().keys() {
-            if let Ok(frame) = self.status_for(state, uid) {
+            if let Ok(frame) = self.status_for(state, battles, uid) {
                 self.send(uid, frame);
             }
         }
@@ -167,11 +186,16 @@ impl Room {
 
     /// State transitions emit domain effects; encoding and bounded delivery are
     /// intentionally kept here, including the existing partial-send failures.
-    pub fn flush(&mut self, state: &mut RoomState, now: Option<i64>) -> io::Result<()> {
+    pub fn flush(
+        &mut self,
+        state: &mut RoomState,
+        battles: &mut Battles,
+        now: Option<i64>,
+    ) -> io::Result<()> {
         for effect in state.drain_effects() {
             match effect {
-                Effect::Status => self.status(state),
-                Effect::StatusFor(uid) => self.send(&uid, self.status_for(state, &uid)?),
+                Effect::Status => self.status(state, battles),
+                Effect::StatusFor(uid) => self.send(&uid, self.status_for(state, battles, &uid)?),
                 Effect::Ack { uid, message } => self.send(&uid, wire::empty(message)),
                 Effect::Kick {
                     uid: Some(uid),
@@ -186,9 +210,14 @@ impl Room {
                     operation,
                     param,
                 } => self.broadcast(state, wire::chat(&uid, operation, param)?),
-                Effect::StartScene => self.start_scene(state, now.ok_or_else(wire::invalid)?)?,
+                Effect::StartScene => {
+                    self.start_scene(state, battles, now.ok_or_else(wire::invalid)?)?
+                }
                 Effect::SceneStarted(uid) => {
-                    self.send(&uid, wire::team_start(0, &self.scene_info(state, &uid))?);
+                    self.send(
+                        &uid,
+                        wire::team_start(0, &self.scene_info(state, battles, &uid))?,
+                    );
                 }
             }
         }
@@ -200,6 +229,7 @@ impl Room {
     pub fn message(
         &mut self,
         state: &mut RoomState,
+        battles: &mut Battles,
         uid: &str,
         id: u64,
         battle: bool,
@@ -207,11 +237,9 @@ impl Room {
         now: i64,
     ) -> io::Result<()> {
         if battle {
-            return self
-                .scene
-                .as_mut()
-                .ok_or_else(wire::invalid)?
-                .message(uid, id, message, now);
+            let scene = self.scene.as_mut().ok_or_else(wire::invalid)?;
+            let battle = battles.get_mut(&scene.id).ok_or_else(wire::invalid)?;
+            return scene.message(battle, uid, id, message, now);
         }
         let command = match message {
             Message::TeamStatus => Command::Status,
@@ -235,45 +263,56 @@ impl Room {
         state
             .command(uid, id, command)
             .map_err(|_| wire::invalid())?;
-        self.flush(state, Some(now))
+        self.flush(state, battles, Some(now))
     }
 
-    fn start_scene(&mut self, state: &mut RoomState, now: i64) -> io::Result<()> {
+    fn start_scene(
+        &mut self,
+        state: &mut RoomState,
+        battles: &mut Battles,
+        now: i64,
+    ) -> io::Result<()> {
         let Some(squads) = state.scene_squads(now).map_err(|_| wire::invalid())? else {
             return Ok(());
         };
         if squads.len() != 2 {
             return Err(wire::invalid());
         }
-        let players = squads
-            .into_iter()
-            .map(|(uid, (position, squad))| (uid, SceneMember::new(position, squad)))
-            .collect();
-        self.scene = Some(Scene::new(state.stage().to_owned(), now, players));
+        let id = battles
+            .create(state.stage().to_owned(), now, state.matched(), squads)
+            .map_err(|_| wire::invalid())?;
+        self.scene = Some(Scene::new(battles.get(&id).ok_or_else(wire::invalid)?));
         state.scene_started();
         for uid in state.members().keys() {
-            self.send(uid, wire::team_start(0, &self.scene_info(state, uid))?);
+            self.send(
+                uid,
+                wire::team_start(0, &self.scene_info(state, battles, uid))?,
+            );
         }
-        self.status(state);
+        self.status(state, battles);
         Ok(())
     }
 
-    pub fn tick(&mut self, state: &mut RoomState, now: i64) {
+    pub fn tick(&mut self, state: &mut RoomState, battles: &mut Battles, now: i64) {
         if state.closed() {
             return;
         }
         if let Some(scene) = &mut self.scene {
-            scene.tick(now);
-            if !scene.retire() {
+            let Some(battle) = battles.get_mut(&scene.id) else {
+                return;
+            };
+            scene.tick(battle, now);
+            if !battle.retire() {
                 return;
             }
+            battles.release(&scene.id, now);
             self.scene = None;
             state.scene_retired(now);
             // Private-room reset publishes its refreshed status before checking
             // the next expiration/window condition.
-            let _ = self.flush(state, Some(now));
+            let _ = self.flush(state, battles, Some(now));
         }
         state.tick(now);
-        let _ = self.flush(state, Some(now));
+        let _ = self.flush(state, battles, Some(now));
     }
 }

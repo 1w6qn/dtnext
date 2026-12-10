@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use dtnext_state::PlayerState;
-use dtnext_core::config::ShardDatabase;
+use dtnext_config::ShardDatabase;
 use dtnext_store::PlayerStore as PlayerDb;
 
 use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
@@ -47,6 +47,7 @@ pub(super) struct StorageStatus {
 
 impl ShardStore {
     pub(super) fn validate_database(dir: &Path, backend: ShardDatabase) -> Result<()> {
+        dtnext_store::validate_player_store_directory(dir)?;
         fn present(path: &Path) -> Result<bool> {
             match std::fs::symlink_metadata(path) {
                 Ok(_) => Ok(true),
@@ -89,22 +90,19 @@ impl ShardStore {
         shard_id: usize,
         cache_bytes: usize,
         backend: ShardDatabase,
-        required: bool,
+        _required: bool,
     ) -> Result<Option<Self>> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
-        let fresh = !required
-            && (!dir.try_exists()? || dir.read_dir()?.next().transpose()?.is_none());
+        Self::validate_database(&dir, backend)?;
+        wal::validate_directory_records(&dir, |record| {
+            replay::validate_pending_formats(std::iter::once(Ok(record.clone())))
+        })?;
+
         let opened = match backend {
             ShardDatabase::Redb => PlayerDb::redb(&dir.join(dtnext_store::PLAYER_DB_FILE), cache_bytes),
             ShardDatabase::Sqlite => PlayerDb::sqlite(&dir.join(dtnext_store::SQLITE_SHARD_FILE), cache_bytes),
         };
-        let db = match opened {
-            Err(err) if fresh => {
-                tracing::warn!(shard = shard_id, error = %err, "new shard database unavailable; running without durability");
-                return Ok(None);
-            }
-            result => result.with_context(|| format!("open {backend:?} shard database {}", dir.display()))?,
-        };
+        let db = opened.with_context(|| format!("open {backend:?} shard database {}", dir.display()))?;
         let snapshot_seq = dtnext_store::decode_seq(db.meta_get("snapshot_seq")?.as_deref())
             .context("read shard snapshot sequence")?
             .unwrap_or(0);
@@ -194,7 +192,8 @@ impl ShardStore {
         if self.wal_failed {
             anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
         }
-        if let Err(err) = self.wal.append(ts, uid, op, payload, durability) {
+        let payload = crate::partition_wal::normalize(op, payload)?;
+        if let Err(err) = self.wal.append(ts, uid, crate::partition_wal::OP_APPLIED, &payload, durability) {
             self.wal_failed = true;
             return Err(err);
         }
@@ -210,14 +209,16 @@ impl ShardStore {
         resident: bool,
     ) -> Result<()> {
         let seq = self.next_seq;
-        self.append_checked(0, uid, persist::OP_SAVE_IMPORT, &payload)?;
+        let snapshot = dtnext_json::from_slice(&payload).context("invalid imported snapshot")?;
+        let payload = crate::partition_wal::encode_snapshot(persist::OP_SAVE_IMPORT, snapshot)?;
+        self.append_with_durability(0, uid, crate::partition_wal::OP_APPLIED, &payload, AppendDurability::Sync)?;
         if resident {
             self.full_save.insert(uid.to_owned());
         } else {
             self.pending
                 .entry(uid.to_owned())
                 .or_default()
-                .push(PendingRecord::owned(seq, 0, persist::OP_SAVE_IMPORT, payload));
+                .push(PendingRecord::owned(seq, 0, crate::partition_wal::OP_APPLIED, payload));
         }
         Ok(())
     }
@@ -477,91 +478,44 @@ impl ShardStore {
         context: &replay::Context<'_>,
         uid: &str,
     ) -> Result<PlayerState> {
-        let package = context.package();
-        let loaded = self
-            .db
-            .load_player(uid)
-            .with_context(|| format!("load state rows for uid {uid}"))?;
+        let loaded = self.db.load_player(uid).with_context(|| format!("load state rows for uid {uid}"))?;
         let (base_seq, mut state) = match loaded {
-            Some((base_seq, parts)) => (
-                base_seq,
-                PlayerState::from_parts(parts)
-                    .with_context(|| format!("rebuild state for uid {uid}"))?,
-            ),
+            Some((base_seq, parts)) => (base_seq, PlayerState::from_parts(parts).with_context(|| format!("rebuild state for uid {uid}"))?),
             None => {
-                // 种子里没有基线：标记首次落库写全量，否则只写脏分区会丢其余分区。
-                self.full_save.insert(uid.to_string());
-                let mut state = seed
-                    .load()
-                    .with_context(|| format!("load seed state for uid {uid}"))?;
-                if matches!(seed, PlayerSeed::Minimal)
-                    && self
-                        .pending
-                        .get(uid)
-                        .is_none_or(|records| records.is_empty())
-                {
-                    dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut state)?;
-                    // 独立来源日志先于其它玩家操作；即使首次寻访前崩溃，也不会丢失新建证明。
-                    dtnext_rules::onboarding::mark_new(&mut state)?;
-                    let payload = br#"{"version":3,"source":"minimal","onboarding":true}"#;
+                self.full_save.insert(uid.to_owned());
+                let pending = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
+                if pending.is_empty() {
+                    let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
+                    if matches!(seed, PlayerSeed::Minimal) {
+                        dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
+                        dtnext_rules::onboarding::mark_new(&mut initial)?;
+                    }
+                    // Initialize schema defaults and the authoritative UID once,
+                    // before the first snapshot. Existing players skip this path.
+                    let projection = dtnext_rules::save_repair::prepare(&mut initial, context.initial_package(), uid)?;
+                    projection.apply(&mut initial)?;
+                    let snapshot = dtnext_json::from_slice(&initial.storage_bytes())?;
+                    let payload = crate::partition_wal::encode_snapshot(persist::OP_GACHA_FRESH_ORIGIN, snapshot)?;
                     let seq = self.next_seq;
-                    self.append_checked(0, uid, persist::OP_GACHA_FRESH_ORIGIN, payload)?;
-                    self.pending.entry(uid.to_owned()).or_default().push(
-                        PendingRecord::owned(seq, 0, persist::OP_GACHA_FRESH_ORIGIN, payload.to_vec()),
-                    );
+                    self.append_with_durability(0, uid, crate::partition_wal::OP_APPLIED, &payload, AppendDurability::Flush)?;
+                    self.pending.entry(uid.to_owned()).or_default().push(PendingRecord::owned(seq, 0, crate::partition_wal::OP_APPLIED, payload));
+                } else {
+                    let first = wal::pending_records(uid, pending, 0).next().context("missing initial player snapshot")??;
+                    anyhow::ensure!(first.op == crate::partition_wal::OP_APPLIED && crate::partition_wal::is_snapshot(&crate::partition_wal::decode(&first.payload)?), "player WAL has no initial applied snapshot for uid {uid}");
                 }
-                (0u64, state)
+                (0, PlayerState::from_save_str("{}")?)
             }
         };
         let records = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
-        // 第一遍先验证全部正文和相邻格式，再以同一只读游标逐条重放。
         replay::validate_pending_formats(wal::pending_records(uid, records, base_seq))?;
-        // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
-        // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
-        let migrated = dtnext_rules::migrate_extensions(&mut state);
-        if migrated > 0 {
-            tracing::info!(
-                shard = self.shard_id,
-                uid,
-                keys = migrated,
-                "migrated legacy extension keys into dnExt"
-            );
-        }
         for record in wal::pending_records(uid, records, base_seq) {
             let record = record?;
-            if record.op == persist::OP_SAVE_IMPORT {
-                let seq = record.seq;
-                state = PlayerState::from_save_shared(Arc::new(record.payload))
-                    .with_context(|| format!("replay save import seq {seq} for uid {uid}"))?;
-                self.full_save.insert(uid.to_owned());
-                continue;
-            }
-            if record.op == persist::OP_SAVE_REPAIR {
-                dtnext_rules::save_repair::replay(&mut state, &record.payload)
-                    .with_context(|| {
-                        format!("replay save repair seq {} for uid {uid}", record.seq)
-                    })?;
-                continue;
-            }
-            context.apply(&mut state, &record).with_context(|| {
-                format!("replay WAL op {} at seq {} for uid {uid}", record.op, record.seq)
-            })?;
+            let receipt = crate::partition_wal::decode(&record.payload)?;
+            if crate::partition_wal::is_snapshot(&receipt) { self.full_save.insert(uid.to_owned()); }
+            context.apply(&mut state, &record).with_context(|| format!("replay applied WAL seq {} for uid {uid}", record.seq))?;
         }
-        let repair = dtnext_rules::save_repair::prepare(&mut state, package.map(Arc::as_ref), uid)?;
-        if !repair.is_empty() {
-            // WAL 必须成功才发布候选态；失败保留 pending，下一次物化仍能完整恢复。
-            let payload = repair.payload()?;
-            let seq = self.next_seq;
-            self.append_checked(0, uid, persist::OP_SAVE_REPAIR, &payload)?;
-            self.pending.entry(uid.to_owned()).or_default().push(
-                PendingRecord::owned(seq, 0, persist::OP_SAVE_REPAIR, payload),
-            );
-            repair.apply(&mut state)?;
-            tracing::warn!(shard = self.shard_id, uid, paths = ?repair.paths,
-                "repaired player save fields; originals retained in dnExt.saveRepair");
-        }
-        // 重放/加载产生的 delta 脏位不应跨进程（syncData 总是给全量）；
-        // 持久化脏位保留：重放出来的分区仍需要落库。
+        // Recovery clears response deltas, but keeps persistence dirtiness so the
+        // next checkpoint includes every recovered result before segment deletion.
         state.clear_dirty();
         // 只读请求也可能首次物化并重放日志。快照按分片 dirty 集合枚举玩家，
         // 仅保留分区脏位不足以保存重放结果，随后回收 WAL 会丢失这些修改。

@@ -21,7 +21,10 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 dtnext-log = { workspace = true, features = ["runtime"] }
 zip = { workspace = true }
-dtnext-core = { path = "../dtnext-core" }
+dtnext-config = { path = "../dtnext-config" }
+dtnext-clock = { path = "../dtnext-clock" }
+dtnext-ops = { path = "../dtnext-ops" }
+dtnext-capture = { path = "../dtnext-capture" }
 dtnext-data = { path = "../dtnext-data" }
 dtnext-net = { path = "../dtnext-net" }
 dtnext-state = { path = "../dtnext-state" }

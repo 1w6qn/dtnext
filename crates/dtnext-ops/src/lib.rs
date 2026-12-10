@@ -1,3 +1,5 @@
+//! Serializable operation contracts shared by management adapters and domain executors.
+
 //! 管理面跨模块共用的命令与回执类型。
 
 pub mod backup;

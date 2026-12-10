@@ -562,12 +562,15 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "clap",
- "dtnext-core",
+ "dtnext-capture",
+ "dtnext-clock",
+ "dtnext-config",
  "dtnext-data",
  "dtnext-json",
  "dtnext-log",
  "dtnext-manage",
  "dtnext-net",
+ "dtnext-ops",
  "dtnext-rules",
  "dtnext-shard",
  "dtnext-state",
@@ -580,25 +583,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-capture"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "dtnext-clock"
+version = "0.1.0"
+
+[[package]]
+name = "dtnext-config"
+version = "0.1.0"
+dependencies = [
+ "dtnext-log",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "toml",
+]
+
+[[package]]
 name = "dtnext-contract"
 version = "0.1.0"
 dependencies = [
  "dtnext-json",
  "serde_json",
-]
-
-[[package]]
-name = "dtnext-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "dtnext-log",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 1.0.69",
- "toml",
 ]
 
 [[package]]
@@ -641,8 +652,11 @@ dependencies = [
  "anyhow",
  "bytes",
  "clap",
- "dtnext-core",
+ "dtnext-capture",
+ "dtnext-clock",
+ "dtnext-config",
  "dtnext-json",
+ "dtnext-ops",
  "hex",
  "http",
  "http-body-util",
@@ -657,15 +671,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "dtnext-match"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dtnext-json",
+ "dtnext-rules",
+ "dtnext-store",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "dtnext-net"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
+ "dtnext-capture",
+ "dtnext-clock",
+ "dtnext-config",
  "dtnext-contract",
- "dtnext-core",
  "dtnext-json",
+ "dtnext-match",
+ "dtnext-ops",
+ "dtnext-plugins",
  "dtnext-rules",
  "dtnext-shard",
  "dtnext-store",
@@ -689,6 +722,25 @@ dependencies = [
  "url",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "dtnext-ops"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dtnext-plugins"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -717,10 +769,11 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
+ "dtnext-config",
  "dtnext-contract",
- "dtnext-core",
  "dtnext-data",
  "dtnext-json",
+ "dtnext-ops",
  "dtnext-rules",
  "dtnext-state",
  "dtnext-store",
@@ -750,8 +803,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "crc32fast",
+ "dtnext-json",
  "redb",
  "rusqlite",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 
@@ -1246,9 +1302,10 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
- "dtnext-core",
  "dtnext-json",
  "dtnext-log",
+ "dtnext-ops",
+ "dtnext-plugins",
  "jni",
  "reqwest",
  "serde",

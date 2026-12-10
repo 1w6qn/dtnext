@@ -1,36 +1,13 @@
-use dtnext_rules::gacha::{GachaPityRecord, GachaV3Outcome};
+use dtnext_rules::gacha::GachaV3Outcome;
 use dtnext_rules::{GachaTables, RuleError};
-use dtnext_store::wal::Record;
-use serde::{Deserialize, Serialize};
+
+
 use serde_json::{Value, json};
 
 use super::{Package, PlayerState, ShardError, ShardResult, ShardWorker, response};
 use crate::persist::{OP_GACHA_ADVANCED, OP_GACHA_TEN_ADVANCED};
 
-pub(super) const VERSION: u64 = 4;
-
-#[derive(Serialize, Deserialize)]
-enum Tickets {
-    #[serde(rename = "itemId")]
-    Single(Option<String>),
-    #[serde(rename = "itemList")]
-    Ten(Value),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AdvancedGachaRecord {
-    gacha_version: u64,
-    pool_id: String,
-    use_tkt: i64,
-    #[serde(flatten)]
-    tickets: Tickets,
-    char_ids: Vec<String>,
-    pity: GachaPityRecord,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    history: Option<Value>,
-}
-
+enum Tickets { Single(Option<String>), Ten(Value) }
 const HISTORY_PATH: &[&str] = &["dnExt", "gacha", "localDrawHistory"];
 const MAX_HISTORY_PULLS: usize = 2_000;
 
@@ -106,11 +83,8 @@ impl Tickets {
         now: i64,
         pool_id: &str,
         use_tkt: i64,
-        frozen: Option<&AdvancedGachaRecord>,
         seed: u64,
     ) -> Result<GachaV3Outcome, RuleError> {
-        let chars = frozen.map(|record| record.char_ids.as_slice());
-        let pity = frozen.map(|record| &record.pity);
         match self {
             Self::Single(item_id) => dtnext_rules::gacha::advanced_gacha_v3(
                 state,
@@ -120,8 +94,8 @@ impl Tickets {
                 pool_id,
                 use_tkt,
                 item_id.as_deref(),
-                chars,
-                pity,
+                None,
+                None,
                 seed,
             ),
             Self::Ten(item_list) => dtnext_rules::gacha::ten_advanced_gacha_v3(
@@ -132,8 +106,8 @@ impl Tickets {
                 pool_id,
                 use_tkt,
                 &item_pairs(item_list),
-                chars,
-                pity,
+                None,
+                None,
                 seed,
             ),
         }
@@ -191,7 +165,6 @@ impl ShardWorker {
                     now,
                     pool_id,
                     use_tkt,
-                    None,
                     rand::random(),
                 )?;
                 let history = history_entry(package, now, pool_id, &outcome);
@@ -225,50 +198,14 @@ impl ShardWorker {
                         response::ten_advanced_gacha_body(0, &encode(items)?, delta.as_bytes())
                     }
                 };
-                let record = AdvancedGachaRecord {
-                    gacha_version: VERSION,
-                    pool_id: pool_id.to_owned(),
-                    use_tkt,
-                    tickets,
-                    char_ids: outcome.chars.into_iter().map(|item| item.char_id).collect(),
-                    pity: outcome.pity,
-                    history: Some(history),
-                };
-                Ok((Self::tower_bytes(body)?, record))
+                Ok((Self::tower_bytes(body)?, tickets.op()))
             },
-            |worker, _, (reply, record)| {
-                worker.append_optional_checked_json(uid, now, record.tickets.op(), &record)?;
+            |worker, staged, (reply, operation)| {
+                worker.append_player_result(uid, now, operation, staged)?;
                 Ok(reply)
             },
         )
     }
-}
-
-pub(super) fn replay(
-    state: &mut PlayerState,
-    package: &Package,
-    tables: Option<&GachaTables>,
-    frame: &Record,
-) -> Result<(), RuleError> {
-    let record: AdvancedGachaRecord = dtnext_json::from_slice(&frame.payload)
-        .map_err(|error| RuleError::bad_request(format!("无效的寻访日志：{error}")))?;
-    if record.gacha_version != VERSION || record.tickets.op() != frame.op {
-        return Err(RuleError::bad_request("寻访日志与操作或版本不匹配"));
-    }
-    record.tickets.draw(
-        state,
-        package,
-        tables,
-        frame.ts,
-        &record.pool_id,
-        record.use_tkt,
-        Some(&record),
-        0,
-    )?;
-    if let Some(entry) = record.history {
-        append_history(state, entry)?;
-    }
-    Ok(())
 }
 
 /// 支付接受道具行、计数字典和单个道具 ID。WAL 保存请求中的原始形状。

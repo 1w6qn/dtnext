@@ -25,7 +25,8 @@ clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-dtnext-core = { path = "../../crates/dtnext-core" }
+dtnext-ops = { path = "../../crates/dtnext-ops" }
+dtnext-plugins = { path = "../../crates/dtnext-plugins" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

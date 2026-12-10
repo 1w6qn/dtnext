@@ -1,7 +1,7 @@
 //! Maps each advertised file to an immutable source version. Never fall back by file name.
 use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;
-pub use dtnext_core::config::{
+pub use dtnext_config::{
     AssetConflictPolicy, AssetDistributionConfig, AssetMode, AssetPlatform, AssetRegion,
     AssetSnapshot,
 };

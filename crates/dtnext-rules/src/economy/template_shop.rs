@@ -863,7 +863,7 @@ impl TemplateShopTables {
             root.get(shop_id).cloned().expect("prepared shop entry"),
         )?;
         if let Some((activity_id, item_id)) = currency {
-            state.set_i64(&["inventory", item_id], remaining)?;
+            state.inventory_set(item_id, remaining)?;
             state.set_i64(&["activity", "TYPE_ACT44SIDE", activity_id, "coin"], remaining)?;
         }
         if let Some(edition) = firework_edition {

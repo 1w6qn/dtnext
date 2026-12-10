@@ -440,11 +440,11 @@ fn apply_bundle(state: &mut PlayerState, id: &str, ty: &str, count: i64) -> Resu
     match ty {
         "GOLD" => {
             let cur = state.get_i64(&status_path("gold")).unwrap_or(0);
-            state.set_i64(&status_path("gold"), cur.saturating_add(count))?;
+            state.wallet_set(dtnext_state::WalletCurrency::Gold, cur.saturating_add(count))?;
         }
         "DIAMOND_SHD" => {
             let cur = state.get_i64(&status_path("diamondShard")).unwrap_or(0);
-            state.set_i64(&status_path("diamondShard"), cur.saturating_add(count))?;
+            state.wallet_set(dtnext_state::WalletCurrency::DiamondShard, cur.saturating_add(count))?;
         }
         _ => {
             state.inventory_add(id, count)?;

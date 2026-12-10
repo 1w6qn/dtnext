@@ -599,7 +599,7 @@ fn receive_social_point_inner(
     state.set_value(&["social", "yesterdayReward"], reward)?;
     if point > 0 {
         let current = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-        state.set_i64(&["status", "socialPoint"], current.saturating_add(point))?;
+        state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, current.saturating_add(point))?;
         // 任务事件：领取社交点（ReceiveSocialPoint）。
         if let Some(package) = package {
             crate::mission::on_receive_social_point(state, package, point)?;

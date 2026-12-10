@@ -20,4 +20,7 @@ dtnext-json = { workspace = true }
 rand = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
-dtnext-core = { path = "../dtnext-core" }
+dtnext-config = { path = "../dtnext-config" }
+dtnext-clock = { path = "../dtnext-clock" }
+dtnext-ops = { path = "../dtnext-ops" }
+dtnext-capture = { path = "../dtnext-capture" }

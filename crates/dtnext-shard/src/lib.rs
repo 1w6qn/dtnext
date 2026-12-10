@@ -1,5 +1,5 @@
 //! 每分片线程独占本片玩家状态并按 uid 执行命令。
-//! 请求循环见 `runtime`，状态库、WAL 与恢复生命周期见 `storage`，规则解释见 `replay`。
+//! 请求循环见 `runtime`；`storage` 管理存储生命周期，`replay` 只应用已持久化的版本化结果。
 
 mod activities;
 mod advanced_gacha;
@@ -42,7 +42,7 @@ mod operator_gold;
 mod pay;
 mod quest_battle;
 mod crisis;
-pub mod multiplay_room;
+
 pub use pay::ExternalPayCommand;
 mod replay;
 mod request;
@@ -133,17 +133,16 @@ use persist::{
     OP_CRISIS_V2_CONFIRM_MISSIONS, OP_CRISIS_V2_GET_GOOD_LIST, OP_CRISIS_V2_GET_INFO,
     OP_DEPOT_USE_CHAR_VOUCHER, OP_DEPOT_USE_FULL_POTENTIAL, OP_DEPOT_USE_MATERIAL_VOUCHER,
     OP_DEPOT_USE_OPTION_VOUCHER, OP_DEPOT_VOUCHER_GACHA, OP_EDIT_LOCK_QUEUE, OP_EDIT_NAME_CARD,
-    OP_EDIT_SIX_STAR_TAG, OP_EQUIP_MISSION_PROGRESS, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM,
+    OP_EDIT_SIX_STAR_TAG, OP_EVOLVE_CHAR, OP_EVOLVE_CHAR_USE_ITEM,
     OP_EXCHANGE_DIAMOND_SHARD, OP_EXCHANGE_MISSION_REWARDS, OP_FINISH_STORY, OP_FINISH_STORY_STAGE,
-    OP_GACHA_ADVANCED, OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR,
-    OP_GACHA_TEN_ADVANCED, OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY,
+    OP_GACHA_CHOOSE_POOL_UP, OP_GACHA_FREE_CHAR,
+    OP_GAIN_ALL_INTIMACY, OP_GAIN_ASSIST_INTIMACY, OP_GAIN_INTIMACY,
     OP_GET_COW_LEVEL_REWARD, OP_GET_MAINLINE_CACHE, OP_GET_MAINLINE_RECORD_REWARDS,
     OP_GRANT_MAIL_ITEMS, OP_INVITE_SWITCH_ACCEPT, OP_LONG_TERM_CHECK_IN_REWARD,
-    OP_MAINLINE_CLUE, OP_MEDAL_BATTLE_ACHIEVE, OP_MEDAL_REWARD, OP_MEDAL_SET_CUSTOM,
-    OP_NPC_AUDIO_CHANGE_LAN, OP_PERFORMANCE_STORY_START,
+    OP_MAINLINE_CLUE, OP_NPC_AUDIO_CHANGE_LAN, OP_PERFORMANCE_STORY_START,
     OP_PIN_SPECIAL_OPERATOR, OP_QUEST_BATTLE_FINISH, OP_QUEST_BATTLE_START, OP_QUEST_SAVE_REPLAY,
     OP_RECAL_RUNE_BATTLE_FINISH, OP_RECAL_RUNE_BATTLE_START, OP_RECAL_RUNE_SEASON_REWARD,
-    OP_RECEIVE_SOCIAL_POINT, OP_RECRUIT_BOOST, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_CANCEL,
+    OP_RECRUIT_BOOST, OP_RECRUIT_BUY_SLOT, OP_RECRUIT_CANCEL,
     OP_RECRUIT_FINISH, OP_RECRUIT_NORMAL, OP_RECRUIT_REFRESH_TAGS, OP_RECRUIT_SYNC, OP_RESLOCK,
     OP_RETRO_TRAIL_REWARD, OP_RETRO_UNLOCK_BLOCK, OP_RLV2_ACTIVE_RECRUIT_TICKET, OP_RLV2_BANK_PUT,
     OP_RLV2_BANK_WITHDRAW, OP_RLV2_BATTLE_FINISH, OP_RLV2_CHOOSE_BATTLE_REWARD,
@@ -157,9 +156,7 @@ use persist::{
     OP_RLV2_READ_ENDING_CHANGE, OP_RLV2_RECRUIT_ASSIST_CHAR, OP_RLV2_RECRUIT_CHAR,
     OP_RLV2_REFRESH_SHOP, OP_RLV2_REROLL_NODE, OP_RLV2_SELECT_CHOICE, OP_RLV2_SET_PINNED,
     OP_RLV2_SHOP_ACTION, OP_RLV2_SHOP_BATTLE_START, OP_RLV2_SPECIAL_ZONE_LEAVE,
-    OP_RLV2_STASH_RECRUIT_TICKET, OP_RLV2_USE_STASHED_TICKET, OP_RUNE_BATTLE_FINISH,
-    OP_RUNE_BATTLE_START, OP_SAVE_DIY_PRESET_SOLUTION, OP_SET_ASSIST_CHAR_LIST,
-    OP_SET_BACKGROUND, OP_SET_CARD_SHOW_MEDAL, OP_SET_CHAR_VOICE_LAN, OP_SET_DEFAULT_SKILL,
+    OP_RLV2_STASH_RECRUIT_TICKET, OP_RLV2_USE_STASHED_TICKET, OP_SAVE_DIY_PRESET_SOLUTION, OP_SET_BACKGROUND, OP_SET_CHAR_VOICE_LAN, OP_SET_DEFAULT_SKILL,
     OP_SET_EQUIPMENT, OP_SET_HOME_THEME, OP_SET_LOW_POWER, OP_SET_PUSH_FLAG, OP_SHOP_BUY_CASH_GOOD,
     OP_SHOP_BUY_CLASSIC_GOOD, OP_SHOP_BUY_EPGS_GOOD, OP_SHOP_BUY_EXTRA_GOOD,
     OP_SHOP_BUY_FURNI_GOOD, OP_SHOP_BUY_FURNI_GROUP, OP_SHOP_BUY_GACHA_SKIN_GOOD,
@@ -180,7 +177,7 @@ use persist::{
     OP_BUILD_ROOM, OP_BUY_LABOR, OP_CHANGE_BGM, OP_CLEAR_CONSTRUCTION_SLOT,
     OP_COMPLETE_UPGRADE_ROOM, OP_DEGRADE_ROOM, OP_DELETE_PRESET_QUEUE, OP_EDIT_PRESET_QUEUE,
     OP_SET_BUILDING_ASSIST, OP_SET_PRIVATE_DORM_OWNER, OP_SYNC_DATA,
-    OP_TEMPLATE_SHOP_BUY, OP_TEMPLATE_SHOP_GET, OP_TRAINING_GROUND_BATTLE_FINISH,
+    OP_TEMPLATE_SHOP_BUY, OP_TRAINING_GROUND_BATTLE_FINISH,
     OP_TRAINING_GROUND_BATTLE_START, OP_UPGRADE_ROOM, OP_USE_ITEM, OP_USE_ONE_PRESET_QUEUE,
     OP_WORKSHOP_SYNTHESIS,
 };
@@ -211,7 +208,7 @@ impl PlayerSeed {
     }
 }
 
-type PurchaseRestrictions = std::collections::BTreeMap<String, dtnext_core::config::PurchaseRestrictions>;
+type PurchaseRestrictions = std::collections::BTreeMap<String, dtnext_config::PurchaseRestrictions>;
 
 /// 分片运行时选项。
 pub struct ShardOptions {
@@ -219,7 +216,7 @@ pub struct ShardOptions {
     pub log_dir: Option<PathBuf>,
     pub cache_mib: Option<usize>,
     pub require_storage_on_start: bool,
-    pub shard_database: dtnext_core::config::ShardDatabase,
+    pub shard_database: dtnext_config::ShardDatabase,
     pub autochess_hidden_boss: Option<serde_json::Value>,
     pub autochess_season_path: Option<PathBuf>,
     pub autochess_regulation_path: Option<PathBuf>,
@@ -265,7 +262,7 @@ impl Default for ShardOptions {
             log_dir: None,
             cache_mib: None,
             require_storage_on_start: false,
-            shard_database: dtnext_core::config::ShardDatabase::Redb,
+            shard_database: dtnext_config::ShardDatabase::Redb,
             autochess_hidden_boss: None,
             autochess_season_path: None,
             autochess_regulation_path: None,
@@ -449,12 +446,7 @@ impl ShardWorker {
         worker
     }
 
-    fn log_record(&mut self, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Result<(), ShardError> {
-        if let Some(store) = self.store.as_mut() {
-            store.append_checked(ts, uid, op, payload).map_err(anyhow_to_shard)?;
-        }
-        Ok(())
-    }
+
 
     /// 周期重置有独立 WAL，确保跨日后的第一个业务事件写入新桶且恢复顺序一致。
     fn prepare_mission_period(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -587,40 +579,16 @@ impl ShardWorker {
 
     /// 模块 #2：/building/sync（时间线 tick + 完整 building + 独立缓存）。
     fn building_sync(&mut self, uid: &str, ts: i64, accept_gzip: bool) -> ShardResult {
-        let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mut prepared = player.player.fork();
+        let mut staged = self.player_mut(uid).map_err(anyhow_to_shard)?.fork_request();
         let resources = &self.resources;
-        let changed = building::tick_elapsed(
-            &mut prepared,
-            building::BuildingTickResources {
-                formulas: &resources.manufact_formulas,
-                constants: &resources.building_constants,
-                trading: &resources.trading,
-                clue: &resources.clue,
-                package: resources.package.as_deref(),
-            },
-            ts,
-            dtnext_rules::building_timeline::CURRENT_VERSION,
-        )
-        .map_err(anyhow_to_shard)?;
-        if changed {
-            if let Some(store) = self.store.as_mut() {
-                store
-                    .append_checked(
-                        ts,
-                        uid,
-                        persist::OP_BUILDING_ELAPSED_RECYCLE,
-                        &[dtnext_rules::building_timeline::CURRENT_VERSION],
-                    )
-                    .map_err(anyhow_to_shard)?;
-            }
-            self.players
-                .get_mut(uid)
-                .expect("prepared building player")
-                .publish_state(prepared);
-        }
-        let player = self.players.get_mut(uid).expect("prepared building player");
-        Ok(player.building_sync_response(ts, accept_gzip))
+        building::tick_elapsed(&mut staged.player, building::BuildingTickResources {
+            formulas: &resources.manufact_formulas, constants: &resources.building_constants,
+            trading: &resources.trading, clue: &resources.clue, package: resources.package.as_deref(),
+        }, ts, dtnext_rules::building_timeline::CURRENT_VERSION).map_err(anyhow_to_shard)?;
+        let reply = staged.building_sync_response(ts, accept_gzip);
+        self.append_player_result(uid, ts, persist::OP_BUILDING_ELAPSED_RECYCLE, &mut staged.player)?;
+        self.players.get_mut(uid).expect("prepared building player").publish_request(staged);
+        Ok(reply)
     }
 
     fn settle_recycle_room(
@@ -770,22 +738,7 @@ impl ShardWorker {
         room_slot_id: &str,
         char_inst_ids: Option<&[i64]>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mut payload = serde_json::Map::new();
-        payload.insert("slotId".into(), serde_json::json!(room_slot_id));
-        if let Some(ids) = char_inst_ids {
-            payload.insert("charInstIdList".into(), serde_json::json!(ids));
-        }
-        let payload = serde_json::to_vec(&serde_json::Value::Object(payload)).unwrap_or_default();
-        self.log_record(now, uid, OP_ADD_PRESET_QUEUE, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .add_preset_queue_response(room_slot_id, char_inst_ids)
-            .map_err(ShardError::from)
+        self.commit_user_request_checked(uid, now, OP_ADD_PRESET_QUEUE, |player, _| { player.add_preset_queue_response(room_slot_id, char_inst_ids).map_err(ShardError::from) })
     }
 
     /// 模块 #2：/building/deletePresetQueue（先写 WAL，再按下标删除，响应带 delta）。
@@ -796,18 +749,7 @@ impl ShardWorker {
         room_slot_id: &str,
         index: Option<i64>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotId": room_slot_id, "index": index });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_DELETE_PRESET_QUEUE, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .delete_preset_queue_response(room_slot_id, index)
-            .map_err(ShardError::from)
+        self.commit_user_request_checked(uid, now, OP_DELETE_PRESET_QUEUE, |player, _| { player.delete_preset_queue_response(room_slot_id, index).map_err(ShardError::from) })
     }
 
     /// 模块 #2：/building/editPresetQueue（先写 WAL，再覆盖指定下标，响应带 delta）。
@@ -819,22 +761,7 @@ impl ShardWorker {
         index: Option<i64>,
         queue: Option<&[i64]>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "slotId": room_slot_id,
-            "index": index,
-            "queue": queue,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EDIT_PRESET_QUEUE, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player
-            .edit_preset_queue_response(room_slot_id, index, queue)
-            .map_err(ShardError::from)
+        self.commit_user_request_checked(uid, now, OP_EDIT_PRESET_QUEUE, |player, _| { player.edit_preset_queue_response(room_slot_id, index, queue).map_err(ShardError::from) })
     }
 
     /// 模块 #2：/building/changeManufactureSolution（结算旧配方并切换产线）。
@@ -897,17 +824,7 @@ impl ShardWorker {
 
     /// 模块 #2：/building/changeBGM（先写 WAL，再校验音乐表并写 selected/inUse；未知音乐 → 400）。
     fn change_bgm(&mut self, uid: &str, now: i64, music_id: &str) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "musicId": music_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_BGM, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_bgm_response(music_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_CHANGE_BGM, |player, package| player.change_bgm_response(music_id, package))
     }
 
     /// /building/setBuildingAssist：候选态先结算旧副手，再持久化实际变更分区。
@@ -945,17 +862,7 @@ impl ShardWorker {
         slot_id: &str,
         char_inst_id: Option<i64>,
     ) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload =
-            serde_json::json!({ "version": 2, "slotId": slot_id, "charInstId": char_inst_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_PRIVATE_DORM_OWNER, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_private_dorm_owner_response(slot_id, char_inst_id)
+        self.commit_user_request_checked(uid, now, OP_SET_PRIVATE_DORM_OWNER, |p, _| p.set_private_dorm_owner_response(slot_id, char_inst_id))
     }
 
     fn clean_room_slot(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
@@ -1011,16 +918,8 @@ impl ShardWorker {
 
     /// 模块 #2：/building/gainIntimacy（先写 WAL，再给单名干员加信赖）。
     fn gain_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version":2,"maxFavor":self.resources.max_favor,"charInstId": char_inst_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_GAIN_INTIMACY, &payload)?;
         let basic = self.resources.max_favor;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.gain_intimacy_response(now, basic, char_inst_id)
+        self.commit_user_request_checked(uid, now, OP_GAIN_INTIMACY, |p, _| p.gain_intimacy_response(now, basic, char_inst_id))
     }
 
     /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
@@ -1050,17 +949,8 @@ impl ShardWorker {
         now: i64,
         char_inst_id: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
         let max_favor = self.resources.max_favor;
-        let payload =
-            serde_json::json!({ "version":2,"charInstId": char_inst_id, "maxFavor": max_favor });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CONFIRM_PRIVATE_DORM_INTIMACY, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.confirm_private_dorm_intimacy_response(char_inst_id, max_favor)
+        self.commit_user_request_checked(uid, now, OP_CONFIRM_PRIVATE_DORM_INTIMACY, |p, _| p.confirm_private_dorm_intimacy_response(char_inst_id, max_favor))
     }
 
     /// 模块 #2：/building/getAssistReport（只读，不写 WAL）。
@@ -1085,13 +975,7 @@ impl ShardWorker {
 
     /// 模块 #2：/building/upgradeDiyLevel（刷装修事件时间，不扣费）。
     fn upgrade_diy_level(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_UPGRADE_DIY_LEVEL, &[])?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_diy_level_response(now)
+        self.commit_user_request_checked(uid, now, OP_UPGRADE_DIY_LEVEL, |p, _| p.upgrade_diy_level_response(now))
     }
 
     /// 模块 #2：/building/changeStrategy（直接写贸易站订单类型）。
@@ -1130,16 +1014,8 @@ impl ShardWorker {
         furni_id: &str,
         times: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "version": 2, "furniId": furni_id, "times": times });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_WORKSHOP_DECOMPOSITION, &payload)?;
         let furniture = self.resources.furniture.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.workshop_decomposition_response(furni_id, times, &furniture)
+        self.commit_user_request_checked(uid, now, OP_WORKSHOP_DECOMPOSITION, |p, _| p.workshop_decomposition_response(furni_id, times, &furniture))
     }
     /// 模块 #2：/building/changePresetName（预设队列名称写 building.presetQueues[slot].name）。
     fn change_preset_name(
@@ -1149,15 +1025,7 @@ impl ShardWorker {
         slot_id: Option<&str>,
         name: Option<&str>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "slotId": slot_id, "name": name });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_PRESET_NAME, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_preset_name_response(slot_id, name)
+        self.commit_user_request_checked(uid, now, OP_CHANGE_PRESET_NAME, |p, _| p.change_preset_name_response(slot_id, name))
     }
 
     /// 模块 #2：/building/saveDiyPresetSolution（写 building.diyPresetSolutions[key]）。
@@ -1167,15 +1035,8 @@ impl ShardWorker {
         now: i64,
         payload: &serde_json::Value,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let bytes = serde_json::to_vec(payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SAVE_DIY_PRESET_SOLUTION, &bytes)?;
         let furniture = self.resources.furniture.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.save_diy_preset_solution_response(payload, &furniture)
+        self.commit_user_request_checked(uid, now, OP_SAVE_DIY_PRESET_SOLUTION, |p, _| p.save_diy_preset_solution_response(payload, &furniture))
     }
 
     /// /building/changeDiySolution：普通宿舍氛围变化时先结算旧基建时钟。
@@ -1205,19 +1066,7 @@ impl ShardWorker {
         slot_id: Option<&str>,
         locked: Option<bool>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "lockPos": lock_pos,
-            "slotId": slot_id,
-            "locked": locked,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EDIT_LOCK_QUEUE, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.edit_lock_queue_response(lock_pos, slot_id, locked)
+        self.commit_user_request_checked(uid, now, OP_EDIT_LOCK_QUEUE, |p, _| p.edit_lock_queue_response(lock_pos, slot_id, locked))
     }
 
     /// 模块 #2：/building/accelerateSolution（无人机加速制造站方案）。
@@ -1387,18 +1236,7 @@ impl ShardWorker {
         char_inst_id: i64,
         default_skill_index: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "defaultSkillIndex": default_skill_index
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_DEFAULT_SKILL, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_default_skill_response(char_inst_id, default_skill_index)
+        self.commit_user_request_checked(uid, now, OP_SET_DEFAULT_SKILL, |p, _| p.set_default_skill_response(char_inst_id, default_skill_index))
     }
 
     /// 模块 #5：/charBuild/upgradeSkill（按技能表扣费升级）。
@@ -1422,16 +1260,7 @@ impl ShardWorker {
         char_inst_id: i64,
         skin_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charInstId": char_inst_id, "skinId": skin_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_CHAR_SKIN, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_char_skin_response(char_inst_id, skin_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_CHANGE_CHAR_SKIN, |p, package| p.change_char_skin_response(char_inst_id, skin_id, package))
     }
 
     /// 模块 #5：/charBuild/changeCharTemplate（先写 WAL，再切异格模板）。
@@ -1462,16 +1291,7 @@ impl ShardWorker {
         skin_id: &str,
         is_special: bool,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "skinId": skin_id, "isSpecial": is_special });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_SKIN_SP_STATE, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_skin_sp_state_response(skin_id, is_special, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_CHANGE_SKIN_SP_STATE, |p, package| p.change_skin_sp_state_response(skin_id, is_special, package))
     }
 
     /// 模块 #5：/charBuild/boostPotential（先写 WAL，再扣潜能道具并提升潜能）。
@@ -1483,20 +1303,7 @@ impl ShardWorker {
         item_id: &str,
         target_rank: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "itemId": item_id,
-            "targetRank": target_rank
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BOOST_POTENTIAL, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.boost_potential_response(now, char_inst_id, item_id, target_rank, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_BOOST_POTENTIAL, |p, package| p.boost_potential_response(now, char_inst_id, item_id, target_rank, package))
     }
 
     /// 模块 #5：/charBuild/setCharVoiceLan（先写 WAL，再逐实例写语音语言）。
@@ -1507,30 +1314,12 @@ impl ShardWorker {
         char_list: &[i64],
         voice_lan: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charList": char_list, "voiceLan": voice_lan });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_CHAR_VOICE_LAN, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_char_voice_lan_response(char_list, voice_lan, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_SET_CHAR_VOICE_LAN, |p, package| p.set_char_voice_lan_response(char_list, voice_lan, package))
     }
 
     /// 模块 #5：/charBuild/batchSetCharVoiceLan（先写 WAL，再写全体语音设置）。
     fn batch_set_char_voice_lan(&mut self, uid: &str, now: i64, voice_lan: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "voiceLan": voice_lan });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_BATCH_SET_CHAR_VOICE_LAN, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.batch_set_char_voice_lan_response(voice_lan, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_BATCH_SET_CHAR_VOICE_LAN, |p, package| p.batch_set_char_voice_lan_response(voice_lan, package))
     }
 
     /// 模块 #5：/char/changeMarkStar（先写 WAL，再按 charId 写星级标记）。
@@ -1540,15 +1329,7 @@ impl ShardWorker {
         now: i64,
         marks: &serde_json::Map<String, serde_json::Value>,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "set": marks });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHANGE_MARK_STAR, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.change_mark_star_response(marks)
+        self.commit_user_request_checked(uid, now, OP_CHANGE_MARK_STAR, |p, _| p.change_mark_star_response(marks))
     }
 
     /// 模块 #6：/charBuild/upgradeChar（结算旧基建技能，再喂经验卡升级）。
@@ -1643,28 +1424,7 @@ impl ShardWorker {
         item_id: &str,
         inst_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "skillIndex": skill_index,
-            "itemId": item_id,
-            "instId": inst_id
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.upgrade_specialized_skill_use_item_response(
-            char_inst_id,
-            skill_index,
-            item_id,
-            inst_id,
-            now,
-            package.as_deref(),
-        )
+        self.commit_user_request_checked(uid, now, OP_UPGRADE_SPECIALIZED_SKILL_USE_ITEM, |p, package| p.upgrade_specialized_skill_use_item_response(char_inst_id, skill_index, item_id, inst_id, now, package))
     }
 
     /// 模块 #6：/charBuild/setEquipment（先写 WAL，再装备模组）。
@@ -1676,22 +1436,7 @@ impl ShardWorker {
         template_id: Option<&str>,
         equip_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mut payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "equipId": equip_id
-        });
-        if let Some(template) = template_id {
-            payload["templateId"] = serde_json::Value::String(template.to_string());
-        }
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_EQUIPMENT, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_equipment_response(char_inst_id, template_id, equip_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_SET_EQUIPMENT, |p, package| p.set_equipment_response(char_inst_id, template_id, equip_id, package))
     }
 
     /// 模块 #6：/charBuild/unlockEquipment（扣费并解锁模组）。
@@ -1754,30 +1499,12 @@ impl ShardWorker {
     }
     /// 模块 #7：/homeTheme/change（先写 WAL，再校验主题白名单）。
     fn set_home_theme(&mut self, uid: &str, now: i64, theme_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "themeId": theme_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_HOME_THEME, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_home_theme_response(theme_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_SET_HOME_THEME, |p, package| p.set_home_theme_response(theme_id, package))
     }
 
     /// 模块 #7：/background/setBackground（先写 WAL，再校验背景白名单）。
     fn set_background(&mut self, uid: &str, now: i64, bg_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "bgId": bg_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_BACKGROUND, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_background_response(bg_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_SET_BACKGROUND, |p, package| p.set_background_response(bg_id, package))
     }
 
     /// 模块 #7：/setting/perf/setLowPower（先写 WAL，再写低电量开关）。
@@ -1810,15 +1537,7 @@ impl ShardWorker {
     }
 
     fn set_low_power(&mut self, uid: &str, now: i64, new_value: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "newValue": new_value });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_LOW_POWER, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_low_power_response(new_value)
+        self.commit_user_request_checked(uid, now, OP_SET_LOW_POWER, |p, _| p.set_low_power_response(new_value))
     }
 
     /// 模块 #7：/npcAudio/changeLan（先写 WAL，再校验干员/语种后写标记）。
@@ -1829,16 +1548,7 @@ impl ShardWorker {
         char_id: &str,
         voice_lan: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charId": char_id, "voiceLan": voice_lan });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_NPC_AUDIO_CHANGE_LAN, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.npc_audio_change_lan_response(char_id, voice_lan, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_NPC_AUDIO_CHANGE_LAN, |p, package| p.npc_audio_change_lan_response(char_id, voice_lan, package))
     }
 
     fn char_rotation_set_preset_random(
@@ -1858,27 +1568,12 @@ impl ShardWorker {
 
     /// 模块 #7：/charRotation/createPreset（先写 WAL，再新建默认预设）。
     fn char_rotation_create_preset(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        self.log_record(now, uid, OP_CHAR_ROTATION_CREATE_PRESET, b"{}")?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.char_rotation_create_preset_response(package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_CHAR_ROTATION_CREATE_PRESET, |p, package| p.char_rotation_create_preset_response(package))
     }
 
     /// 模块 #7：/charRotation/deletePreset（先写 WAL，再删预设键）。
     fn char_rotation_delete_preset(&mut self, uid: &str, now: i64, preset_id: &str) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "instId": preset_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHAR_ROTATION_DELETE_PRESET, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.char_rotation_delete_preset_response(preset_id)
+        self.commit_user_request_checked(uid, now, OP_CHAR_ROTATION_DELETE_PRESET, |p, _| p.char_rotation_delete_preset_response(preset_id))
     }
 
     /// 模块 #7：/charRotation/updatePreset（先写 WAL，再按 data 覆盖预设）。
@@ -1890,16 +1585,7 @@ impl ShardWorker {
         flag: i64,
         data: &serde_json::Value,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "instId": preset_id, "flag": flag, "data": data });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_CHAR_ROTATION_UPDATE_PRESET, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.char_rotation_update_preset_response(preset_id, flag, data, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_CHAR_ROTATION_UPDATE_PRESET, |p, package| p.char_rotation_update_preset_response(preset_id, flag, data, package))
     }
 
     /// 模块 #8：/quest/squadFormation（准备成功并写 WAL 后覆盖编队槽位；WAL op=89）。
@@ -2016,16 +1702,7 @@ impl ShardWorker {
         flag: i64,
         content: &serde_json::Value,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "flag": flag, "content": content });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_EDIT_NAME_CARD, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.edit_name_card_response(flag, content, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_EDIT_NAME_CARD, |p, package| p.edit_name_card_response(flag, content, package))
     }
 
     /// 签到和团队领奖使用相同的准备、WAL、提交顺序。
@@ -2672,11 +2349,8 @@ impl ShardWorker {
             response.extend_from_slice(b"}}");
             tracing::info!(?trap_domain_id, applied = outcome.applied, changed = outcome.changed, "setTrapSquad");
             Ok((Self::tower_bytes(response)?, echo.filter(|_| outcome.changed)))
-        }, |worker, _, (reply, payload)| {
-            if let (Some(payload), Some(store)) = (payload, worker.store.as_mut()) {
-                store.append_checked(now, uid, OP_TEMPLATE_TRAP_SET_SQUAD, &payload)
-                    .map_err(anyhow_to_shard)?;
-            }
+        }, |worker, staged, (reply, _payload)| {
+            worker.append_player_result(uid, now, OP_TEMPLATE_TRAP_SET_SQUAD, staged)?;
             Ok(reply)
         })
     }
@@ -2695,15 +2369,7 @@ impl ShardWorker {
             )),
             gzip: false,
         };
-        if changed {
-            let payload = serde_json::to_vec(&serde_json::json!({ "storyId": story_id }))
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-            if let Some(store) = self.store.as_mut() {
-                store
-                    .append_checked(now, uid, OP_PERFORMANCE_STORY_START, &payload)
-                    .map_err(anyhow_to_shard)?;
-            }
-        }
+        self.append_player_result(uid, now, OP_PERFORMANCE_STORY_START, &mut staged.player)?;
         let player = self.players.get_mut(uid).expect("player was prepared");
         player.player = staged.player;
         if changed {
@@ -2846,7 +2512,7 @@ impl ShardWorker {
         })
     }
 
-    fn purchase_restrictions(&self, uid: &str) -> impl Iterator<Item = &dtnext_core::config::PurchaseRestrictions> {
+    fn purchase_restrictions(&self, uid: &str) -> impl Iterator<Item = &dtnext_config::PurchaseRestrictions> {
         self.purchase_restrictions.get("*").into_iter()
             .chain(self.purchase_restrictions.get(uid).filter(|_| uid != "*"))
     }
@@ -3775,21 +3441,13 @@ impl ShardWorker {
         let version = prepared.version();
         let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(prepared, package.clone());
-        let (body, mut payload) = action(&mut staged.player, package.as_deref())?;
+        let (body, _payload) = action(&mut staged.player, package.as_deref())?;
         let changed = staged.player.version() != version;
         let part = staged.take_delta_part();
         let bytes = Self::depot_merged_body(body, &part)?;
         if changed {
-            payload["depotVersion"] = serde_json::json!(2);
-            let payload = serde_json::to_vec(&payload)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-            if let Some(store) = self.store.as_mut() {
-                store
-                    .append_checked(now, uid, op, &payload)
-                    .map_err(anyhow_to_shard)?;
-            } else {
-                self.synthesis_seq = self.synthesis_seq.wrapping_add(1);
-            }
+            self.append_player_result(uid, now, op, &mut staged.player)?;
+            if self.store.is_none() { self.synthesis_seq = self.synthesis_seq.wrapping_add(1); }
             let player = self.players.get_mut(uid).expect("player was prepared");
             player.publish_state(staged.player);
         }
@@ -4186,16 +3844,7 @@ impl ShardWorker {
         char_id: &str,
         mission_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charId": char_id, "missionId": mission_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SP_CHAR_MISSION_REWARD, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.sp_char_mission_reward_response(now, char_id, mission_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_SP_CHAR_MISSION_REWARD, |p, package| p.sp_char_mission_reward_response(now, char_id, mission_id, package))
     }
 
     /// 模块 #11：/charBuild/addonStory/unlock（先写 WAL，再解锁密录；WAL op=109）。
@@ -4206,16 +3855,7 @@ impl ShardWorker {
         char_id: &str,
         story_id: &str,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "charId": char_id, "storyId": story_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_ADDON_STORY_UNLOCK, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.addon_story_unlock_response(now, char_id, story_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_ADDON_STORY_UNLOCK, |p, package| p.addon_story_unlock_response(now, char_id, story_id, package))
     }
 
     /// 模块 #8：/quest/getMainlineCache（准备成功并写 WAL 后清空主线奖励缓存；WAL op=93）。
@@ -4458,28 +4098,12 @@ impl ShardWorker {
             5,
         )
         .map_err(ShardError::from)?;
-        let payload = serde_json::json!({
-            "version": 5,
-            "formulaId": formula_id,
-            "times": times,
-        });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        if let Some(store) = self.store.as_mut() {
-            store
-                .append_checked(now, uid, OP_WORKSHOP_SYNTHESIS, &payload)
-                .map_err(anyhow_to_shard)?;
-        }
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.publish_state(prepared);
-        Ok(player.workshop_synthesis_reply(
-            outcome
-                .item_id
-                .as_deref()
-                .map(|item_id| (item_id, outcome.applied)),
-        ))
+        let mut staged = self.players.get(uid).expect("prepared synthesis player").fork_request();
+        staged.player = prepared;
+        let reply = staged.workshop_synthesis_reply(outcome.item_id.as_deref().map(|id| (id, outcome.applied)));
+        self.append_player_result(uid, now, OP_WORKSHOP_SYNTHESIS, &mut staged.player)?;
+        self.players.get_mut(uid).expect("prepared synthesis player").publish_request(staged);
+        Ok(reply)
     }
 
     /// 在所属分片执行一条管理面控制命令。
@@ -4503,7 +4127,7 @@ impl ShardWorker {
             ControlRequest::StrongholdAdmin { now, command, reply } => {
                 if !reply.is_closed() {
                     let result = self.resources.autochess_rooms.as_ref()
-                        .ok_or(dtnext_core::operations::stronghold::Error::Unavailable)
+                        .ok_or(dtnext_ops::stronghold::Error::Unavailable)
                         .and_then(|rooms| rooms.admin(command, now));
                     let _ = reply.send(result);
                 }

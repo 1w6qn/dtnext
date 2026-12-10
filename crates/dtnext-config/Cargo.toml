@@ -1,5 +1,5 @@
 [package]
-name = "dtnext-core"
+name = "dtnext-config"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,4 @@ dtnext-log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
-base64 = { workspace = true }
-sha2 = { workspace = true }
-ring = "0.17"
 thiserror = { workspace = true }

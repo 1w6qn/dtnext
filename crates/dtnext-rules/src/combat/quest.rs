@@ -21,7 +21,7 @@
 use std::collections::HashSet;
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::grant::{
@@ -518,23 +518,21 @@ pub fn finish_story_stage(
         return Ok(FinishStoryOutcome { changed, ..Default::default() });
     }
     let mut draft = state.fork();
-    if draft.get(&["dungeon", "stages", stage_id]).is_some() {
-        draft.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
-    } else {
+    if draft.get(&["dungeon", "stages", stage_id]).is_none() {
         // 逐叶子写：set_value(Value::Object) 在状态层会落成 Raw 字节叶子，
         // 之后无法再按嵌套路径读取（新关卡第二次首通调用会命不中 current）。
         draft.set_value(
             &["dungeon", "stages", stage_id, "stageId"],
             Value::String(stage_id.to_string()),
         )?;
-        draft.set_i64(&["dungeon", "stages", stage_id, "practiceTimes"], 0)?;
-        draft.set_i64(&["dungeon", "stages", stage_id, "completeTimes"], 0)?;
-        draft.set_i64(&["dungeon", "stages", stage_id, "startTimes"], 0)?;
-        draft.set_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"], 0)?;
+        draft.set_dungeon_stage(stage_id, DungeonStageField::PracticeTimes, 0)?;
+        draft.set_dungeon_stage(stage_id, DungeonStageField::CompleteTimes, 0)?;
+        draft.set_dungeon_stage(stage_id, DungeonStageField::StartTimes, 0)?;
+        draft.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 0)?;
         // 真实官服存档：34 个 st_ 条目与 87 个活动剧情关条目的 noCostCnt 全为 0。
-        draft.set_i64(&["dungeon", "stages", stage_id, "noCostCnt"], 0)?;
-        draft.set_i64(&["dungeon", "stages", stage_id, "state"], 3)?;
+        draft.set_dungeon_stage(stage_id, DungeonStageField::NoCostCount, 0)?;
     }
+    draft.set_dungeon_stage(stage_id, DungeonStageField::State, 3)?;
     let unlock_stages = super::stage_progress::on_stage_clear(&mut draft, package, stage_id, 3, now)?;
     crate::mainss::on_clear(&mut draft, package, stage_id, now, now)?;
     crate::mainss::record_special_story(&mut draft, package, stage_id, now)?;

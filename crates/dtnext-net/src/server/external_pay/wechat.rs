@@ -1,7 +1,7 @@
 //! 微信支付 API v3：直连商户 Native 支付。
 use super::{Charge, Keys, Paid, PayError, load_keys, nonce, now};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use dtnext_core::config::WechatPayConfig;
+use dtnext_config::WechatPayConfig;
 use http::HeaderMap;
 use reqwest::{Client, Method, StatusCode};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};

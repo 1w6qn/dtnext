@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use dtnext_contract::Handler;
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::{ShardRequest, ShardResult};
 use http_body_util::Full;
 use hyper::{Response, StatusCode};

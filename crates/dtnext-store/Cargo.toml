@@ -10,3 +10,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 redb = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+dtnext-json = { workspace = true }

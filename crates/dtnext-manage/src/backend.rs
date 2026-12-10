@@ -3,7 +3,7 @@
 //! 实现方在 dtnext-bin（桥接 ShardRouter 的控制通道）。本 crate 不依赖 dtnext-shard，
 //! 便于 HTTP/鉴权层独立编译与审查。
 
-use dtnext_core::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
+use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use std::fmt;
 
 /// 单个分片的只读统计。
@@ -113,28 +113,28 @@ pub trait Backend: Send + Sync {
     async fn stronghold_admin(
         &self,
         now: i64,
-        command: dtnext_core::operations::stronghold::Command,
-    ) -> dtnext_core::operations::stronghold::Result;
+        command: dtnext_ops::stronghold::Command,
+    ) -> dtnext_ops::stronghold::Result;
 
     async fn stronghold_save(
-        &self, uid: &str, now: i64, edit: Option<dtnext_core::operations::stronghold::SaveEdit>,
+        &self, uid: &str, now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
-    ) -> dtnext_core::operations::stronghold::SaveResult {
+    ) -> dtnext_ops::stronghold::SaveResult {
         let _ = (uid, now, edit, request_id);
-        Err(dtnext_core::operations::stronghold::SaveError::Unavailable)
+        Err(dtnext_ops::stronghold::SaveError::Unavailable)
     }
 
     async fn operator_gold(
         &self,
         uid: &str,
-        edit: dtnext_core::operations::gold::GoldEdit,
+        edit: dtnext_ops::gold::GoldEdit,
         request_id: &str,
-    ) -> dtnext_core::operations::gold::GoldResult;
+    ) -> dtnext_ops::gold::GoldResult;
 
     /// Read and manipulate the social graph through the game's existing state machine.
     async fn friend_list(&self, uid: &str) -> Result<Option<serde_json::Value>, BackendError>;
     async fn friend_edit(
-        &self, uid: &str, clock: dtnext_core::Clock, operation: &serde_json::Value,
+        &self, uid: &str, clock: dtnext_clock::Clock, operation: &serde_json::Value,
     ) -> Result<Result<(), String>, BackendError>;
 
     async fn read_replay(&self, uid: &str, stage_id: &str) -> Result<Option<String>, BackendError>;
@@ -144,38 +144,38 @@ pub trait Backend: Send + Sync {
         uid: &str,
         now: i64,
         squad_id: i64,
-        edit: dtnext_core::operations::squad::EditSquad,
-    ) -> dtnext_core::operations::squad::EditResult;
+        edit: dtnext_ops::squad::EditSquad,
+    ) -> dtnext_ops::squad::EditResult;
 
     async fn edit_building_room(
-        &self, uid: &str, now: i64, edit: dtnext_core::operations::building_room::EditRoom,
-    ) -> dtnext_core::operations::building_room::EditResult {
+        &self, uid: &str, now: i64, edit: dtnext_ops::building_room::EditRoom,
+    ) -> dtnext_ops::building_room::EditResult {
         let _ = (uid, now, edit);
-        Err(dtnext_core::operations::building_room::EditError::Unavailable)
+        Err(dtnext_ops::building_room::EditError::Unavailable)
     }
 
     async fn building_fast_forward(
         &self,
         uid: &str,
         now: i64,
-        edit: dtnext_core::operations::building::FastForward,
-    ) -> dtnext_core::operations::building::FastForwardResult;
+        edit: dtnext_ops::building::FastForward,
+    ) -> dtnext_ops::building::FastForwardResult;
 
     async fn operator_backup(
         &self,
         uid: &str,
         now: i64,
-        operation: dtnext_core::operations::backup::BackupOperation,
+        operation: dtnext_ops::backup::BackupOperation,
         request_id: &str,
-    ) -> dtnext_core::operations::backup::BackupResult;
+    ) -> dtnext_ops::backup::BackupResult;
 
     async fn operator_mail(
         &self,
         uid: &str,
         now: i64,
-        operation: dtnext_core::operations::mail::MailOperation,
+        operation: dtnext_ops::mail::MailOperation,
         request_id: &str,
-    ) -> dtnext_core::operations::mail::MailResult;
+    ) -> dtnext_ops::mail::MailResult;
 
     async fn import_save(
         &self,

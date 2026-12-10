@@ -1,14 +1,10 @@
 use std::fmt;
 
-/// 进程级错误。
+/// A process-configuration parse or validation failure.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("io: {0}")]
-    Io(#[from] std::io::Error),
     #[error("config: {0}")]
     Config(String),
-    #[error("other: {0}")]
-    Other(String),
 }
 
 impl Error {

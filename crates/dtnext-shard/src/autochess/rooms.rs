@@ -83,8 +83,8 @@ impl RoomJournal {
             .transpose()
     }
 
-    pub(crate) fn admin(&self, command: dtnext_core::operations::stronghold::Command, now: i64) -> dtnext_core::operations::stronghold::Result {
-        use dtnext_core::operations::stronghold::{valid_key, Command, Error, MAX_ROOMS};
+    pub(crate) fn admin(&self, command: dtnext_ops::stronghold::Command, now: i64) -> dtnext_ops::stronghold::Result {
+        use dtnext_ops::stronghold::{valid_key, Command, Error, MAX_ROOMS};
         let result = match command {
             Command::List { after, limit } => {
                 if !(1..=MAX_ROOMS).contains(&limit) || after.as_deref().is_some_and(|id| !valid_key(id)) {

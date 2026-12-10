@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
-use dtnext_core::config::{AssetDistributionConfig, AssetMode, AssetPlatform, AssetRegion, ResourceUpdateConfig};
+use dtnext_config::{AssetDistributionConfig, AssetMode, AssetPlatform, AssetRegion, ResourceUpdateConfig};
 use dtnext_data::{resources::{self, OpenedRelease, Release}, Package};
 use dtnext_net::assets::Distribution;
 use serde_json::{json, Value};

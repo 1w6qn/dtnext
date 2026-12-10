@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, convert::Infallible};
 
 use bytes::Bytes;
 use dtnext_contract::{Handler, request};
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_rules::multiplay_verify2::Action;
 use dtnext_shard::ShardRequest;
 use http_body_util::Full;

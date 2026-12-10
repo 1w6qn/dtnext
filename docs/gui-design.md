@@ -26,7 +26,7 @@
 
 | 要改什么 | 源码／配置入口 |
 | --- | --- |
-| 监听、只读、token、会话与 Origin | `crates/dtnext-core/src/config.rs` 的 `ManageConfig` |
+| 监听、只读、token、会话与 Origin | `crates/dtnext-config/src/lib.rs` 的 `ManageConfig` |
 | API、会话、抓包展示与控制台 | `crates/dtnext-manage/src/` |
 | 连接分片读模型 | `crates/dtnext-bin/src/management/backend.rs`；`dtnext-shard::ControlRouter` 统一 UID 路由 |
 | 控制队列与玩家物化 | `crates/dtnext-shard/src/lib.rs` 的 `ControlRequest`、`handle_control` |

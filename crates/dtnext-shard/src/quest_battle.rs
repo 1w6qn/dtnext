@@ -8,7 +8,7 @@ use std::ops::ControlFlow;
 
 mod activity;
 mod commit;
-pub(crate) mod recovery;
+
 mod receipt;
 mod reply;
 mod start;

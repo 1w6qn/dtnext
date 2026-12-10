@@ -77,7 +77,7 @@
 | 旧游戏接口兼容 | `/admin/getVersion` 返回当前构建版本；托管账号 `/online/v1/loginout` 仅在合法登出通知时使该会话失效，固定账号／开发模式维持兼容。`/admin/cheat` 刻意禁用；`/captcha/v1/register` 未配置挑战提供方时明确返回 HTTP 503，不再返回固定成功，`/online/v1/ping` 不实现时长策略。 |
 | 邀请与基建缩略图 | `/invite/refreshInviteList` 已分派卫戍、团队任务、ARKHUB 和多人 V3；其它邀请类型才返空增量。`/building/getThumbnailUrl` 已按配置 ID 查存档，缺项填空字符串并保持请求顺序，旧「固定空列表」过时。 |
 | 集成战略视野与局内任务 | `vision_limitation_up` 属萨米而非萨卡兹；原有单一路径硬编码已改为从内容表读取，在各相关读写路径统一处理。萨米调查局内任务现在按实际行动刷新；傀影深入调查实时刷新已接；萨卡兹的场景获金、结算进第五层、思维捕手解读获金，以及水月的场景花钥匙都会立即更新任务进度，其余主题及 `selectChoice` 分支仍须分别核实。 |
-| 管理配置 | [`manage.audit_path` / `manage.control_db`](../crates/dtnext-core/src/config.rs) 仅兼容解析，配置校验提示移除；真实业务审计、持久化各自由对应实现负责。 |
+| 管理配置 | [`manage.audit_path` / `manage.control_db`](../crates/dtnext-config/src/lib.rs) 仅兼容解析，配置校验提示移除；真实业务审计、持久化各自由对应实现负责。 |
 | 训练、辅助和组合资源 | 规程人类样本工具能采集/拟合，不提供重置、执行动作、原生战斗奖励的在线训练闭环；[训练工具边界](../tools/stronghold-lab/README.md)不等于现有客户端 Lua 演习不能用。MAA 不提供 OCR/ADB/坐标兜底；资源叠加不自动移植新条目、业务数据或历史活动。属于范围限制，不归为已有按钮失效。 |
 
 已登记者与已实测者分开：[路由复核总表](https://github.com/1w6qn/dtnext/issues/1)。未从原生触发的 UI 仍标待验，不用 HTTP 200 替代。

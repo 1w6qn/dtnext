@@ -20,7 +20,7 @@
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
-use crate::item::{grant_ap, is_consumable_type, status_field};
+use crate::item::{grant_ap, is_consumable_type};
 use crate::{GrantedItem, RuleError};
 
 /// 内容包物品类型枚举；未知值沿用奖励定义的 MATERIAL 缺省。
@@ -301,9 +301,9 @@ pub fn grant_reward(
             }
         }
     }
-    if let Some(field) = status_field(ty) {
-        let cur = state.get_i64(&["status", field]).unwrap_or(0);
-        state.set_i64(&["status", field], cur.saturating_add(reward.count))?;
+    if let Some(currency) = super::item::status_currency(ty) {
+        let cur = state.wallet_balance(currency);
+        state.wallet_set(currency, cur.saturating_add(reward.count))?;
         return Ok(true);
     }
     match ty {
@@ -728,7 +728,7 @@ fn credit_act46_currency(
     state.set_i64(&activity_coin, balance)?;
     // 旧通用发奖曾将探测器写入背包，结转后只保留活动和商店余额。
     if state.contains(&inventory) {
-        state.remove_value_with_delta(&inventory)?;
+        state.inventory_remove_with_delta(item)?;
     }
     Ok(())
 }

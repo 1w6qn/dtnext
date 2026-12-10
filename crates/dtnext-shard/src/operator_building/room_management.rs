@@ -1,5 +1,5 @@
 use crate::{persist, ShardError, ShardWorker};
-use dtnext_core::operations::building_room::{EditError as Error, EditResult, EditRoom, RoomAction};
+use dtnext_ops::building_room::{EditError as Error, EditResult, EditRoom, RoomAction};
 use dtnext_rules::{base_inspection, construction};
 use serde_json::{json, Value};
 

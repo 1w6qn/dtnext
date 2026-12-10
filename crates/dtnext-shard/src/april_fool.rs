@@ -74,15 +74,3 @@ impl ShardWorker {
         })
     }
 }
-
-pub(super) fn replay(state: &mut PlayerState, payload: &Value) -> Result<()> {
-    anyhow::ensure!(
-        payload.get("aprilFoolVersion").and_then(Value::as_i64) == Some(1),
-        "unknown april receipt version"
-    );
-    let parts = payload
-        .get("partitions")
-        .and_then(Value::as_object)
-        .context("missing april partitions")?;
-    persist::apply_partitions(state, parts)
-}

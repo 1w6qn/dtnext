@@ -11,7 +11,7 @@ use dtnext_manage::{
     PlayerList, PlayerListEntry, PlayerMeta, SaveImport, SaveImportError, SaveImportMode,
     ShardStat,
 };
-use dtnext_core::capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
+use dtnext_capture::{CapturePage, CaptureQuery, CaptureRecord, CaptureSummary};
 use dtnext_net::capture::{Capture, IngestItem};
 use dtnext_shard::{
     ControlHandle, ControlReply, ControlRequest, ControlResult, ControlRouter,
@@ -182,9 +182,9 @@ impl Backend for RouterBackend {
     async fn stronghold_admin(
         &self,
         now: i64,
-        command: dtnext_core::operations::stronghold::Command,
-    ) -> dtnext_core::operations::stronghold::Result {
-        use dtnext_core::operations::stronghold::Error;
+        command: dtnext_ops::stronghold::Command,
+    ) -> dtnext_ops::stronghold::Result {
+        use dtnext_ops::stronghold::Error;
         // Cross-shard cooperative rooms share one durable journal. A single control
         // lane avoids redundant disk scans and keeps the same bounded queue.
         control(self.controls.handle_for("stronghold-admin"),
@@ -193,9 +193,9 @@ impl Backend for RouterBackend {
     }
 
     async fn operator_gold(
-        &self, uid: &str, edit: dtnext_core::operations::gold::GoldEdit, request_id: &str,
-    ) -> dtnext_core::operations::gold::GoldResult {
-        use dtnext_core::operations::gold::GoldError;
+        &self, uid: &str, edit: dtnext_ops::gold::GoldEdit, request_id: &str,
+    ) -> dtnext_ops::gold::GoldResult {
+        use dtnext_ops::gold::GoldError;
         control(self.controls.handle_for(uid), |reply| ControlRequest::OperatorGold {
             uid: uid.to_owned(), edit, request_id: request_id.to_owned(), reply,
         }).await.map_err(|_| GoldError::Storage)?
@@ -208,7 +208,7 @@ impl Backend for RouterBackend {
     }
 
     async fn friend_edit(
-        &self, uid: &str, clock: dtnext_core::Clock, operation: &serde_json::Value,
+        &self, uid: &str, clock: dtnext_clock::Clock, operation: &serde_json::Value,
     ) -> Result<Result<(), String>, BackendError> {
         let state = self.social_server.as_ref().ok_or_else(|| BackendError("social server not available".into()))?;
         if self.player_meta(uid).await?.is_none() { return Ok(Err("本机存档尚无此玩家".into())); }
@@ -233,37 +233,37 @@ impl Backend for RouterBackend {
         uid: &str,
         now: i64,
         squad_id: i64,
-        edit: dtnext_core::operations::squad::EditSquad,
-    ) -> dtnext_core::operations::squad::EditResult {
-        use dtnext_core::operations::squad::EditError;
+        edit: dtnext_ops::squad::EditSquad,
+    ) -> dtnext_ops::squad::EditResult {
+        use dtnext_ops::squad::EditError;
         control(self.controls.handle_for(uid), |reply| ControlRequest::EditSquad {
             uid: uid.to_owned(), now, squad_id, edit, reply,
         }).await.map_err(|_| EditError::Unavailable)?
     }
 
     async fn stronghold_save(
-        &self, uid: &str, now: i64, edit: Option<dtnext_core::operations::stronghold::SaveEdit>,
+        &self, uid: &str, now: i64, edit: Option<dtnext_ops::stronghold::SaveEdit>,
         request_id: &str,
-    ) -> dtnext_core::operations::stronghold::SaveResult {
-        use dtnext_core::operations::stronghold::SaveError;
+    ) -> dtnext_ops::stronghold::SaveResult {
+        use dtnext_ops::stronghold::SaveError;
         control(self.controls.handle_for(uid), |reply| ControlRequest::StrongholdSave {
             uid: uid.to_owned(), now, edit, request_id: request_id.to_owned(), reply,
         }).await.map_err(|_| SaveError::Unavailable)?
     }
 
     async fn edit_building_room(
-        &self, uid: &str, now: i64, edit: dtnext_core::operations::building_room::EditRoom,
-    ) -> dtnext_core::operations::building_room::EditResult {
-        use dtnext_core::operations::building_room::EditError;
+        &self, uid: &str, now: i64, edit: dtnext_ops::building_room::EditRoom,
+    ) -> dtnext_ops::building_room::EditResult {
+        use dtnext_ops::building_room::EditError;
         control(self.controls.handle_for(uid), |reply| ControlRequest::EditBuildingRoom {
             uid: uid.to_owned(), now, edit, reply,
         }).await.map_err(|_| EditError::Unavailable)?
     }
 
     async fn building_fast_forward(
-        &self, uid: &str, now: i64, edit: dtnext_core::operations::building::FastForward,
-    ) -> dtnext_core::operations::building::FastForwardResult {
-        use dtnext_core::operations::building::FastForwardError::Unavailable;
+        &self, uid: &str, now: i64, edit: dtnext_ops::building::FastForward,
+    ) -> dtnext_ops::building::FastForwardResult {
+        use dtnext_ops::building::FastForwardError::Unavailable;
         control(self.controls.handle_for(uid), |reply| ControlRequest::BuildingFastForward {
             uid: uid.to_owned(), now, edit, reply,
         }).await.map_err(|_| Unavailable)?
@@ -273,10 +273,10 @@ impl Backend for RouterBackend {
         &self,
         uid: &str,
         now: i64,
-        operation: dtnext_core::operations::backup::BackupOperation,
+        operation: dtnext_ops::backup::BackupOperation,
         request_id: &str,
-    ) -> dtnext_core::operations::backup::BackupResult {
-        use dtnext_core::operations::backup::BackupError;
+    ) -> dtnext_ops::backup::BackupResult {
+        use dtnext_ops::backup::BackupError;
         control(
             self.controls.handle_for(uid),
             |reply| ControlRequest::OperatorBackup {
@@ -294,10 +294,10 @@ impl Backend for RouterBackend {
         &self,
         uid: &str,
         now: i64,
-        operation: dtnext_core::operations::mail::MailOperation,
+        operation: dtnext_ops::mail::MailOperation,
         request_id: &str,
-    ) -> dtnext_core::operations::mail::MailResult {
-        use dtnext_core::operations::mail::MailError;
+    ) -> dtnext_ops::mail::MailResult {
+        use dtnext_ops::mail::MailError;
         control(
             self.controls.handle_for(uid),
             |reply| ControlRequest::OperatorMail {

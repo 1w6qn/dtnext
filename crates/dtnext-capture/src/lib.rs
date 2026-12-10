@@ -1,3 +1,5 @@
+//! Request-capture read models shared by collection and management adapters.
+
 //! 游戏 HTTP 抓包环向管理面公开的查询和行格式。
 use serde::Serialize;
 

@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use dtnext_core::config::AlipayConfig;
+use dtnext_config::AlipayConfig;
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use url::Url;

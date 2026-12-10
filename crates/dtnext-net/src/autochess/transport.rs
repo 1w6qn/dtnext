@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use dtnext_core::Clock;
+use dtnext_clock::Clock;
 use dtnext_shard::ShardRequest;
 use serde_json::{json, Value};
 use tokio::{

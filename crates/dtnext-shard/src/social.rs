@@ -245,15 +245,7 @@ impl ShardWorker {
         key: &str,
         value: i64,
     ) -> ShardResult {
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "key": key, "value": value });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_SET_PUSH_FLAG, &payload)?;
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.set_push_flag_response(key, value)
+        self.commit_user_request_checked(uid, now, OP_SET_PUSH_FLAG, |p, _| p.set_push_flag_response(key, value))
     }
 
     pub(super) fn message_board_snapshot(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -265,17 +257,7 @@ impl ShardWorker {
     }
 
     pub(super) fn visit_building(&mut self, uid: &str, now: i64, friend_id: &str) -> ShardResult {
-        // 先物化（恢复失败时不要写一条无法重放的 WAL 记录）。
-        self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let payload = serde_json::json!({ "friendId": friend_id });
-        let payload = serde_json::to_vec(&payload).unwrap_or_default();
-        self.log_record(now, uid, OP_VISIT_BUILDING, &payload)?;
-        let package = self.resources.package.clone();
-        let player = self
-            .players
-            .get_mut(uid)
-            .expect("player entry was just ensured");
-        player.visit_building_response(now, friend_id, package.as_deref())
+        self.commit_user_request_checked(uid, now, OP_VISIT_BUILDING, |p, package| p.visit_building_response(now, friend_id, package))
     }
 }
 
