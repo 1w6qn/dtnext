@@ -951,6 +951,48 @@ fn training_completed(root: &Value, tower: &str) -> bool {
         || root["outer"]["training"][tower].as_bool() == Some(true)
 }
 
+pub(crate) fn seed_maxed_unlocks(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let pkg = Some(package);
+    let Some(mut ids) = package.keys(TOWER_TABLE, TOWERS) else {
+        return Ok(());
+    };
+    if !tower_unlocked(state, package, &detail_const(pkg)) {
+        return Ok(());
+    }
+    let mut root = read_tower(state);
+    ids.sort_unstable();
+    for id in ids {
+        if is_training_tower(pkg, &id)
+            && !tower_levels(pkg, &id, false).is_empty()
+            && !training_completed(&root, &id)
+        {
+            root["outer"]["training"][&id] = json!(1);
+        }
+    }
+    let mut released: Vec<_> = season_infos(pkg)
+        .into_iter()
+        .filter(|season| season.start <= now)
+        .flat_map(|season| season.towers)
+        .collect();
+    released.sort_unstable();
+    released.dedup();
+    for id in released {
+        if tower_levels(pkg, &id, false).is_empty() {
+            continue;
+        }
+        root["outer"]["hasTowerPass"] = json!(1);
+        if !tower_levels(pkg, &id, true).is_empty() {
+            root["outer"]["towers"][&id]["unlockHard"] = json!(true);
+        }
+    }
+    store_tower(state, root)?;
+    Ok(())
+}
+
 pub fn create_game(
     state: &mut PlayerState,
     package: Option<&Package>,

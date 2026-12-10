@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use dtnext_config::Config;
-use dtnext_data::{resources::Release, Package};
-use dtnext_shard::{ControlRequest, SaveImportError, SaveImportMode, ShardRouter};
+use dtnext_data::resources::Release;
+use dtnext_shard::{ControlRequest, ShardRouter};
 
 pub fn configure(cfg: &mut Config, root: &Path, release: &Release) -> Result<()> {
     ensure!(
@@ -36,24 +36,16 @@ pub fn configure(cfg: &mut Config, root: &Path, release: &Release) -> Result<()>
     Ok(())
 }
 
-pub async fn create(router: &ShardRouter, uid: &str, package: &Package, now: i64) -> Result<bool> {
-    let save = dtnext_rules::version_test_save(package, now)?;
+pub async fn prepare(router: &ShardRouter, uid: &str, now: i64) -> Result<bool> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     router
         .control_router()
         .handle_for(uid)
-        .try_send(ControlRequest::ImportSave {
+        .try_send(ControlRequest::PrepareVersionTestSave {
             uid: uid.to_owned(),
-            mode: SaveImportMode::Create,
-            body: serde_json::to_vec(&save)?.into(),
+            now,
             reply: tx,
         })
         .map_err(anyhow::Error::msg)?;
-    match rx.await.context("测试账号创建未收到分片回执")? {
-        Ok(_) => Ok(true),
-        // Create mode checks both snapshot and pending WAL, so crashes and restarts cannot refill.
-        Err(SaveImportError::Conflict(_)) => Ok(false),
-        Err(SaveImportError::Invalid(error)) => Err(anyhow!("{error}")),
-        Err(SaveImportError::Storage(error)) => Err(error),
-    }
+    rx.await.context("测试账号准备未收到分片回执")?
 }

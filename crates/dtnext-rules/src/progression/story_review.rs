@@ -326,6 +326,72 @@ fn seed_story(group: &mut Map<String, Value>, story_id: &str, now: i64, rc: i64)
     true
 }
 
+pub(crate) fn complete_test_stories(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    let mut review = review_value(state);
+    let groups = groups_mut(&mut review);
+    for group_id in package.keys(STORY_REVIEW_TABLE, REVIEWS_CONTAINER).unwrap_or_default() {
+        let Some(group) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &group_id) else {
+            continue;
+        };
+        if !review_group_available(state, package, &group_id, &group, now)
+            || character_story_unlocked(state, package, &group_id) == Some(false)
+        {
+            continue;
+        }
+        let Some(entries) = group.list("InfoUnlockDatas") else {
+            continue;
+        };
+        for index in 0..entries.len() {
+            let Some(id) = entries.table(index).and_then(|entry| entry.str("StoryId"))
+                .filter(|id| !id.is_empty())
+            else {
+                continue;
+            };
+            let Some(data) = ensure_group(groups, &group_id) else {
+                continue;
+            };
+            if let Some(story) = data.get_mut("stories").and_then(Value::as_array_mut)
+                .and_then(|stories| stories.iter_mut().find(|story| story["id"].as_str() == Some(id)))
+            {
+                if story["rc"].as_i64().unwrap_or(0) < 1 {
+                    story["rc"] = json!(1);
+                }
+            } else {
+                seed_story(data, id, now, 1);
+            }
+        }
+    }
+    write_review(state, review)?;
+
+    let mut flags = state.get(&["status", "flags"])
+        .and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let mut progress = state.get_i64(&["status", "progress"]).unwrap_or(0);
+    for id in package.keys(STORY_TABLE, STORIES_CONTAINER).unwrap_or_default() {
+        let Some(story) = package.record(STORY_TABLE, STORIES_CONTAINER, &id) else {
+            continue;
+        };
+        if story.bool("Disabled") == Some(true) || story.bool("NeedCommit") != Some(true) {
+            continue;
+        }
+        for flag in std::iter::once(id.as_str()).chain(story.list("SetFlags").into_iter()
+            .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index))))
+            .filter(|flag| !flag.is_empty())
+        {
+            if flags.get(flag).and_then(Value::as_i64).unwrap_or(0) < 1 {
+                flags.insert(flag.to_owned(), json!(1));
+            }
+        }
+        progress = progress.max(story.i64("SetProgress").unwrap_or(0));
+    }
+    state.set_value(&["status", "flags"], Value::Object(flags))?;
+    state.set_i64(&["status", "progress"], progress)?;
+    Ok(())
+}
+
 pub(crate) fn unlock_collection_story(
     state: &mut PlayerState,
     package: &Package,

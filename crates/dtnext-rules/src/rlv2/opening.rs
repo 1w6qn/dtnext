@@ -147,7 +147,7 @@ pub(super) fn has_reached_zone3(record: &Value) -> bool {
 /// 形状以 2.7.71 真实存档为准：collect 12 个字典、bank/bp/buff/mission 的 NONE 初值、
 /// record 的 last/stageCnt/bandCnt（rogue_3..6 另有 bandGrade）。monthTeam/challenge/
 /// activity 不预建（存档里 rogue_5/rogue_6 也没有 monthTeam）。
-pub(super) fn ensure_outer_theme(
+pub(crate) fn ensure_outer_theme(
     state: &mut PlayerState,
     pkg: &Package,
     theme: &str,

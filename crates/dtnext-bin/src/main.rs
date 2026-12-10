@@ -573,8 +573,7 @@ async fn run_server() -> anyhow::Result<()> {
         dtnext_shard::ShardRouter::spawn(shards, seed, options).context("spawn shard runtime")?;
     if test_root.is_some() {
         let release = resource_release.as_ref().context("版本测试发布未加载")?;
-        let package = manage_package.as_deref().context("版本测试内容包未加载")?;
-        let created = version_test_account::create(&router, &cfg.server_uid, package,
+        let created = version_test_account::prepare(&router, &cfg.server_uid,
             Clock::new(frozen).server_time_seconds()).await.context("准备版本测试账号")?;
         tracing::info!(release = %release.id, uid = %cfg.server_uid, created, "版本测试账号就绪");
     }
