@@ -96,8 +96,7 @@ impl ShardWorker {
             act44side::with_unlock_push(push_message, outcome.informant_unlock.as_deref())?;
         let mut activity_push = activity_notices;
         activity_push.extend(std::mem::take(&mut outcome.tarot.push));
-        activity_push.extend(std::mem::take(&mut outcome.lone_trail_push));
-        activity_push.extend(std::mem::take(&mut outcome.gunsmith_push));
+        activity_push.extend(std::mem::take(&mut outcome.activity_push));
         activity_push.extend(std::mem::take(&mut outcome.act45side_push));
         activity_push.extend(outcome.arkodc_push.take());
         activity_push.extend(outcome.trap_unlocks.iter().map(|trap| serde_json::json!({

@@ -133,44 +133,45 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
     }
 }
 
-pub(crate) fn favor_bonus(package: &Package, started_at: i64, char_id: &str) -> bool {
-    FAVOR.contains(&char_id) && edition_at(package, started_at, false).is_some()
-}
+impl super::Battle<'_> {
+    pub(crate) fn favor_bonus(&self, char_id: &str) -> bool {
+        self.edition.is_some() && FAVOR.contains(&char_id)
+    }
 
-pub(crate) fn adjust_drops(
-    package: &Package,
-    started_at: i64,
-    stage: &StandardBattleStage,
-    rank: i64,
-    first: &mut Vec<RewardBundle>,
-    normal: &mut Vec<RewardBundle>,
-) {
-    let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
-        return;
-    };
-    first.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-    normal.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-    let currency = match edition_at(package, started_at, false) {
-        Some(ORIGINAL) => ORIGINAL_COIN,
-        Some(RERUN) => RERUN_COIN,
-        _ => return,
-    };
-    // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。
-    let first_clear = match suffix {
-        "01" | "02" | "03" => 30,
-        "04" | "05" | "ex01" | "ex02" => 40,
-        "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
-        "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
-        "s05" => 100,
-        _ => return,
-    };
-    first.push(RewardBundle::new(currency, first_clear, "ACTIVITY_ITEM"));
-    if suffix.len() == 2 && rank >= 2 {
-        let count = if rank >= COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
+    pub(crate) fn adjust_drops(
+        &self,
+        stage: &StandardBattleStage,
+        rank: i64,
+        first: &mut Vec<RewardBundle>,
+        normal: &mut Vec<RewardBundle>,
+    ) {
+        let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
+            return;
         };
-        normal.push(RewardBundle::new(currency, count, "ACTIVITY_ITEM"));
+        first.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
+        normal.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
+        let currency = match self.edition {
+            Some(ORIGINAL) => ORIGINAL_COIN,
+            Some(RERUN) => RERUN_COIN,
+            _ => return,
+        };
+        // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。
+        let first_clear = match suffix {
+            "01" | "02" | "03" => 30,
+            "04" | "05" | "ex01" | "ex02" => 40,
+            "06" | "07" | "ex03" | "ex04" | "ex05" | "ex06" | "s01" | "s02" => 60,
+            "08" | "09" | "10" | "ex07" | "ex08" | "s03" | "s04" => 80,
+            "s05" => 100,
+            _ => return,
+        };
+        first.push(RewardBundle::new(currency, first_clear, "ACTIVITY_ITEM"));
+        if suffix.len() == 2 && rank >= 2 {
+            let count = if rank >= COMPLETE_STATE {
+                stage.ap_cost
+            } else {
+                stage.ap_cost / 2
+            };
+            normal.push(RewardBundle::new(currency, count, "ACTIVITY_ITEM"));
+        }
     }
 }

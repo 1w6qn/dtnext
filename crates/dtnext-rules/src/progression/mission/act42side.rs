@@ -56,16 +56,13 @@ pub(super) fn refresh_mission(
 pub(crate) fn record_gunsmith_battle(
     state: &mut PlayerState,
     pkg: &Package,
-    started_at: i64,
+    edition: &str,
     stage: &str,
     rank: i64,
 ) -> Result<(), RuleError> {
     if !crate::act42side::stage_belongs(stage) || !matches!(rank, 2 | 3) || !unlocked(state) {
         return Ok(());
     }
-    let Some(edition) = content::edition_at(pkg, started_at, false) else {
-        return Ok(());
-    };
     let Some((group, missions)) = activity_missions(pkg, edition) else {
         return Ok(());
     };
