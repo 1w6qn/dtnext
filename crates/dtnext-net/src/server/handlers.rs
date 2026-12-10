@@ -1,6 +1,7 @@
 //! 契约路由的静态分发；各业务模块负责请求与响应。
 
 use super::*;
+use crate::bindings::{self, PlayerContext};
 
 pub(super) mod account;
 mod base_routes;
@@ -43,6 +44,7 @@ pub(super) enum Route {
 }
 
 pub(super) enum PostRoute {
+    Bound(dtnext_contract::BoundHandler),
     Account,
     BaseRoutes,
     Combat,
@@ -66,6 +68,15 @@ impl PostRoute {
         ctx: PostContext<'_>,
     ) -> Result<Response<Full<Bytes>>, Infallible> {
         match self {
+            Self::Bound(binding) => {
+                let player = PlayerContext {
+                    shard: ctx.state.handle_for(&ctx.uid),
+                    uid: &ctx.uid,
+                    now: ctx.clock.server_time_seconds(),
+                    status: ctx.endpoint.status,
+                };
+                Ok(dtnext_contract::dispatch_bound!(binding, bindings, player, &ctx.body, bad_request))
+            }
             Self::Account => account::dispatch(ctx).await,
             Self::BaseRoutes => base_routes::dispatch(ctx).await,
             Self::Combat => combat::dispatch(ctx).await,
@@ -89,6 +100,7 @@ pub(super) fn classify(handler: Handler) -> Route {
     use Route::{Post, Read};
 
     match handler {
+        Handler::Bound(binding) => Post(PostRoute::Bound(binding)),
         Handler::Login
         | Handler::CaptchaRegister
         | Handler::UserAuth
@@ -360,9 +372,6 @@ pub(super) fn classify(handler: Handler) -> Route {
         | Handler::ArkOdcTriggerInteraction
         | Handler::ArkOdcRestart
         | Handler::Act36sideConfirmDexNavReward
-        | Handler::Act38sideGetInfo
-        | Handler::Act38sideCompletePuzzle
-        | Handler::Act38sideUseHint
         | Handler::FireworkChangeAnimal
         | Handler::FireworkSavePlateSlots
         | Handler::Act46sideStartGame

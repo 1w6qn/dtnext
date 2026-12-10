@@ -3,6 +3,17 @@
 //! 规则层只依赖 (内容包, 玩家状态)，不碰网络/日志/时间：时间由调用方传入，
 //! 便于回放与确定性测试。领域目录组织实现，crate 根保留对外导出的模块与规则入口。
 
+/// 分片向规则借出的候选玩家。状态访问限于规则 crate，提交由分片负责。
+pub struct PlayerEdit<'a> {
+    state: &'a mut dtnext_state::PlayerState,
+}
+
+impl<'a> PlayerEdit<'a> {
+    pub fn new(state: &'a mut dtnext_state::PlayerState) -> Self {
+        Self { state }
+    }
+}
+
 pub mod blob_source;
 mod calendar;
 pub mod ext;

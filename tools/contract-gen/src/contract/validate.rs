@@ -29,24 +29,21 @@ pub(super) fn declarations(rows: &[Row]) -> Result<Declarations> {
             }
         }
         if let Some(handler) = &row.handler {
-            let variant = handler_variant(handler);
-            if !variant.starts_with(|c: char| c.is_ascii_alphabetic()) || variant == "Self" {
-                bail!("invalid generated handler variant {variant:?} for {handler}");
-            }
-            match variants.get(&variant) {
-                Some(previous) if *previous != handler => {
-                    bail!("handlers {previous} and {handler} generate the same variant {variant}");
+            let key = (handler.bound_request.is_some(), handler.variant.as_str());
+            match variants.insert(key, handler) {
+                Some(previous) if previous != handler => {
+                    bail!(
+                        "conflicting declarations for handler variant {}: {} and {} at {}",
+                        handler.variant, previous.name, handler.name, row.path
+                    );
                 }
                 Some(_) => {}
-                None => {
-                    variants.insert(variant.clone(), handler);
-                    items.handlers.push((handler.clone(), variant));
-                }
+                None => items.handlers.push(handler.clone()),
             }
         }
         if row.response_layout.is_some() {
-            let handler = row.handler.as_deref().context("response layout without handler")?;
-            let function = format!("{}_body", handler.replace('-', "_"));
+            let handler = row.handler.as_ref().context("response layout without handler")?;
+            let function = format!("{}_body", handler.name.replace("::", "_").replace('-', "_"));
             if !functions.insert(function.clone()) {
                 bail!("duplicate generated response function: {function}");
             }
@@ -63,6 +60,35 @@ fn is_rust_ident(name: &str) -> bool {
         _ => return false,
     }
     chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+fn parse_handler(name: &str, endpoint: &EndpointDef, method: Method) -> Result<HandlerDecl> {
+    let bound_request = if name.contains("::") {
+        if !name.split("::").all(is_rust_ident) {
+            bail!("invalid Rust binding path {name} at {}", endpoint.path);
+        }
+        if method != Method::Post || !endpoint.auth || endpoint.body.is_none() {
+            bail!("binding {name} requires an authenticated POST with a declared body");
+        }
+        Some(endpoint.request.clone().context("binding without request type")?)
+    } else {
+        if !is_handler_name(name) {
+            bail!("handler must be a kebab-case name or a Rust binding path: {name}");
+        }
+        None
+    };
+    let variant = handler_variant(name);
+    if !variant.starts_with(|c: char| c.is_ascii_alphabetic())
+        || variant == "Self"
+        || (bound_request.is_none() && variant == "Bound")
+    {
+        bail!("invalid generated handler variant {variant:?} for {name}");
+    }
+    Ok(HandlerDecl {
+        name: name.to_owned(),
+        variant,
+        bound_request,
+    })
 }
 
 fn normalize_service(raw: &str) -> String {
@@ -282,15 +308,7 @@ pub(super) fn build_rows(endpoints: &[EndpointDef]) -> Result<Vec<Row>> {
                 Some(fields)
             }
         };
-        let handler = match &e.handler {
-            None => None,
-            Some(name) => {
-                if !is_handler_name(name) {
-                    bail!("handler name must be kebab-case ascii: {name}");
-                }
-                Some(name.clone())
-            }
-        };
+        let handler = e.handler.as_deref().map(|name| parse_handler(name, e, method)).transpose()?;
         let client_surface = match e.surface.as_deref() {
             None | Some("client") => true,
             Some("generic") => false,

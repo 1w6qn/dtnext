@@ -31,9 +31,10 @@ pub enum EnvelopeKind {
     Init,
 }
 
-/// 业务 handler 标识：由 manifest 的 handler 字段生成，dtnext-net 按它分发。
+/// 端点清单的业务 handler 标识。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Handler {
+    Bound(BoundHandler),
     /// `login`
     Login,
     /// `sync-data`
@@ -152,12 +153,6 @@ pub enum Handler {
     Act35sideToBuy,
     /// `act35side-to-process`
     Act35sideToProcess,
-    /// `act38side-complete-puzzle`
-    Act38sideCompletePuzzle,
-    /// `act38side-get-info`
-    Act38sideGetInfo,
-    /// `act38side-use-hint`
-    Act38sideUseHint,
     /// `act42d0-battle-finish`
     Act42d0BattleFinish,
     /// `act42d0-battle-start`
@@ -1612,6 +1607,38 @@ pub enum Handler {
     VecBreakV2GetSeasonRecord,
 }
 
+/// 已鉴权玩家 POST 的网络绑定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BoundHandler {
+    /// `act38side::complete_puzzle`
+    Act38sideCompletePuzzle,
+    /// `act38side::get_info`
+    Act38sideGetInfo,
+    /// `act38side::use_hint`
+    Act38sideUseHint,
+}
+
+/// 在网络 crate 中按绑定解析契约请求并调用对应函数。
+#[macro_export]
+macro_rules! dispatch_bound {
+    ($binding:expr, $bindings:ident, $context:expr, $body:expr, $bad_request:path) => {
+        match $binding {
+            $crate::BoundHandler::Act38sideCompletePuzzle => match $crate::request::FireworkCompletePuzzleRequest::parse($body) {
+                Ok(request) => $bindings::act38side::complete_puzzle($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::Act38sideGetInfo => match $crate::request::FireworkPuzzleGetInfoRequest::parse($body) {
+                Ok(request) => $bindings::act38side::get_info($context, request).await,
+                Err(_) => $bad_request(),
+            },
+            $crate::BoundHandler::Act38sideUseHint => match $crate::request::FireworkUseHintRequest::parse($body) {
+                Ok(request) => $bindings::act38side::use_hint($context, request).await,
+                Err(_) => $bad_request(),
+            },
+        }
+    };
+}
+
 #[derive(Debug)]
 pub struct Endpoint {
     pub service: &'static str,
@@ -1696,9 +1723,9 @@ pub static ENDPOINTS: &[Endpoint] = &[
     Endpoint { service: "/activity/act35side/settle", path: "/activity/act35side/settle", method: Method::Post, request: Some("CarvingSettleRequest"), response: "CarvingSettleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act35sideSettle), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act35side/toBuy", path: "/activity/act35side/toBuy", method: Method::Post, request: Some("CarvingShopToBuyRequest"), response: "CarvingShopToBuyResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act35sideToBuy), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act35side/toProcess", path: "/activity/act35side/toProcess", method: Method::Post, request: Some("CarvingShopToProcessRequest"), response: "CarvingShopToProcessResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act35sideToProcess), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/act38side/completePuzzle", path: "/activity/act38side/completePuzzle", method: Method::Post, request: Some("FireworkCompletePuzzleRequest"), response: "FireworkCompletePuzzleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act38sideCompletePuzzle), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/act38side/getInfo", path: "/activity/act38side/getInfo", method: Method::Post, request: Some("FireworkPuzzleGetInfoRequest"), response: "FireworkPuzzleGetInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act38sideGetInfo), auth: true, client_surface: true, client_types: true },
-    Endpoint { service: "/activity/act38side/useHint", path: "/activity/act38side/useHint", method: Method::Post, request: Some("FireworkUseHintRequest"), response: "FireworkUseHintResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act38sideUseHint), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/act38side/completePuzzle", path: "/activity/act38side/completePuzzle", method: Method::Post, request: Some("FireworkCompletePuzzleRequest"), response: "FireworkCompletePuzzleResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::Act38sideCompletePuzzle)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/act38side/getInfo", path: "/activity/act38side/getInfo", method: Method::Post, request: Some("FireworkPuzzleGetInfoRequest"), response: "FireworkPuzzleGetInfoResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::Act38sideGetInfo)), auth: true, client_surface: true, client_types: true },
+    Endpoint { service: "/activity/act38side/useHint", path: "/activity/act38side/useHint", method: Method::Post, request: Some("FireworkUseHintRequest"), response: "FireworkUseHintResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Bound(BoundHandler::Act38sideUseHint)), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act42d0/battleFinish", path: "/activity/act42d0/battleFinish", method: Method::Post, request: Some("Act42D0NormalBattleFinishRequest"), response: "Act42D0NormalBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act42d0BattleFinish), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act42d0/battleStart", path: "/activity/act42d0/battleStart", method: Method::Post, request: Some("Act42D0NormalBattleStartRequest"), response: "Act42D0NormalBattleStartResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act42d0BattleStart), auth: true, client_surface: true, client_types: true },
     Endpoint { service: "/activity/act42d0/challengeFinish", path: "/activity/act42d0/challengeFinish", method: Method::Post, request: Some("Act42D0ChallengeBattleFinishRequest"), response: "Act42D0ChallengeBattleFinishResponse", envelope: EnvelopeKind::Delta, priority: 1, status: 200, implemented: true, source: "client-decompiled", handler: Some(Handler::Act42d0ChallengeFinish), auth: true, client_surface: true, client_types: true },

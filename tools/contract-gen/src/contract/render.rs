@@ -44,15 +44,7 @@ impl Contracts {
         out.push_str("    }\n}\n\n");
         out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
         out.push_str("pub enum EnvelopeKind {\n    Plain,\n    Delta,\n    Init,\n}\n\n");
-        out.push_str(
-            "/// 业务 handler 标识：由 manifest 的 handler 字段生成，dtnext-net 按它分发。\n",
-        );
-        out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n");
-        out.push_str("pub enum Handler {\n");
-        for (name, variant) in &self.declarations.handlers {
-            out.push_str(&format!("    /// `{name}`\n    {variant},\n"));
-        }
-        out.push_str("}\n\n");
+        render_handlers(&self.declarations.handlers, &mut out);
         out.push_str("#[derive(Debug)]\n");
         out.push_str("pub struct Endpoint {\n");
         out.push_str("    pub service: &'static str,\n");
@@ -89,7 +81,10 @@ impl Contracts {
                 None => "None".to_string(),
             };
             let handler = match &r.handler {
-                Some(name) => format!("Some(Handler::{})", handler_variant(name)),
+                Some(h) if h.bound_request.is_some() => {
+                    format!("Some(Handler::Bound(BoundHandler::{}))", h.variant)
+                }
+                Some(h) => format!("Some(Handler::{})", h.variant),
                 None => "None".to_string(),
             };
             out.push_str(&format!(
@@ -126,6 +121,38 @@ impl Contracts {
         render_responses(self, &mut out);
         out
     }
+}
+
+fn render_handlers(handlers: &[HandlerDecl], out: &mut String) {
+    let derives = "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]\n";
+    let bindings = handlers.iter().filter_map(|h| {
+        h.bound_request.as_ref().map(|request| (h, request))
+    });
+    out.push_str("/// 端点清单的业务 handler 标识。\n");
+    out.push_str(derives);
+    out.push_str("pub enum Handler {\n    Bound(BoundHandler),\n");
+    for h in handlers.iter().filter(|h| h.bound_request.is_none()) {
+        out.push_str(&format!("    /// `{}`\n    {},\n", h.name, h.variant));
+    }
+    out.push_str("}\n\n");
+    out.push_str("/// 已鉴权玩家 POST 的网络绑定。\n");
+    out.push_str(derives);
+    out.push_str("pub enum BoundHandler {\n");
+    for (h, _) in bindings.clone() {
+        out.push_str(&format!("    /// `{}`\n    {},\n", h.name, h.variant));
+    }
+    out.push_str("}\n\n");
+    out.push_str("/// 在网络 crate 中按绑定解析契约请求并调用对应函数。\n");
+    out.push_str("#[macro_export]\nmacro_rules! dispatch_bound {\n");
+    out.push_str("    ($binding:expr, $bindings:ident, $context:expr, $body:expr, $bad_request:path) => {\n");
+    out.push_str("        match $binding {\n");
+    for (h, request) in bindings {
+        out.push_str(&format!(
+            "            $crate::BoundHandler::{} => match $crate::request::{request}::parse($body) {{\n                Ok(request) => $bindings::{}($context, request).await,\n                Err(_) => $bad_request(),\n            }},\n",
+            h.variant, h.name
+        ));
+    }
+    out.push_str("        }\n    };\n}\n\n");
 }
 
 fn render_fields(reference: Option<&TypeRefDef>) -> String {

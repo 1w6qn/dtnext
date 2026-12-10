@@ -25,7 +25,7 @@ mod activities {
     pub(super) mod act20side;
     pub(super) mod act21side;
     pub(super) mod act24side;
-    pub(super) mod act38side;
+    pub(super) mod firework_workshop;
     pub(super) mod act42d0;
     pub(super) mod act46side;
     pub(super) mod act_dp;

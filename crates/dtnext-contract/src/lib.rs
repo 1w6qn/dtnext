@@ -17,8 +17,8 @@ pub use generated::{errors, request, response, results};
 
 #[cfg(feature = "routes")]
 pub use generated::{
-    all, find_by_path, find_by_service, find_endpoint, implemented, Endpoint, EnvelopeKind, Handler,
-    Method,
+    all, find_by_path, find_by_service, find_endpoint, implemented, BoundHandler, Endpoint,
+    EnvelopeKind, Handler, Method,
 };
 
 #[cfg(feature = "catalog")]

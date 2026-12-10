@@ -12,7 +12,7 @@ impl Contracts {
             "method": row.method.as_str(),
             "path": row.path,
             "service": row.service,
-            "handler": row.handler,
+            "handler": row.handler.as_ref().map(|handler| &handler.name),
             "implemented": row.implemented,
             "envelope": row.envelope.as_str(),
             "request": row.request,
