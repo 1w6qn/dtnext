@@ -359,6 +359,18 @@ fn replaceable_queue(phase: RoomPhase, auto_match: bool, members: usize) -> bool
 }
 
 impl Room {
+    fn refresh_equipment_stock(seats: &mut [Seat], index: usize) {
+        if seats[index].run.version_id != REGULATION_EXPANSION_ID {
+            return;
+        }
+        let mut used = EquipmentStock::default();
+        for (other_index, seat) in seats.iter().enumerate() {
+            if other_index != index && seat.alive() {
+                seat.run.count_equipment_stock(&mut used);
+            }
+        }
+        seats[index].run.refresh_equipment_stock(used);
+    }
     pub fn new(
         state: &mut PlayerState,
         package: &Package,
@@ -864,7 +876,9 @@ impl Room {
         let season = self.template().season(data)?;
         let mut deadline = None;
         let mut special = false;
-        for seat in &mut self.seats {
+        for index in 0..self.seats.len() {
+            Self::refresh_equipment_stock(&mut self.seats, index);
+            let seat = &mut self.seats[index];
             if seat.alive() {
                 begin_round(&mut seat.run, data, season, now)?;
                 deadline = Some(seat.run.deadline);
@@ -1011,11 +1025,12 @@ impl Room {
                 pending.push(gift);
                 continue;
             }
-            let Some(seat) = gift.recipient.and_then(|index| self.seats.get_mut(index)).filter(|seat| seat.alive()) else {
+            let Some(index) = gift.recipient.filter(|&index| self.seats.get(index).is_some_and(Seat::alive)) else {
                 // A selected receiver is never changed on full-reserve retries.
                 continue;
             };
-            let run = &mut seat.run;
+            Self::refresh_equipment_stock(&mut self.seats, index);
+            let run = &mut self.seats[index].run;
             let context = EffectContext {
                 data, season, mode_id: &run.mode_id, squad: &run.squad,
                 band_id: &run.band_id, round: run.round,
@@ -1085,6 +1100,7 @@ impl Room {
         if slot.is_some_and(|slot| taken.contains(&slot)) {
             return Err(RuleError::bad_request("机变选项已经被选走"));
         }
+        Self::refresh_equipment_stock(&mut self.seats, index);
         let seat = &mut self.seats[index];
         let seconds = int(&season["modeDataDict"][&seat.run.mode_id], "specialPhaseTime").max(1);
         if seat.run.phase == Phase::SpecialPreparation {
@@ -1120,7 +1136,9 @@ impl Room {
         now: i64,
     ) -> Result<(), RuleError> {
         let season = self.template().season(data)?;
-        for seat in &mut self.seats {
+        for index in 0..self.seats.len() {
+            Self::refresh_equipment_stock(&mut self.seats, index);
+            let seat = &mut self.seats[index];
             if seat.run.phase == Phase::SpecialPreparation {
                 complete_special(&mut seat.run, season, None, now)?;
             }
@@ -1537,6 +1555,7 @@ impl Room {
         if self.disbanded {
             return Ok(json!({"left":true}));
         }
+        Self::refresh_equipment_stock(&mut self.seats, index);
         let season = self.template().season(data)?;
         let owner = self.owner_uid == uid;
         if !team && data.is_legacy() && self.activity() == "act2autochess"

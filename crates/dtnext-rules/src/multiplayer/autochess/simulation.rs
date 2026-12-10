@@ -8,7 +8,9 @@ use serde_json::{json, Value};
 
 use super::{
     boss::{BossSimulation, StepAction},
+    data::REGULATION_EXPANSION_ID,
     economy::Economy,
+    equipment_stock::EquipmentStock,
     effects::{BondLayerChange, EffectContext, EffectState},
     season,
     special_preparation::{BountyEffect, SpecialPreparation},
@@ -164,6 +166,17 @@ impl Phase {
 }
 
 impl Run {
+    fn refresh_equipment_stock(&mut self, mut other_seats: EquipmentStock) {
+        if self.version_id == REGULATION_EXPANSION_ID {
+            self.effects.count_deferred_equipment(&mut other_seats);
+            self.economy.set_equipment_stock(other_seats);
+        }
+    }
+
+    fn count_equipment_stock(&self, used: &mut EquipmentStock) {
+        self.economy.count_equipment(used);
+        self.effects.count_deferred_equipment(used);
+    }
     fn path(activity: &str) -> [&str; 4] {
         [ROOT[0], ROOT[1], ROOT[2], activity]
     }
@@ -1246,6 +1259,7 @@ pub fn socket_command(
     args: &Value,
 ) -> Result<Value, RuleError> {
     let (mut run, team) = run_for_ticket(state, args)?;
+    run.refresh_equipment_stock(EquipmentStock::default());
     if !team && run.phase.is_lobby() {
         return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
     }

@@ -2,6 +2,7 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
 use super::super::economy::{character_candidates, Economy, ShopGood};
+use super::super::equipment_stock::EquipmentStock;
 use super::super::AutoChessData;
 use super::{add_coin, band_buffs, bond_effect, buffs, garrison, EffectState, COIN_JAR_EFFECT};
 use crate::RuleError;
@@ -379,13 +380,23 @@ impl EffectState {
         economy: &mut Economy,
         chess_id: &str,
     ) -> Result<(), RuleError> {
+        if !economy.equipment_available(chess_id) {
+            return Ok(());
+        }
         match economy.grant_equipment(season, chess_id, 0) {
             Err(RuleError::BadRequest(message)) if message == "卫戍协议装备整备区已满" =>
             {
+                economy.reserve_equipment_reward(chess_id);
                 self.overflow_rewards.push(chess_id.to_owned());
                 Ok(())
             }
             outcome => outcome,
+        }
+    }
+
+    pub(in super::super) fn count_deferred_equipment(&self, used: &mut EquipmentStock) {
+        for chess_id in &self.overflow_rewards {
+            used.include(chess_id);
         }
     }
 
@@ -398,14 +409,14 @@ impl EffectState {
     ) -> Result<(), RuleError> {
         let (common, rare) = garrison_pools::equipment_cards(season, pool_id)?;
         for _ in 0..count {
-            let pool = if economy.sample(garrison_pools::RARE_ODDS) == Some(0) {
+            let pool = if !rare.is_empty() && economy.sample(garrison_pools::RARE_ODDS) == Some(0) {
                 &rare
             } else {
                 &common
             };
-            let index = economy
-                .sample(pool.len())
-                .ok_or_else(|| RuleError::internal("卫戍协议专用装备池为空"))?;
+            let Some(index) = economy.sample_equipment(pool.iter().copied(), false) else {
+                break;
+            };
             self.grant_or_defer_equipment(season, economy, pool[index])?;
         }
         Ok(())
@@ -601,7 +612,13 @@ impl EffectState {
         economy: &mut Economy,
     ) -> Result<(), RuleError> {
         for id in std::mem::take(&mut self.overflow_rewards) {
-            self.grant_or_defer_equipment(season, economy, &id)?;
+            economy.release_equipment_reward(&id);
+            if economy.equipment_available(&id) {
+                self.grant_or_defer_equipment(season, economy, &id)?;
+            } else {
+                economy.reserve_equipment_reward(&id);
+                self.overflow_rewards.push(id);
+            }
         }
         Ok(())
     }

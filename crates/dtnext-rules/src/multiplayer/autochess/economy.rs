@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use super::{
     AutoChessData,
     effects::{is_coin_jar, is_round_projection, round_equipment_bonus, round_promotion_bonus},
+    equipment_stock::EquipmentStock,
 };
 use crate::RuleError;
 
@@ -119,6 +120,8 @@ pub(super) struct TitleCounters {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Economy {
+    #[serde(skip)]
+    equipment_stock_base: Option<EquipmentStock>,
     #[serde(default)]
     opening_bans: BTreeSet<String>,
     pub coin: i32,
@@ -173,6 +176,7 @@ struct RoundPromotionBonus {
 impl Economy {
     pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
+            equipment_stock_base: None,
             coin: 0,
             shop_level: 1,
             upgrade_price: 0,
@@ -205,6 +209,60 @@ impl Economy {
 
     pub(super) fn set_opening_bans(&mut self, banned: BTreeSet<String>) {
         self.opening_bans = banned;
+    }
+
+    pub(super) fn set_equipment_stock(&mut self, used: EquipmentStock) {
+        self.equipment_stock_base = Some(used);
+    }
+
+    pub(super) fn count_equipment(&self, used: &mut EquipmentStock) {
+        for item in self.equipment.values() {
+            used.include(&item.chess_id);
+        }
+    }
+
+    pub(super) fn reserve_equipment_reward(&mut self, chess_id: &str) {
+        if let Some(used) = &mut self.equipment_stock_base {
+            used.include(chess_id);
+        }
+    }
+
+    pub(super) fn release_equipment_reward(&mut self, chess_id: &str) {
+        if let Some(used) = &mut self.equipment_stock_base {
+            used.release(chess_id);
+        }
+    }
+
+    fn equipment_stock(&self) -> Option<EquipmentStock> {
+        let mut used = self.equipment_stock_base?;
+        self.count_equipment(&mut used);
+        Some(used)
+    }
+
+    pub(super) fn equipment_available(&self, chess_id: &str) -> bool {
+        self.equipment_stock().is_none_or(|used| used.weight(chess_id) > 0)
+    }
+
+    pub(super) fn sample_equipment<'a>(
+        &mut self,
+        cards: impl ExactSizeIterator<Item = &'a str>,
+        account_for_offers: bool,
+    ) -> Option<usize> {
+        let Some(mut used) = self.equipment_stock() else {
+            return self.sample(cards.len());
+        };
+        if account_for_offers {
+            for good in self.goods.values().filter(|good| good.chess_type == EQUIP) {
+                used.include(&good.chess_id);
+            }
+        }
+        let weights: Vec<_> = cards.map(|id| used.weight(id)).collect();
+        let mut offset = self.sample(weights.iter().sum())?;
+        weights.into_iter().position(|weight| {
+            let picked = offset < weight;
+            offset = offset.saturating_sub(weight);
+            picked
+        })
     }
 
     pub(super) fn title_counters(&self) -> Option<&TitleCounters> {
@@ -494,7 +552,9 @@ impl Economy {
         let mut pool = equipment_candidates(season, self.shop_level)?;
         let mut offers = BTreeMap::new();
         for slot in 0..i32::from(count) {
-            let Some(index) = self.sample(pool.len()) else { break };
+            let Some(index) = self.sample_equipment(pool.iter().map(|good| good.chess_id.as_str()), false) else {
+                break;
+            };
             let mut good = pool.swap_remove(index);
             good.slot_id = slot;
             good.price = 0;
@@ -535,7 +595,7 @@ impl Economy {
         let mut choices = shop.equipment(next.shop_level)?;
         choices.retain(|good| good.chess_id != slot.chess_id);
         let index = next
-            .sample(choices.len())
+            .sample_equipment(choices.iter().map(|good| good.chess_id.as_str()), true)
             .ok_or_else(|| RuleError::bad_request("卫戍协议无可替换的装备商品"))?;
         let mut good = choices.swap_remove(index);
         good.slot_id = slot.slot_id;
@@ -698,6 +758,9 @@ impl Economy {
                 .get(id)
                 .cloned()
                 .ok_or_else(|| RuleError::internal("缺少卫戍协议复制目标的装备"))?;
+            if !next.equipment_available(&equipment.chess_id) {
+                return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
+            }
             equipment.inst_id = next.allocate_id()?;
             copied_equipment.push(equipment.inst_id);
             next.equipment.insert(equipment.inst_id, equipment);
@@ -779,7 +842,7 @@ impl Economy {
                 == Some(i64::from(tier))
         });
         let index = self
-            .sample(candidates.len())
+            .sample_equipment(candidates.iter().map(|good| good.chess_id.as_str()), false)
             .ok_or_else(|| RuleError::bad_request("卫戍协议奖励装备池为空"))?;
         Ok(candidates[index].chess_id.clone())
     }
@@ -791,7 +854,7 @@ impl Economy {
     ) -> Result<Option<String>, RuleError> {
         let choices = equipment_candidates(season, tier)?;
         Ok(self
-            .sample(choices.len())
+            .sample_equipment(choices.iter().map(|good| good.chess_id.as_str()), false)
             .map(|index| choices[index].chess_id.clone()))
     }
 
@@ -1161,7 +1224,12 @@ impl Economy {
             } else {
                 &equipment
             };
-            if let Some(index) = self.sample(pool.len()) {
+            let pick = if index >= char_vacancies {
+                self.sample_equipment(pool.iter().map(|good| good.chess_id.as_str()), true)
+            } else {
+                self.sample(pool.len())
+            };
+            if let Some(index) = pick {
                 let mut offer = pool[index].clone();
                 offer.slot_id = slot;
                 self.goods.insert(slot, offer);
@@ -1299,6 +1367,9 @@ impl Economy {
     }
 
     fn buy_equipment(&mut self, season: &Value, good: &ShopGood) -> Result<(), RuleError> {
+        if !self.equipment_available(&good.chess_id) {
+            return Err(RuleError::bad_request("卫戍协议装备调配池已用尽"));
+        }
         let rows = &season["trapChessDataDict"];
         let row = &rows[&good.chess_id];
         let copies = (number(row, "upgradeNum")? - 1).max(0) as usize;
@@ -1367,7 +1438,7 @@ impl Economy {
         let mut pool = equipment_candidates(season, self.shop_level.saturating_add(1))?;
         let mut offers = BTreeMap::new();
         for slot in 0..i32::from(count) {
-            let Some(index) = self.sample(pool.len()) else {
+            let Some(index) = self.sample_equipment(pool.iter().map(|good| good.chess_id.as_str()), false) else {
                 break;
             };
             let mut good = pool.swap_remove(index);
