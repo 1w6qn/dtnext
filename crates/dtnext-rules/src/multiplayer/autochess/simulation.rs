@@ -493,6 +493,22 @@ pub fn create_team(
     Ok(json!({"result": 0, "team": run.team_info()}))
 }
 
+fn regulation_opening_bonds(
+    package: &Package,
+    data: &AutoChessData,
+    version: &str,
+    season: &Value,
+    config: &Value,
+    stage_seed: i32,
+) -> Option<opening_bonds::Draft> {
+    if !super::data::is_regulation_version(version)
+        || !enum_is(package, &config["modeType"], "enum__Torappu_ActAutoChessModeType", "SINGLE")
+    {
+        return None;
+    }
+    opening_bonds::Draft::draw(&data.shared, season, config, stage_seed as u32 as u64)
+}
+
 fn compose_run(
     state: &mut PlayerState,
     package: &Package,
@@ -605,9 +621,11 @@ fn compose_run(
         boss_id,
         band_id: String::new(),
         available_bands,
-        opening_bonds: if version == super::data::VERSION_ID && mode == "mode_single_funny" {
-            opening_bonds::Draft::draw(&data.shared, season, config, stage_seed as u32 as u64)
-        } else { None },
+        opening_bonds: if cooperative {
+            None
+        } else {
+            regulation_opening_bonds(package, data, version, season, config, stage_seed)
+        },
         round: 1,
         pass_round: 0,
         hp: 0,
@@ -1269,6 +1287,21 @@ pub fn socket_command(
         && run.rounds.get(&run.round).is_some_and(|round| !round.boss_id.is_empty())
         && run.economy.use_solo_boss_board(false);
     let changed = match (team, action, run.phase) {
+        (true, "connect", Phase::Briefing) if run.opening_bonds.is_none() => {
+            // Also repair a pre-fix lobby once, using its pinned seed and content.
+            // Never add a draft after the briefing or replace an existing choice.
+            run.opening_bonds = regulation_opening_bonds(
+                package, data, &run.version_id, season,
+                &season["modeDataDict"][&run.mode_id], run.stage_seed,
+            );
+            if run.opening_bonds.is_some() {
+                run.deadline = now.saturating_add(enter_seconds(package, data, "INFO_CHECK")?);
+                true
+            } else {
+                tick(&mut run, package, data, season, now)?;
+                run.phase != Phase::Briefing
+            }
+        }
         (_, "connect" | "tick", _) => {
             let previous = run.phase;
             tick(&mut run, package, data, season, now)?;
