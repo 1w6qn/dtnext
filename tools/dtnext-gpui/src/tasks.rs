@@ -7,13 +7,13 @@ use crate::{
 use anyhow::bail;
 use anyhow::{Context, Result};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -81,7 +81,6 @@ impl TaskCommand {
 
 struct Running {
     job: Job,
-    path: PathBuf,
     output: Output,
 }
 
@@ -108,8 +107,8 @@ pub(crate) enum Update {
     Changed,
     Complete {
         output: Output,
-        path: PathBuf,
         status: ExitStatus,
+        report: Option<Result<serde_json::Value>>,
     },
 }
 
@@ -187,10 +186,9 @@ impl Tasks {
         }
         dtnext_log::info!(page = ?page, directory = %spec.directory.display(), "tool task started");
         let path = spec.directory.join(spec.output.file_name());
-        let job = spawn_process(spec.command, path.clone(), spec.cancellation, spec.timeout);
+        let job = spawn_process(spec.command, path.clone(), spec.output, spec.cancellation, spec.timeout);
         self.running = Some(Running {
             job,
-            path,
             output: spec.output,
         });
         self.directory = Some(spec.directory);
@@ -203,36 +201,28 @@ impl Tasks {
     }
 
     pub fn poll(&mut self) -> Update {
-        let Some(task) = &self.running else {
+        if self.running.is_none() {
             return Update::Pending;
+        }
+        let update = if self.drain_logs() { Update::Changed } else { Update::Pending };
+        let Some(task) = &self.running else { return update };
+        let event = match task.job.rx.try_recv() {
+            Ok(event) => event,
+            Err(mpsc::TryRecvError::Empty) => return update,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Event::Finished(Err(anyhow::anyhow!("工具任务提前退出")))
+            }
         };
-        let mut update = Update::Pending;
-        for _ in 0..32 {
-            let event = match task.job.rx.try_recv() {
-                Ok(event) => event,
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Event::Finished(Err(anyhow::anyhow!("工具任务提前退出")))
-                }
-            };
-            match event {
-                Event::Line(line) => {
-                    if let Some(phase) = line.strip_prefix("DTNEXT-PHASE ") {
-                        self.status = phase.to_owned();
-                    }
-                    if self.lines.len() >= 80 {
-                        self.lines.remove(0);
-                    }
-                    self.lines.push(line);
-                    update = Update::Changed;
-                }
-                Event::Finished(Ok(status)) => {
+        // The producer can append between the first drain and terminal receipt.
+        self.drain_logs();
+        match event {
+                Event::Finished(Ok((status, report))) => {
                     dtnext_log::info!(success = status.success(), code = status.code(), "tool task finished");
                     let task = self.running.take().expect("polled task");
                     return Update::Complete {
                         output: task.output,
-                        path: task.path,
                         status,
+                        report,
                     };
                 }
                 Event::Finished(Err(error)) => {
@@ -247,19 +237,91 @@ impl Tasks {
                     self.running = None;
                     return Update::Changed;
                 }
-            }
         }
-        update
+    }
+
+    fn drain_logs(&mut self) -> bool {
+        let Some(task) = &self.running else { return false };
+        let pending = task.job.logs.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let changed = pending.phase.is_some() || pending.dropped != 0 || !pending.lines.is_empty();
+        if let Some(phase) = pending.phase { self.status = phase; }
+        for line in pending.lines { self.push_line(line); }
+        if pending.dropped != 0 {
+            self.push_line(format!("日志显示已合并 {} 条旧记录；超长行会截断，详情见工具日志。", pending.dropped));
+        }
+        changed
+    }
+
+    fn push_line(&mut self, line: String) {
+        if self.lines.len() >= 80 {
+            self.lines.remove(0);
+        }
+        self.lines.push(line);
+    }
+}
+
+const LOG_BYTES: usize = 128 * 1024;
+const LOG_LINES: usize = 128;
+const RAW_LINE_BYTES: usize = 16 * 1024;
+
+#[derive(Default)]
+struct PendingLogs {
+    lines: VecDeque<String>,
+    bytes: usize,
+    dropped: usize,
+    phase: Option<String>,
+}
+
+impl PendingLogs {
+    fn push(&mut self, line: String) {
+        if let Some(phase) = line.strip_prefix("DTNEXT-PHASE ") {
+            self.phase = Some(phase.to_owned());
+        }
+        while self.lines.len() >= LOG_LINES || self.bytes + line.len() > LOG_BYTES {
+            let Some(old) = self.lines.pop_front() else { break };
+            self.bytes -= old.len();
+            self.dropped += 1;
+        }
+        self.bytes += line.len();
+        self.lines.push_back(line);
+    }
+
+    fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}
+
+/// Consume the complete line, but never allocate for its unbounded tail.
+fn bounded_line(reader: &mut impl BufRead, out: &mut Vec<u8>) -> std::io::Result<Option<bool>> {
+    out.clear();
+    let mut truncated = false;
+    let mut saw_bytes = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(saw_bytes.then_some(truncated));
+        }
+        saw_bytes = true;
+        let end = available.iter().position(|byte| *byte == b'\n');
+        let consumed = end.map_or(available.len(), |n| n + 1);
+        let content = end.unwrap_or(available.len());
+        let keep = content.min(RAW_LINE_BYTES - out.len());
+        out.extend_from_slice(&available[..keep]);
+        truncated |= keep < content;
+        reader.consume(consumed);
+        if end.is_some() {
+            return Ok(Some(truncated));
+        }
     }
 }
 
 enum Event {
-    Line(String),
-    Finished(Result<ExitStatus>),
+    Finished(Result<(ExitStatus, Option<Result<serde_json::Value>>)>),
     Cancelled,
 }
 struct Job {
     rx: mpsc::Receiver<Event>,
+    logs: Arc<Mutex<PendingLogs>>,
     cancel: Arc<AtomicBool>,
     supervisor: Option<thread::JoinHandle<()>>,
     policy: Cancellation,
@@ -286,10 +348,14 @@ impl Drop for Job {
 fn spawn_process(
     mut cmd: Command,
     stdout_file: PathBuf,
+    output: Output,
     policy: Cancellation,
     timeout: Option<Duration>,
 ) -> Job {
-    let (tx, rx) = mpsc::channel();
+    // Only one terminal receipt uses this channel; logs have a separate bounded ring.
+    let (tx, rx) = mpsc::sync_channel(1);
+    let logs = Arc::new(Mutex::new(PendingLogs::default()));
+    let worker_logs = logs.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
     let supervisor = thread::spawn(move || {
@@ -308,24 +374,20 @@ fn spawn_process(
                 .stderr(Stdio::piped())
                 .spawn()?;
             let stderr = process.stderr.take().context("日志管道不可用")?;
-            let logger = tx.clone();
             let drain = thread::spawn(move || {
-                for raw in BufReader::new(stderr)
-                    .split(b'\n')
-                    .map_while(std::result::Result::ok)
-                {
-                    use std::io::Write as _;
-                    let clean = dtnext_log::sanitize(&String::from_utf8_lossy(&raw));
+                use std::io::Write as _;
+                let mut reader = BufReader::new(stderr);
+                let mut raw = Vec::with_capacity(RAW_LINE_BYTES);
+                while let Ok(Some(truncated)) = bounded_line(&mut reader, &mut raw) {
+                    let mut clean = dtnext_log::sanitize(&String::from_utf8_lossy(&raw));
+                    if truncated {
+                        clean.push_str(" …[超长日志行已截断]");
+                    }
                     let _ = stderr_file
                         .write_all(clean.as_bytes())
                         .and_then(|_| stderr_file.write_all(b"\n"));
-                    let msg = clean;
-                    if logger
-                        .send(Event::Line(msg.trim_end().chars().take(1800).collect()))
-                        .is_err()
-                    {
-                        break;
-                    }
+                    worker_logs.lock().unwrap_or_else(|p| p.into_inner())
+                        .push(clean.trim_end().chars().take(1800).collect());
                 }
             });
             let started = Instant::now();
@@ -375,7 +437,7 @@ fn spawn_process(
             if timed_out {
                 anyhow::bail!("读取超时；请确认本机服务已就绪，再点「刷新存档」。");
             }
-            Ok(status)
+            Ok(status.map(|status| (status, output.load(&stdout_file))))
         })();
         let _ = tx.send(match result {
             Ok(Some(status)) => Event::Finished(Ok(status)),
@@ -385,6 +447,7 @@ fn spawn_process(
     });
     Job {
         rx,
+        logs,
         cancel,
         supervisor: Some(supervisor),
         policy,

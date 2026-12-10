@@ -11,7 +11,7 @@
 //!   WAL 文件，并从 seq=S 开新文件；
 //! - 启动按帧校验 WAL，按 uid 保存 seq>=S 的记录位置；玩家首次访问时读取并重放自己的尾部记录；
 
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -61,28 +61,24 @@ impl PendingRecord {
     }
 }
 
-/// 先读取并验证整个 UID 的尾部，防止读错时留下部分重放的副作用。
-pub fn load_pending(uid: &str, records: &[PendingRecord], base: u64) -> Result<Vec<Record>> {
-    let mut files: HashMap<&Path, (File, u64)> = HashMap::new();
-    let mut loaded = Vec::new();
-    for record in records.iter().filter(|record| record.seq >= base) {
+/// 每次只保有一条正文；调用者可先完整验证一遍，再重建游标执行重放。
+pub fn pending_records<'a>(
+    uid: &'a str,
+    records: &'a [PendingRecord],
+    base: u64,
+) -> impl Iterator<Item = Result<Record>> + 'a {
+    let mut current_file: Option<(&'a Path, File, u64)> = None;
+    records.iter().filter(move |record| record.seq >= base).map(move |record| {
         let payload = match &record.payload {
             PendingPayload::Owned(payload) => payload.clone(),
-            PendingPayload::Wal {
-                path,
-                offset,
-                len,
-                crc,
-            } => {
-                let (file, file_len) = match files.entry(path.as_path()) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => {
-                        let file = File::open(path.as_path())
-                            .with_context(|| format!("open wal {}", path.display()))?;
-                        let file_len = file.metadata()?.len();
-                        entry.insert((file, file_len))
-                    }
-                };
+            PendingPayload::Wal { path, offset, len, crc } => {
+                if current_file.as_ref().is_none_or(|(open, _, _)| *open != path.as_path()) {
+                    let file = File::open(path.as_path())
+                        .with_context(|| format!("open wal {}", path.display()))?;
+                    let file_len = file.metadata()?.len();
+                    current_file = Some((path.as_path(), file, file_len));
+                }
+                let (_, file, file_len) = current_file.as_mut().expect("WAL file opened");
                 if *offset > *file_len || u64::from(*len) > *file_len - *offset {
                     bail!("truncated wal {} at seq {}", path.display(), record.seq);
                 }
@@ -96,17 +92,15 @@ pub fn load_pending(uid: &str, records: &[PendingRecord], base: u64) -> Result<V
                 payload
             }
         };
-        loaded.push(Record {
+        Ok(Record {
             seq: record.seq,
             ts: record.ts,
             uid: uid.to_owned(),
             op: record.op,
             payload,
-        });
-    }
-    Ok(loaded)
+        })
+    })
 }
-
 /// 把一条记录编码成 DTL2 帧：magic|seq u64|ts i64|uid_len u16|uid|op u16|payload_len u32|crc u32|payload。
 fn encode_frame(seq: u64, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Vec<u8> {
     let uid_bytes = uid.as_bytes();
@@ -291,8 +285,8 @@ impl WalWriter {
         });
     }
 
-    /// 分片已持久化当前序号前的所有写入，可以从该序号开新段。
-    pub fn checkpoint(&mut self) -> Result<()> {
+    /// 轮换当前写段，但只回收已 durable 的检查点之前的封闭段。
+    pub fn checkpoint(&mut self, covered: u64) -> Result<()> {
         let path = self.path.with_file_name(format!("wal-{}.log", self.seq));
         if path != self.path {
             let mut next = Self::open(path, self.seq, false)?;
@@ -300,7 +294,7 @@ impl WalWriter {
             next.previous.push((self.seq, self.path.clone()));
             *self = next;
         }
-        self.discard_covered(self.seq);
+        self.discard_covered(covered);
         Ok(())
     }
 

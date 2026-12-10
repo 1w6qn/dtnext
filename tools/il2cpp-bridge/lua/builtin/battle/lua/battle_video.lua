@@ -84,7 +84,7 @@ function V:start()
   local open,msg=dtnext.battle_video('open',width,height)
   assert(open,msg)
   local s={c=c,ui=ui,battle=battle,owner=owner,screenW=w,screenH=h,width=width,height=height,
-    fps=open.fps,id=open.id,limit=open.maxSlots,start=B.clock(),next=0,lastSlot=-1,nextHud=0}
+    fps=open.fps,id=open.id,limit=open.maxSlots,preflight=open.preflight,start=B.clock(),next=0,lastSlot=-1,nextHud=0}
   self.session=s; self.note=nil
   local wait
   local iter={MoveNext=function(this)
@@ -97,6 +97,11 @@ function V:start()
       local slot=math.floor((now-s.start)*s.fps)
       assert(slot<s.limit,'已达到最长录制时间')
       if (DTNEXT_OVERLAY and DTNEXT_OVERLAY.visible) or now<s.next or slot<=s.lastSlot then return end
+      if s.preflight then
+        local ready,reason=dtnext.battle_video('ready',s.id)
+        assert(ready~=nil,reason)
+        if not ready then s.lastSlot=slot; return end
+      end
       local command,bytes=capture(s)
       local accepted,reason=dtnext.battle_video(command,s.id,slot,bytes)
       assert(accepted~=nil,reason)

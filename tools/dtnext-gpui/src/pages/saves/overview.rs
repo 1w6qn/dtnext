@@ -17,6 +17,7 @@ use gpui_component::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::{cell::RefCell, rc::Rc};
 
 use crate::{
     Desktop, Field, Page, backend,
@@ -56,6 +57,7 @@ enum Edit {
 
 pub(super) struct Library {
     overview: Option<Overview>,
+    list_cache: RefCell<ListCache>,
     tab: Tab,
     edit: Edit,
     name: Entity<InputState>,
@@ -103,6 +105,7 @@ impl Library {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
             overview: None,
+            list_cache: RefCell::new(ListCache::default()),
             tab: Tab::default(),
             edit: Edit::default(),
             name: input(window, cx, "输入新名称", String::new()),
@@ -180,6 +183,7 @@ impl Library {
 
     pub(super) fn invalidate(&mut self) {
         self.overview = None;
+        self.list_cache.get_mut().clear();
         self.set_detail_page(Tab::Items, 0);
         self.operator_page = 0;
         self.draw_page = 0;
@@ -189,6 +193,138 @@ impl Library {
         self.rogue = rogue::RogueView::default();
         self.base = base::BaseView::default();
         self.stronghold = stronghold::StrongholdView::default();
+    }
+}
+
+#[derive(Default)]
+struct ListCache {
+    indexed: bool,
+    items: Vec<SearchText>,
+    operators: Vec<SearchText>,
+    item_selection: Option<((String, Option<&'static str>), Rc<ItemSelection>)>,
+    operator_selection: Option<(OperatorFilter, Rc<OperatorSelection>)>,
+}
+
+impl ListCache {
+    fn clear(&mut self) { *self = Self::default(); }
+}
+
+struct SearchText { id: String, name: String }
+impl SearchText {
+    fn new(id: &str, name: &str) -> Self {
+        Self { id: id.to_lowercase(), name: name.to_lowercase() }
+    }
+
+    fn matches(&self, words: &[&str]) -> bool {
+        words.iter().all(|word| self.id.contains(word) || self.name.contains(word))
+    }
+}
+
+struct ItemSelection {
+    indices: Vec<usize>,
+    kinds: Vec<&'static str>,
+}
+
+#[derive(PartialEq, Eq)]
+struct OperatorFilter {
+    query: String,
+    phase: Option<i64>,
+    profession: Option<String>,
+    branch: Option<String>,
+    sort: OperatorSort,
+    ascending: bool,
+}
+
+struct OperatorSelection {
+    indices: Vec<usize>,
+    professions: Vec<(Option<String>, String)>,
+    branches: std::collections::BTreeMap<String, String>,
+}
+
+impl Library {
+    fn prepare_search(&self, overview: &Overview, cache: &mut ListCache) {
+        if cache.indexed { return; }
+        cache.items = overview.items.as_deref().unwrap_or_default().iter()
+            .map(|i| SearchText::new(&i.id, label(&self.catalog.items, &i.id))).collect();
+        cache.operators = overview.operators.iter()
+            .map(|op| SearchText::new(&op.id, label(&self.catalog.operators, &op.id))).collect();
+        cache.indexed = true;
+    }
+
+    fn selected_items(&self, overview: &Overview, query: String) -> Rc<ItemSelection> {
+        let mut cache = self.list_cache.borrow_mut();
+        self.prepare_search(overview, &mut cache);
+        let key = (query, self.item_kind);
+        if let Some((previous, selection)) = &cache.item_selection {
+            if previous == &key { return selection.clone(); }
+        }
+        let words: Vec<_> = key.0.split_whitespace().collect();
+        let items = overview.items.as_deref().unwrap_or_default();
+        let indices = items.iter().enumerate().filter_map(|(index, item)| {
+            (self.item_kind.is_none_or(|kind|
+                kind == item_kind(label(&self.catalog.item_types, &item.id)))
+                && cache.items[index].matches(&words)).then_some(index)
+        }).collect();
+        let kinds = items.iter().map(|item| item_kind(label(&self.catalog.item_types, &item.id)))
+            .collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let selection = Rc::new(ItemSelection { indices, kinds });
+        cache.item_selection = Some((key, selection.clone()));
+        selection
+    }
+
+    fn selected_operators(&self, overview: &Overview, query: String) -> Rc<OperatorSelection> {
+        let mut cache = self.list_cache.borrow_mut();
+        self.prepare_search(overview, &mut cache);
+        let key = OperatorFilter {
+            query, phase: self.operator_phase, profession: self.profession.clone(),
+            branch: self.branch.clone(), sort: self.sort, ascending: self.ascending,
+        };
+        if let Some((previous, selection)) = &cache.operator_selection {
+            if previous == &key { return selection.clone(); }
+        }
+        let details = |op: &Operator| {
+            op.current_tmpl.as_deref().and_then(|id| self.catalog.operator_details.get(id))
+                .or_else(|| self.catalog.operator_details.get(&op.id))
+        };
+        let professions = std::iter::once((None, "全部职业".into())).chain(
+            overview.operators.iter().filter_map(|op| details(op)?.profession.as_deref())
+                .collect::<std::collections::BTreeSet<_>>().into_iter()
+                .map(|kind| (Some(kind.to_owned()), profession_name(kind).to_owned()))
+        ).collect();
+        let branches = overview.operators.iter().filter_map(|op| {
+            let detail = details(op)?;
+            if !self.profession.as_deref().is_none_or(|kind| detail.profession.as_deref() == Some(kind)) {
+                return None;
+            }
+            let branch = detail.branch.as_deref()?;
+            Some((branch.to_owned(), detail.branch_name.as_deref().unwrap_or(branch).to_owned()))
+        }).collect();
+        let words: Vec<_> = key.query.split_whitespace().collect();
+        let mut indices: Vec<_> = overview.operators.iter().enumerate().filter_map(|(index, op)| {
+            let d = details(op);
+            (key.phase.is_none_or(|phase| op.phase == Some(phase))
+                && key.profession.as_deref().is_none_or(|kind| d.and_then(|d| d.profession.as_deref()) == Some(kind))
+                && key.branch.as_deref().is_none_or(|kind| d.and_then(|d| d.branch.as_deref()) == Some(kind))
+                && cache.operators[index].matches(&words)).then_some(index)
+        }).collect();
+        indices.sort_by(|a, b| {
+            let (a, b) = (&overview.operators[*a], &overview.operators[*b]);
+            let name = || label(&self.catalog.operators, &a.id).cmp(label(&self.catalog.operators, &b.id));
+            let order = match key.sort {
+                OperatorSort::Name => if key.ascending { name() } else { name().reverse() },
+                OperatorSort::Rarity => optional_order(details(a).and_then(|d| d.stars), details(b).and_then(|d| d.stars), key.ascending),
+                OperatorSort::Level => optional_order(a.level.map(|lv| (lv, a.exp.unwrap_or(0))), b.level.map(|lv| (lv, b.exp.unwrap_or(0))), key.ascending),
+                OperatorSort::Phase => optional_order(a.phase.map(|phase| (phase, a.level.unwrap_or(0))), b.phase.map(|phase| (phase, b.level.unwrap_or(0))), key.ascending),
+                OperatorSort::Potential => optional_order(a.potential, b.potential, key.ascending),
+                OperatorSort::Trust => optional_order(a.favor_point.map(|n| (n * 1000.0) as i64), b.favor_point.map(|n| (n * 1000.0) as i64), key.ascending),
+                OperatorSort::Skill => optional_order(a.skill_level, b.skill_level, key.ascending),
+                OperatorSort::Acquired => optional_order(a.gain_time, b.gain_time, key.ascending),
+            };
+            order.then_with(name).then_with(|| a.id.cmp(&b.id)).then_with(|| a.instance_id.cmp(&b.instance_id))
+        });
+        let selection = Rc::new(OperatorSelection { indices, professions, branches });
+        cache.operator_selection = Some((key, selection.clone()));
+        selection
     }
 }
 
@@ -513,6 +649,7 @@ impl Desktop {
         }
         self.saves.library.catalog_path = Some(package.clone());
         self.saves.library.catalog = DisplayCatalog::default();
+        self.saves.library.list_cache.get_mut().clear();
         let Ok(mut cmd) = backend::tool_command(&self.repo, "server", &["tmp", "gpui-build"])
         else {
             return;
@@ -530,6 +667,7 @@ impl Desktop {
                 let _ = weak.update(cx, |ui, cx| {
                     if ui.saves.library.catalog_path.as_ref() == Some(&package) {
                         ui.saves.library.catalog = catalog;
+                        ui.saves.library.list_cache.get_mut().clear();
                         cx.notify();
                     }
                 });
@@ -549,6 +687,7 @@ impl Desktop {
         self.load_save_display_catalog(cx);
         self.saves.library.stronghold.reset_editor();
         self.saves.library.overview = None;
+        self.saves.library.list_cache.get_mut().clear();
         let cmd = (|| {
             let mut cmd = if let Some(service) = &self.service {
                 let mut cmd = backend::desktop_script(&self.repo, "gpui/save-overview.ps1")?;
@@ -613,6 +752,7 @@ impl Desktop {
         };
         if self.page == Page::SaveLibrary {
             self.saves.library.overview = Some(overview);
+            self.saves.library.list_cache.get_mut().clear();
             self.saves.library.item_scroll.set_offset(point(px(0.), px(0.)));
         }
         Ok(vec![info.into()])
@@ -937,17 +1077,12 @@ impl Desktop {
                 let Some(items) = v.items.as_deref() else {
                     return card(cx, "仓库暂不可读", "点「刷新」重试；停服后可读取本机存档快照。");
                 };
-                let matches: Vec<_> = items.iter().filter(|item| {
-                    lib.item_kind.is_none_or(|kind|
-                        kind == item_kind(label(&lib.catalog.item_types, &item.id)))
-                    && matches_query(&query, &item.id, label(&lib.catalog.items, &item.id))
-                }).collect();
+                let selection = lib.selected_items(v, query);
+                let matches = &selection.indices;
                 let (page, pages) = page_bounds(lib.item_page, matches.len());
                 let category = lib.item_kind.unwrap_or("全部");
                 let filter = secondary_menu("warehouse-kind-menu", format!("类型：{category} ▾"),
-                    std::iter::once(None).chain(items.iter()
-                        .map(|item| item_kind(label(&lib.catalog.item_types, &item.id)))
-                        .collect::<std::collections::BTreeSet<_>>().into_iter().map(Some))
+                    std::iter::once(None).chain(selection.kinds.iter().copied().map(Some))
                         .map(|kind| (kind, kind.unwrap_or("全部物品").to_owned(), true)).collect(),
                     Some(lib.item_kind), cx,
                     |ui, key, _, _| {
@@ -962,7 +1097,8 @@ impl Desktop {
                         "没有匹配的物品。试试更换关键词或类型。"
                     }));
                 } else {
-                    grid = grid.children(matches.iter().skip(page * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE).map(|i| {
+                    grid = grid.children(matches.iter().skip(page * DETAIL_PAGE_SIZE).take(DETAIL_PAGE_SIZE).map(|index| {
+                        let i = &items[*index];
                         let icon = label(&lib.catalog.item_icons, &i.id);
                         let preview = self.item_art(icon).or_else(|| (icon != i.id).then(|| self.item_art(&i.id)).flatten());
                         div().w(px(184.)).max_w_full().min_h(px(48.)).px_2().py_1()
@@ -1017,110 +1153,13 @@ impl Desktop {
                     return self.render_operator_info(op, source, cx);
                 }
                 let query = lib.operator_query.read(cx).value().to_lowercase();
-                let details = |op: &Operator| {
-                    op.current_tmpl
-                        .as_deref()
-                        .and_then(|id| lib.catalog.operator_details.get(id))
-                        .or_else(|| lib.catalog.operator_details.get(&op.id))
-                };
-                let profession_options: Vec<_> = std::iter::once((None, "全部职业".into()))
-                    .chain(
-                        v.operators
-                            .iter()
-                            .filter_map(|op| details(op)?.profession.as_deref())
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .into_iter()
-                            .map(|kind| (Some(kind.to_owned()), profession_name(kind).to_owned())),
-                    )
-                    .collect();
-                let branches: std::collections::BTreeMap<_, _> = v
-                    .operators
-                    .iter()
-                    .filter_map(|op| {
-                        let d = details(op)?;
-                        if !lib
-                            .profession
-                            .as_deref()
-                            .is_none_or(|kind| d.profession.as_deref() == Some(kind))
-                        {
-                            return None;
-                        }
-                        let key = d.branch.as_deref()?;
-                        Some((key, d.branch_name.as_deref().unwrap_or(key)))
-                    })
-                    .collect();
+                let selection = lib.selected_operators(v, query);
+                let matches = &selection.indices;
+                let profession_options = selection.professions.clone();
+                let branches = &selection.branches;
                 let branch_options = std::iter::once((None, "全部子职业".to_owned()))
-                    .chain(
-                        branches
-                            .iter()
-                            .map(|(&id, &name)| (Some(id.to_owned()), name.to_owned())),
-                    )
+                    .chain(branches.iter().map(|(id, name)| (Some(id.clone()), name.clone())))
                     .collect();
-                let mut matches: Vec<_> = v
-                    .operators
-                    .iter()
-                    .filter(|op| {
-                        let d = details(op);
-                        lib.operator_phase
-                            .is_none_or(|phase| op.phase == Some(phase))
-                            && lib.profession.as_deref().is_none_or(|key| {
-                                d.and_then(|d| d.profession.as_deref()) == Some(key)
-                            })
-                            && lib
-                                .branch
-                                .as_deref()
-                                .is_none_or(|key| d.and_then(|d| d.branch.as_deref()) == Some(key))
-                            && matches_query(&query, &op.id, label(&lib.catalog.operators, &op.id))
-                    })
-                    .collect();
-                matches.sort_by(|a, b| {
-                    let name = || {
-                        label(&lib.catalog.operators, &a.id)
-                            .cmp(label(&lib.catalog.operators, &b.id))
-                    };
-                    let order = match lib.sort {
-                        OperatorSort::Name => {
-                            if lib.ascending {
-                                name()
-                            } else {
-                                name().reverse()
-                            }
-                        }
-                        OperatorSort::Rarity => optional_order(
-                            details(a).and_then(|d| d.stars),
-                            details(b).and_then(|d| d.stars),
-                            lib.ascending,
-                        ),
-                        OperatorSort::Level => optional_order(
-                            a.level.map(|lv| (lv, a.exp.unwrap_or(0))),
-                            b.level.map(|lv| (lv, b.exp.unwrap_or(0))),
-                            lib.ascending,
-                        ),
-                        OperatorSort::Phase => optional_order(
-                            a.phase.map(|phase| (phase, a.level.unwrap_or(0))),
-                            b.phase.map(|phase| (phase, b.level.unwrap_or(0))),
-                            lib.ascending,
-                        ),
-                        OperatorSort::Potential => {
-                            optional_order(a.potential, b.potential, lib.ascending)
-                        }
-                        OperatorSort::Trust => optional_order(
-                            a.favor_point.map(|n| (n * 1000.0) as i64),
-                            b.favor_point.map(|n| (n * 1000.0) as i64),
-                            lib.ascending,
-                        ),
-                        OperatorSort::Skill => {
-                            optional_order(a.skill_level, b.skill_level, lib.ascending)
-                        }
-                        OperatorSort::Acquired => {
-                            optional_order(a.gain_time, b.gain_time, lib.ascending)
-                        }
-                    };
-                    order
-                        .then_with(name)
-                        .then_with(|| a.id.cmp(&b.id))
-                        .then_with(|| a.instance_id.cmp(&b.instance_id))
-                });
                 let (page, pages) = page_bounds(lib.operator_page, matches.len());
                 card(cx, "干员", source)
                     .child(
@@ -1167,7 +1206,7 @@ impl Desktop {
                                     "子职业：{} ▾",
                                     lib.branch
                                         .as_deref()
-                                        .map(|id| branches.get(id).copied().unwrap_or(id))
+                                        .map(|id| branches.get(id).map(String::as_str).unwrap_or(id))
                                         .unwrap_or("全部")
                                 ),
                                 branch_options,
@@ -1235,6 +1274,7 @@ impl Desktop {
                                 .take(DETAIL_PAGE_SIZE)
                                 .enumerate()
                                 .map(|(index, op)| {
+                                    let op = &v.operators[op];
                                     let instance = op.instance_id;
                                     Button::new(("save-operator-card", index))
                                         .min_h(px(58.))

@@ -231,35 +231,55 @@ struct Provider {
     pending: bool,
 }
 
+/// excluded 是目录内已排序、去重的好友与自身位置。
+fn stranger_indices(registered: usize, excluded: &[usize], offset: usize) -> Vec<usize> {
+    let total = registered - excluded.len();
+    let mut selected = Vec::with_capacity(total.min(64));
+    if total == 0 {
+        return selected;
+    }
+    // 非好友序号映射回目录，不复制/过滤全服 UID。
+    let mut index = offset % total;
+    for &skip in excluded {
+        if skip > index { break; }
+        index += 1;
+    }
+    for _ in 0..total.min(64) {
+        selected.push(index);
+        index = (index + 1) % registered;
+        while excluded.binary_search(&index).is_ok() {
+            index = (index + 1) % registered;
+        }
+    }
+    selected
+}
 async fn providers(
     state: &ServerState,
     uid: &str,
     rotation: usize,
     ticket: bool,
 ) -> Result<Vec<Value>, Reply> {
-    let registered = super::social::social_player_ids(state).await?;
+    let registered = state.registered_social_ids().ok_or_else(service_unavailable)?;
     let candidates = state.social().read(|social| {
         let friends = social.friends(uid);
-        let ids: BTreeSet<_> = friends.iter().map(|friend| friend.uid.as_str()).collect();
-        let strangers: Vec<_> = registered
-            .iter()
-            .filter(|other| other.as_str() != uid && !ids.contains(other.as_str()))
+        let mut excluded: Vec<_> = friends.iter().map(|friend| friend.uid.as_str())
+            .chain(std::iter::once(uid))
+            .filter_map(|uid| registered.binary_search_by(|other| other.as_str().cmp(uid)).ok())
             .collect();
-        // 查遍好友；陌生人滚动抽样，避免为一次查询冷启整个账号库。
+        excluded.sort_unstable();
+        excluded.dedup();
         let offset = if ticket { rotation.wrapping_mul(64) } else { rotation };
-        let mut candidates: Vec<_> = strangers
-            .iter()
-            .cycle()
-            .skip(offset % strangers.len().max(1))
-            .take(strangers.len().min(64))
-            .map(|other| Provider {
-                uid: (*other).to_string(),
-                alias: None,
-                friend: false,
-                starred: false,
-                pending: social.has_request(other, uid) || social.has_request(uid, other),
-            })
-            .collect();
+        let mut candidates: Vec<_> = stranger_indices(registered.len(), &excluded, offset)
+            .into_iter().map(|index| {
+                let other = &registered[index];
+                Provider {
+                    uid: other.clone(),
+                    alias: None,
+                    friend: false,
+                    starred: false,
+                    pending: social.has_request(other, uid) || social.has_request(uid, other),
+                }
+            }).collect();
         let mut friends: Vec<_> = friends
             .into_iter()
             .filter(|friend| friend.uid != uid)

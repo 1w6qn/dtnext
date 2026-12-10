@@ -38,6 +38,7 @@ pub(super) struct ShardResources {
     pub(super) stage_drop_patterns: Option<dtnext_rules::battle::drop_patterns::DropPatterns>,
     pub(super) switch_releases: SwitchReleases,
     pub(super) checkin_totals: CheckinTotals,
+    pub(super) act54side: Option<dtnext_rules::act54side::Config>,
     pub(super) team_quest_contents: BTreeMap<String, dtnext_rules::team_quest::Content>,
     pub(super) team_quest_journal: Option<super::team_quest::Journal>,
     pub(super) arkhub_exchanges: Option<Arc<super::arkhub::ExchangeJournal>>,
@@ -295,6 +296,7 @@ impl ShardResources {
             };
 
         let package = options.package.clone();
+        let act54side = package.as_deref().and_then(dtnext_rules::act54side::compile);
         let sandbox_v2 = package.as_deref().and_then(|package| {
             match dtnext_rules::sandbox_v2::Content::load(package) {
                 Ok(content) => content,
@@ -447,6 +449,7 @@ impl ShardResources {
             }
         });
         Ok(Self {
+            act54side,
             checkin_totals: CheckinTotals::new(shards),
             team_quest_contents,
             team_quest_journal,

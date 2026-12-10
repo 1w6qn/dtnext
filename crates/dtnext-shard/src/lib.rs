@@ -25,6 +25,7 @@ mod building;
 mod persist;
 mod player;
 mod social;
+use social::SocialDirectory;
 use player::PlayerWorker;
 mod commit;
 mod combat;
@@ -380,6 +381,7 @@ struct ShardWorker {
     purchase_restrictions: Arc<PurchaseRestrictions>,
     max_players: usize,
     players: HashMap<String, PlayerWorker>,
+    social_directory: Arc<SocialDirectory>,
     evicted_deletes: HashMap<String, dtnext_state::PendingDeletes>,
     max_hot_players: usize,
     hot_players: HashSet<String>,
@@ -401,6 +403,7 @@ impl ShardWorker {
         resources: Arc<resources::ShardResources>,
         settings: resources::ShardSettings,
         store: Option<ShardStore>,
+        social_directory: Arc<SocialDirectory>,
     ) -> Self {
         if let Some(store) = store.as_ref() {
             if let Err(error) = resources.checkin_totals.load(shard_id, store) {
@@ -420,6 +423,7 @@ impl ShardWorker {
             resources,
             max_players: settings.max_players,
             players: HashMap::new(),
+            social_directory,
             evicted_deletes: HashMap::new(),
             max_hot_players: settings.max_hot_players,
             hot_players: HashSet::new(),
@@ -5144,6 +5148,7 @@ impl ShardWorker {
                 uid.to_owned(),
                 PlayerWorker::new(state, self.resources.package.clone()),
             );
+            self.social_directory.insert(self.shard_id, uid);
         }
         Ok(self.touch_player(uid, promote))
     }

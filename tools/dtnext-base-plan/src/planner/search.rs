@@ -1,12 +1,9 @@
 //! 按访问班次扩展并筛选排班候选，原排班同时作为比较基线。
 
-use anyhow::{bail, ensure, Result};
-use std::{
-    collections::{BTreeSet, HashSet},
-    rc::Rc,
-};
+use anyhow::Result;
+use std::collections::{BTreeSet, HashSet};
 
-use super::{orundum, Model, Node, Options, Shift};
+use super::{Model, Node, Options, Shift, candidates::Candidates, orundum};
 
 pub(super) struct SearchResult {
     pub(super) baseline: Node,
@@ -32,7 +29,7 @@ pub(super) fn run(
             .ok_or_else(|| {
                 anyhow::anyhow!("existing assignment violates the opening gold reserve")
             })?;
-        let mut candidates = Vec::new();
+        let mut candidates = Candidates::new();
         let modes: &[Option<bool>] = if options.orundum.is_some() {
             &[Some(false), Some(true)]
         } else {
@@ -42,7 +39,7 @@ pub(super) fn run(
             if !period.can_plan() {
                 evaluated += 1;
                 if let Some(child) = model.evaluate(&parent, &[], period, budget, true, None)? {
-                    candidates.push(child);
+                    candidates.push(child, model, end == finish);
                 }
             } else if options.refine_rounds == 0 {
                 let actions = model.actions(&mut parent.state, options.branches);
@@ -52,19 +49,17 @@ pub(super) fn run(
                         if let Some(child) =
                             model.evaluate(&parent, plan, period, budget, true, mode)?
                         {
-                            candidates.push(child);
+                            candidates.push(child, model, end == finish);
                         }
                     }
                 }
             } else {
                 for &mode in modes {
-                    candidates.extend(model.search_shift(
-                        parent.fork(),
-                        period,
-                        options,
-                        &mut evaluated,
-                        mode,
-                    )?);
+                    for child in
+                        model.search_shift(parent.fork(), period, options, &mut evaluated, mode)?
+                    {
+                        candidates.push(child, model, end == finish);
+                    }
                 }
             }
         }
@@ -73,73 +68,14 @@ pub(super) fn run(
             && options.orundum.is_none()
             && !model.rooms.iter().any(|r| r.production.mandatory.is_some())
         {
-            candidates.push(baseline.fork());
+            candidates.push(baseline.fork(), model, end == finish);
         }
-        ensure!(
-            !candidates.is_empty(),
-            "no feasible plan found at shift {shift}: no candidate satisfies the operating constraints (including any material budget); check the configuration or increase search width"
-        );
-        if end == finish {
-            let goal = options.orundum.as_ref().map_or(0, |o| o.min);
-            let gold = options.end_gold_reserve.unwrap_or(0);
-            let gaps = |n: &Node| {
-                [
-                    ("orundum", goal, n.orundum),
-                    ("net LMD", options.min_lmd, n.lmd),
-                    ("EXP", options.min_exp, n.exp),
-                    ("ending gold bars", gold, n.bars),
-                ]
-            };
-            let meets_targets = |n: &Node| gaps(n).iter().all(|(_, target, got)| got >= target);
-            if !candidates.iter().any(meets_targets) {
-                // 只展示同一候选的缺口，不将不同候选的各项最高值拼成一个方案。
-                let closest = candidates
-                    .iter()
-                    .min_by_key(|n| {
-                        let values = gaps(n);
-                        let missing = values
-                            .iter()
-                            .filter(|(_, target, got)| got < target)
-                            .count();
-                        let [jade, lmd, exp, bars] =
-                            values.map(|(_, target, got)| target.saturating_sub(got).max(0));
-                        (
-                            missing,
-                            jade,
-                            lmd,
-                            exp,
-                            bars,
-                            std::cmp::Reverse(model.rank(n, true)),
-                        )
-                    })
-                    .expect("non-empty candidate list");
-                let deficits = gaps(closest)
-                    .into_iter()
-                    .filter(|(_, target, got)| got < target)
-                    .map(|(name, target, got)| {
-                        format!(
-                            "{name} {got}/{target} (short by {})",
-                            target.saturating_sub(got)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                bail!(
-                    "no feasible plan found at shift {shift}; closest sampled candidate: {deficits}. This does not prove infeasibility"
-                );
-            }
-            candidates.retain(meets_targets);
+        let mut candidates = candidates.finish(shift)?;
+        if options.orundum.is_some() && end < finish {
+            candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, false)));
+            let mut seen = HashSet::new();
+            candidates.retain(|node| seen.insert(node.steps.clone()));
         }
-        candidates.sort_by_key(|n| std::cmp::Reverse(model.rank(n, end == finish)));
-        let mut seen = HashSet::new();
-        candidates.retain(|node| {
-            seen.insert(
-                node.steps
-                    .iter()
-                    .map(|step| Rc::clone(&step.actions))
-                    .collect::<Vec<_>>(),
-            )
-        });
         if let Some(o) = &options.orundum {
             if end < finish {
                 orundum::retain_frontier(&mut candidates, options.beam, o.min, model);
@@ -181,7 +117,7 @@ impl Model<'_> {
         let mut plans = self.actions(&mut parent.state, options.branches);
         let mut finalists = Vec::new();
         for round in 0..=options.refine_rounds {
-            let mut next = Vec::new();
+            let mut found = false;
             for plan in plans {
                 if !seen.insert(plan.clone()) {
                     continue;
@@ -190,26 +126,31 @@ impl Model<'_> {
                 if let Some(scored) =
                     self.evaluate(&parent, &plan, shift, budget, true, orundum_active)?
                 {
-                    next.push((plan, scored));
+                    found = true;
+                    let key = |node: &Node| {
+                        let progress = self
+                            .options
+                            .orundum
+                            .as_ref()
+                            .filter(|_| orundum_active == Some(true))
+                            .map_or(0, |o| node.orundum.min(o.min));
+                        (
+                            std::cmp::Reverse(progress),
+                            std::cmp::Reverse(self.rank(node, true)),
+                        )
+                    };
+                    let score = key(&scored);
+                    let at = finalists.partition_point(|(_, node)| key(node) <= score);
+                    let limit = options.beam.max(3);
+                    if at < limit {
+                        finalists.insert(at, (plan, scored));
+                        finalists.truncate(limit);
+                    }
                 }
             }
-            if next.is_empty() {
+            if !found {
                 break;
             }
-            finalists.extend(next);
-            finalists.sort_by_key(|(_, node)| {
-                let progress = self
-                    .options
-                    .orundum
-                    .as_ref()
-                    .filter(|_| orundum_active == Some(true))
-                    .map_or(0, |o| node.orundum.min(o.min));
-                (
-                    std::cmp::Reverse(progress),
-                    std::cmp::Reverse(self.rank(node, true)),
-                )
-            });
-            finalists.truncate(options.beam.max(3));
             if round == options.refine_rounds {
                 break;
             }

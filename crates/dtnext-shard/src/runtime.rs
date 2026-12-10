@@ -21,10 +21,11 @@ pub(super) fn run_shard(
     resources: Arc<ShardResources>,
     settings: ShardSettings,
     opened: Option<ShardStore>,
+    social_directory: Arc<SocialDirectory>,
 ) {
     let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
     let waker = Waker::from(Arc::new(ShardThread(thread::current())));
-    let mut worker = ShardWorker::new(id, seed, resources, settings, opened);
+    let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_switches(shards);
     let mut requested_shutdown = false;
@@ -415,10 +416,6 @@ pub(super) fn run_shard(
             } => {
                 let out =
                     worker.complete_upgrade_specialization(&uid, now, char_inst_id, target_skill);
-                let _ = reply.send(out);
-            }
-            ShardRequest::SocialPlayerIds { reply } => {
-                let out = worker.social_player_ids();
                 let _ = reply.send(out);
             }
             ShardRequest::BuildingVisitSnapshot { uid, reply } => {

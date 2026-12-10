@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 use dtnext_rules::building_timeline::{self as building, BuildingTickResources, CURRENT_VERSION};
 
 mod boost;
+mod candidates;
+mod history;
+use history::History;
 mod model;
 mod orundum;
 pub use orundum::OrundumPlan;
@@ -204,7 +207,7 @@ struct Node {
     changes: usize,
     drones: i64,
     recovered: i64,
-    steps: Vec<Rc<Step>>,
+    steps: History,
 }
 
 impl Node {
@@ -881,7 +884,7 @@ impl Model<'_> {
             natural_drones_recovered: recovered,
             drones_left: drone_balance(state),
         });
-        next.steps.push(Rc::new(Step {
+        next.steps.push(Step {
             shift,
             staff_rooms_changed,
             actions: Rc::new(ShiftActions {
@@ -889,7 +892,7 @@ impl Model<'_> {
                 operations_at_end: end_ops,
             }),
             details,
-        }));
+        });
         Ok(Some(next))
     }
 }
@@ -1094,7 +1097,7 @@ pub(crate) fn solve(
         changes: 0,
         drones: 0,
         recovered: 0,
-        steps: Vec::new(),
+        steps: History::default(),
     };
     let search::SearchResult { baseline, best, evaluated } =
         search::run(&model, baseline, shifts, finish, budget)?;

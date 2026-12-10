@@ -1,6 +1,6 @@
 //! 分片存储：WAL、玩家分区、惰性恢复与快照的生命周期。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,6 +31,7 @@ pub(super) struct ShardStore {
     /// 最近一次快照覆盖到的序号（< seq 的记录都已落库）。
     snapshot_seq: u64,
     last_snapshot_at: Instant,
+    snapshot_cycle: Option<SnapshotCycle>,
     /// 自上次快照以来写过 WAL 的玩家（快照只落这些玩家的脏分区）。
     dirty: HashSet<String>,
     /// 需要写入完整基线的玩家，包括新账号和整档导入。
@@ -117,6 +118,7 @@ impl ShardStore {
             next_seq: recovery.next_seq,
             snapshot_seq,
             last_snapshot_at: Instant::now(),
+            snapshot_cycle: None,
             dirty: HashSet::new(),
             full_save: HashSet::new(),
         }))
@@ -286,66 +288,114 @@ impl ShardStore {
     }
 
     fn has_snapshot_work(&self) -> bool {
-        self.next_seq != self.snapshot_seq || !self.dirty.is_empty() || !self.pending.is_empty()
+        self.snapshot_cycle.is_some() || self.next_seq != self.snapshot_seq
+            || !self.dirty.is_empty() || !self.pending.is_empty()
     }
 
     fn snapshot_due(&self, interval: Duration) -> bool {
-        self.has_snapshot_work() && self.last_snapshot_at.elapsed() >= interval
+        self.snapshot_cycle.is_some()
+            || (self.has_snapshot_work() && self.last_snapshot_at.elapsed() >= interval)
     }
 
-    /// 先保存驻留玩家与未物化的 WAL 尾部，再推进检查点并轮换 WAL。
+    /// 固定本轮检查点和成员，避免持续写入的玩家让检查点永远追不上。
+    /// 周期轮次最多写四个玩家或工作两毫秒；单玩家事务和最终刷盘仍不可拆分。
+    fn snapshot_some(
+        &mut self,
+        seed: &PlayerSeed,
+        context: &replay::Context<'_>,
+        players: &mut HashMap<String, PlayerWorker>,
+        incremental: bool,
+    ) -> Result<bool> {
+        if !self.has_snapshot_work() {
+            return Ok(true);
+        }
+        anyhow::ensure!(!self.wal_failed, "snapshot disabled after WAL failure; recovery required");
+        if self.snapshot_cycle.is_none() {
+            let todo = self.dirty.iter().chain(self.pending.keys()).cloned()
+                .collect::<BTreeSet<_>>().into_iter().collect();
+            self.snapshot_cycle = Some(SnapshotCycle {
+                cutoff: self.next_seq,
+                todo,
+                started: Instant::now(),
+                written: SnapshotStats::default(),
+            });
+        }
+        let turn = Instant::now();
+        let mut processed = 0usize;
+        loop {
+            let uid = self.snapshot_cycle.as_mut().expect("snapshot cycle").todo.pop_front();
+            let Some(uid) = uid else { break };
+            let mut written = SnapshotStats::default();
+            let saved = (|| -> Result<()> {
+                if let Some(player) = players.get(&uid) {
+                    self.write_snapshot_player(&uid, &player.player, &mut written)
+                        .with_context(|| format!("save player {uid} partitions"))?;
+                } else if self.dirty.contains(&uid) || self.pending.contains_key(&uid) {
+                    // 期间已被逐出并 durable 保存的玩家不必重新物化。
+                    let state = self.rebuild_player(seed, context, &uid)?;
+                    self.write_snapshot_player(&uid, &state, &mut written)
+                        .with_context(|| format!("save pending player {uid} partitions"))?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = saved {
+                self.snapshot_cycle.as_mut().expect("snapshot cycle").todo.push_front(uid);
+                return Err(error);
+            }
+            // 基线事务包含本 UID 当前全部操作（可能新于 cutoff）。随后再发生的
+            // 写入会重新标脏，留给下一轮；本轮回收仅覆盖固定 cutoff。
+            if let Some(player) = players.get_mut(&uid) {
+                player.player.acknowledge_snapshot();
+            }
+            self.dirty.remove(&uid);
+            self.full_save.remove(&uid);
+            self.pending.remove(&uid);
+            let cycle = self.snapshot_cycle.as_mut().expect("snapshot cycle");
+            cycle.written.players += written.players;
+            cycle.written.partitions += written.partitions;
+            cycle.written.bytes += written.bytes;
+            processed += 1;
+            if incremental && (processed >= 4 || turn.elapsed() >= Duration::from_millis(2)) {
+                break;
+            }
+        }
+        let cycle = self.snapshot_cycle.as_ref().expect("snapshot cycle");
+        if !cycle.todo.is_empty() {
+            return Ok(false);
+        }
+
+        // 所有初始成员都已保存；新玩家/新写入仍保留 dirty/pending。先强制落盘
+        // cutoff，再回收仅被该检查点覆盖的日志段，绝不按当前 writer.seq 回收。
+        let seq = cycle.cutoff;
+        self.db.flush_durable(seq)?;
+        self.wal.checkpoint(seq)?;
+        self.snapshot_seq = seq;
+        self.last_snapshot_at = Instant::now();
+        let cycle = self.snapshot_cycle.take().expect("snapshot cycle");
+        tracing::info!(
+            shard = self.shard_id,
+            seq,
+            players = cycle.written.players,
+            partitions = cycle.written.partitions,
+            bytes = cycle.written.bytes,
+            elapsed_ms = cycle.started.elapsed().as_millis() as u64,
+            "shard state store snapshot written"
+        );
+        Ok(true)
+    }
+
     fn snapshot(
         &mut self,
         seed: &PlayerSeed,
         context: &replay::Context<'_>,
         players: &mut HashMap<String, PlayerWorker>,
     ) -> Result<()> {
-        if !self.has_snapshot_work() {
-            return Ok(());
+        // 显式/关停快照必须追平期间产生的修复 WAL，而不是只完成旧的周期。
+        while self.has_snapshot_work() {
+            self.snapshot_some(seed, context, players, false)?;
         }
-        anyhow::ensure!(!self.wal_failed, "snapshot disabled after WAL failure; recovery required");
-        let started = Instant::now();
-        let mut written = SnapshotStats::default();
-        for uid in &self.dirty {
-            if let Some(player) = players.get(uid) {
-                self.write_snapshot_player(uid, &player.player, &mut written)
-                    .with_context(|| format!("save player {uid} partitions"))?;
-            }
-        }
-        let pending_uids: Vec<_> = self.pending.keys().cloned().collect();
-        for uid in pending_uids {
-            if !players.contains_key(&uid) {
-                let state = self.rebuild_player(seed, context, &uid)?;
-                self.write_snapshot_player(&uid, &state, &mut written)
-                    .with_context(|| format!("save pending player {uid} partitions"))?;
-            }
-        }
-
-        // 冷档物化可能追加修复帧。以所有基线写完后的序号推进检查点。
-        let seq = self.next_seq;
-        self.db.flush_durable(seq)?;
-        self.wal.checkpoint()?;
-        for uid in self.dirty.drain() {
-            if let Some(player) = players.get_mut(&uid) {
-                player.player.acknowledge_snapshot();
-            }
-            self.full_save.remove(&uid);
-        }
-        self.pending.clear();
-        self.snapshot_seq = seq;
-        self.last_snapshot_at = Instant::now();
-        tracing::info!(
-            shard = self.shard_id,
-            seq,
-            players = written.players,
-            partitions = written.partitions,
-            bytes = written.bytes,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "shard state store snapshot written"
-        );
         Ok(())
     }
-
     fn write_snapshot_player(
         &self,
         uid: &str,
@@ -430,13 +480,9 @@ impl ShardStore {
                 (0u64, state)
             }
         };
-        let records = self
-            .pending
-            .get(uid)
-            .map(|records| wal::load_pending(uid, records, base_seq))
-            .transpose()?
-            .unwrap_or_default();
-        replay::validate_pending_formats(&records)?;
+        let records = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
+        // 第一遍先验证全部正文和相邻格式，再以同一只读游标逐条重放。
+        replay::validate_pending_formats(wal::pending_records(uid, records, base_seq))?;
         // 旧存档把服务端扩展键（战斗凭证/回放/抽卡保底/每日刷新标记）塞在业务分区里：
         // 物化时一次性搬进服务端专用分区 `dnExt`（幂等），再重放 WAL。
         let migrated = dtnext_rules::migrate_extensions(&mut state);
@@ -448,7 +494,8 @@ impl ShardStore {
                 "migrated legacy extension keys into dnExt"
             );
         }
-        for record in records {
+        for record in wal::pending_records(uid, records, base_seq) {
+            let record = record?;
             if record.op == persist::OP_SAVE_IMPORT {
                 let seq = record.seq;
                 state = PlayerState::from_save_shared(Arc::new(record.payload))
@@ -492,6 +539,12 @@ impl ShardStore {
     }
 }
 
+struct SnapshotCycle {
+    cutoff: u64,
+    todo: VecDeque<String>,
+    started: Instant,
+    written: SnapshotStats,
+}
 struct PlayerSnapshot {
     parts: Vec<(String, Vec<u8>)>,
     removed: Vec<String>,
@@ -544,6 +597,9 @@ impl ShardWorker {
             self.evicted_deletes.insert(uid.clone(), deletes);
         }
         self.hot_players.remove(&uid);
+        if self.store.is_none() {
+            self.social_directory.remove(self.shard_id, &uid);
+        }
         tracing::warn!(
             uid = %uid,
             players = self.players.len(),
@@ -560,7 +616,10 @@ impl ShardWorker {
         if !store.snapshot_due(interval) {
             return;
         }
-        if let Err(err) = self.snapshot() {
+        let context = replay::Context::from_resources(&self.resources);
+        if let Err(err) = self.store.as_mut().expect("snapshot store was checked")
+            .snapshot_some(&self.seed, &context, &mut self.players, true)
+        {
             tracing::warn!(error = %err, "shard snapshot failed");
         }
     }

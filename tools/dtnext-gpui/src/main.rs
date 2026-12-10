@@ -567,10 +567,10 @@ impl Desktop {
                         Update::Changed => cx.notify(),
                         Update::Complete {
                             output,
-                            path,
                             status,
+                            report,
                         } => {
-                            output.finish(ui, &path, status);
+                            output.finish(ui, report, status);
                             ui.refresh_prepared_resource(cx);
                             ui.observe_running_client(cx);
                             ui.ensure_artwork(cx);

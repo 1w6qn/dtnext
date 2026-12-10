@@ -345,32 +345,42 @@ impl PlayerState {
         }
     }
 
+    /// 完整 user 对象的预估字节数，不物化缓存。
+    pub fn user_size_hint(&self) -> usize {
+        2 + self.parts.iter()
+            .filter(|part| part.key != EXT_PARTITION)
+            .map(|part| part.key_json.len() + 2 + part.size_hint)
+            .sum::<usize>()
+    }
+
+    /// 把公开分区直接写入调用者的响应缓冲，不额外持有一份完整 user。
+    pub fn write_user_into(&mut self, out: &mut Vec<u8>) {
+        if let Some(full) = self.full.take() {
+            out.extend_from_slice(&full);
+            return;
+        }
+        out.push(b'{');
+        let mut first = true;
+        for part in &self.parts {
+            if part.key == EXT_PARTITION {
+                continue;
+            }
+            if !first {
+                out.push(b',');
+            }
+            first = false;
+            out.extend_from_slice(&part.key_json);
+            out.push(b':');
+            part.write_into(out);
+        }
+        out.push(b'}');
+    }
+
     /// 全量 user 对象字节（拼接一次，之后复用缓存）。
     pub fn user_bytes(&mut self) -> &[u8] {
         if self.full.is_none() {
-            let cap = 2
-                + self
-                    .parts
-                    .iter()
-                    .filter(|part| part.key != EXT_PARTITION)
-                    .map(|part| part.key_json.len() + 2 + part.size_hint)
-                    .sum::<usize>();
-            let mut out = Vec::with_capacity(cap);
-            out.push(b'{');
-            let mut first = true;
-            for part in self.parts.iter() {
-                if part.key == EXT_PARTITION {
-                    continue;
-                }
-                if !first {
-                    out.push(b',');
-                }
-                first = false;
-                out.extend_from_slice(&part.key_json);
-                out.push(b':');
-                part.write_into(&mut out);
-            }
-            out.push(b'}');
+            let mut out = Vec::with_capacity(self.user_size_hint());
+            self.write_user_into(&mut out);
             self.full = Some(out);
         }
         self.full.as_deref().unwrap_or(b"{}")

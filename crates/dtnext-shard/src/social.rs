@@ -179,20 +179,6 @@ impl ShardWorker {
         Ok(batch)
     }
 
-    pub(super) fn social_player_ids(&self) -> ShardResult {
-        let mut ids = std::collections::BTreeSet::new();
-        ids.extend(self.players.keys().cloned());
-        if let Some(store) = self.store.as_ref() {
-            ids.extend(store.player_ids().map_err(anyhow_to_shard)?);
-        }
-        let bytes =
-            serde_json::to_vec(&ids).map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
-    }
-
     pub(super) fn social_friend_limit(&mut self, uid: &str) -> ShardResult {
         let package = self.resources.package.clone();
         let player = self.existing_social_player(uid)?;
@@ -283,5 +269,70 @@ impl ShardWorker {
             .get_mut(uid)
             .expect("player entry was just ensured");
         player.visit_building_response(now, friend_id, package.as_deref())
+    }
+}
+
+/// One ordered directory shared by the shard router and all workers. Persisted
+/// IDs (including cold WAL-only imports) are loaded once before workers start.
+#[derive(Default)]
+pub(super) struct SocialDirectory {
+    inner: std::sync::RwLock<DirectoryEntries>,
+}
+
+#[derive(Default)]
+struct DirectoryEntries {
+    // Keep membership per shard: a persisted UID may exist in more than one
+    // shard after an operator changes the shard count. Readers see unique IDs.
+    members: std::collections::BTreeSet<(String, usize)>,
+    snapshot: Option<std::sync::Arc<[String]>>,
+}
+
+impl SocialDirectory {
+    pub(super) fn from_stores(stores: &[Option<crate::ShardStore>]) -> anyhow::Result<Self> {
+        use anyhow::Context as _;
+        let mut entries = DirectoryEntries::default();
+        for (shard, store) in stores.iter().enumerate() {
+            if let Some(store) = store {
+                entries.members.extend(store.player_ids()
+                    .with_context(|| format!("load player directory for shard {shard}"))?
+                    .into_iter()
+                    .map(|uid| (uid, shard)));
+            }
+        }
+        Ok(Self { inner: std::sync::RwLock::new(entries) })
+    }
+
+    pub(super) fn insert(&self, shard: usize, uid: &str) {
+        let mut entries = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if entries.members.insert((uid.to_owned(), shard)) {
+            entries.snapshot = None;
+        }
+    }
+
+    pub(super) fn remove(&self, shard: usize, uid: &str) {
+        let mut entries = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if entries.members.remove(&(uid.to_owned(), shard)) {
+            entries.snapshot = None;
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> std::sync::Arc<[String]> {
+        if let Some(snapshot) = self.inner.read().unwrap_or_else(|e| e.into_inner()).snapshot.as_ref() {
+            return snapshot.clone();
+        }
+        let mut entries = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(snapshot) = &entries.snapshot {
+            return snapshot.clone();
+        }
+        let mut last = None;
+        let snapshot: std::sync::Arc<[String]> = entries.members.iter().filter_map(|(uid, _)| {
+            if last == Some(uid) {
+                return None;
+            }
+            last = Some(uid);
+            Some(uid.clone())
+        }).collect::<Vec<_>>().into();
+        entries.snapshot = Some(snapshot.clone());
+        snapshot
     }
 }

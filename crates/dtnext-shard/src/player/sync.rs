@@ -8,78 +8,41 @@ use dtnext_contract::response;
 use std::io::Write;
 
 impl PlayerWorker {
-    /// 带推送的响应不写缓存：同 ts 重试必须静默（frozen_time 下 ts 不前进，
-    /// 缓存了会把推送重放给客户端），而「推过一次」的状态已经落盘，不会再次点亮。
+    /// 推送只发一次；含推送的响应不进入缓存。
     pub(crate) fn sync_data_response(
         &mut self,
         ts: i64,
         accept_gzip: bool,
         push: Option<&[u8]>,
     ) -> ShardReply {
-        // pushFlags.status 不在这里推进：官服只在登录（新会话）时写，由 rules 的
-        // reset_periodic（refresh_missions）按 60s 会话间隔判定后写，会话内同步保持原值。
+        // pushFlags.status 仍只由登录/周期规则推进，不在响应缓存路径改写。
         let version = self.player.version();
         if push.is_none() {
             if let Some(cache) = &self.cache {
-                if cache.ts == ts && cache.version == version {
-                    if accept_gzip {
-                        if let Some(gz) = &cache.gzip {
-                            return ShardReply {
-                                bytes: gz.clone(),
-                                gzip: true,
-                            };
-                        }
-                    } else {
-                        return ShardReply {
-                            bytes: cache.identity.clone(),
-                            gzip: false,
-                        };
-                    }
+                if cache.ts == ts && cache.version == version && cache.gzip == accept_gzip {
+                    return ShardReply { bytes: cache.bytes.clone(), gzip: cache.gzip };
                 }
             }
         }
-        // 全量装配：prefix + 分区字节 + suffix（一次分配，无 Value 遍历）
-        let user = self.player.user_bytes();
-        let ts_text = ts.to_string();
-        let mut body = Vec::with_capacity(user.len() + 96);
+        let mut body = Vec::with_capacity(self.player.user_size_hint() + 96);
         body.extend_from_slice(b"{\"result\":0,\"ts\":");
-        body.extend_from_slice(ts_text.as_bytes());
+        body.extend_from_slice(ts.to_string().as_bytes());
         body.extend_from_slice(b",\"user\":");
-        body.extend_from_slice(user);
+        self.player.write_user_into(&mut body);
         if let Some(push) = push {
             body.extend_from_slice(b",\"pushMessage\":");
             body.extend_from_slice(push);
         }
         body.extend_from_slice(b",\"playerDataDelta\":{\"modified\":{},\"deleted\":{}}}");
-        // 全量状态已下发，脏位清空（后续 syncStatus 只报新改动）
         self.player.clear_dirty();
-        let identity = Bytes::from(body);
-        let gzip = if accept_gzip {
-            gzip_compress(&identity).ok().map(Bytes::from)
+        let reply = encoded_reply(body, accept_gzip);
+        if push.is_none() {
+            self.cache_response(BodyCache {
+                ts, version, bytes: reply.bytes.clone(), gzip: reply.gzip,
+            }, false);
         } else {
-            None
-        };
-        let reply = match &gzip {
-            Some(gz) => ShardReply {
-                bytes: gz.clone(),
-                gzip: true,
-            },
-            None => ShardReply {
-                bytes: identity.clone(),
-                gzip: false,
-            },
-        };
-        // 推送只发一次：不缓存带 pushMessage 的响应，下一次同 ts 请求重建为静默响应。
-        self.cache = if push.is_none() {
-            Some(BodyCache {
-                ts,
-                version,
-                identity,
-                gzip,
-            })
-        } else {
-            None
-        };
+            self.cache = None;
+        }
         reply
     }
 
@@ -91,20 +54,8 @@ impl PlayerWorker {
     ) -> ShardReply {
         let version = self.player.version();
         if let Some(cache) = &self.building_cache {
-            if cache.ts == ts && cache.version == version {
-                if accept_gzip {
-                    if let Some(gz) = &cache.gzip {
-                        return ShardReply {
-                            bytes: gz.clone(),
-                            gzip: true,
-                        };
-                    }
-                } else {
-                    return ShardReply {
-                        bytes: cache.identity.clone(),
-                        gzip: false,
-                    };
-                }
+            if cache.ts == ts && cache.version == version && cache.gzip == accept_gzip {
+                return ShardReply { bytes: cache.bytes.clone(), gzip: cache.gzip };
             }
         }
         let mut body = Vec::with_capacity(200_000);
@@ -113,28 +64,14 @@ impl PlayerWorker {
         body.extend_from_slice(b",\"playerDataDelta\":{");
         let reusable = self.player.write_building_delta_fields(&mut body);
         body.extend_from_slice(b"}}");
-        let identity = Bytes::from(body);
-        let gzip = if accept_gzip {
-            gzip_compress(&identity).ok().map(Bytes::from)
+        let reply = encoded_reply(body, accept_gzip);
+        if reusable {
+            self.cache_response(BodyCache {
+                ts, version, bytes: reply.bytes.clone(), gzip: reply.gzip,
+            }, true);
         } else {
-            None
-        };
-        let reply = match &gzip {
-            Some(gz) => ShardReply {
-                bytes: gz.clone(),
-                gzip: true,
-            },
-            None => ShardReply {
-                bytes: identity.clone(),
-                gzip: false,
-            },
-        };
-        self.building_cache = reusable.then_some(BodyCache {
-            ts,
-            version,
-            identity,
-            gzip,
-        });
+            self.building_cache = None;
+        }
         reply
     }
 
@@ -160,6 +97,14 @@ impl PlayerWorker {
     }
 }
 
+fn encoded_reply(body: Vec<u8>, accept_gzip: bool) -> ShardReply {
+    if accept_gzip {
+        if let Ok(gzip) = gzip_compress(&body) {
+            return ShardReply { bytes: Bytes::from(gzip), gzip: true };
+        }
+    }
+    ShardReply { bytes: Bytes::from(body), gzip: false }
+}
 fn gzip_compress(input: &[u8]) -> Result<Vec<u8>> {
     let mut encoder = flate2::write::GzEncoder::new(
         // 实测压缩比约 1:6.4（building/sync 192KB→30KB、syncData 1.3MB→232KB），

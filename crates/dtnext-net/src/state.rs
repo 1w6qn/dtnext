@@ -363,6 +363,10 @@ impl ServerState {
         &self.social
     }
 
+    pub(crate) fn registered_social_ids(&self) -> Option<Arc<[String]>> {
+        self.router.registered_social_ids()
+    }
+
     pub fn shard_count(&self) -> usize {
         self.router.len()
     }

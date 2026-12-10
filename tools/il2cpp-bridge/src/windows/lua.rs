@@ -2169,6 +2169,7 @@ unsafe extern "C" fn api_battle_video(state: LuaState) -> c_int {
                     battle_video::frame(id, slot, bytes)
                 }
             }
+            "ready" => battle_video::ready(u64::try_from(number(2)?)?),
             "close" => battle_video::close(u64::try_from(number(2)?)?),
             "status" => Ok(battle_video::status()),
             _ => bail!("未知视频命令"),

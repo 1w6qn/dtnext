@@ -595,8 +595,6 @@ pub enum ShardRequest {
         target_skill: Option<i64>,
         reply: oneshot::Sender<ShardResult>,
     },
-    /// 社交：列出驻留、WAL 与状态库中真实存在的账号，不物化新玩家。
-    SocialPlayerIds { reply: oneshot::Sender<ShardResult> },
     BuildingVisitSnapshot {
         uid: String,
         reply: oneshot::Sender<ShardResult>,
@@ -2643,7 +2641,7 @@ impl ShardRequest {
             ];
             skip [
             AutoChess, AutoChessVerify1, EnemyDuelCommand, MultiplayV3, Multiplay, MultiplayVerify2,
-            Arkhub, GalleryCommand, GalleryThumbnail, GetThumbnailUrl, SocialPlayerIds, ExternalPay,
+            Arkhub, GalleryCommand, GalleryThumbnail, GetThumbnailUrl, ExternalPay,
             BuildingVisitSnapshot, SocialOutbox, SocialContext, SocialCommand, SocialProfile, SocialNameCard,
             SocialFriendLimit, MessageBoardSnapshot, LockChar, SellChar, QuestAssistContext,
             QuestCharProfessions, MedalSetCustomData, QuestGetBattleReplay,
