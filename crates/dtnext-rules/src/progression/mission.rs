@@ -4501,8 +4501,13 @@ fn auto_confirm_missions_version(
     let mut ids = state
         .object_keys(&["mission", "missions", mission_type])
         .unwrap_or_default();
-    if mission_type == guide_v3::BUCKET {
-        ids.sort_unstable();
+    // 主线任务页同时显示主线和支线，两类奖励共用 MAIN 批领请求。
+    if mission_type == "MAIN" {
+        ids.extend(
+            state
+                .object_keys(&["mission", "missions", "SUB"])
+                .unwrap_or_default(),
+        );
     }
     for mission_id in ids {
         confirm_one_version(state, pkg, now, &mission_id, &mut out, v2, true)?;
