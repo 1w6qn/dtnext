@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -55,7 +55,7 @@ pub(super) fn unlock_stages(
         if state.get(&path).is_none_or(|value| value.is_null())
             && stage_open(state, package, id, now)
         {
-            battle::write_stage_entry(state, id, &battle::default_stage_state(id))?;
+            state.seed_dungeon_stage(id)?;
             unlocked.push(id.to_owned());
         }
     }
@@ -154,9 +154,10 @@ pub(super) fn start(
         forms,
     };
     ext_set(state, &[EXT, "pendingBattle"], encode(&battle)?)?;
-    let mut entry = battle::read_stage_entry(state, stage);
-    entry["startTimes"] = json!(entry["startTimes"].as_i64().unwrap_or(0).saturating_add(1));
-    battle::write_stage_entry(state, stage, &entry)?;
+    let mut entry = state.dungeon_stage_entry_with_defaults(stage);
+    let count = entry.get(DungeonStageField::StartTimes).unwrap_or(0);
+    entry.set(DungeonStageField::StartTimes, count.saturating_add(1));
+    state.put_dungeon_stage_entry(entry)?;
     Ok(json!({"battleId": battle_id}))
 }
 
@@ -292,14 +293,12 @@ pub(super) fn finish(
             }
         }
     }
-    let mut entry = battle::read_stage_entry(state, &battle.stage);
-    let best_state = entry["state"].as_i64().unwrap_or(0);
+    let mut entry = state.dungeon_stage_entry_with_defaults(&battle.stage);
+    let best_state = entry.get(DungeonStageField::State).unwrap_or(0);
     let mut first_rewards = Vec::new();
     if clear {
-        entry["completeTimes"] = json!(entry["completeTimes"]
-            .as_i64()
-            .unwrap_or(0)
-            .saturating_add(1));
+        let count = entry.get(DungeonStageField::CompleteTimes).unwrap_or(0);
+        entry.set(DungeonStageField::CompleteTimes, count.saturating_add(1));
         if best_state < 2 {
             let diamond = package
                 .record(battle::STAGE_TABLE, battle::STAGES_CONTAINER, &battle.stage)
@@ -317,8 +316,8 @@ pub(super) fn finish(
             }
         }
     }
-    entry["state"] = json!(best_state.max(if clear { COMPLETE_STATE } else { FAIL_STATE }));
-    battle::write_stage_entry(state, &battle.stage, &entry)?;
+    entry.set(DungeonStageField::State, best_state.max(if clear { COMPLETE_STATE } else { FAIL_STATE }));
+    state.put_dungeon_stage_entry(entry)?;
     let boss_state = if aborted && info.boss_state == 2 {
         1
     } else {

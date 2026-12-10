@@ -1,5 +1,5 @@
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde_json::{json, Value};
 
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
@@ -162,7 +162,7 @@ pub(super) fn refresh_replays(state: &mut PlayerState, id: &str) -> Result<(), R
                 .as_deref()
                 != Some(id)
         {
-            state.set_i64(&["dungeon", "stages", &stage, "hasBattleReplay"], 0)?;
+            state.set_dungeon_stage(&stage, DungeonStageField::HasBattleReplay, 0)?;
         }
     }
     state.set_i64(&marker, 1)?;

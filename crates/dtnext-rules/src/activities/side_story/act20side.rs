@@ -13,7 +13,7 @@ use dtnext_state::PlayerState;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
-use crate::battle::{default_stage_state, resolve_stage_at, stage_conditions_satisfied};
+use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::mission::{record_act20side, refresh_act20side, Act20sideEvent};
 use crate::{grant_rewards, GrantedItem, RewardBundle, RuleError};
@@ -282,7 +282,7 @@ fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<()
                 for stage in content::strings(stages) {
                     if state.contains(&["dungeon", "stages", stage]) {
                         state
-                            .set_value(&["dungeon", "stages", stage], default_stage_state(stage))?;
+                            .seed_dungeon_stage(stage)?;
                     }
                 }
             }
@@ -434,7 +434,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                         })
                     {
                         state
-                            .set_value(&["dungeon", "stages", stage], default_stage_state(stage))?;
+                            .seed_dungeon_stage(stage)?;
                     }
                 }
             }

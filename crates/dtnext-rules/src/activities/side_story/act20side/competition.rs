@@ -1,9 +1,8 @@
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::battle::default_stage_state;
 use crate::ext::{ext_get, ext_remove, ext_set};
 use crate::mission::{record_act20side, Act20sideEvent};
 use crate::RuleError;
@@ -75,15 +74,12 @@ pub(super) fn start(
     ext_remove(state, &[EXT, id, "lastRace"])?;
     let stage_path = ["dungeon", "stages", stage];
     if !state.contains(&stage_path) {
-        state.set_value(&stage_path, default_stage_state(stage))?;
+        state.seed_dungeon_stage(stage)?;
     }
     let starts = state
-        .get_i64(&["dungeon", "stages", stage, "startTimes"])
+        .dungeon_stage(stage, DungeonStageField::StartTimes)
         .unwrap_or_default();
-    state.set_i64(
-        &["dungeon", "stages", stage, "startTimes"],
-        starts.saturating_add(1),
-    )?;
+    state.set_dungeon_stage(stage, DungeonStageField::StartTimes, starts.saturating_add(1))?;
     Ok(json!({"battleId": race.id}))
 }
 
@@ -166,17 +162,17 @@ pub(super) fn finish(
         }
     }
     if stars >= 2 {
-        let path = ["dungeon", "stages", &race.stage];
         let rank = state
-            .get_i64(&[path[0], path[1], path[2], "state"])
+            .dungeon_stage(&race.stage, DungeonStageField::State)
             .unwrap_or_default()
             .max(stars);
         let count = state
-            .get_i64(&[path[0], path[1], path[2], "completeTimes"])
+            .dungeon_stage(&race.stage, DungeonStageField::CompleteTimes)
             .unwrap_or_default();
-        state.set_i64(&[path[0], path[1], path[2], "state"], rank)?;
-        state.set_i64(
-            &[path[0], path[1], path[2], "completeTimes"],
+        state.set_dungeon_stage(&race.stage, DungeonStageField::State, rank)?;
+        state.set_dungeon_stage(
+            &race.stage,
+            DungeonStageField::CompleteTimes,
             count.saturating_add(1),
         )?;
     }

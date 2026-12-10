@@ -559,10 +559,7 @@ fn unlock_fog(
         ));
     }
     if !state.contains(&["dungeon", "stages", stage_id]) {
-        state.set_value(
-            &["dungeon", "stages", stage_id],
-            crate::battle::default_stage_state(stage_id),
-        )?;
+        state.seed_dungeon_stage(stage_id)?;
     }
     Ok(Outcome::Fog)
 }

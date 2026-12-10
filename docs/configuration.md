@@ -48,7 +48,7 @@
 | 联机 | `arkhub_listen`、`autochess_listen`、`enemy_duel_listen`、`multiplay_listen`、`multiplay_v3_listen` 可单独设 TCP 地址；省略时使用游戏监听 IP，端口按各网关规则分配。`arkhub_host`、`autochess_host`、`enemy_duel_host`、`multiplay_host`、`multiplay_v3_host` 可指定返回给客户端的主机名；否则取请求 Host。 `autochess_hidden_boss` 为选用的隐藏首领配置。 |
 | 运营 | `shop_free_cash_purchase` 默认 false，仅用于本地验证。 `[purchase_restrictions."<UID>"]` 或 `[purchase_restrictions."*"]` 支持 `shop`、`gacha` ID 列表。 `[survey_urls]` 映射问卷 ID 到 HTTPS 地址；`[building_emoji_catalog]` 映射表情 ID 到解锁物品列表（空列表代表基础表情）。 |
 | 奇象巡展 | `arkhub_pixel_review_token_env` 为审核凭据的环境变量名称，不设则不开放审核；`arkhub_pixel_public_origin` 可指定反代后的画像下载源。 |
-| 联机运营 | `[multiplay_policy]` 的 `close` 和 `match_close` 默认 false；`forbidden_until` 以 UID 映射停用截止 Unix 秒；`client_log_dir` 不设则不保留客户端诊断包。旧版多维合作的已完成结算先存到 `log_dir/multiplay-outbox.redb` 再分发；不配置 `log_dir` 时仅在内存重试。房间和未结算对局不在此处持久化。 |
+| 联机运营 | `[multiplay_policy]` 的 `close` 和 `match_close` 默认 false；`forbidden_until` 以 UID 映射停用截止 Unix 秒；`client_log_dir` 不设则不保留客户端诊断包。旧版多维合作的已完成结算先存到 `log_dir/multiplay-outbox.redb` 再分发；不配置 `log_dir` 时仅在内存重试。独立运行方式见下方。 |
 
 公告、跑马灯与开关签到是运营数据，主配置只指定来源文件。它们在启动时导入配置库；源不存在会沿用库里的内容，不等于停用。公告的固定项目声明仍会追加。
 
@@ -67,6 +67,25 @@
 | `[external_pay]` | 默认关闭；只配置获准使用的渠道，见[外部支付](operations/external-pay.md)。 |
 
 启用 SQLite 时，把 `log_dir = "run/sqlite-shards"` 放在 TOML 的顶层，在已有或新建的 `[storage]` 下设置 `shard_database = "sqlite"`。新目录会创建 `shard-<id>/state.sqlite3`；已有 redb、SQLite 或恢复日志不完整的目录不会被静默当空档打开。不要直接复用另一后端的分片目录。变更只影响玩家分片及同库邮件等辅助行，账号、社交、配置等独立库仍用 redb。备份时先停服，再完整复制分片目录（含应用 WAL 和任何 SQLite sidecar）；不要只复制运行中的 `state.sqlite3`。
+
+### 单独运行 V1 多维合作房间服务
+
+默认由 `dtnext` 内置运行。要拆成独立进程，先通过本机的进程管理器为两个服务注入同一个专用 `DTNEXT_MATCH_SECRET`（32 字节随机值，编码为 64 位十六进制字符串），再启动房间服务。不要把密钥写进 TOML 或命令行，也不要公开控制端口。
+
+```powershell
+./target/production/dtnext-match-authority.exe --listen 127.0.0.1:8544 --control 127.0.0.1:18544 --state D:/dtnext-state/v1/authority.redb --secret-env DTNEXT_MATCH_SECRET
+```
+
+主服务设置 `log_dir`，移除顶层 `multiplay_listen`，再配置：
+
+```toml
+[multiplay_authority]
+endpoint = "127.0.0.1:18544"
+native_port = 8544
+secret_env = "DTNEXT_MATCH_SECRET"
+```
+
+`native_port` 是客户端连接的端口，`endpoint` 仅用于本机进程间调用；对客户端公布的主机名仍由 `multiplay_host` 控制。独立模式不另开内置 V1 监听或使用内置结算库。两进程各用自己的持久化目录，同一房间库不能由两个进程同时打开。仅在隔离验证时冻结时钟；若启用，两个进程使用同一时间。此设置不接管 V3、卫戍协议或敌对演绎。
 
 旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。 `[manage].audit_path`、`[manage].control_db` 当前未接线，旧文件仍可读，但校验及启动会提示移除。操作自身的审计或持久化由对应业务实现负责，不受这两个旧字段控制。
 

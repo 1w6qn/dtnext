@@ -521,10 +521,7 @@ pub fn finish_story_stage(
     if draft.get(&["dungeon", "stages", stage_id]).is_none() {
         // 逐叶子写：set_value(Value::Object) 在状态层会落成 Raw 字节叶子，
         // 之后无法再按嵌套路径读取（新关卡第二次首通调用会命不中 current）。
-        draft.set_value(
-            &["dungeon", "stages", stage_id, "stageId"],
-            Value::String(stage_id.to_string()),
-        )?;
+        draft.set_dungeon_stage_id(stage_id)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::PracticeTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::CompleteTimes, 0)?;
         draft.set_dungeon_stage(stage_id, DungeonStageField::StartTimes, 0)?;

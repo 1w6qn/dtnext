@@ -48,6 +48,9 @@ impl GameListeners {
     pub async fn bind(ip: IpAddr, cfg: &Config) -> io::Result<Self> {
         let mut sockets = Vec::new();
         for service in [ArkHub, AutoChess, EnemyDuel, Multiplay, MultiplayV3] {
+            if service == Multiplay && cfg.multiplay_authority.is_some() {
+                continue;
+            }
             let bound = match service {
                 ArkHub => bind_ports(ip, cfg.arkhub_listen.as_deref(), 30000..30050).await,
                 AutoChess => bind_ports(ip, cfg.autochess_listen.as_deref(), 30050..30100).await,
@@ -58,7 +61,11 @@ impl GameListeners {
             match bound {
                 Ok(socket) => {
                     let port = socket.local_addr()?.port();
-                    sockets.push(BoundListener { service, socket, port });
+                    sockets.push(BoundListener {
+                        service,
+                        socket,
+                        port,
+                    });
                 }
                 Err(error) => tracing::warn!(?service, %error, "TCP listener unavailable"),
             }
@@ -77,13 +84,22 @@ impl GameListeners {
             .with_arkhub(port(ArkHub).unwrap_or_default(), cfg.arkhub_host.clone())
             .with_autochess(port(AutoChess), cfg.autochess_host.clone())
             .with_enemy_duel(port(EnemyDuel), cfg.enemy_duel_host.clone())
-            .with_multiplay(port(Multiplay), cfg.multiplay_host.clone())
+            .with_multiplay(
+                cfg.multiplay_authority
+                    .as_ref()
+                    .map(|authority| authority.native_port)
+                    .or_else(|| port(Multiplay)),
+                cfg.multiplay_host.clone(),
+            )
             .with_multiplay_v3(port(MultiplayV3), cfg.multiplay_v3_host.clone())
     }
 
     pub fn start(self, clock: Clock, state: &Arc<ServerState>) -> JoinSet<()> {
         let mut tasks = JoinSet::new();
-        for BoundListener { service, socket, .. } in self.0 {
+        for BoundListener {
+            service, socket, ..
+        } in self.0
+        {
             let state = Arc::clone(state);
             tasks.spawn(async move {
                 let result = match service {

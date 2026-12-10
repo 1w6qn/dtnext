@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use dtnext_rules::multiplay::{Squad, ID};
 use rand::{rngs::OsRng, seq::SliceRandom, Rng, RngCore};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::Instant;
 
@@ -59,6 +60,7 @@ pub enum Command {
     Ignore,
 }
 
+#[derive(Deserialize, Serialize)]
 pub struct Member {
     profile: Value,
     token: String,
@@ -66,7 +68,9 @@ pub struct Member {
     squads: Vec<Option<Squad>>,
     confirmed: Option<usize>,
     ready: bool,
+    #[serde(skip)]
     connection: Option<u64>,
+    #[serde(with = "crate::time_codec")]
     last_seen: Instant,
 }
 
@@ -112,6 +116,7 @@ impl Member {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 pub struct Room {
     id: String,
     stage: String,
@@ -122,8 +127,10 @@ pub struct Room {
     in_scene: bool,
     closed: bool,
     address: String,
+    #[serde(with = "crate::time_codec")]
     deadline: Instant,
     deadline_ts: i32,
+    #[serde(skip)]
     effects: Vec<Effect>,
 }
 
@@ -442,20 +449,46 @@ impl Room {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 struct Queued {
     profile: Value,
     address: String,
     choices: Vec<(String, i32)>,
+    #[serde(with = "crate::time_codec")]
     expires: Instant,
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct Lobby {
     rooms: BTreeMap<String, Room>,
     queue: BTreeMap<String, Queued>,
 }
 
 impl Lobby {
+    pub fn validate_checkpoint(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.rooms.len() <= MAX_ROOMS && self.queue.len() <= MAX_ROOMS,
+            "invalid Multiplay lobby capacity"
+        );
+        for (id, room) in &self.rooms {
+            anyhow::ensure!(
+                id == &room.id
+                    && !room.members.is_empty()
+                    && room.members.len() <= 2
+                    && room.members.contains_key(&room.owner),
+                "invalid Multiplay room membership"
+            );
+            anyhow::ensure!(
+                room.members.values().all(|member| {
+                    member
+                        .confirmed
+                        .is_none_or(|index| member.squads.get(index).is_some_and(Option::is_some))
+                }),
+                "invalid Multiplay squad confirmation"
+            );
+        }
+        Ok(())
+    }
     pub fn rooms_mut(&mut self) -> &mut BTreeMap<String, Room> {
         &mut self.rooms
     }

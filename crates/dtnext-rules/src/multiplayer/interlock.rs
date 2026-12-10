@@ -3,7 +3,7 @@ mod content;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -353,7 +353,7 @@ fn invalidate_replays(state: &mut PlayerState, activity: &Activity<'_>) -> Resul
             .unwrap_or(0)
             != 0
         {
-            state.set_i64(&["dungeon", "stages", stage_id, "hasBattleReplay"], 0)?;
+            state.set_dungeon_stage(stage_id, DungeonStageField::HasBattleReplay, 0)?;
         }
     }
     Ok(())

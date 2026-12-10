@@ -95,7 +95,7 @@ pub(crate) fn open_chapter(
     {
         return Ok(None);
     }
-    state.set_value(&path, crate::battle::default_stage_state(FIRST_STAGE))?;
+    state.seed_dungeon_stage(FIRST_STAGE)?;
     Ok(Some(FIRST_STAGE))
 }
 

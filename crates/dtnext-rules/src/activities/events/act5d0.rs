@@ -101,7 +101,7 @@ pub(crate) fn seed_stage_entries(
         }
         if let Some(stage) = battle::resolve_stage_at(package, id, now) {
             if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                battle::write_stage_entry(state, id, &battle::default_stage_state(id))?;
+                state.seed_dungeon_stage(id)?;
             }
         }
     }

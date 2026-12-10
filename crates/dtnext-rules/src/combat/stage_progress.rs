@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
-use serde_json::{json, Value};
+use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
+use serde_json::Value;
 
 use super::battle::{
     resolve_stage_at, stage_not_open_yet, DUNGEON, STAGES_CONTAINER, STAGE_TABLE,
@@ -256,7 +256,7 @@ pub(crate) fn scan_unlock_chain(
     let Some(dependents) = index.dependents.get(anchor_stage) else {
         return Ok(unlocked);
     };
-    let mut writes: Vec<(String, Value)> = Vec::new();
+    let mut writes = Vec::new();
     for &position in dependents {
         let stage_id = &index.ids[position];
         if stage_id == crate::fifth_anniv::EG6 && !crate::fifth_anniv::hidden_story_open(state) {
@@ -428,22 +428,13 @@ pub(crate) fn scan_unlock_chain(
         if !passed {
             continue;
         }
-        writes.push((
-            stage_id.clone(),
-            json!({
-                "stageId": stage_id,
-                "practiceTimes": 0,
-                "completeTimes": 0,
-                "startTimes": 0,
-                "state": 0,
-                "hasBattleReplay": 0,
-                "noCostCnt": 0,
-            }),
-        ));
+        let mut entry = DungeonStageEntry::new(stage_id);
+        entry.set(DungeonStageField::NoCostCount, 0);
+        writes.push(entry);
         unlocked.push(stage_id.clone());
     }
-    for (stage_id, entry) in writes {
-        state.set_value(&[DUNGEON, "stages", stage_id.as_str()], entry)?;
+    for entry in writes {
+        state.put_dungeon_stage_entry(entry)?;
     }
     Ok(unlocked)
 }

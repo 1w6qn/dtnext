@@ -86,7 +86,7 @@ pub(in crate::activities) fn seed_resolved_stage(
     if resolve(state)
         .is_some_and(|stage| battle::stage_conditions_satisfied(state, &stage.unlock_conditions))
     {
-        state.set_value(&["dungeon", "stages", id], battle::default_stage_state(id))?;
+        state.seed_dungeon_stage(id)?;
     }
     Ok(())
 }

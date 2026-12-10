@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{DungeonStageEntry, DungeonStageField, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::battle::{
-    default_stage_state, GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, STAGES_CONTAINER,
+    GAME_DATA_CLASS, GAME_DATA_TABLE, PLAYER_AP_MAP, STAGES_CONTAINER,
     STAGE_TABLE,
 };
 use crate::char_ops::{
@@ -170,12 +170,13 @@ fn starter_progress(package: &Package) -> Result<(Map<String, Value>, String), R
     let stages = passed
         .into_iter()
         .map(|id| {
-            let mut entry = default_stage_state(&id);
-            entry["state"] = json!(3);
-            entry["completeTimes"] = json!(1);
-            entry["startTimes"] = json!(1);
-            entry["noCostCnt"] = json!(0);
-            (id, entry)
+            let mut entry = DungeonStageEntry::new(&id);
+            entry.set(DungeonStageField::State, 3);
+            entry.set(DungeonStageField::CompleteTimes, 1);
+            entry.set(DungeonStageField::StartTimes, 1);
+            entry.set(DungeonStageField::NoCostCount, 0);
+            let wire = entry.into_wire();
+            (id, wire)
         })
         .collect();
     Ok((stages, progress))

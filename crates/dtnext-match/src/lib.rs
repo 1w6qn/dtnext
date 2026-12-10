@@ -4,11 +4,12 @@
 //! network layer only projects connections and lockstep frames. Completed
 //! outcomes use a durable, at-least-once per-player outbox; player shards own
 //! their authoritative idempotent receipts. This is not a cross-player commit.
-//! Ongoing rooms/lockstep history are not recovered after process restart.
+//! The authority checkpoints live state together with per-player acknowledgments.
 
 pub mod battle;
 pub mod lobby;
 mod outbox;
+pub mod time_codec;
 
 pub use battle::{Battle, BattleStart, Member, Settlement, SCENE_TIME};
 pub use outbox::{Delivery, Preparation, Work};
