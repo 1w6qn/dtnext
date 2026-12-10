@@ -8,8 +8,8 @@
 
 | 后缀 | 原生触发 / 前提 | 主要输入 → 输出及 UI | 证据 / 客户端代码 |
 |---|---|---|---|
-| syncInfo | 进入卫戍协议终端；部分从战斗返回/跨日重刷 | `actId → battleInfo, changed, diyChanged, playerDataDelta`；终端主按钮按对局状态显示开局、重连或结算，棋池用变化标记刷新 | PC 200；`ActAutoChessActivityController._SendSyncInfoRequest/_HandleSyncInfoResponse`，`AutoChessPrepareController._SendSyncInfoRequestFromBattle` |
-| getSceneInfo | 终端有有效在途局，点断线重连；联机放弃也会先取场景票 | `actId, gameId → result, sceneId, address, token`；有效票进入场景连接，返回成功不代表地图已进入首轮 | 原局重连 PC 200；直引：`AutoChessPrepareController.ReconnectBattle` 0x2807b00、`ActAutoChessActivityController._RequestMultiGameGiveUp` 0x2fbc3b0 |
+| syncInfo | 进入卫戍协议终端；部分从战斗返回/跨日重刷 | `actId → battleInfo, changed, diyChanged, playerDataDelta`；有在途局时，终端用 `battleInfo.modeId` 查模式类型并选择「继续模拟」或「断线重连」；棋池用变化标记刷新 | PC 200；`ActAutoChessActivityController._SendSyncInfoRequest/_HandleSyncInfoResponse`。PC 2.8.01 `ActAutoChessEntryViewModel.RefreshPlayerData` 与 `ActAutoChessEntryGameStartPlugin._RefreshButtonStatus` 确认单人入口判定，规程极速也属于单人模式 |
+| getSceneInfo | 终端有有效在途局，点「继续模拟」或「断线重连」；联机放弃也会先取场景票 | `actId, gameId → result, sceneId, address, token`；有效票进入场景连接，返回成功不代表地图已进入首轮 | 原局重连 PC 200；直引：`AutoChessPrepareController.ReconnectBattle` 0x2807b00、`ActAutoChessActivityController._RequestMultiGameGiveUp` 0x2fbc3b0 |
 | quitGame | 终端单人结算流程，或服务端要求场景匹配的终止；不是左上角暂离 | `activityId, gameId → result, battleInfo`；新在途局进入待结算状态，或清空尚未开战的房间；错误 ID 保留原局 | 服务端静态；直引：`ActAutoChessActivityController.OnSingleGameSettle` 0x2fb9290；单人永久放弃的确切路径按版本复核 |
 | setChessPoolDeploy | 棋池调整后保存 | `actId, chessPool → playerDataDelta`；刷新启用的棋池及已选框 | 静态；`AutoChessDeployMainState._SendSaveDeployRequest` |
 | setChessPoolDiyChar | 棋池自定义干员选定后确认 | `actId, diyChessPool → playerDataDelta`；更新自定义槽干员、配置和模型 | 静态；直引：`AutoChessDeployDiyLineupState._SendSetChessPoolDiyCharsRequest` 0x284fac0 |
@@ -47,7 +47,7 @@
 | 战斗连接完成、地图加载好 | 300(全量场景) 后，303(客户端真实轮次敌波) → 302(准备) | `AutoChessDataBridgeMultiPlayer._ReqLoadingReadyUp`；原生 44 条计划已通过，标题离开后进入商店。只看到 HTTP 成功而没进图时优先看此链 |
 | 回合准备 | 307(准备), 315/317/319/321(商店刷新/购买/冻结/升级), 327(移动) → 302/306/354/320/328 等 | `AutoChessDataBridgeMultiPlayer.ReqPrepareReady/ReqShopRefresh/ReqBuyChess/ReqShopFrozen/ReqShopUpgrade/ReqMoveChess`；影响准备按钮、货架、金币、冻结标记和棋盘。PC 规程单人极速第 9 回合（boss_3）：客户端转换函数将作战格 (19,6) 编码为 (4,6)，整备区仍用原索引。服务端仅在现行单人领袖图把有效上行相对格换回绝对格，再执行占格、部署人数等原校验；下发仍用绝对坐标 |
 | 原生普通战斗结束 | 311(回合、漏怪/战报) → 302(下一阶段) | `AutoChessDataBridgeMultiPlayer._ReqSelfBattleFinish`；更新生命、结果和回合，实际原局已通过第 3 回合 |
-| 准备阶段从左上角确认「暂离」 | 372(无业务参数) → 原局存成 paused；当前连接回退场相位 7，不附结算数据；再次进入通过 300 恢复相位 9 | `AutoChessBattleUIController._HandleTabGiveUpDialog` 0x2944890 → `ReqPauseSingleMode` 0xbd8b10 → `AutoChessDataBridgeMultiPlayer.ReqPauseSingleMode` 0xb80d30。原生 `_RegisterStatusTask` 把相位 9 绑定到续局对话，`AutoChessGameMode._RegisterBattleTasks` 把相位 7 绑定到退场任务。修复之前：存档已暂停，但当前界面仍等待并超时。修复后已验证协议及存档不变，原生 UI 退回终端待验 |
+| 准备阶段从左上角确认「暂离」 | 372(无业务参数) → 原局存为 `paused`，当前连接收到 110（退出原因 7）；再次进入收到 300（暂离相位 9） | PC 2.8.01 `AutoChessDataBridgeMultiPlayer.ReqPauseSingleMode` 在发包前标记主动暂离。110 经 `AutoChessBattleServer._HandlePlayerKicked` 0x29e3930 送到 `AutoChessBattleUIController._HandleServerLost` 0x29fb4a0，原因 7 直接退场。此前发送结算相位 7，会进入结算退场流程。原生 UI 退回终端待复测 |
 | 重连时确认恢复 | 374(无业务参数) → 302(同回合准备) | `AutoChessBattleUIController._HandleTabSingleResumeDialog` 0x2945100 → `ReqResumeSingleMode`；隔离端到端验证不重开、不结算、不跳回合 |
 | 局内永久放弃 | 105(放弃) → 302(结算) | `AutoChessBattleUIController._HandleTabGiveUpDialog` 的 `ReqGiveUp` 分支，并非暂离；不要在正在保留的那局用这个验证 |
 
