@@ -3,6 +3,7 @@
 pub(crate) mod battle;
 mod content;
 mod game;
+mod rewards;
 
 pub use battle::{stage_belongs, TRAP_DOMAIN};
 
@@ -13,7 +14,6 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::ext::{ext_get, ext_remove, ext_set};
-use crate::grant::grant_rewards_with_chars;
 use crate::RuleError;
 
 use content::{Activity, Stage, ACTIVITY_TYPE as TYPE};
@@ -274,7 +274,7 @@ fn settle(
     let old_status = stage_status(state, &activity.id, &stage.id);
     let passed = score >= stage.task_required_amount;
     let rewards = if passed && old_status != PASSED {
-        grant_rebuild_rewards(state, package, now, &stage.rewards)?
+        rewards::grant(state, package, now, stage)?
     } else {
         Vec::new()
     };
@@ -294,33 +294,6 @@ fn settle(
         rewards,
         newly_unlocked: None,
     })
-}
-
-fn grant_rebuild_rewards(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    rewards: &[crate::grant::RewardBundle],
-) -> Result<Vec<Value>, RuleError> {
-    use crate::economy::consumable::{self, GrantSource};
-
-    let mut items = Vec::new();
-    for reward in rewards {
-        if reward.id == "randomMaterial_act46side" {
-            // 两期共有同一道具，复用该物品已核实的永久实例期限，不套用活动结束时间。
-            let expiry = crate::shop_items::consumable_expiry(package, reward)
-                .map_err(|_| RuleError::internal("重建应急救援包缺少有效的永久期限定义"))?;
-            consumable::grant(state, &reward.id, reward.count, expiry, GrantSource::Activity)?;
-            items.push(json!({
-                "type": reward.item_type, "id": reward.id, "count": reward.count, "charGet": null,
-            }));
-        } else {
-            let granted =
-                grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
-            items.extend(granted.reward_items);
-        }
-    }
-    Ok(items)
 }
 
 fn encode(value: &impl serde::Serialize) -> Result<Value, RuleError> {
