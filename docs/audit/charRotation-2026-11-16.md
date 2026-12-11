@@ -149,3 +149,10 @@ WAL 新记录保存原始 flag；旧记录缺少 flag 时，按旧规则实际�
 | `29-*` | 四路由方法、鉴权和解析边界 |
 | `30-*`、`31-*`、`32-*` | 幂等、优雅停止、重启及客户端恢复读回 |
 | `33-*`、`34-final-restoration-observation.json` | 原配置恢复、删除临时项、最终状态与差异 |
+
+## 2026-12-11 补查：多套预设随机轮换
+
+2026-12-02 [官方更新公告（PRTS 存档）](https://prts.wiki/w/星星不愿入睡/活动公告) 确认多套界面配置可随机展示。旧版 4 条审计不覆盖此功能。
+
+- `POST /charRotation/setPresetRandom` 使用 `enabled: bool`、`instId: string`，返回 `playerDataDelta`。处理链：`dtnext-net/src/server/handlers/profile.rs` → `dtnext-shard/src/player/account.rs` → `dtnext-rules/src/account/char_rotation.rs::set_preset_random`。
+- V080、HEAD `77ef780d` 产物、本机隔离 HTTP 验了 8 项：开启时不切换已保存的当前预设、同步读回开关、关闭时固定传入预设、再次同步读回、拒绝未知预设。不包含随机频率、候选分布或原生界面操作。
