@@ -1,10 +1,13 @@
-use std::collections::BTreeMap;
-
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{battle, content::Schedule, sync_currency, PlateSlot, ACTIVITY_TYPE};
+use super::{
+    battle,
+    content::{is_first_01, Activity, Plates, Schedule},
+    sync_currency, PlateSlot, ACTIVITY_TYPE,
+};
 use crate::RuleError;
 
 const LOCKED: i64 = 0;
@@ -13,6 +16,11 @@ const COMPLETE: i64 = 2;
 const PUZZLES: &str = "fireworkPuzzleDict";
 const STATUS: &str = "puzzleStatus";
 const HINTS: &str = "solutionList";
+const FIRST_01_BOARD_REV: i64 = 1;
+
+fn board_revision_path<'a>(edition: &'a str, puzzle: &'a str) -> [&'a str; 4] {
+    ["firework", "commissionBoardRevision", edition, puzzle]
+}
 
 pub(super) struct FireworkProgress<'a> {
     state: &'a mut PlayerState,
@@ -36,7 +44,8 @@ impl<'a> FireworkProgress<'a> {
 
     pub fn initialize(
         &mut self,
-        schedules: &BTreeMap<String, Schedule>,
+        package: &Package,
+        activity: &Activity,
         now: i64,
         unlocked: bool,
     ) -> Result<(), RuleError> {
@@ -57,12 +66,26 @@ impl<'a> FireworkProgress<'a> {
             json!(battle::TRUST_BONUS),
         )?;
         sync_currency(self.state, self.edition)?;
-        for (id, schedule) in schedules {
+        for (id, schedule) in &activity.puzzles {
             let status = puzzle_field(self.edition, id, STATUS);
             let puzzle = &status[..5];
             let open = unlocked && schedule.start <= now;
-            if self.state.get(puzzle).is_none_or(|value| value.is_null()) {
+            let existing = self.state.get(puzzle);
+            if existing.as_ref().is_none_or(|value| value.is_null()) {
                 let status = if open { OPEN } else { LOCKED };
+                // 已存在的题行可能用旧版展示过或发过提示，不能补写新版本。
+                if existing.is_none()
+                    && is_first_01(self.edition, id, schedule)
+                    && activity.reward_count == 5
+                    && Plates::load(package)
+                        .is_ok_and(|plates| plates.first_01_board().is_some())
+                {
+                    crate::ext::ext_set_i64(
+                        self.state,
+                        &board_revision_path(self.edition, id),
+                        FIRST_01_BOARD_REV,
+                    )?;
+                }
                 self.state
                     .set_value(puzzle, json!({"puzzleStatus": status, "solutionList": []}))?;
             } else if open && self.state.get_i64(&status).unwrap_or(LOCKED) == LOCKED {
@@ -70,6 +93,12 @@ impl<'a> FireworkProgress<'a> {
             }
         }
         Ok(())
+    }
+
+    pub fn verified_first_01_board(&mut self, puzzle: &str, schedule: &Schedule) -> bool {
+        is_first_01(self.edition, puzzle, schedule)
+            && crate::ext::ext_get_i64(self.state, &board_revision_path(self.edition, puzzle))
+                == Some(FIRST_01_BOARD_REV)
     }
 
     // 2.7.91 从未完成委托的 solutionList 计算已揭示样片；追加时保留原有样片的扩展字段。
