@@ -991,6 +991,8 @@ pub enum UpgradeReject {
     UnknownRoomSlot,
     /// 槽位还没有房间（roomId 为空）。
     NoRoom,
+    /// 在训或待领取的训练室不能进入房间施工状态。
+    TrainingBusy,
     /// 没有升级空间（目标等级钳制后 <= 当前等级）。
     AlreadyMaxLevel { level: i64 },
     /// 正常请求只允许升至下一级，且目标必须在内容包定义的等级内。
@@ -1054,6 +1056,18 @@ pub fn upgrade_room(
         return Ok(UpgradeOutcome {
             upgraded: false,
             reject: Some(UpgradeReject::NoRoom),
+            level: current_level,
+        });
+    }
+    if room_id == "TRAINING"
+        && matches!(
+            state.get_i64(&["building", "rooms", "TRAINING", room_slot_id, "trainee", "state"]),
+            Some(1 | 2)
+        )
+    {
+        return Ok(UpgradeOutcome {
+            upgraded: false,
+            reject: Some(UpgradeReject::TrainingBusy),
             level: current_level,
         });
     }
