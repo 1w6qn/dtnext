@@ -106,6 +106,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
             state.inventory_remove(id)?;
         }
     }
+    crate::business_card::initialize_default(state, package, now)?;
     state.set_i64(PHASE, STARTED)?;
     Ok(())
 }
