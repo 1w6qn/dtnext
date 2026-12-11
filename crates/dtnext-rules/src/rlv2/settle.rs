@@ -15,7 +15,7 @@
 //!
 //! 已知 WEAK（无源处，等阶段 2/3 再修）：
 //! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
-//! - buff.score 上限按真实存档实测常量（rogue_2=22400 / rogue_3=20000 / rogue_1 按 22400）；
+//! - 萨米 buff.score 上限按客户端的内容包公式计算；其他主题保留原实测上限；
 //! - 萨米、界园及黑流树海常规行动按内容包比例累计成长点。
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
@@ -48,13 +48,22 @@ const ZONE_SCORES_ROGUE6: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
 /// 恰好等于 1.2，拼不出抓包的浮点形状，故直接用字面量）。来源未知，WEAK。
 const BUFF_EFFICIENCY: f64 = 1.2000000000000002;
 
-/// buff.score 上限（真实存档实测已触顶值；内容包没有直接字段，WEAK）。
-fn buff_score_cap(theme: &str) -> i64 {
-    match theme {
-        "rogue_2" => 22400,
-        "rogue_3" => 20000,
-        _ => 22400,
+/// 萨米：结算视图用成长点总量乘得分兑换比计算累计上限。
+fn buff_score_cap(pkg: &Package, theme: &str) -> Option<i64> {
+    if theme != "rogue_3" {
+        return Some(22400); // 其他主题保留原实测上限。
     }
+    let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
+    let total = detail.table("DetailConst")?.i64("OuterBuffTokenSum")?;
+    let ratio = detail.table("GameConst")?.i64("GpScoreRatio")?;
+    if total <= 0 || ratio <= 0 {
+        return None;
+    }
+    i32::try_from(total.checked_mul(ratio)?).ok().map(i64::from)
+}
+
+fn advance_buff_score(before: i64, gain: i64, cap: Option<i64>) -> i64 {
+    cap.map_or(before, |cap| before.saturating_add(gain).min(cap))
 }
 
 pub(crate) fn clear_current(state: &mut PlayerState) -> Result<(), RuleError> {
@@ -200,8 +209,10 @@ fn game_settle_inner(
     let point_owned_before = outer_get_i64(&outer, "buff", "pointOwned");
 
     // ---- score ----
+    let growth_score_cap = buff_score_cap(pkg, &theme);
     let mut score = build_score(
         state, pkg, &theme, &mode, mode_grade, &record, success, &current, &outer,
+        growth_score_cap,
     )?;
     let score_i64 = score.get("score").and_then(Value::as_i64).unwrap_or(0);
     let ordinary_rewards = theme != "rogue_5" || mode == "NORMAL";
@@ -226,7 +237,7 @@ fn game_settle_inner(
     } else if theme == "rogue_2" && mode != "NORMAL" {
         buff_score_before
     } else {
-        buff_score_before.saturating_add(score_i64).min(buff_score_cap(&theme))
+        advance_buff_score(buff_score_before, score_i64, growth_score_cap)
     };
     score["accumulation"] = json!([buff_score_before, buff_score_after]);
 
@@ -466,6 +477,7 @@ fn build_score(
     success: i64,
     current: &Value,
     outer: &Value,
+    growth_score_cap: Option<i64>,
 ) -> Result<Value, RuleError> {
     let cnt_zone = record_i64(record, "cntZone");
     let rl06 = theme == "rogue_6";
@@ -556,9 +568,7 @@ fn build_score(
     } else {
         (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64)
     };
-    let accumulation_after = buff_score_before
-        .saturating_add(score)
-        .min(buff_score_cap(theme));
+    let accumulation_after = advance_buff_score(buff_score_before, score, growth_score_cap);
     Ok(json!({
         "detail": detail,
         "scoreFactor": factor_json(factor),
