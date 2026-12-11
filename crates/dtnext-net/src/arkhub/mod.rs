@@ -47,7 +47,6 @@ struct Reconnect {
     expires: Instant,
     session: Session,
     sender: Option<mpsc::Sender<Packet>>,
-    private_room_created: Option<Instant>,
 }
 
 impl Gateway {
@@ -119,16 +118,13 @@ impl Gateway {
         }
         let mut rng = OsRng;
         session.token = format!("{:016x}{:016x}", rng.next_u64(), rng.next_u64());
-        let private_room_created = reconnect
-            .get(uid)
-            .and_then(|entry| entry.private_room_created);
+
         reconnect.insert(
             uid.to_string(),
             Reconnect {
                 session: session.clone(),
                 expires: now + RECONNECT_TTL,
                 sender: None,
-                private_room_created,
             },
         );
         Some(session)
@@ -225,23 +221,6 @@ impl Gateway {
         scene::Room::public(line)
     }
 
-    fn reserve_private_room(&self, uid: &str) -> bool {
-        let Ok(mut sessions) = self.reconnect.lock() else {
-            return false;
-        };
-        let Some(entry) = sessions.get_mut(uid) else {
-            return false;
-        };
-        let now = Instant::now();
-        if entry
-            .private_room_created
-            .is_some_and(|at| now.duration_since(at) < RECONNECT_TTL)
-        {
-            return false;
-        }
-        entry.private_room_created = Some(now);
-        true
-    }
 
     fn connected_hall_session(&self, uid: &str) -> Option<Session> {
         let reconnect = self.reconnect.lock().ok()?;

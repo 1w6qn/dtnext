@@ -16,6 +16,7 @@ pub const HUB: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID];
 pub const PIXEL_BYTES: usize = 24 * 24 * 3;
 pub const PIXEL_PUBLISH_LIMIT: u64 = 50;
 const PHASE_TWO: i64 = 1_787_040_000;
+const PRIVATE_ROOM_COOLDOWN: i64 = 5 * 60;
 const COIN: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID, "coin"];
 const SHOP_COIN: &[&str] = &["tshop", "shop_act1arkhub", "coin"];
 
@@ -84,12 +85,20 @@ pub fn execute(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    if matches!(action, "enterHall" | "profile" | "syncInfo") {
+    if matches!(action, "enterHall" | "profile" | "syncInfo" | "reservePrivateRoom") {
         check_entry(state, package, now, action == "syncInfo")?;
     }
     initialize(state)?;
     let response = match action {
         "syncInfo" | "enterHall" | "getFriendUidList" | "getPixelArt" => json!({}),
+        "reservePrivateRoom" => {
+            let field = hub("protectTs");
+            if state.get_i64(&field).is_some_and(|until| now < until) {
+                return Ok(json!({"reserved": false}));
+            }
+            state.set_i64(&field, now.saturating_add(PRIVATE_ROOM_COOLDOWN))?;
+            return Ok(json!({"reserved": true}));
+        }
         "profile" => json!({
             "nickname": state.get(&["status", "nickName"]).unwrap_or(json!("")),
             "nickNumber": state.get(&["status", "nickNumber"]).unwrap_or(json!("")),

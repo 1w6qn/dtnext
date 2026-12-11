@@ -80,13 +80,9 @@ pub(super) async fn dispatch(
             let request = fields(&frame.body)?;
             let instance = request.num(2).unwrap_or_default();
             let invitation = request.string(3).unwrap_or_default();
-            if request.num(1) == Some(1)
+            let creating_private = request.num(1) == Some(1)
                 && instance == 0
-                && invitation.is_empty()
-                && !context.state.arkhub().reserve_private_room(&session.uid)
-            {
-                return Ok(Some(vec![error_packet(502)]));
-            }
+                && invitation.is_empty();
             let room = match request.num(1).unwrap_or_default() {
                 1 if instance == 0 && invitation.is_empty() => Some(Room {
                     id: OsRng.next_u32() | (1 << 31),
@@ -107,7 +103,7 @@ pub(super) async fn dispatch(
                 _ => None,
             };
             if let Some(room) = room {
-                enter_scene(session, context, HALL_MAP_ID, room, None).await
+                enter_scene(session, context, HALL_MAP_ID, room, None, creating_private).await
             } else {
                 vec![error_packet(SCENE_NOT_FOUND)]
             }
@@ -166,7 +162,7 @@ pub(super) async fn dispatch(
             };
             match target {
                 Some((map, room, reason)) if session.entered => {
-                    enter_scene(session, context, map, room, Some(reason)).await
+                    enter_scene(session, context, map, room, Some(reason), false).await
                 }
                 _ => vec![error_packet(SCENE_NOT_FOUND)],
             }
@@ -299,6 +295,7 @@ async fn enter_scene(
     map: i32,
     mut room: Room,
     leave_reason: Option<u64>,
+    creating_private: bool,
 ) -> Vec<Packet> {
     let Some(profile) = command(context, &session.uid, "profile", json!({"mapId": map})).await
     else {
@@ -340,6 +337,15 @@ async fn enter_scene(
     let body = scene_hello(session, map, &room, position, &brief, &profile, &guide, now);
     if body.as_slice().len() > MAX_FRAME_LEN - HEADER_LEN {
         return vec![error_packet(SERVER_INTERNAL)];
+    }
+    if creating_private {
+        // The shard atomically sets protectTs only after the room response is ready.
+        // Joining existing rooms and reconnecting never consume the creation interval.
+        match command(context, &session.uid, "reservePrivateRoom", json!({})).await {
+            Some(result) if result["reserved"] == true => {}
+            Some(_) => return vec![error_packet(502)],
+            None => return vec![error_packet(SERVER_INTERNAL)],
+        }
     }
     session.map_id = map;
     session.entered = true;
