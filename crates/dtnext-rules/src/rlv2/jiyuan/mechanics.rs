@@ -715,11 +715,41 @@ pub(in crate::rlv2) fn sky_shop_stock(
         refresh_cost - 1,
         None,
     );
+    const HP: &str = "rogue_5_hp";
+    // 只给新生成的易与货位定价。已开过的货架和实扣使用这份报价，不重复套折扣。
+    let shuttle_rates: Vec<_> = if has(current, "rogue_5_relic_explore_8")
+        && detail.table("GameConst").is_some_and(|row| row.str("HpItemId") == Some(HP))
+    {
+        relic_buffs(pkg, THEME, "rogue_5_relic_explore_8")
+            .into_iter()
+            .flatten()
+            .filter(|buff| buff.key == "shop_discount_rarity" && buff.text("id").as_deref() == Some(HP))
+            .filter_map(|buff| {
+                let rate = 1.0 + buff.num("up")?;
+                if rate > 0.0 && rate < 1.0 {
+                    Some((buff.text("rarity")?, rate))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut goods = Vec::new();
     let good = |index: &str, item: &str, price: i64| {
+        let quote = if shuttle_rates.is_empty() {
+            price
+        } else {
+            scrap::row(detail, "Items", item)
+                .and_then(|row| row.i64("Rarity"))
+                .and_then(|rarity| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", rarity))
+                .and_then(|rarity| shuttle_rates.iter().find(|(kind, _)| kind == rarity))
+                .map_or(price, |(_, rate)| (price as f64 * rate).ceil() as i64)
+        };
         json!({
-            "index": index, "itemId": item, "count": 1, "priceId": "rogue_5_hp",
-            "priceCount": price, "origCost": price, "displayPriceChg": false
+            "index": index, "itemId": item, "count": 1, "priceId": HP,
+            "priceCount": quote, "origCost": price, "displayPriceChg": quote != price
         })
     };
     if first {
