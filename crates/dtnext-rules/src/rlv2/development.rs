@@ -37,6 +37,13 @@ fn common(pkg: &Package) -> Option<Record<'_>> {
         .table("CommonDevelopment")
 }
 
+fn jiyuan_development(pkg: &Package) -> Option<Record<'_>> {
+    pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
+        .table("CustomizeData")?
+        .table("Rl05")?
+        .table("CommonDevelopment")
+}
+
 pub(crate) fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<List<'a>> {
     match theme {
         "rogue_1" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
@@ -45,8 +52,7 @@ pub(crate) fn theme_developments<'a>(pkg: &'a Package, theme: &str) -> Option<Li
         "rogue_2" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
             .table("CustomizeData")?.table("Rl02")?.list("Developments"),
         "rogue_3" => sami(pkg)?.list("Developments"),
-        "rogue_5" => pkg.root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")?
-            .table("CustomizeData")?.table("Rl05")?.table("CommonDevelopment")?.list("Developments"),
+        "rogue_5" => jiyuan_development(pkg)?.list("Developments"),
         THEME => developments(pkg),
         _ => None,
     }
@@ -238,6 +244,84 @@ pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -
         .filter(|row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
         .sum()
+}
+
+const JIYUAN_SETTLEMENT_RULE: &str = "rlv2-jiyuan-settlement";
+const JIYUAN_SETTLEMENT_BUNDLED: &[u8] =
+    include_bytes!("../../../../data/rule-data/rlv2-jiyuan-settlement.json");
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JiyuanSettlementRule {
+    content_hashes: Vec<String>,
+    base_percent: std::num::NonZeroU8,
+    difficulty_bonus_percent: u8,
+    #[serde(default, rename = "sources")]
+    _sources: Vec<String>,
+}
+
+struct JiyuanSettlement {
+    rules: JiyuanSettlementRule,
+    difficulty_nodes: Vec<(String, i64)>,
+}
+
+fn load_jiyuan_settlement(pkg: &Package) -> Result<Option<JiyuanSettlement>, String> {
+    let parse = |bytes: &[u8]| {
+        dtnext_json::from_slice::<JiyuanSettlementRule>(bytes).map_err(|error| error.to_string())
+    };
+    let mut rules = parse(JIYUAN_SETTLEMENT_BUNDLED)?;
+    let matches = |rules: &JiyuanSettlementRule| {
+        rules.content_hashes.iter().any(|hash| hash == &pkg.content_hash)
+    };
+    if !matches(&rules) {
+        return Ok(None);
+    }
+    if let Some(bytes) = pkg.rule_data(JIYUAN_SETTLEMENT_RULE) {
+        rules = parse(bytes)?;
+        if !matches(&rules) {
+            return Err("当前内容包未在界园结算覆盖配置中声明".into());
+        }
+    }
+
+    let development = jiyuan_development(pkg).ok_or("缺少古今学识内容")?;
+    let development_nodes = development.list("Developments").ok_or("缺少古今学识节点")?;
+    let difficulties = development.list("DevelopmentsDifficultyNodeInfos")
+        .filter(|list| !list.is_empty()).ok_or("缺少游人背囊难度配置")?;
+    let mut difficulty_nodes = std::collections::BTreeMap::new();
+    for (id, row) in nodes(difficulties) {
+        let grade = row.i64("EnableGrade").filter(|grade| *grade > 0)
+            .ok_or("游人背囊难度阈值无效")?;
+        if row.str("BuffId") != Some(id)
+            || !nodes(development_nodes).any(|(key, node)| key == id && node.i64("NodeType") == Some(3))
+            || difficulty_nodes.insert(id.to_owned(), grade).is_some()
+        {
+            return Err("游人背囊节点与古今学识内容不匹配".into());
+        }
+    }
+    if difficulty_nodes.len() != difficulties.len() {
+        return Err("游人背囊难度配置不完整".into());
+    }
+    Ok(Some(JiyuanSettlement {
+        rules,
+        difficulty_nodes: difficulty_nodes.into_iter().collect(),
+    }))
+}
+
+pub(crate) fn jiyuan_settlement_percent(
+    pkg: &Package, unlocked: Option<&Value>, grade: i64,
+) -> Result<Option<i64>, RuleError> {
+    let rules = pkg.cached_projection(|| load_jiyuan_settlement(pkg));
+    let policy = rules.as_ref().as_ref().map_err(|error| {
+        RuleError::internal(format!("界园常规结算配置无效，已保留对局：{error}"))
+    })?;
+    Ok(policy.as_ref().map(|policy| {
+        let eligible = policy.difficulty_nodes.iter()
+            .filter(|(id, minimum)| grade >= *minimum && buff_unlocked(unlocked, id))
+            .count() as i64;
+        i64::from(policy.rules.base_percent.get())
+            + jiyuan_value(pkg, unlocked, "display_grow_point")
+            + i64::from(policy.rules.difficulty_bonus_percent) * eligible
+    }))
 }
 
 pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
