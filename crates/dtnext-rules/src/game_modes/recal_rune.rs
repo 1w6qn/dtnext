@@ -545,6 +545,7 @@ fn write_pending(
 pub fn battle_finish(
     state: &mut PlayerState,
     tables: &RecalRuneTables,
+    package: Option<&Package>,
     login_time: i64,
     data: Option<&str>,
     now: i64,
@@ -573,9 +574,15 @@ pub fn battle_finish(
             .and_then(|value| value.get("leftHp")),
     );
     let (completed, hp) = (complete_state == COMPLETE_STATE_PASSED, hp);
-    apply_finish(
+    let outcome = apply_finish(
         state, now, &season_id, &stage_id, completed, score, &runes, hp,
-    )
+    )?;
+    if let Some(package) = package.filter(|_| outcome.new_record) {
+        crate::medal_progress::settle_recal_rune_stage_medals(
+            state, package, now, &season_id, &stage_id,
+        )?;
+    }
+    Ok(outcome)
 }
 
 #[allow(clippy::too_many_arguments)]

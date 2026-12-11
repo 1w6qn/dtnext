@@ -2717,10 +2717,10 @@ impl ShardWorker {
 
     fn recal_rune_battle_finish(&mut self, uid: &str, now: i64, data: Option<&str>) -> ShardResult {
         let tables = self.resources.recal_rune.clone();
-        self.commit_user_request_checked(uid, now, OP_RECAL_RUNE_BATTLE_FINISH, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_RECAL_RUNE_BATTLE_FINISH, |player, package| {
             let login_time = dtnext_rules::login_time_of(&mut player.player);
             let outcome = dtnext_rules::recal_rune_battle_finish(
-                &mut player.player, &tables, login_time, data, now,
+                &mut player.player, &tables, package, login_time, data, now,
             )?;
             let part = player.take_delta_part();
             tracing::info!(
