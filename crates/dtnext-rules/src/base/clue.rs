@@ -2037,8 +2037,12 @@ pub fn put_clue_to_the_board(
     Ok(outcome)
 }
 
-/// 自动放置全部可上板线索。
-pub fn put_clue_to_the_board_auto(state: &mut PlayerState) -> Result<BoardOutcome, RuleError> {
+/// 快捷置入只填空槽；同一阵营优先使用到期最早的已持有线索。
+pub fn put_clue_to_the_board_auto(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    now: i64,
+) -> Result<BoardOutcome, RuleError> {
     let mut outcome = BoardOutcome::default();
     let Some((slot_id, old)) = load_meeting(state) else {
         return Ok(outcome);
@@ -2046,20 +2050,27 @@ pub fn put_clue_to_the_board_auto(state: &mut PlayerState) -> Result<BoardOutcom
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
     let mut board = board_of(&room);
-    let mut placed = 0usize;
-    for clue in own.iter_mut() {
-        let Some(ty) = clue.get("type").and_then(Value::as_str) else {
+    for faction in &constants.factions {
+        if board.get(faction).and_then(Value::as_str).is_some_and(|id| !id.is_empty()) {
+            continue;
+        }
+        let Some((_, index)) = own.iter().enumerate().filter_map(|(index, clue)| {
+            if clue.get("type").and_then(Value::as_str) != Some(faction.as_str())
+                || clue.get("id").and_then(Value::as_str).is_none_or(str::is_empty)
+                || clue.get("inUse").and_then(Value::as_i64).unwrap_or(0) != 0
+            {
+                return None;
+            }
+            let expires = clue.get("ts").and_then(Value::as_i64).unwrap_or(i64::MAX);
+            (expires > now).then_some((expires, index))
+        }).min() else {
             continue;
         };
-        let Some(id) = clue.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let (ty, id) = (ty.to_string(), id.to_string());
-        board[&ty] = Value::String(id);
-        clue["inUse"] = json!(1);
-        placed += 1;
+        board[faction] = own[index]["id"].clone();
+        own[index]["inUse"] = json!(1);
+        outcome.count += 1;
     }
-    if placed == 0 {
+    if outcome.count == 0 {
         return Ok(outcome);
     }
     room["ownStock"] = Value::Array(own);
@@ -2067,7 +2078,6 @@ pub fn put_clue_to_the_board_auto(state: &mut PlayerState) -> Result<BoardOutcom
     commit_room(state, &slot_id, &old, &room)?;
     refresh_clue_flag(state, &room)?;
     outcome.changed = true;
-    outcome.count = placed;
     Ok(outcome)
 }
 

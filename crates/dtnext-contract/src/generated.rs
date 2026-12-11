@@ -22727,8 +22727,9 @@ pub mod response {
     }
 
     /// /building/putClueToTheBoardAuto 的响应体（成功状态 202）。
-    pub fn put_clue_to_the_board_auto_body(delta: &[u8]) -> Vec<u8> {
+    pub fn put_clue_to_the_board_auto_body(count: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("count", Part::I64(count)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

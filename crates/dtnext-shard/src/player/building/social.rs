@@ -115,12 +115,12 @@ impl PlayerWorker {
                 })
             }
             ClueOp::PutBoardAuto => {
-                let outcome = dtnext_rules::put_clue_to_the_board_auto(&mut self.player)
+                let outcome = dtnext_rules::put_clue_to_the_board_auto(&mut self.player, clue, now)
                     .map_err(ShardError::from)?;
                 tracing::info!(placed = outcome.count, "putClueToTheBoardAuto");
                 let part = self.take_delta_part();
                 Ok(ShardReply {
-                    bytes: Bytes::from(response::put_clue_to_the_board_auto_body(part.as_bytes())),
+                    bytes: Bytes::from(response::put_clue_to_the_board_auto_body(outcome.count as i64, part.as_bytes())),
                     gzip: false,
                 })
             }
