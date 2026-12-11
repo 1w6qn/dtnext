@@ -1,0 +1,22 @@
+{
+  "policies": [
+    {
+      "contentHashes": [
+        "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3",
+        "37e0b96a97890a47cff5d60ca6c6091baa4d5d7387f3ecaac4788404a5dbe69b",
+        "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf"
+      ],
+      "slots": [
+        {"kind":"stage_passed","id":"main_00-02"},
+        {"kind":"stage_passed","id":"main_00-02"},
+        {"kind":"office_completed_level","level":2},
+        {"kind":"office_completed_level","level":3}
+      ],
+      "sources": [
+        "V078-V080 gamedata_const.NormalRecruitLockedString corroborates the ordered prerequisites; NormalGachaUnlockPrice determines the native slot count only.",
+        "https://prts.wiki/w/公开招募?oldid=430506",
+        "https://prts.wiki/w/办公室"
+      ]
+    }
+  ]
+}

@@ -24,6 +24,8 @@ use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::item::deduct;
 use crate::RuleError;
 
+mod slot_rules;
+
 mod recruit_only;
 pub use recruit_only::{
     has_open_entry as recruit_only_entry_open, refresh as refresh_recruit_only,
@@ -583,10 +585,13 @@ pub fn sync_normal_gacha(
 ) -> Result<bool, RuleError> {
     let mut changed = false;
     if let Some(package) = package {
-        let unlocked: Vec<_> = (0..MAX_RECRUIT_SLOTS)
-            .filter(|&id| {
-                matches!(read_slot_i64(state, id, "state"), None | Some(0))
-                    && check_recruit_slot_unlock(state, id).is_ok()
+        let rules = slot_rules::rules(package);
+        let unlocked: Vec<_> = rules.slots.iter().enumerate()
+            .filter_map(|(index, gate)| {
+                let id = i64::try_from(index).ok()?;
+                (matches!(read_slot_i64(state, id, "state"), None | Some(0))
+                    && check_recruit_slot_unlock(state, package, gate, id).is_ok())
+                    .then_some(id)
             })
             .collect();
         if !unlocked.is_empty() {
@@ -643,13 +648,6 @@ pub fn cancel_normal_gacha(
     Ok(tags)
 }
 
-/// 招募位上限（内容包 `gamedata_const.normalRecruitLockedString` 恰好 4 条：
-/// 前两条「通关 0-2 后解锁」、后两条「人力办公室 2 / 3 级后解锁」）。
-const MAX_RECRUIT_SLOTS: i64 = 4;
-/// 解锁前两个招募位所需的通关关卡（0-2）。
-const RECRUIT_UNLOCK_STAGE: &str = "main_00-02";
-/// 解锁第 3 / 第 4 个招募位所需的办公室（HIRE）等级。
-const RECRUIT_SLOT_HIRE_LEVEL: [i64; 2] = [2, 3];
 
 fn completed_hire_slot_level(slot: &Value) -> i64 {
     if slot.get("roomId").and_then(Value::as_str) != Some("HIRE") {
@@ -673,9 +671,8 @@ fn hire_room_level(state: &mut PlayerState) -> i64 {
 
 /// 购买招募位（把槽位置为空闲；越界或未满足解锁条件 400）。
 ///
-/// 解锁条件来自内容包 `gamedata_const.normalRecruitLockedString`（4 条，与 4 个招募位一一对应）：
-/// 前两个招募位要求通关 0-2（`dungeon.stages[main_00-02].state >= 2`），第 3 / 第 4 个分别要求
-/// 人力办公室 2 / 3 级。禁止覆盖招募中或可领取的槽位。
+/// 对应版本的解锁门槛由已核实的规则配置提供，并根据客户端内容表校验。
+/// 禁止覆盖招募中或可领取的槽位。
 pub fn buy_recruit_slot(
     state: &mut PlayerState,
     package: &Package,
@@ -690,7 +687,10 @@ pub fn buy_recruit_slot(
             return Ok(read_slot_tags(state, slot_id));
         }
     }
-    check_recruit_slot_unlock(state, slot_id)?;
+    let rules = slot_rules::rules(package);
+    let gate = usize::try_from(slot_id).ok().and_then(|index| rules.slots.get(index))
+        .ok_or_else(|| RuleError::bad_request(format!("未知招募位: {slot_id}")))?;
+    check_recruit_slot_unlock(state, package, gate, slot_id)?;
     let existing = state
         .object_keys(&["recruit", "normal", "slots"])
         .map(|keys| keys.len() as i64)
@@ -705,29 +705,33 @@ pub fn buy_recruit_slot(
     Ok(tags)
 }
 
-/// 校验招募位是否已解锁（内容包规则：0/1 通关 0-2；2/3 办公室 2/3 级）。
-fn check_recruit_slot_unlock(state: &mut PlayerState, slot_id: i64) -> Result<(), RuleError> {
-    if !(0..MAX_RECRUIT_SLOTS).contains(&slot_id) {
-        return Err(RuleError::bad_request(format!("招募位已达上限: {slot_id}")));
-    }
-    if slot_id < 2 {
-        let cleared = state
-            .get_i64(&["dungeon", "stages", RECRUIT_UNLOCK_STAGE, "state"])
-            .unwrap_or(0)
-            >= 2;
-        if !cleared {
-            return Err(RuleError::bad_request(format!(
-                "通关 0-2 后解锁招募位: {slot_id}"
-            )));
+fn check_recruit_slot_unlock(
+    state: &mut PlayerState,
+    package: &Package,
+    gate: &slot_rules::Gate,
+    slot_id: i64,
+) -> Result<(), RuleError> {
+    match gate {
+        slot_rules::Gate::StagePassed { id } => {
+            if state
+                .get_i64(&["dungeon", "stages", id, "state"])
+                .unwrap_or(0)
+                <= crate::battle::FAIL_STATE
+            {
+                let code = package.record(crate::battle::STAGE_TABLE, crate::battle::STAGES_CONTAINER, id)
+                    .and_then(|stage| stage.str("Code"))
+                    .unwrap_or(id);
+                return Err(RuleError::bad_request(format!("通关 {code} 后解锁招募位: {slot_id}")));
+            }
         }
-        return Ok(());
-    }
-    let need = RECRUIT_SLOT_HIRE_LEVEL[(slot_id - 2) as usize];
-    let level = hire_room_level(state);
-    if level < need {
-        return Err(RuleError::bad_request(format!(
-            "人力办公室 {need} 级后解锁招募位: {slot_id}（当前 {level} 级）"
-        )));
+        slot_rules::Gate::OfficeCompletedLevel { level: need } => {
+            let level = hire_room_level(state);
+            if level < *need {
+                return Err(RuleError::bad_request(format!(
+                    "人力办公室 {need} 级后解锁招募位: {slot_id}（当前 {level} 级）"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -737,7 +741,9 @@ fn check_slot_state(
     slot_id: i64,
     allowed: &[i64],
 ) -> Result<(), RuleError> {
-    if !(0..MAX_RECRUIT_SLOTS).contains(&slot_id) || !slot_exists(state, slot_id) {
+    // Existing slots remain operable even when the resource version changes.
+    // Only adding an empty slot requires a current verified policy.
+    if slot_id < 0 || !slot_exists(state, slot_id) {
         return Err(RuleError::bad_request(format!("招募槽位 {slot_id} 不存在")));
     }
     if !read_slot_i64(state, slot_id, "state").is_some_and(|value| allowed.contains(&value)) {
