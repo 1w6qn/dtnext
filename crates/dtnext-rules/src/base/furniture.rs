@@ -12,7 +12,7 @@
 //! 对齐参考实现 DoctorateTs app/game/excel/building_excel.ts:getFurnitureInfo 与
 //! app/game/modules/building/logic/manufacture.ts:workshopDecomposition。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 use dtnext_data::Package;
@@ -68,9 +68,42 @@ pub struct FurnitureInfo {
 pub struct FurnitureIndex {
     map: HashMap<String, FurnitureInfo>,
     theme_totals: HashMap<String, i64>,
+    comfort_groups: Vec<ComfortGroup>,
+    group_memberships: HashMap<String, Vec<GroupMembership>>,
+}
+
+#[derive(Debug, Clone)]
+struct ComfortGroup {
+    threshold: i64,
+    bonus: i64,
+}
+
+#[derive(Debug, Clone)]
+struct GroupMembership {
+    group: usize,
+    required_copies: i64,
 }
 
 impl FurnitureIndex {
+    /// 同一房间实际摆放的套件得分，与持有主题进度和单件重复计分上限无关。
+    pub(crate) fn room_group_comfort(&self, placed: &BTreeMap<String, i64>) -> i64 {
+        let mut matched = HashMap::<usize, i64>::new();
+        for (id, copies) in placed {
+            for membership in self.group_memberships.get(id).into_iter().flatten() {
+                let count = matched.entry(membership.group).or_default();
+                *count = count.saturating_add((*copies).min(membership.required_copies));
+            }
+        }
+        matched.into_iter().fold(0i64, |sum, (group, count)| {
+            let group = &self.comfort_groups[group];
+            if count >= group.threshold {
+                sum.saturating_add(group.bonus)
+            } else {
+                sum
+            }
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }
@@ -214,6 +247,43 @@ pub fn load_furniture_index(package: &Package) -> FurnitureIndex {
                 byproduct_group,
             },
         );
+    }
+    if let Some(groups) = custom.list("Groups") {
+        for entry in (0..groups.len()).filter_map(|i| groups.table(i)) {
+            let Some(row) = entry.table("Value") else {
+                continue;
+            };
+            let (Some(threshold), Some(bonus), Some(members)) = (
+                row.i64("Count").filter(|count| *count > 0),
+                row.i64("Comfort").filter(|comfort| *comfort > 0),
+                row.list("Furniture"),
+            ) else {
+                continue;
+            };
+            if threshold as u64 > members.len() as u64 {
+                continue;
+            }
+            let mut requirements = BTreeMap::<&str, i64>::new();
+            for id in (0..members.len()).map(|i| members.str(i)) {
+                let Some(id) = id.filter(|id| index.contains(id)) else {
+                    requirements.clear();
+                    break;
+                };
+                *requirements.entry(id).or_default() += 1;
+            }
+            if requirements.is_empty() {
+                continue;
+            }
+            let group = index.comfort_groups.len();
+            index.comfort_groups.push(ComfortGroup { threshold, bonus });
+            for (id, required_copies) in requirements {
+                index
+                    .group_memberships
+                    .entry(id.to_owned())
+                    .or_default()
+                    .push(GroupMembership { group, required_copies });
+            }
+        }
     }
     index
 }
