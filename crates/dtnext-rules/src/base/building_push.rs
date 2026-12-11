@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -53,23 +53,13 @@ fn refresh_music(
         if state.get(&path).and_then(|v| v["unlock"].as_bool()) == Some(true) {
             continue;
         }
-        let (unlocked, group) = match row.str("UnlockType") {
-            Some("Default") => (true, &mut defaults),
-            Some("MainBG") => {
-                let Some(params) = row.list("UnlockParams") else {
-                    continue;
-                };
-                let unlocked = !params.is_empty()
-                    && (0..params.len()).all(|i| {
-                        params.str(i).is_some_and(|bg| {
-                            state
-                                .get_i64(&["background", "bgs", bg, "unlock"])
-                                .is_some_and(|ts| ts > 0 && ts <= now)
-                        })
-                    });
-                (unlocked, &mut backgrounds)
-            }
-            _ => continue,
+        let Some(unlocked) = music_unlock_eligible(state, &row, now) else {
+            continue;
+        };
+        let group = if row.str("UnlockType") == Some("Default") {
+            &mut defaults
+        } else {
+            &mut backgrounds
         };
         state.set_value(
             &path,
@@ -89,6 +79,31 @@ fn refresh_music(
         }
     }
     Ok(())
+}
+
+/// Shared eligibility before the next normal sync updates the persisted music projection.
+pub(crate) fn music_unlock_eligible(
+    state: &mut PlayerState,
+    row: &Record<'_>,
+    now: i64,
+) -> Option<bool> {
+    match row.str("UnlockType")? {
+        "Default" => Some(true),
+        "MainBG" => {
+            let params = row.list("UnlockParams")?;
+            Some(
+                !params.is_empty()
+                    && (0..params.len()).all(|i| {
+                        params.str(i).is_some_and(|bg| {
+                            state
+                                .get_i64(&["background", "bgs", bg, "unlock"])
+                                .is_some_and(|ts| ts > 0 && ts <= now)
+                        })
+                    }),
+            )
+        }
+        _ => None,
+    }
 }
 
 fn refresh_formulas(

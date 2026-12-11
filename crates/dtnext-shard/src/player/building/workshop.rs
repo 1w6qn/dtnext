@@ -133,13 +133,14 @@ impl PlayerWorker {
         })
     }
 
-    /// 模块 #2：/building/changeBGM —— 未知音乐按参考实现回 400（BGM_UNKNOWN，body 来自契约）。
+    /// /building/changeBGM：未知或锁定音乐保持本机原有 400 拒绝响应格式。
     pub(crate) fn change_bgm_response(
         &mut self,
+        now: i64,
         music_id: &str,
         package: Option<&Package>,
     ) -> ShardResult {
-        let outcome = dtnext_rules::change_bgm(&mut self.player, package, music_id)
+        let outcome = dtnext_rules::change_bgm(&mut self.player, package, now, music_id)
             .map_err(ShardError::from)?;
         if let Some(reject) = outcome.reject {
             tracing::warn!(music = music_id, reject = ?reject, "changeBGM rejected");
