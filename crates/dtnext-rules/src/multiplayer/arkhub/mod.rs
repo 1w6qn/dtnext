@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, num::NonZeroU32};
+
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -16,7 +18,6 @@ pub const HUB: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID];
 pub const PIXEL_BYTES: usize = 24 * 24 * 3;
 pub const PIXEL_PUBLISH_LIMIT: u64 = 50;
 const PHASE_TWO: i64 = 1_787_040_000;
-const PRIVATE_ROOM_COOLDOWN: i64 = 5 * 60;
 const COIN: &[&str] = &["activity", "ARK_HUB", ACTIVITY_ID, "coin"];
 const SHOP_COIN: &[&str] = &["tshop", "shop_act1arkhub", "coin"];
 
@@ -39,6 +40,25 @@ pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
         .filter_map(|index| activities.table(index))
         .find(|record| record.str("Key") == Some(ACTIVITY_ID))?
         .table("Value")
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PrivateRoomPolicy {
+    create_cooldown_seconds: NonZeroU32,
+}
+
+fn private_room_cooldown_seconds(package: &Package) -> Result<i64, RuleError> {
+    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/arkhub-private-room.json");
+    let policies = package.cached_projection(|| {
+        let raw = package.rule_data("arkhub-private-room").unwrap_or(AUDITED);
+        dtnext_json::from_slice::<BTreeMap<String, PrivateRoomPolicy>>(raw)
+            .map_err(|err| RuleError::internal(format!("invalid ArkHub private-room rule data: {err}")))
+    });
+    let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
+        .get(ACTIVITY_ID)
+        .ok_or_else(|| RuleError::internal("missing ArkHub private-room policy for this activity"))?;
+    Ok(i64::from(policy.create_cooldown_seconds.get()))
 }
 
 fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
@@ -96,7 +116,9 @@ pub fn execute(
             if state.get_i64(&field).is_some_and(|until| now < until) {
                 return Ok(json!({"reserved": false}));
             }
-            state.set_i64(&field, now.saturating_add(PRIVATE_ROOM_COOLDOWN))?;
+            let package = package.ok_or_else(|| RuleError::internal("ArkHub content package not loaded"))?;
+            let cooldown_seconds = private_room_cooldown_seconds(package)?;
+            state.set_i64(&field, now.saturating_add(cooldown_seconds))?;
             return Ok(json!({"reserved": true}));
         }
         "profile" => json!({
