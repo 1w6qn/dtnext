@@ -182,18 +182,12 @@ pub fn retro_pass_reward(
         }
         if let Some(count) = act9d0::first_coin_count(activity_id, stage) {
             total = total.checked_add(count).ok_or_else(unavailable)?;
+            let furniture =
+                supplemental_furniture(package, activity_id, stage).ok_or_else(unavailable)?;
+            bundles.extend(furniture.into_iter().map(|id| RewardBundle::new(id, 1, "FURN")));
         } else if stage_displays_coin(package, stage, coin) {
             return Err(unavailable());
         }
-        // 四个先常驻后复刻的版本中，活动首通和常驻首通相差这四件家具。
-        let furniture = match (activity_id, stage.as_str()) {
-            ("act10sre", "act18d0_01") => "furni_icu_blackboard_01",
-            ("act10sre", "act18d0_02") => "furni_icu_sampleStorage_01",
-            ("act11sre", "act18d3_01") => "furni_abyssal_decal_01",
-            ("act11sre", "act18d3_03") => "furni_abyssal_floor_01",
-            _ => continue,
-        };
-        bundles.push(RewardBundle::new(furniture, 1, "FURN"));
     }
     if total == 0 {
         return Err(unavailable());
@@ -226,4 +220,50 @@ fn stage_displays_coin(package: &Package, stage: &str, coin: &str) -> bool {
                 .filter_map(|i| rows.table(i))
                 .any(|row| row.i64("DropType") == Some(8) && row.str("Id") == Some(coin))
         })
+}
+
+// The live and archived stage records independently declare their first-clear furniture.
+// As in normal first-clear settlement, one unambiguous furniture card is one item.
+fn first_clear_furniture<'a>(
+    package: &Package,
+    stage: dtnext_data::Record<'a>,
+) -> Option<std::collections::BTreeSet<&'a str>> {
+    let rewards = stage.table("StageDropInfo")?.list("DisplayDetailRewards")?;
+    let mut furniture = std::collections::BTreeSet::new();
+    for i in 0..rewards.len() {
+        let reward = rewards.table(i)?;
+        let drop = package.enum_name(
+            "enum__Torappu_StageDropType",
+            reward.i64("DropType").unwrap_or(0),
+        )?;
+        if !matches!(drop, "ONCE" | "COMPLETE") {
+            continue;
+        }
+        if package.enum_name(crate::item::ITEM_TYPE_ENUM, reward.i64("Type")?)? == "FURN" {
+            let id = reward.str("Id").filter(|id| !id.is_empty())?;
+            if !furniture.insert(id) {
+                return None;
+            }
+        }
+    }
+    Some(furniture)
+}
+
+fn supplemental_furniture<'a>(
+    package: &'a Package,
+    activity_id: &str,
+    stage: &str,
+) -> Option<Vec<&'a str>> {
+    let live = package.record("stage_table", "Stages", stage)?;
+    let live_zone = live.str("ZoneId")?;
+    let edition = act9d0::detail(package, activity_id)?;
+    if !crate::activities::shared::tables::dictionary(edition, "ZoneDescList")
+        .any(|(id, _)| id == live_zone)
+    {
+        return None;
+    }
+    let archived = package.record("retro_table", "StageList", stage)?;
+    let live = first_clear_furniture(package, live)?;
+    let archived = first_clear_furniture(package, archived)?;
+    Some(live.difference(&archived).copied().collect())
 }
