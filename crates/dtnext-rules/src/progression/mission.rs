@@ -131,6 +131,13 @@ pub enum ActivityClaim<'a> {
     Group(&'a str),
 }
 
+/// Ordinary mission-group claim for activities whose package declares the car-racing type.
+pub fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
+    pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
+        .and_then(|activity| pkg.enum_name("enum__Torappu_ActivityType", activity.i64("Type")?))
+        == Some("TYPE_ACT20SIDE")
+}
+
 pub fn confirm_activity_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -154,7 +161,7 @@ pub fn confirm_activity_missions(
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
         id if act19side::is_edition(id) => act19side::confirm_missions(state, pkg, now, id, claim),
-        id if act20side::is_edition(id) => confirm_activity_group(state, pkg, now, id, claim),
+        id if uses_racing_activity_group(pkg, id) => confirm_activity_group(state, pkg, now, id, claim),
         crate::act21side::ORIGINAL | crate::act21side::RERUN => {
             act21side::confirm_siracusano_missions(state, pkg, now, activity_id, claim)
         }
