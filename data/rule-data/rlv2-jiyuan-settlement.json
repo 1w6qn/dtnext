@@ -1,0 +1,14 @@
+{
+  "contentHashes": [
+    "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3",
+    "37e0b96a97890a47cff5d60ca6c6091baa4d5d7387f3ecaac4788404a5dbe69b",
+    "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf"
+  ],
+  "basePercent": 100,
+  "difficultyBonusPercent": 2,
+  "sources": [
+    "https://prts.wiki/w/岁的界园志异?oldid=458419#游园纪念",
+    "https://prts.wiki/w/岁的界园志异?oldid=458419#古今学识",
+    "roguelike_topic_table.CustomizeData.Rl05.CommonDevelopment: 游人背囊三个节点的 RawDesc 分别标记 +2%；难度阈值和普通成长项是原生结构化字段，不在此重复。"
+  ]
+}

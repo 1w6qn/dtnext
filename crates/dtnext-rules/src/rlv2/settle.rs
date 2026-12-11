@@ -565,6 +565,13 @@ fn build_score(
     } else if theme == "rogue_2" {
         let percent = crate::rlv2::caerula::progress::sample_efficiency(pkg, outer);
         (percent as f64 / 100.0, score.saturating_mul(percent) / 100)
+    } else if theme == "rogue_5" && mode == "NORMAL" {
+        match crate::rlv2::development::jiyuan_settlement_percent(
+            pkg, outer.pointer("/buff/unlocked"), mode_grade,
+        )? {
+            Some(percent) => (percent as f64 / 100.0, score.saturating_mul(percent) / 100),
+            None => (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64),
+        }
     } else {
         (BUFF_EFFICIENCY, (score as f64 * BUFF_EFFICIENCY).floor() as i64)
     };
