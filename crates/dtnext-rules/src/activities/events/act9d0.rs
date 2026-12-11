@@ -249,15 +249,24 @@ pub(crate) fn record_participation(
     stage: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    if edition_for_stage(package, stage, now).is_some()
+    let active_retro = if edition_for_stage(package, stage, now).is_some()
         || crate::default_activity::stage_open(package, stage, now) == Some(true)
     {
-        if let Some(retro_id) = linked_retro(package, stage) {
-            state.set_value(
-                &["dnExt", "act9d0", "participated", retro_id],
-                Value::Bool(true),
-            )?;
-        }
+        linked_retro(package, stage)
+    } else if crate::act42side::stage_belongs(stage)
+        && crate::act42side::content::edition_at(package, now, false).is_some()
+        && crate::act42side::economy::stage_open(package, stage, now) == Some(true)
+    {
+        // 众生行记不是 TYPE_ACT9D0，但有效活动关卡的完成同样应继承到常驻别传。
+        linked_retro(package, stage).filter(|&id| id == crate::act42side::economy::RETRO)
+    } else {
+        None
+    };
+    if let Some(retro_id) = active_retro {
+        state.set_value(
+            &["dnExt", "act9d0", "participated", retro_id],
+            Value::Bool(true),
+        )?;
     }
     Ok(())
 }
