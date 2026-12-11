@@ -294,7 +294,7 @@ pub(super) fn team_status(room: &Room, viewer: &str) -> io::Result<Frame> {
     let members = room.members.iter().collect::<Vec<_>>();
     out.write_list2(&members, |out, (uid, member)| {
         if verify2 { write_verify2_member(out, uid, member, room) }
-        else { write_member(out, uid, member, room) }
+        else { write_member(out, uid, member, room, room.member_state_for(viewer, uid, member)) }
     })?;
     write_scene_ticket(&mut out, room, viewer)?;
     let turn = room.turn.as_deref().unwrap_or_default();
@@ -312,7 +312,9 @@ pub(super) fn team_status(room: &Room, viewer: &str) -> io::Result<Frame> {
     Ok(frame(612, out))
 }
 
-fn write_member(out: &mut Writer, uid: &str, member: &Member, room: &Room) -> io::Result<()> {
+fn write_member(
+    out: &mut Writer, uid: &str, member: &Member, room: &Room, state: u8,
+) -> io::Result<()> {
     let profile = &member.profile;
     out.write_string2(uid)?
         .write_i8(member.position)
@@ -340,7 +342,7 @@ fn write_member(out: &mut Writer, uid: &str, member: &Member, room: &Room) -> io
     out.write_bool(room.mentor_uid == uid)
         .write_i32(number_field(profile, "level"))
         .write_bool(member.likes)
-        .write_u8(member.state)
+        .write_u8(state)
         .write_bool(member.seat.is_none())
         .write_bool(true);
     out.write_list2(&member.prefer, write_basic_card)?

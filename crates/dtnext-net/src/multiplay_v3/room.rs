@@ -513,6 +513,15 @@ impl Room {
         }
     }
 
+    pub(super) fn member_state_for(&self, viewer: &str, uid: &str, member: &Member) -> u8 {
+        // The match result page lights up when it sees its partner as STAGE_NOTREADY.
+        // Keep the viewer itself in IN_SETTLE until the room advances.
+        if self.matching && self.phase == END && uid != viewer && self.continued.contains(uid) {
+            return 0;
+        }
+        member.state
+    }
+
     fn status(&self) -> io::Result<()> {
         for (uid, member) in &self.members {
             if member.seat.is_some() {
@@ -940,8 +949,11 @@ impl Room {
                 }
             }
             Message::Continue if self.phase == END && self.both_online() => {
-                self.continued.insert(uid.to_owned());
+                let first = self.continued.insert(uid.to_owned());
                 self.try_continue(now);
+                if first && self.matching && self.phase == END {
+                    self.status()?;
+                }
                 return Ok(());
             }
             _ => return Ok(()),
