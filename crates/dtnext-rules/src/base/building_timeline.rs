@@ -6,7 +6,7 @@ use anyhow::Result;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::{accrue_manufacture, next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormula, TradingConstants};
+use crate::{next_daily_boundary, BuildingConstants, ClueConstants, ManufactFormula, TradingConstants};
 
 mod activation;
 pub use activation::{CURRENT_VERSION, BUILDING_ELAPSED_CONTROL_STATIC_SKILL_SCOPE, BUILDING_ELAPSED_CONTROL_FACTION_ROSTER, BUILDING_ELAPSED_SKILL_DATA_FIXES};
@@ -233,21 +233,18 @@ pub fn tick_manufacture(
     if player.get_i64(&slot_field(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(None);
     }
-    let Some(formula_id) = player.get_str(&slot_field(slot_id, "formulaId")) else {
-        return Ok(None);
-    };
-    let Some(formula) = formulas.get(&formula_id) else {
+    let Some(formula) = crate::manufacture::formula_for(player, formulas, slot_id)? else {
         return Ok(None);
     };
     let last_update = player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
-    let accrual = accrue_manufacture(player, formulas, slot_id, ts)?;
+    let accrual = crate::manufacture::accrue_manufacture_with(player, &formula, slot_id, ts)?;
     // accrue_manufacture 在做了推进时一定会刷新 lastUpdateTime。
     let changed = last_update != player.get_i64(&slot_field(slot_id, "lastUpdateTime"));
     let remain = player
         .get_i64(&slot_field(slot_id, "remainSolutionCnt"))
         .unwrap_or(accrual.remain_solution_cnt);
     let has_space =
-        crate::manufacture::warehouse_available(player, formula, slot_id, ts) != Some(0);
+        crate::manufacture::warehouse_available(player, &formula, slot_id, ts) != Some(0);
     let next = if remain > 0 && has_space {
         let process_point = player
             .get_f64(&slot_field(slot_id, "processPoint"))

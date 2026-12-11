@@ -1486,7 +1486,8 @@ pub fn demolish_empty_room(
     let path = ["building", "rooms", room.as_str(), id];
     let contents = state.get(&path).unwrap_or_default();
     if (room == "MANUFACTURE" && (
-        contents["remainSolutionCnt"].as_i64().unwrap_or(0) > 0
+        super::manufacture::has_manufacture_reservation(state, id)
+        || contents["remainSolutionCnt"].as_i64().unwrap_or(0) > 0
         || contents["outputSolutionCnt"].as_i64().unwrap_or(0) > 0
         || contents["formulaId"].as_str().is_some_and(|s| !s.is_empty())
     )) || (room == "TRADING" && (
