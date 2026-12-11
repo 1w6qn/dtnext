@@ -541,8 +541,19 @@ fn apply_finish(
         entry["state"] = json!(1);
         if score > old_record {
             entry["record"] = json!(score);
-            entry["runes"] = json!(runes);
             new_record = true;
+        }
+        // The saved runes field is the client's passedRunes history for this stage.
+        // The finish response still returns only the run's current selection.
+        let passed = &mut entry["runes"];
+        if !passed.is_array() {
+            *passed = json!([]);
+        }
+        let passed = passed.as_array_mut().expect("passed runes array");
+        for rune in runes {
+            if !passed.iter().any(|id| id.as_str() == Some(rune.as_str())) {
+                passed.push(json!(rune));
+            }
         }
     }
     store_root(state, &root)?;
