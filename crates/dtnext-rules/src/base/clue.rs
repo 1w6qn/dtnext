@@ -1754,13 +1754,34 @@ fn validate_clue_gift(constants: &ClueConstants, gift: &Value, now: i64) -> Resu
     Ok(())
 }
 
-/// 自动派发选择库存顺序中的第一张有效线索；不写状态、不补活过期／缺 ts 线索。
+/// 旧服务端会把领取的外来线索移到 ownStock。只用本地投递回执、
+/// 稳定事件 ID 与发送/接收归属共同证明它确实是他人投递的线索。
+fn proven_received_clue(state: &mut PlayerState, clue: &Value, recipient: &str) -> bool {
+    let Some(id) = clue.get("id").and_then(Value::as_str) else {
+        return false;
+    };
+    let mut parts = id.splitn(4, ':');
+    let (Some("clue"), Some(sender), Some(target), Some(source_id)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    target == recipient
+        && sender != recipient
+        && !source_id.is_empty()
+        && sender.parse::<i32>().is_ok_and(|uid| uid > 0)
+        && clue.get("uid").and_then(clue_uid).as_deref() == Some(sender)
+        && ext_get_i64(state, &["socialReceipts", id]).is_some_and(|sent| sent > 0)
+}
+
+/// 自动派发选择库存顺序中的第一张可转赠自有线索，不重置有效期或改库存。
 pub fn first_giftable_clue_id(state: &mut PlayerState, now: i64) -> Option<String> {
+    let uid = state.get(&["status", "uid"]).as_ref().and_then(clue_uid)?;
     let (_, room) = load_meeting(state)?;
     room.get("ownStock")?
         .as_array()?
         .iter()
-        .find(|clue| giftable_clue(clue, now))?
+        .find(|clue| giftable_clue(clue, now) && !proven_received_clue(state, clue, &uid))?
         .get("id")?
         .as_str()
         .map(str::to_string)
@@ -1796,6 +1817,9 @@ pub fn prepare_clue_gift(
         .ok_or_else(|| RuleError::bad_request("自有线索库存不存在"))?;
     let index = find_clue(&own, clue_id).ok_or_else(|| RuleError::bad_request("自有线索不存在"))?;
     validate_clue_gift(constants, &own[index], now)?;
+    if proven_received_clue(state, &own[index], &source_uid) {
+        return Err(RuleError::bad_request("好友赠送的线索不能再次赠送"));
+    }
     let mut gift = own.remove(index);
     gift["ts"] = json!(now.saturating_add(constants.expiry_seconds()));
     let mut room = old.clone();
