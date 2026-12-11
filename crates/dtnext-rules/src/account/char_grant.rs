@@ -198,6 +198,28 @@ pub fn grant_char(
     char_id: &str,
     from: &str,
 ) -> Result<CharGetOutcome, RuleError> {
+    grant_char_inner(state, package, now, char_id, from == "CLASSIC", false)
+}
+
+/// 中坚甄选商店的招聘合同按兑换渠道归属；重复发信物，不消耗信物或直接加潜能。
+pub(crate) fn grant_festival_shop_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+    classic: bool,
+) -> Result<CharGetOutcome, RuleError> {
+    grant_char_inner(state, package, now, char_id, classic, true)
+}
+
+fn grant_char_inner(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+    classic: bool,
+    festival_contract: bool,
+) -> Result<CharGetOutcome, RuleError> {
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
@@ -205,7 +227,6 @@ pub fn grant_char(
     let max_potential = record
         .i64("MaxPotentialLevel")
         .unwrap_or(DEFAULT_MAX_POTENTIAL);
-    let classic = from == "CLASSIC";
 
     let dex_inst = state
         .get_i64(&["dexNav", "character", char_id, "charInstId"])
@@ -260,41 +281,63 @@ pub fn grant_char(
             .unwrap_or(0)
             + 1;
         state.set_i64(&["dexNav", "character", char_id, "count"], count)?;
-        if classic {
-            let classic_count = state
+        let mut classic_count = if classic || festival_contract {
+            state
                 .get_i64(&["dexNav", "character", char_id, "classicCount"])
                 .unwrap_or(0)
-                + 1;
+        } else {
+            0
+        };
+        if classic {
+            classic_count += 1;
             state.set_i64(
                 &["dexNav", "character", char_id, "classicCount"],
                 classic_count,
             )?;
         }
-        // 潜能道具（每个重复干员发 1 张）。
-        if let Some(potent_item) = record.str("PotentialItemId").filter(|id| !id.is_empty()) {
+        let potential_field = if festival_contract && classic {
+            "ClassicPotentialItemId"
+        } else {
+            "PotentialItemId"
+        };
+        // 在不同渠道首次取得已拥有干员仍发该渠道的信物；不创建第二个实例。
+        if let Some(potent_item) = record.str(potential_field).filter(|id| !id.is_empty()) {
             let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_string());
             push_grant(state, package, now, &mut items, potent_item, 1, &ty)?;
+        } else if festival_contract {
+            return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
         }
-        let current_rank = char_object(state, inst_id)
-            .as_ref()
-            .and_then(|char| char_i64(char, "potentialRank"))
-            .unwrap_or(0);
-        if current_rank < max_potential {
-            let next = current_rank + 1;
-            potent = Some(CharPotent {
-                delta: 1,
-                now: next,
-            });
-            set_char_value(state, inst_id, "potentialRank", json!(next))?;
+        if !festival_contract {
+            let current_rank = char_object(state, inst_id)
+                .as_ref()
+                .and_then(|char| char_i64(char, "potentialRank"))
+                .unwrap_or(0);
+            if current_rank < max_potential {
+                let next = current_rank + 1;
+                potent = Some(CharPotent {
+                    delta: 1,
+                    now: next,
+                });
+                set_char_value(state, inst_id, "potentialRank", json!(next))?;
+            }
         }
-        let mul: f64 = if count > 6 { 1.5 } else { 1.0 };
+        let standard_count = if festival_contract {
+            count.saturating_sub(classic_count)
+        } else {
+            count
+        };
+        let mul = if standard_count > 6 { 1.5_f64 } else { 1.0_f64 };
         if classic {
-            let tickets = match rarity {
-                5 => 100,
-                4 => 50,
-                3 => 5,
-                2 => 1,
-                _ => 0,
+            let tickets = if festival_contract && classic_count == 1 {
+                10
+            } else {
+                match rarity {
+                    5 => 100,
+                    4 => 50,
+                    3 => 5,
+                    2 => 1,
+                    _ => 0,
+                }
             };
             push_grant(
                 state,
@@ -305,6 +348,8 @@ pub fn grant_char(
                 tickets,
                 CLASSIC_TICKET_TYPE,
             )?;
+        } else if festival_contract && standard_count == 1 {
+            push_grant(state, package, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
         } else {
             match rarity {
                 5 => push_grant(

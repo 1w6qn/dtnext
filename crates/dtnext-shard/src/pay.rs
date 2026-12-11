@@ -444,6 +444,7 @@ impl ShardWorker {
         let purchase = dtnext_rules::BuyOutcome {
             accepted: true,
             items: outcome.items,
+            selected_char: None,
             skin_id: None,
         };
         Ok((purchase, part))
