@@ -154,6 +154,7 @@ pub fn confirm_activity_missions(
             act11d0::confirm_wolumonde_missions(state, pkg, now, activity_id, claim)
         }
         id if act19side::is_edition(id) => act19side::confirm_missions(state, pkg, now, id, claim),
+        id if act20side::is_edition(id) => confirm_activity_group(state, pkg, now, id, claim),
         crate::act21side::ORIGINAL | crate::act21side::RERUN => {
             act21side::confirm_siracusano_missions(state, pkg, now, activity_id, claim)
         }
