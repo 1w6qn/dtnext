@@ -210,8 +210,18 @@ impl PlayerWorker {
         boards: &[dtnext_rules::MedalBoardChoice],
         package: Option<&Package>,
     ) -> ShardResult {
+        let previous = self.player.version();
         dtnext_rules::set_card_show_medals(&mut self.player, package, boards)?;
-        let part = self.take_delta_part();
+        let view = (self.player.version() != previous)
+            .then(|| self.own_medal_boards_wire_view())
+            .flatten();
+        let part = if let Some(mut view) = view {
+            let part = view.take_delta_fields(&[]);
+            self.player.clear_dirty();
+            part
+        } else {
+            self.take_delta_part()
+        };
         Ok(ShardReply {
             bytes: Bytes::from(response::set_card_show_medal_body(part.as_bytes())),
             gzip: false,

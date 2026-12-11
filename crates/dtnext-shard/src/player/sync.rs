@@ -26,7 +26,11 @@ impl PlayerWorker {
         body.extend_from_slice(b"{\"result\":0,\"ts\":");
         body.extend_from_slice(ts.to_string().as_bytes());
         body.extend_from_slice(b",\"user\":");
-        self.player.write_user_into(&mut body);
+        if let Some(mut view) = self.own_medal_boards_wire_view() {
+            view.write_user_into(&mut body);
+        } else {
+            self.player.write_user_into(&mut body);
+        }
         if let Some(push) = push {
             body.extend_from_slice(b",\"pushMessage\":");
             body.extend_from_slice(push);
