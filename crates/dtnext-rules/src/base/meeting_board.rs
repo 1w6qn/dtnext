@@ -391,6 +391,10 @@ pub fn start_info_share_session(
     let deadline = now.saturating_add(duration);
     crate::accrue::accrue_char_ap(state, now)?;
     state.set_value(&["building", "rooms", "MEETING", &slot, "ownStock"], Value::Array(remaining))?;
+    // 原生递归合并 modified，空对象不会移除旧键；逐项同步实际消耗前的板。
+    for faction in board.keys() {
+        state.remove_value_with_delta(&["building", "rooms", "MEETING", &slot, "board", faction])?;
+    }
     state.set_value(&["building", "rooms", "MEETING", &slot, "board"], json!({}))?;
     state.set_value(&["building", "rooms", "MEETING", &slot, "visitedUser"], json!([]))?;
     state.set_value(&["building", "rooms", "MEETING", &slot, "infoShare"], json!({"ts":deadline,"reward":0}))?;
