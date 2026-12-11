@@ -16,6 +16,12 @@ use dtnext_state::PlayerState;
 
 use crate::RuleError;
 
+mod reservation;
+
+pub(crate) fn has_manufacture_reservation(state: &mut PlayerState, slot: &str) -> bool {
+    reservation::exists(state, slot)
+}
+
 /// 制造配方所在表与容器字段（manifest 里的字段名）。
 pub const BUILDING_TABLE: &str = "building_data";
 pub const MANUFACT_FORMULAS_FIELD: &str = "ManufactFormulas";
@@ -55,7 +61,8 @@ pub fn manufact_capacity(package: &Package, level: i64) -> Option<i64> {
 }
 
 /// 配方的一条材料/金币成本。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ManufactCost {
     pub id: String,
     /// ItemType 枚举名（MATERIAL / GOLD / ...）。
@@ -291,7 +298,7 @@ pub fn accrue_manufacture(
     if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(ManufactureAccrual::default());
     }
-    let Some(formula) = formula_for(state, formulas, slot_id) else {
+    let Some(formula) = formula_for(state, formulas, slot_id)? else {
         return Ok(ManufactureAccrual::default());
     };
     accrue_manufacture_with(state, &formula, slot_id, ts)
@@ -368,6 +375,7 @@ pub fn accrue_manufacture_with(
         serde_json::Value::from(process_point),
     )?;
     if produced > 0 {
+        reservation::mark_ready(state, slot_id, produced)?;
         state.set_i64(&path(slot_id, "remainSolutionCnt"), remain_solution_cnt)?;
         state.set_i64(&path(slot_id, "outputSolutionCnt"), output_solution_cnt)?;
     }
@@ -485,16 +493,17 @@ fn set_process_point(state: &mut PlayerState, slot_id: &str, value: f64) -> Resu
 }
 
 /// 取房间当前配方（克隆一份，避免与 state 的可变借用冲突）。
-fn formula_for(
+pub(crate) fn formula_for(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
     slot_id: &str,
-) -> Option<ManufactFormula> {
-    let formula_id = get_str(state, slot_id, "formulaId")?;
-    if formula_id.is_empty() {
-        return None;
+) -> Result<Option<ManufactFormula>, RuleError> {
+    if let Some(reservation) = reservation::read(state, slot_id)? {
+        return Ok(Some(reservation.formula()));
     }
-    formulas.get(&formula_id).cloned()
+    Ok(get_str(state, slot_id, "formulaId")
+        .filter(|id| !id.is_empty())
+        .and_then(|id| formulas.get(&id).cloned()))
 }
 
 /// 制造站结算：把 outputSolutionCnt 换成物品入包、扣材料/金币，然后重置房间状态。
@@ -541,6 +550,30 @@ pub fn settle_manufacture(
     Ok(out)
 }
 
+fn merged_costs(costs: impl IntoIterator<Item = ManufactCost>) -> Result<Vec<ManufactCost>, RuleError> {
+    let mut merged: Vec<ManufactCost> = Vec::new();
+    for cost in costs.into_iter().filter(|cost| cost.count > 0) {
+        // 所有 GOLD 行共用 status.gold，其余成本按 inventory 物品合并。
+        let previous =
+            merged
+                .iter_mut()
+                .find(|previous| match (previous.ty.as_str(), cost.ty.as_str()) {
+                    ("GOLD", "GOLD") => true,
+                    ("GOLD", _) | (_, "GOLD") => false,
+                    _ => previous.id == cost.id,
+                });
+        if let Some(previous) = previous {
+            previous.count = previous
+                .count
+                .checked_add(cost.count)
+                .ok_or_else(|| RuleError::internal("制造配方成本溢出"))?;
+        } else {
+            merged.push(cost);
+        }
+    }
+    Ok(merged)
+}
+
 fn collect_room(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -555,37 +588,21 @@ fn collect_room(
     if harvested <= 0 {
         return Ok(harvested);
     }
-    let Some(formula) = formula_for(state, formulas, slot_id) else {
+    let Some(formula) = formula_for(state, formulas, slot_id)? else {
         return Ok(harvested);
     };
-    let mut costs: Vec<ManufactCost> = Vec::new();
-    for cost in formula.costs.into_iter().filter(|cost| cost.count > 0) {
-        // 所有 GOLD 行共用 status.gold，其余成本按 inventory 物品合并。
-        let previous =
-            costs
-                .iter_mut()
-                .find(|previous| match (previous.ty.as_str(), cost.ty.as_str()) {
-                    ("GOLD", "GOLD") => true,
-                    ("GOLD", _) | (_, "GOLD") => false,
-                    _ => previous.id == cost.id,
-                });
-        if let Some(previous) = previous {
-            previous.count = previous
-                .count
-                .checked_add(cost.count)
-                .ok_or_else(|| RuleError::internal("制造配方成本溢出"))?;
-        } else {
-            costs.push(cost);
-        }
-    }
+    let mut costs = merged_costs(formula.costs)?;
+    let mut prepaid = reservation::read(state, slot_id)?;
     let mut batches = harvested;
-    for cost in &costs {
-        let available = if cost.ty == "GOLD" {
-            gold_of(state)
-        } else {
-            state.inventory_count(&cost.id)
-        };
-        batches = batches.min(available.max(0) / cost.count);
+    if prepaid.is_none() {
+        for cost in &costs {
+            let available = if cost.ty == "GOLD" {
+                gold_of(state)
+            } else {
+                state.inventory_count(&cost.id)
+            };
+            batches = batches.min(available.max(0) / cost.count);
+        }
     }
     let count = formula
         .count
@@ -593,12 +610,16 @@ fn collect_room(
         .checked_mul(batches)
         .ok_or_else(|| RuleError::internal("制造产出数量溢出"))?;
     for cost in &mut costs {
-        cost.count *= batches;
+        cost.count = cost.count.checked_mul(batches)
+            .ok_or_else(|| RuleError::internal("制造消耗数量溢出"))?;
     }
-    let product_input = costs
-        .iter()
-        .find(|cost| cost.ty != "GOLD" && cost.id == formula.item_id)
-        .map_or(0, |cost| cost.count);
+    let product_input = if prepaid.is_some() {
+        0
+    } else {
+        costs.iter()
+            .find(|cost| cost.ty != "GOLD" && cost.id == formula.item_id)
+            .map_or(0, |cost| cost.count)
+    };
     state
         .inventory_count(&formula.item_id)
         .checked_sub(product_input)
@@ -615,12 +636,20 @@ fn collect_room(
         set_field(state, slot_id, "remainSolutionCnt", remain)?;
     }
     if batches > 0 {
-        for cost in &costs {
-            if cost.ty == "GOLD" {
-                let balance = gold_of(state) - cost.count;
-                state.wallet_set(dtnext_state::WalletCurrency::Gold, balance)?;
-            } else {
-                state.inventory_add(&cost.id, -cost.count)?;
+        if let Some(entry) = prepaid.as_mut() {
+            // The output was already paid for when booked. This action only claims it.
+            entry.ready = 0;
+            reservation::write(state, slot_id, entry)?;
+            set_field(state, slot_id, "outputSolutionCnt", 0)?;
+        } else {
+            // Markerless in-flight plans retain their previous, deferred accounting.
+            for cost in &costs {
+                if cost.ty == "GOLD" {
+                    let balance = gold_of(state) - cost.count;
+                    state.wallet_set(dtnext_state::WalletCurrency::Gold, balance)?;
+                } else {
+                    state.inventory_add(&cost.id, -cost.count)?;
+                }
             }
         }
         let speed = 1.0
@@ -662,7 +691,7 @@ fn reset_room_after_settle(
     let restocked = harvested > 0
         && supplement > 0
         && remain < input_capacity
-        && formula_for(state, formulas, slot_id)
+        && formula_for(state, formulas, slot_id)?
             .is_some_and(|formula| formula.costs.iter().all(|cost| cost.count <= 0));
     if restocked {
         set_field(state, slot_id, "remainSolutionCnt", input_capacity)?;
@@ -685,6 +714,9 @@ fn reset_room_after_settle(
     set_field(state, slot_id, "remainSolutionCnt", 0)?;
     set_field(state, slot_id, "outputSolutionCnt", 0)?;
     set_process_point(state, slot_id, 0.0)?;
+    if reservation::exists(state, slot_id) {
+        reservation::clear(state, slot_id)?;
+    }
     Ok(false)
 }
 
@@ -711,26 +743,74 @@ pub fn change_manufacture_solution(
     input_capacity: i64,
     ts: i64,
 ) -> Result<ChangeSolutionOutcome, RuleError> {
+    // Even without a building clock, a rejected change may not publish its
+    // attempted harvest, refund, or advancement.
+    let mut staged = state.fork();
+    let outcome = change_manufacture_plan(
+        &mut staged, package, formulas, room_slot_id, target_formula_id, solution_count,
+        input_capacity, ts,
+    )?;
+    if outcome.accepted {
+        *state = staged;
+    }
+    Ok(outcome)
+}
+
+fn change_manufacture_plan(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    formulas: &HashMap<String, ManufactFormula>,
+    room_slot_id: &str,
+    target_formula_id: &str,
+    solution_count: i64,
+    input_capacity: i64,
+    ts: i64,
+) -> Result<ChangeSolutionOutcome, RuleError> {
     let mut out = ChangeSolutionOutcome::default();
-    if state.get(&path(room_slot_id, "state")).is_none() {
+    if state.get(&path(room_slot_id, "state")).is_none()
+        || state.get_str(&["building", "roomSlots", room_slot_id, "roomId"]).as_deref() != Some("MANUFACTURE")
+    {
         return Ok(out);
     }
     out.found = true;
     let cancel = target_formula_id.is_empty() && solution_count == 0;
-    if !cancel {
-        let Some(target) = formulas.get(target_formula_id) else {
-            return Ok(out);
+    let count = solution_count.clamp(0, input_capacity.max(1));
+    let same = get_str(state, room_slot_id, "formulaId").as_deref() == Some(target_formula_id);
+    let had_prepaid = reservation::exists(state, room_slot_id);
+    let target = if cancel {
+        None
+    } else {
+        let target = if same && had_prepaid {
+            formula_for(state, formulas, room_slot_id)?
+        } else {
+            let checked = formulas.get(target_formula_id).filter(|target| {
+                crate::formula_unlock::requirements_satisfied(state, &target.require_rooms, &target.require_stages)
+            });
+            checked.cloned()
         };
-        if !crate::formula_unlock::requirements_satisfied(
-            state,
-            &target.require_rooms,
-            &target.require_stages,
-        ) {
+        let Some(target) = target else { return Ok(out); };
+        if count == 0 {
             return Ok(out);
         }
-    }
+        Some(target)
+    };
+    let legacy_paid = !had_prepaid && formula_for(state, formulas, room_slot_id)?
+        .is_some_and(|formula| formula.costs.iter().any(|cost| cost.count > 0));
     out.settlement.rooms = 1;
     collect_room(state, formulas, room_slot_id, ts, &mut out.settlement)?;
+    let old = reservation::read(state, room_slot_id)?;
+    let still_legacy = legacy_paid
+        && state.get_i64(&path(room_slot_id, "remainSolutionCnt")).unwrap_or(0) > 0;
+    let new = match target.as_ref() {
+        Some(formula) if !still_legacy && formula.costs.iter().any(|cost| cost.count > 0) => {
+            Some(reservation::Reservation::new(formula, count)?)
+        }
+        _ => None,
+    };
+    if !reservation::exchange(state, old.as_ref(), new.as_ref())? {
+        return Ok(ChangeSolutionOutcome { found: true, ..ChangeSolutionOutcome::default() });
+    }
+    let keep_progress = same && old.as_ref().is_some_and(|entry| entry.remaining > 0);
     set_field(state, room_slot_id, "state", i64::from(!cancel))?;
     state.set_value(
         &path(room_slot_id, "formulaId"),
@@ -738,10 +818,16 @@ pub fn change_manufacture_solution(
     )?;
     set_field(state, room_slot_id, "lastUpdateTime", ts)?;
     set_field(state, room_slot_id, "completeWorkTime", -1)?;
-    let count = solution_count.max(0).min(input_capacity.max(1));
     set_field(state, room_slot_id, "remainSolutionCnt", count)?;
     set_field(state, room_slot_id, "outputSolutionCnt", 0)?;
-    set_process_point(state, room_slot_id, 0.0)?;
+    if !keep_progress {
+        set_process_point(state, room_slot_id, 0.0)?;
+    }
+    if let Some(entry) = new.as_ref() {
+        reservation::write(state, room_slot_id, entry)?;
+    } else if old.is_some() {
+        reservation::clear(state, room_slot_id)?;
+    }
     out.settlement.record(state, package, ts)?;
     out.accepted = true;
     Ok(out)
@@ -792,7 +878,7 @@ pub fn accelerate_solution(
     if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(empty());
     }
-    let Some(formula) = formula_for(state, formulas, slot_id) else {
+    let Some(formula) = formula_for(state, formulas, slot_id)? else {
         return Ok(empty());
     };
     accelerate_solution_with(state, &formula, slot_id, cost, reduce_time_unit, ts)
@@ -862,6 +948,7 @@ pub fn accelerate_solution_with(
         state.set_i64(&["building", "status", "labor", "value"], labor_left - cost)?;
         set_process_point(state, slot_id, process_point)?;
         if produced > 0 {
+            reservation::mark_ready(state, slot_id, produced)?;
             set_field(state, slot_id, "remainSolutionCnt", remain - produced)?;
             set_field(state, slot_id, "outputSolutionCnt", output)?;
         }
@@ -892,6 +979,7 @@ pub fn accelerate_solution_with(
         &["building", "status", "labor", "value"],
         labor_left - fallback_cost,
     )?;
+    reservation::mark_ready(state, slot_id, 1)?;
     set_field(state, slot_id, "remainSolutionCnt", remain - 1)?;
     set_field(state, slot_id, "outputSolutionCnt", output + 1)?;
     set_process_point(state, slot_id, 0.0)?;
