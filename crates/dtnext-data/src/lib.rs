@@ -12,6 +12,7 @@ use memmap2::Mmap;
 
 mod custom_content;
 mod projection;
+mod rule_data;
 pub mod fbo;
 pub mod index;
 pub mod manifest;
@@ -34,6 +35,7 @@ pub struct Package {
     /// 合并后的类字段表 + 枚举名表（运行期解码用）。
     pub schema: Schema,
     custom_content: Option<custom_content::CustomContent>,
+    rule_data: rule_data::RuleData,
     prefix_stage_ids: RwLock<HashMap<&'static str, Arc<[String]>>>,
     projections: projection::ProjectionCache,
 }
@@ -171,9 +173,22 @@ impl Package {
             tables,
             schema,
             custom_content: None,
+            rule_data: Default::default(),
             prefix_stage_ids: RwLock::default(),
             projections: projection::ProjectionCache::default(),
         })
+    }
+
+    /// Attach startup-configured historical rule inputs without changing the official package identity.
+    pub fn with_rule_data_dir(mut self, dir: impl AsRef<Path>) -> Result<Self> {
+        self.rule_data = rule_data::load(dir.as_ref())?;
+        self.projections = projection::ProjectionCache::default();
+        Ok(self)
+    }
+
+    /// Look up a configured JSON file by stem. Consumers own schema validation and defaults.
+    pub fn rule_data(&self, name: &str) -> Option<&[u8]> {
+        self.rule_data.get(name).map(Vec::as_slice)
     }
 
     /// 给当前基础包添加启动时读取的自定义记录。

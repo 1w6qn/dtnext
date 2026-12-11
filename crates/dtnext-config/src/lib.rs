@@ -56,6 +56,8 @@ pub struct Config {
     pub package: Option<String>,
     /// 可选的服务端自定义内容 JSON，相对进程工作目录。
     pub custom_content_path: Option<std::path::PathBuf>,
+    /// 可选的历史玩法数据目录。相对路径按服务工作目录解析。
+    pub rule_data_dir: Option<std::path::PathBuf>,
     /// 可选国服逐局掉落模式快照，缺省时使用旧估算。
     pub stage_drop_patterns_path: Option<String>,
     /// 集成战略地图配置（JSON）；相对进程工作目录，缺省用内置地图。
@@ -384,6 +386,7 @@ impl Default for Config {
             log_dir: None,
             package: None,
             custom_content_path: None,
+            rule_data_dir: None,
             stage_drop_patterns_path: None,
             rlv2_map_path: None,
             rlv2_pool_path: None,
@@ -459,6 +462,9 @@ impl Config {
         }
         if config.custom_content_path.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
             return Err(crate::Error::config("custom_content_path must not be empty"));
+        }
+        if config.rule_data_dir.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
+            return Err(crate::Error::config("rule_data_dir must not be empty"));
         }
         Ok(config)
     }
