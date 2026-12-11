@@ -586,8 +586,8 @@ fn buy_store_good(
         generated = tables.social_list(package, state, now);
         &generated
     } else if kind == ShopListKind::Lmtgs {
-        // 限定商店商品按当期 LIMITED 池动态生成，与列表端点共用同一份清单。
-        generated = crate::limited_shop::limit_list(tables.table(kind), gacha, now);
+        // 展示与合法兑换使用同一份已验证目录，不从寻访资料推测商品。
+        generated = crate::limited_shop::list_body(tables, gacha, now);
         &generated
     } else if kind == ShopListKind::Rep {
         generated = tables.rep_list_at(now);
