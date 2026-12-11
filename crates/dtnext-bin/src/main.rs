@@ -281,7 +281,7 @@ async fn run_server() -> anyhow::Result<()> {
     }
     let history_package = if args.history_list || args.history_activity.is_some() {
         let dir = args.package.as_deref().context("历史活动需要 --package")?;
-        let package = resources::open_package(dir)?;
+        let package = resources::with_rule_data(resources::open_package(dir)?, cfg.rule_data_dir.as_deref())?;
         if let Some(expected) = &args.history_content_hash {
             anyhow::ensure!(
                 package.content_hash.eq_ignore_ascii_case(expected),
@@ -406,6 +406,7 @@ async fn run_server() -> anyhow::Result<()> {
             cfg.package.as_deref(),
             &mut opened_release,
             custom_content_path.as_deref(),
+            cfg.rule_data_dir.as_deref(),
         )?,
     };
     let resource_release = opened_release.map(|value| value.release);
