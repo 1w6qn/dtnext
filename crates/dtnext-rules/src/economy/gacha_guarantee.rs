@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     avail_chars, char_rarity, gacha_pity_scope, static_up_list, GachaTables, PoolInfo, FIVE_STAR,
-    SIX_STAR, V080_SINGLE_TARGET, V080_SINGLE_THRESHOLD,
+    SIX_STAR,
 };
 use crate::ext::{ext_get, ext_set};
 use crate::RuleError;
@@ -192,7 +192,7 @@ fn rule_text(tables: &GachaTables, pool: &PoolInfo) -> Result<String, RuleError>
     Ok(text)
 }
 
-fn number_between(text: &str, prefix: &str, suffix: &str) -> Option<i64> {
+pub(super) fn number_between(text: &str, prefix: &str, suffix: &str) -> Option<i64> {
     text.match_indices(prefix).find_map(|(offset, _)| {
         let rest = &text[offset + prefix.len()..];
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -204,8 +204,8 @@ fn number_between(text: &str, prefix: &str, suffix: &str) -> Option<i64> {
 }
 
 fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> Result<i64, RuleError> {
-    if tables.verified_generated_single(&pool.pool_id) {
-        return Ok(V080_SINGLE_THRESHOLD);
+    if let Some(rule) = tables.generated_single_rules.get(&pool.pool_id) {
+        return Ok(rule.threshold);
     }
     let text = rule_text(tables, pool)?;
     if !text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次") {
@@ -224,8 +224,10 @@ fn valid_ids(package: &Package, ids: Vec<String>, rank: i64) -> Vec<String> {
 }
 
 fn up_ids(package: &Package, tables: &GachaTables, pool: &PoolInfo, rank: i64) -> Vec<String> {
-    if rank == SIX_STAR && tables.verified_generated_single(&pool.pool_id) {
-        return valid_ids(package, vec![V080_SINGLE_TARGET.to_string()], rank);
+    if rank == SIX_STAR {
+        if let Some(rule) = tables.generated_single_rules.get(&pool.pool_id) {
+            return valid_ids(package, vec![rule.target.clone()], rank);
+        }
     }
     valid_ids(package, static_up_list(tables, &pool.pool_id, rank), rank)
 }

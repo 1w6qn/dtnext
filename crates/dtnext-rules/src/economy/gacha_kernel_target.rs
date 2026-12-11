@@ -7,47 +7,32 @@ use serde_json::{json, Value};
 
 use super::{
     avail_chars, char_rarity, fresh_origin_v3, per_char_entry, string_list, GachaTables, PoolInfo,
-    Rng, SIX_STAR, V080_VERIFIED_RULES_PACKAGE,
+    Rng, SIX_STAR,
 };
 use crate::RuleError;
 
-const FIRST: i64 = 150;
-const SECOND: i64 = 300;
 const PRIVATE: &str = "kernelTargetV1";
 
 #[derive(Debug)]
 pub(super) struct Rule {
     up: [String; 2],
+    first_threshold: i64,
+    second_threshold: i64,
 }
 
-/// Require the exact native banner, its original period and the captured
-/// description/UP pair. A generated, partial or unrelated pool is not evidence.
+/// An audited capture must agree with the matching package's native UP pair.
+/// Read the thresholds from capture text, not the banner ID or window.
 pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -> Option<Rule> {
-    if package.content_hash != V080_VERIFIED_RULES_PACKAGE || pool.rule_type != "CLASSIC_DOUBLE" {
+    if pool.rule_type != "CLASSIC_DOUBLE" {
         return None;
     }
-    let (start, end, expected) = match pool.pool_id.as_str() {
-        "CLASSIC_DOUBLE_76_0_1" => (
-            1_785_960_000,
-            1_787_169_599,
-            ["char_416_zumama", "char_430_fartth"],
-        ),
-        "CLASSIC_DOUBLE_76_0_3" => (
-            1_788_379_200,
-            1_789_588_799,
-            ["char_112_siege", "char_358_lisa"],
-        ),
-        _ => return None,
-    };
     let native = package.record(super::GACHA_TABLE, "GachaPoolClient", &pool.pool_id)?;
-    if (pool.open_time, pool.end_time) != (start, end)
-        || native.str("GuaranteeName") != Some("中坚选调")
-        || !expected.contains(&pool.main_6_rarity_char_id.as_str())
-        || !expected.contains(&pool.sub_6_rarity_char_id.as_str())
+    if native.str("GuaranteeName") != Some("中坚选调")
         || pool.main_6_rarity_char_id == pool.sub_6_rarity_char_id
     {
         return None;
     }
+    let expected = [pool.main_6_rarity_char_id.as_str(), pool.sub_6_rarity_char_id.as_str()];
     let text = detail
         .get("gachaObjList")?
         .as_array()?
@@ -57,9 +42,18 @@ pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -
         .map(strip_markup)
         .collect::<Vec<_>>()
         .join("\n");
-    // https://ak.hypergryph.com/news/3064.html and the two native capture rows.
-    if !text.contains("【中坚选调】在本期【中坚寻访】中，累计寻访150次后，则下次招募到的六星干员必定为本期出率上升的六星干员之一（仅限一次）")
-        || !text.contains("累计寻访300次后，则下次招募到的六星干员必定为本期出率上升的另一名六星干员（仅限一次）")
+    let number_between = super::guarantee::number_between;
+    let first_threshold = number_between(
+        &text,
+        "【中坚选调】在本期【中坚寻访】中，累计寻访",
+        "次后，则下次招募到的六星干员必定为本期出率上升的六星干员之一（仅限一次）",
+    )?;
+    let second_threshold = number_between(
+        &text,
+        "累计寻访",
+        "次后，则下次招募到的六星干员必定为本期出率上升的另一名六星干员（仅限一次）",
+    )?;
+    if first_threshold >= second_threshold
         || !text.contains("该累计次数会在本期【中坚寻访】的结束时清零")
     {
         return None;
@@ -76,7 +70,7 @@ pub(super) fn from_capture(package: &Package, pool: &PoolInfo, detail: &Value) -
     {
         return None;
     }
-    Some(Rule { up })
+    Some(Rule { up, first_threshold, second_threshold })
 }
 
 fn strip_markup(s: &str) -> String {
@@ -107,8 +101,8 @@ impl Ledger {
         self.version == 1
             && self.last_count == count
             && count >= 0
-            && self.first.as_ref().is_none_or(|id| count > FIRST && rule.up.contains(id))
-            && (!self.second_used || (self.first.is_some() && count > SECOND))
+            && self.first.as_ref().is_none_or(|id| count > rule.first_threshold && rule.up.contains(id))
+            && (!self.second_used || (self.first.is_some() && count > rule.second_threshold))
     }
 }
 
@@ -140,7 +134,7 @@ pub(super) fn before<'a>(
             .filter(|value| value.valid(rule, count))
             .map(|ledger| Draw { rule, ledger }));
     }
-    if !(0..FIRST).contains(&count)
+    if !(0..rule.first_threshold).contains(&count)
         || !fresh_origin_v3(state)?
         || state.contains(&["gacha", "double", id])
     {
@@ -165,8 +159,8 @@ impl Draw<'_> {
             return Hint::None;
         }
         match self.ledger.first.as_deref() {
-            None if self.ledger.last_count >= FIRST => Hint::Either,
-            Some(first) if self.ledger.last_count >= SECOND => self
+            None if self.ledger.last_count >= self.rule.first_threshold => Hint::Either,
+            Some(first) if self.ledger.last_count >= self.rule.second_threshold => self
                 .rule
                 .up
                 .iter()

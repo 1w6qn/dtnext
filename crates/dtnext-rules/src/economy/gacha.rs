@@ -56,12 +56,8 @@ mod generated_detail;
 #[path = "gacha_kernel_target.rs"]
 mod kernel_target;
 
-// Public rule evidence for this precise V080 banner; not a captured pool detail.
-// https://ak.hypergryph.com/news/4913.html
-const V080_VERIFIED_RULES_PACKAGE: &str = "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf";
-const V080_SINGLE_POOL: &str = "SINGLE_80_0_1";
-const V080_SINGLE_TARGET: &str = "char_4152_morphs";
-const V080_SINGLE_THRESHOLD: i64 = 150;
+#[path = "gacha_audit_rules.rs"]
+mod audit_rules;
 
 /// 内容包内的寻访表名与根类名。
 pub const GACHA_TABLE: &str = "gacha_table";
@@ -381,8 +377,8 @@ pub struct GachaTables {
     fallback: Option<Value>,
     all_operators: Option<Value>,
     generated_details: HashMap<String, Value>,
-    verified_v080_generated_single: bool,
-    is_verified_v080_rules_package: bool,
+    generated_single_rules: HashMap<String, audit_rules::SingleRule>,
+    generated_classic_shared: HashSet<String>,
     kernel_target_rules: HashMap<String, kernel_target::Rule>,
     unavailable_roster_fallbacks: HashSet<String>,
 }
@@ -627,12 +623,14 @@ impl GachaTables {
                 }
             }
         }
-        let kernel_target_rules = details
-            .iter()
-            .filter_map(|(pool_id, detail)| {
-                let pool = pools.get(pool_id)?;
-                kernel_target::from_capture(package, pool, detail)
-                    .map(|rule| (pool_id.clone(), rule))
+        let audited = audit_rules::load(package);
+        let kernel_target_rules = audited
+            .classic_target
+            .into_iter()
+            .filter_map(|pool_id| {
+                let pool = pools.get(&pool_id)?;
+                let detail = details.get(&pool_id)?;
+                kernel_target::from_capture(package, pool, detail).map(|rule| (pool_id, rule))
             })
             .collect();
         // Some festival selection banners ship client UP metadata before the
@@ -715,18 +713,26 @@ impl GachaTables {
                 }
             }
         }
-        let is_verified_v080_rules_package = package.content_hash == V080_VERIFIED_RULES_PACKAGE;
-        let verified_v080_generated_single = is_verified_v080_rules_package
-            && pools.get(V080_SINGLE_POOL).is_some_and(|pool| {
-                pool.rule_type == "SINGLE" && pool.open_time == 1_796_166_000
-                    && pool.end_time == 1_797_364_799
+        let generated_single_rules = audited
+            .single
+            .into_iter()
+            .filter_map(|(pool_id, rule)| {
+                if rule.threshold <= 0
+                    || !pools.get(&pool_id).is_some_and(|pool| pool.rule_type == "SINGLE")
+                    || char_rarity(package, &rule.target) != Some(SIX_STAR)
+                {
+                    return None;
+                }
+                let target_name = package.record(CHARACTER_TABLE, CHARS_CONTAINER, &rule.target)?
+                    .str("Name")?.to_string();
+                let roster = avail_chars(generated_details.get(&pool_id)?, SIX_STAR);
+                (roster.iter().any(|id| id == &rule.target)
+                    && roster.iter().any(|id| id != &rule.target))
+                    .then_some((pool_id, audit_rules::SingleRule { target: rule.target,
+                        threshold: rule.threshold, target_name }))
             })
-            && char_rarity(package, V080_SINGLE_TARGET) == Some(SIX_STAR)
-            && generated_details.get(V080_SINGLE_POOL).is_some_and(|detail| {
-                let roster = avail_chars(detail, SIX_STAR);
-                roster.iter().any(|id| id == V080_SINGLE_TARGET)
-                    && roster.iter().any(|id| id != V080_SINGLE_TARGET)
-            });
+            .collect();
+        let generated_classic_shared = audited.classic_shared;
         Self {
             pools,
             free,
@@ -738,30 +744,20 @@ impl GachaTables {
             fallback,
             all_operators,
             generated_details,
-            verified_v080_generated_single,
-            is_verified_v080_rules_package,
+            generated_single_rules,
+            generated_classic_shared,
             kernel_target_rules,
             unavailable_roster_fallbacks,
         }
     }
 
     fn verified_generated_single(&self, pool_id: &str) -> bool {
-        self.verified_v080_generated_single && pool_id == V080_SINGLE_POOL
+        self.generated_single_rules.contains_key(pool_id)
     }
 
-    // These V080 regular Core rotations sit directly before/after the
-    // festival selection or are the current indexed continuation. Only the
-    // pity family is verified; their generated detail is not a captured pool.
-    // https://ak.hypergryph.com/news/2023033352
     fn verified_generated_classic(&self, pool: &PoolInfo) -> bool {
-        self.is_verified_v080_rules_package
-            && pool.rule_type == "CLASSIC_DOUBLE"
-            && matches!(
-                (pool.pool_id.as_str(), pool.open_time, pool.end_time),
-                ("CLASSIC_DOUBLE_78_0_2", 1_793_217_600, 1_794_427_199)
-                    | ("CLASSIC_DOUBLE_79_0_2", 1_795_636_800, 1_796_846_399)
-                    | ("CLASSIC_DOUBLE_80_0_1", 1_796_846_400, 1_798_055_999)
-            )
+        pool.rule_type == "CLASSIC_DOUBLE"
+            && self.generated_classic_shared.contains(&pool.pool_id)
             && self.generated_details.contains_key(&pool.pool_id)
     }
 
@@ -2996,10 +2992,12 @@ pub fn pool_detail(
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
     let generated = tables.generated_details.contains_key(pool_id);
-    if tables.verified_generated_single(pool_id) {
+    if let Some(rule) = tables.generated_single_rules.get(pool_id) {
         generated_detail::describe_verified_single(
             &mut out,
             live_gacha_pity_scope(tables, state, pool_id)? == "standard",
+            rule.threshold,
+            &rule.target_name,
         );
     }
     if !generated || pool.rule_type != "LINKAGE" || per_char_entry(detail, SIX_STAR).is_some() {
