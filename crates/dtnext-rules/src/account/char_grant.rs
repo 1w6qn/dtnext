@@ -12,7 +12,7 @@
 //! hits a non-object；技能与模组占位沿用 char_growth 的整对象写回口径。
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, WalletCurrency};
 use serde_json::{json, Value};
 
 use crate::char_growth::{reconcile_equips, reconcile_skills};
@@ -23,6 +23,8 @@ use crate::char_ops::{
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::item_type_name;
 use crate::{GrantedItem, RuleError};
+
+mod festival_certificates;
 
 /// 潜力提升信息（响应 GachaResult.potent）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +76,37 @@ fn push_grant(
     )?;
     crate::grant::merge_items(items, granted);
     Ok(())
+}
+
+fn push_festival_certificates(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    items: &mut Vec<GrantedItem>,
+    classic: bool,
+    count: i64,
+) -> Result<(), RuleError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let (id, kind, currency) = if classic {
+        (CLASSIC_TICKET_ID, CLASSIC_TICKET_TYPE, WalletCurrency::ClassicShard)
+    } else {
+        (HGG_VOUCHER_ID, HGG_VOUCHER_TYPE, WalletCurrency::HggShard)
+    };
+    check_festival_reward_total(state.wallet_balance(currency), count)?;
+    push_grant(state, package, now, items, id, count, kind)
+}
+
+fn check_festival_reward_total(current: i64, addition: i64) -> Result<(), RuleError> {
+    if current
+        .checked_add(addition)
+        .is_some_and(|sum| i32::try_from(sum).is_ok())
+    {
+        Ok(())
+    } else {
+        Err(RuleError::bad_request("中坚甄选招聘合同的奖励超过客户端数值范围"))
+    }
 }
 
 /// 新干员建档：逐标量写 troop.chars[instId]，再校正技能与模组占位。
@@ -235,6 +268,9 @@ fn grant_char_inner(
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
     };
     let rarity = record.i64("Rarity").unwrap_or(0).max(0);
+    let festival = festival_contract
+        .then(|| festival_certificates::receipt(package, classic, rarity))
+        .transpose()?;
     let max_potential = record
         .i64("MaxPotentialLevel")
         .unwrap_or(DEFAULT_MAX_POTENTIAL);
@@ -263,7 +299,16 @@ fn grant_char_inner(
             crate::mission::sync_special_weekly(state, package, now)?;
         }
         state.set_i64(&["troop", "curCharInstId"], inst_id + 1)?;
-        if classic {
+        if let Some(receipt) = &festival {
+            push_festival_certificates(
+                state,
+                package,
+                now,
+                &mut items,
+                classic,
+                receipt.certificate_count(1),
+            )?;
+        } else if classic {
             push_grant(
                 state,
                 package,
@@ -314,7 +359,13 @@ fn grant_char_inner(
         // 在不同渠道首次取得已拥有干员仍发该渠道的信物；不创建第二个实例。
         if let Some(potent_item) = record.str(potential_field).filter(|id| !id.is_empty()) {
             let ty = item_type_name(package, potent_item).unwrap_or_else(|| "MATERIAL".to_string());
-            push_grant(state, package, now, &mut items, potent_item, 1, &ty)?;
+            let token_count = festival
+                .as_ref()
+                .map_or(1, festival_certificates::Receipt::token_count);
+            if festival_contract && token_count != 0 {
+                check_festival_reward_total(state.inventory_count(potent_item), token_count)?;
+            }
+            push_grant(state, package, now, &mut items, potent_item, token_count, &ty)?;
         } else if festival_contract {
             return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
         }
@@ -332,23 +383,27 @@ fn grant_char_inner(
                 set_char_value(state, inst_id, "potentialRank", json!(next))?;
             }
         }
-        let standard_count = if festival_contract {
-            count.saturating_sub(classic_count)
-        } else {
-            count
-        };
-        let mul = if standard_count > 6 { 1.5_f64 } else { 1.0_f64 };
-        if classic {
-            let tickets = if festival_contract && classic_count == 1 {
-                10
+        if let Some(receipt) = &festival {
+            let channel_copies = if classic {
+                classic_count
             } else {
-                match rarity {
-                    5 => 100,
-                    4 => 50,
-                    3 => 5,
-                    2 => 1,
-                    _ => 0,
-                }
+                count.saturating_sub(classic_count)
+            };
+            push_festival_certificates(
+                state,
+                package,
+                now,
+                &mut items,
+                classic,
+                receipt.certificate_count(channel_copies),
+            )?;
+        } else if classic {
+            let tickets = match rarity {
+                5 => 100,
+                4 => 50,
+                3 => 5,
+                2 => 1,
+                _ => 0,
             };
             push_grant(
                 state,
@@ -359,9 +414,8 @@ fn grant_char_inner(
                 tickets,
                 CLASSIC_TICKET_TYPE,
             )?;
-        } else if festival_contract && standard_count == 1 {
-            push_grant(state, package, now, &mut items, HGG_VOUCHER_ID, 1, HGG_VOUCHER_TYPE)?;
         } else {
+            let mul = if count > 6 { 1.5_f64 } else { 1.0_f64 };
             match rarity {
                 5 => push_grant(
                     state,
