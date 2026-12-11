@@ -839,13 +839,10 @@ fn pick_highest_ap_preset(
 
 // ==================== 批量休息（/building/batchRestChar） ====================
 //
-// 语义对齐 DoctorateTs app/game/modules/building/logic/chars.ts:914 batchRestChar 与 :956 _fillDormEmptySlots：
-// - 请求体可选 charInstIdList/charInstIds/list：把这些干员从**所有**房间的 charInstIds 置 -1
-//   （参考实现按 includes 判断，同一个干员占了几个位置就清几个位置）；
-// - 随后把「不在任何房间、且心情(ap) == 0」的干员安排进宿舍床位：宿舍按 charInstIds 长度降序
-//   （同长按槽位名升序，保证回放确定性），先填 <= 0 的空床；床位被「满心情干员」占用时，若该宿舍未锁定
-//   （building.presetQueues[slot].locked != true）则让位（腾床），锁定宿舍只填空床、不赶人；
-// - 参考实现末尾调用 _recomputeCharScales 重算心情档位（依赖 buff 系统，本切片未实现，见模块文档）；
+//
+// 原生请求无业务字段；显式干员列表为兼容入口。现行规则参照 PRTS《罗德岛基建》
+// 批量编辑以及「相见欢」锁位公告：可用床位优先选低心情干员，满心情者仅在
+// 指定床位被替换时离开。床位按氛围优先、楼层靠上、位置靠前排列。
 
 /// 一次批量休息的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -858,7 +855,19 @@ pub struct RestOutcome {
     pub changed: bool,
 }
 
-/// 批量休息：清空指定干员的岗位 → 用空床安排「不在房间且 AP 为 0」的干员入住宿舍。
+/// 「相见欢」版本加入宿舍锁位（2025-01-22 16:00 UTC+8）。
+const DORM_REST_LOCK_SINCE: i64 = 1_737_532_800;
+
+fn locked_rest_seats(state: &mut PlayerState, slot: &str) -> Vec<bool> {
+    match state.get(&["building", "rooms", DORMITORY_ROOM, slot, "lockQueue"]) {
+        Some(Value::Array(seats)) => seats.into_iter()
+            .map(|seat| seat.as_bool().unwrap_or(seat.as_i64().unwrap_or(0) != 0))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 原生空请求自动安排未进驻、心情未满的干员，按心情从低到高排入可用宿舍位。
 pub fn batch_rest_char(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -867,6 +876,7 @@ pub fn batch_rest_char(
 ) -> Result<RestOutcome, RuleError> {
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
+    let modern = now >= DORM_REST_LOCK_SINCE;
     let locked: HashSet<i64> = if crate::specialization::training_assist_enabled(state) {
         locked_trainees(state).into_iter().map(|(_, inst)| inst).collect()
     } else {
@@ -890,11 +900,16 @@ pub fn batch_rest_char(
                 else {
                     continue;
                 };
+                let seat_locks = if modern {
+                    locked_rest_seats(state, &sid)
+                } else {
+                    Vec::new()
+                };
                 let mut changed = false;
                 let mut next: Vec<Value> = Vec::with_capacity(array.len());
-                for entry in &array {
+                for (index, entry) in array.iter().enumerate() {
                     let id = entry.as_i64().unwrap_or(-1);
-                    if id > 0 && wanted.contains(&id) {
+                    if id > 0 && wanted.contains(&id) && !seat_locks.get(index).copied().unwrap_or(false) {
                         outcome.removed += 1;
                         changed = true;
                         next.push(Value::from(-1));
@@ -926,7 +941,7 @@ pub fn batch_rest_char(
             }
         }
     }
-    let mut candidates: Vec<i64> = state
+    let mut candidates: Vec<(i64, f64)> = state
         .object_keys(&["building", "chars"])
         .unwrap_or_default()
         .into_iter()
@@ -935,11 +950,15 @@ pub fn batch_rest_char(
             if occupied.contains(&inst_id) || locked.contains(&inst_id) {
                 return None;
             }
-            let ap = read_building_ap(state, &key).unwrap_or(0.0);
-            (ap == 0.0).then_some(inst_id)
+            let ap = read_building_ap(state, &key);
+            if modern {
+                ap.filter(|ap| (0.0..FULL_AP as f64).contains(ap)).map(|ap| (inst_id, ap))
+            } else {
+                (ap.unwrap_or(0.0) == 0.0).then_some((inst_id, 0.0))
+            }
         })
         .collect();
-    candidates.sort_unstable();
+    candidates.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
 
     if !candidates.is_empty() {
         let mut dorms: Vec<(String, Vec<i64>)> = slots
@@ -959,7 +978,16 @@ pub fn batch_rest_char(
                 (sid.clone(), ids)
             })
             .collect();
-        dorms.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+        if modern {
+            let floor_ranks = package.map(crate::intimacy::layout_dorm_storey_rank).unwrap_or_default();
+            dorms.sort_by_cached_key(|(sid, _)| {
+                let comfort = state.get_i64(&["building", "rooms", DORMITORY_ROOM, sid, "comfort"]).unwrap_or(0);
+                let floor = floor_ranks.get(sid).copied().unwrap_or(i64::MAX);
+                (std::cmp::Reverse(comfort), floor, sid.clone())
+            });
+        } else {
+            dorms.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+        }
 
         let mut cursor = 0usize;
         for (sid, ids) in dorms {
@@ -967,14 +995,18 @@ pub fn batch_rest_char(
                 break;
             }
             let locked = preset_queue_locked(state, &sid);
+            let seat_locks = if modern { locked_rest_seats(state, &sid) } else { Vec::new() };
             let mut next = ids.clone();
             let mut changed = false;
             for index in 0..next.len() {
                 if cursor >= candidates.len() {
                     break;
                 }
+                if seat_locks.get(index).copied().unwrap_or(false) {
+                    continue;
+                }
                 if next[index] <= 0 {
-                    next[index] = candidates[cursor];
+                    next[index] = candidates[cursor].0;
                     cursor += 1;
                     outcome.filled += 1;
                     changed = true;
@@ -984,7 +1016,7 @@ pub fn batch_rest_char(
                     continue;
                 }
                 if read_building_ap(state, &next[index].to_string()).unwrap_or(0.0) >= FULL_AP as f64 {
-                    next[index] = candidates[cursor];
+                    next[index] = candidates[cursor].0;
                     cursor += 1;
                     outcome.filled += 1;
                     changed = true;
