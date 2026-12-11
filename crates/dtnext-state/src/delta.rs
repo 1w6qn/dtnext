@@ -1,4 +1,5 @@
 use super::slots::{write_i64, DeltaNode, Obj, Val};
+use super::snapshot::{CHAR_ROTATION, CLIENT_PRESET_RANDOM, STORED_PRESET_RANDOM};
 use super::{DeletedValue, PlayerState, EXT_PARTITION};
 use std::sync::Arc;
 
@@ -46,14 +47,15 @@ impl PlayerState {
             if rest.is_empty() && part.whole {
                 continue; // dirty_entries 已经投影了整个分区。
             }
-            let full: Vec<String> = path.iter().map(|key| (*key).to_owned()).collect();
+            let mut full: Vec<String> = path.iter().map(|key| (*key).to_owned()).collect();
             if rest.is_empty() {
-                modified.insert(&full, part.encoded());
+                modified.insert(&full, part.client_encoded());
             } else if let Some(bytes) = part
                 .tree_ref()
                 .ok()
                 .and_then(|tree| tree.value_bytes(&full[1..]))
             {
+                project_appearance_path(&mut full);
                 modified.insert(&full, bytes);
             }
         }
@@ -118,7 +120,8 @@ impl PlayerState {
                 continue;
             }
             if part.whole {
-                node.insert(std::slice::from_ref(&part.key), part.encoded());
+                let bytes = part.client_encoded();
+                node.insert(std::slice::from_ref(&part.key), bytes);
                 continue;
             }
             let mut path = vec![part.key.clone()];
@@ -128,6 +131,7 @@ impl PlayerState {
                 if let Some(bytes) = tree.value_bytes(&segments) {
                     path.truncate(1);
                     path.extend(segments);
+                    project_appearance_path(&mut path);
                     node.insert(&path, bytes);
                 }
             }
@@ -168,7 +172,17 @@ impl PlayerState {
             }
         }
         let mut groups: Vec<(Vec<String>, Vec<String>)> = Vec::new();
-        for (depth, removed) in missing {
+        for (depth, mut removed) in missing {
+            if let [section, field] = &removed.path[..depth] {
+                if section == CHAR_ROTATION
+                    && (field == STORED_PRESET_RANDOM || field == CLIENT_PRESET_RANDOM)
+                    && (self.contains(&[CHAR_ROTATION, STORED_PRESET_RANDOM])
+                        || self.contains(&[CHAR_ROTATION, CLIENT_PRESET_RANDOM]))
+                {
+                    continue; // the surviving alias still supplies the client field
+                }
+            }
+            project_appearance_path(&mut removed.path[..depth]);
             let (key, parent) = removed.path[..depth].split_last().expect("deleted field");
             if let Some((_, keys)) = groups.iter_mut().find(|(path, _)| path == parent) {
                 if !keys.contains(key) {
@@ -213,6 +227,14 @@ impl PlayerState {
     pub fn clear_dirty(&mut self) {
         self.clear_modified();
         self.deleted.clear();
+    }
+}
+
+fn project_appearance_path(path: &mut [String]) {
+    if let [section, field] = path {
+        if section == CHAR_ROTATION && field == STORED_PRESET_RANDOM {
+            CLIENT_PRESET_RANDOM.clone_into(field);
+        }
     }
 }
 

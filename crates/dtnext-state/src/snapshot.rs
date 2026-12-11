@@ -1,6 +1,50 @@
 //! 玩家的公开投影与持久化快照分别编码。
 
-use crate::{EXT_PARTITION, PlayerState};
+use crate::slots::encode_key_json;
+use crate::{EXT_PARTITION, Partition, PlayerState};
+
+pub(super) const CHAR_ROTATION: &str = "charRotation";
+pub(super) const STORED_PRESET_RANDOM: &str = "presetRandomized";
+pub(super) const CLIENT_PRESET_RANDOM: &str = "presetRandom";
+
+impl Partition {
+    // Only the native appearance contract differs from the saved JSON.
+    fn write_client_into(&mut self, out: &mut Vec<u8>) {
+        if self.key == CHAR_ROTATION {
+            if let Ok(tree) = self.tree_ref() {
+                if tree.get(STORED_PRESET_RANDOM).is_some() {
+                    out.push(b'{');
+                    let mut first = true;
+                    for (key, value) in tree.entries() {
+                        if key == CLIENT_PRESET_RANDOM {
+                            continue; // if both are present, the live local setting wins
+                        }
+                        if !first {
+                            out.push(b',');
+                        }
+                        first = false;
+                        if key == STORED_PRESET_RANDOM {
+                            out.extend_from_slice(br#""presetRandom""#);
+                        } else {
+                            out.extend_from_slice(&encode_key_json(key));
+                        }
+                        out.push(b':');
+                        value.encode(out);
+                    }
+                    out.push(b'}');
+                    return;
+                }
+            }
+        }
+        self.write_into(out);
+    }
+
+    pub(super) fn client_encoded(&mut self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.size_hint);
+        self.write_client_into(&mut out);
+        out
+    }
+}
 
 impl PlayerState {
     /// 完整 user 对象的预估字节数，不物化缓存。
@@ -13,13 +57,24 @@ impl PlayerState {
 
     /// 把公开分区直接写入调用者的响应缓冲，不额外持有一份完整 user。
     pub fn write_user_into(&mut self, out: &mut Vec<u8>) {
-        if let Some(full) = self.full.take() {
-            out.extend_from_slice(&full);
-            return;
+        self.write_user_projection_into(out, false);
+    }
+
+    /// Client-only user projection; does not change save imports, storage, or full save cache.
+    pub fn write_client_user_into(&mut self, out: &mut Vec<u8>) {
+        self.write_user_projection_into(out, true);
+    }
+
+    fn write_user_projection_into(&mut self, out: &mut Vec<u8>, client: bool) {
+        if !client {
+            if let Some(full) = self.full.take() {
+                out.extend_from_slice(&full);
+                return;
+            }
         }
         out.push(b'{');
         let mut first = true;
-        for part in &self.parts {
+        for part in &mut self.parts {
             if part.key == EXT_PARTITION {
                 continue;
             }
@@ -29,7 +84,11 @@ impl PlayerState {
             first = false;
             out.extend_from_slice(&part.key_json);
             out.push(b':');
-            part.write_into(out);
+            if client && part.key == CHAR_ROTATION {
+                part.write_client_into(out);
+            } else {
+                part.write_into(out);
+            }
         }
         out.push(b'}');
     }
