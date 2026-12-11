@@ -53,6 +53,8 @@ fn assist_report_advance(
                 "manufacture": cur.get("manufacture").cloned().unwrap_or_else(|| serde_json::json!({})),
                 "trading": cur.get("trading").cloned().unwrap_or_else(|| serde_json::json!({})),
                 "favor": assist_report_final_favor(cur, roster),
+                // 固化闭日时已有的槽位顺序；后续换岗不能改写已完成的简报。
+                "favorRoster": roster.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
             });
             let ts = (start + 86_400).to_string();
             let mut path = ASSIST_REPORT_DAYS.to_vec();
@@ -262,6 +264,56 @@ fn assist_report_clamp_favor(value: i64, max_favor: i64) -> i64 {
     }
 }
 
+fn assist_report_favor_row(
+    id: i64,
+    entry: &serde_json::Value,
+    max_favor: i64,
+) -> Option<serde_json::Value> {
+    let id = i32::try_from(id).ok().filter(|id| *id > 0)?;
+    let before = entry.get("before")?.as_f64()?;
+    let after = entry.get("after")?.as_f64()?;
+    if !before.is_finite() || !after.is_finite() || before < 0.0 || after < before {
+        return None;
+    }
+    Some(serde_json::json!({
+        "charInstId": id,
+        "favorChange": [
+            assist_report_clamp_favor(before.round() as i64, max_favor),
+            assist_report_clamp_favor(after.round() as i64, max_favor),
+        ],
+    }))
+}
+
+/// 按闭日快照投影，不从今天的名单或信赖值回填。旧版只有无序映射；
+/// 单条完整记录才有无歧义的显示，缺失/多条无法复原名单顺序，保留原桶不改。
+fn assist_report_closed_favor(
+    bucket: &serde_json::Value,
+    max_favor: i64,
+) -> Vec<serde_json::Value> {
+    let Some(favor) = bucket.get("favor").and_then(serde_json::Value::as_object) else {
+        return Vec::new();
+    };
+    match bucket.get("favorRoster") {
+        Some(serde_json::Value::Array(roster)) => {
+            let mut seen = std::collections::BTreeSet::new();
+            roster
+                .iter()
+                .filter_map(serde_json::Value::as_i64)
+                .filter(|id| seen.insert(*id))
+                .filter_map(|id| {
+                    let entry = favor.get(&id.to_string())?;
+                    assist_report_favor_row(id, entry, max_favor)
+                })
+                .collect()
+        }
+        None if favor.len() == 1 => favor
+            .iter()
+            .filter_map(|(id, entry)| assist_report_favor_row(id.parse().ok()?, entry, max_favor))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// 读端：按 04:00 日界起连续 0/-1/-2/-3 天的**已结束**游戏日桶组装 4 个报告；
 /// 缺桶的日期返回空对象/空数组（不伪造）。
 pub fn assist_report_read(
@@ -271,7 +323,6 @@ pub fn assist_report_read(
 ) -> Vec<serde_json::Value> {
     let boundary = assist_report_advance(state, now, None)
         .unwrap_or_else(|| assist_report_day_boundary(now));
-    let current = assist_report_favor_snapshot(state);
     let mut reports = Vec::with_capacity(ASSIST_REPORT_DAY_SPAN as usize);
     for offset in [0i64, -86_400, -172_800, -259_200] {
         let day = boundary + offset;
@@ -289,39 +340,10 @@ pub fn assist_report_read(
             .and_then(|value| value.get("trading"))
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}));
-        let favor = match bucket.as_ref() {
-            None => serde_json::json!([]),
-            Some(bucket) => {
-                let mut list = Vec::with_capacity(current.len());
-                for (id, current_favor) in &current {
-                    let inst = id.to_string();
-                    let entry = bucket
-                        .get("favor")
-                        .and_then(|value| value.get(inst.as_str()));
-                    let (before, after) = match entry {
-                        Some(entry) => (
-                            entry
-                                .get("before")
-                                .and_then(serde_json::Value::as_f64)
-                                .unwrap_or(*current_favor),
-                            entry
-                                .get("after")
-                                .and_then(serde_json::Value::as_f64)
-                                .unwrap_or(*current_favor),
-                        ),
-                        None => (*current_favor, *current_favor),
-                    };
-                    list.push(serde_json::json!({
-                        "charInstId": id,
-                        "favorChange": [
-                            assist_report_clamp_favor(before.round() as i64, max_favor),
-                            assist_report_clamp_favor(after.round() as i64, max_favor),
-                        ],
-                    }));
-                }
-                serde_json::Value::Array(list)
-            }
-        };
+        let favor = bucket
+            .as_ref()
+            .map(|bucket| assist_report_closed_favor(bucket, max_favor))
+            .unwrap_or_default();
         reports.push(serde_json::json!({
             "ts": day,
             "manufacture": manufacture,
