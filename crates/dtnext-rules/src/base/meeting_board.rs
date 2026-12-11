@@ -680,7 +680,6 @@ pub(crate) fn credit_active_share_visit(
     use dtnext_state::WalletCurrency::SocialPoint;
 
     const PATH: &[&str] = &["meetingBoard", "shareVisitCredit"];
-    const DAILY_LIMIT: i64 = 10;
 
     // 任务计真实好友访问，不依赖信用入账。
     crate::mission::on_visit_building(state, package)?;
@@ -698,6 +697,7 @@ pub(crate) fn credit_active_share_visit(
         return Ok(0);
     };
 
+    let daily_limit = super::historical::share_visit_daily_limit(package);
     let day = crate::reset::game_day_key(now);
     let saved = ext_get(state, PATH).unwrap_or(Value::Null);
     let saved_day = saved["day"].as_i64().unwrap_or(day);
@@ -705,7 +705,7 @@ pub(crate) fn credit_active_share_visit(
         return Ok(0);
     }
     let used = if saved_day == day {
-        saved["used"].as_i64().unwrap_or(0).clamp(0, DAILY_LIMIT)
+        saved["used"].as_i64().unwrap_or(0).clamp(0, daily_limit)
     } else {
         0
     };
@@ -731,7 +731,7 @@ pub(crate) fn credit_active_share_visit(
         && previous_share_visit >= start
         && previous_share_visit < deadline
         && previous_share_visit <= switched_at;
-    let awarded = if prior_visit || used >= DAILY_LIMIT {
+    let awarded = if prior_visit || used >= daily_limit {
         0
     } else {
         let balance = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);

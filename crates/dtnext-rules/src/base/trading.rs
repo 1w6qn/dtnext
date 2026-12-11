@@ -263,19 +263,15 @@ impl DeliveryOutcome {
         now: i64,
     ) -> Result<(), RuleError> {
         let mut by_item = BTreeMap::new();
-        let mut report_totals = [("4001", 0i64, 0i64), ("4003", 0, 0)];
+        let mut report_totals = BTreeMap::<&str, (i64, i64)>::new();
         for order in self.rooms.values().flatten() {
             // 零交付的特殊订单也推进“任意订单”；指定货物任务按原生订单首项。
             let item = order.delivery.first().map_or("", |cost| cost.id.as_str());
             *by_item.entry(item).or_insert(0i64) += 1;
             if let Some(gain) = &order.gain {
                 // 与实际货币入账采用同一物品类型；合成玉没有第二次折算。
-                let total = match gain.ty.as_str() {
-                    "GOLD" => Some(&mut report_totals[0]),
-                    "DIAMOND_SHD" => Some(&mut report_totals[1]),
-                    _ => None,
-                };
-                if let Some((_, count, orders)) = total {
+                if matches!(gain.ty.as_str(), "GOLD" | "DIAMOND_SHD") && !gain.id.is_empty() {
+                    let (count, orders) = report_totals.entry(&gain.id).or_default();
                     *count = count.saturating_add(gain.count.max(0));
                     *orders = orders.saturating_add(1);
                 }
@@ -286,6 +282,8 @@ impl DeliveryOutcome {
                 crate::mission_on_delivery_order(state, package, now, item, count)?;
             }
         }
+        let report_totals: Vec<_> = report_totals.into_iter()
+            .map(|(item_id, (count, orders))| (item_id, count, orders)).collect();
         crate::building_report::assist_report_add_trading(state, now, &report_totals);
         Ok(())
     }

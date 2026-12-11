@@ -868,9 +868,6 @@ pub struct RestOutcome {
     pub changed: bool,
 }
 
-/// 「相见欢」版本加入宿舍锁位（2025-01-22 16:00 UTC+8）。
-const DORM_REST_LOCK_SINCE: i64 = 1_737_532_800;
-
 fn locked_rest_seats(state: &mut PlayerState, slot: &str) -> Vec<bool> {
     match state.get(&["building", "rooms", DORMITORY_ROOM, slot, "lockQueue"]) {
         Some(Value::Array(seats)) => seats.into_iter()
@@ -889,7 +886,7 @@ pub fn batch_rest_char(
 ) -> Result<RestOutcome, RuleError> {
     crate::accrue::accrue_building_outputs_to(state, package, now)?;
     let mut outcome = RestOutcome::default();
-    let modern = now >= DORM_REST_LOCK_SINCE;
+    let modern = super::historical::dorm_lock_active(package, now);
     let locked: HashSet<i64> = if crate::specialization::training_assist_enabled(state) {
         locked_trainees(state).into_iter().map(|(_, inst)| inst).collect()
     } else {
