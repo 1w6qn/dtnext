@@ -613,6 +613,67 @@ fn write_cleared_slot(
     Ok(())
 }
 
+/// Initialize the authored control room on the verified ordinary unlock only.
+pub(crate) fn initialize_first_base(
+    state: &mut PlayerState, package: &Package, stage_id: &str,
+) -> Result<(), RuleError> {
+    const BUNDLED: &[u8] = include_bytes!("../../../../data/rule-data/building-first-unlock.json");
+    static RULE: std::sync::OnceLock<Option<FirstBaseRule>> = std::sync::OnceLock::new();
+    let Some(rule) = RULE.get_or_init(|| dtnext_json::from_slice::<FirstBaseRule>(BUNDLED).ok()).as_ref() else {
+        return Ok(());
+    };
+    if rule.stage_id != stage_id
+        || rule.content_hash != package.content_hash
+        || !crate::onboarding::started(state)
+        || state.object_len(&["building", "roomSlots"]) != Some(0)
+        || !state.get(&["building", "rooms"]).as_ref().and_then(Value::as_object)
+            .is_some_and(|rooms| rooms.values().all(|room| room.as_object().is_some_and(|rows| rows.is_empty())))
+        || package.record(crate::battle::STAGE_TABLE, crate::battle::STAGES_CONTAINER, stage_id).is_none()
+    {
+        return Ok(());
+    }
+    let level = i64::from(rule.initial_level.get());
+    if room_phase(package, "CONTROL", level).is_none() {
+        return Ok(());
+    }
+    let Some(control) = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
+        .and_then(|root| root.str("ControlSlotId")).filter(|id| !id.is_empty())
+    else {
+        return Ok(());
+    };
+    let configured_layout = state.get(&["building", "layout"]);
+    let layout = match configured_layout.as_ref() {
+        None => rule.default_layout.as_str(),
+        Some(Value::String(layout)) if !layout.trim().is_empty() => layout.as_str(),
+        _ => return Ok(()),
+    };
+    let Some(slots) = package.record(BUILDING_TABLE, "Layouts", layout)
+        .and_then(|layout| layout.list("Slots"))
+    else {
+        return Ok(());
+    };
+    let matches = (0..slots.len()).filter_map(|i| slots.table(i))
+        .filter(|row| row.str("Key") == Some(control)
+            && row.table("Value").and_then(|slot| slot.str("Id")) == Some(control))
+        .take(2).count();
+    if matches != 1 {
+        return Ok(());
+    }
+    write_cleared_slot(state, control, Some("CONTROL"), level)?;
+    touch_max_level(state, "CONTROL", level)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FirstBaseRule {
+    content_hash: String,
+    stage_id: String,
+    default_layout: String,
+    initial_level: std::num::NonZeroU8,
+    #[serde(rename = "sources")]
+    _sources: Vec<String>,
+}
+
 pub(crate) fn seed_maxed_slots(
     state: &mut PlayerState,
     package: &Package,

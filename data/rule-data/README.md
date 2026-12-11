@@ -4,6 +4,7 @@
 
 | 文件 | 规则来源与边界 |
 | --- | --- |
+| [building-first-unlock.json](building-first-unlock.json) | [基建解锁](https://prts.wiki/w/罗德岛基建#概述)和[控制中枢建造规则](https://prts.wiki/w/罗德岛基建/控制中枢#建造与升级)给出 0-11 后自动获得一级中枢。仅适用于已核实的 PC 2.8.01 内容包；槽位仍从原生布局读取。不初始化其他设施、无人机和旧档。 |
 | [`recal-rune-public-opening.json`](recal-rune-public-opening.json) | [批次 #2 官方开放公告](https://ak.hypergryph.com/news/9686)与[当日维护公告](https://ak.hypergryph.com/news/7362)给出 2026-07-10 12:00（UTC+8）的计划公开开放时间；当前核实的内容包 `StartTs` 为同日 07:00。仅对完全匹配的批次和原始时间补充服务端最早开放时刻，不改资源、已存进度及其他批次。 |
 | [`battle-policy.json`](battle-policy.json) | [夏日嘉年华公告第九节](https://ak.hypergryph.com/news/6277.html)给出演习免费及普通作战失败全额返还的切换时间。净理智计算信赖见 [PRTS 信赖值旧版 430483](https://prts.wiki/index.php?title=%E4%BF%A1%E8%B5%96%E5%80%BC&oldid=430483)，切换时间见 [未许之地维护公告](https://ak.hypergryph.com/news/4947)。关卡成本、旧制信赖与旧制返还仍读取原生关卡表。 |
 | [`sandbox-racing.json`](sandbox-racing.json) | [沙洲遗闻旧版 449274](https://prts.wiki/index.php?title=%E6%B2%99%E6%B4%B2%E9%81%97%E9%97%BB&oldid=449274)给出驻扎地 Lv5/Lv6/Lv7 的饲养箱容量。捕获箱 100 延续原服务实现，也是[行囊旧版 416022](https://prts.wiki/index.php?title=%E6%B2%99%E6%B4%B2%E9%81%97%E9%97%BB%2F%E8%A1%8C%E5%9B%8A&oldid=416022#饲养箱)记载的上限；未证实为官服所有等级的初始容量。对应成就来自 `sandbox_perm_table.achievementData`，实际开区按原生地图、关卡、石门和捕虫节点判断。 |

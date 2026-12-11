@@ -2483,6 +2483,14 @@ fn battle_finish_checked(
         state.put_dungeon_stage_entry(entry)?;
         state_before
     };
+    if state_before < 2
+        && matches!(complete_state, 2 | COMPLETE_STATE)
+        && !campaign_entry
+        && !is_practice
+        && !is_replay
+    {
+        crate::construction::initialize_first_base(state, package, &stage.stage_id)?;
+    }
     if complete_state >= 2 || campaign_entry {
         outcome.carving_unlock =
             crate::act35side::refresh(state, package, now, Some((&stage.stage_id, kills)))?;
