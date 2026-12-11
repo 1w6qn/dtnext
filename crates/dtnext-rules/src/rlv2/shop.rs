@@ -382,7 +382,7 @@ pub(super) fn offer_caerula_refresh_relic(
     }
 }
 
-fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
+pub(super) fn shop_gold_id(detail: &Record<'_>, theme: &str) -> String {
     detail
         .table("GameConst")
         .and_then(|consts| {
