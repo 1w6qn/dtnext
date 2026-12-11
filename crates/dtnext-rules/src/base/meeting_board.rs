@@ -87,8 +87,6 @@ pub fn load_meeting_board_constants(package: &Package) -> MeetingBoardConstants 
 }
 
 /// 留言板内容（客户端 BuildingPayloadGetMessageBoardContentResponse 的数值字段）。
-///
-/// 访客明细恒为空列表、todayVisit 恒 0（无真实访问记录），由调用方拼常量。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardContent {
     /// 本周访客数（sp.thisWeek）。
@@ -103,6 +101,7 @@ pub struct BoardContent {
     pub last_week: Vec<Value>,
     pub today_visit: i64,
     history_credit: i64,
+    current_credit: Option<(i64, i64)>,
 }
 
 /// 空留言板（缺会客室/无留言板记录时）。
@@ -169,7 +168,7 @@ fn store_leave(state: &mut PlayerState, slot_id: &str, leave: &Value) -> Result<
     Ok(())
 }
 
-/// 读取留言板内容并推进 lastShowTs（客户端每次打开留言板都会拉一次）。
+/// 打开自己的留言板，领取上周仍未领取的现代访客信用，并推进 lastShowTs。
 pub fn get_message_board_content(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -178,16 +177,29 @@ pub fn get_message_board_content(
     let Some(slot_id) = meeting_slot(state) else {
         return Ok(empty_board(now));
     };
-    let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
-    // 原生 UI 按本次响应的 lastShowTs 判断访客是否是未读；增量单独推进阅读时间。
+    let original = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
+    let mut leave = original.clone();
+    // 本次未读使用旧时间；上周弹窗仅展示本次实际到账的现代奖励。
     let mut board = board_of(&leave);
-    if leave.get("lastShowTs").and_then(Value::as_i64).is_none_or(|ts| ts < now) {
-        if let Some(object) = leave.as_object_mut() {
-            object.insert("lastShowTs".to_string(), json!(now));
+    history::decorate(state, package, now, &mut board);
+    if board.history_credit > 0 {
+        let reward = history::claim(state, package, history::week(now).saturating_sub(1))?;
+        award_board_credit(state, &mut leave, now, reward)?;
+        board.last_week_sp_reward = reward;
+    }
+    if let Some((available, earned)) = board.current_credit {
+        if !leave["sp"].is_object() {
+            leave["sp"] = default_message_leave()["sp"].clone();
         }
+        leave["sp"]["thisWeek"] = json!(available);
+        leave["sp"]["thisWeekSum"] = json!(earned);
+    }
+    if leave.get("lastShowTs").and_then(Value::as_i64).is_none_or(|ts| ts < now) {
+        leave["lastShowTs"] = json!(now);
+    }
+    if leave != original {
         store_leave(state, &slot_id, &leave)?;
     }
-    history::decorate(state, package, now, &mut board);
     Ok(board)
 }
 
@@ -208,7 +220,7 @@ pub struct BoardRewardOutcome {
     pub reward: i64,
 }
 
-/// 领取上周留言板社交点（sp.lastWeek → status.socialPoint）。
+/// 信息板本周按钮领取本周未领信用；保留旧存档 lastWeek 字段的确认兼容。
 pub fn confirm_message_board_reward(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -218,24 +230,42 @@ pub fn confirm_message_board_reward(
         return Ok(BoardRewardOutcome::default());
     };
     let mut leave = read_leave(state, &slot_id).unwrap_or_else(default_message_leave);
-    let reward = sp_i64(&leave, "lastWeek").max(0).saturating_add(history::claim(state, package, now)?);
-    if reward <= 0 {
-        return Ok(BoardRewardOutcome::default());
-    }
-    let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint,
-        social_point.saturating_add(reward),
-    )?;
-    let credit_sum = sp_i64(&leave, "lastWeekSum").saturating_add(reward);
-    if let Some(object) = leave.as_object_mut() {
-        object.insert("lastUpdateSpTs".to_string(), json!(now));
-        if let Some(sp) = object.get_mut("sp").and_then(Value::as_object_mut) {
-            sp.insert("lastWeek".to_string(), json!(0));
-            sp.insert("lastWeekSum".to_string(), json!(credit_sum));
+    let current = history::claim(state, package, history::week(now))?;
+    let reward = if current > 0 {
+        if !leave["sp"].is_object() {
+            leave["sp"] = default_message_leave()["sp"].clone();
         }
-    }
+        leave["sp"]["thisWeek"] = json!(0);
+        current
+    } else {
+        // 旧显式待领字段不迁移、不与本周领取合并；上周现代流水从不走此分支。
+        let legacy = sp_i64(&leave, "lastWeek").max(0);
+        if legacy == 0 {
+            return Ok(BoardRewardOutcome::default());
+        }
+        let credited = sp_i64(&leave, "lastWeekSum").saturating_add(legacy);
+        leave["sp"]["lastWeek"] = json!(0);
+        leave["sp"]["lastWeekSum"] = json!(credited);
+        legacy
+    };
+    award_board_credit(state, &mut leave, now, reward)?;
     store_leave(state, &slot_id, &leave)?;
     Ok(BoardRewardOutcome { reward })
+}
+
+fn award_board_credit(
+    state: &mut PlayerState,
+    leave: &mut Value,
+    now: i64,
+    reward: i64,
+) -> Result<(), RuleError> {
+    let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
+    state.wallet_set(
+        dtnext_state::WalletCurrency::SocialPoint,
+        social_point.saturating_add(reward),
+    )?;
+    leave["lastUpdateSpTs"] = json!(now);
+    Ok(())
 }
 
 /// 会客室 socialReward 是否有未领取信用（infoShare.reward = 0/1）。
