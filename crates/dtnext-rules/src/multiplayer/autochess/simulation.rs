@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::{
     boss::{BossSimulation, StepAction},
     data::REGULATION_EXPANSION_ID,
-    economy::Economy,
+    economy::{BondStatus, Economy},
     equipment_stock::EquipmentStock,
     effects::{BondLayerChange, EffectContext, EffectState},
     season,
@@ -28,6 +28,7 @@ mod settlement;
 pub mod cooperative;
 
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
+const REGULATION_SOLO_PROTECT_SECONDS: i64 = 20;
 const ECONOMY_ACTIONS: &[&str] = &[
     "shopRefresh",
     "shopBuy",
@@ -94,8 +95,12 @@ struct Run {
     end_ts: i64,
     deadline: i64,
     pause_remaining: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paused_preparation_phase: Option<Phase>,
     #[serde(default)]
     legacy_reconnect_until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    solo_battle_start: Option<SoloBattleStart>,
     phase: Phase,
     game_code: i64,
     mode_range: i64,
@@ -120,6 +125,12 @@ struct Run {
     bounties: Vec<ActiveBounty>,
     #[serde(default)]
     hidden_boss_gate: super::hidden_boss::HiddenBossGate,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SoloBattleStart {
+    hp: i64,
+    bonds: BTreeMap<String, BondStatus>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -485,11 +496,20 @@ pub fn create_team(
     if !(0..=1).contains(&mode_range) || address.is_empty() {
         return Err(RuleError::bad_request("卫戍协议队伍配置无效"));
     }
+    let protect = super::data::is_regulation_version(version)
+        .then(|| season::state_path(activity, &["protectTs"]));
+    if protect.as_ref().is_some_and(|path| state.get_i64(path).unwrap_or(0) > now) {
+        // AutoChessServiceCommonResultType::TOO_FAST; the client displays protectTs.
+        return Ok(json!({"result": 1, "team": empty_team()}));
+    }
     let run = compose_run(
         state, package, data, uid, now, activity, version, season, config, args, identity, false,
     )?;
     season::set_team(state, activity, run.team_info())?;
     run.save(state)?;
+    if let Some(path) = protect {
+        state.set_value(&path, json!(now.saturating_add(REGULATION_SOLO_PROTECT_SECONDS)))?;
+    }
     Ok(json!({"result": 0, "team": run.team_info()}))
 }
 
@@ -633,7 +653,9 @@ fn compose_run(
         end_ts: 0,
         deadline,
         pause_remaining: 0,
+        paused_preparation_phase: None,
         legacy_reconnect_until: None,
+        solo_battle_start: None,
         phase: Phase::Briefing,
         game_code: 0,
         mode_range,
@@ -690,6 +712,8 @@ fn finish(run: &mut Run, now: i64, code: i64) {
     run.deadline = 0;
     run.phase = Phase::Finished;
     run.game_code = code;
+    run.paused_preparation_phase = None;
+    run.solo_battle_start = None;
 }
 
 fn choose_strategy(
@@ -812,6 +836,7 @@ fn begin_round(
         .rounds
         .get(&run.round)
         .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
+    run.solo_battle_start = None;
     // The pinned content has round timings and strategy effects but no ordinary income table.
     let base_income = (3 + i32::from(run.round)).min(12);
     let income = run
@@ -835,7 +860,14 @@ fn begin_round(
     )?;
     let seed = (u64::from(run.stage_seed as u32) << 8) | u64::from(run.round);
     run.special_preparation = SpecialPreparation::open(season, &run.mode_id, run.round, seed, now)?;
-    if let Some(special) = &run.special_preparation {
+    if let Some(special) = &mut run.special_preparation {
+        // Like ordinary preparation, Regulation solo choices wait for the player.
+        // The native timer hides both preparation phases in SINGLE mode.
+        if super::data::is_regulation_version(&run.version_id)
+            && run.mode_id.starts_with("mode_single_")
+        {
+            special.fin_ts = 0;
+        }
         run.phase = Phase::SpecialPreparation;
         run.deadline = special.fin_ts;
     } else {
@@ -846,11 +878,11 @@ fn begin_round(
     Ok(())
 }
 
-/// The V3_1 solo levels' real-second combat limits, independently of
+/// Regulation sequence I solo levels' real-second combat limits, independently of
 /// turnInfo.normalPhaseTime (the preparation budget). The native client
 /// runs the battle; the server only supplies the countdown/clock boundary.
 fn regulation_solo_combat_seconds(version: &str, mode: &str, round: u8, boss: bool) -> Option<i64> {
-    if version != super::data::VERSION_ID {
+    if !super::data::is_regulation_version(version) {
         return None;
     }
     let fast = mode == "mode_single_funny";
@@ -869,6 +901,18 @@ fn regulation_solo_combat_seconds(version: &str, mode: &str, round: u8, boss: bo
 
 fn begin_battle(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
+    if super::data::is_regulation_version(&run.version_id) {
+        // The rest of the board and economy don't change during solo combat.
+        // Keep the state after preparation effects, so resuming never grants them twice.
+        run.solo_battle_start = Some(SoloBattleStart {
+            hp: run.hp,
+            bonds: run.economy.bonds.clone(),
+        });
+    }
+    start_combat(run, season, now)
+}
+
+fn start_combat(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError> {
     let round = run.rounds.get_mut(&run.round)
         .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
     let combat_seconds = regulation_solo_combat_seconds(
@@ -1381,7 +1425,36 @@ pub fn socket_command(
             run.phase = Phase::Paused;
             true
         }
+        (false, "pause", Phase::SpecialPreparation)
+            if super::data::is_regulation_version(&run.version_id)
+                && run.mode_id.starts_with("mode_single_") =>
+        {
+            let special = run.special_preparation.as_mut().filter(|special| {
+                !special.is_coop_selection && special.curr_queue_index == 0
+            }).ok_or_else(|| RuleError::bad_request("没有待选择的卫戍协议机变"))?;
+            // Regulation solo choices have no timer and must not be regenerated.
+            special.fin_ts = 0;
+            run.pause_remaining = -1;
+            run.deadline = 0;
+            run.paused_preparation_phase = Some(Phase::SpecialPreparation);
+            run.phase = Phase::Paused;
+            true
+        }
+        (false, "pause", Phase::Battle) if run.solo_battle_start.is_some() => {
+            let start = run.solo_battle_start.as_ref().expect("checked solo battle start");
+            run.hp = start.hp;
+            run.economy.bonds.clone_from(&start.bonds);
+            run.effects.reset_battle_bond_receipts();
+            run.boss = None;
+            run.deadline = 0;
+            run.phase = Phase::Paused;
+            true
+        }
         (false, "pause", Phase::Paused) if super::data::is_regulation_version(&run.version_id) => false,
+        (false, "resume", Phase::Paused) if run.solo_battle_start.is_some() => {
+            start_combat(&mut run, season, now)?;
+            true
+        }
         (false, "resume", Phase::Paused)
             if run.legacy_reconnect_until.is_none_or(|end| now < end) => {
             run.legacy_reconnect_until = None;
@@ -1390,7 +1463,9 @@ pub fn socket_command(
             } else {
                 now.saturating_add(run.pause_remaining)
             };
-            run.phase = Phase::Preparation;
+            // Existing saves without a paused preparation phase resume normally.
+            // The native client maps wire SpecialPreparation to its own restart state.
+            run.phase = run.paused_preparation_phase.take().unwrap_or(Phase::Preparation);
             true
         }
         (false, "selfBattleFinish", Phase::Battle) if run.boss.is_none() => {

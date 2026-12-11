@@ -425,6 +425,7 @@ async fn connection(
                     let was_boss = is_boss_battle(&snapshot);
                     let old = std::mem::replace(&mut snapshot, updated);
                     if !was_boss && is_boss_battle(&snapshot) {
+                        next_step = 0;
                         boss_tick.reset_immediately();
                     }
                     if command == "specialPreparationPick" && !ticket.cooperative {

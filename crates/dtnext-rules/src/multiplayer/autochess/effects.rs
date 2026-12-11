@@ -111,6 +111,10 @@ impl EffectState {
         }
     }
 
+    pub(super) fn reset_battle_bond_receipts(&mut self) {
+        self.bond_receipts.clear();
+    }
+
     pub fn begin_round(
         &mut self,
         season: &Value,

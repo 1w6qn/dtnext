@@ -183,6 +183,23 @@ fn settle_with(
             &complete_path,
             json!((complete + 1).min(i64::from(i32::MAX))),
         )?;
+        // The server records bossRecord only on victory. A hidden-round loss still
+        // counts as a standard clear but must not grant this extra level.
+        if super::super::data::is_regulation_version(&run.version_id)
+            && run.pass_round == 15
+            && run.round == 15
+            && defeated_final_boss
+            && run.rounds.get(&15).is_some_and(|round| {
+                !round.boss_id.is_empty()
+                    && run.boss_record.iter().any(|boss| {
+                        boss["isHiddenBoss"] == true && text(boss, "bossId") == round.boss_id
+                    })
+            })
+        {
+            super::super::season::record_hidden_core_bonus(
+                &mut next, &run.activity_id, &run.mode_id,
+            )?;
+        }
     }
     let updated_trophy = trophy.saturating_add(trophy_gain).min(i64::from(i32::MAX));
     if updated_trophy != trophy {
