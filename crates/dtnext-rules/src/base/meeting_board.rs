@@ -633,7 +633,102 @@ pub struct VisitOutcome {
     pub social_point: i64,
 }
 
-/// 访问好友基建：访问方获得 visitorBonus 信用，每日上限 10 次、同一好友每日只计 1 次。
+/// 现行好友访问的信用与主人信息板奖励独立。活跃交流以截止时间标识，每场
+/// 至多发一次；国服游戏日只重置计次，不清掉仍在进行的已领奖会话。
+pub(crate) fn credit_active_share_visit(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    friend_id: &str,
+    deadline: i64,
+    previous_share_visit: i64,
+) -> Result<i64, RuleError> {
+    use dtnext_state::WalletCurrency::SocialPoint;
+
+    const PATH: &[&str] = &["meetingBoard", "shareVisitCredit"];
+    const DAILY_LIMIT: i64 = 10;
+
+    // 任务计真实好友访问，不依赖信用入账。
+    crate::mission::on_visit_building(state, package)?;
+    let Some(clue) = package.root_record(CLUE_TABLE, CLUE_ROOT_CLASS) else {
+        return Ok(0);
+    };
+    let Some(duration) = clue.i64("CommunicationDuration").filter(|value| *value > 0) else {
+        return Ok(0);
+    };
+    let start = deadline.saturating_sub(duration);
+    if deadline <= 0 || now < start || now >= deadline {
+        return Ok(0);
+    }
+    let Some(bonus) = clue.i64("ParticipantsBonus").filter(|value| *value > 0) else {
+        return Ok(0);
+    };
+
+    let day = crate::reset::game_day_key(now);
+    let saved = ext_get(state, PATH).unwrap_or(Value::Null);
+    let saved_day = saved["day"].as_i64().unwrap_or(day);
+    if saved_day > day {
+        return Ok(0);
+    }
+    let used = if saved_day == day {
+        saved["used"].as_i64().unwrap_or(0).clamp(0, DAILY_LIMIT)
+    } else {
+        0
+    };
+    let switched_at = saved["switchedAt"].as_i64().unwrap_or(now);
+    let mut sessions: serde_json::Map<String, Value> = saved["sessions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, row)| row["end"].as_i64().is_some_and(|end| end > now))
+        .map(|(uid, row)| (uid.clone(), row.clone()))
+        .collect();
+    let prior = sessions
+        .get(friend_id)
+        .filter(|row| row["end"].as_i64() == Some(deadline));
+    if prior.is_some_and(|row| row["processed"].as_bool() == Some(true)) {
+        return Ok(0);
+    }
+
+    // 旧 UTC 账本不记录会话，不能推定真实历史奖励。切换前若该会话
+    // 已有主机侧访问回执，保守去重；只保护正在进行的同一会话，不追扣/补发。
+    let prior_visit = prior.is_none()
+        && previous_share_visit > 0
+        && previous_share_visit >= start
+        && previous_share_visit < deadline
+        && previous_share_visit <= switched_at;
+    let awarded = if prior_visit || used >= DAILY_LIMIT {
+        0
+    } else {
+        let balance = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
+        let next = balance.saturating_add(bonus);
+        let awarded = next.saturating_sub(balance);
+        if awarded == 0 {
+            return Ok(0);
+        }
+        state.wallet_set(SocialPoint, next)?;
+        awarded
+    };
+    // 新账本明确记录达到日上限而未发奖的会话；不能把同秒的
+    // 主机访问回执误作旧版本已发奖，跨日仍可领取同场尚未拿到的信用。
+    if awarded > 0 || prior_visit || prior.is_none() {
+        sessions.insert(
+            friend_id.to_owned(),
+            json!({"end": deadline, "processed": awarded > 0 || prior_visit}),
+        );
+        ext_set(
+            state,
+            PATH,
+            json!({
+                "day": day, "used": used + i64::from(awarded > 0),
+                "switchedAt": switched_at, "sessions": sessions,
+            }),
+        )?;
+    }
+    Ok(awarded)
+}
+
+/// 旧回放入口：按旧 UTC 日账本与参考实现访问信用，新请求不应调用。
 ///
 /// 对齐参考实现 visitBuilding（logic/misc.ts:631）：dayKey = floor(now/86400)，计数与
 /// 已计次好友列表按自然日重置；每日计数落服务端专用分区
