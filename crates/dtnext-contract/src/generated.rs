@@ -23950,7 +23950,7 @@ pub mod response {
     }
 
     /// /quest/battleFinish 的响应体（成功状态 200）。
-    pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
+    pub fn quest_battle_finish_body(result: i64, ap_fail_return: i64, item_return: Option<&[u8]>, exp_scale: &[u8], gold_scale: &[u8], rewards: &[u8], first_rewards: &[u8], unlock_stages: &[u8], unusual_rewards: &[u8], additional_rewards: &[u8], furniture_rewards: &[u8], alert: &[u8], suggest_friend: bool, pry_result: &[u8], push_message: Option<&[u8]>, extra: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("result", Part::I64(result)),
             ("apFailReturn", Part::I64(ap_fail_return)),
@@ -23967,6 +23967,7 @@ pub mod response {
             ("suggestFriend", Part::Bool(suggest_friend)),
             ("pryResult", Part::Json(pry_result)),
             ("pushMessage", Part::OptionalJson(push_message)),
+            ("extra", Part::OptionalJson(extra)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

@@ -26,6 +26,7 @@ const ENTRY_UNLOCKS: &[(&str, u16, RefreshEntry)] = &[
     ),
 ];
 
+#[derive(Default)]
 pub(super) struct BattleActivities {
     pub(super) checkin_counter: Option<&'static str>,
     pub(super) volcano_unlocks: Vec<Value>,
