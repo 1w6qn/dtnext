@@ -792,9 +792,9 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #2：/building/changeBGM（先写 WAL，再校验音乐表并写 selected/inUse；未知音乐 → 400）。
+    /// /building/changeBGM：验证曲库和解锁后，把变更分区写入 WAL。
     fn change_bgm(&mut self, uid: &str, now: i64, music_id: &str) -> ShardResult {
-        self.commit_user_request_checked(uid, now, OP_CHANGE_BGM, |player, package| player.change_bgm_response(music_id, package))
+        self.commit_user_request_checked(uid, now, OP_CHANGE_BGM, |player, package| player.change_bgm_response(now, music_id, package))
     }
 
     /// /building/setBuildingAssist：候选态先结算旧副手，再持久化实际变更分区。

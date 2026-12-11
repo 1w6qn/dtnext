@@ -11,7 +11,7 @@
 //!   本端为了让 body 字节稳定（可进契约表）不带 id。
 //! - `type` 越界时参考实现会把 JS 数组撑成稀疏数组写进存档；本端 no-op + warn。
 
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
@@ -21,6 +21,7 @@ use crate::RuleError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeBgmReject {
     UnknownMusic,
+    LockedMusic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,39 +32,47 @@ pub struct ChangeBgmOutcome {
 
 /// 音乐 id 是否在 building_data.MusicData.MusicDatas（客户端切 BGM 的权威表）里。
 pub fn music_known(package: &Package, music_id: &str) -> bool {
-    let Some(root) = package.root_record("building_data", "clz_Torappu_BuildingData") else {
-        return false;
-    };
-    let Some(music) = root.table("MusicData") else {
-        return false;
-    };
-    let Some(datas) = music.list("MusicDatas") else {
-        return false;
-    };
-    for i in 0..datas.len() {
-        let Some(entry) = datas.table(i) else {
-            continue;
-        };
-        if entry.str("Key") == Some(music_id) && entry.table("Value").is_some() {
-            return true;
-        }
-    }
-    false
+    music_record(package, music_id).is_some()
 }
 
-/// /building/changeBGM：写 building.music.selected 与 inUse。
+fn music_record<'a>(package: &'a Package, music_id: &str) -> Option<Record<'a>> {
+    let Some(root) = package.root_record("building_data", "clz_Torappu_BuildingData") else {
+        return None;
+    };
+    let datas = root.table("MusicData")?.list("MusicDatas")?;
+    (0..datas.len()).find_map(|i| {
+        let entry = datas.table(i)?;
+        if entry.str("Key") == Some(music_id) {
+            entry.table("Value")
+        } else {
+            None
+        }
+    })
+}
+
+/// /building/changeBGM：只允许已解锁曲目；试听不会走此路由。
 pub fn change_bgm(
     state: &mut PlayerState,
     package: Option<&Package>,
+    now: i64,
     music_id: &str,
 ) -> Result<ChangeBgmOutcome, RuleError> {
-    let known = package
-        .map(|pkg| music_known(pkg, music_id))
-        .unwrap_or(false);
-    if !known {
+    let Some(row) = package.and_then(|pkg| music_record(pkg, music_id)) else {
         return Ok(ChangeBgmOutcome {
             changed: false,
             reject: Some(ChangeBgmReject::UnknownMusic),
+        });
+    };
+    let already_unlocked = state
+        .get(&["building", "music", "state", music_id])
+        .and_then(|entry| entry.get("unlock").and_then(Value::as_bool))
+        == Some(true);
+    if !already_unlocked
+        && crate::base::building_push::music_unlock_eligible(state, &row, now) != Some(true)
+    {
+        return Ok(ChangeBgmOutcome {
+            changed: false,
+            reject: Some(ChangeBgmReject::LockedMusic),
         });
     }
     let mut changed = false;
