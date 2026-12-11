@@ -839,10 +839,20 @@ pub fn boost_potential(
             return Ok(CharOutcome::empty(char_inst_id));
         }
         if !personal_tokens.clone().any(|allowed| allowed == item_id) {
+            // 原生 bool 未编码即为 false；未声明此能力的未知记录也不开放通用信物。
+            if record.bool("CanUseGeneralPotentialItem") != Some(true) {
+                return Ok(CharOutcome::empty(char_inst_id));
+            }
             // 通用职业信物按星级和职业双重匹配；每级用量来自官方常量表。
             let rarity = record.i64("Rarity").unwrap_or(-1);
             let profession = record.i64("Profession").and_then(|value| {
-                package.enum_name("enum__Torappu_ProfessionCategory", value)
+                if record.pos() == 0 {
+                    // 自定义 JSON 保留原先的类别序号语义。
+                    return package.enum_name("enum__Torappu_ProfessionCategory", value);
+                }
+                // 原生 FlatBuffer 存的是 ProfessionID 的单一位，不是类别序号。
+                let mask = u64::try_from(value).ok().filter(|mask| mask.is_power_of_two())?;
+                package.enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
             });
             let common = package
                 .root_record("item_table", "clz_Torappu_InventoryData")
