@@ -533,6 +533,7 @@ pub fn finish_story_stage(
     let unlock_stages = super::stage_progress::on_stage_clear(&mut draft, package, stage_id, 3, now)?;
     crate::mainss::on_clear(&mut draft, package, stage_id, now, now)?;
     crate::mainss::record_special_story(&mut draft, package, stage_id, now)?;
+    crate::story_review::record_completed_activity_plot(&mut draft, package, now, stage_id, &record)?;
     if stage.zone_id == crate::activity_checkin::year5::ZONE_ID {
         crate::fifth_anniv::refresh(&mut draft, package, now)?;
     }
