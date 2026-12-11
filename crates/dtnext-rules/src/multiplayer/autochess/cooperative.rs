@@ -1586,6 +1586,15 @@ impl Room {
             (true, "readyInRoom", RoomPhase::Building) => {
                 if !owner {
                     self.seats[index].ready = args["ready"] == true;
+                } else if self.activity() == super::super::data::ACTIVITY_ID
+                    && self.template().version_id == REGULATION_EXPANSION_ID
+                    && args["ready"] == true
+                    && self.seats.len() >= self.minimum_seats()
+                    && (!self.match_open || self.seats.len() == MAX_SEATS)
+                    && self.all_ready()
+                {
+                    // The native Start Game button sends ReadyInRoom(true), not StartMatch.
+                    self.start_briefing(package, data, now)?;
                 }
             }
             (true, "changeMatchOption", RoomPhase::Building) if owner => {
