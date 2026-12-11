@@ -13,6 +13,66 @@ const TABLE: &str = "activity_table";
 const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 
+const FIRST_01_ID: &str = "puzzle_1";
+const FIRST_01_START: i64 = 1_730_433_600;
+
+// #01 原版：用首开截图独立抄录正选格；屏幕向上为行正、向右为列正。
+const FIRST_01_TARGET: &[(i32, i32)] = &[
+    (-3, 0),
+    (-1, -1), (-1, 0), (-1, 1), (-1, 2),
+    (0, -3), (0, -1), (0, 1), (0, 2), (0, 3),
+    (1, -1), (1, 0), (1, 1), (1, 2),
+    (3, 0),
+];
+
+struct FirstPlate {
+    id: &'static str,
+    directions: usize,
+    zero: &'static [(i32, i32)],
+}
+
+// CN 2.4.01 首开表与 V080 14 个角一致。每个键和角都验证，不靠数组前缀猜题。
+const FIRST_01_PLATES: [FirstPlate; 4] = [
+    FirstPlate {
+        id: "firework_plate_12",
+        directions: 4,
+        zero: &[(1, -1), (1, 0), (1, 1), (-1, 0), (-2, 0), (-3, 0)],
+    },
+    FirstPlate {
+        id: "firework_plate_13",
+        directions: 4,
+        zero: &[(1, -1), (0, -1), (-1, -1)],
+    },
+    FirstPlate {
+        id: "firework_plate_14",
+        directions: 4,
+        zero: &[(3, 0), (2, -1), (2, 0), (2, 1), (1, 0)],
+    },
+    FirstPlate {
+        id: "firework_plate_15",
+        directions: 2,
+        zero: &[(3, 0), (-3, 0)],
+    },
+];
+
+pub(super) fn is_first_01(activity: &str, puzzle: &str, schedule: &Schedule) -> bool {
+    activity == ORIGINAL
+        && puzzle == FIRST_01_ID
+        && schedule.start == FIRST_01_START
+        && schedule.order == 1
+}
+
+fn first_01_mask(cells: &[(i32, i32)], turns: usize) -> Option<Mask> {
+    let mut mask = Mask::default();
+    for &(mut row, mut col) in cells {
+        for _ in 0..turns {
+            (row, col) = (-col, row);
+        }
+        mask.insert(Cell { row, col })?;
+    }
+    Some(mask)
+}
+
 pub(crate) fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
     crate::activities::shared::sidestory::edition_at(package, now, rewards, [ORIGINAL, RERUN])
 }
@@ -208,8 +268,49 @@ impl Plates {
         Ok(Self { all })
     }
 
+    /// 仅重建已有同期画面和样片表共同证实的首开题。
+    pub fn first_01_board(&self) -> Option<Board> {
+        let mut groups = Vec::with_capacity(FIRST_01_PLATES.len());
+        let mut variants = Vec::with_capacity(14);
+        for spec in FIRST_01_PLATES {
+            let plate = self.all.iter().find(|plate| plate.id == spec.id)?;
+            if plate.orientations.len() != spec.directions {
+                return None;
+            }
+            groups.push(plate.id.clone());
+            for (idx, &mask) in plate.orientations.iter().enumerate() {
+                if mask != first_01_mask(spec.zero, idx)? {
+                    return None;
+                }
+                variants.push((
+                    PlateSlot {
+                        id: plate.id.clone(),
+                        idx: idx as i32,
+                    },
+                    mask,
+                ));
+            }
+        }
+        Some(Board {
+            groups,
+            variants,
+            target: first_01_mask(FIRST_01_TARGET, 0)?,
+            slots: 6,
+            hints: 3,
+        })
+    }
+
+    pub fn board_for(&self, schedule: &Schedule, verified_first_01: bool) -> Result<Board, RuleError> {
+        if verified_first_01 {
+            return self
+                .first_01_board()
+                .ok_or_else(|| RuleError::internal("原版烟花委托 #01 的样片资源不匹配"));
+        }
+        Ok(self.board(schedule.order))
+    }
+
     /// 内容包只有委托日程和样片，服务器以现有样片组合出可解的本地题面。
-    pub fn board(&self, order: usize) -> Board {
+    fn board(&self, order: usize) -> Board {
         let offset = (order - 1).wrapping_mul(5) % self.all.len();
         let plates: Vec<_> = (0..6)
             .map(|i| &self.all[(offset + i) % self.all.len()])
