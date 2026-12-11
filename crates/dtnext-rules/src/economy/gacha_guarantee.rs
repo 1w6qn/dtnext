@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use super::{
     avail_chars, char_rarity, gacha_pity_scope, static_up_list, GachaTables, PoolInfo, FIVE_STAR,
-    SIX_STAR,
+    SIX_STAR, V080_SINGLE_TARGET, V080_SINGLE_THRESHOLD,
 };
 use crate::ext::{ext_get, ext_set};
 use crate::RuleError;
@@ -204,6 +204,9 @@ fn number_between(text: &str, prefix: &str, suffix: &str) -> Option<i64> {
 }
 
 fn single_threshold(tables: &GachaTables, pool: &PoolInfo) -> Result<i64, RuleError> {
+    if tables.verified_generated_single(&pool.pool_id) {
+        return Ok(V080_SINGLE_THRESHOLD);
+    }
     let text = rule_text(tables, pool)?;
     if !text.contains("下一次招募到的六星干员") || !text.contains("仅生效一次") {
         return Err(RuleError::internal("卡池缺少可核验的定向选调条款"));
@@ -221,6 +224,9 @@ fn valid_ids(package: &Package, ids: Vec<String>, rank: i64) -> Vec<String> {
 }
 
 fn up_ids(package: &Package, tables: &GachaTables, pool: &PoolInfo, rank: i64) -> Vec<String> {
+    if rank == SIX_STAR && tables.verified_generated_single(&pool.pool_id) {
+        return valid_ids(package, vec![V080_SINGLE_TARGET.to_string()], rank);
+    }
     valid_ids(package, static_up_list(tables, &pool.pool_id, rank), rank)
 }
 
@@ -231,6 +237,11 @@ fn nonempty(ids: Vec<String>) -> Result<Option<Vec<String>>, RuleError> {
     Ok(Some(ids))
 }
 
+fn skip_generated_single(tables: &GachaTables, pool: &PoolInfo, pity_scope: &str) -> bool {
+    pool.rule_type == "SINGLE" && tables.generated_details.contains_key(&pool.pool_id)
+        && (!tables.verified_generated_single(&pool.pool_id) || pity_scope != "standard")
+}
+
 /// 只约束调用方已决定的 rank。live 与 recorded 都应先调用，以同样的抽前状态初始化账本。
 pub(super) fn candidates(
     state: &mut PlayerState,
@@ -238,6 +249,7 @@ pub(super) fn candidates(
     tables: &GachaTables,
     pool: &PoolInfo,
     rank: i64,
+    pity_scope: &str,
 ) -> Result<Option<Vec<String>>, RuleError> {
     if !matches!(
         pool.rule_type.as_str(),
@@ -245,8 +257,9 @@ pub(super) fn candidates(
     ) {
         return Ok(None);
     }
-    // 客户端的 SINGLE 池条目没有 UP 名单。已知目标之前不推进定向选调账本。
-    if pool.rule_type == "SINGLE" && tables.generated_details.contains_key(&pool.pool_id) {
+    // Keep the old generated SINGLE semantics for unknown banners and old
+    // isolated WAL scope, even if the current package now has verified rules.
+    if skip_generated_single(tables, pool, pity_scope) {
         return Ok(None);
     }
     // 先验证 SINGLE 规则文本，不把详情污染或缺失解释成“本池没有保障”。
@@ -332,6 +345,7 @@ pub(super) fn finish(
     pool: &PoolInfo,
     char_id: &str,
     now: i64,
+    pity_scope: &str,
 ) -> Result<(), RuleError> {
     if !matches!(
         pool.rule_type.as_str(),
@@ -339,7 +353,7 @@ pub(super) fn finish(
     ) {
         return Ok(());
     }
-    if pool.rule_type == "SINGLE" && tables.generated_details.contains_key(&pool.pool_id) {
+    if skip_generated_single(tables, pool, pity_scope) {
         return Ok(());
     }
     if now < 0 {

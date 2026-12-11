@@ -54,6 +54,13 @@ mod guarantee;
 #[path = "gacha_generated_detail.rs"]
 mod generated_detail;
 
+// Public rule evidence for this precise V080 banner; not a captured pool detail.
+// https://ak.hypergryph.com/news/4913.html
+const V080_VERIFIED_RULES_PACKAGE: &str = "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf";
+const V080_SINGLE_POOL: &str = "SINGLE_80_0_1";
+const V080_SINGLE_TARGET: &str = "char_4152_morphs";
+const V080_SINGLE_THRESHOLD: i64 = 150;
+
 /// 内容包内的寻访表名与根类名。
 pub const GACHA_TABLE: &str = "gacha_table";
 /// 内容包内的规则类型枚举。
@@ -372,6 +379,8 @@ pub struct GachaTables {
     fallback: Option<Value>,
     all_operators: Option<Value>,
     generated_details: HashMap<String, Value>,
+    verified_v080_generated_single: bool,
+    is_verified_v080_rules_package: bool,
     unavailable_roster_fallbacks: HashSet<String>,
 }
 
@@ -695,6 +704,18 @@ impl GachaTables {
                 }
             }
         }
+        let is_verified_v080_rules_package = package.content_hash == V080_VERIFIED_RULES_PACKAGE;
+        let verified_v080_generated_single = is_verified_v080_rules_package
+            && pools.get(V080_SINGLE_POOL).is_some_and(|pool| {
+                pool.rule_type == "SINGLE" && pool.open_time == 1_796_166_000
+                    && pool.end_time == 1_797_364_799
+            })
+            && char_rarity(package, V080_SINGLE_TARGET) == Some(SIX_STAR)
+            && generated_details.get(V080_SINGLE_POOL).is_some_and(|detail| {
+                let roster = avail_chars(detail, SIX_STAR);
+                roster.iter().any(|id| id == V080_SINGLE_TARGET)
+                    && roster.iter().any(|id| id != V080_SINGLE_TARGET)
+            });
         Self {
             pools,
             free,
@@ -706,8 +727,30 @@ impl GachaTables {
             fallback,
             all_operators,
             generated_details,
+            verified_v080_generated_single,
+            is_verified_v080_rules_package,
             unavailable_roster_fallbacks,
         }
+    }
+
+    fn verified_generated_single(&self, pool_id: &str) -> bool {
+        self.verified_v080_generated_single && pool_id == V080_SINGLE_POOL
+    }
+
+    // These V080 regular Core rotations sit directly before/after the
+    // festival selection or are the current indexed continuation. Only the
+    // pity family is verified; their generated detail is not a captured pool.
+    // https://ak.hypergryph.com/news/2023033352
+    fn verified_generated_classic(&self, pool: &PoolInfo) -> bool {
+        self.is_verified_v080_rules_package
+            && pool.rule_type == "CLASSIC_DOUBLE"
+            && matches!(
+                (pool.pool_id.as_str(), pool.open_time, pool.end_time),
+                ("CLASSIC_DOUBLE_78_0_2", 1_793_217_600, 1_794_427_199)
+                    | ("CLASSIC_DOUBLE_79_0_2", 1_795_636_800, 1_796_846_399)
+                    | ("CLASSIC_DOUBLE_80_0_1", 1_796_846_400, 1_798_055_999)
+            )
+            && self.generated_details.contains_key(&pool.pool_id)
     }
 
     /// 全部 LIMITED 池（按开放时间升序；限定商店按当期/最近一期选池）。
@@ -1297,9 +1340,12 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, R
     if pool.rule_type == "BACKFLOW" {
         return Ok(format!("pool:{pool_id}"));
     }
+    if tables.verified_generated_single(pool_id) {
+        return Ok("standard".to_string());
+    }
     // Kernel Selection inherits Core headhunting's six-star counter even if
     // a locally reconstructed detail has no carry-over description.
-    if pool.rule_type == "FESCLASSIC" {
+    if pool.rule_type == "FESCLASSIC" || tables.verified_generated_classic(pool) {
         return Ok("classic".to_string());
     }
     fn collect(value: &Value, scopes: &mut (bool, bool)) {
@@ -1340,6 +1386,27 @@ pub fn gacha_pity_scope(tables: &GachaTables, pool_id: &str) -> Result<String, R
         (false, true) => "classic".to_string(),
         _ => format!("pool:{pool_id}"),
     })
+}
+
+// An already-used isolated ledger and the standard ledger cannot be merged
+// from counts alone. Retain both ledgers and the prior isolation for such
+// accounts; clean accounts can join the verified family without migration.
+fn live_gacha_pity_scope(
+    tables: &GachaTables,
+    state: &mut PlayerState,
+    pool_id: &str,
+) -> Result<String, RuleError> {
+    if tables.verified_generated_single(pool_id)
+        || tables
+            .pool(pool_id)
+            .is_some_and(|pool| tables.verified_generated_classic(pool))
+    {
+        let isolated = format!("pool:{pool_id}");
+        if state.contains(&["dnExt", "gacha", "pityV3", &isolated]) {
+            return Ok(isolated);
+        }
+    }
+    gacha_pity_scope(tables, pool_id)
 }
 
 fn validate_pity_record(record: &GachaPityRecord, pool_id: &str) -> Result<(), RuleError> {
@@ -1510,7 +1577,7 @@ fn prepare_pity_v3(
             return Err(RuleError::internal("v3 寻访新档来源见证冲突"));
         }
         // 已接受 WAL 的 scope 就是事实；live 的显式初始化只能用于该池当前已证作用域。
-        if !recorded && record.scope != gacha_pity_scope(tables, pool_id)? {
+        if !recorded && record.scope != live_gacha_pity_scope(tables, state, pool_id)? {
             return Err(RuleError::internal("v3 寻访保底初始化作用域不匹配"));
         }
         return Ok(record.clone());
@@ -1518,7 +1585,7 @@ fn prepare_pity_v3(
     if recorded {
         return Err(RuleError::internal("v3 寻访回放缺少保底来源记录"));
     }
-    let scope = gacha_pity_scope(tables, pool_id)?;
+    let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     if let Some(record) = read_live_pity_record_v3(state, scope.clone(), pool_id)? {
         return Ok(record);
     }
@@ -1900,7 +1967,7 @@ pub fn pool_has_rate_up(
     pool_id: &str,
 ) -> Result<bool, RuleError> {
     let tables = tables.ok_or_else(|| RuleError::internal("寻访静态表未加载"))?;
-    let scope = gacha_pity_scope(tables, pool_id)?;
+    let scope = live_gacha_pity_scope(tables, state, pool_id)?;
     let detail = tables
         .effective_detail(pool_id)
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
@@ -2457,7 +2524,8 @@ fn validate_pool_window(state: &mut PlayerState, pool: &PoolInfo, now: i64) -> R
     if pool.rule_type == "BACKFLOW" && !crate::backflow::gacha_available(state, &pool.pool_id, now) {
         return Err(RuleError::bad_request("回归寻访未开放或已结束"));
     }
-    if pool.rule_type != "NEWBEE" && (now < pool.open_time || now >= pool.end_time) {
+    // 内容包的 EndTime 是最后开放的一秒（如 03:59:59），此秒与详情页卡池窗口一致。
+    if pool.rule_type != "NEWBEE" && (now < pool.open_time || now > pool.end_time) {
         return Err(RuleError::bad_request("卡池未开放或已结束"));
     }
     Ok(())
@@ -2612,7 +2680,7 @@ fn pull_one_v3(
             let rank = char_rarity(package, char_id)
                 .ok_or_else(|| RuleError::bad_request(format!("未知干员：{char_id}")))?;
             // 候选函数也负责保证账本的抽前初始化；回放不能绕过这个步骤。
-            let _ = guarantee::candidates(state, package, tables, pool, rank)?;
+            let _ = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
             (rank, char_id.to_string())
         }
         None => {
@@ -2628,7 +2696,7 @@ fn pull_one_v3(
                 }
                 roll_rank(rng, detail, &rolling)
             };
-            let guaranteed = guarantee::candidates(state, package, tables, pool, rank)?;
+            let guaranteed = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
             let char_id = if let Some(char_id) = linkage_target {
                 char_id
             } else if let Some(candidates) = guaranteed {
@@ -2657,7 +2725,7 @@ fn pull_one_v3(
     }
     write_pity(state, pool_id, &pity)?;
     // ATTAIN 的持有判断必须看发放前状态；recorded 回放也推进相同保证账本。
-    guarantee::finish(state, package, tables, pool, &char_id, now)?;
+    guarantee::finish(state, package, tables, pool, &char_id, now, &shared.scope)?;
     finish_linkage_v3(package, tables, state, pool, ordinal, &char_id)?;
     let classic = matches!(
         pool.rule_type.as_str(),
@@ -2904,6 +2972,12 @@ pub fn pool_detail(
         .ok_or_else(|| RuleError::internal(format!("卡池 {pool_id} 没有可用详情")))?;
     let mut out = detail.clone();
     let generated = tables.generated_details.contains_key(pool_id);
+    if tables.verified_generated_single(pool_id) {
+        generated_detail::describe_verified_single(
+            &mut out,
+            live_gacha_pity_scope(tables, state, pool_id)? == "standard",
+        );
+    }
     if !generated || pool.rule_type != "LINKAGE" || per_char_entry(detail, SIX_STAR).is_some() {
         ensure_pool_rule_detail(&pool, &mut out);
     }
