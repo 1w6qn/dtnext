@@ -173,7 +173,7 @@ impl<'a> TimedAction<'a> {
                 player.accelerate_order_response(now, slot_id, *order_id, *cost, &resources.trading)
             }
             Self::ChangeStrategy { slot_id, strategy } => {
-                player.change_strategy_response(now, slot_id, strategy)
+                player.change_strategy_response(now, slot_id, strategy, &resources.trading)
             }
             Self::ChangeSaleSolution {
                 slot_id,
