@@ -436,6 +436,30 @@ fn private_dorm_owner(state: &mut PlayerState, char_inst_id: i64) -> bool {
     })
 }
 
+// Resolve the current favor window before a client-visible claim. An empty claim
+// must not publish other operators' new bubbles or advance the window cursor.
+pub fn with_favor_claim_window<T>(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    consume: impl FnOnce(&mut PlayerState) -> Result<T>,
+    applied: impl FnOnce(&T) -> bool,
+) -> Result<T> {
+    if package.is_none()
+        || ext_get_i64(state, BUBBLES)
+            .is_none_or(|cursor| crate::reset::latest_daily_boundary(now) <= cursor)
+    {
+        return consume(state);
+    }
+    let mut staged = state.fork();
+    accrue_favor_bubbles(&mut staged, package, now)?;
+    let outcome = consume(&mut staged)?;
+    if applied(&outcome) {
+        *state = staged;
+    }
+    Ok(outcome)
+}
+
 /// 按已过去的重置点生成三类信赖气泡；返回写入（或刷新 ts）的气泡数。
 ///
 /// 只保留最后一个 04:00 的 normal 与最后一个 04:00/16:00 的 assist/private：

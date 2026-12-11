@@ -284,11 +284,13 @@ impl PlayerWorker {
         basic_favor_per_day: i64,
         char_inst_id: i64,
     ) -> ShardResult {
-        let outcome = dtnext_rules::intimacy::consume_intimacy(
+        let package = self.package.as_deref();
+        let outcome = dtnext_rules::intimacy::with_favor_claim_window(
             &mut self.player,
-            self.package.as_deref(),
-            char_inst_id,
-            basic_favor_per_day,
+            package,
+            now,
+            |player| dtnext_rules::intimacy::consume_intimacy(player, package, char_inst_id, basic_favor_per_day),
+            |outcome| outcome.applied,
         )
         .map_err(anyhow_to_shard)?;
         if outcome.applied {
@@ -313,9 +315,15 @@ impl PlayerWorker {
 
     /// 模块 #2：/building/gainAllIntimacy。
     pub(crate) fn gain_all_intimacy_response(&mut self, now: i64, basic_favor_per_day: i64) -> ShardResult {
-        let outcome =
-            dtnext_rules::intimacy::consume_all_intimacy(&mut self.player, self.package.as_deref(), basic_favor_per_day)
-                .map_err(anyhow_to_shard)?;
+        let package = self.package.as_deref();
+        let outcome = dtnext_rules::intimacy::with_favor_claim_window(
+            &mut self.player,
+            package,
+            now,
+            |player| dtnext_rules::intimacy::consume_all_intimacy(player, package, basic_favor_per_day),
+            |outcome| outcome.normal > 0 || outcome.assist > 0 || outcome.private_related > 0,
+        )
+        .map_err(anyhow_to_shard)?;
         if let Some(package) = self.package.clone() {
             dtnext_rules::mission_on_gain_intimacy(
                 &mut self.player,
@@ -354,11 +362,13 @@ impl PlayerWorker {
         max_favor: i64,
         char_inst_id: i64,
     ) -> ShardResult {
-        let outcome = dtnext_rules::intimacy::consume_assist_intimacy_for(
+        let package = self.package.as_deref();
+        let outcome = dtnext_rules::intimacy::with_favor_claim_window(
             &mut self.player,
-            self.package.as_deref(),
-            char_inst_id,
-            max_favor,
+            package,
+            now,
+            |player| dtnext_rules::intimacy::consume_assist_intimacy_for(player, package, char_inst_id, max_favor),
+            |outcome| outcome.assist > 0,
         )
         .map_err(anyhow_to_shard)?;
         if let Some(package) = self.package.clone() {
