@@ -15,7 +15,7 @@
 //!
 //! 已知 WEAK（无源处，等阶段 2/3 再修）：
 //! - buff 效率 6/6 抓包都是 1.2000000000000002，来源不明（参考实现非 rogue_6 为 1），先常量化；
-//! - 萨米 buff.score 上限按客户端的内容包公式计算；其他主题保留原实测上限；
+//! - 水月与萨米 buff.score 上限按客户端的内容包公式计算；其他主题保留原实测上限；
 //! - 萨米、界园及黑流树海常规行动按内容包比例累计成长点。
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
@@ -48,9 +48,9 @@ const ZONE_SCORES_ROGUE6: [i64; 8] = [0, 40, 80, 150, 270, 400, 550, 650];
 /// 恰好等于 1.2，拼不出抓包的浮点形状，故直接用字面量）。来源未知，WEAK。
 const BUFF_EFFICIENCY: f64 = 1.2000000000000002;
 
-/// 萨米：结算视图用成长点总量乘得分兑换比计算累计上限。
+/// 水月与萨米：常规结算视图用成长点总量乘得分兑换比计算累计上限。
 fn buff_score_cap(pkg: &Package, theme: &str) -> Option<i64> {
-    if theme != "rogue_3" {
+    if !matches!(theme, "rogue_2" | "rogue_3") {
         return Some(22400); // 其他主题保留原实测上限。
     }
     let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)?;
