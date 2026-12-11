@@ -80,6 +80,11 @@ pub(crate) use autochess_season::record_autochess_season_medals;
 pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
 const MEDAL_TABLE: &str = "medal_table";
+const LINGERING_POSTAL_MEDAL: &str = "medal_activity_18side_04";
+const LINGERING_FIRST: &str = "act18side";
+const LINGERING_RERUN: &str = "act18sre";
+const LINGERING_FIRST_SPEND: i64 = 4_000;
+const LINGERING_FIRST_COST: &str = "ActivityCoinCost|act18side";
 const MEDAL_CONTAINER: &str = "MedalList";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
@@ -847,6 +852,11 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_19side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act19side".to_string();
                 }
+                if def.id == LINGERING_POSTAL_MEDAL
+                    && pair.get(1).and_then(Value::as_i64) == Some(LINGERING_FIRST_SPEND)
+                {
+                    key = LINGERING_FIRST_COST.to_string();
+                }
                 if def.id == "medal_activity_25side_03"
                     && pair.get(1).and_then(Value::as_i64) != Some(param_num(&def.params, 2, 0))
                 {
@@ -902,6 +912,9 @@ fn freeze_baselines(
     }
     if defs.iter().any(|def| def.id == "medal_activity_19side_04") {
         keys.push("ActivityCoinCost|act19side".to_owned());
+    }
+    if defs.iter().any(|def| def.id == LINGERING_POSTAL_MEDAL) {
+        keys.push(LINGERING_FIRST_COST.to_owned());
     }
     if defs.iter().any(|def| def.id == "medal_activity_29side_03") {
         keys.push("ActivityCoinCost|act29side".to_owned());
@@ -3467,6 +3480,8 @@ impl MedalScope<'_> {
                         || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
                         || (shop == "shop_act19side" && def.id == "medal_activity_19side_04")
+                        || (def.id == LINGERING_POSTAL_MEDAL
+                            && activity_template_shop(pkg, LINGERING_FIRST) == Some(shop))
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
                         || (shop == "shop_act25side" && def.id == "medal_activity_25side_03")
@@ -4065,7 +4080,29 @@ fn refresh_medals_inner(
         };
         let param = params.as_deref().unwrap_or(&def.params);
         let dossoles = medal_id.starts_with("medal_activity_12side_");
-        let derived = if dossoles {
+        let derived = if medal_id == LINGERING_POSTAL_MEDAL {
+            if !crate::act9d0::entered(state, pkg, LINGERING_FIRST) {
+                continue;
+            }
+            let Some(first_shop) = activity_template_shop(pkg, LINGERING_FIRST) else {
+                continue;
+            };
+            let first = ctx.baselines.get(LINGERING_FIRST_COST).copied().unwrap_or(0)
+                .saturating_add(counter_value(state, &format!("ActivityCoinCost|{first_shop}")));
+            if crate::act9d0::rewarding(pkg, LINGERING_FIRST, now) {
+                Some(Derived::Progress { progress: first, target: LINGERING_FIRST_SPEND })
+            } else if crate::act9d0::rewarding(pkg, LINGERING_RERUN, now) {
+                // 复刻下调目标时原已满足者可在登录获得；两期消费取最大，不能合并。
+                evaluate(pkg, &mut ctx, state, template, param, now).map(|value| match value {
+                    Derived::Progress { progress, target } => {
+                        Derived::Progress { progress: first.max(progress), target }
+                    }
+                    other => other,
+                })
+            } else {
+                None
+            }
+        } else if dossoles {
             let Some(edition) = crate::act12side::medal_edition(pkg, now) else {
                 continue;
             };
