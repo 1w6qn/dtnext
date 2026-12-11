@@ -6,9 +6,13 @@
   ],
   "basePercent": 100,
   "difficultyBonusPercent": 2,
+  "skyReturn": {
+    "zoneIds": ["zone_sky_1", "zone_sky_3"],
+    "bonusFloors": 1
+  },
   "sources": [
     "https://prts.wiki/w/岁的界园志异?oldid=458419#游园纪念",
     "https://prts.wiki/w/岁的界园志异?oldid=458419#古今学识",
-    "roguelike_topic_table.CustomizeData.Rl05.CommonDevelopment: 游人背囊三个节点的 RawDesc 分别标记 +2%；难度阈值和普通成长项是原生结构化字段，不在此重复。"
+    "roguelike_topic_table.CustomizeData.Rl05.CommonDevelopment: 游人背囊三个节点的 RawDesc 分别标记 +2%；难度阈值和普通成长项是原生结构化字段。Details[rogue_5].Zones 将 zone_sky_1、zone_sky_3 标注为是非境；已完成的往返按游园纪念规则只额外计一层。"
   ]
 }

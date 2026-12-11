@@ -258,6 +258,14 @@ struct JiyuanSettlementRule {
     difficulty_bonus_percent: u8,
     #[serde(default, rename = "sources")]
     _sources: Vec<String>,
+    #[serde(default)]
+    sky_return: Option<JiyuanSkyReturnRule>,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct JiyuanSkyReturnRule {
+    zone_ids: Vec<String>,
+    bonus_floors: std::num::NonZeroU8,
 }
 
 struct JiyuanSettlement {
@@ -322,6 +330,13 @@ pub(crate) fn jiyuan_settlement_percent(
             + jiyuan_value(pkg, unlocked, "display_grow_point")
             + i64::from(policy.rules.difficulty_bonus_percent) * eligible
     }))
+}
+
+pub(super) fn jiyuan_sky_return_bonus(pkg: &Package, ids: &[&str]) -> Option<i64> {
+    let rules = pkg.cached_projection(|| load_jiyuan_settlement(pkg));
+    let rule = rules.as_ref().as_ref().ok()?.as_ref()?.rules.sky_return.as_ref()?;
+    (!ids.is_empty() && ids.iter().all(|id| rule.zone_ids.iter().any(|entry| entry.as_str() == *id)))
+        .then(|| i64::from(rule.bonus_floors.get()))
 }
 
 pub(super) fn apply_jiyuan_initial(pkg: &Package, unlocked: Option<&Value>, player: &mut Value) {
