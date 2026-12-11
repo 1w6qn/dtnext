@@ -2333,6 +2333,7 @@ pub(crate) fn write_from_active(
 ) -> Result<usize, RuleError> {
     // 首次 elapsed WAL 写入游标前仍须按旧规则投影，历史记录重放不变。
     let elapsed = crate::accrue::building_clock(state).is_some();
+    let hire_tired_work = crate::accrue::hire_tired_work_enabled(state);
     let trade_partner_presence = trade_partner_presence_enabled(state);
     let manufacture_trade_gold_scope = manufacture_trade_gold_scope_enabled(state);
     let manufacture_formula_speed_scope = manufacture_formula_speed_scope_enabled(state);
@@ -2611,9 +2612,10 @@ pub(crate) fn write_from_active(
                 .and_then(|package| basic_speed_buff(package, room))
                 .unwrap_or(default_base);
             // 训练位不提供基础加成；现代训练按实际非涣散协助位计算。
-            // Power's flat charging bonus, like its skill contribution, needs an alert operator.
-            let no_active_power_worker = elapsed && room == "POWER" && working_room_chars.is_empty();
-            let base = if speed_members.is_empty() || no_active_power_worker {
+            // 发电站与现代办公室只为非涣散干员提供基础加成。
+            let no_active_basic_worker = working_room_chars.is_empty()
+                && ((elapsed && room == "POWER") || (hire_tired_work && room == "HIRE"));
+            let base = if speed_members.is_empty() || no_active_basic_worker {
                 0.0
             } else if per_member {
                 basic * speed_members.len() as f64

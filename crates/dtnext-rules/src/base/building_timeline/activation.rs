@@ -97,7 +97,10 @@ pub const BUILDING_ELAPSED_SKILL_DATA_FIXES: u8 = 43;
 /// 在建制造站使用已完工相位的基础仓容。
 const BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE: u8 = 44;
 
-pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_CONSTRUCTION_WAREHOUSE;
+/// 版本 45 保留涣散的办公室干员提供的无加成联络工作。
+const BUILDING_ELAPSED_HIRE_TIRED_WORK: u8 = 45;
+
+pub const CURRENT_VERSION: u8 = BUILDING_ELAPSED_HIRE_TIRED_WORK;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -142,7 +145,7 @@ macro_rules! step {
 
 // 顺序是重放语义的一部分，不按版本号排序。线索作用域的最低版本晚于线索倾向，
 // 因而走到作用域启用时，倾向已经启用或会在本轮更早启用。
-const MILESTONES: &[Milestone; 45] = &[
+const MILESTONES: &[Milestone; 46] = &[
     step!(0, BeforeAdvance, RefreshAtSameTime, crate::recycle::enabled => crate::recycle::enable),
     step!(BUILDING_ELAPSED_CLUE_GUARANTEE, BeforeAdvance, KeepScales, crate::clue::guarantee_enabled => crate::clue::enable_guarantee),
     step!(BUILDING_ELAPSED_FAVOR_BUBBLES, BeforeAdvance, KeepScales, crate::intimacy::favor_bubbles_enabled => crate::intimacy::enable_favor_bubbles),
@@ -239,6 +242,7 @@ const MILESTONES: &[Milestone; 45] = &[
             Ok(())
         },
     },
+    step!(BUILDING_ELAPSED_HIRE_TIRED_WORK, AfterAdvance, RefreshScales, crate::accrue::hire_tired_work_enabled => crate::accrue::enable_hire_tired_work),
 ];
 
 const _: () = assert!(MILESTONES.len() <= u64::BITS as usize);
