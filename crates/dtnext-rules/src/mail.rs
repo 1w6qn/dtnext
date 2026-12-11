@@ -389,6 +389,76 @@ pub struct MailClaim {
     pub items: Vec<MailReward>,
 }
 
+/// 只为已核实通过活动邮件发放的「一逢满月寻访凭证」保留专属券期限。
+/// 分片传入领取事务中的候选玩家；任何错误都不会提交附件或邮件收据。
+pub fn grant_claim_rewards(
+    state: &mut dtnext_state::PlayerState,
+    package: &dtnext_data::Package,
+    now: i64,
+    rewards: &[crate::grant::RewardBundle],
+) -> Result<crate::grant::GrantOutcome, crate::RuleError> {
+    use crate::economy::consumable::{self, GrantSource};
+    use crate::grant::{grant_rewards_with_chars, merge_item, merge_items, GrantOutcome};
+    use crate::{GrantedItem, RuleError};
+
+    const TICKET: &str = "LINKAGE_TKT_GACHA_7701";
+    const TYPE: &str = "LINKAGE_TKT_GACHA";
+    const POOL: &str = "LINKAGE_77_0_1";
+
+    if !rewards.iter().any(|reward| reward.id == TICKET) {
+        return grant_rewards_with_chars(state, package, now, rewards);
+    }
+    if rewards.iter().any(|reward| {
+        reward.id == TICKET
+            && (reward.item_type != TYPE || i32::try_from(reward.count).map_or(true, |n| n <= 0))
+    }) {
+        return Err(RuleError::internal("一逢满月寻访凭证的邮件附件定义无效"));
+    }
+
+    // 9681 公告区分邮件领取时间和券使用时间；使用与寻访扣券相同的内容表。
+    // ItemType=94 仅对这个已核实 ID 解释，不能落入通用发奖的 inventory 或空实例键。
+    let expiry = package
+        .record("item_table", "Items", TICKET)
+        .filter(|item| item.i64("ItemType") == Some(94))
+        .and_then(|_| package.record("gacha_table", "LinkageGachaItem", TICKET))
+        .filter(|ticket| {
+            ticket.str("ItemId") == Some(TICKET)
+                && ticket.str("GachaPoolId") == Some(POOL)
+                && !ticket.bool("IsTen").unwrap_or(false)
+        })
+        .and_then(|ticket| ticket.i64("EndTime"))
+        .filter(|expiry| *expiry > 0)
+        .ok_or_else(|| RuleError::internal("一逢满月寻访凭证缺少有效的同池期限"))?;
+    if now >= expiry {
+        return Err(RuleError::bad_request("邮件内的一逢满月寻访凭证已过期"));
+    }
+
+    let mut out = GrantOutcome::default();
+    for reward in rewards {
+        if reward.id == TICKET {
+            // 原由活动发放，复用活动数字实例和持久化游标。
+            consumable::grant(state, TICKET, reward.count, expiry, GrantSource::Activity)?;
+            merge_item(
+                &mut out.items,
+                GrantedItem {
+                    id: reward.id.clone(),
+                    count: reward.count,
+                    ty: reward.item_type.clone(),
+                },
+            );
+            out.reward_items.push(serde_json::json!({
+                "id": reward.id, "count": reward.count, "type": reward.item_type, "charGet": null,
+            }));
+        } else {
+            let grant =
+                grant_rewards_with_chars(state, package, now, std::slice::from_ref(reward))?;
+            merge_items(&mut out.items, grant.items);
+            out.reward_items.extend(grant.reward_items);
+        }
+    }
+    Ok(out)
+}
+
 impl MailState {
     /// 全局唯一邮件 id：扫描现有最大值 + 1，最小 1000000（与参考实现同口径）。
     pub fn next_mail_id(&self) -> i64 {
