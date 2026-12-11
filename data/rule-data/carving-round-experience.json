@@ -1,0 +1,9 @@
+{
+  "bands": [
+    { "throughRound": 2, "points": 50 },
+    { "throughRound": 6, "points": 75 },
+    { "throughRound": 8, "points": 100 },
+    { "throughRound": 12, "points": 75 }
+  ],
+  "laterRoundPoints": 15
+}

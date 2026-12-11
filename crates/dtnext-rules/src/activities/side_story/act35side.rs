@@ -382,13 +382,17 @@ fn settle(
         0
     };
     let point_round: i64 = if new_round > old_round {
-        (old_round + 1..=new_round).map(round_points).sum()
+        round_experience(package, old_round, new_round)?
     } else {
         0
     };
     let path = ["activity", ACTIVITY_TYPE, activity_id, "milestone", "point"];
     let point_before = state.get_i64(&path).unwrap_or(0);
-    let point_after = point_before.saturating_add(point_stage + point_round);
+    let point_after = point_before
+        .checked_add(point_stage)
+        .and_then(|value| value.checked_add(point_round))
+        .filter(|&value| i32::try_from(value).is_ok())
+        .ok_or_else(|| RuleError::internal("宝石铭刻结课经验超过客户端字段范围"))?;
     if new_round > old_round {
         state.set_value(
             &["activity", ACTIVITY_TYPE, activity_id, "record", &course.id],
@@ -418,13 +422,62 @@ fn settle(
     })
 }
 
-fn round_points(round: i64) -> i64 {
-    match round {
-        1..=2 => 50,
-        7..=8 => 100,
-        3..=12 => 75,
-        _ => 15,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RoundExperience {
+    bands: Vec<ExperienceBand>,
+    later_round_points: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExperienceBand {
+    through_round: i64,
+    points: i64,
+}
+
+fn decode_round_experience(bytes: &[u8]) -> Result<RoundExperience, RuleError> {
+    let data: RoundExperience = dtnext_json::from_slice(bytes)
+        .map_err(|err| RuleError::internal(format!("invalid carving-round-experience: {err}")))?;
+    let points_valid = |points: i64| points >= 0 && i32::try_from(points).is_ok();
+    let mut previous = 0;
+    if data.bands.is_empty()
+        || !points_valid(data.later_round_points)
+        || data.bands.iter().any(|band| {
+            let valid = band.through_round > previous && points_valid(band.points);
+            previous = band.through_round;
+            !valid
+        })
+    {
+        return Err(RuleError::internal("invalid carving-round-experience bands"));
     }
+    Ok(data)
+}
+
+fn round_experience(package: &Package, old: i64, new: i64) -> Result<i64, RuleError> {
+    const BASELINE: &[u8] = include_bytes!("../../../../../data/rule-data/carving-round-experience.json");
+    let rules = package.cached_projection(|| {
+        decode_round_experience(package.rule_data("carving-round-experience").unwrap_or(BASELINE))
+    });
+    let rules = rules.as_ref().as_ref().map_err(Clone::clone)?;
+    let mut cursor = old;
+    let mut total = 0i64;
+    let overflow = || RuleError::internal("宝石铭刻轮次经验超过客户端字段范围");
+    for band in &rules.bands {
+        let through = band.through_round.min(new);
+        if through > cursor {
+            total = (through - cursor)
+                .checked_mul(band.points)
+                .and_then(|points| total.checked_add(points))
+                .ok_or_else(overflow)?;
+            cursor = through;
+        }
+    }
+    (new - cursor)
+        .checked_mul(rules.later_round_points)
+        .and_then(|points| total.checked_add(points))
+        .filter(|&points| i32::try_from(points).is_ok())
+        .ok_or_else(overflow)
 }
 
 pub(crate) fn cleared_courses(
