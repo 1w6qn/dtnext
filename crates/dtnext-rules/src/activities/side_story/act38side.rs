@@ -241,7 +241,7 @@ pub fn refresh(
     let unlocked = passed(state, ENTRY_STAGE);
     for activity in content::activities(package, now) {
         let activity = activity?;
-        FireworkProgress::new(state, &activity.id).initialize(package, &activity, now, unlocked)?;
+        FireworkProgress::new(state, &activity.id).initialize(&activity.puzzles, now, unlocked)?;
     }
     seed_stage_entries(state, package, now)?;
     crate::mission::refresh_firework_missions(state, package, now)?;
@@ -269,7 +269,7 @@ fn open_commission(
     if !entry_unlocked(state) || !passed(state, ENTRY_STAGE) {
         return Err(RuleError::bad_request("通关 PV-TR-1 后解锁烟花筹委会"));
     }
-    FireworkProgress::new(state, activity_id).initialize(package, &activity, now, true)?;
+    FireworkProgress::new(state, activity_id).initialize(&activity.puzzles, now, true)?;
     Ok((activity, Plates::load(package)?))
 }
 
@@ -286,8 +286,7 @@ pub fn get_info(
     let mut puzzle_data = BTreeMap::new();
     let mut puzzle_info_map = BTreeMap::new();
     for (id, schedule) in activity.puzzles.into_iter().filter(|(_, s)| s.start <= now) {
-        let spec = progress.verified_first_puzzle_spec(&id, &schedule);
-        let board = plates.board_for(&schedule, spec)?;
+        let board = plates.board(schedule.order);
         puzzle_data.insert(
             id.clone(),
             PuzzlePattern {
@@ -312,7 +311,6 @@ pub fn get_info(
 }
 
 fn submitted_board(
-    state: &mut PlayerState,
     activity: &Activity,
     plates: &Plates,
     now: i64,
@@ -327,9 +325,7 @@ fn submitted_board(
         .get(puzzle_id)
         .filter(|s| s.start <= now)
         .ok_or_else(|| RuleError::bad_request("烟花委托尚未开放"))?;
-    let verified = FireworkProgress::new(state, &activity.id)
-        .verified_first_puzzle_spec(puzzle_id, schedule);
-    let board = plates.board_for(schedule, verified)?;
+    let board = plates.board(schedule.order);
     let submitted = board.submitted(solution)?;
     Ok((board, submitted))
 }
@@ -343,7 +339,7 @@ pub fn use_hint(
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let puzzle = &command.puzzle_id;
-    let (board, submitted) = submitted_board(state, &activity, &plates, now, puzzle, &command.solution)?;
+    let (board, submitted) = submitted_board(&activity, &plates, now, puzzle, &command.solution)?;
     let covered = board.coverage(&submitted);
     let mut progress = FireworkProgress::new(state, &activity.id);
     let complete = progress.is_complete(puzzle);
@@ -367,7 +363,7 @@ pub fn complete_puzzle(
     let state = player.state;
     let (activity, plates) = open_commission(state, package, now, &command.activity_id)?;
     let puzzle = &command.puzzle_id;
-    let (board, submitted) = submitted_board(state, &activity, &plates, now, puzzle, &command.solution)?;
+    let (board, submitted) = submitted_board(&activity, &plates, now, puzzle, &command.solution)?;
     if board.coverage(&submitted) != board.target.0 {
         return Err(RuleError::bad_request("烟花设计不符合委托要求"));
     }
