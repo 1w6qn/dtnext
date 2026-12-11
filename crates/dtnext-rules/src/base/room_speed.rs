@@ -2443,7 +2443,10 @@ pub(crate) fn write_from_active(
                 {
                     continue;
                 }
-                training_assistant(state, &slot, members).filter(|inst| active.contains_key(inst))
+                training_assistant(state, &slot, members).filter(|inst| {
+                    active.contains_key(inst)
+                        && read_building_ap(state, &inst.to_string()).unwrap_or(1.0) > 0.0
+                })
             } else {
                 None
             };
@@ -2607,10 +2610,11 @@ pub(crate) fn write_from_active(
             let basic = package
                 .and_then(|package| basic_speed_buff(package, room))
                 .unwrap_or(default_base);
-            let base = if members.is_empty() {
+            // 训练位不提供基础加成；现代训练按实际非涣散协助位计算。
+            let base = if speed_members.is_empty() {
                 0.0
             } else if per_member {
-                basic * members.len() as f64
+                basic * speed_members.len() as f64
             } else {
                 basic
             };
