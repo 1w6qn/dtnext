@@ -136,29 +136,28 @@ pub fn assist_report_add_manufacture(
     let _ = crate::ext_set(state, &path, value);
 }
 
-/// 贸易结算：在当前游戏日累加龙门币 `count` 与已完成订单数 `order`（口径同制造）。
-pub fn assist_report_add_trading(state: &mut PlayerState, now: i64, gold: i64, orders: i64) {
-    if gold <= 0 && orders <= 0 {
+/// 贸易结算：按到账币种在当前游戏日分别累加真实收益与实际成交数，不重分旧报表。
+pub fn assist_report_add_trading(
+    state: &mut PlayerState,
+    now: i64,
+    totals: &[(&str, i64, i64)],
+) {
+    if !totals.iter().any(|&(_, count, orders)| count > 0 || orders > 0)
+        || assist_report_advance(state, now, None).is_none()
+    {
         return;
     }
-    if assist_report_advance(state, now, None).is_none() {
-        return;
+    for &(item_id, count, orders) in totals {
+        if count <= 0 && orders <= 0 {
+            continue;
+        }
+        let path = ["building", "assistReport", "cur", "trading", item_id];
+        let previous = crate::ext_get(state, &path).unwrap_or_default();
+        let count_total = count.max(0).saturating_add(previous["count"].as_i64().unwrap_or(0));
+        let order_total = orders.max(0).saturating_add(previous["order"].as_i64().unwrap_or(0));
+        let value = serde_json::json!({ "count": count_total, "order": order_total });
+        let _ = crate::ext_set(state, &path, value);
     }
-    let path = ["building", "assistReport", "cur", "trading", "4001"];
-    let mut count_total = gold.max(0);
-    let mut order_total = orders.max(0);
-    if let Some(value) = crate::ext_get(state, &path) {
-        count_total += value
-            .get("count")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        order_total += value
-            .get("order")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-    }
-    let value = serde_json::json!({ "count": count_total, "order": order_total });
-    let _ = crate::ext_set(state, &path, value);
 }
 
 fn assist_report_assist_ids(state: &mut PlayerState) -> Vec<i64> {
