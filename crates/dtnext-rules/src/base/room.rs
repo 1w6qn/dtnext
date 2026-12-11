@@ -1262,7 +1262,22 @@ pub fn add_preset_queue(
     };
     let ids: Vec<i64> = match char_inst_ids {
         Some(list) => list.to_vec(),
-        None => current_assignment(state, room_slot_id),
+        None => {
+            let assigned = current_assignment(state, room_slot_id);
+            // 原生只请求新增槽位：本房已有任何在岗成员时，整个新增队列为空。
+            let has_member = assigned.iter().any(|id| *id > 0);
+            let overlaps = groups
+                .iter()
+                .filter_map(serde_json::Value::as_array)
+                .flatten()
+                .filter_map(serde_json::Value::as_i64)
+                .any(|id| id > 0 && assigned.contains(&id));
+            if has_member && !overlaps {
+                assigned
+            } else {
+                Vec::new()
+            }
+        }
     };
     let old = groups.clone();
     groups.push(ids_to_json(&ids));
