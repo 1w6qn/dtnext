@@ -6,7 +6,6 @@ use crate::grant::{grant_rewards_with_chars, RewardBundle};
 const THEME: &str = "rogue_6";
 const JIYUAN: &str = "rogue_5";
 const RL04: &str = "rogue_4";
-const REFRESH_LIMIT: i64 = 4;
 
 fn detail<'a>(pkg: &'a Package, theme: &str) -> Option<Record<'a>> {
     pkg.record(RLV2_TABLE, RLV2_DETAILS, theme)
@@ -171,7 +170,15 @@ pub fn refresh_month_mission(
     let Some(i) = usize::try_from(index).ok().filter(|&i| i < rows.len()) else {
         return Ok(false);
     };
-    if refresh >= REFRESH_LIMIT || mission_complete(&rows[i]["mission"], theme) {
+    let Some(refresh_limit) = pkg
+        .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+        .and_then(|root| root.table("Constant"))
+        .and_then(|constant| constant.i64("MonthlyTaskManualRefreshLimit"))
+        .filter(|&limit| limit > 0)
+    else {
+        return Ok(false);
+    };
+    if refresh >= refresh_limit || mission_complete(&rows[i]["mission"], theme) {
         return Ok(false);
     }
     let class = match rows[i]["type"].as_str() {
