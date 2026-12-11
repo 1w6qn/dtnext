@@ -665,7 +665,7 @@ pub(crate) fn seed_maxed_slots(
     if !state.contains(&labor) {
         let capacity = initial.saturating_add(added_labor);
         state.set_value(&labor, serde_json::json!({
-            "value":capacity,"maxValue":capacity,"lastUpdateTime":now,"buffSpeed":0,
+            "value":capacity,"maxValue":capacity,"lastUpdateTime":now,"buffSpeed":0,"processPoint":0.0,
         }))?;
     } else if added_labor > 0 {
         let max = ["building", "status", "labor", "maxValue"];
