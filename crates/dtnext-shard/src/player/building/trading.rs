@@ -191,9 +191,12 @@ impl PlayerWorker {
         now: i64,
         slot_id: &str,
         strategy: &str,
+        trading: &TradingConstants,
     ) -> ShardResult {
         self.accrue_before_building_action(now)?;
-        let outcome = dtnext_rules::change_strategy(&mut self.player, slot_id, strategy)
+        let outcome = dtnext_rules::trading::change_strategy_with_constants(
+            &mut self.player, trading, slot_id, strategy,
+        )
             .map_err(ShardError::from)?;
         tracing::info!(
             slot = slot_id,

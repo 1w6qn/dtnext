@@ -1669,12 +1669,32 @@ pub struct StrategyOutcome {
     pub strategy: String,
 }
 
-/// `/building/changeStrategy`：直接写 `rooms.TRADING[slotId].strategy`。
-///
-/// 参考实现 changeStrategy 不做任何门控（连 `O_DIAMOND` 的等级校验都只在
-/// changeSaleSolution 里）；这里保持一致，只保证房间存在。
+
+fn strategy_locked(
+    state: &mut PlayerState,
+    constants: &TradingConstants,
+    slot_id: &str,
+    strategy: &str,
+) -> bool {
+    strategy == "O_DIAMOND"
+        && state.get_i64(&["building", "roomSlots", slot_id, "level"]).unwrap_or(0)
+            < constants.strategy_unlock_level.max(1)
+}
+
+/// Offline callers without a content package use the default unlock level.
 pub fn change_strategy(
     state: &mut PlayerState,
+    slot_id: &str,
+    strategy: &str,
+) -> Result<StrategyOutcome, RuleError> {
+    change_strategy_with_constants(state, &TradingConstants::default(), slot_id, strategy)
+}
+
+/// Native negotiation selects the strategy for subsequently generated orders.
+/// Do not change the already planned order or the stored queue.
+pub fn change_strategy_with_constants(
+    state: &mut PlayerState,
+    constants: &TradingConstants,
     slot_id: &str,
     strategy: &str,
 ) -> Result<StrategyOutcome, RuleError> {
@@ -1693,6 +1713,9 @@ pub fn change_strategy(
         return Ok(out);
     }
     out.room_found = true;
+    if strategy_locked(state, constants, slot_id, strategy) {
+        return Ok(out);
+    }
     let current = state
         .get_str(&tr_path(slot_id, "strategy"))
         .unwrap_or_default()
@@ -1749,11 +1772,7 @@ pub fn change_sale_solution(
     }
     out.room_found = true;
     if let Some(strategy) = strategy.filter(|value| !value.is_empty()) {
-        let level = state
-            .get_i64(&["building", "roomSlots", slot_id, "level"])
-            .unwrap_or(0);
-        let locked = strategy == "O_DIAMOND" && level < constants.strategy_unlock_level.max(1);
-        if locked {
+        if strategy_locked(state, constants, slot_id, strategy) {
             out.strategy_locked = true;
         } else {
             let current = state
