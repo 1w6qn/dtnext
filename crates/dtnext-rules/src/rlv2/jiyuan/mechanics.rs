@@ -715,40 +715,45 @@ pub(in crate::rlv2) fn sky_shop_stock(
         refresh_cost - 1,
         None,
     );
-    const HP: &str = "rogue_5_hp";
-    // 只给新生成的易与货位定价。已开过的货架和实扣使用这份报价，不重复套折扣。
-    let shuttle_rates: Vec<_> = if has(current, "rogue_5_relic_explore_8")
-        && detail.table("GameConst").is_some_and(|row| row.str("HpItemId") == Some(HP))
-    {
-        relic_buffs(pkg, THEME, "rogue_5_relic_explore_8")
-            .into_iter()
-            .flatten()
-            .filter(|buff| buff.key == "shop_discount_rarity" && buff.text("id").as_deref() == Some(HP))
-            .filter_map(|buff| {
-                let rate = 1.0 + buff.num("up")?;
-                if rate > 0.0 && rate < 1.0 {
-                    Some((buff.text("rarity")?, rate))
-                } else {
-                    None
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let hp = detail.table("GameConst")
+        .and_then(|row| row.str("HpItemId"))
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RuleError::internal("界园内容包缺少生命支付物品"))?;
+    // 只为新货架读取内容包中匹配本店币种的已持有藏品效果；旧报价保持不变。
+    let discount_rates = current["inventory"]["relic"]
+        .as_object()
+        .into_iter()
+        .flat_map(serde_json::Map::values)
+        .filter_map(|row| row["id"].as_str())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .flat_map(|id| relic_buffs(pkg, THEME, id).into_iter().flatten())
+        .filter(|buff| buff.key == "shop_discount_rarity" && buff.text("id").as_deref() == Some(hp))
+        .filter_map(|buff| {
+            let rate = 1.0 + buff.num("up")?;
+            if rate <= 0.0 || rate >= 1.0 || !rate.is_finite() {
+                return None;
+            }
+            Some((buff.text("rarity")?, rate))
+        })
+        .fold(std::collections::BTreeMap::<String, f64>::new(), |mut rates, (rarity, rate)| {
+            // 同档仅使用一份折扣，不猜测不同藏品的叠加规则。
+            rates.entry(rarity).and_modify(|current| *current = (*current).min(rate)).or_insert(rate);
+            rates
+        });
     let mut goods = Vec::new();
     let good = |index: &str, item: &str, price: i64| {
-        let quote = if shuttle_rates.is_empty() {
+        let quote = if discount_rates.is_empty() {
             price
         } else {
             scrap::row(detail, "Items", item)
                 .and_then(|row| row.i64("Rarity"))
                 .and_then(|rarity| pkg.enum_name("enum__Torappu_RoguelikeGameItemRarity", rarity))
-                .and_then(|rarity| shuttle_rates.iter().find(|(kind, _)| kind == rarity))
-                .map_or(price, |(_, rate)| (price as f64 * rate).ceil() as i64)
+                .and_then(|rarity| discount_rates.get(rarity))
+                .map_or(price, |rate| (price as f64 * rate).ceil() as i64)
         };
         json!({
-            "index": index, "itemId": item, "count": 1, "priceId": HP,
+            "index": index, "itemId": item, "count": 1, "priceId": hp,
             "priceCount": quote, "origCost": price, "displayPriceChg": quote != price
         })
     };
