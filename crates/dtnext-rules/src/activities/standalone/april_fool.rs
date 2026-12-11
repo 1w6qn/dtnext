@@ -481,17 +481,9 @@ pub(crate) fn grant(
                 state.get_str(&["troop", "chars", key, "charId"]).as_deref() == Some(char_id)
             })
             .ok_or_else(|| RuleError::bad_request("请先取得信赖道具对应的干员，再领取此奖励"))?;
-        let current = state
-            .get_f64(&["troop", "chars", &key, "favorPoint"])
-            .unwrap_or(0.0);
-        let group = state
-            .get_f64(&["troop", "charGroup", char_id, "favorPoint"])
-            .unwrap_or(0.0);
-        let base = current.max(group);
-        let next =
-            base.max((base + add as f64).min(crate::intimacy::load_max_favor(package) as f64));
-        state.set_f64(&["troop", "chars", &key, "favorPoint"], next)?;
-        state.set_f64(&["troop", "charGroup", char_id, "favorPoint"], next)?;
+        crate::progression::favor::add_points(
+            state, Some(package), &key, add as f64, Some(crate::intimacy::load_max_favor(package)),
+        )?;
         outcome.push(
             json!({"id":reward.id,"count":reward.count,"type":reward.item_type,"charGet":null}),
         );

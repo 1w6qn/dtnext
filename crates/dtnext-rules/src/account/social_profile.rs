@@ -209,7 +209,7 @@ pub fn social_profile_with_package(
     let char_cnt = state.object_len(&["troop", "chars"]).unwrap_or(0);
     let furn_cnt = state.object_len(&["building", "furniture"]).unwrap_or(0);
     let skin_cnt = state.object_len(&["skin", "characterSkins"]).unwrap_or(0);
-    let assist_char_list = assist_char_list(state);
+    let assist_char_list = assist_char_list(state, package);
     let (board, info_share) = meeting_board(state);
     let team_v2 = team_v2(state);
     let name_card = state.get(&["nameCardStyle"]).unwrap_or_else(|| json!({}));
@@ -398,7 +398,7 @@ fn number_text(state: &mut PlayerState, path: &[&str]) -> String {
 /// 助战干员列表：social.assistCharList 的槽位 + troop.chars 的干员数据。
 ///
 /// 空槽和失效引用投影为 null，保留下标供原生客户端读取。
-fn assist_char_list(state: &mut PlayerState) -> Value {
+fn assist_char_list(state: &mut PlayerState, package: Option<&Package>) -> Value {
     let Some(Value::Array(entries)) = state.get(&["social", "assistCharList"]) else {
         return json!([]);
     };
@@ -420,9 +420,9 @@ fn assist_char_list(state: &mut PlayerState) -> Value {
         let skill_index = entry.get("skillIndex").cloned().unwrap_or_else(|| json!(0));
         // 基建好感度以小数累计，SharedCharData.favorPoint 的原生协议类型是 int。
         // 只在社交投影取整，不丢弃玩家存档中的累计精度。
-        let favor_point = char
-            .get("favorPoint")
-            .and_then(Value::as_f64)
+        let favor_point = package
+            .and_then(|pkg| crate::progression::favor::shared_for_display(state, pkg, char.get("charId")?.as_str()?))
+            .or_else(|| char.get("favorPoint").and_then(Value::as_f64))
             .filter(|value| value.is_finite())
             .map(|value| value.floor().clamp(0.0, i32::MAX as f64) as i64)
             .unwrap_or(0);

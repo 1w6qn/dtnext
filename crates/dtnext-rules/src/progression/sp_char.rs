@@ -81,9 +81,9 @@ fn find_char(state: &mut PlayerState, char_id: &str) -> Option<CharState> {
             level: state
                 .get_i64(&["troop", "chars", key.as_str(), "level"])
                 .unwrap_or(0),
-            favor_point: state
-                .get_i64(&["troop", "chars", key.as_str(), "favorPoint"])
-                .unwrap_or(0),
+            favor_point: super::favor::whole_points(
+                state.get_f64(&["troop", "chars", key.as_str(), "favorPoint"]).unwrap_or(0.0),
+            ),
         });
     }
     None

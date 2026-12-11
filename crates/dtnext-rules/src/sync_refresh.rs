@@ -51,6 +51,7 @@ pub fn refresh_sync(
     pkg: &Package,
     now: i64,
 ) -> Result<SyncRefresh, RuleError> {
+    crate::progression::favor::reconcile_import(state, pkg)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
     crate::checkin::refresh_daily(state, pkg, now)?;
     crate::open_server::refresh_daily(state, pkg, now)?;
