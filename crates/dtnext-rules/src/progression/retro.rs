@@ -351,6 +351,12 @@ pub(crate) fn grant_restore_reward(
     Ok(outcome)
 }
 
+#[derive(Default)]
+pub struct RetroTrailRewardOutcome {
+    pub items: Vec<serde_json::Value>,
+    pub push_messages: Vec<serde_json::Value>,
+}
+
 /// 领取一个回溯轨迹奖励；未达标/已领/未知奖励回空列表。
 pub fn retro_trail_reward(
     state: &mut PlayerState,
@@ -358,12 +364,12 @@ pub fn retro_trail_reward(
     now: i64,
     retro_id: &str,
     reward_id: &str,
-) -> Result<RestoreRewardOutcome, RuleError> {
+) -> Result<RetroTrailRewardOutcome, RuleError> {
     let Some(act) = package.record(RETRO_TABLE, RETRO_ACT_LIST, retro_id) else {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(RetroTrailRewardOutcome::default());
     };
     let Some(trail) = package.record(RETRO_TABLE, RETRO_TRAIL_LIST, retro_id) else {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(RetroTrailRewardOutcome::default());
     };
     if !act.bool("HaveTrail").unwrap_or(false)
         || [
@@ -375,10 +381,10 @@ pub fn retro_trail_reward(
         .any(|start| !start.is_some_and(|start| start > 0 && now >= start))
         || !flag(state, &["retro", "block", retro_id, "open"])
     {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(RetroTrailRewardOutcome::default());
     }
     let Some((star_need, item_id, count, ty)) = trail_reward(package, retro_id, reward_id) else {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(RetroTrailRewardOutcome::default());
     };
     if star_need > 0 {
         let mut stars: i64 = 0;
@@ -386,15 +392,28 @@ pub fn retro_trail_reward(
             stars += stage_stars(state, package, &stage);
         }
         if stars < star_need {
-            return Ok(RestoreRewardOutcome::default());
+            return Ok(RetroTrailRewardOutcome::default());
         }
     }
     let path = ["retro", "trail", retro_id, reward_id];
     if flag(state, &path) {
-        return Ok(RestoreRewardOutcome::default());
+        return Ok(RetroTrailRewardOutcome::default());
     }
-    // 家具包已按唯一物品缺额展开，响应 items 与实际发放条目保持一致。
-    let outcome = grant_restore_reward(state, package, now, RewardBundle::new(item_id, count, ty))?;
+    let reward = RewardBundle::new(item_id, count, ty);
+    let outcome = if reward.item_type == "ACTIVITY_POTENTIAL" {
+        // 活动文件夹领取即入职/升潜；原生 ItemGet 携带 charGet，而不是仓库消耗品。
+        RetroTrailRewardOutcome {
+            items: vec![crate::grant::grant_activity_potential(state, package, now, &reward)?],
+            push_messages: Vec::new(),
+        }
+    } else {
+        // 家具包按唯一物品缺额展开，响应 items 与实际发放条目保持一致。
+        let restored = grant_restore_reward(state, package, now, reward)?;
+        RetroTrailRewardOutcome {
+            items: restored.items.into_iter().map(|item| item.to_json()).collect(),
+            push_messages: restored.push_messages,
+        }
+    };
     if !outcome.items.is_empty() {
         state.set_i64(&path, 1)?;
     }

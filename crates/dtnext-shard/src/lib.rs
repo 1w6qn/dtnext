@@ -3137,7 +3137,8 @@ impl ShardWorker {
                     items = outcome.items.len(),
                     "getRetroTrailReward"
                 );
-                let items = Self::granted_items_json(&outcome.items)?;
+                let items = serde_json::to_vec(&outcome.items)
+                    .map_err(|err| ShardError::internal(err.to_string()))?;
                 let push = activities::push::append_encoded(None, outcome.push_messages)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply {
