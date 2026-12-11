@@ -107,6 +107,7 @@ pub fn initialize(state: &mut PlayerState, package: &Package, now: i64) -> Resul
         }
     }
     crate::business_card::initialize_default(state, package, now)?;
+    crate::home::initialize_backgrounds(state, package, now)?;
     state.set_i64(PHASE, STARTED)?;
     Ok(())
 }
