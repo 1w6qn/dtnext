@@ -54,18 +54,18 @@ pub(super) fn settle(
     if data.is_legacy() {
         return settle_legacy(state, package, data, run, true, false, false);
     }
-    let count_solo_band = run.game_code == 3
-        && super::super::data::is_regulation_version(&run.version_id)
-        && !run.band_id.is_empty()
-        && run.season(data).is_ok_and(|season| {
-            super::super::season::regulation_solo_level(
-                package, &run.mode_id, &season["modeDataDict"][&run.mode_id],
-            ).is_some()
-                && season["bandDataListDict"].get(&run.band_id).is_some_and(|row| {
-                    super::band_allowed(run, &run.band_id, row)
-                })
-        });
-    settle_with(state, run, true, false, 0, count_solo_band)
+    let regulation_season = (run.game_code == 3
+        && super::super::data::is_regulation_version(&run.version_id))
+        .then(|| run.season(data).ok()).flatten();
+    let solo_level = regulation_season.and_then(|season| {
+        super::super::season::regulation_solo_level(
+            package, &run.mode_id, &season["modeDataDict"][&run.mode_id],
+        )
+    });
+    let count_solo_band = solo_level.is_some() && !run.band_id.is_empty()
+        && regulation_season.and_then(|season| season["bandDataListDict"].get(&run.band_id))
+            .is_some_and(|row| super::band_allowed(run, &run.band_id, row));
+    settle_with(state, package, run, true, false, 0, count_solo_band, solo_level)
 }
 
 pub(super) fn settle_cooperative(
@@ -80,7 +80,7 @@ pub(super) fn settle_cooperative(
         return settle_legacy(state, package, data, run, eligible, violation, true);
     }
     let trophy = if eligible { trophy_points(run) } else { 0 };
-    settle_with(state, run, eligible, violation, trophy, false)
+    settle_with(state, package, run, eligible, violation, trophy, false, None)
 }
 
 fn settle_legacy(
@@ -164,13 +164,16 @@ fn count_solo_band_pass(state: &mut PlayerState, run: &Run) -> Result<(), RuleEr
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn settle_with(
     state: &mut PlayerState,
+    package: &Package,
     run: &Run,
     eligible: bool,
     violation: bool,
     trophy_gain: i64,
     count_solo_band: bool,
+    regulation_solo_level: Option<u8>,
 ) -> Result<Value, RuleError> {
     if run.phase != Phase::Finished {
         return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
@@ -228,20 +231,15 @@ fn settle_with(
         }
         // The server records bossRecord only on victory. A hidden-round loss still
         // counts as a standard clear but must not grant this extra level.
-        if super::super::data::is_regulation_version(&run.version_id)
-            && run.pass_round == 15
-            && run.round == 15
-            && defeated_final_boss
-            && run.rounds.get(&15).is_some_and(|round| {
-                !round.boss_id.is_empty()
+        if let Some(level) = regulation_solo_level.filter(|_| {
+            defeated_final_boss && run.rounds.last_key_value().is_some_and(|(&last, round)| {
+                run.pass_round == last && run.round == last && !round.boss_id.is_empty()
                     && run.boss_record.iter().any(|boss| {
                         boss["isHiddenBoss"] == true && text(boss, "bossId") == round.boss_id
                     })
             })
-        {
-            super::super::season::record_hidden_core_bonus(
-                &mut next, &run.activity_id, &run.mode_id,
-            )?;
+        }) {
+            super::super::season::record_hidden_core_bonus(&mut next, package, &run.activity_id, level)?;
         }
     }
     let updated_trophy = trophy.saturating_add(trophy_gain).min(i64::from(i32::MAX));

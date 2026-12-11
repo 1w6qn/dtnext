@@ -1,0 +1,8 @@
+{
+  "cooperative": [
+    {"difficulty": 2, "previousWins": 1},
+    {"difficulty": 3, "previousWins": 1},
+    {"difficulty": 4, "previousWins": 3}
+  ],
+  "hiddenCore": {"fromLevel": 5, "throughLevel": 13, "advanceBy": 2}
+}
