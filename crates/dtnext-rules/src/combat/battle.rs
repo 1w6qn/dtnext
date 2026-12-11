@@ -63,6 +63,10 @@ use crate::{GrantedItem, RuleError};
 
 pub(crate) mod activity;
 pub mod continuous;
+
+// 2025-08-02 16:00 UTC+8，夏活更新：演习不扣票，常规作战失败/放弃全退理智。
+// 最新数据包仍保留旧 PracticeTicketCost；历史演习仍使用当时的表值。
+const FREE_PRACTICE_AND_FULL_REFUND_SINCE: i64 = 1_754_121_600;
 pub mod drop_patterns;
 pub mod report;
 
@@ -1294,9 +1298,8 @@ fn apply_start(
                 (current - writes.practice_cost).max(0),
             )?;
         }
-    } else if ap_debit > 0 {
-        let current = state.get_i64(&["status", "ap"]).unwrap_or(0).max(0);
-        state.wallet_set(dtnext_state::WalletCurrency::Ap, (current - ap_debit).max(0))?;
+    } else if ap_debit > 0 && !crate::item::debit_ap(state, writes.ts, ap_debit)? {
+        return Err(RuleError::bad_request("理智不足，无法开始作战"));
     }
     Ok(())
 }
@@ -1521,6 +1524,7 @@ fn battle_start_checked(
     ap_mode: ApMode,
 ) -> Result<StandardBattleStartOutcome, RuleError> {
     let use_practice_ticket = options.use_practice_ticket;
+    let is_interlock = interlock_stage.is_some();
     let requested = stage_id.trim();
     let rejected = StandardBattleStartOutcome {
         result: 1,
@@ -1634,7 +1638,11 @@ fn battle_start_checked(
             }
         }
     }
-    let practice_cost = stage.practice_ticket_cost.max(0);
+    let practice_cost = if now >= FREE_PRACTICE_AND_FULL_REFUND_SINCE {
+        0
+    } else {
+        stage.practice_ticket_cost.max(0)
+    };
     if use_practice_ticket && practice_cost > 0 {
         let held = state.get_i64(&["status", "practiceTicket"]).unwrap_or(0);
         if held < practice_cost {
@@ -1664,18 +1672,12 @@ fn battle_start_checked(
         || use_practice_ticket;
     let deferred_ap = ap_mode != ApMode::Standard;
     let ap_charged = if ap_protected && !deferred_ap { 0 } else { stage.ap_cost };
-    if ap_charged > 0 {
-        let ap = if deferred_ap {
-            crate::item::current_ap(state, now)
-        } else {
-            state.get_i64(&["status", "ap"]).unwrap_or(0)
-        };
-        if ap < stage.ap_cost {
-            return Ok(rejected);
-        }
+    if ap_charged > 0 && crate::item::current_ap(state, now) < stage.ap_cost {
+        return Ok(rejected);
     }
+    let full_refund = now >= FREE_PRACTICE_AND_FULL_REFUND_SINCE && !stage.is_campaign() && !is_interlock;
     let mut ap_fail_return = stage.ap_fail_return;
-    if no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
+    if full_refund || no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
         ap_fail_return = stage.ap_cost;
     } else if in_year5_chapter {
         ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
@@ -1695,7 +1697,7 @@ fn battle_start_checked(
         ap_fail_return = ap_charged;
         0
     } else if ap_mode == ApMode::Sequential {
-        ap_fail_return = if is_ap_protect != 0 {
+        ap_fail_return = if full_refund || is_ap_protect != 0 {
             ap_charged
         } else {
             ap_fail_return.clamp(0, ap_charged.saturating_sub(1))
@@ -2262,6 +2264,9 @@ fn battle_finish_checked(
         } else {
             stage.ap_fail_return
         };
+        if started_at >= FREE_PRACTICE_AND_FULL_REFUND_SINCE && !continuous && interlock.is_none() {
+            refund = ap_charged;
+        }
         let mut enemy_keys: Vec<Value> = report
             .get("battleData")
             .and_then(|value| value.get("stats"))
@@ -2305,7 +2310,7 @@ fn battle_finish_checked(
             write_dex_enemy(state, &stage.stage_id, enemy_keys)?;
         }
         if refund > 0 && !continuous && multiple.is_none() {
-            grant_ap(state, now, refund)?;
+            crate::item::refund_ap(state, now, refund)?;
         }
         crate::backflow::advance(state, package, now, crate::backflow::Progress::Ap, ap_charged.saturating_sub(refund))?;
         crate::mission::on_collection_battle(state, package, now, &crate::mission::CollectionBattle {
