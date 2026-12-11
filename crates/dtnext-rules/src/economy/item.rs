@@ -436,6 +436,15 @@ pub(crate) fn debit_ap(state: &mut PlayerState, now: i64, amount: i64) -> Result
     Ok(true)
 }
 
+/// 作战返还不重置自然恢复的余秒；借用统一的自然恢复结算后再加回消耗。
+pub(crate) fn refund_ap(state: &mut PlayerState, now: i64, amount: i64) -> Result<(), RuleError> {
+    debit_ap(state, now, 0)?;
+    let balance = state.wallet_balance(dtnext_state::WalletCurrency::Ap);
+    let next = balance.checked_add(amount)
+        .ok_or_else(|| RuleError::bad_request("理智返还溢出"))?;
+    state.wallet_set(dtnext_state::WalletCurrency::Ap, next)?;
+    Ok(())
+}
 /// 发放物品：按类型落到 status / consumable / inventory；AP_GAMEPLAY 累加理智。
 pub(crate) fn grant(
     state: &mut PlayerState,
