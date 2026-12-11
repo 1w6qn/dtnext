@@ -208,6 +208,7 @@ fn repair_replay_flags(root: &mut Map<String, Value>) {
     let Some(stages) = dungeon.get("stages").and_then(Value::as_object) else {
         return;
     };
+    let legacy = dungeon.get("battleReplays").and_then(Value::as_object);
     let has_replay = |map: Option<&Map<String, Value>>, id: &str| {
         map.and_then(|map| map.get(id))
             .and_then(Value::as_str)
@@ -218,6 +219,7 @@ fn repair_replay_flags(root: &mut Map<String, Value>) {
         .filter(|(id, stage)| {
             stage["hasBattleReplay"].as_i64() == Some(1)
                 && !has_replay(hidden, id)
+                && !has_replay(legacy, id)
         })
         .map(|(id, _)| id.clone())
         .collect();

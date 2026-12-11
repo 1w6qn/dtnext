@@ -3206,6 +3206,11 @@ pub fn load_battle_replay(state: &mut PlayerState, stage_id: &str) -> String {
     state
         .get_str(&[EXT, "battle", BATTLE_REPLAYS, stage_id])
         .filter(|replay| !replay.trim().is_empty())
+        .or_else(|| {
+            state
+                .get_str(&[DUNGEON, "battleReplays", stage_id])
+                .filter(|replay| !replay.trim().is_empty())
+        })
         .unwrap_or_default()
 }
 
