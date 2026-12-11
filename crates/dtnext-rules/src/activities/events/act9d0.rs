@@ -257,8 +257,8 @@ pub(crate) fn record_participation(
         && crate::act42side::content::edition_at(package, now, false).is_some()
         && crate::act42side::economy::stage_open(package, stage, now) == Some(true)
     {
-        // 众生行记不是 TYPE_ACT9D0，但有效活动关卡的完成同样应继承到常驻别传。
-        linked_retro(package, stage).filter(|&id| id == crate::act42side::economy::RETRO)
+        // 已验证正式开放和活动类型，常驻归属由 ZoneToRetro 决定。
+        linked_retro(package, stage).filter(|id| package.record("retro_table", "RetroActList", id).is_some())
     } else {
         None
     };
