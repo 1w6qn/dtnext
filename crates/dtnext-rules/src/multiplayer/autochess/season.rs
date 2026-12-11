@@ -65,28 +65,137 @@ fn mode_kind<'a>(package: &'a Package, row: &'a Value) -> &'a str {
     }).unwrap_or("")
 }
 
+const REGULATION_CROSS_LEVEL_CAP: u8 = 15;
+const COOP_STANDARD: &str = "mode_multi_funny";
+const COOP_DANGER: &str = "mode_multi_normal";
+const COOP_DESPERATE: &str = "mode_multi_hard";
+const COOP_ULTIMATE: &str = "mode_multi_abyss";
+
+fn regulation_level(mode_id: &str) -> Option<u8> {
+    let digits = mode_id.strip_prefix("mode_single_")?;
+    if digits.starts_with('0') || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let level = digits.parse().ok()?;
+    (1..=20).contains(&level).then_some(level)
+}
+
+fn regulation_bonus_path(activity: &str) -> [&str; 4] {
+    ["dnExt", "autochess", "hiddenCoreUnlockLevel", activity]
+}
+
+/// Store a progression watermark, not an extra clear in the native mode counters.
+pub(super) fn record_hidden_core_bonus(
+    state: &mut PlayerState, activity: &str, mode_id: &str,
+) -> Result<(), RuleError> {
+    let Some(level) = regulation_level(mode_id) else {
+        return Ok(());
+    };
+    if !(5..REGULATION_CROSS_LEVEL_CAP - 1).contains(&level) {
+        return Ok(());
+    }
+    let ceiling = level + 2;
+    let path = regulation_bonus_path(activity);
+    if state.get_i64(&path).unwrap_or_default() < i64::from(ceiling) {
+        state.set_value(&path, json!(ceiling))?;
+    }
+    Ok(())
+}
+
+fn mode_wins(modes: &Map<String, Value>, id: &str) -> i64 {
+    modes.get(id).and_then(|mode| mode["completeCnt"].as_i64()).unwrap_or(0)
+}
+
+fn regulation_solo_level(package: &Package, id: &str, row: &Value) -> Option<u8> {
+    let level = regulation_level(id)?;
+    (mode_kind(package, row) == "SINGLE" && row["difficulty"].as_i64() == Some(i64::from(level)))
+        .then_some(level)
+}
+
+struct RegulationModeUnlocks {
+    danger: bool,
+    desperate: bool,
+    ultimate: bool,
+    solo_ceiling: u8,
+}
+
+impl RegulationModeUnlocks {
+    fn from_progress(
+        modes: &Map<String, Value>, package: &Package, rows: &Map<String, Value>,
+        bonus_unlock_level: Option<u8>,
+    ) -> Self {
+        let unlocked = |id: &str| modes.get(id).is_some_and(|mode| mode["unlock"] == true);
+        // Some imported saves keep the wins but lack an unlock field. Repair
+        // that missing field on the earned difficulty, never an explicit lock
+        // from an invited run and never the ultimate three-win gate.
+        let imported_win = |id: &str| modes.get(id).is_some_and(|mode| {
+            mode.get("unlock").is_none() && mode_wins(modes, id) > 0
+        });
+        let mut solo_ceiling = bonus_unlock_level.unwrap_or(1);
+        for (id, row) in rows {
+            let Some(level) = regulation_solo_level(package, id, row) else {
+                continue;
+            };
+            if unlocked(id) {
+                solo_ceiling = solo_ceiling.max(level);
+            }
+            if mode_wins(modes, id) > 0 {
+                solo_ceiling = solo_ceiling.max((level + 1).min(20));
+            }
+        }
+
+        // The co-op rows' unlockDiffierentModeId points OUT to the solo
+        // reward (3/7/13); in particular solo 13 does not unlock ultimate.
+        // Unlocks are monotonic, so grandfather old saves without relocking.
+        let ultimate = unlocked(COOP_ULTIMATE) || mode_wins(modes, COOP_DESPERATE) >= 3;
+        let desperate = unlocked(COOP_DESPERATE) || imported_win(COOP_DESPERATE)
+            || mode_wins(modes, COOP_DANGER) >= 1
+            || solo_ceiling >= 15;
+        // Ultimate opens solo 13, which also satisfies the solo 9 gate.
+        let danger = unlocked(COOP_DANGER) || imported_win(COOP_DANGER)
+            || mode_wins(modes, COOP_STANDARD) >= 1
+            || solo_ceiling >= 9 || ultimate;
+        let co_op_reward = if ultimate { 13 } else if desperate { 7 } else if danger { 3 } else { 1 };
+        Self { danger, desperate, ultimate, solo_ceiling: solo_ceiling.max(co_op_reward) }
+    }
+
+    fn unlocked(&self, package: &Package, id: &str, row: &Value) -> Option<bool> {
+        match (mode_kind(package, row), id, row["difficulty"].as_i64()) {
+            ("MULTI", COOP_DANGER, Some(2)) => Some(self.danger),
+            ("MULTI", COOP_DESPERATE, Some(3)) => Some(self.desperate),
+            ("MULTI", COOP_ULTIMATE, Some(4)) => Some(self.ultimate),
+            _ => regulation_solo_level(package, id, row).map(|level| level <= self.solo_ceiling),
+        }
+    }
+}
+
 fn refresh_modes(
     modes: &mut Map<String, Value>, package: &Package, rows: &Map<String, Value>,
-    now: i64, period: &str,
+    now: i64, period: &str, regulation: bool, bonus_unlock_level: Option<u8>,
 ) -> Result<(), RuleError> {
     let completed = modes.clone();
+    let regulation = regulation.then(|| {
+        RegulationModeUnlocks::from_progress(&completed, package, rows, bonus_unlock_level)
+    });
     for (id, row) in rows {
         let kind = mode_kind(package, row);
         let difficulty = row.get("difficulty").and_then(Value::as_i64).unwrap_or(1);
-        let previous_complete = rows.iter().any(|(other_id, other)| {
-            mode_kind(package, other) == kind
-                && other.get("groupList") == row.get("groupList")
-                && other.get("difficulty").and_then(Value::as_i64).unwrap_or(1) >= difficulty - 1
-                && completed.get(other_id).and_then(|value| value.get("completeCnt"))
-                    .and_then(Value::as_i64).unwrap_or(0) > 0
-        });
-        let cross_complete = row.get("unlockDiffierentModeId").and_then(Value::as_str)
-            .and_then(|other| completed.get(other)).and_then(|value| value.get("completeCnt"))
-            .and_then(Value::as_i64).unwrap_or(0) > 0;
+        let progressed = regulation.as_ref().and_then(|unlock| unlock.unlocked(package, id, row))
+            .unwrap_or_else(|| {
+                let previous_complete = rows.iter().any(|(other_id, other)| {
+                    mode_kind(package, other) == kind
+                        && other.get("groupList") == row.get("groupList")
+                        && other.get("difficulty").and_then(Value::as_i64).unwrap_or(1) >= difficulty - 1
+                        && mode_wins(&completed, other_id) > 0
+                });
+                let cross_complete = row.get("unlockDiffierentModeId").and_then(Value::as_str)
+                    .is_some_and(|other| mode_wins(&completed, other) > 0);
+                previous_complete || cross_complete
+            });
         let mode = modes.entry(id.clone()).or_insert_with(|| json!({"unlock": false, "completeCnt": 0}));
         let mode = mode.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess mode"))?;
         let unlocked = mode.get("unlock").and_then(Value::as_bool).unwrap_or(false)
-            || difficulty <= 1 || previous_complete || cross_complete;
+            || difficulty <= 1 || progressed;
         let started = row.get("startTime").and_then(Value::as_i64).unwrap_or(i64::MAX) <= now;
         mode.insert("unlock".into(), json!(unlocked));
         mode.entry("completeCnt".to_string()).or_insert(json!(0));
@@ -305,7 +414,13 @@ pub fn refresh_version(
     let rows = season.get("modeDataDict").and_then(Value::as_object)
         .ok_or_else(|| RuleError::internal("missing AutoChess modes"))?;
     let previous = modes.clone();
-    refresh_modes(modes, package, rows, now, period)?;
+    let regulation = super::data::is_regulation_version(version_id);
+    let bonus_unlock_level = regulation
+        .then(|| state.get_i64(&regulation_bonus_path(activity_id)))
+        .flatten()
+        .and_then(|level| u8::try_from(level).ok())
+        .filter(|level| (7..=REGULATION_CROSS_LEVEL_CAP).contains(level));
+    refresh_modes(modes, package, rows, now, period, regulation, bonus_unlock_level)?;
     for (id, mode) in modes.iter() {
         let was_available = previous.get(id).is_some_and(|m| m["open"] == true && m["unlock"] == true);
         if !was_available && mode["open"] == true && mode["unlock"] == true {
