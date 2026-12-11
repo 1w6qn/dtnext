@@ -90,7 +90,6 @@ impl ShardWorker {
                     dtnext_rules::act5d0::ORIGINAL | dtnext_rules::act5d0::RERUN
                         | "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
                         | "act19side" | "act19sre"
-                        | "act20side" | "act20sre"
                         | "act25side" | "act25sre"
                         | "act29side" | "act29sre"
                         | dtnext_rules::act32side::ID
@@ -115,7 +114,8 @@ impl ShardWorker {
                         | dtnext_rules::autochess_verify1::ID
                 ) || dtnext_rules::halfidle::is_activity(activity_id)
                     || package.is_some_and(|package| {
-                        dtnext_rules::boss_rush::is_activity(package, activity_id)
+                        dtnext_rules::mission::uses_racing_activity_group(package, activity_id)
+                            || dtnext_rules::boss_rush::is_activity(package, activity_id)
                             || dtnext_rules::mainss::is_activity(package, activity_id)
                             || dtnext_rules::act9d0::is_activity(package, activity_id)
                             || collection::is_activity(package, activity_id)
