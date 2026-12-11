@@ -49,6 +49,56 @@ fn card_entry<'a>(data: Record<'a>, kind: NameCardKind, id: &str) -> Option<Reco
     })
 }
 
+/// Seed only the authored built-in theme for a fresh role. An existing partition,
+/// including an explicit null, belongs to the save and must not be replaced.
+pub(crate) fn initialize_default(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if state.contains(&["nameCardStyle"]) {
+        return Ok(());
+    }
+    let Ok(data) = card_data(package) else {
+        return Ok(());
+    };
+    let Some(id) = data
+        .table("Consts")
+        .and_then(|row| row.str("DefaultNameCardSkinId"))
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(skin) = card_entry(data, NameCardKind::Skin, id) else {
+        return Ok(());
+    };
+    let Some(show_detail) = skin.bool("DefaultShowDetail") else {
+        return Ok(());
+    };
+    // The bundled FBO omits zero/false scalars. Require the authored empty
+    // condition and schedule lists as well as the scalar checks.
+    if skin.str("Id") != Some(id)
+        || skin.i64("UnlockConditionCnt").unwrap_or_default() != 0
+        || skin.bool("IsTimeLimit").unwrap_or_default()
+        || !skin.string_list("UnlockDescList").is_some_and(|list| list.is_empty())
+        || !skin.list("TimeLimitInfoList").is_some_and(|list| list.is_empty())
+        || !skin.i64("SkinTmplCnt").is_some_and(|count| count > 0)
+        || skin.i64("SkinStartTime").is_some_and(|since| since > now)
+    {
+        return Ok(());
+    }
+
+    state.set_value(
+        &["nameCardStyle"],
+        json!({
+            "componentOrder": [],
+            "skin": { "selected": id, "state": { (id): { "unlock": true, "progress": null } }, "tmpl": {} },
+            "misc": { "showDetail": show_detail, "showBirthday": false }
+        }),
+    )?;
+    Ok(())
+}
+
 fn boolean(value: &Value) -> Option<bool> {
     match value {
         Value::Bool(value) => Some(*value),
