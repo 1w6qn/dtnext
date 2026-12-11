@@ -22867,8 +22867,9 @@ pub mod response {
     }
 
     /// /building/workshopDecomposition 的响应体（成功状态 202）。
-    pub fn workshop_decomposition_body(delta: &[u8]) -> Vec<u8> {
+    pub fn workshop_decomposition_body(results: &[u8], delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("results", Part::Json(results)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
