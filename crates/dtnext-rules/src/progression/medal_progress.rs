@@ -1222,6 +1222,16 @@ pub fn settle_event_counter_medals(
     Ok(refresh_medals_inner(state, pkg, now, MedalScope::CounterTemplate(template))?.finished_ids)
 }
 
+/// 铭刻勋章根据已完成的课程集合回算，不属于写累计计数器的事件。
+pub(crate) fn settle_carving_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::Carving)?;
+    Ok(())
+}
+
 /// 助战完成事件只结算当前模板与当前赛季，不能顺带回算其它赛季的助战章。
 pub fn settle_crisis_v1_medals(
     state: &mut PlayerState,
@@ -3377,6 +3387,7 @@ enum MedalScope<'a> {
     Act19Side,
     Siracusano,
     LoneTrail,
+    Carving,
     Act45SideCharacter,
     Volcano,
     Rl04Progress,
@@ -3457,6 +3468,7 @@ impl MedalScope<'_> {
             Self::Act19Side => def.id.starts_with("medal_activity_19side_"),
             Self::Siracusano => def.id.starts_with("medal_activity_21side_"),
             Self::LoneTrail => def.id.starts_with("medal_activity_25side_"),
+            Self::Carving => def.template == crate::act35side::MEDAL_TEMPLATE,
             Self::Act45SideCharacter => def.id == "medal_hidden_45side_01",
             Self::Volcano => def.id.starts_with("medal_activity_27side_"),
             Self::CounterTemplate(template) => {

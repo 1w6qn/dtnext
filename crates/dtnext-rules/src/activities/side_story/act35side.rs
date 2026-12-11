@@ -410,7 +410,7 @@ fn settle(
     ext_remove(state, &[EXT, activity_id])?;
     let unlocked = unlock_courses(state, activity, now)?;
     if cleared {
-        crate::medal_progress::settle_event_counter_medals(state, package, now, MEDAL_TEMPLATE)?;
+        crate::medal_progress::settle_carving_medals(state, package, now)?;
     }
     Ok(Settlement {
         challenge_id: course.id,
