@@ -144,6 +144,13 @@ impl PlayerWorker {
         serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
     }
 
+    /// Prepare a client-only view; the original candidate still goes to WAL.
+    fn own_medal_boards_wire_view(&mut self) -> Option<PlayerState> {
+        let list = dtnext_rules::social_profile::own_medal_boards_for_wire(&mut self.player)?;
+        let mut view = self.player.fork();
+        view.set_value(&["social", "medalBoardList"], list).ok()?.then_some(view)
+    }
+
     pub(super) fn take_delta_part(&mut self) -> String {
         self.player.take_delta_fields(&[])
     }

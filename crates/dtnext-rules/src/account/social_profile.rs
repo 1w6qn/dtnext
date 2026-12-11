@@ -581,8 +581,33 @@ fn custom_medal_layout(state: &mut PlayerState, index: &str) -> Value {
     }
 }
 
+const PLAYER_MEDAL_BOARD_LIST: &[&str] = &["social", "medalBoardList"];
+
+/// Own-player JSON uses PlayerMedalBoard's JsonProperty names. Keep request
+/// names and the stored rows independent from this projection.
+pub fn own_medal_boards_for_wire(state: &mut PlayerState) -> Option<Value> {
+    let mut projected = state.get(PLAYER_MEDAL_BOARD_LIST)?;
+    let mut changed = false;
+    for row in projected.as_array_mut()? {
+        let Some(row) = row.as_object_mut() else { continue };
+        for (stored, wire) in [("customIndex", "custom"), ("templateGroupId", "template")] {
+            if let Some(reference) = row.remove(stored) {
+                row.entry(wire).or_insert(reference);
+                changed = true;
+            }
+        }
+    }
+    changed.then_some(projected)
+}
+
+fn medal_board_reference<'a>(board: &'a Value, wire: &str, stored: &str) -> Option<&'a str> {
+    [wire, stored].into_iter().find_map(|key| {
+        board.get(key).and_then(Value::as_str).filter(|reference| !reference.is_empty())
+    })
+}
+
 fn medal_board_list(state: &mut PlayerState, package: Option<&Package>, legacy: &Value) -> Vec<Value> {
-    let selections = match state.get(&["social", "medalBoardList"]) {
+    let selections = match state.get(PLAYER_MEDAL_BOARD_LIST) {
         Some(Value::Array(list)) => list,
         _ => state.get(&["social"]).and_then(|social| social.as_object()
             .map(crate::social_ops::legacy_medal_board_list)).unwrap_or_default(),
@@ -590,13 +615,13 @@ fn medal_board_list(state: &mut PlayerState, package: Option<&Package>, legacy: 
     selections.into_iter().filter_map(|board| {
         match board.get("type")? {
             v if v.as_str() == Some("CUSTOM") || v.as_i64() == Some(1) => {
-                let index = board.get("customIndex")?.as_str()?;
+                let index = medal_board_reference(&board, "custom", "customIndex")?;
                 let layout = custom_medal_layout(state, index);
                 if layout.is_null() { return None; }
                 Some(json!({"type":"CUSTOM","custom":layout,"template":null}))
             }
             v if v.as_str() == Some("TEMPLATE") || v.as_i64() == Some(2) => {
-                let group = board.get("templateGroupId")?.as_str()?;
+                let group = medal_board_reference(&board, "template", "templateGroupId")?;
                 let medals = package.and_then(|package| crate::social_ops::owned_template_medals(state, package, group))
                     .map(|ids| json!(ids))
                     .or_else(|| (legacy.pointer("/template/groupId").and_then(Value::as_str) == Some(group))
