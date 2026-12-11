@@ -1,6 +1,6 @@
 //! 全息作战矩阵（/recalRune/*）。
 //!
-//! 解锁关卡、批次开放时间、指标分组与报酬均来自内容包 RecalRuneData。
+//! 解锁关卡、指标分组与报酬来自 RecalRuneData；已核实的历史公开开放时间由规则数据补充。
 //! 基础指标必须生效且不计分，批次开放后常驻：<https://prts.wiki/w/全息作战矩阵>。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,59 @@ pub const ROOT: &str = "recalRune";
 pub const PENDING_BATTLE: &str = "pending";
 /// 客户端 completeState 的成功值（CS State.PASSED）。
 const COMPLETE_STATE_PASSED: i64 = 3;
+
+const PUBLIC_OPENING_RULE: &str = "recal-rune-public-opening";
+const PUBLIC_OPENING_BUNDLED: &[u8] =
+    include_bytes!("../../../../data/rule-data/recal-rune-public-opening.json");
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PublicOpeningFloor {
+    content_hashes: Vec<String>,
+    season_id: String,
+    resource_start_ts: i64,
+    public_open_ts: i64,
+    sources: Vec<String>,
+}
+
+impl PublicOpeningFloor {
+    fn applies_to(&self, package: &Package) -> bool {
+        !self.season_id.is_empty()
+            && self.resource_start_ts > 0
+            && self.public_open_ts >= self.resource_start_ts
+            && self.sources.iter().any(|source| !source.trim().is_empty())
+            && self.content_hashes.iter().any(|hash| hash == &package.content_hash)
+    }
+
+    fn load(package: &Package) -> Option<Self> {
+        let mut bundled =
+            dtnext_json::from_slice::<Self>(PUBLIC_OPENING_BUNDLED).ok()?;
+        if !bundled.applies_to(package) {
+            return None;
+        }
+        if let Some(bytes) = package.rule_data(PUBLIC_OPENING_RULE) {
+            match dtnext_json::from_slice::<Self>(bytes) {
+                Ok(policy) if policy.applies_to(package)
+                    && policy.season_id == bundled.season_id
+                    && policy.resource_start_ts == bundled.resource_start_ts
+                    && policy.public_open_ts >= bundled.public_open_ts =>
+                {
+                    bundled.public_open_ts = policy.public_open_ts;
+                }
+                _ => tracing::warn!("全息作战矩阵公开开放配置未匹配已核实批次，保留内置规则"),
+            }
+        }
+        Some(bundled)
+    }
+
+    fn effective_start(&self, season_id: &str, resource_start_ts: i64) -> i64 {
+        if self.season_id == season_id && self.resource_start_ts == resource_start_ts {
+            resource_start_ts.max(self.public_open_ts)
+        } else {
+            resource_start_ts
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // 静态表
@@ -99,7 +152,7 @@ impl RecalStage {
 #[derive(Debug, Clone)]
 pub struct RecalSeason {
     pub season_id: String,
-    /// 赛季开始时间（秒，UNIX）。
+    /// 服务端有效开放时间（秒，UNIX）；不改客户端资源。
     pub start_ts: i64,
     junior_reward: Option<RewardBundle>,
     senior_reward: Option<RewardBundle>,
@@ -160,6 +213,7 @@ impl RecalRuneTables {
                     .collect();
             }
         }
+        let opening = PublicOpeningFloor::load(package);
         for (_, season) in dict_entries(&shared, "Seasons") {
             let season_id = season.str("SeasonId").unwrap_or("").to_string();
             if season_id.is_empty() {
@@ -199,11 +253,15 @@ impl RecalRuneTables {
                     },
                 );
             }
+            let resource_start_ts = season.i64("StartTs").unwrap_or(0);
+            let start_ts = opening.as_ref().map_or(resource_start_ts, |policy| {
+                policy.effective_start(&season_id, resource_start_ts)
+            });
             tables.seasons.insert(
                 season_id.clone(),
                 RecalSeason {
                     season_id,
-                    start_ts: season.i64("StartTs").unwrap_or(0),
+                    start_ts,
                     junior_reward: reward_bundle(&season, "JuniorReward", package),
                     senior_reward: reward_bundle(&season, "SeniorReward", package),
                     stages,
