@@ -5,7 +5,11 @@ use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
+use dtnext_rules::construction::{BuildReject, UpgradeReject};
 use dtnext_rules::{furniture::FurnitureIndex, RuleError};
+
+// Both native completion callbacks test only result == 0; 1 selects their labor-sync failure path.
+const LABOR_SYNC_FAILED_RESULT: &[u8] = b"1";
 
 impl PlayerWorker {
     pub(crate) fn settle_recycle_room_response(
@@ -108,9 +112,14 @@ impl PlayerWorker {
                 "upgradeRoom rejected; returning empty delta"
             );
         }
+        let labor_failure = matches!(
+            outcome.reject.as_ref(),
+            Some(UpgradeReject::CannotAfford { id, .. }) if id == "labor"
+        )
+        .then_some(LABOR_SYNC_FAILED_RESULT);
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_room_body(part.as_bytes())),
+            bytes: Bytes::from(response::upgrade_room_body(labor_failure, part.as_bytes())),
             gzip: false,
         })
     }
@@ -199,9 +208,14 @@ impl PlayerWorker {
                 "buildRoom rejected; returning empty delta"
             );
         }
+        let labor_failure = matches!(
+            outcome.reject.as_ref(),
+            Some(BuildReject::CannotAfford { id, .. }) if id == "labor"
+        )
+        .then_some(LABOR_SYNC_FAILED_RESULT);
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::build_room_body(part.as_bytes())),
+            bytes: Bytes::from(response::build_room_body(labor_failure, part.as_bytes())),
             gzip: false,
         })
     }

@@ -379,6 +379,10 @@
       "encoder": "build_room",
       "fields": [
         {
+          "name": "result",
+          "kind": "optional-json"
+        },
+        {
           "name": "playerDataDelta",
           "kind": "delta"
         }
@@ -2644,6 +2648,10 @@
     "response_layout": {
       "encoder": "upgrade_room",
       "fields": [
+        {
+          "name": "result",
+          "kind": "optional-json"
+        },
         {
           "name": "playerDataDelta",
           "kind": "delta"
