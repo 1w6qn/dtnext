@@ -301,6 +301,42 @@ pub fn building_visit_snapshot(state: &mut PlayerState, uid: &str) -> Value {
         }
         rooms.insert(kind.to_string(), group);
     }
+    // The native visiting furniture/modifier managers read the meeting layout too.
+    // Read only the visual solution, never the host's clue/share/message state.
+    let mut meeting = Map::new();
+    for id in state.object_keys(&["building", "rooms", "MEETING"]).unwrap_or_default() {
+        if slots[&id]["roomId"].as_str() != Some("MEETING") {
+            continue;
+        }
+        let Some(solution) = state.get(&["building", "rooms", "MEETING", &id, "diySolution"])
+            .filter(Value::is_object)
+        else {
+            continue;
+        };
+        let mut visual = Map::new();
+        for key in ["wallPaper", "floor"] {
+            if let Some(asset) = solution[key].as_str() {
+                visual.insert(key.to_owned(), Value::from(asset));
+            }
+        }
+        for key in ["carpet", "other"] {
+            let items = solution[key].as_array().into_iter().flatten().filter_map(|item| {
+                let id = item["id"].as_str()?;
+                let pos = item["coordinate"].as_object()?;
+                let integer = |key| i32::try_from(pos.get(key)?.as_i64()?).ok();
+                let mut coordinate = json!({"x": integer("x")?, "y": integer("y")?});
+                if let Some(dir) = integer("dir") {
+                    coordinate["dir"] = Value::from(dir);
+                }
+                Some(json!({"id": id, "coordinate": coordinate}))
+            }).collect::<Vec<_>>();
+            visual.insert(key.to_owned(), Value::Array(items));
+        }
+        meeting.insert(id, json!({"diySolution": visual}));
+    }
+    if !meeting.is_empty() {
+        rooms.insert("MEETING".to_owned(), Value::Object(meeting));
+    }
     json!({
         "owner": {
             "uid": uid, "nickName": status["nickName"].as_str().unwrap_or_default(),
