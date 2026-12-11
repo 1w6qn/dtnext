@@ -1,22 +1,9 @@
-//! /recalRune/* —— 重构符文（危机合约的第三族赛季玩法）3 端点。
+//! 全息作战矩阵（/recalRune/*）。
 //!
-//! 静态数据来自内容包 crisis_v2_table.clz_Torappu_CrisisV2SharedData.RecalRuneData：
-//! 2 个赛季、每季 4 关、逐关符文分值、奖章门槛与赛季奖励（ItemBundle），无外置 JSON。
-//! 玩家存档分区 recalRune.seasons[seasonId] 与客户端 PlayerRecalRune 同形：
-//! - stage[stageId] = { state, record, runes }（state 0=未通关 / 1=通关，record=最高分）；
-//! - reward = { junior, senior }（已领为 1）。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/crisis/crisis-recalrune.ts：
-//! - 战斗上下文：battleStart 把 {seasonId,stageId,runes} 存进 recalRune.pendingBattle
-//!   （DN 扩展键，客户端忽略），battleFinish 消费后删除；重复 finish 回 400。
-//! - 计分：所选符文在该关 Runes[runeId].score 之和（表里没有的符文按 0）。
-//! - 解密失败或 data 为空时按通关处理（completeState=3），对齐参考实现。
-//! - 通关态不可逆、record 单调不减（同分不算新纪录），runes 记录取得该 record 那次作战；
-//!   未通关仍会建出关卡条目（state=0/record=0），对齐参考实现。
-//! - 赛季奖励：已获该档奖章数（record >= 关卡奖章分）>= ConstData 门槛才可领，
-//!   领取态写 1，奖励经 grant_rewards 入账（FURN / HOME_BACKGROUND）。
+//! 解锁关卡、批次开放时间、指标分组与报酬均来自内容包 RecalRuneData。
+//! 基础指标必须生效且不计分，批次开放后常驻：<https://prts.wiki/w/全息作战矩阵>。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -35,7 +22,7 @@ pub const CRISIS_V2_CLASS: &str = "clz_Torappu_CrisisV2SharedData";
 pub const RECAL_RUNE_FIELD: &str = "RecalRuneData";
 /// 玩家存档分区。
 pub const ROOT: &str = "recalRune";
-/// 战斗上下文键（存档内附加键，客户端忽略）。
+/// 隐藏分区里的战斗上下文，不下发给客户端。
 pub const PENDING_BATTLE: &str = "pending";
 /// 客户端 completeState 的成功值（CS State.PASSED）。
 const COMPLETE_STATE_PASSED: i64 = 3;
@@ -52,14 +39,54 @@ pub struct RecalStage {
     pub junior_medal_score: i64,
     /// senior 档奖章分（表内缺省按 0）。
     pub senior_medal_score: i64,
-    /// 符文 id → 分值（FlatBuffers 省略默认值 0 的项）。
-    runes: BTreeMap<String, i64>,
+    runes: BTreeMap<String, RecalRune>,
+}
+
+#[derive(Debug, Clone)]
+struct RecalRune {
+    score: i64,
+    essential: bool,
+    group: Option<String>,
 }
 
 impl RecalStage {
-    /// 符文在该关的分值；表里没有该符文时返回 None（调用方按 0 计）。
-    pub fn score(&self, rune_id: &str) -> Option<i64> {
-        self.runes.get(rune_id).copied()
+    fn selection(&self, runes: &[String]) -> Result<(Vec<String>, i64), RuleError> {
+        let mut selected = BTreeSet::new();
+        let mut groups = BTreeSet::new();
+        let mut essential_groups = BTreeSet::new();
+        let mut score = 0i64;
+        for id in runes {
+            let rune = self.runes.get(id).ok_or_else(|| {
+                RuleError::bad_request(format!("全息作战矩阵指标不属于当前关卡：{id}"))
+            })?;
+            if !selected.insert(id.as_str()) {
+                return Err(RuleError::bad_request("全息作战矩阵指标重复"));
+            }
+            if let Some(group) = rune.group.as_deref() {
+                if !groups.insert(group) {
+                    return Err(RuleError::bad_request("全息作战矩阵指标互斥"));
+                }
+                if rune.essential {
+                    essential_groups.insert(group);
+                }
+            }
+            if !rune.essential {
+                score = score.saturating_add(rune.score);
+            }
+        }
+
+        let mut normalized = runes.to_vec();
+        for (id, rune) in self.runes.iter().filter(|(_, rune)| rune.essential) {
+            if let Some(group) = rune.group.as_deref() {
+                if !essential_groups.contains(group) {
+                    return Err(RuleError::bad_request("全息作战矩阵缺少基础组指标"));
+                }
+            } else if !selected.contains(id.as_str()) {
+                // 固定指标不是可选项；即使请求未单列它，也保留在结算记录中。
+                normalized.push(id.clone());
+            }
+        }
+        Ok((normalized, score))
     }
 
     /// 该关登记的符文条数（诊断用）。
@@ -107,6 +134,7 @@ impl RecalSeason {
 #[derive(Debug, Clone, Default)]
 pub struct RecalRuneTables {
     seasons: BTreeMap<String, RecalSeason>,
+    unlock_level_ids: Vec<String>,
     junior_reward_medals: i64,
     senior_reward_medals: i64,
 }
@@ -124,6 +152,13 @@ impl RecalRuneTables {
         if let Some(consts) = shared.table("ConstData") {
             tables.junior_reward_medals = consts.i64("JuniorRewardMedalCount").unwrap_or(0);
             tables.senior_reward_medals = consts.i64("SeniorRewardMedalCount").unwrap_or(0);
+            if let Some(levels) = consts.list("UnlockLevelIds") {
+                tables.unlock_level_ids = (0..levels.len())
+                    .filter_map(|index| levels.str(index))
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+            }
         }
         for (_, season) in dict_entries(&shared, "Seasons") {
             let season_id = season.str("SeasonId").unwrap_or("").to_string();
@@ -142,7 +177,17 @@ impl RecalRuneTables {
                     if rune_id.is_empty() {
                         continue;
                     }
-                    runes.insert(rune_id, rune.i64("Score").unwrap_or(0));
+                    runes.insert(
+                        rune_id,
+                        RecalRune {
+                            score: rune.i64("Score").unwrap_or(0),
+                            essential: rune.bool("Essential").unwrap_or(false),
+                            group: rune
+                                .str("ExclusiveGroupId")
+                                .filter(|id| !id.is_empty())
+                                .map(str::to_owned),
+                        },
+                    );
                 }
                 stages.insert(
                     stage_id.clone(),
@@ -174,6 +219,29 @@ impl RecalRuneTables {
 
     pub fn season(&self, season_id: &str) -> Option<&RecalSeason> {
         self.seasons.get(season_id)
+    }
+
+    fn playable_season(
+        &self,
+        state: &mut PlayerState,
+        season_id: &str,
+        now: i64,
+    ) -> Result<&RecalSeason, RuleError> {
+        let season = self
+            .season(season_id)
+            .ok_or_else(|| RuleError::bad_request(format!("未知重构符文批次：{season_id}")))?;
+        if now < season.start_ts {
+            return Err(RuleError::bad_request("全息作战矩阵批次尚未开放"));
+        }
+        if !self.unlock_level_ids.iter().any(|id| {
+            state
+                .get_i64(&["dungeon", "stages", id, "state"])
+                .unwrap_or_default()
+                >= 2
+        }) {
+            return Err(RuleError::bad_request("尚未通关全息作战矩阵的解锁关卡"));
+        }
+        Ok(season)
     }
 
     pub fn junior_reward_medals(&self) -> i64 {
@@ -387,16 +455,12 @@ pub fn battle_start(
 ) -> Result<(), RuleError> {
     let season_id = season_id.trim();
     let stage_id = stage_id.trim();
-    let season = tables
-        .season(season_id)
-        .ok_or_else(|| RuleError::bad_request(format!("未知重构符文赛季：{}", label(season_id))))?;
-    if season.stage(stage_id).is_none() {
-        return Err(RuleError::bad_request(format!(
-            "未知重构符文关卡：{}",
-            label(stage_id)
-        )));
-    }
-    write_pending(state, season_id, stage_id, runes, now)
+    let season = tables.playable_season(state, season_id, now)?;
+    let stage = season
+        .stage(stage_id)
+        .ok_or_else(|| RuleError::bad_request(format!("未知重构符文关卡：{}", label(stage_id))))?;
+    let (runes, _) = stage.selection(runes)?;
+    write_pending(state, season_id, stage_id, &runes, now)
 }
 
 fn write_pending(
@@ -434,10 +498,7 @@ pub fn battle_finish(
     let stage = season
         .stage(&stage_id)
         .ok_or_else(|| RuleError::bad_request(format!("未知重构符文关卡：{stage_id}")))?;
-    let score: i64 = runes
-        .iter()
-        .map(|rune_id| stage.score(rune_id).unwrap_or(0))
-        .sum();
+    let (runes, score) = stage.selection(&runes)?;
     // 官方口径：recalRune 结算必须带可解密的战报；缺 data / 解密失败一律拒收（400），
     // 不消费战斗上下文，客户端可用正确载荷重试。通关判定只看 completeState==PASSED(3)。
     let payload = data
@@ -516,9 +577,7 @@ pub fn gain_season_reward(
             )));
         }
     };
-    let season = tables.season(season_id).ok_or_else(|| {
-        RuleError::bad_request(format!("重构符文赛季不存在: {}", label(season_id)))
-    })?;
+    let season = tables.playable_season(state, season_id, now)?;
     let key = if senior { "senior" } else { "junior" };
     let need = if senior {
         tables.senior_reward_medals
