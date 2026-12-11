@@ -1684,15 +1684,6 @@ fn apply_player_skill(
     Ok(())
 }
 
-// The HTTP summary uses AutoChessSettleGamePlayerStatus, not Run.game_code
-// (or the separate TCP AutoChessSettleStateType).
-#[repr(i32)]
-enum NativeSettleGamePlayerStatus {
-    Interrupt = 0,
-    Dead = 1,
-    Pass = 2,
-}
-
 fn regulation_summary_activity(versions: &Value, activity: &str) -> bool {
     // Old solo receipts have no version ID. Only project if every version of
     // this activity belongs to the known protocol family.
@@ -1721,13 +1712,9 @@ fn native_solo_settlement_response(mut response: Value, regulation: bool) -> Val
     if let Some(team) = response.pointer_mut("/gameSettleData/teamInfo").and_then(Value::as_array_mut) {
         if let [member] = team.as_mut_slice() {
             if let Some(code) = member.get_mut("gameCode") {
-                let status = match code.as_i64() {
-                    Some(1) => NativeSettleGamePlayerStatus::Interrupt,
-                    Some(2) => NativeSettleGamePlayerStatus::Dead,
-                    Some(3) => NativeSettleGamePlayerStatus::Pass,
-                    _ => return response,
-                };
-                *code = json!(status as i32);
+                if let Some(status) = settlement::NativeSettleGamePlayerStatus::from_internal(code, false) {
+                    *code = json!(status as i32);
+                }
             }
         }
     }
@@ -1781,7 +1768,14 @@ pub fn http_command(
     let is_regulation_summary = || !data.is_legacy() && regulation_summary_activity(&data.versions, activity);
     let Some(mut run) = current else {
         if action == "settleGame" {
-            if let Some(value) = cached.as_ref().and_then(|value| cached_solo_settlement_response(value, is_regulation_summary())) {
+            let value = cached.as_ref().and_then(|receipt| {
+                if settlement::is_cooperative_receipt(receipt) {
+                    settlement::evicted_cooperative_response(receipt, package, data, activity)
+                } else {
+                    cached_solo_settlement_response(receipt, is_regulation_summary())
+                }
+            });
+            if let Some(value) = value {
                 return Ok(value);
             }
             return Ok(json!({"result": 6, "gameSettleData": null}));
