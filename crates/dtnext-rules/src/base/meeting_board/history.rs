@@ -62,13 +62,12 @@ fn limit(pkg: &Package, name: &str) -> usize {
         .filter(|v| (1..=100).contains(v))
         .unwrap_or(10) as usize
 }
-fn last_credit(row: &Week, pkg: Option<&Package>) -> i64 {
+fn credit_amounts(row: &Week, pkg: Option<&Package>) -> (i64, i64) {
     let cfg = pkg.map(load_meeting_board_constants).unwrap_or_default();
-    (row.credit_visits.values().map(Vec::len).sum::<usize>() as i64)
+    let earned = (row.credit_visits.values().map(Vec::len).sum::<usize>() as i64)
         .saturating_mul(cfg.visitor_bonus)
-        .min(cfg.visitor_bonus_limit)
-        .saturating_sub(row.claimed)
-        .max(0)
+        .min(cfg.visitor_bonus_limit);
+    (earned.saturating_sub(row.claimed).max(0), earned)
 }
 
 pub(crate) fn visitor_card(state: &mut PlayerState, uid: &str) -> Value {
@@ -162,12 +161,12 @@ pub(crate) fn visit(
         });
     }
     if let Some(current) = history.get(&week(now)) {
-        let credit = last_credit(current, Some(pkg));
+        let (available, earned) = credit_amounts(current, Some(pkg));
         if !leave["sp"].is_object() {
             leave["sp"] = super::default_message_leave()["sp"].clone();
         }
-        leave["sp"]["thisWeek"] = json!(credit);
-        leave["sp"]["thisWeekSum"] = json!(credit);
+        leave["sp"]["thisWeek"] = json!(available);
+        leave["sp"]["thisWeekSum"] = json!(earned);
         super::store_leave(state, &slot, &leave)?;
     }
     save(state, history)
@@ -216,6 +215,7 @@ pub(crate) fn decorate(
     if !history.is_empty() {
         board.weekly_visit = current.map_or(0, |w| w.total);
         board.last_week_visit = previous.map_or(0, |w| w.total);
+        board.current_credit = Some(current.map_or((0, 0), |w| credit_amounts(w, pkg)));
     }
     if let Some(current) = current {
         let today = game_day_key(now);
@@ -237,7 +237,7 @@ pub(crate) fn decorate(
             .collect();
     }
     if let Some(last) = previous {
-        board.history_credit = last_credit(last, pkg);
+        board.history_credit = credit_amounts(last, pkg).0;
         board.last_week = last
             .visitors
             .iter()
@@ -282,15 +282,15 @@ pub fn public_card(card: &Value, with_level: bool) -> Value {
 pub(crate) fn claim(
     state: &mut PlayerState,
     pkg: Option<&Package>,
-    now: i64,
+    which_week: i64,
 ) -> Result<i64, RuleError> {
     let mut history = load(state);
-    let Some(prior) = history.get_mut(&week(now).saturating_sub(1)) else {
+    let Some(row) = history.get_mut(&which_week) else {
         return Ok(0);
     };
-    let remaining = last_credit(prior, pkg);
+    let (remaining, _) = credit_amounts(row, pkg);
     if remaining > 0 {
-        prior.claimed = prior.claimed.saturating_add(remaining);
+        row.claimed = row.claimed.saturating_add(remaining);
         save(state, history)?;
     }
     Ok(remaining)
