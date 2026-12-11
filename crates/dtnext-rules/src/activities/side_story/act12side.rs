@@ -418,6 +418,20 @@ fn set_squad(
     }
     refresh(state, package, now)?;
     validate_squad(state, package, &squad)?;
+    // 收藏稀有度不代表有改造效果；仅限制新保存的方案，不改读档和回收。
+    if squad.iter().any(|id| {
+        !content::charm(package, id)
+            .and_then(|row| row.table("RuneData"))
+            .and_then(|row| row.list("Runes"))
+            .is_some_and(|runes| {
+                (0..runes.len())
+                    .filter_map(|index| runes.table(index))
+                    .filter_map(|rune| rune.str("Key"))
+                    .any(|key| !key.trim().is_empty())
+            })
+    }) {
+        return Err(RuleError::bad_request("标志物不可用或未持有"));
+    }
     state.set_value(&["charm", "squad"], json!(squad))?;
     Ok(Outcome::Squad)
 }
