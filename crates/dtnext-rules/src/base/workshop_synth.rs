@@ -551,6 +551,12 @@ pub struct SynthesisOutcome {
     pub applied: i64,
     /// 主产物 id（`applied > 0` 时有效）。
     pub item_id: Option<String>,
+    /// 实际入库的主产物数量，不是合成次数。
+    pub gained: i64,
+    /// 实际入库的副产物，按计划首中顺序合并同 ID。
+    pub bonus: Vec<(String, i64)>,
+    /// 本次结算返还的心情（raw AP）。
+    pub ap_restore: i64,
     /// 每次合成的心情消耗（raw AP）。
     pub ap_cost_per: i64,
     /// 每次合成的龙门币手续费。
@@ -1697,6 +1703,9 @@ pub fn apply_workshop_synthesis(
     Ok(SynthesisOutcome {
         applied: plan.applied,
         item_id: Some(plan.item_id.clone()),
+        gained,
+        bonus: plan.bonus.clone(),
+        ap_restore: plan.ap_restore,
         ap_cost_per: plan.ap_cost_per,
         gold_cost_per: plan.gold_cost_per,
     })
@@ -1723,14 +1732,13 @@ pub fn workshop_synthesis(
     )? {
         Some(plan) => {
             let item_id = plan.item_id.clone();
-            let produced = plan.item_count.saturating_mul(plan.applied);
             let outcome = apply_workshop_synthesis(state, package, now, &plan)?;
             enable_fixed_workshop_charge(state, 1)?;
             enable_workshop_bonus_decode(state, now)?;
             crate::workshop::apply_workshop_projection(state, package)?;
-            if produced > 0 {
+            if outcome.gained > 0 {
                 // 任务事件：加工站合成（WorkshopSynthesis 分支 0，按产物数量累计）。
-                crate::mission::on_workshop_synthesis(state, package, &item_id, produced)?;
+                crate::mission::on_workshop_synthesis(state, package, &item_id, outcome.gained)?;
             }
             // 任务事件：加工站产出副产物（WorkshopExBonus，每次触发副产物 +1）。
             if !plan.bonus.is_empty() {

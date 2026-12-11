@@ -5,33 +5,37 @@ use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult
 use bytes::Bytes;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
-use dtnext_rules::FurnitureIndex;
+use dtnext_rules::{FurnitureIndex, SynthesisOutcome};
 
 impl PlayerWorker {
-    /// 模块 #2：/building/workshopSynthesis —— 合成，响应 {results, playerDataDelta}。
-    ///
-    /// `results` 在无实际合成时为 `null`（与参考实现一致），成功时为 `{type:3,id,count}`
-    /// （`3` = `ItemType.MATERIAL`，`count` 是合成次数而不是产物总数）。
-    pub(crate) fn workshop_synthesis_reply(&mut self, applied: Option<(&str, i64)>) -> ShardReply {
+    /// 加工结果直接投影已结算的主产物、副产物和心情返还，不重新计算或发放。
+    pub(crate) fn workshop_synthesis_reply(&mut self, outcome: &SynthesisOutcome) -> ShardReply {
         tracing::info!(
-            item = applied.map(|(item_id, _)| item_id),
-            applied = applied.map(|(_, count)| count),
+            item = outcome.item_id.as_deref(),
+            applied = outcome.applied,
             "workshopSynthesis applied"
         );
-        let results = match applied {
-            Some((item_id, applied)) if applied > 0 => {
-                let bundle = serde_json::json!({
-                    "type": 3,
-                    "id": item_id,
-                    "count": applied,
-                });
-                serde_json::to_vec(&bundle).unwrap_or_else(|_| b"null".to_vec())
-            }
+        let bundle = |id: &str, count| serde_json::json!({"type": 3, "id": id, "count": count});
+        let results = match outcome.item_id.as_deref() {
+            Some(id) if outcome.gained > 0 => serde_json::to_vec(&bundle(id, outcome.gained))
+                .unwrap_or_else(|_| b"null".to_vec()),
             _ => b"null".to_vec(),
         };
+        let additional: Vec<_> = outcome
+            .bonus
+            .iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(id, count)| bundle(id, *count))
+            .collect();
+        let additional = serde_json::to_vec(&additional).unwrap_or_else(|_| b"[]".to_vec());
         let part = self.take_delta_part();
         ShardReply {
-            bytes: Bytes::from(response::workshop_synthesis_body(&results, part.as_bytes())),
+            bytes: Bytes::from(response::workshop_synthesis_body(
+                &results,
+                &additional,
+                outcome.ap_restore,
+                part.as_bytes(),
+            )),
             gzip: false,
         }
     }

@@ -22874,9 +22874,11 @@ pub mod response {
     }
 
     /// /building/workshopSynthesis 的响应体（成功状态 200）。
-    pub fn workshop_synthesis_body(results: &[u8], delta: &[u8]) -> Vec<u8> {
+    pub fn workshop_synthesis_body(results: &[u8], additional: &[u8], recover_cost: i64, delta: &[u8]) -> Vec<u8> {
         body(&[
             ("results", Part::Json(results)),
+            ("additional", Part::Json(additional)),
+            ("recoverCost", Part::I64(recover_cost)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }

@@ -3469,7 +3469,7 @@ impl ShardWorker {
                 .players
                 .get_mut(uid)
                 .expect("player entry was just ensured");
-            return Ok(player.workshop_synthesis_reply(None));
+            return Ok(player.workshop_synthesis_reply(&dtnext_rules::SynthesisOutcome::default()));
         };
         let seq = match self.store.as_ref() {
             Some(store) => store.next_seq(),
@@ -3502,7 +3502,7 @@ impl ShardWorker {
         .map_err(ShardError::from)?;
         let mut staged = self.players.get(uid).expect("prepared synthesis player").fork_request();
         staged.player = prepared;
-        let reply = staged.workshop_synthesis_reply(outcome.item_id.as_deref().map(|id| (id, outcome.applied)));
+        let reply = staged.workshop_synthesis_reply(&outcome);
         self.append_player_result(uid, now, OP_WORKSHOP_SYNTHESIS, &mut staged.player)?;
         self.players.get_mut(uid).expect("prepared synthesis player").publish_request(staged);
         Ok(reply)

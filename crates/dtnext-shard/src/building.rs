@@ -71,9 +71,8 @@ pub(super) fn apply_workshop(
         }
         dtnext_rules::workshop::apply_workshop_projection(state, package)?;
     }
-    let produced = plan.item_count.saturating_mul(plan.applied);
-    if produced > 0 {
-        let _ = dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, produced);
+    if outcome.gained > 0 {
+        let _ = dtnext_rules::mission_on_workshop_synthesis(state, package, &plan.item_id, outcome.gained);
     }
     if !plan.bonus.is_empty() {
         let _ = dtnext_rules::mission_on_workshop_ex_bonus(state, package);
