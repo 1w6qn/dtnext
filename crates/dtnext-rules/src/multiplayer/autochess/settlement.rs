@@ -3,10 +3,151 @@ use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{super::{legacy::{self, LegacyOutcome}, AutoChessData}, int, text, Phase, Run};
+use super::{
+    super::{data::is_regulation_version, legacy::{self, LegacyOutcome}, AutoChessData},
+    cooperative::MODE_KIND_ENUM, enum_is, int, text, Phase, Run,
+};
 use crate::RuleError;
 
 const ROOT: &str = "autochessPerm";
+const COOPERATIVE_ORIGIN: &str = "cooperativeWireOrigin";
+
+// HTTP settlement presentation, not Run.game_code or the TCP status.
+#[repr(i32)]
+pub(super) enum NativeSettleGamePlayerStatus {
+    Interrupt = 0,
+    Dead = 1,
+    Pass = 2,
+    Battling = 3,
+}
+
+impl NativeSettleGamePlayerStatus {
+    pub(super) fn from_internal(code: &Value, allow_battling: bool) -> Option<Self> {
+        match code.as_i64()? {
+            1 => Some(Self::Interrupt),
+            2 => Some(Self::Dead),
+            3 => Some(Self::Pass),
+            4 if allow_battling => Some(Self::Battling),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CooperativeWireOrigin {
+    content_hash: String,
+    version_id: String,
+    mode_id: String,
+    room_id: String,
+    game_id: String,
+}
+
+fn known_cooperative_summary(
+    package: &Package, data: &AutoChessData, activity: &str, version: &str, mode: &str,
+) -> bool {
+    !data.is_legacy()
+        && data.content_hash == package.content_hash
+        && is_regulation_version(version)
+        && data.version(version).and_then(|row| row["activityId"].as_str()) == Some(activity)
+        && data.season(activity, version).is_some_and(|season| {
+            enum_is(
+                package, &season["modeDataDict"][mode]["modeType"],
+                MODE_KIND_ENUM, "MULTI",
+            )
+        })
+}
+
+pub(super) fn cooperative_wire_origin(
+    package: &Package, data: &AutoChessData, run: &Run, room_id: &str, game_id: &str,
+) -> Option<CooperativeWireOrigin> {
+    if room_id.is_empty() || game_id.is_empty() || run.team_id != room_id || run.scene_id != game_id
+        || run.season(data).is_err()
+        || !known_cooperative_summary(package, data, &run.activity_id, &run.version_id, &run.mode_id)
+    {
+        return None;
+    }
+    Some(CooperativeWireOrigin {
+        content_hash: run.content_hash.clone(),
+        version_id: run.version_id.clone(),
+        mode_id: run.mode_id.clone(),
+        room_id: room_id.to_owned(),
+        game_id: game_id.to_owned(),
+    })
+}
+
+pub(super) fn cooperative_receipt(
+    response: &Value, room_id: &str, game_id: &str, origin: Option<&CooperativeWireOrigin>,
+) -> Value {
+    let mut receipt = json!({"gameId":game_id, "roomId":room_id, "response":response});
+    if let Some(origin) = origin {
+        receipt[COOPERATIVE_ORIGIN] = json!(origin);
+    }
+    receipt
+}
+
+pub(super) fn native_cooperative_response(mut response: Value, proven: bool) -> Value {
+    if !proven || response.get("result").and_then(Value::as_i64) != Some(0) {
+        return response;
+    }
+    let Some(finished) = response.pointer("/gameSettleData/gameFinished").and_then(Value::as_bool)
+    else {
+        return response;
+    };
+    if let Some(team) = response.pointer_mut("/gameSettleData/teamInfo").and_then(Value::as_array_mut) {
+        for member in team {
+            if let Some(code) = member.get_mut("gameCode") {
+                if let Some(status) = NativeSettleGamePlayerStatus::from_internal(code, !finished) {
+                    *code = json!(status as i32);
+                }
+            }
+        }
+    }
+    response
+}
+
+pub(super) fn is_cooperative_receipt(receipt: &Value) -> bool {
+    receipt.get("roomId").is_some() || receipt.get(COOPERATIVE_ORIGIN).is_some()
+}
+
+fn cached_cooperative_response(
+    receipt: &Value,
+    same_room: Option<&CooperativeWireOrigin>,
+    accepts_marker: impl FnOnce(&CooperativeWireOrigin) -> bool,
+) -> Option<Value> {
+    let response = receipt.get("response")?.clone();
+    let binds = |origin: &CooperativeWireOrigin| {
+        !origin.room_id.is_empty()
+            && !origin.game_id.is_empty()
+            && !origin.mode_id.is_empty()
+            && receipt["roomId"].as_str() == Some(origin.room_id.as_str())
+            && receipt["gameId"].as_str() == Some(origin.game_id.as_str())
+            && response.pointer("/gameSettleData/modeId").and_then(Value::as_str)
+                == Some(origin.mode_id.as_str())
+    };
+    let proven = match receipt.get(COOPERATIVE_ORIGIN) {
+        Some(value) => serde_json::from_value::<CooperativeWireOrigin>(value.clone())
+            .ok().is_some_and(|origin| binds(&origin) && accepts_marker(&origin)),
+        None => same_room.is_some_and(binds),
+    };
+    Some(native_cooperative_response(response, proven))
+}
+
+pub(super) fn same_room_cooperative_response(
+    receipt: &Value, origin: Option<&CooperativeWireOrigin>,
+) -> Value {
+    cached_cooperative_response(receipt, origin, |marker| origin == Some(marker))
+        .unwrap_or(Value::Null)
+}
+
+pub(super) fn evicted_cooperative_response(
+    receipt: &Value, package: &Package, data: &AutoChessData, activity: &str,
+) -> Option<Value> {
+    cached_cooperative_response(receipt, None, |origin| {
+        origin.content_hash == data.content_hash
+            && known_cooperative_summary(package, data, activity, &origin.version_id, &origin.mode_id)
+    })
+}
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Terms {

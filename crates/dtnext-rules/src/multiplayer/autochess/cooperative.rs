@@ -5,7 +5,7 @@ const MAX_SEATS: usize = 4;
 const MIN_SEATS: usize = 2;
 const BUILDING_TTL_SECONDS: i64 = 15 * 60;
 const FINISHED_TTL_SECONDS: i64 = 24 * 60 * 60;
-const MODE_KIND_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
+pub(super) const MODE_KIND_ENUM: &str = "enum__Torappu_ActAutoChessModeType";
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -2073,11 +2073,14 @@ impl Room {
         }
         let activity = self.activity();
         let receipt = ["dnExt", "autochess", "settlements", activity];
+        let origin = settlement::cooperative_wire_origin(
+            package, data, &seat.run, self.id(), self.scene_id(),
+        );
         if let Some(value) = state
             .get(&receipt)
             .filter(|value| value["gameId"] == seat.run.scene_id)
         {
-            return Ok(value["response"].clone());
+            return Ok(settlement::same_room_cooperative_response(&value, origin.as_ref()));
         }
         let first_leave = self.first_leave.as_deref() == Some(uid);
         let mut response = settlement::settle_cooperative(
@@ -2113,7 +2116,7 @@ impl Room {
         }).collect::<Vec<_>>());
         state.set_value(
             &receipt,
-            json!({"gameId":seat.run.scene_id, "roomId":self.id(), "response":response}),
+            settlement::cooperative_receipt(&response, self.id(), &seat.run.scene_id, origin.as_ref()),
         )?;
         state.set_value(
             &season::state_path(activity, &["scene", "lastMate"]),
@@ -2123,7 +2126,7 @@ impl Room {
                 .collect::<Vec<_>>()),
         )?;
         clear_team(state, activity)?;
-        Ok(response)
+        Ok(settlement::native_cooperative_response(response, origin.is_some()))
     }
 
     pub fn acknowledge_settlement(&mut self, uid: &str) -> Result<(), RuleError> {
