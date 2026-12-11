@@ -1915,7 +1915,7 @@ pub fn receive_clue_to_stock(
     constants: &ClueConstants,
     clue_ids: &[String],
 ) -> Result<ReceiveClueOutcome, RuleError> {
-    receive_clue_to_stock_inner(state, constants, clue_ids, false)
+    receive_clue_to_stock_inner(state, constants, clue_ids, None)
 }
 
 /// 现行客户端领取：只对实际领取的线索递增原生计数，未领取不改变信用。
@@ -1926,15 +1926,16 @@ pub fn receive_clue_to_stock_at(
     now: i64,
 ) -> Result<ReceiveClueOutcome, RuleError> {
     refresh_received_clue_day(state, now)?;
-    receive_clue_to_stock_inner(state, constants, clue_ids, true)
+    receive_clue_to_stock_inner(state, constants, clue_ids, Some(now))
 }
 
 fn receive_clue_to_stock_inner(
     state: &mut PlayerState,
     constants: &ClueConstants,
     clue_ids: &[String],
-    wire_counter: bool,
+    now: Option<i64>,
 ) -> Result<ReceiveClueOutcome, RuleError> {
+    let wire_counter = now.is_some();
     let mut outcome = ReceiveClueOutcome::default();
     if clue_ids.is_empty() {
         return Ok(outcome);
@@ -1956,6 +1957,16 @@ fn receive_clue_to_stock_inner(
         let Some(index) = find_clue(&receive, id) else {
             continue;
         };
+        // 与待领箱同一有效区间：有明确到期时间的线索只在截止前可领取。
+        // 旧档缺少时间的记录仍按原方式领取，这里不清理库存或补造时间。
+        if now.is_some_and(|now| {
+            receive[index]
+                .get("ts")
+                .and_then(Value::as_i64)
+                .is_some_and(|ts| ts <= now)
+        }) {
+            continue;
+        }
         let clue = receive.remove(index);
         own.push(clue);
         let bonus = constants.receive_bonus(receive_count.saturating_add(1));
