@@ -35,7 +35,7 @@ impl PlayerWorker {
         let part = self.take_delta_part();
         Ok(ShardReply {
             bytes: Bytes::from(response::settle_manufacture_body(
-                outcome.rooms as i64,
+                outcome.supplemented_rooms as i64,
                 part.as_bytes(),
             )),
             gzip: false,

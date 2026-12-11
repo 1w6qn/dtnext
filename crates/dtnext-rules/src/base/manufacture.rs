@@ -403,6 +403,8 @@ struct ManufacturedProduct {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettleOutcome {
     pub rooms: usize,
+    /// 实际补满计划的制造站数量；客户端用正值决定是否显示补货提示。
+    pub supplemented_rooms: usize,
     products: Vec<ManufacturedProduct>,
 }
 
@@ -501,8 +503,8 @@ fn formula_for(
 /// - 先 accrue_manufacture 把到 ts 为止的产出累计进来；
 /// - 产出：formula.itemId × count × outputSolutionCnt 直写 inventory；
 /// - 消耗：costs（GOLD 扣 status.gold，其余扣 inventory），材料不足按可承担份数部分结算；
-/// - 结算后：remainSolutionCnt>0 → 保留配方与本次累计后的部分进度（只清空 output，lastUpdateTime=ts）；
-///   计划耗尽且是免费配方且 supplement>0 → 自动补货（remain=min(内容包上限, max(remain, 本轮收获数))）；
+/// - 结算后：启用补货且实际收取免费配方 → 排产补至内容包上限，保留下份正在加工的进度；
+///   其余 remainSolutionCnt>0 → 只清空 output，保留配方与部分进度；
 ///   否则停止房间（state=0、formulaId=""、倒计时 -1、各计数归零）。
 pub fn settle_manufacture(
     state: &mut PlayerState,
@@ -523,7 +525,7 @@ pub fn settle_manufacture(
             continue;
         }
         let harvested = collect_room(state, formulas, slot_id, ts, &mut out)?;
-        reset_room_after_settle(
+        if reset_room_after_settle(
             state,
             formulas,
             slot_id,
@@ -531,7 +533,9 @@ pub fn settle_manufacture(
             harvested,
             input_capacity.max(1),
             ts,
-        )?;
+        )? {
+            out.supplemented_rooms += 1;
+        }
     }
     out.record(state, package, ts)?;
     Ok(out)
@@ -651,34 +655,29 @@ fn reset_room_after_settle(
     harvested: i64,
     input_capacity: i64,
     ts: i64,
-) -> Result<(), RuleError> {
+) -> Result<bool, RuleError> {
     let remain = state
         .get_i64(&path(slot_id, "remainSolutionCnt"))
         .unwrap_or(0);
-    if remain > 0 {
-        // 计划未耗尽：只清已收获的产出；accrue 已推进到 ts，下一份的部分进度必须保留。
+    let restocked = harvested > 0
+        && supplement > 0
+        && remain < input_capacity
+        && formula_for(state, formulas, slot_id)
+            .is_some_and(|formula| formula.costs.iter().all(|cost| cost.count <= 0));
+    if restocked {
+        set_field(state, slot_id, "remainSolutionCnt", input_capacity)?;
+        if remain <= 0 {
+            // 原计划已耗尽，没有可继承的下一份进度。
+            set_process_point(state, slot_id, 0.0)?;
+            set_field(state, slot_id, "completeWorkTime", -1)?;
+        }
+    }
+    if restocked || remain > 0 {
+        // 有剩余计划时保留已投入下一份的生产进度；只清空本次领取的产出。
         set_field(state, slot_id, "outputSolutionCnt", 0)?;
         set_field(state, slot_id, "lastUpdateTime", ts)?;
-        return Ok(());
+        return Ok(restocked);
     }
-    let formula = formula_for(state, formulas, slot_id);
-    let is_free = formula
-        .as_ref()
-        .map(|f| f.costs.iter().all(|cost| cost.count <= 0))
-        .unwrap_or(false);
-    if is_free && supplement > 0 {
-        // 免费配方（F_GOLD/F_EXP 等）自动补货：把本轮收获数回填为剩余计划。
-        // 参考实现此处读的是结算后的 outputSolutionCnt（此时已被清零），实际不会补货；
-        // 这里按文档意图用"本轮收获数"回填，让客户端每次收获都带 supplement 时保持连续生产。
-        let backfill = remain.max(harvested).min(input_capacity.max(1));
-        set_field(state, slot_id, "remainSolutionCnt", backfill)?;
-        set_field(state, slot_id, "outputSolutionCnt", 0)?;
-        set_process_point(state, slot_id, 0.0)?;
-        set_field(state, slot_id, "lastUpdateTime", ts)?;
-        set_field(state, slot_id, "completeWorkTime", -1)?;
-        return Ok(());
-    }
-    // 计划耗尽且不补货：停止并清空房间。
     set_field(state, slot_id, "state", 0)?;
     state.set_value(&path(slot_id, "formulaId"), serde_json::Value::from(""))?;
     set_field(state, slot_id, "lastUpdateTime", ts)?;
@@ -686,8 +685,9 @@ fn reset_room_after_settle(
     set_field(state, slot_id, "remainSolutionCnt", 0)?;
     set_field(state, slot_id, "outputSolutionCnt", 0)?;
     set_process_point(state, slot_id, 0.0)?;
-    Ok(())
+    Ok(false)
 }
+
 
 /// 更换制造方案的结果（对应客户端响应的 change 字段，抓包恒 false）。
 #[derive(Debug, Clone, Default, PartialEq)]
