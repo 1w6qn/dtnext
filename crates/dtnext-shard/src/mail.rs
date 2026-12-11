@@ -551,7 +551,7 @@ impl ShardWorker {
             .into_iter()
             .map(|item| dtnext_rules::RewardBundle::new(item.id, item.count, item.item_type))
             .collect();
-        let outcome = dtnext_rules::grant::grant_rewards_with_chars(
+        let outcome = dtnext_rules::mail::grant_claim_rewards(
             &mut prepared,
             package
                 .as_deref()
