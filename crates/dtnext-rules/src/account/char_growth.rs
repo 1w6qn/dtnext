@@ -387,6 +387,39 @@ pub(crate) fn reconcile_equips(
     Ok(changed)
 }
 
+#[derive(Default)]
+struct UpgradeGoldQuote {
+    complete: i64,
+    initial_paid: Option<f64>,
+    final_partial: f64,
+}
+
+impl UpgradeGoldQuote {
+    fn add_progress(&mut self, gold: i64, required_exp: i64, before: i64, after: i64) {
+        // The PC preview computes each edge's unit price and product in f32.
+        let price = gold as f32 / required_exp as f32;
+        self.initial_paid
+            .get_or_insert_with(|| f64::from(price * before as f32));
+        if after == required_exp {
+            self.complete = self.complete.saturating_add(gold);
+            self.final_partial = 0.0;
+        } else {
+            self.final_partial = f64::from(price * after as f32);
+        }
+    }
+
+    fn charge(&self) -> i64 {
+        let Some(initial) = self.initial_paid else {
+            return 0;
+        };
+        // PC 2.8.01 CharacterLvlupViewModel._CalcTargetLevel (RVA 0x27738a0):
+        // subtract the starting partial from the final partial, add full-level
+        // integer costs, then apply the client epsilon and RoundToLong (+0.5, truncate).
+        let quoted = (self.final_partial - initial) + self.complete as f64;
+        (quoted + f64::from(0.000_01_f32) + 0.5).max(0.0) as i64
+    }
+}
+
 /// /charBuild/upgradeChar：喂经验卡升级（经验/金币按阶段曲线结算）。
 pub fn upgrade_char(
     state: &mut PlayerState,
@@ -450,7 +483,7 @@ pub fn upgrade_char(
     }
     let mut exp = char_i64(&char, "exp").unwrap_or(0).max(0);
     let mut remaining = exp_total;
-    let mut gold_cost = 0.0_f64;
+    let mut gold_quote = UpgradeGoldQuote::default();
     if level >= max_level {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
@@ -467,9 +500,7 @@ pub fn upgrade_char(
             continue;
         }
         let used = remaining.min(need - exp);
-        // 原生 CharacterLvlupViewModel 按各等级的经验单价累计，最后统一 RoundToLong。
-        // 既有经验已在之前支付，未跨级的新增经验也必须计费。
-        gold_cost += used as f64 * cost as f64 / need as f64;
+        gold_quote.add_progress(cost, need, exp, exp + used);
         exp += used;
         remaining -= used;
         if exp == need {
@@ -481,7 +512,7 @@ pub fn upgrade_char(
         level = max_level;
         exp = 0;
     }
-    let gold = gold_cost.round() as i64;
+    let gold = gold_quote.charge();
     // 先校验经验卡与金币足额，再一次性扣费，避免半途失败。
     for (item_id, count) in &cards {
         if state.inventory_count(item_id) < *count {
