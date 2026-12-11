@@ -81,6 +81,9 @@ pub(in crate::rlv2) fn check_entry(
     let row = difficulty(detail, mode, args.mode_grade)
         .filter(|row| open(detail, row, now))
         .ok_or_else(|| RuleError::bad_request("该界园行动模式或难度尚未开放"))?;
+    if authored_reopen_cooldown_active(state, pkg, THEME, mode, now) {
+        return Err(RuleError::bad_request("岁的界园志异仍在打扫园林冷却中"));
+    }
     let outer = state.get(OUTER).unwrap_or(Value::Null);
     let grade = row.i64("Grade").unwrap_or(0);
     let predefined = args.predefined_id.as_deref().unwrap_or_default();

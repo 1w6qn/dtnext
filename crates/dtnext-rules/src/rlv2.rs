@@ -236,6 +236,28 @@ const RLV2_TABLE: &str = "roguelike_topic_table";
 const RLV2_DETAILS: &str = "Details";
 const RLV2_MODULES: &str = "Modules";
 
+fn authored_reopen_cooldown_active(
+    state: &mut PlayerState,
+    pkg: &Package,
+    theme: &str,
+    mode: &str,
+    now: i64,
+) -> bool {
+    let field = match mode {
+        "NORMAL" => "OrdiModeReOpenCoolDown",
+        "MONTH_TEAM" => "MonthModeReOpenCoolDown",
+        _ => return false,
+    };
+    let last = state
+        .get_i64(&["rlv2", "outer", theme, "record", "last"])
+        .unwrap_or_default();
+    last > 0
+        && pkg
+            .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
+            .and_then(|root| root.table("Constant")?.i64(field))
+            .is_some_and(|seconds| seconds > 0 && now < last.saturating_add(seconds))
+}
+
 /// 黑流奖励算法在建局时钉住，避免重放旧 WAL 时重新抽出不同奖励。
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
