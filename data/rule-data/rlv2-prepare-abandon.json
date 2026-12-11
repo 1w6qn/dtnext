@@ -1,0 +1,19 @@
+{
+  "policies": [
+    {
+      "contentHashes": [
+        "7b477ef37290279afe6453925b661b3fb9f882d5934cb8e0e3d204ed2627d793",
+        "690cf02040c4e55c69f8e2d685cd838704074584d1dc94b48aa7594b85575ea3",
+        "37e0b96a97890a47cff5d60ca6c6091baa4d5d7387f3ecaac4788404a5dbe69b",
+        "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf"
+      ],
+      "cancelNormalThemes": ["rogue_2", "rogue_4", "rogue_5"],
+      "sources": [
+        "PRTS normal opening stages; V080 B3 confirmed from existing local protocol scenarios. The older exact hashes retain the prior server rule and have matching native normal-mode setup availability, not a new official-client acceptance claim.",
+        "https://prts.wiki/w/水月与深蓝之树?oldid=457241#常规行动",
+        "https://prts.wiki/w/萨卡兹的无终奇语?oldid=457243#常规行动",
+        "https://prts.wiki/w/岁的界园志异?oldid=458419#常规行动"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 use super::exploration::{clear_rlv2_truth, set_vision_value, vision_max, vision_value};
 use super::*;
 
+mod prepare_policy;
+
 /// createGame：整体覆盖 current 八节，随后生成开局 pending 事件链；返回 pushMessage 列表。
 pub fn create_game(
     state: &mut PlayerState,
@@ -738,13 +740,14 @@ pub fn give_up_game(
     {
         return Ok(GiveUpOutcome::AlreadySettling);
     }
-    // 水月「近海驿站」、萨卡兹「某时，此时」以及界园「检票口」的常规行动在准备阶段取消，
-    // 不经过结算页；这与已进入地图后放弃、以及已排入队列的结算不同。
-    let cancel_preparation = matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
-        || (matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_5")
-            && state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("NORMAL"));
-    if cancel_preparation
-        && state.get_str(&["rlv2", "current", "player", "state"]).as_deref() == Some("INIT")
+    let in_preparation =
+        state.get_str(&["rlv2", "current", "player", "state"]).as_deref() == Some("INIT");
+    // Keep older theme-specific opening cleanup separate. Audited historical
+    // cancellation policies apply only to regular action, never to special modes.
+    if in_preparation
+        && (matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
+            || (state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("NORMAL")
+                && prepare_policy::can_cancel_normal(pkg, &theme)?))
     {
         if theme == "rogue_6" {
             super::blackstream_opening::abort(state)?;
