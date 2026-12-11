@@ -223,7 +223,7 @@ impl ShopTables {
         };
         // 玩家快照里的合同和账号进度不构成目录。合同占第一栏，
         // 其余栏仍使用原普通商品 ID、价格和物品；缺项不造货。
-        let remaining_slots = 10usize.saturating_sub(goods.len());
+        let remaining_slots = crate::credit_shop::shelf_slots(package).saturating_sub(goods.len());
         goods.extend(
             snapshot_goods
                 .iter()

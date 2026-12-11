@@ -13,6 +13,7 @@ pub mod diy;
 pub mod formula_unlock;
 pub mod furniture;
 pub mod housing;
+mod historical;
 pub mod intimacy;
 pub mod labor;
 pub mod manufacture;

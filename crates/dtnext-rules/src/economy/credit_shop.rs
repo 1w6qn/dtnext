@@ -215,19 +215,41 @@ fn char_name(package: Option<&Package>, char_id: &str) -> String {
         .unwrap_or_else(|| char_id.to_string())
 }
 
-/// 同一个消费档位合用价格；报价固定在合同上，不随当天消费抬价。
-fn contract_price(unlock_num: i64) -> Option<i64> {
-    match unlock_num {
-        0 | 200 => Some(100),
-        500 => Some(120),
-        1000 => Some(140),
-        1500 => Some(160),
-        2000 => Some(180),
-        3000 | 4000 | 5000 => Some(200),
-        6000 | 7000 => Some(240),
-        8500 | 10000 => Some(300),
-        _ => None,
-    }
+/// 客户端 CreditUnlockGroup 提供门槛和顺序，没有报价。报价不随当天消费改变。
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreditShopRules {
+    shelf_slots: usize,
+    by_unlock_spend: std::collections::BTreeMap<String, i64>,
+    #[serde(default, rename = "source")]
+    _source: Option<String>,
+}
+
+fn credit_rules(package: Option<&Package>) -> std::sync::Arc<CreditShopRules> {
+    const BUNDLED: &[u8] = include_bytes!("../../../../data/rule-data/credit-shop-rules.json");
+    static BASELINE: std::sync::OnceLock<std::sync::Arc<CreditShopRules>> = std::sync::OnceLock::new();
+    let baseline = || BASELINE.get_or_init(|| {
+        std::sync::Arc::new(dtnext_json::from_slice(BUNDLED).expect("bundled credit shop rules"))
+    }).clone();
+    let Some(package) = package else { return baseline() };
+    package.cached_projection(|| {
+        let Some(bytes) = package.rule_data("credit-shop-rules") else { return baseline() };
+        match dtnext_json::from_slice::<CreditShopRules>(bytes) {
+            Ok(rules) if (1..=64).contains(&rules.shelf_slots)
+                && rules.by_unlock_spend.iter().all(|(threshold, price)| {
+                    threshold.parse::<i64>().is_ok_and(|value| value >= 0 && value.to_string() == threshold.as_str())
+                        && *price > 0
+                }) => std::sync::Arc::new(rules),
+            _ => {
+                tracing::warn!("invalid credit shop rule configuration");
+                baseline()
+            }
+        }
+    }).as_ref().clone()
+}
+
+pub(crate) fn shelf_slots(package: Option<&Package>) -> usize {
+    credit_rules(package).shelf_slots
 }
 
 struct ContractTier {
@@ -433,9 +455,10 @@ pub fn social_good_list(
         Some(_) => derived_opening,
         None => spent,
     };
+    let rules = credit_rules(package);
     let contract = next.filter(|tier| tier.unlock <= opening_spent)
-        .and_then(|tier| contract_price(tier.unlock).map(|price| (tier, price)));
-    let normal_count = if contract.is_some() { 9 } else { 10 };
+        .and_then(|tier| rules.by_unlock_spend.get(&tier.unlock.to_string()).copied().map(|price| (tier, price)));
+    let normal_count = rules.shelf_slots.saturating_sub(usize::from(contract.is_some()));
     let mut good_list = Vec::new();
     if let Some((tier, price)) = contract {
         let name = char_name(package, &tier.char_id);
