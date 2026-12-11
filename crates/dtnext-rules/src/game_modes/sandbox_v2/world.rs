@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 mod events;
 mod report;
+mod rift_dialogue;
 mod story;
 
 const INACTIVE: i64 = 0;
