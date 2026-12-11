@@ -957,6 +957,7 @@ fn buy_shop_good(
     current: &mut Value,
     shop: &mut Value,
     select: &str,
+    sky_shop: bool,
     ticket_indexes: &mut Vec<String>,
     pushes: &mut Vec<Value>,
 ) -> Result<bool, RuleError> {
@@ -964,7 +965,16 @@ fn buy_shop_good(
     let Some(goods) = shop.get_mut("goods").and_then(Value::as_array_mut) else {
         return Ok(false);
     };
-    let Some(position) = good_position(goods, select) else {
+    let position = if sky_shop {
+        // 易与下发字符串货位（如 g_final），客户端原样回传。只认当前货架的唯一原值。
+        let mut matches = goods.iter().enumerate().filter(|(_, good)| {
+            !select.is_empty() && good.get("index").and_then(Value::as_str) == Some(select)
+        });
+        matches.next().and_then(|(position, _)| matches.next().is_none().then_some(position))
+    } else {
+        good_position(goods, select)
+    };
+    let Some(position) = position else {
         return Ok(false);
     };
     let good = &goods[position];
@@ -1384,6 +1394,10 @@ fn apply_shop_action(
         }
     }
     let employ = rl06_node_type == super::mercenary::NODE;
+    let sky_shop = theme == "rogue_5"
+        && cursor_node_with_index(&current).is_some_and(|(zone, node, ..)| {
+            super::jiyuan_mechanics::is_sky_shop(&current, &zone, &node)
+        });
 
     let inventory_before = current.get("inventory").cloned();
     let buff_before = current.get("buff").cloned();
@@ -1408,6 +1422,7 @@ fn apply_shop_action(
                 &mut current,
                 &mut shop,
                 select,
+                sky_shop,
                 &mut ticket_indexes,
                 &mut pushes,
             )?
