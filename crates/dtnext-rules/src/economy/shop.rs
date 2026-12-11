@@ -204,21 +204,42 @@ impl ShopTables {
         .count()
     }
 
-    /// 信用商店列表：候选池存在时按当天日期种子动态生成（每日轮换），
-    /// 否则退回静态基座（data/shop/SocialGoodList.json）+ 存档合并。
+    /// 合同和累计消费始终按当前玩家投影；缺少候选池时仅从快照补普通货品。
     pub fn social_list(
         &self,
         package: Option<&Package>,
         state: &mut PlayerState,
         now: i64,
     ) -> Value {
-        if self.rows.is_empty() {
-            let mut out = self.social.clone();
-            ensure_array(&mut out, "goodList");
-            merge_social_state(&mut out, state);
+        let mut out = crate::credit_shop::social_good_list(state, package, &self.rows, now);
+        if !self.rows.is_empty() {
             return out;
         }
-        crate::credit_shop::social_good_list(state, package, &self.rows, now)
+        let Some(goods) = out.get_mut("goodList").and_then(Value::as_array_mut) else {
+            return out;
+        };
+        let Some(snapshot_goods) = self.social.get("goodList").and_then(Value::as_array) else {
+            return out;
+        };
+        // 玩家快照里的合同和账号进度不构成目录。合同占第一栏，
+        // 其余栏仍使用原普通商品 ID、价格和物品；缺项不造货。
+        let remaining_slots = 10usize.saturating_sub(goods.len());
+        goods.extend(
+            snapshot_goods
+                .iter()
+                .filter(|good| {
+                    good.get("item")
+                        .and_then(|item| item.get("type"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind != crate::credit_shop::CHAR_TYPE)
+                })
+                .take(remaining_slots)
+                .cloned(),
+        );
+        for (index, good) in goods.iter_mut().enumerate() {
+            set_field(good, "slotId", json!(index + 1));
+        }
+        out
     }
 
     /// 列表响应体（不含 playerDataDelta，由调用方合并）。
@@ -337,16 +358,7 @@ impl ShopTables {
                 add_furni_image_lists(&mut out);
                 out
             }
-            ShopListKind::Social => {
-                if self.generator(kind) == ShopGenerator::DailyCreditRows {
-                    self.social_list(package, state, now)
-                } else {
-                    let mut out = self.social.clone();
-                    ensure_array(&mut out, "goodList");
-                    merge_social_state(&mut out, state);
-                    out
-                }
-            }
+            ShopListKind::Social => self.social_list(package, state, now),
             ShopListKind::VoucherSkin => {
                 // This response only carries goodList; do not clone the rest of the skin catalogue.
                 let goods = match self.skin.get("goodList") {
@@ -945,31 +957,6 @@ fn add_furni_image_lists(value: &mut Value) {
             map.entry("imageList".to_string())
                 .or_insert_with(|| json!([]));
         }
-    }
-}
-
-/// 社交商店：静态基座 + 存档 `charPurchase` / `costSocialPoint` 合并（玩家优先）。
-fn merge_social_state(value: &mut Value, state: &mut PlayerState) {
-    let Some(map) = value.as_object_mut() else {
-        return;
-    };
-    if !map.get("charPurchase").is_some_and(Value::is_object) {
-        map.insert("charPurchase".to_string(), json!({}));
-    }
-    if let Some(Value::Object(saved)) = state.get(&["shop", "SOCIAL", "charPurchase"]) {
-        if let Some(Value::Object(base)) = map.get_mut("charPurchase") {
-            for (char_id, count) in saved {
-                base.insert(char_id, count);
-            }
-        }
-    }
-    if let Some(cost) = state.get_i64(&["shop", "SOCIAL", "costSocialPoint"]) {
-        map.insert("costSocialPoint".to_string(), json!(cost));
-    } else if !map.get("costSocialPoint").is_some_and(Value::is_i64) {
-        map.insert("costSocialPoint".to_string(), json!(0));
-    }
-    if !map.get("creditGroup").is_some_and(Value::is_string) {
-        map.insert("creditGroup".to_string(), json!("creditGroup1"));
     }
 }
 
