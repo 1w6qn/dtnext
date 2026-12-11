@@ -90,6 +90,7 @@ impl ShardWorker {
                     dtnext_rules::act5d0::ORIGINAL | dtnext_rules::act5d0::RERUN
                         | "act11d0" | "act5sre" | "act21side" | "act21sre" | "act24side" | "act24sre"
                         | "act19side" | "act19sre"
+                        | "act20side" | "act20sre"
                         | "act25side" | "act25sre"
                         | "act29side" | "act29sre"
                         | dtnext_rules::act32side::ID
