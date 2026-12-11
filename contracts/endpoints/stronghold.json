@@ -1903,7 +1903,7 @@
           "wire": [
             "voiceLan"
           ],
-          "ty": "i64",
+          "ty": "string-or-integer",
           "required": true
         }
       ]
@@ -1924,7 +1924,7 @@
         }
       ]
     },
-    "note": "voiceLan is the integer enum VoiceLangType, spelled voiceLan in AutoChessChooseSkinVoiceRequest:461517-461525."
+    "note": "VoiceLangType has Newtonsoft StringEnumConverter in PC 2.8.01. Current clients send a named voiceLan; older local numeric clients remain supported."
   },
   {
     "service": "autoChessPerm/createTeam",

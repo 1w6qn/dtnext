@@ -64,7 +64,13 @@ pub fn execute(
     }
     let language = args
         .get("voiceLan")
-        .and_then(Value::as_i64)
+        .and_then(|wire| {
+            wire.as_i64().or_else(|| {
+                let name = wire.as_str()?;
+                // Numeric strings were accepted by the previous request decoder.
+                name.parse().ok().or_else(|| theme_voice_id(package, skin_id, name))
+            })
+        })
         .ok_or_else(|| RuleError::bad_request("invalid voiceLan"))?;
     let language_name = package
         .enum_name("enum__Torappu_VoiceLangType", language)
@@ -91,4 +97,21 @@ pub fn execute(
     owned["voiceLan"] = json!(language);
     state.set_value(&["autochessPerm", "skins", skin_id], owned)?;
     Ok(json!({}))
+}
+
+/// Resolve names only from the selected theme's actual configured voice set.
+fn theme_voice_id(package: &Package, skin_id: &str, name: &str) -> Option<i64> {
+    const ENUM: &str = "enum__Torappu_VoiceLangType";
+    if package.enum_name(ENUM, 0) == Some(name) {
+        return Some(0);
+    }
+    let languages = package
+        .record("charword_table", "VoiceLangDict", skin_id)?
+        .list("VoiceLangInfoDataDict")?;
+    (0..languages.len()).find_map(|i| {
+        let entry = languages.table(i)?;
+        let code = entry.i64("Key")?;
+        (entry.table("Value").is_some() && package.enum_name(ENUM, code) == Some(name))
+            .then_some(code)
+    })
 }
