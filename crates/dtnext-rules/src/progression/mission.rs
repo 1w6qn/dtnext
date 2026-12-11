@@ -1365,14 +1365,15 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     matched
 }
 
-/// 事件：提升干员潜能（`BoostPotential` 分支 1，按提升后的潜能等级判定）。
+/// 事件：提升干员潜能（`BoostPotential` 分支 1 的门槛使用界面等级，非存档零基索引）。
 pub fn on_boost_potential(
     state: &mut PlayerState,
     pkg: &Package,
     target_rank: i64,
 ) -> Result<usize, RuleError> {
+    let attained_potential = target_rank.saturating_add(1);
     add_progress_where(state, pkg, "BoostPotential", 1, &|meta| {
-        param_at(meta, 0) == "1" && target_rank >= int_or(param_at(meta, 2), 1)
+        param_at(meta, 0) == "1" && attained_potential >= int_or(param_at(meta, 2), 1)
     })
 }
 
