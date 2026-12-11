@@ -263,14 +263,21 @@ impl DeliveryOutcome {
         now: i64,
     ) -> Result<(), RuleError> {
         let mut by_item = BTreeMap::new();
-        let mut gold = 0i64;
+        let mut report_totals = [("4001", 0i64, 0i64), ("4003", 0, 0)];
         for order in self.rooms.values().flatten() {
             // 零交付的特殊订单也推进“任意订单”；指定货物任务按原生订单首项。
             let item = order.delivery.first().map_or("", |cost| cost.id.as_str());
             *by_item.entry(item).or_insert(0i64) += 1;
             if let Some(gain) = &order.gain {
-                if gain.id == "4001" || gain.ty == "GOLD" {
-                    gold = gold.saturating_add(gain.count.max(0));
+                // 与实际货币入账采用同一物品类型；合成玉没有第二次折算。
+                let total = match gain.ty.as_str() {
+                    "GOLD" => Some(&mut report_totals[0]),
+                    "DIAMOND_SHD" => Some(&mut report_totals[1]),
+                    _ => None,
+                };
+                if let Some((_, count, orders)) = total {
+                    *count = count.saturating_add(gain.count.max(0));
+                    *orders = orders.saturating_add(1);
                 }
             }
         }
@@ -279,7 +286,7 @@ impl DeliveryOutcome {
                 crate::mission_on_delivery_order(state, package, now, item, count)?;
             }
         }
-        crate::building_report::assist_report_add_trading(state, now, gold, self.count() as i64);
+        crate::building_report::assist_report_add_trading(state, now, &report_totals);
         Ok(())
     }
 }
