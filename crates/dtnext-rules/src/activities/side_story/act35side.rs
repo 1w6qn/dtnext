@@ -4,6 +4,9 @@ mod content;
 mod course;
 mod processing;
 mod shop;
+mod stages;
+
+pub(crate) use stages::{live_zone, player_stage_open, retro_stage, stage_open};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;

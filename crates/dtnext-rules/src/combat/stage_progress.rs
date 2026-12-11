@@ -354,6 +354,11 @@ pub(crate) fn scan_unlock_chain(
         {
             continue;
         }
+        if crate::act35side::stage_open(package, stage_id, now).is_some_and(|open| {
+            !open || !crate::act35side::player_stage_open(state, package, stage_id, now)
+        }) {
+            continue;
+        }
         if crate::act29side::stage_belongs(stage_id)
             && (stage_not_open_yet(package, stage_id, now)
                 || !crate::act29side::player_stage_open(state, package, stage_id, now))

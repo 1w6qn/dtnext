@@ -606,6 +606,7 @@ pub(crate) fn resolve_stage_at(package: &Package, stage_id: &str, now: i64) -> O
     if let Some(zone) = crate::default_activity::limited_zone(package, stage_id, now)
         .map(str::to_owned)
         .or_else(|| crate::act9d0::limited_zone(package, stage_id, now))
+        .or_else(|| crate::act35side::live_zone(package, stage_id, now))
     {
         stage.zone_id = zone;
     }
@@ -630,6 +631,7 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
         || crate::act25side::content::retro_stage(package, stage_id, now)
         || volcano::retro_stage(package, stage_id, now)
         || crate::act29side::retro_stage(package, stage_id, now)
+        || crate::act35side::retro_stage(package, stage_id, now)
         || crate::act38side::retro_stage(package, stage_id, now)
         || crate::act42side::economy::retro_stage(package, stage_id, now)
         || crate::act44side::retro_stage(package, stage_id, now)
@@ -808,6 +810,7 @@ pub(crate) fn resolve_player_stage_at(
         || !crate::act25side::content::player_stage_open(state, package, &stage.stage_id, now)
         || !volcano::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act29side::player_stage_open(state, package, &stage.stage_id, now)
+        || !crate::act35side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act38side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act42side::player_stage_open(state, package, &stage.stage_id, now)
         || !crate::act44side::player_stage_open(state, package, &stage.stage_id, now)
@@ -966,6 +969,9 @@ pub fn stage_not_open_yet(package: &Package, stage_id: &str, now: i64) -> bool {
         return !open;
     }
     if let Some(open) = act20side::stage_open(package, stage_id, now) {
+        return !open;
+    }
+    if let Some(open) = crate::act35side::stage_open(package, stage_id, now) {
         return !open;
     }
     if let Some(open) = crate::act29side::stage_open(package, stage_id, now) {
