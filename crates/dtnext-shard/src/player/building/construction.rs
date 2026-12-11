@@ -5,7 +5,7 @@ use crate::{ShardError, ShardReply, ShardResult};
 use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
-use dtnext_rules::RuleError;
+use dtnext_rules::{furniture::FurnitureIndex, RuleError};
 
 impl PlayerWorker {
     pub(crate) fn settle_recycle_room_response(
@@ -87,10 +87,17 @@ impl PlayerWorker {
         room_slot_id: &str,
         target_level: i64,
         package: Option<&Package>,
+        furniture: &FurnitureIndex,
     ) -> std::result::Result<ShardReply, RuleError> {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
-            |state| dtnext_rules::upgrade_room(state, package, now, room_slot_id, target_level),
+            |state| {
+                let outcome = dtnext_rules::upgrade_room(state, package, now, room_slot_id, target_level)?;
+                if outcome.upgraded {
+                    dtnext_rules::diy::reproject_dorm_comfort(state, furniture, package, room_slot_id)?;
+                }
+                Ok(outcome)
+            },
             |outcome| outcome.upgraded,
         )?;
         if let Some(reject) = outcome.reject.as_ref() {
@@ -115,12 +122,19 @@ impl PlayerWorker {
         room_slot_id: &str,
         target_level: i64,
         package: Option<&Package>,
+        furniture: &FurnitureIndex,
     ) -> std::result::Result<ShardReply, RuleError> {
         let outcome = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
-            |state| dtnext_rules::construction::complete_upgrade_room_targeted(
-                state, package, room_slot_id, target_level, now,
-            ),
+            |state| {
+                let outcome = dtnext_rules::construction::complete_upgrade_room_targeted(
+                    state, package, room_slot_id, target_level, now,
+                )?;
+                if !outcome.completed.is_empty() {
+                    dtnext_rules::diy::reproject_dorm_comfort(state, furniture, package, room_slot_id)?;
+                }
+                Ok(outcome)
+            },
             |outcome| !outcome.completed.is_empty(),
         )?;
         tracing::info!(
@@ -141,12 +155,19 @@ impl PlayerWorker {
         room_slot_id: &str,
         target_level: Option<i64>,
         package: Option<&Package>,
+        furniture: &FurnitureIndex,
     ) -> ShardResult {
         let (_, payback) = dtnext_rules::construction::apply_timed_change(
             &mut self.player, package, now,
-            |state| dtnext_rules::construction::degrade_room_with_refund(
-                state, package, now, room_slot_id, target_level,
-            ),
+            |state| {
+                let outcome = dtnext_rules::construction::degrade_room_with_refund(
+                    state, package, now, room_slot_id, target_level,
+                )?;
+                if outcome.0 {
+                    dtnext_rules::diy::reproject_dorm_comfort(state, furniture, package, room_slot_id)?;
+                }
+                Ok(outcome)
+            },
             |outcome| outcome.0,
         )?;
         let payback = Self::granted_items_json(&payback)?;

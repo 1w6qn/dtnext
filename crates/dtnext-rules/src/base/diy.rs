@@ -106,7 +106,11 @@ pub fn change_diy_solution_at(
         && state
             .get_i64(&["building", "rooms", "DORMITORY", room_slot_id, "comfort"])
             .unwrap_or(0)
-            != solution_comfort(furniture, package, solution, true);
+            != clamp_dorm_comfort(
+                package,
+                completed_dorm_level(state, room_slot_id),
+                solution_comfort(furniture, package, solution, true),
+            );
     let Some(package) = package.filter(|_| changes_comfort) else {
         return change_diy_solution(state, furniture, room_slot_id, solution, package);
     };
@@ -167,6 +171,93 @@ fn solution_comfort(
     furniture.solution_comfort(solution)
 }
 
+pub(crate) fn completed_dorm_level(state: &mut PlayerState, slot: &str) -> Option<i64> {
+    let path = ["building", "roomSlots", slot];
+    let room = state.get(&path)?;
+    if room["roomId"].as_str() != Some("DORMITORY") {
+        return None;
+    }
+    Some(crate::construction::completed_slot_level(
+        room["state"].as_i64()?,
+        room["level"].as_i64()?,
+    ))
+}
+
+fn clamp_dorm_comfort(
+    package: Option<&dtnext_data::Package>,
+    level: Option<i64>,
+    raw: i64,
+) -> i64 {
+    let raw = raw.max(0);
+    let (Some(package), Some(level)) = (package, level) else {
+        return raw;
+    };
+    if level == 0 {
+        return 0;
+    }
+    let limit = usize::try_from(level - 1).ok().and_then(|index| {
+        package
+            .root_record(crate::furniture::BUILDING_TABLE, "clz_Torappu_BuildingData")?
+            .table("DormData")?
+            .list("Phases")?
+            .table(index)?
+            .i64("DecorationLimit")
+            .filter(|limit| *limit > 0)
+    });
+    limit.map_or(raw, |limit| raw.min(limit))
+}
+
+/// 客户端的 comfort 已是有效值。读时也为仍含旧超限值的活档封顶，
+/// 不写入存档，也不改已发放的奖励。
+pub(crate) fn effective_dorm_comfort(
+    state: &mut PlayerState,
+    package: Option<&dtnext_data::Package>,
+    slot: &str,
+) -> i64 {
+    let stored = state
+        .get_i64(&["building", "rooms", "DORMITORY", slot, "comfort"])
+        .unwrap_or(0);
+    clamp_dorm_comfort(package, completed_dorm_level(state, slot), stored)
+}
+
+/// 仅真实施工状态变更后重投影。缺少完整布局的旧档不能从空物件猜原始分；
+/// 保留已知数值的来源，仅在能力上限改变时限幅，而且不改任何家具。
+pub fn reproject_dorm_comfort(
+    state: &mut PlayerState,
+    furniture: &FurnitureIndex,
+    package: Option<&dtnext_data::Package>,
+    slot: &str,
+) -> Result<(), crate::RuleError> {
+    let (Some(package), Some(level)) = (package, completed_dorm_level(state, slot)) else {
+        return Ok(());
+    };
+    let Some(room) = state.get(&["building", "rooms", "DORMITORY", slot]) else {
+        return Ok(());
+    };
+    let raw = room.get("diySolution").and_then(|solution| {
+        let object = solution.as_object()?;
+        if !["wallPaper", "floor", "carpet", "other"].iter().all(|key| object.contains_key(*key)) {
+            return None;
+        }
+        let parts = solution_counts(solution)?;
+        parts.keys().all(|id| furniture.contains(id))
+            .then(|| solution_comfort(furniture, Some(package), solution, true))
+    });
+    let fallback = ["building", "dormComfortBasis", slot];
+    let known = crate::ext::ext_get_i64(state, &fallback);
+    let path = ["building", "rooms", "DORMITORY", slot, "comfort"];
+    let basis = raw.or(known).or_else(|| room["comfort"].as_i64());
+    let Some(basis) = basis else { return Ok(()); };
+    let effective = clamp_dorm_comfort(Some(package), Some(level), basis);
+    if raw.is_some() {
+        let _ = crate::ext::ext_remove(state, &fallback)?;
+    } else if known.is_none() && effective < basis {
+        crate::ext::ext_set_i64(state, &fallback, basis)?;
+    }
+    state.set_i64(&path, effective)?;
+    Ok(())
+}
+
 fn apply_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
@@ -208,7 +299,11 @@ fn apply_diy_solution(
     {
         return Ok(out);
     }
-    let comfort = solution_comfort(furniture, package, solution, room_type == "DORMITORY");
+    let mut comfort = solution_comfort(furniture, package, solution, room_type == "DORMITORY");
+    if room_type == "DORMITORY" {
+        comfort = clamp_dorm_comfort(package, completed_dorm_level(state, room_slot_id), comfort);
+        crate::ext::ext_remove(state, &["building", "dormComfortBasis", room_slot_id])?;
+    }
     state.set_value(
         &["building", "rooms", &room_type, room_slot_id, "diySolution"],
         solution.clone(),
