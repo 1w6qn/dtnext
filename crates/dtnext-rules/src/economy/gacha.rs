@@ -53,6 +53,8 @@ use crate::RuleError;
 mod guarantee;
 #[path = "gacha_generated_detail.rs"]
 mod generated_detail;
+#[path = "gacha_kernel_target.rs"]
+mod kernel_target;
 
 // Public rule evidence for this precise V080 banner; not a captured pool detail.
 // https://ak.hypergryph.com/news/4913.html
@@ -381,6 +383,7 @@ pub struct GachaTables {
     generated_details: HashMap<String, Value>,
     verified_v080_generated_single: bool,
     is_verified_v080_rules_package: bool,
+    kernel_target_rules: HashMap<String, kernel_target::Rule>,
     unavailable_roster_fallbacks: HashSet<String>,
 }
 
@@ -624,6 +627,14 @@ impl GachaTables {
                 }
             }
         }
+        let kernel_target_rules = details
+            .iter()
+            .filter_map(|(pool_id, detail)| {
+                let pool = pools.get(pool_id)?;
+                kernel_target::from_capture(package, pool, detail)
+                    .map(|rule| (pool_id.clone(), rule))
+            })
+            .collect();
         // Some festival selection banners ship client UP metadata before the
         // server detail feed. Fill only that gap from a real kernel pool.
         let kernel_fallbacks = selections.iter().filter_map(|(id, ranks)| {
@@ -729,6 +740,7 @@ impl GachaTables {
             generated_details,
             verified_v080_generated_single,
             is_verified_v080_rules_package,
+            kernel_target_rules,
             unavailable_roster_fallbacks,
         }
     }
@@ -2675,6 +2687,13 @@ fn pull_one_v3(
         .cnt
         .checked_add(1)
         .ok_or_else(|| RuleError::internal("寻访累计次数溢出"))?;
+    // Current service WAL stores result patches. Keep the legacy raw
+    // recorded path strictly compatible, without synthesizing a new ledger.
+    let kernel_draw = if recorded.is_none() {
+        kernel_target::before(state, tables, pool, pity.cnt)?
+    } else {
+        None
+    };
     let (rank, char_id) = match recorded {
         Some(char_id) => {
             let rank = char_rarity(package, char_id)
@@ -2698,6 +2717,8 @@ fn pull_one_v3(
             };
             let guaranteed = guarantee::candidates(state, package, tables, pool, rank, &shared.scope)?;
             let char_id = if let Some(char_id) = linkage_target {
+                char_id
+            } else if let Some(char_id) = kernel_draw.as_ref().and_then(|draw| draw.select(rank, rng)) {
                 char_id
             } else if let Some(candidates) = guaranteed {
                 rng.pick(&candidates)
@@ -2726,6 +2747,9 @@ fn pull_one_v3(
     write_pity(state, pool_id, &pity)?;
     // ATTAIN 的持有判断必须看发放前状态；recorded 回放也推进相同保证账本。
     guarantee::finish(state, package, tables, pool, &char_id, now, &shared.scope)?;
+    if let Some(draw) = kernel_draw {
+        draw.finish(state, pool, ordinal, rank, &char_id)?;
+    }
     finish_linkage_v3(package, tables, state, pool, ordinal, &char_id)?;
     let classic = matches!(
         pool.rule_type.as_str(),
