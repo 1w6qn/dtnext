@@ -22441,8 +22441,9 @@ pub mod response {
     }
 
     /// /building/buildRoom 的响应体（成功状态 200）。
-    pub fn build_room_body(delta: &[u8]) -> Vec<u8> {
+    pub fn build_room_body(result: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("result", Part::OptionalJson(result)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
@@ -22835,8 +22836,9 @@ pub mod response {
     }
 
     /// /building/upgradeRoom 的响应体（成功状态 200）。
-    pub fn upgrade_room_body(delta: &[u8]) -> Vec<u8> {
+    pub fn upgrade_room_body(result: Option<&[u8]>, delta: &[u8]) -> Vec<u8> {
         body(&[
+            ("result", Part::OptionalJson(result)),
             ("playerDataDelta", Part::Delta(delta)),
         ])
     }
