@@ -37,6 +37,8 @@ pub use purchase::{purchase_shop_good, ShopInputs, ShopPurchase};
 pub struct BuyOutcome {
     pub accepted: bool,
     pub items: Vec<GrantedItem>,
+    /// 中坚甄选合同对应原生 RewardItemModel.charGet。
+    pub selected_char: Option<crate::char_grant::CharGetOutcome>,
     /// `/shop/buyGachaSkinGood` 的皮肤 id（无盲盒数据时为 None）。
     pub skin_id: Option<String>,
 }
@@ -54,6 +56,7 @@ impl BuyOutcome {
         Self {
             accepted: true,
             items,
+            selected_char: None,
             skin_id: None,
         }
     }
@@ -642,6 +645,36 @@ fn buy_store_good(
             _ => Currency::item("classic_normal_ticket", Some("CLASSIC_SHD")),
         };
         let store = store_key(kind);
+        if matches!(item_ty.as_str(), "CLASSIC_FES_PICK_TIER_5" | "CLASSIC_FES_PICK_TIER_6") {
+            let (Some(package), Some(gacha)) = (package, gacha) else {
+                return Ok(BuyOutcome::rejected());
+            };
+            let Some(char_id) = chosen_festival_shop_char(
+                state, package, gacha, now, &item_id, &item_ty,
+            ) else {
+                return Ok(BuyOutcome::rejected());
+            };
+            if item_count != 1 || count != 1 || exceeds_avail(state, store, good_id, count, avail) {
+                return Ok(BuyOutcome::rejected());
+            }
+            return atomic_purchase(state, |candidate| {
+                let cost = checked_product(price, count)?;
+                if !charge(candidate, Some(package), now, &currency, cost)? {
+                    return Ok(BuyOutcome::rejected());
+                }
+                record_purchase(candidate, store, good_id, count)?;
+                let got = crate::char_grant::grant_festival_shop_char(
+                    candidate, package, now, &char_id, kind == ShopListKind::Classic,
+                )?;
+                let mut outcome = BuyOutcome::accepted(vec![GrantedItem {
+                    id: char_id,
+                    count: 1,
+                    ty: "CHAR".into(),
+                }]);
+                outcome.selected_char = Some(got);
+                Ok(outcome)
+            });
+        }
         let Some(items) = settle_flat_good(
             state,
             package,
@@ -790,6 +823,46 @@ fn buy_store_good(
         crate::mission::on_shop_purchase(state, pkg, now, store_key(kind), social_point)?;
     }
     Ok(BuyOutcome::accepted(items))
+}
+
+/// 对齐客户端：同包占位物关联指定中坚甄选池，兑换对应已锁定档位的第一位。
+fn chosen_festival_shop_char(
+    state: &mut PlayerState,
+    package: &Package,
+    gacha: &crate::gacha::GachaTables,
+    now: i64,
+    item_id: &str,
+    item_type: &str,
+) -> Option<String> {
+    let (rank, field) = match item_type {
+        "CLASSIC_FES_PICK_TIER_5" => (4, "RarityRank5ItemId"),
+        "CLASSIC_FES_PICK_TIER_6" => (5, "RarityRank6ItemId"),
+        _ => return None,
+    };
+    const RELATE: &str = "FesGachaPoolRelateItem";
+    let mut matches = package
+        .keys(GACHA_TABLE, RELATE)?
+        .into_iter()
+        .filter(|id| {
+            package
+                .record(GACHA_TABLE, RELATE, id)
+                .and_then(|row| row.str(field))
+                == Some(item_id)
+        });
+    let pool_id = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let pool = gacha.pool(&pool_id).filter(|pool| {
+        pool.rule_type == "FESCLASSIC" && (pool.open_time..=pool.end_time).contains(&now)
+    })?;
+    let locked = crate::gacha::selected_up(gacha, state, pool)?;
+    let char_id = locked
+        .get(rank.to_string())?
+        .as_array()?
+        .first()?
+        .as_str()?;
+    (crate::gacha::char_rarity(package, char_id) == Some(rank)).then(|| char_id.to_owned())
 }
 
 /// 普通商品结算：限购 → 扣费 → 写购买记录 → 发货。任何校验失败返回 None（无副作用）。
@@ -1374,7 +1447,7 @@ fn buy_gacha_skin_good(
         return Ok(BuyOutcome::rejected());
     }
     record_purchase(state, "SKIN", good_id, 1)?;
-    Ok(BuyOutcome { accepted:true, items, skin_id })
+    Ok(BuyOutcome { accepted: true, items, selected_char: None, skin_id })
 }
 
 /// 仅显式零价、有限购的非月卡礼包可免收据领取。

@@ -18,7 +18,21 @@ fn with_result(
     delta: &[u8],
     body: fn(i64, &[u8], &[u8]) -> Vec<u8>,
 ) -> serde_json::Result<Vec<u8>> {
-    Ok(body(0, &items_json(&outcome.items)?, delta))
+    let items = if let Some(got) = outcome.selected_char {
+        to_vec(&[serde_json::json!({
+            "id": got.char_id, "count": 1, "type": "CHAR",
+            "charGet": {
+                "charId": got.char_id,
+                "charInstId": got.char_inst_id,
+                "isNew": got.is_new,
+                "itemGet": got.items,
+                "potent": null,
+            },
+        })])?
+    } else {
+        items_json(&outcome.items)?
+    };
+    Ok(body(0, &items, delta))
 }
 
 macro_rules! store_good {

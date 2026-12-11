@@ -1259,7 +1259,7 @@ fn selection_matches(ranks: &[SelectionRank], up: &Value) -> bool {
 }
 
 /// 只使用该池有官方候选表、档位及数量全部合法的已确认选择；旧档越界值不参与出货或详情。
-fn selected_up(tables: &GachaTables, state: &mut PlayerState, pool: &PoolInfo) -> Option<Value> {
+pub(crate) fn selected_up(tables: &GachaTables, state: &mut PlayerState, pool: &PoolInfo) -> Option<Value> {
     let ranks = tables.selections.get(&pool.pool_id)?;
     player_up(state, &pool.rule_type, &pool.pool_id).filter(|up| selection_matches(ranks, up))
 }
