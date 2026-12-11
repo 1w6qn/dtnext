@@ -253,6 +253,44 @@ fn char_key(inst: i64) -> String {
     inst.to_string()
 }
 
+/// 原生学员选择页：看当前职业能否在本级训练室继续专精。
+/// 精英化及具体技能的开训条件由 upgrade_specialization 独立校验。
+pub(crate) fn can_select_trainee(
+    state: &mut PlayerState,
+    package: &Package,
+    inst: i64,
+    room_level: i64,
+) -> bool {
+    let Some(operator) = crate::char_ops::char_object(state, inst) else {
+        return false;
+    };
+    if crate::char_ops::char_i64(&operator, "mainSkillLvl").unwrap_or(0) < 7 {
+        return false;
+    }
+    let Some((char_id, _, profile)) = crate::char_ops::active_profile(&operator) else {
+        return false;
+    };
+    if crate::special_operator::is_special_operator(package, &char_id) {
+        return false;
+    }
+    let Some(definitions) = package
+        .record("char_patch_table", "PatchChars", &char_id)
+        .or_else(|| package.record(CHARACTER_TABLE, CHARS_CONTAINER, &char_id))
+        .and_then(|character| character.list("Skills"))
+    else {
+        return false;
+    };
+    profile.get("skills").and_then(Value::as_array).is_some_and(|skills| {
+        skills.iter().enumerate().any(|(index, skill)| {
+            skill.is_object()
+                && skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0) < room_level
+                && definitions.table(index)
+                    .and_then(|definition| definition.list("SpecializeLevelUpData"))
+                    .is_some_and(|ranks| !ranks.is_empty())
+        })
+    })
+}
+
 fn is_special_trainee(state: &mut PlayerState, package: &Package, inst: i64) -> bool {
     state
         .get_str(&["troop", "chars", &char_key(inst), "charId"])
