@@ -84,6 +84,23 @@ pub fn grant_rewards_with_chars(
     now: i64,
     rewards: &[RewardBundle],
 ) -> Result<GrantOutcome, RuleError> {
+    grant_rewards_with_char_granter(state, package, now, rewards, |state, pkg, now, id| {
+        crate::char_grant::grant_char(state, pkg, now, id, "NORMAL")
+    })
+}
+
+pub(crate) fn grant_rewards_with_char_granter(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    rewards: &[RewardBundle],
+    mut grant_char: impl FnMut(
+        &mut PlayerState,
+        &Package,
+        i64,
+        &str,
+    ) -> Result<crate::char_grant::CharGetOutcome, RuleError>,
+) -> Result<GrantOutcome, RuleError> {
     use serde_json::{json, Value};
 
     let mut out = GrantOutcome::default();
@@ -93,8 +110,7 @@ pub fn grant_rewards_with_chars(
         }
         if reward.item_type == "CHAR" {
             for _ in 0..reward.count.clamp(0, 8) {
-                let received =
-                    crate::char_grant::grant_char(state, package, now, &reward.id, "NORMAL")?;
+                let received = grant_char(state, package, now, &reward.id)?;
                 let item_get: Vec<Value> = received
                     .items
                     .iter()

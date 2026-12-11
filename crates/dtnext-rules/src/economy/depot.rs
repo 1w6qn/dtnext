@@ -685,7 +685,22 @@ pub fn voucher_gacha_with_items(
     };
     let mut next = state.fork();
     deduct(&mut next, &ty, &name, item_id, Some(&inst), 1)?;
-    let out = grant_voucher_rewards(&mut next, package, now, std::slice::from_ref(pick))?;
+    let out = if matches!(item_id, "voucher_recruitR6_pick6401" | "voucher_recruitR6_pick5301")
+        && pick.ty == "CHAR"
+        && pick.count == 1
+    {
+        // 这两档的原生资料及本机白名单均确认为「选一名普通渠道干员」。
+        let reward = RewardBundle::new(&pick.id, 1, &pick.ty);
+        crate::grant::grant_rewards_with_char_granter(
+            &mut next,
+            package,
+            now,
+            std::slice::from_ref(&reward),
+            crate::char_grant::grant_verified_voucher_char,
+        )?
+    } else {
+        grant_voucher_rewards(&mut next, package, now, std::slice::from_ref(pick))?
+    };
     *state = next;
     Ok(Some(out))
 }
