@@ -65,6 +65,7 @@ mod act38side;
 mod act42d0;
 mod act44side;
 mod act46side;
+mod activity_consumption;
 mod autochess_season;
 mod autochess_verify1;
 mod battle;
@@ -80,11 +81,6 @@ pub(crate) use autochess_season::record_autochess_season_medals;
 pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
 const MEDAL_TABLE: &str = "medal_table";
-const LINGERING_POSTAL_MEDAL: &str = "medal_activity_18side_04";
-const LINGERING_FIRST: &str = "act18side";
-const LINGERING_RERUN: &str = "act18sre";
-const LINGERING_FIRST_SPEND: i64 = 4_000;
-const LINGERING_FIRST_COST: &str = "ActivityCoinCost|act18side";
 const MEDAL_CONTAINER: &str = "MedalList";
 const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
@@ -831,7 +827,11 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
 }
 
 /// 同一计数器键在存档里的最高进度（官方累计值只写进了已达成勋章的 val）。
-fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<String, i64> {
+fn additive_baselines(
+    state: &mut PlayerState,
+    defs: &[MedalDef],
+    consumption: &activity_consumption::Targets,
+) -> HashMap<String, i64> {
     let mut out: HashMap<String, i64> = HashMap::new();
     for def in defs {
         let Some(mut key) = counter_key(&def.template, &def.params) else {
@@ -852,10 +852,11 @@ fn additive_baselines(state: &mut PlayerState, defs: &[MedalDef]) -> HashMap<Str
                 if def.id == "medal_activity_19side_04" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
                     key = "ActivityCoinCost|act19side".to_string();
                 }
-                if def.id == LINGERING_POSTAL_MEDAL
-                    && pair.get(1).and_then(Value::as_i64) == Some(LINGERING_FIRST_SPEND)
+                if let Some(historical_key) = consumption
+                    .get(def)
+                    .and_then(|policy| policy.baseline_key_for_target(pair.get(1).and_then(Value::as_i64)))
                 {
-                    key = LINGERING_FIRST_COST.to_string();
+                    key = historical_key.to_owned();
                 }
                 if def.id == "medal_activity_25side_03"
                     && pair.get(1).and_then(Value::as_i64) != Some(param_num(&def.params, 2, 0))
@@ -899,6 +900,7 @@ fn freeze_baselines(
     state: &mut PlayerState,
     defs: &[MedalDef],
     derived: HashMap<String, i64>,
+    consumption: &activity_consumption::Targets,
 ) -> HashMap<String, i64> {
     let mut keys: Vec<String> = defs
         .iter()
@@ -913,9 +915,9 @@ fn freeze_baselines(
     if defs.iter().any(|def| def.id == "medal_activity_19side_04") {
         keys.push("ActivityCoinCost|act19side".to_owned());
     }
-    if defs.iter().any(|def| def.id == LINGERING_POSTAL_MEDAL) {
-        keys.push(LINGERING_FIRST_COST.to_owned());
-    }
+    keys.extend(defs.iter().filter_map(|def| {
+        consumption.get(def).map(|policy| policy.baseline_key().to_owned())
+    }));
     if defs.iter().any(|def| def.id == "medal_activity_29side_03") {
         keys.push("ActivityCoinCost|act29side".to_owned());
     }
@@ -3410,7 +3412,12 @@ impl MedalScope<'_> {
         )
     }
 
-    fn includes(self, pkg: &Package, def: &MedalDef) -> bool {
+    fn includes(
+        self,
+        pkg: &Package,
+        def: &MedalDef,
+        consumption: &activity_consumption::Targets,
+    ) -> bool {
         match self {
             Self::All => true,
             Self::StoryGroup(group) => {
@@ -3480,8 +3487,7 @@ impl MedalScope<'_> {
                         || (shop == "shop_act13side" && def.id == "medal_activity_13side_06")
                         || (shop == crate::act17side::ORIGINAL_SHOP && def.id == "medal_activity_17side_04")
                         || (shop == "shop_act19side" && def.id == "medal_activity_19side_04")
-                        || (def.id == LINGERING_POSTAL_MEDAL
-                            && activity_template_shop(pkg, LINGERING_FIRST) == Some(shop))
+                        || consumption.get(def).is_some_and(|policy| policy.has_original_shop(shop))
                         || (shop == "shop_act20side" && def.id == "medal_activity_20side_03")
                         || (shop == crate::act21side::economy::ORIGINAL_SHOP && def.id == "medal_activity_21side_04")
                         || (shop == "shop_act25side" && def.id == "medal_activity_25side_03")
@@ -3981,14 +3987,15 @@ fn refresh_medals_inner(
     // 遍历内容包里的全部勋章（含存档尚未写过的）：官方在进度推进/达成时才写存档条目，
     // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
     let defs = medal_defs(pkg, now);
-    if !scope.is_full() && !defs.iter().any(|def| scope.includes(pkg, def)) {
+    let consumption = activity_consumption::Targets::for_package(pkg);
+    if !scope.is_full() && !defs.iter().any(|def| scope.includes(pkg, def, &consumption)) {
         return Ok(out);
     }
 
     // 事件累计类模板的计数器基线（首次推导后冻结进 dnExt，避免回算值被重复当历史）。
     let baselines = if scope.needs_baselines() {
-        let derived_baselines = additive_baselines(state, &defs);
-        freeze_baselines(state, &defs, derived_baselines)
+        let derived_baselines = additive_baselines(state, &defs, &consumption);
+        freeze_baselines(state, &defs, derived_baselines, &consumption)
     } else {
         HashMap::new()
     };
@@ -4029,7 +4036,7 @@ fn refresh_medals_inner(
     let snow_edition = crate::act46side::edition_at(pkg, now, true);
     for def in defs
         .iter()
-        .filter(|def| !def.template.is_empty() && scope.includes(pkg, def))
+        .filter(|def| !def.template.is_empty() && scope.includes(pkg, def, &consumption))
     {
         let medal_id = &def.id;
         if !casimir_open && medal_id.starts_with("medal_activity_13d5_") {
@@ -4080,28 +4087,11 @@ fn refresh_medals_inner(
         };
         let param = params.as_deref().unwrap_or(&def.params);
         let dossoles = medal_id.starts_with("medal_activity_12side_");
-        let derived = if medal_id == LINGERING_POSTAL_MEDAL {
-            if !crate::act9d0::entered(state, pkg, LINGERING_FIRST) {
-                continue;
-            }
-            let Some(first_shop) = activity_template_shop(pkg, LINGERING_FIRST) else {
-                continue;
-            };
-            let first = ctx.baselines.get(LINGERING_FIRST_COST).copied().unwrap_or(0)
-                .saturating_add(counter_value(state, &format!("ActivityCoinCost|{first_shop}")));
-            if crate::act9d0::rewarding(pkg, LINGERING_FIRST, now) {
-                Some(Derived::Progress { progress: first, target: LINGERING_FIRST_SPEND })
-            } else if crate::act9d0::rewarding(pkg, LINGERING_RERUN, now) {
-                // 复刻下调目标时原已满足者可在登录获得；两期消费取最大，不能合并。
-                evaluate(pkg, &mut ctx, state, template, param, now).map(|value| match value {
-                    Derived::Progress { progress, target } => {
-                        Derived::Progress { progress: first.max(progress), target }
-                    }
-                    other => other,
-                })
-            } else {
-                None
-            }
+        let derived = if let Some(policy) = consumption.get(def) {
+            let baseline = ctx.baselines.get(policy.baseline_key()).copied().unwrap_or(0);
+            policy.evaluate(pkg, state, baseline, now, |state| {
+                evaluate(pkg, &mut ctx, state, template, param, now)
+            })
         } else if dossoles {
             let Some(edition) = crate::act12side::medal_edition(pkg, now) else {
                 continue;
