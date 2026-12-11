@@ -441,6 +441,94 @@ pub(crate) fn unlock_collection_story(
     Ok(true)
 }
 
+/// Record native archive eligibility for one actually completed, authored pure activity plot.
+/// `uts` is the time of this completion, not an archive-open flag or a read receipt.
+/// The ordinary archive schedule still gates listing and reading.
+pub(crate) fn record_completed_activity_plot(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage_id: &str,
+    stage: &Record<'_>,
+) -> Result<bool, RuleError> {
+    if now <= 0 || stage.bool("IsStoryOnly") != Some(true) {
+        return Ok(false);
+    }
+    // The prefix is only a fast lookup hint. The native group, exact stage condition
+    // and scene definition below prove the association before any state is changed.
+    let Some((group_id, _)) = stage_id.split_once('_') else {
+        return Ok(false);
+    };
+    let Some(code) = stage.str("Code").filter(|code| !code.is_empty()) else {
+        return Ok(false);
+    };
+    let Some(chapter) = package.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, group_id) else {
+        return Ok(false);
+    };
+    if story_review_entry_type(&chapter, package) != Some("ACTIVITY")
+        || !chapter.i64("StartShowTime").is_some_and(|start| {
+            start > 0 && chapter.i64("StartTime").is_some_and(|play| play > 0 && start > play)
+        })
+        // Keep this marker independent from chapter grants and completion medals.
+        || chapter.list("Rewards").is_some_and(|rewards| !rewards.is_empty())
+        || chapter.str("StoryCompleteMedalId").is_some_and(|medal| !medal.is_empty())
+    {
+        return Ok(false);
+    }
+    let Some(rows) = chapter.list("InfoUnlockDatas") else {
+        return Ok(false);
+    };
+    let mut matches = (0..rows.len()).filter_map(|i| rows.table(i)).filter(|story| {
+        story.str("StoryCode") == Some(code)
+            && story.str("StoryGroup") == Some(group_id)
+            && story.i64("StoryCanEnter") == Some(1)
+            && story.i64("StoryCanShow") == Some(1)
+            && story.i64("UnLockType").and_then(|kind| {
+                package.enum_name(STORY_REVIEW_UNLOCK_ENUM, kind)
+            }) == Some("BY_START_TIME")
+            && story.i64("StageCount") == Some(1)
+            && !story.str("StoryDependence").is_some_and(|dep| !dep.is_empty())
+            && story.list("RequiredStages").is_some_and(|stages| {
+                stages.len() == 1
+                    && stages.table(0).and_then(|cond| cond.str("StageId")) == Some(stage_id)
+            })
+    });
+    let Some(story) = matches.next() else {
+        return Ok(false);
+    };
+    if matches.next().is_some() || !story_stage_conditions_met(state, &story) {
+        return Ok(false);
+    }
+    let Some(story_id) = story.str("StoryId").filter(|id| !id.is_empty()) else {
+        return Ok(false);
+    };
+    let Some(story_txt) = story.str("StoryTxt").filter(|id| !id.is_empty()) else {
+        return Ok(false);
+    };
+    let Some(authored) = package.record(STORY_TABLE, STORIES_CONTAINER, story_txt) else {
+        return Ok(false);
+    };
+    if authored.bool("Disabled").unwrap_or(false)
+        || (authored.bool("NeedCommit").unwrap_or(false)
+            && !state.get(&["status", "flags"]).is_some_and(|flags| {
+                flags.get(story_txt).and_then(Value::as_i64).is_some_and(|n| n > 0)
+            }))
+    {
+        return Ok(false);
+    }
+    let mut review = review_value(state);
+    if !review.is_object() {
+        return Ok(false);
+    }
+    let Some(group) = ensure_group(groups_mut(&mut review), group_id) else {
+        return Ok(false);
+    };
+    if !seed_story(group, story_id, now, 0) {
+        return Ok(false);
+    }
+    write_review(state, review)
+}
+
 /// 由 storyId 推导所属回顾组 key（与参考实现同口径）。
 pub fn group_key_of(story_id: &str, groups: &Map<String, Value>) -> String {
     if groups.contains_key(story_id) {
