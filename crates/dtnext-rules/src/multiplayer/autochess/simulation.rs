@@ -928,28 +928,64 @@ fn begin_round(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SoloCombatPolicy {
+    ordinary_round_seconds: Box<[std::num::NonZeroU32]>,
+    fast_ordinary_rounds: std::num::NonZeroU8,
+    source: String,
+}
+
 /// Regulation sequence I solo levels' real-second combat limits, independently of
 /// turnInfo.normalPhaseTime (the preparation budget). The native client
 /// runs the battle; the server only supplies the countdown/clock boundary.
-fn regulation_solo_combat_seconds(version: &str, mode: &str, round: u8, boss: bool) -> Option<i64> {
+fn regulation_solo_combat_seconds(
+    package: &Package,
+    version: &str,
+    mode: &str,
+    round: u8,
+    boss: bool,
+) -> Result<Option<i64>, RuleError> {
     if !super::data::is_regulation_version(version) {
-        return None;
+        return Ok(None);
     }
     let fast = mode == "mode_single_funny";
     let graded = mode.strip_prefix("mode_single_")
         .and_then(|level| level.parse::<u8>().ok()).is_some_and(|level| (1..=20).contains(&level));
     if !fast && !graded {
-        return None;
+        return Ok(None);
     }
     if boss {
-        return Some(120);
+        return Ok(Some(120));
     }
-    let limits = [45, 45, 55, 55, 55, 70, 85, 85, 95, 95, 115, 115, 115];
-    let usable = if fast { &limits[..8] } else { &limits[..] };
-    usable.get(usize::from(round.checked_sub(1)?)).copied()
+    let Some(index) = round.checked_sub(1).map(usize::from) else {
+        return Ok(None);
+    };
+    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-combat.json");
+    let policies = package.cached_projection(|| {
+        let bytes = package.rule_data("stronghold-solo-combat").unwrap_or(AUDITED);
+        dtnext_json::from_slice::<BTreeMap<String, SoloCombatPolicy>>(bytes)
+            .map_err(|err| RuleError::internal(format!("invalid Stronghold solo combat rule: {err}")))
+    });
+    let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
+        .get(version)
+        .filter(|p| {
+            !p.source.trim().is_empty()
+                && usize::from(p.fast_ordinary_rounds.get()) <= p.ordinary_round_seconds.len()
+                && p.ordinary_round_seconds.len() <= usize::from(u8::MAX)
+        })
+        .ok_or_else(|| RuleError::internal("missing or invalid audited Stronghold solo combat rule"))?;
+    let limits = &policy.ordinary_round_seconds;
+    let usable = if fast {
+        &limits[..usize::from(policy.fast_ordinary_rounds.get())]
+    } else {
+        &limits[..]
+    };
+    Ok(usable.get(index).map(|seconds| i64::from(seconds.get())))
 }
 
-fn begin_battle(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError> {
+
+fn begin_battle(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
     end_preparation(run, season)?;
     if super::data::is_regulation_version(&run.version_id) {
         // The rest of the board and economy don't change during solo combat.
@@ -959,15 +995,15 @@ fn begin_battle(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError
             bonds: run.economy.bonds.clone(),
         });
     }
-    start_combat(run, season, now)
+    start_combat(run, package, season, now)
 }
 
-fn start_combat(run: &mut Run, season: &Value, now: i64) -> Result<(), RuleError> {
+fn start_combat(run: &mut Run, package: &Package, season: &Value, now: i64) -> Result<(), RuleError> {
     let round = run.rounds.get_mut(&run.round)
         .ok_or_else(|| RuleError::internal("missing AutoChess round"))?;
     let combat_seconds = regulation_solo_combat_seconds(
-        &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
-    );
+        package, &run.version_id, &run.mode_id, run.round, !round.boss_id.is_empty(),
+    )?;
     if !round.boss_id.is_empty() {
         if let Some(seconds) = combat_seconds {
             // The transport and the boss state must start overtime together.
@@ -1333,7 +1369,7 @@ fn tick(
         Phase::Strategy => choose_strategy(run, package, data, season, "", now)?,
         Phase::Diy => select_diy(run, season, &json!([]))?,
         Phase::SpecialPreparation => complete_special(run, season, None, now)?,
-        Phase::Preparation => begin_battle(run, season, now)?,
+        Phase::Preparation => begin_battle(run, package, season, now)?,
         _ => {}
     }
     Ok(())
@@ -1453,7 +1489,7 @@ pub fn socket_command(
             true
         }
         (false, "preparationReady", Phase::Preparation) if int(args, "readyType") == 1 => {
-            begin_battle(&mut run, season, now)?;
+            begin_battle(&mut run, package, season, now)?;
             true
         }
         (false, "quit", phase) if phase != Phase::Finished => {
@@ -1504,7 +1540,7 @@ pub fn socket_command(
         }
         (false, "pause", Phase::Paused) if super::data::is_regulation_version(&run.version_id) => false,
         (false, "resume", Phase::Paused) if run.solo_battle_start.is_some() => {
-            start_combat(&mut run, season, now)?;
+            start_combat(&mut run, package, season, now)?;
             true
         }
         (false, "resume", Phase::Paused)
