@@ -1684,6 +1684,64 @@ fn apply_player_skill(
     Ok(())
 }
 
+// The HTTP summary uses AutoChessSettleGamePlayerStatus, not Run.game_code
+// (or the separate TCP AutoChessSettleStateType).
+#[repr(i32)]
+enum NativeSettleGamePlayerStatus {
+    Interrupt = 0,
+    Dead = 1,
+    Pass = 2,
+}
+
+fn regulation_summary_activity(versions: &Value, activity: &str) -> bool {
+    // Old solo receipts have no version ID. Only project if every version of
+    // this activity belongs to the known protocol family.
+    let Some(versions) = versions.as_object() else {
+        return false;
+    };
+    let mut found = false;
+    for (version, row) in versions {
+        if row.get("activityId").and_then(Value::as_str) != Some(activity) {
+            continue;
+        }
+        if !super::data::is_regulation_version(version) {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
+fn native_solo_settlement_response(mut response: Value, regulation: bool) -> Value {
+    if !regulation || response.get("result").and_then(Value::as_i64) != Some(0)
+        || response.pointer("/gameSettleData/gameFinished").and_then(Value::as_bool) != Some(true)
+    {
+        return response;
+    }
+    if let Some(team) = response.pointer_mut("/gameSettleData/teamInfo").and_then(Value::as_array_mut) {
+        if let [member] = team.as_mut_slice() {
+            if let Some(code) = member.get_mut("gameCode") {
+                let status = match code.as_i64() {
+                    Some(1) => NativeSettleGamePlayerStatus::Interrupt,
+                    Some(2) => NativeSettleGamePlayerStatus::Dead,
+                    Some(3) => NativeSettleGamePlayerStatus::Pass,
+                    _ => return response,
+                };
+                *code = json!(status as i32);
+            }
+        }
+    }
+    response
+}
+
+fn cached_solo_settlement_response(receipt: &Value, regulation: bool) -> Option<Value> {
+    let response = receipt.get("response")?.clone();
+    // A disconnected/removed room can fall through to the solo HTTP dispatcher.
+    // All joint receipts have a roomId; do not reinterpret even malformed ones.
+    let solo = receipt.get("roomId").is_none() && !text(receipt, "gameId").is_empty();
+    Some(native_solo_settlement_response(response, regulation && solo))
+}
+
 pub fn http_command(
     state: &mut PlayerState,
     package: &Package,
@@ -1720,10 +1778,11 @@ pub fn http_command(
         scene["result"] = json!(0);
         return Ok(scene);
     }
+    let is_regulation_summary = || !data.is_legacy() && regulation_summary_activity(&data.versions, activity);
     let Some(mut run) = current else {
         if action == "settleGame" {
-            if let Some(value) = cached.as_ref().and_then(|value| value.get("response")) {
-                return Ok(value.clone());
+            if let Some(value) = cached.as_ref().and_then(|value| cached_solo_settlement_response(value, is_regulation_summary())) {
+                return Ok(value);
             }
             return Ok(json!({"result": 6, "gameSettleData": null}));
         }
@@ -1809,7 +1868,11 @@ pub fn http_command(
                 json!({"gameId": run.scene_id, "response": result}),
             )?;
             state.remove_value(&Run::path(activity))?;
-            Ok(result)
+            // Persist the internal receipt unchanged; project only the outgoing JSON.
+            Ok(native_solo_settlement_response(
+                result,
+                is_regulation_summary() && super::data::is_regulation_version(&run.version_id),
+            ))
         }
         _ => Err(RuleError::bad_request("未知的卫戍协议模拟操作")),
     }
