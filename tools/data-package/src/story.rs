@@ -1,4 +1,6 @@
 //! Read installed AVG TextAssets without opening the client or writing to the installation.
+
+mod rift_orders;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
@@ -41,6 +43,9 @@ pub(crate) enum Command {
         /// 只输出文本，便于重定向到用户选择的位置。
         #[arg(long)]
         plain: bool,
+        /// 从固有陌域 AVG 提取完整选项路径的规则 JSON，不输出本地化文本。
+        #[arg(long, conflicts_with_all = ["raw", "plain"])]
+        rift_revisits: bool,
     },
 }
 
@@ -450,6 +455,7 @@ pub(crate) fn run(command: Command) -> Result<()> {
             bundle,
             raw,
             plain,
+            rift_revisits,
         } => {
             let id = id.trim();
             ensure!(valid_id(id), "剧情 ID 格式不合法，请从列表选择");
@@ -486,6 +492,9 @@ pub(crate) fn run(command: Command) -> Result<()> {
             };
             inventory.verify_manifest()?;
             let source = script(&asset).expect("verified AVG");
+            if rift_revisits {
+                return print_json(&rift_orders::projection(&asset.name, source)?);
+            }
             let view = if raw {
                 source.to_owned()
             } else {
