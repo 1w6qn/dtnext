@@ -116,15 +116,16 @@ pub fn apply(
         }
         "visit" => {
             let target = text(args, "target")?;
-            let before = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-            let visit = crate::meeting_board::visit_building(state, Some(package), now, target)?;
-            let awarded = visit.social_point.saturating_sub(before).max(0);
+            let share = args.get("share").and_then(Value::as_i64).unwrap_or(0);
+            let earlier = args.get("previousShareVisit").and_then(Value::as_i64).unwrap_or(0);
+            let awarded = crate::meeting_board::credit_active_share_visit(
+                state, package, now, target, share, earlier,
+            )?;
             ext_set(
                 state,
                 &["socialRelations", "lastVisits", target],
                 json!(now),
             )?;
-            let share = args.get("share").and_then(Value::as_i64).unwrap_or(0);
             let card = crate::meeting_board::visitor_card(state, uid);
             let event = format!("board-visit:{uid}:{target}:{now}");
             queue(

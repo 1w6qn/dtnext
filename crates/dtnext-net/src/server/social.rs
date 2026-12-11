@@ -299,12 +299,15 @@ pub(crate) async fn visit_building(
         .map(|(profile, ts)| recent_visitor_entry(profile, *ts))
         .collect();
     let share = visitors["share"].as_i64().unwrap_or(0);
+    let previous_share_visit = visitors["sharing"][uid.as_str()].as_i64().unwrap_or(0);
     let value = match social_command(
         &state,
         &uid,
         now,
         "visit",
-        serde_json::json!({"target":req.friend_id,"share":share}),
+        serde_json::json!({
+            "target": req.friend_id, "share": share, "previousShareVisit": previous_share_visit,
+        }),
         true,
     )
     .await
