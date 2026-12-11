@@ -159,6 +159,25 @@ pub(crate) async fn get_info_share_reward(
         Ok(profiles) => profiles,
         Err(response) => return response,
     };
+    // 好友备注属于领奖者的私有视角。准备好回包再提交领取，不在已入账后增加依赖。
+    let friends = if profiles.is_empty() {
+        Vec::new()
+    } else {
+        state.social().read(|social| social.friends(&uid))
+    };
+    let list: Vec<_> = profiles
+        .iter()
+        .map(|(profile, ts)| {
+            let alias = profile["uid"].as_str().and_then(|visitor| {
+                friends
+                    .iter()
+                    .find(|friend| friend.uid == visitor && !friend.alias.is_empty())
+                    .map(|friend| friend.alias.as_str())
+            });
+            info_share_visitor_entry(profile, *ts, alias)
+        })
+        .collect();
+    let list = json_serialize(&list);
     let share = snapshot
         .get("share")
         .and_then(serde_json::Value::as_i64)
@@ -181,16 +200,8 @@ pub(crate) async fn get_info_share_reward(
         .and_then(|data| data.get("claimed"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    let list: Vec<serde_json::Value> = if claimed {
-        profiles
-            .iter()
-            .map(|(profile, ts)| info_share_visitor_entry(profile, *ts))
-            .collect()
-    } else {
-        Vec::new()
-    };
     json_ok(dtnext_contract::response::get_info_share_reward_body(
-        &json_serialize(&list),
+        if claimed { &list } else { b"[]" },
         &social_command_delta(&value),
     ))
 }
@@ -1201,14 +1212,18 @@ fn recent_visitor_entry(profile: &serde_json::Value, ts: i64) -> serde_json::Val
 }
 
 /// getInfoShareReward 的 VisitorInfo 条目；头像与秘书沿用真实名片，时间来自访问事实。
-fn info_share_visitor_entry(profile: &serde_json::Value, ts: i64) -> serde_json::Value {
+fn info_share_visitor_entry(
+    profile: &serde_json::Value,
+    ts: i64,
+    alias: Option<&str>,
+) -> serde_json::Value {
     let secretary = profile_text(profile, "secretary");
     serde_json::json!({
         "uid": profile_text(profile, "uid"),
         "nickName": profile_text(profile, "nickName"),
         "nickNumber": profile_text(profile, "nickNumber"),
         "level": profile_i64(profile, "level"),
-        "alias": serde_json::Value::Null,
+        "alias": alias,
         "ts": ts,
         "avatar": profile.get("avatar").cloned().unwrap_or(serde_json::Value::Null),
         "secretary": secretary,
