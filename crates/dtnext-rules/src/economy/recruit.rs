@@ -9,7 +9,7 @@
 //! - normalGacha 冻结干员与划词结果；加急或自然完成时才投影 selectTags.pick。
 //! - finishNormalGacha：校验 started / 已完成，领取已冻结的结果，
 //!   重置槽位（同 cancel）并发干员（char_grant::grant_char，from=NORMAL）；
-//! - refreshTags：只有 HIRE 房间有干员进驻且剩余次数 > 0 时才扣次数并刷新 tags。
+//! - refreshTags：已建 HIRE 房间可花费现有联络次数刷新；撤下人员停止生产，但不冻结库存。
 //!
 //! 随机种子由调用方提供；标签、干员结果与划词写入 WAL，重放时直接套用记录值。
 
@@ -651,6 +651,15 @@ const RECRUIT_UNLOCK_STAGE: &str = "main_00-02";
 /// 解锁第 3 / 第 4 个招募位所需的办公室（HIRE）等级。
 const RECRUIT_SLOT_HIRE_LEVEL: [i64; 2] = [2, 3];
 
+fn completed_hire_slot_level(slot: &Value) -> i64 {
+    if slot.get("roomId").and_then(Value::as_str) != Some("HIRE") {
+        return 0;
+    }
+    let level = slot["level"].as_i64().unwrap_or(0);
+    let slot_state = slot["state"].as_i64().unwrap_or(0);
+    crate::construction::completed_slot_level(slot_state, level)
+}
+
 /// 办公室（HIRE）当前等级：取所有 HIRE 房间槽位的最高等级（未建为 0）。
 fn hire_room_level(state: &mut PlayerState) -> i64 {
     let Some(slots) = state.get(&["building", "roomSlots"]) else {
@@ -659,15 +668,7 @@ fn hire_room_level(state: &mut PlayerState) -> i64 {
     let Some(map) = slots.as_object() else {
         return 0;
     };
-    map.values()
-        .filter(|slot| slot.get("roomId").and_then(Value::as_str) == Some("HIRE"))
-        .map(|slot| {
-            let level = slot["level"].as_i64().unwrap_or(0);
-            let slot_state = slot["state"].as_i64().unwrap_or(0);
-            crate::construction::completed_slot_level(slot_state, level)
-        })
-        .max()
-        .unwrap_or(0)
+    map.values().map(completed_hire_slot_level).max().unwrap_or(0)
 }
 
 /// 购买招募位（把槽位置为空闲；越界或未满足解锁条件 400）。
@@ -984,7 +985,7 @@ impl RefreshOutcome {
     }
 }
 
-/// 刷新招募标签前推进办公室产出，再按实际进驻与人脉库存结算。
+/// 刷新招募标签前按实际进驻推进，结算时只花费已有的人脉库存。
 pub fn refresh_normal_tags_at(
     state: &mut PlayerState,
     package: &Package,
@@ -1025,24 +1026,25 @@ fn refresh_normal_tags_impl(
         return Ok(unchanged(state));
     };
     rooms.sort();
-    let mut hire_room: Option<String> = None;
+    let mut staffed_room = None;
+    let mut completed_room = None;
     for room in rooms {
-        let occupants = state
-            .get(&["building", "roomSlots", room.as_str(), "charInstIds"])
-            .and_then(|value| value.as_array().cloned())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter(|item| item.as_i64().is_some_and(|id| id > 0))
-                    .count()
-            })
-            .unwrap_or(0);
-        if occupants > 0 {
-            hire_room = Some(room);
+        let Some(slot) = state.get(&["building", "roomSlots", room.as_str()]) else {
+            continue;
+        };
+        let staffed = slot["charInstIds"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_i64().is_some_and(|id| id > 0)));
+        if staffed {
+            staffed_room = Some(room);
             break;
         }
+        if completed_room.is_none() && completed_hire_slot_level(&slot) > 0 {
+            completed_room = Some(room);
+        }
     }
-    let Some(room) = hire_room else {
+    // 旧导入可能有多间 HIRE：原驻员房仍优先，空房只提供已赚库存的后备入口。
+    let Some(room) = staffed_room.or(completed_room) else {
         return Ok(unchanged(state));
     };
     let stock_path = ["building", "rooms", "HIRE", room.as_str(), "refreshCount"];
