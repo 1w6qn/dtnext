@@ -551,6 +551,7 @@ impl ShardWorker {
             formulas: &resources.manufact_formulas, constants: &resources.building_constants,
             trading: &resources.trading, clue: &resources.clue, package: resources.package.as_deref(),
         }, ts, dtnext_rules::building_timeline::CURRENT_VERSION).map_err(anyhow_to_shard)?;
+        dtnext_rules::clue::refresh_received_clue_day(&mut staged.player, ts)?;
         let reply = staged.building_sync_response(ts, accept_gzip);
         self.append_player_result(uid, ts, persist::OP_BUILDING_ELAPSED_RECYCLE, &mut staged.player)?;
         self.players.get_mut(uid).expect("prepared building player").publish_request(staged);
