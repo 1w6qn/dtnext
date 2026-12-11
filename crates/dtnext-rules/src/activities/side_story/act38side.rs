@@ -286,7 +286,8 @@ pub fn get_info(
     let mut puzzle_data = BTreeMap::new();
     let mut puzzle_info_map = BTreeMap::new();
     for (id, schedule) in activity.puzzles.into_iter().filter(|(_, s)| s.start <= now) {
-        let board = plates.board_for(&schedule, progress.verified_first_01_board(&id, &schedule))?;
+        let spec = progress.verified_first_puzzle_spec(&id, &schedule);
+        let board = plates.board_for(&schedule, spec)?;
         puzzle_data.insert(
             id.clone(),
             PuzzlePattern {
@@ -326,9 +327,9 @@ fn submitted_board(
         .get(puzzle_id)
         .filter(|s| s.start <= now)
         .ok_or_else(|| RuleError::bad_request("烟花委托尚未开放"))?;
-    let first_01 = FireworkProgress::new(state, &activity.id)
-        .verified_first_01_board(puzzle_id, schedule);
-    let board = plates.board_for(schedule, first_01)?;
+    let verified = FireworkProgress::new(state, &activity.id)
+        .verified_first_puzzle_spec(puzzle_id, schedule);
+    let board = plates.board_for(schedule, verified)?;
     let submitted = board.submitted(solution)?;
     Ok((board, submitted))
 }
