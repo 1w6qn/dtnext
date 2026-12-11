@@ -289,6 +289,64 @@ pub fn warehouse_available(
 /// 推进一个制造站槽位的生产（只写玩家状态，不结算物品）。
 ///
 /// 返回累计结果；房间未运行/配方未知/数据非法时返回默认值且不改状态。
+const STAFFING_TIMELINE: &[&str] = &["building", "manufactureStaffingSince"];
+
+pub(crate) fn staffing_timeline_enabled(state: &mut PlayerState) -> bool {
+    crate::ext::ext_get_i64(state, STAFFING_TIMELINE).is_some()
+}
+
+pub(crate) fn enable_staffing_timeline(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    crate::ext::ext_set_i64(state, STAFFING_TIMELINE, now)?;
+    Ok(())
+}
+
+fn staffed(state: &mut PlayerState, slot_id: &str) -> bool {
+    state
+        .get(&["building", "roomSlots", slot_id, "charInstIds"])
+        .as_ref()
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|id| id.as_i64().is_some_and(|id| id > 0))
+}
+
+/// state drives the native clock; the recipe and pending count preserve a paused plan.
+/// Call after accruing under the old staffing. Finished batches and fractional work are untouched.
+pub(crate) fn refresh_staffing_state(
+    state: &mut PlayerState,
+    slot_id: &str,
+    now: i64,
+) -> Result<bool, RuleError> {
+    if !staffing_timeline_enabled(state)
+        || state.get_str(&["building", "roomSlots", slot_id, "roomId"]).as_deref() != Some("MANUFACTURE")
+    {
+        return Ok(false);
+    }
+    let Some(current) = state.get_i64(&path(slot_id, "state")) else {
+        return Ok(false);
+    };
+    let planned = state.get_i64(&path(slot_id, "remainSolutionCnt")).is_some_and(|count| count > 0)
+        && get_str(state, slot_id, "formulaId").is_some_and(|id| !id.is_empty());
+    let staffed = staffed(state, slot_id);
+    if !staffed {
+        set_field(state, slot_id, "completeWorkTime", -1)?;
+    }
+    // Keep an already settled, staffed slot out of the timer path; merely occupying a room
+    // cannot start a recipe. A previously finished buffer remains harvestable in STOP.
+    let desired = i64::from(staffed && (planned || current == 1));
+    if current == desired {
+        return Ok(false);
+    }
+    let anchor = state.get_i64(&path(slot_id, "lastUpdateTime")).unwrap_or(now).max(now);
+    set_field(state, slot_id, "state", desired)?;
+    set_field(state, slot_id, "lastUpdateTime", anchor)?;
+    Ok(true)
+}
+
+pub(crate) fn paused_for_staffing(state: &mut PlayerState, slot_id: &str) -> bool {
+    staffing_timeline_enabled(state) && !staffed(state, slot_id)
+}
+
 pub fn accrue_manufacture(
     state: &mut PlayerState,
     formulas: &HashMap<String, ManufactFormula>,
@@ -331,6 +389,11 @@ pub fn accrue_manufacture_with(
         .unwrap_or(ts);
     let elapsed = ts - last_update;
     if elapsed <= 0 {
+        return Ok(ManufactureAccrual::default());
+    }
+    if paused_for_staffing(state, slot_id) {
+        // Consume the idle interval without filling any of the paused recipe's work.
+        set_field(state, slot_id, "lastUpdateTime", ts)?;
         return Ok(ManufactureAccrual::default());
     }
     let speed_bonus = state
@@ -811,7 +874,8 @@ fn change_manufacture_plan(
         return Ok(ChangeSolutionOutcome { found: true, ..ChangeSolutionOutcome::default() });
     }
     let keep_progress = same && old.as_ref().is_some_and(|entry| entry.remaining > 0);
-    set_field(state, room_slot_id, "state", i64::from(!cancel))?;
+    let running = !cancel && !paused_for_staffing(state, room_slot_id);
+    set_field(state, room_slot_id, "state", i64::from(running))?;
     state.set_value(
         &path(room_slot_id, "formulaId"),
         serde_json::Value::from(target_formula_id),
@@ -900,7 +964,9 @@ pub fn accelerate_solution_with(
     if state.get(&path(slot_id, "state")).is_none() {
         return Ok(out);
     }
-    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1 {
+    if state.get_i64(&path(slot_id, "state")).unwrap_or(0) != 1
+        || paused_for_staffing(state, slot_id)
+    {
         return Ok(out);
     }
     if formula.cost_point <= 0 {

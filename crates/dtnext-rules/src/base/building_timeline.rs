@@ -230,6 +230,10 @@ pub fn tick_manufacture(
     slot_id: &str,
     ts: i64,
 ) -> Result<Option<(i64, bool)>> {
+    let staffing_changed = crate::manufacture::refresh_staffing_state(player, slot_id, ts)?;
+    if crate::manufacture::paused_for_staffing(player, slot_id) {
+        return Ok(Some((-1, staffing_changed)));
+    }
     if player.get_i64(&slot_field(slot_id, "state")).unwrap_or(0) != 1 {
         return Ok(None);
     }
@@ -262,7 +266,7 @@ pub fn tick_manufacture(
         // 计划耗尽：-1 = 待收取，客户端不会因过期事件无限 sync。
         -1
     };
-    Ok(Some((next, changed)))
+    Ok(Some((next, changed || staffing_changed)))
 }
 
 fn slot_field<'a>(slot_id: &'a str, field: &'a str) -> [&'a str; 5] {

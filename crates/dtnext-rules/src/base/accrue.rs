@@ -443,7 +443,25 @@ pub(crate) fn refresh_staffing(
     } else {
         now
     };
+    let mut manufacture_transitions = Vec::new();
+    if package.is_some() && crate::manufacture::staffing_timeline_enabled(state) {
+        for slot in state.object_keys(&["building", "rooms", "MANUFACTURE"]).unwrap_or_default() {
+            if crate::manufacture::refresh_staffing_state(state, &slot, now)? {
+                manufacture_transitions.push(slot);
+            }
+        }
+    }
     crate::mood::recompute_char_scales_at(state, package, now)?;
+    if let Some(package) = package.filter(|_| !manufacture_transitions.is_empty()) {
+        let formulas = crate::manufacture::load_manufact_formulas(package);
+        for slot in manufacture_transitions {
+            if let Some((next, _)) = crate::building_timeline::tick_manufacture(state, &formulas, &slot, now)
+                .map_err(|error| crate::RuleError::internal(error.to_string()))?
+            {
+                state.set_i64(&["building", "rooms", "MANUFACTURE", &slot, "completeWorkTime"], next)?;
+            }
+        }
+    }
     Ok(())
 }
 
