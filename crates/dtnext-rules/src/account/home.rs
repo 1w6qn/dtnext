@@ -47,6 +47,49 @@ fn home_background_data(package: &Package) -> Option<Record<'_>> {
         .table(HOME_BACKGROUND_FIELD)
 }
 
+/// 初始化常驻且无条件的基础场景，不改变所选背景或生效时间已有的记录。
+pub(crate) fn initialize_backgrounds(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+) -> Result<(), RuleError> {
+    if now <= 0 || state.object_len(&["background", "bgs"]).is_none() {
+        return Ok(());
+    }
+    let Some(data) = home_background_data(package) else {
+        return Ok(());
+    };
+    let (Some(rows), Some(limits)) = (data.list("HomeBgDataList"), data.list("BackgroundLimitData"))
+    else {
+        return Ok(());
+    };
+    let Some(limited) = (0..limits.len())
+        .map(|index| limits.table(index)?.str("Key").filter(|id| !id.is_empty()))
+        .collect::<Option<std::collections::HashSet<_>>>()
+    else {
+        return Ok(());
+    };
+    for index in 0..rows.len() {
+        let Some(row) = rows.table(index) else {
+            continue;
+        };
+        let Some(id) = row.str("BgId").filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if row.str("BgType") == Some("BASE")
+            && row.i64("BgStartTime") == Some(-1)
+            && !row.bool("IsSecret").unwrap_or_default()
+            && !row.bool("IsMultiForm").unwrap_or_default()
+            && row.string_list("UnlockDesList").is_some_and(|list| list.is_empty())
+            && !limited.contains(id)
+            && !state.contains(&["background", "bgs", id])
+        {
+            state.set_i64(&["background", "bgs", id, "unlock"], now)?;
+        }
+    }
+    Ok(())
+}
+
 /// 背景 id 是否在官方 `homeBgDataList[].bgId` 里。
 pub fn background_known(package: &Package, bg_id: &str) -> bool {
     let Some(data) = home_background_data(package) else {
