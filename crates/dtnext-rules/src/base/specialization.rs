@@ -253,6 +253,22 @@ fn char_key(inst: i64) -> String {
     inst.to_string()
 }
 
+fn has_max_main_skill(package: &Package, operator: &Map<String, Value>) -> bool {
+    let Some(char_id) = operator.get("charId").and_then(Value::as_str) else {
+        return false;
+    };
+    // 主技能升级由基础干员记录控制、不随升变职业切换。第一等级没有升级条目。
+    let Some(upgrades) = package
+        .record(CHARACTER_TABLE, CHARS_CONTAINER, char_id)
+        .and_then(|definition| definition.list("AllSkillLvlup"))
+        .filter(|levels| !levels.is_empty())
+    else {
+        return false;
+    };
+    usize::try_from(crate::char_ops::char_i64(operator, "mainSkillLvl").unwrap_or(0))
+        .is_ok_and(|level| level > upgrades.len())
+}
+
 /// 原生学员选择页：看当前职业能否在本级训练室继续专精。
 /// 精英化及具体技能的开训条件由 upgrade_specialization 独立校验。
 pub(crate) fn can_select_trainee(
@@ -264,7 +280,7 @@ pub(crate) fn can_select_trainee(
     let Some(operator) = crate::char_ops::char_object(state, inst) else {
         return false;
     };
-    if crate::char_ops::char_i64(&operator, "mainSkillLvl").unwrap_or(0) < 7 {
+    if !has_max_main_skill(package, &operator) {
         return false;
     }
     let Some((char_id, _, profile)) = crate::char_ops::active_profile(&operator) else {
@@ -1084,10 +1100,6 @@ pub fn upgrade_specialization(
         .get("evolvePhase")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let main_skill_lvl = troop_char
-        .get("mainSkillLvl")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
     let Some(skill) = read_skill(state, char_inst_id, target_skill) else {
         out.reject = Some(SpecReject::NoSkill);
         return Ok(out);
@@ -1119,7 +1131,7 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::NeedElite);
         return Ok(out);
     }
-    if main_skill_lvl < 7 {
+    if !has_max_main_skill(package, troop_char) {
         out.reject = Some(SpecReject::NeedSkillLevel);
         return Ok(out);
     }
