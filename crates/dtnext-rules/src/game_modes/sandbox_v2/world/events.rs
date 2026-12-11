@@ -529,6 +529,42 @@ fn refresh_events(ctx: &mut Context<'_>, from_day: i64) -> Result<()> {
     Ok(())
 }
 
+/// V080 order_rift_fixed: header signal plus the executed AVG predicates.
+/// Match the full path, not just a suffix or a client-supplied target id.
+fn fixed_revisit_choice(choice: &Value, replacing: bool) -> Option<&'static str> {
+    let (signal, predicates) = list(choice).split_first()?;
+    let signal = signal.as_str().filter(|value| !value.is_empty())?;
+    fn predicate<'a>(value: &'a Value, signal: &str) -> Option<&'a str> {
+        value.as_str()?.strip_prefix(signal)?.strip_prefix('-')
+    }
+    let [first, rest @ ..] = predicates else {
+        return None;
+    };
+    match (replacing, predicate(first, signal)?, rest) {
+        (false, "1.1", [last]) => match predicate(last, signal)? {
+            "2.1" => Some("fixed_dungeon_2"),
+            "2.2" => Some("fixed_dungeon_3"),
+            _ => None,
+        },
+        (false, "1.1", [next, last]) if predicate(next, signal) == Some("2.3") => match predicate(last, signal)? {
+            "3.1" => Some("fixed_dungeon_4"),
+            "3.2" => Some("fixed_dungeon_5"),
+            _ => None,
+        },
+        (true, "1.2", [last]) => match predicate(last, signal)? {
+            "4.1" => Some("fixed_dungeon_2"),
+            "4.2" => Some("fixed_dungeon_3"),
+            _ => None,
+        },
+        (true, "1.2", [next, last]) if predicate(next, signal) == Some("4.3") => match predicate(last, signal)? {
+            "5.1" => Some("fixed_dungeon_4"),
+            "5.2" => Some("fixed_dungeon_5"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn battle_story(
     ctx: &mut Context<'_>,
     node_id: &str,
@@ -552,10 +588,32 @@ pub(super) fn battle_story(
         else {
             continue;
         };
+        if id == "npc_rift_mscskt" {
+            const FIXED_DOOR: &str = "n918E";
+            if ctx.topic == "sandbox_1"
+                && ctx.ordinary_mode()
+                && node_id == FIXED_DOOR
+                && interaction["dialogue"].as_i64() == Some(2)
+                && ctx.data["npcData"][id]["dialogIds"]["2"] == "order_rift_fixed"
+                && flag(&ctx.save["riftInfo"]["isUnlocked"])
+                && [
+                    "fixed_dungeon_1", "fixed_dungeon_2", "fixed_dungeon_3",
+                    "fixed_dungeon_4", "fixed_dungeon_5",
+                ].into_iter().all(|rift| {
+                    list(&ctx.save["riftInfo"]["fixFinish"]).iter().any(|done| done.as_str() == Some(rift))
+                })
+            {
+                let replacing = ctx.save["riftInfo"]["reservation"].is_object();
+                if let Some(rift) = fixed_revisit_choice(&interaction["choice"], replacing) {
+                    battle::reserve_rift(ctx, rift)?;
+                }
+            }
+            continue;
+        }
         let is_rift_npc = id.starts_with("npc_rift_mscskt_")
             || matches!(
                 id,
-                "npc_rift_mscskt" | "npc_rift_mailbox" | "npc_rift_xbamai"
+                "npc_rift_mailbox" | "npc_rift_xbamai"
             );
         if is_rift_npc {
             let target = match id {

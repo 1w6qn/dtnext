@@ -310,6 +310,11 @@ fn switch_mode(ctx: &mut Context<'_>, req: &Value) -> Result<()> {
 }
 
 fn give_up(ctx: &mut Context<'_>) -> Result<()> {
+    // 中断的建设（包括退出后仍是 IN_BATTLE）可以放弃；已出战报的结算只能由结算入口消费。
+    ensure!(
+        ctx.save["current"]["state"].as_i64() != Some(GAME_FINISH),
+        "建设成果正在等待结算，请先领取报酬"
+    );
     if !ctx.save["current"].is_null() {
         ctx.save["current"] = Value::Null;
         ctx.private["battle"] = Value::Null;

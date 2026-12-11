@@ -470,7 +470,6 @@ fn to_load(ctx: &mut Context<'_>) -> Result<Value> {
         "no sandbox archive is available"
     );
     ctx.save["status"]["state"] = json!(READING_ARCHIVE);
-    ctx.save["archive"]["nextLoadTs"] = json!(ctx.now.saturating_add(ARCHIVE_COOLDOWN));
     Ok(json!({}))
 }
 
@@ -499,6 +498,7 @@ fn load(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
     ctx.private["world"]["story"] = snapshot["story"].clone();
     ctx.save["status"]["state"] = json!(SETTLE_DATE);
     ctx.save["archive"]["loadTs"] = json!(ctx.now);
+    ctx.save["archive"]["nextLoadTs"] = json!(ctx.now.saturating_add(ARCHIVE_COOLDOWN));
     ctx.save["archive"]["loadTimes"] =
         json!(number(&ctx.save["archive"]["loadTimes"]).saturating_add(1));
     if let Some(saves) = ctx.save["archive"]["save"].as_array_mut() {
