@@ -699,9 +699,20 @@ pub fn change_char_template(
                 return Err(RuleError::internal("干员职业模板节点损坏"));
             }
         } else {
-            let Some(entry) = initial_template_profile(package, &char, &char_id, id) else {
+            let Some(mut entry) = initial_template_profile(package, &char, &char_id, id) else {
                 return Err(RuleError::internal(format!("缺少职业初始化数据: {id}")));
             };
+            if char_id == crate::char_growth::AMIYA_CASTER && id == char_id.as_str() {
+                // 初始化保留旧本体的装备进度，但不能沿用精二前的基础模组占位状态。
+                let infos = crate::equip::catalog::char_equips(package, &char_id);
+                let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
+                crate::char_growth::reconcile_amiya_caster_profile(
+                    &mut entry,
+                    char.get("currentEquip"),
+                    evolve,
+                    &infos,
+                );
+            }
             tmpls.insert(id.to_string(), Value::Object(entry));
         }
     }
