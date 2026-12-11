@@ -214,6 +214,28 @@ fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &st
     sum
 }
 
+/// BI-5 的坠落计数拥有原生 CounterType::FALLDOWN 和旧 fall_down 投影。
+fn bi5_fall_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
+    let native = enemy_stats
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            let Some(key) = row.get("Key") else {
+                return false;
+            };
+            key["counterType"].as_str() == Some("FALLDOWN")
+                && key["enemyId"]
+                    .as_str()
+                    .is_some_and(|id| enemy_ids.iter().any(|want| want == id))
+                && stat_number(key.get("isInvalidKilled")) == 0
+        })
+        .map(|row| stat_number(row.get("Value")).max(0))
+        .fold(0i64, i64::saturating_add);
+    // 同一场可带两种投影，不应把同一组坠落计两次。
+    native.max(enemy_stat_value(enemy_stats, enemy_ids, "fall_down"))
+}
+
 /// extraBattleInfo 里指定统计名（可分号多个）的计数之和；兼容裸键与战报复合键。
 fn token_stat_value(extra_info: &Value, stat_names: &[String]) -> i64 {
     let Some(map) = extra_info.as_object() else {
@@ -484,6 +506,11 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
                 crate::mission::activity_battle_event_count(
                     stats.extra_info, stats.enemy_stats, "trap_123_stmbot", "be_killed",
                 )
+            } else if def.id == "medal_activity_14side_07"
+                && stats.stage_id == "act14side_05"
+                && counter == "fall_down"
+            {
+                bi5_fall_count(stats.enemy_stats, &enemies)
             } else {
                 enemy_stat_value(stats.enemy_stats, &enemies, counter)
             };
