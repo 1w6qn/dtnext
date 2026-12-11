@@ -106,7 +106,7 @@ fn mode_wins(modes: &Map<String, Value>, id: &str) -> i64 {
     modes.get(id).and_then(|mode| mode["completeCnt"].as_i64()).unwrap_or(0)
 }
 
-fn regulation_solo_level(package: &Package, id: &str, row: &Value) -> Option<u8> {
+pub(super) fn regulation_solo_level(package: &Package, id: &str, row: &Value) -> Option<u8> {
     let level = regulation_level(id)?;
     (mode_kind(package, row) == "SINGLE" && row["difficulty"].as_i64() == Some(i64::from(level)))
         .then_some(level)

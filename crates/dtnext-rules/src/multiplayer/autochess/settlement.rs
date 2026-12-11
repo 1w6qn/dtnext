@@ -54,7 +54,18 @@ pub(super) fn settle(
     if data.is_legacy() {
         return settle_legacy(state, package, data, run, true, false, false);
     }
-    settle_with(state, run, true, false, 0)
+    let count_solo_band = run.game_code == 3
+        && super::super::data::is_regulation_version(&run.version_id)
+        && !run.band_id.is_empty()
+        && run.season(data).is_ok_and(|season| {
+            super::super::season::regulation_solo_level(
+                package, &run.mode_id, &season["modeDataDict"][&run.mode_id],
+            ).is_some()
+                && season["bandDataListDict"].get(&run.band_id).is_some_and(|row| {
+                    super::band_allowed(run, &run.band_id, row)
+                })
+        });
+    settle_with(state, run, true, false, 0, count_solo_band)
 }
 
 pub(super) fn settle_cooperative(
@@ -69,7 +80,7 @@ pub(super) fn settle_cooperative(
         return settle_legacy(state, package, data, run, eligible, violation, true);
     }
     let trophy = if eligible { trophy_points(run) } else { 0 };
-    settle_with(state, run, eligible, violation, trophy)
+    settle_with(state, run, eligible, violation, trophy, false)
 }
 
 fn settle_legacy(
@@ -125,12 +136,41 @@ fn settle_legacy(
     })))
 }
 
+/// Keep badge progression local to the selected strategy. Imported malformed
+/// values are not silently repaired or allowed to fail the rest of settlement.
+fn count_solo_band_pass(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
+    let path = [ROOT, "seasons", &run.activity_id, "band", &run.band_id, "passCnt"];
+    let count = match state.get(&path[..5]) {
+        Some(row) => {
+            let Some(fields) = row.as_object() else { return Ok(()) };
+            match fields.get("passCnt") {
+                None => 0,
+                Some(value) => match value.as_i64().and_then(|value| i32::try_from(value).ok()) {
+                    Some(value) if value >= 0 => value,
+                    _ => return Ok(()),
+                },
+            }
+        }
+        None => {
+            if state.get(&path[..4]).is_some_and(|value| !value.is_object()) {
+                return Ok(());
+            }
+            0
+        }
+    };
+    if count < i32::MAX {
+        state.set_value(&path, json!(count + 1))?;
+    }
+    Ok(())
+}
+
 fn settle_with(
     state: &mut PlayerState,
     run: &Run,
     eligible: bool,
     violation: bool,
     trophy_gain: i64,
+    count_solo_band: bool,
 ) -> Result<Value, RuleError> {
     if run.phase != Phase::Finished {
         return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
@@ -183,6 +223,9 @@ fn settle_with(
             &complete_path,
             json!((complete + 1).min(i64::from(i32::MAX))),
         )?;
+        if count_solo_band {
+            count_solo_band_pass(&mut next, run)?;
+        }
         // The server records bossRecord only on victory. A hidden-round loss still
         // counts as a standard clear but must not grant this extra level.
         if super::super::data::is_regulation_version(&run.version_id)
