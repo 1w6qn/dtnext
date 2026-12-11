@@ -36,95 +36,89 @@ pub(super) fn refresh_unlock(ctx: &mut Context<'_>) {
     {
         return;
     }
+    let Some(rule) = ctx.racing else { return };
     let level = ctx.save["base"]["baseLv"].as_i64().unwrap_or(0);
-    if level == 5 && v080_racing_zone_is_open(ctx) {
-        // The Lv5 rearing box has 100 slots. For a new capture box, keep the
-        // existing DTNext default; the native client reads its cap from the save.
-        for bag in ["bag", "bagTmp"] {
-            if ctx.save["racing"][bag]["cap"].as_i64().is_none_or(|cap| cap <= 0) {
-                ctx.save["racing"][bag]["cap"] = json!(100);
-            }
-            if ctx.save["racing"][bag]["racer"].is_null() {
-                ctx.save["racing"][bag]["racer"] = json!({});
-            }
-        }
-        ctx.save["racing"]["unlock"] = json!(true);
-        economy::record_achievement(ctx, "achieve_3_23", 1, 1);
-        return;
-    }
-    let can_race = ctx.data["baseUpdate"]
+    let Some(cap) = rule.rearing_capacity(level) else { return };
+    let preview_expanded = ctx.data["baseUpdate"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|row| {
-            row["baseLevel"]
-                .as_i64()
-                .is_some_and(|required| level >= required)
-        })
+        .filter(|row| row["baseLevel"].as_i64().is_some_and(|required| level >= required))
         .flat_map(|row| row["previewDatas"].as_array().into_iter().flatten())
+        // 原生 SandboxV2BaseFuncUnlockType：饲养箱上限扩展。
         .any(|row| row["detailData"]["unlockType"].as_i64() == Some(8));
-    if can_race {
-        ctx.save["racing"]["unlock"] = json!(true);
-        // CN save layout after unlocking the two racing boxes.
-        ctx.save["racing"]["bag"]["cap"] = json!(150);
-        ctx.save["racing"]["bagTmp"]["cap"] = json!(100);
-        for bag in ["bag", "bagTmp"] {
-            if !ctx.save["racing"][bag]["racer"].is_object() {
-                ctx.save["racing"][bag]["racer"] = json!({});
-            }
+    if !racing_zone_is_open(ctx) && !preview_expanded {
+        return;
+    }
+    if ["bag", "bagTmp"].iter().any(|bag| {
+        let racers = &ctx.save["racing"][bag]["racer"];
+        !racers.is_null() && !racers.is_object()
+    }) {
+        return;
+    }
+    // 不覆盖导入存档中已经确认的正容量、虫实例。
+    for (bag, capacity) in [("bag", cap), ("bagTmp", rule.capture_box_capacity)] {
+        if ctx.save["racing"][bag]["cap"].as_i64().is_none_or(|limit| limit <= 0) {
+            ctx.save["racing"][bag]["cap"] = json!(capacity);
         }
-        economy::record_achievement(ctx, "achieve_3_23", 1, 1);
+        if ctx.save["racing"][bag]["racer"].is_null() {
+            ctx.save["racing"][bag]["racer"] = json!({});
+        }
+    }
+    ctx.save["racing"]["unlock"] = json!(true);
+    if ctx.data["achievementData"][&rule.unlock_achievement].is_object() {
+        economy::record_achievement(ctx, &rule.unlock_achievement, 1, 1);
     }
 }
 
-fn v080_racing_zone_is_open(ctx: &Context<'_>) -> bool {
-    // This gate/neighbor mapping was verified for this exact V080 content
-    // package. Other releases keep their current behavior until verified.
-    const CONTENT: &str = "bd79885223b4f8a09e2e91c9cd8d022d45fbc7ebdfcfd392b350d36bd68835cf";
-    const MAIN: &str = "sandbox_1_main_0";
-    const GATE: &str = "n1060";
-    const GATE_STAGE: &str = "sandbox_1_96";
-    const ZONE: &str = "z_1_5";
-    const CAPTURE: &str = "n9688";
-    const CAPTURE_STAGE: &str = "sandbox_1_85";
-
-    if ctx.package.content_hash != CONTENT
-        || ctx.topic != "sandbox_1"
-        || !ctx.ordinary_main(ctx.active_dungeon())
+fn racing_zone_is_open(ctx: &Context<'_>) -> bool {
+    let game = &ctx.data["gameConst"];
+    let Some(map_id) = game["mainMapId"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let Some(door_id) = game["doorTrapId"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    if !ctx.ordinary_main(ctx.active_dungeon())
         || ctx.save["status"]["state"] != 1
-        || ctx.save["main"]["game"]["mapId"] != MAIN
+        || ctx.save["main"]["game"]["mapId"] != map_id
     {
         return false;
     }
-    let layout = &ctx.data["mapData"][MAIN];
+    let layout = &ctx.data["mapData"][map_id];
     let map = &ctx.save["main"]["map"];
-    let gate = &map["node"][GATE];
-    let stage = &ctx.save["main"]["stage"]["node"][GATE];
-    let capture = &map["node"][CAPTURE];
-    layout["nodes"][GATE].is_object()
-        && layout["nodes"][CAPTURE].is_object()
-        && layout["zones"][ZONE]["zoneId"] == ZONE
-        && ctx.data["stageData"][GATE_STAGE]["stageId"] == GATE_STAGE
-        && ctx.data["stageData"][CAPTURE_STAGE]["stageId"] == CAPTURE_STAGE
-        && gate["stageId"] == GATE_STAGE
-        && gate["state"] == 2
-        && stage["id"] == GATE_STAGE
-        && stage["state"] == 2
-        && stage["gate"].as_array().is_some_and(|doors| {
-            doors.iter().any(|door| {
-                door["key"] == ctx.data["gameConst"]["doorTrapId"]
-                    && super::flag(&door["isDead"])
-                    && door["hpRatio"] == 0
+    let stages = &ctx.data["stageData"];
+    let valid_stage = |node: &Value| {
+        node["stageId"].as_str().is_some_and(|id| stages[id]["stageId"] == id)
+    };
+    // 地图和关卡均以内容包为依据；地图节点与门的清理状态必须一致。
+    map["node"].as_object().into_iter().flatten().any(|(gate_id, gate)| {
+        let gate_stage = &ctx.save["main"]["stage"]["node"][gate_id];
+        layout["nodes"][gate_id].is_object()
+            && valid_stage(gate)
+            && gate["state"] == 2
+            && gate_stage["id"] == gate["stageId"]
+            && gate_stage["state"] == 2
+            && gate_stage["gate"].as_array().is_some_and(|doors| {
+                doors.iter().any(|door| {
+                    door["key"] == door_id && super::flag(&door["isDead"]) && door["hpRatio"] == 0
+                })
             })
-        })
-        && map["zone"][ZONE]["state"] == 1
-        && capture["zone"] == ZONE
-        && capture["stageId"] == CAPTURE_STAGE
-        && matches!(capture["state"].as_i64(), Some(1 | 2))
-        && ["bag", "bagTmp"].iter().all(|bag| {
-            let racers = &ctx.save["racing"][bag]["racer"];
-            racers.is_null() || racers.is_object()
-        })
+            && gate["relate"]["adj"].as_array().into_iter().flatten()
+                .filter_map(Value::as_str)
+                .any(|capture_id| {
+                    let capture = &map["node"][capture_id];
+                    layout["nodes"][capture_id].is_object()
+                        && valid_stage(capture)
+                        // 原生 SandboxV2 节点类型：捕虫区。
+                        && capture["type"].as_i64() == Some(16)
+                        && matches!(capture["state"].as_i64(), Some(1 | 2))
+                        && capture["zone"].as_str().is_some_and(|zone| {
+                            layout["zones"][zone]["zoneId"] == zone
+                                && map["zone"][zone]["state"] == 1
+                        })
+                })
+    })
 }
 
 pub(super) fn capture(ctx: &mut Context<'_>, id: &str) -> Result<Option<String>> {
