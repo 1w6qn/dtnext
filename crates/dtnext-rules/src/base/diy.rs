@@ -155,9 +155,11 @@ fn solution_comfort(
                 pkg.root_record(crate::furniture::BUILDING_TABLE, "clz_Torappu_BuildingData")
             })
             .and_then(|row| row.i64("FurniDuplicationLimit"))
-            .filter(|limit| *limit > 0);
-        if let Some((limit, counts)) = limit.zip(solution_counts(solution)) {
-            return counts.into_iter().fold(0i64, |total, (id, count)| {
+            .filter(|limit| *limit > 0)
+            .unwrap_or(i64::MAX);
+        if let Some(counts) = solution_counts(solution) {
+            let groups = furniture.room_group_comfort(&counts);
+            return counts.into_iter().fold(groups, |total, (id, count)| {
                 total.saturating_add(furniture.comfort(&id).saturating_mul(count.min(limit)))
             });
         }
