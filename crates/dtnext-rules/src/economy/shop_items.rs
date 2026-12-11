@@ -110,7 +110,7 @@ fn verified_permanent_type(item_id: &str) -> Option<&'static str> {
     })
 }
 
-fn consumable_expiry(package: &Package, reward: &RewardBundle) -> Result<i64, RuleError> {
+pub(crate) fn consumable_expiry(package: &Package, reward: &RewardBundle) -> Result<i64, RuleError> {
     let item_type = package
         .record("item_table", "Items", &reward.id)
         .and_then(|item| item.i64("ItemType"))
