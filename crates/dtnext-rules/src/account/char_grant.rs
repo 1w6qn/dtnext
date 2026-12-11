@@ -198,7 +198,17 @@ pub fn grant_char(
     char_id: &str,
     from: &str,
 ) -> Result<CharGetOutcome, RuleError> {
-    grant_char_inner(state, package, now, char_id, from == "CLASSIC", false)
+    grant_char_inner(state, package, now, char_id, from == "CLASSIC", false, true)
+}
+
+/// 已确认的自选券保留标准渠道统计与信物，但不在重复获得时直接升潜能。
+pub(crate) fn grant_verified_voucher_char(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    char_id: &str,
+) -> Result<CharGetOutcome, RuleError> {
+    grant_char_inner(state, package, now, char_id, false, false, false)
 }
 
 /// 中坚甄选商店的招聘合同按兑换渠道归属；重复发信物，不消耗信物或直接加潜能。
@@ -209,7 +219,7 @@ pub(crate) fn grant_festival_shop_char(
     char_id: &str,
     classic: bool,
 ) -> Result<CharGetOutcome, RuleError> {
-    grant_char_inner(state, package, now, char_id, classic, true)
+    grant_char_inner(state, package, now, char_id, classic, true, false)
 }
 
 fn grant_char_inner(
@@ -219,6 +229,7 @@ fn grant_char_inner(
     char_id: &str,
     classic: bool,
     festival_contract: bool,
+    auto_increase_potential: bool,
 ) -> Result<CharGetOutcome, RuleError> {
     let Some(record) = package.record(CHARACTER_TABLE, CHARS_CONTAINER, char_id) else {
         return Err(RuleError::bad_request(format!("未知干员: {char_id}")));
@@ -307,7 +318,7 @@ fn grant_char_inner(
         } else if festival_contract {
             return Err(RuleError::internal("中坚甄选干员缺少对应的信物定义"));
         }
-        if !festival_contract {
+        if auto_increase_potential {
             let current_rank = char_object(state, inst_id)
                 .as_ref()
                 .and_then(|char| char_i64(char, "potentialRank"))
