@@ -24,6 +24,8 @@ use crate::equip::catalog::{char_equips, EquipInfo};
 use crate::mission::collection::{record_operator, OperatorEvent};
 use crate::RuleError;
 
+pub(crate) const AMIYA_CASTER: &str = "char_002_amiya";
+
 /// gamedata_const 的表名与根类名（升级曲线 / 精英化金币）。
 pub const GAME_DATA_TABLE: &str = "gamedata_const";
 pub const GAME_DATA_CLASS: &str = "clz_Torappu_GameDataConsts";
@@ -317,21 +319,120 @@ pub(crate) fn reconcile_skills(
     Ok(changed)
 }
 
+/// 术师阿米娅的基础模组随精二开放；在本体和首次升变的术师模板上应用同一条规则。
+pub(crate) fn reconcile_amiya_caster_profile(
+    profile: &mut Map<String, Value>,
+    previous_selection: Option<&Value>,
+    evolve: i64,
+    infos: &[EquipInfo<'_>],
+) -> bool {
+    let mut equips = match profile.get("equip") {
+        Some(Value::Object(saved)) => saved.clone(),
+        None | Some(Value::Null) => Map::new(),
+        _ => return false,
+    };
+    let is_clear = |value: Option<&Value>| {
+        matches!(value, Some(value) if value.as_i64() == Some(0) || value.as_bool() == Some(false))
+    };
+    let is_caster = |info: &EquipInfo<'_>| {
+        info.char_id == AMIYA_CASTER && info.template_id == AMIYA_CASTER
+    };
+    let mut basic = None;
+    let mut had_visible_equip = false;
+    for info in infos.iter().filter(|info| is_caster(info)) {
+        if evolve < info.show_phase {
+            continue;
+        }
+        had_visible_equip = true;
+        let free = info.free_unlock();
+        let Some(entry) = equips
+            .entry(info.id.clone())
+            .or_insert_with(|| json!({"hide": 0, "locked": i64::from(!free), "level": 1}))
+            .as_object_mut()
+        else {
+            continue;
+        };
+        if !is_clear(entry.get("hide")) {
+            entry.insert("hide".to_owned(), json!(0));
+        }
+        if free {
+            if !is_clear(entry.get("locked")) {
+                entry.insert("locked".to_owned(), json!(0));
+            }
+            basic.get_or_insert(info.id.as_str());
+        }
+    }
+    if !had_visible_equip {
+        return false;
+    }
+
+    let mut changed = false;
+    if let Some(basic) = basic {
+        let selected = previous_selection
+            .and_then(Value::as_str)
+            .filter(|id| {
+                infos.iter().any(|info| {
+                    is_caster(info) && info.id == *id && evolve >= info.show_phase
+                }) && is_clear(equips.get(*id).and_then(|entry| entry.get("locked")))
+            })
+            .unwrap_or(basic);
+        if profile.get("currentEquip").and_then(Value::as_str) != Some(selected) {
+            profile.insert("currentEquip".to_owned(), json!(selected));
+            changed = true;
+        }
+    }
+    let equips = Value::Object(equips);
+    if profile.get("equip") != Some(&equips) {
+        profile.insert("equip".to_owned(), equips);
+        changed = true;
+    }
+    changed
+}
+
 /// 按官服线校正模组占位：补齐缺失条目、按 ShowEvolvePhase 校正 hide、精二且无条件解锁的置
-/// locked=0，并在精二后把 currentEquip 指向首个已解锁模组。阿米娅整条跳过（模组挂在异格模板下）。
+/// locked=0，并在精二后把 currentEquip 指向首个已解锁模组。
 pub(crate) fn reconcile_equips(
     state: &mut PlayerState,
     char_inst_id: i64,
     char_id: &str,
     infos: &[EquipInfo<'_>],
 ) -> Result<bool, RuleError> {
-    if char_id == "char_002_amiya" {
-        return Ok(false);
-    }
     let Some(char) = char_object(state, char_inst_id) else {
         return Ok(false);
     };
     let evolve = char_i64(&char, "evolvePhase").unwrap_or(0);
+    if char_id == AMIYA_CASTER {
+        if let Some(mut templates) = char.get("tmpl").and_then(Value::as_object).cloned() {
+            if let Some(base) = templates.get_mut(AMIYA_CASTER) {
+                let Some(profile) = base.as_object_mut() else {
+                    return Ok(false);
+                };
+                let previous_selection = profile.get("currentEquip").cloned();
+                if !reconcile_amiya_caster_profile(
+                    profile,
+                    previous_selection.as_ref(),
+                    evolve,
+                    infos,
+                ) {
+                    return Ok(false);
+                }
+                return set_char_value(state, char_inst_id, "tmpl", Value::Object(templates));
+            }
+        }
+        let mut profile = char.clone();
+        if !reconcile_amiya_caster_profile(&mut profile, char.get("currentEquip"), evolve, infos) {
+            return Ok(false);
+        }
+        let mut changed = false;
+        for key in ["equip", "currentEquip"] {
+            if let Some(value) = profile.remove(key) {
+                if char.get(key) != Some(&value) {
+                    changed |= set_char_value(state, char_inst_id, key, value)?;
+                }
+            }
+        }
+        return Ok(changed);
+    }
     if infos.is_empty() {
         return Ok(false);
     }
