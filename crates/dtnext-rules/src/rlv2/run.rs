@@ -738,14 +738,19 @@ pub fn give_up_game(
     {
         return Ok(GiveUpOutcome::AlreadySettling);
     }
-    if matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
-        && state.get(&["rlv2", "current", "player", "state"]).as_ref().and_then(Value::as_str) == Some("INIT")
+    // 水月「近海驿站」、萨卡兹「某时，此时」以及界园「检票口」的常规行动在准备阶段取消，
+    // 不经过结算页；这与已进入地图后放弃、以及已排入队列的结算不同。
+    let cancel_preparation = matches!(theme.as_str(), "rogue_1" | "rogue_3" | "rogue_6")
+        || (matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_5")
+            && state.get_str(&["rlv2", "current", "game", "mode"]).as_deref() == Some("NORMAL"));
+    if cancel_preparation
+        && state.get_str(&["rlv2", "current", "player", "state"]).as_deref() == Some("INIT")
     {
-        if matches!(theme.as_str(), "rogue_1" | "rogue_3") {
+        if theme == "rogue_6" {
+            super::blackstream_opening::abort(state)?;
+        } else {
             crate::ext::ext_remove(state, &["rlv2", "run"])?;
             crate::rlv2::settle::clear_current(state)?;
-        } else {
-            super::blackstream_opening::abort(state)?;
         }
         return Ok(GiveUpOutcome::Cleared);
     }

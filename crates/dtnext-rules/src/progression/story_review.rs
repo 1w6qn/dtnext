@@ -110,11 +110,30 @@ fn story_in_group<'a>(group: &Record<'a>, story_id: &str) -> Option<Record<'a>> 
     })
 }
 
-fn is_story_collection(group: &Record<'_>, package: &Package) -> bool {
+fn story_review_entry_type<'a>(group: &Record<'_>, package: &'a Package) -> Option<&'a str> {
     group
         .i64("EntryType")
         .and_then(|kind| package.enum_name("enum__Torappu_StoryReviewEntryType", kind))
-        == Some("MINI_ACTIVITY")
+}
+
+fn is_story_collection(group: &Record<'_>, package: &Package) -> bool {
+    story_review_entry_type(group, package) == Some("MINI_ACTIVITY")
+}
+
+/// 普通 SideStory 的活动关可先游玩；情报处理室入口须等到归档开放。
+/// 仅约束回顾读取，不参与 /quest/finishStoryStage 或 /story/finishStory。
+fn side_story_archive_available(group: &Record<'_>, package: &Package, now: i64) -> bool {
+    if story_review_entry_type(group, package) != Some("ACTIVITY") {
+        return true;
+    }
+    group
+        .i64("StartShowTime")
+        .filter(|start| *start > 0)
+        .unwrap_or_else(|| group.i64("StartTime").unwrap_or(0))
+        <= now
+        && group
+            .i64("EndShowTime")
+            .is_none_or(|end| end < 0 || now <= end)
 }
 
 fn collection_archive_open(group_id: &str, group: &Record<'_>, now: i64) -> bool {
@@ -257,7 +276,9 @@ fn story_can_seed(
         return false;
     }
     let eligible = (|| {
-        if !review_group_available(state, package, group_id, group, now) {
+        if !side_story_archive_available(group, package, now)
+            || !review_group_available(state, package, group_id, group, now)
+        {
             return false;
         }
         let kind = package.enum_name(
@@ -503,10 +524,10 @@ pub fn read_story(
     story_id: &str,
 ) -> Result<Option<i64>, RuleError> {
     if story_id.starts_with("act45side_")
-        && !package
+        && package
             .and_then(|pkg| pkg.record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, crate::act45side::ID))
             .and_then(|row| row.i64("StartShowTime"))
-            .is_some_and(|start| now >= start)
+            .is_none()
     {
         return Ok(None);
     }
@@ -520,8 +541,9 @@ pub fn read_story(
             package
                 .record(STORY_REVIEW_TABLE, REVIEWS_CONTAINER, &group_key)
                 .is_some_and(|group| {
-                    is_story_collection(&group, package)
-                        && !review_group_available(state, package, &group_key, &group, now)
+                    !side_story_archive_available(&group, package, now)
+                        || (is_story_collection(&group, package)
+                            && !review_group_available(state, package, &group_key, &group, now))
                 })
         }) {
             return Ok(None);
