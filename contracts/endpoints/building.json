@@ -2852,6 +2852,11 @@
       "encoder": "workshop_decomposition",
       "fields": [
         {
+          "name": "results",
+          "wire": "results",
+          "kind": "json"
+        },
+        {
           "name": "playerDataDelta",
           "kind": "delta"
         }

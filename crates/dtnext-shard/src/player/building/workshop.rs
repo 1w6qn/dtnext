@@ -74,9 +74,21 @@ impl PlayerWorker {
             count = outcome.product_count,
             "workshopDecomposition"
         );
+        // 原生分解回调直接用 results 的实际入账数量生成奖励展示，而不是流水增量。
+        // 同版家具分解主产物为家具零件（MATERIAL）；不重新计算或再次入账。
+        let results = if outcome.applied && outcome.product_count > 0 {
+            serde_json::to_vec(&serde_json::json!({
+                "type": 3,
+                "id": outcome.product_id,
+                "count": outcome.product_count,
+            }))
+            .unwrap_or_else(|_| b"null".to_vec())
+        } else {
+            b"null".to_vec()
+        };
         let part = self.take_delta_part();
         Ok(ShardReply {
-            bytes: Bytes::from(response::workshop_decomposition_body(part.as_bytes())),
+            bytes: Bytes::from(response::workshop_decomposition_body(&results, part.as_bytes())),
             gzip: false,
         })
     }
