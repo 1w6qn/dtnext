@@ -290,17 +290,7 @@ impl ShopTables {
                 set_field(&mut out, "newFlag", json!([]));
                 out
             }
-            ShopListKind::Lmtgs => {
-                // 限定商店生成策略由 shop-schedule.json 选择；商品仍取卡池与兑换期限配置。
-                let mut out = if self.generator(kind) == ShopGenerator::LimitedPool {
-                    crate::limited_shop::limit_list(&self.lmtgs, gacha, now)
-                } else {
-                    self.lmtgs.clone()
-                };
-                ensure_array(&mut out, "goodList");
-                set_field(&mut out, "newFlag", json!([]));
-                out
-            }
+            ShopListKind::Lmtgs => crate::limited_shop::list_body(self, gacha, now),
             ShopListKind::Epgs => {
                 // 官方 EPGS 载荷只有 goodList（无 newFlag），字段原样透传。
                 let mut out = self.epgs.clone();
