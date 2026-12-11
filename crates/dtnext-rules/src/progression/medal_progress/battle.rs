@@ -214,8 +214,8 @@ fn enemy_stat_value(enemy_stats: &Value, enemy_ids: &[String], counter_type: &st
     sum
 }
 
-/// BI-5 的坠落计数拥有原生 CounterType::FALLDOWN 和旧 fall_down 投影。
-fn bi5_fall_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
+/// 资源条件写作 fall_down；客户端统计用 FALLDOWN，历史战报也可能保留小写投影。
+fn fall_down_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
     let native = enemy_stats
         .as_array()
         .into_iter()
@@ -225,9 +225,10 @@ fn bi5_fall_count(enemy_stats: &Value, enemy_ids: &[String]) -> i64 {
                 return false;
             };
             key["counterType"].as_str() == Some("FALLDOWN")
-                && key["enemyId"]
-                    .as_str()
-                    .is_some_and(|id| enemy_ids.iter().any(|want| want == id))
+                && (enemy_ids.is_empty()
+                    || key["enemyId"]
+                        .as_str()
+                        .is_some_and(|id| enemy_ids.iter().any(|want| want == id)))
                 && stat_number(key.get("isInvalidKilled")) == 0
         })
         .map(|row| stat_number(row.get("Value")).max(0))
@@ -506,11 +507,8 @@ fn battle_template_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> bool {
                 crate::mission::activity_battle_event_count(
                     stats.extra_info, stats.enemy_stats, "trap_123_stmbot", "be_killed",
                 )
-            } else if def.id == "medal_activity_14side_07"
-                && stats.stage_id == "act14side_05"
-                && counter == "fall_down"
-            {
-                bi5_fall_count(stats.enemy_stats, &enemies)
+            } else if counter == "fall_down" {
+                fall_down_count(stats.enemy_stats, &enemies)
             } else {
                 enemy_stat_value(stats.enemy_stats, &enemies, counter)
             };
@@ -1018,8 +1016,9 @@ pub fn record_battle_stats(
         }
     }
     // 累计族：先冻结基线（首次见到某计数器键时取存档里同族最高进度），再按本场增量记账。
-    let derived = additive_baselines(state, &defs);
-    let baselines = freeze_baselines(state, &defs, derived);
+    let consumption = super::activity_consumption::Targets::for_package(pkg);
+    let derived = additive_baselines(state, &defs, &consumption);
+    let baselines = freeze_baselines(state, &defs, derived, &consumption);
     let mut seen: HashSet<String> = HashSet::new();
     for def in defs.iter() {
         if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str()) {
