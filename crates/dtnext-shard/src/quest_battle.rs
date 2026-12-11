@@ -63,7 +63,9 @@ impl ShardWorker {
             battle_data,
             resources.stage_drop_patterns.as_ref(),
         )?;
-        let activities = BattleActivities::settle(
+        let activities = if outcome.six_star_extra.is_some() {
+            BattleActivities::default()
+        } else { BattleActivities::settle(
             &mut prepared,
             &resources,
             uid,
@@ -71,8 +73,10 @@ impl ShardWorker {
             pending.as_ref(),
             &mut outcome,
             self.store.is_some(),
-        )?;
-        social::record_battle_assist(&mut prepared, package, uid, now, pending.as_ref(), &outcome)?;
+        )? };
+        if outcome.six_star_extra.is_none() {
+            social::record_battle_assist(&mut prepared, package, uid, now, pending.as_ref(), &outcome)?;
+        }
         let continued = match (round, package) {
             (Some(round), Some(package)) if outcome.applied => {
                 let receipt = continuous::advance(
@@ -88,8 +92,11 @@ impl ShardWorker {
             }
             _ => None,
         };
-        let activity_notices =
-            activity::take_notices(&mut prepared, outcome.applied && !continuing)?;
+        let activity_notices = if outcome.six_star_extra.is_some() {
+            Vec::new()
+        } else {
+            activity::take_notices(&mut prepared, outcome.applied && !continuing)?
+        };
         if let Some(key) = receipt_key.filter(|_| outcome.applied && !was_continuous) {
             entry.remember_receipt(&mut prepared, &outcome, &key)?;
         }
@@ -118,7 +125,9 @@ impl ShardWorker {
                 .expect("prepared battle player")
                 .publish_state(prepared);
         }
-        self.refresh_after_quest_finish(uid, now, &outcome);
+        if outcome.six_star_extra.is_none() {
+            self.refresh_after_quest_finish(uid, now, &outcome);
+        }
         self.quest_finish_reply(
             uid,
             &entry,

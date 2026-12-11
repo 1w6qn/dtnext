@@ -165,6 +165,8 @@ impl ShardWorker {
     ) -> Result<Vec<u8>, ShardError> {
         let fields = FinishFields::encode(outcome)?;
         let ticket_refund = FinishFields::item_return(outcome)?;
+        let extra = outcome.six_star_extra.as_ref().map(serde_json::to_vec).transpose()
+            .map_err(|error| ShardError::internal(error.to_string()))?;
         Ok(response::quest_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -181,6 +183,7 @@ impl ShardWorker {
             false,
             b"[]",
             push_message,
+            extra.as_deref(),
             part.as_bytes(),
         ))
     }
@@ -225,6 +228,7 @@ impl ShardWorker {
             b"[]",
             false,
             b"[]",
+            None,
             None,
             part.as_bytes(),
         ))

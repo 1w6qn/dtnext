@@ -103,7 +103,15 @@ impl ShardWorker {
                 is_replay,
                 is_retro,
             };
-            let outcome = if let Some(mode) = auto_deploy {
+            let outcome = if let Some(tags) = six_star_tags.filter(|tags| !tags.is_empty()) {
+                if auto_deploy.is_some() || act24_id.is_some() {
+                    dtnext_rules::StandardBattleStartOutcome { result: 1, ..Default::default() }
+                } else {
+                    dtnext_rules::battle::six_star_battle_start(
+                        &mut prepared, package.as_deref(), now, stage, &options, squad, &battle_id, tags,
+                    )?
+                }
+            } else if let Some(mode) = auto_deploy {
                 dtnext_rules::battle::continuous::start(
                     &mut prepared,
                     package.as_deref(),

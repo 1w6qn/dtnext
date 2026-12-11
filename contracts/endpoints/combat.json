@@ -938,6 +938,10 @@
           "kind": "optional-json"
         },
         {
+          "name": "extra",
+          "kind": "optional-json"
+        },
+        {
           "name": "playerDataDelta",
           "kind": "delta"
         }

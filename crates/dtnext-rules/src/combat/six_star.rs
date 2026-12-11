@@ -84,6 +84,44 @@ fn selected_level(record: dtnext_data::Record<'_>, selected: &[String]) -> i64 {
     level
 }
 
+/// 推演动作必须属于同一关，且各级假设由低到高连续选择。
+pub(crate) fn valid_simulation_selection(package: &Package, stage: &str, tags: &[String]) -> bool {
+    let Some(record) = package.record(STAGE_TABLE, STAGES_CONTAINER, stage) else {
+        return false;
+    };
+    if package.enum_name(DIFFICULTY_ENUM, record.i64("Difficulty").unwrap_or(0)) != Some("SIX_STAR")
+        || milestone_group(package, stage).is_none()
+    {
+        return false;
+    }
+    let first = rune_ids(record, "AdvancedRuneIdList1");
+    let second = rune_ids(record, "AdvancedRuneIdList2");
+    let (mut n1, mut n2) = (0, 0);
+    for tag in tags {
+        match (first.contains(tag), second.contains(tag)) {
+            (true, false) => n1 += 1,
+            (false, true) => n2 += 1,
+            _ => return false,
+        }
+    }
+    n1 == 1 && n2 <= 1
+}
+
+pub(crate) fn simulation_score(
+    state: &mut PlayerState,
+    package: &Package,
+    stage: &str,
+    complete_state: i64,
+    tags: &[String],
+) -> Result<Option<Value>, RuleError> {
+    let Some((group, _)) = milestone_group(package, stage) else { return Ok(None); };
+    let before = state.get_i64(&["dungeon", "sixStar", "groups", &group, "point"]).unwrap_or(0);
+    let gain = accrue_six_star_point(state, package, stage, complete_state, false, tags)?;
+    Ok(Some(serde_json::json!({
+        "sixStar": {"groupId": group, "before": before, "after": before.saturating_add(gain)}
+    })))
+}
+
 /// 保存六星关卡词条（`/quest/editStageSixStarTag`）。
 pub fn edit_stage_six_star_tag(
     state: &mut PlayerState,

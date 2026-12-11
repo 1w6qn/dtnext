@@ -265,6 +265,8 @@ pub struct StandardBattleFinishOutcome {
     pub tuning_unlock: Option<String>,
     /// 六星关卡本次新获得的推演分数（0 = 非六星关/演习/未提高等级）。
     pub six_star_gain: i64,
+    /// A simulation receipt has only its sandbox score, not normal battle rewards.
+    pub six_star_extra: Option<Value>,
     /// 本场是否带助战干员（任务事件用；来自 battleStart 凭证）。
     pub assist_friend: bool,
     /// 本场是否代理作战（任务事件用；来自 battleStart 凭证）。
@@ -1249,8 +1251,9 @@ fn apply_start(
     writes: &StartWrites<'_>,
     ap_debit: i64,
     settlement_policy: Option<policy::Settlement>,
+    six_star_run: bool,
 ) -> Result<(), RuleError> {
-    if writes.escort_task.is_none() {
+    if writes.escort_task.is_none() && !six_star_run {
         let mut entry = state.dungeon_stage_entry_with_defaults(writes.stage_id);
         let start_times = entry.get(DungeonStageField::StartTimes).unwrap_or(0) + 1;
         entry.set(DungeonStageField::StartTimes, start_times);
@@ -1410,9 +1413,33 @@ pub fn battle_start(
     quest_start(state, package, now, stage_id, options, squad, battle_id, ApMode::Standard)
 }
 
+/// Start a native sandbox run, independently of the generic practice flag.
+#[allow(clippy::too_many_arguments)]
+pub fn six_star_battle_start(
+    state: &mut PlayerState,
+    package: Option<&Package>,
+    now: i64,
+    stage: &str,
+    options: &BattleStartOptions<'_>,
+    squad: &Value,
+    battle_id: &str,
+    tags: &[String],
+) -> Result<StandardBattleStartOutcome, RuleError> {
+    let rejected = StandardBattleStartOutcome { result: 1, ..Default::default() };
+    let Some(package) = package else { return Ok(rejected); };
+    if options.use_practice_ticket || options.is_replay
+        || !crate::six_star::valid_simulation_selection(package, stage, tags)
+        || state.get_i64(&[DUNGEON, "stages", stage, "state"]).unwrap_or(0) < 2
+    {
+        return Ok(rejected);
+    }
+    quest_start(state, Some(package), now, stage, options, squad, battle_id, ApMode::SixStar)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ApMode {
     Standard,
+    SixStar,
     Sequential,
     Multiple,
 }
@@ -1679,8 +1706,9 @@ fn battle_start_checked(
         || (in_ap_protect_period && !in_year5_chapter && !mainss)
         || stage.ap_cost == 0
         || use_practice_ticket;
-    let deferred_ap = ap_mode != ApMode::Standard;
-    let ap_charged = if ap_protected && !deferred_ap { 0 } else { stage.ap_cost };
+    let is_six_star_run = ap_mode == ApMode::SixStar;
+    let deferred_ap = matches!(ap_mode, ApMode::Sequential | ApMode::Multiple);
+    let ap_charged = if (ap_protected || is_six_star_run) && !deferred_ap { 0 } else { stage.ap_cost };
     if ap_charged > 0 && crate::item::current_ap(state, now) < stage.ap_cost {
         return Ok(rejected);
     }
@@ -1691,13 +1719,13 @@ fn battle_start_checked(
     } else if in_year5_chapter {
         ap_fail_return = ap_fail_return.min(stage.ap_cost.saturating_sub(1));
     }
-    if stage.ap_cost == 0 || use_practice_ticket {
+    if stage.ap_cost == 0 || use_practice_ticket || is_six_star_run {
         ap_fail_return = 0;
     }
     // 参考实现口径：免理智 / 保护期置 1，但 0 理智关与演习不标记保护。
     let is_ap_protect =
         if (no_cost || (in_ap_protect_period && !mainss) || full_first_fail_refund)
-            && stage.ap_cost > 0 && !use_practice_ticket {
+            && stage.ap_cost > 0 && !use_practice_ticket && !is_six_star_run {
             1
         } else {
             0
@@ -1715,9 +1743,13 @@ fn battle_start_checked(
     } else {
         ap_charged
     };
-    let Some(activities) = activity::Start::freeze(state, package, now, &stage.stage_id, options)?
-    else {
-        return Ok(rejected);
+    let activities = if is_six_star_run {
+        None
+    } else {
+        let Some(activities) = activity::Start::freeze(state, package, now, &stage.stage_id, options)? else {
+            return Ok(rejected);
+        };
+        Some(activities)
     };
     if deferred_ap && !continuous::debit_ap(state, now, ap_debit)? {
         return Ok(rejected);
@@ -1742,7 +1774,11 @@ fn battle_start_checked(
         },
         if deferred_ap { 0 } else { ap_debit },
         Some(effective_policy.settlement),
+        is_six_star_run,
     )?;
+    if is_six_star_run {
+        ext_set(state, &["battle", PENDING_BATTLE, "sixStarSimulation"], json!(true))?;
+    }
     if ap_mode == ApMode::Sequential && no_cost {
         state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 0)?;
         ext_set(state, &["battle", PENDING_BATTLE, "continuousApShield"], json!(true))?;
@@ -1760,8 +1796,10 @@ fn battle_start_checked(
         );
         ext_set(state, &["battle", PENDING_BATTLE, "act12Charms"], json!(charms))?;
     }
-    activities.save(state)?;
-    if !use_practice_ticket {
+    if let Some(activities) = activities {
+        activities.save(state)?;
+    }
+    if !use_practice_ticket && !is_six_star_run {
         crate::act25side::prepare_battle(state, package, now, &stage.stage_id)?;
     }
     if act20side::stage_belongs(&stage.stage_id) {
@@ -1821,6 +1859,7 @@ pub fn battle_start_replay(
         },
         ap_charged,
         None,
+        false,
     )?;
     // 任务事件：消耗理智（与 live 开战同口径）。
     if let Some(package) = package {
@@ -2039,6 +2078,27 @@ fn battle_finish_checked(
     let Some(mut stage) = stage else {
         return Ok(empty);
     };
+    // New simulation receipts are deliberately not practice and bypass ordinary settlement.
+    // Historical receipts without this marker retain their existing settlement policy.
+    if pending["sixStarSimulation"].as_bool() == Some(true) {
+        if !(1..=COMPLETE_STATE).contains(&complete_state) || campaign_entry {
+            return Ok(empty);
+        }
+        let selected = six_star_selected_tags(state, &pending, &stage_id);
+        let Some(extra) = crate::six_star::simulation_score(state, package, &stage_id, complete_state, &selected)? else {
+            return Ok(empty);
+        };
+        ext_set(state, &["battle", PENDING_BATTLE, "settled"], json!(1))?;
+        return Ok(StandardBattleFinishOutcome {
+            applied: true,
+            changed: true,
+            result: 0,
+            stage_id: Some(stage_id),
+            complete_state,
+            six_star_extra: Some(extra),
+            ..Default::default()
+        });
+    }
     let activities = activity::Activities::from_pending(package, &stage_id, started_at, &pending);
     if activities.deep_sea.as_ref().is_some_and(|setup| setup.is_retro()) {
         let Some(row) = package.record(crate::retro::RETRO_TABLE, "StageList", &stage_id) else {
