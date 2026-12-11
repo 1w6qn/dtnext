@@ -670,10 +670,11 @@ pub(in crate::rlv2) fn enter_shop(
     let event_id = format!("e_{event}");
     let mut rng = SeededRng::new(seed(now, THEME, &format!("castle-shelf|{event_id}")));
     let mut selected = current.clone();
-    let discount = relic_modifiers(pkg, current, "shop_discount", "gold");
+    let gold = super::super::shop::shop_gold_id(detail, THEME);
+    let discount = relic_modifiers(pkg, current, "shop_discount", &gold);
     if let Some(goods) = shop["goods"].as_array_mut() {
         goods.retain_mut(|good| {
-            if !discount.is_empty() {
+            if !discount.is_empty() && good["priceId"].as_str() == Some(gold.as_str()) {
                 let base = good["priceCount"].as_i64().unwrap_or(0);
                 let cost = discount
                     .iter()
