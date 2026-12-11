@@ -3298,7 +3298,7 @@ impl ShardWorker {
         let professions: Vec<Option<String>> = match self.resources.package.as_deref() {
             Some(package) => char_ids
                 .iter()
-                .map(|char_id| dtnext_rules::char_profession(package, char_id))
+                .map(|char_id| dtnext_rules::quest::assist_char_profession(package, char_id))
                 .collect(),
             None => vec![None; char_ids.len()],
         };

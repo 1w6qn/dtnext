@@ -883,6 +883,21 @@ pub fn squad_operator_ids(
     Ok(excluded)
 }
 
+/// Ordinary support pages use a single native ProfessionID bit in both roster tables.
+/// Some content schemas expose ProfessionCategory as ordinals rather than masks.
+pub fn assist_char_profession(package: &Package, char_id: &str) -> Option<String> {
+    let record = package
+        .record("character_table", "Characters", char_id)
+        .or_else(|| package.record("char_patch_table", "PatchChars", char_id))?;
+    let mask = u64::try_from(record.i64("Profession")?).ok()?;
+    if !mask.is_power_of_two() {
+        return None;
+    }
+    package
+        .enum_name("enum__Torappu_ProfessionID", i64::from(mask.trailing_zeros()))
+        .map(str::to_owned)
+}
+
 pub fn char_profession(package: &Package, char_id: &str) -> Option<String> {
     if let Some(record) = package.record("character_table", "Characters", char_id) {
         return package.enum_name(PROFESSION_ENUM, record.i64("Profession")?).map(str::to_owned);
