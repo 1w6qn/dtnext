@@ -95,6 +95,44 @@ fn unit_excluded<'a>(
     add.peek().is_some() && add.all(|id| banned.contains(id))
 }
 
+/// Resolve an owned DIY slot only where the pinned season has no native override table.
+/// Do not infer how multiple native faction matches or reserve origins are combined.
+pub(super) fn owned_diy_bond<'a>(
+    package: &Package,
+    shared: &Value,
+    season: &'a Value,
+    chess_id: &str,
+    slot: &Value,
+) -> Option<&'a str> {
+    if !season["diyChessInfoDict"].as_object().is_some_and(|rows| rows.is_empty())
+        || season["diyChessDict"].get(chess_id).is_none()
+        || strings(&season["charChessDataDict"][chess_id]["bondIds"]).next().is_some()
+        || slot["diyBackupChessId"].as_str().is_some_and(|id| !id.is_empty())
+    {
+        return None;
+    }
+    let char_id = slot["charId"].as_str().filter(|id| !id.is_empty())?;
+    let template = slot["tmplId"].as_str().unwrap_or("");
+    let character = crate::autochess::chess_pool::definition(package, char_id, template)?;
+    let factions = ["NationId", "GroupId", "TeamId"].map(|field| character.str(field));
+    let active = season["bondInfoDict"].as_object()?;
+    let mut powers = shared["bondInfoDict"].as_object()?.iter().filter_map(|(id, row)| {
+        if row["isPower"] != true
+            || !strings(&row["powerIdList"]).any(|group| factions.contains(&Some(group)))
+        {
+            return None;
+        }
+        active.get_key_value(id).map(|(season_id, _)| season_id.as_str())
+    });
+    match (powers.next(), powers.next()) {
+        (Some(id), None) => Some(id),
+        (None, None) => season["constData"]["fallbackBondId"]
+            .as_str()
+            .filter(|id| active.contains_key(*id)),
+        _ => None,
+    }
+}
+
 pub(super) fn slot_excluded(
     package: &Package,
     shared: &Value,

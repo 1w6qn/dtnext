@@ -184,6 +184,26 @@ impl Run {
         }
     }
 
+    fn refresh_solo_diy_bonds(&mut self, package: &Package, data: &AutoChessData, season: &Value) {
+        let mut resolved = BTreeMap::new();
+        if super::data::is_regulation_version(&self.version_id)
+            && self.content_hash == data.content_hash
+        {
+            if let Some(squad) = self.squad.as_object_mut() {
+                if let Some(entries) = season["diyChessDict"].as_object() {
+                    for chess_id in entries.keys() {
+                        let Some(slot) = squad.get_mut(chess_id) else { continue };
+                        if let Some(bond) = opening_bonds::owned_diy_bond(package, &data.shared, season, chess_id, slot) {
+                            slot["bonds"] = json!([bond]);
+                            resolved.insert(chess_id.clone(), bond.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        self.economy.set_solo_diy_bonds(resolved);
+    }
+
     fn count_equipment_stock(&self, used: &mut EquipmentStock) {
         self.economy.count_equipment(used);
         self.effects.count_deferred_equipment(used);
@@ -1326,6 +1346,8 @@ pub fn socket_command(
         return Err(RuleError::bad_request("卫戍协议场景尚未开启"));
     }
     let season = run.season(data)?;
+    // Also projects older eligible solo snapshots without rewriting their schema.
+    run.refresh_solo_diy_bonds(package, data, season);
     let corrected_boss_board = !data.is_legacy()
         && matches!(run.phase, Phase::Preparation | Phase::SpecialPreparation | Phase::Paused | Phase::Battle)
         && run.rounds.get(&run.round).is_some_and(|round| !round.boss_id.is_empty())

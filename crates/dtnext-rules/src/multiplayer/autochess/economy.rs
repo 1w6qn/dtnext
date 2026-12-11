@@ -122,6 +122,8 @@ pub(super) struct TitleCounters {
 pub struct Economy {
     #[serde(skip)]
     equipment_stock_base: Option<EquipmentStock>,
+    #[serde(skip)]
+    solo_diy_bonds: BTreeMap<String, String>,
     #[serde(default)]
     opening_bans: BTreeSet<String>,
     pub coin: i32,
@@ -177,6 +179,7 @@ impl Economy {
     pub fn new(seed: u64, track_titles: bool) -> Self {
         Self {
             equipment_stock_base: None,
+            solo_diy_bonds: BTreeMap::new(),
             coin: 0,
             shop_level: 1,
             upgrade_price: 0,
@@ -209,6 +212,10 @@ impl Economy {
 
     pub(super) fn set_opening_bans(&mut self, banned: BTreeSet<String>) {
         self.opening_bans = banned;
+    }
+
+    pub(super) fn set_solo_diy_bonds(&mut self, bonds: BTreeMap<String, String>) {
+        self.solo_diy_bonds = bonds;
     }
 
     pub(super) fn set_equipment_stock(&mut self, used: EquipmentStock) {
@@ -981,6 +988,14 @@ impl Economy {
     pub(super) fn character_bond_ids<'a>(&self, season: &'a Value, unit: &Character) -> BTreeSet<&'a str> {
         let mut bonds: BTreeSet<_> = season["charChessDataDict"][&unit.chess_id]["bondIds"]
             .as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let normal_id = season["chessNormalIdLookupDict"][&unit.chess_id]
+            .as_str()
+            .unwrap_or(&unit.chess_id);
+        if let Some(id) = self.solo_diy_bonds.get(normal_id).and_then(|id| {
+            season["bondInfoDict"].as_object()?.get_key_value(id).map(|(key, _)| key.as_str())
+        }) {
+            bonds.insert(id);
+        }
         let equipped: Vec<_> = unit.equip_inst_ids.iter()
             .filter_map(|id| self.equipment.get(id))
             .map(|item| &season["trapChessDataDict"][&item.chess_id])
