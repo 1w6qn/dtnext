@@ -181,7 +181,12 @@ pub(super) fn from_package(
 
 /// Keep the generated roster and its probabilities visibly separate from the
 /// announcement's verified scope and target guarantee.
-pub(super) fn describe_verified_single(detail: &mut Value, standard: bool) {
+pub(super) fn describe_verified_single(
+    detail: &mut Value,
+    standard: bool,
+    threshold: i64,
+    target_name: &str,
+) {
     let Some(objects) = detail.get_mut("gachaObjList").and_then(Value::as_array_mut) else {
         return;
     };
@@ -189,9 +194,9 @@ pub(super) fn describe_verified_single(detail: &mut Value, standard: bool) {
         return;
     };
     notice["param"] = json!(if standard {
-        "本池普通候选名单和普通出率使用私服生成数据，不代表官服。本池与标准寻访共享六星保底。按公告，连续150抽未获莫菲丝后，下次获得的六星为莫菲丝（仅一次；未核实的旧计数不会补发）。"
+        format!("本池普通候选名单和普通出率使用私服生成数据，不代表官服。本池与标准寻访共享六星保底。按公告，连续{threshold}抽未获{target_name}后，下次获得的六星为{target_name}（仅一次；未核实的旧计数不会补发）。")
     } else {
-        "本池普通候选名单和普通出率使用私服生成数据，不代表官服。账号已有本池旧版隔离保底记录，暂沿用；不会与标准寻访计数合并，也不追溯定向选调。"
+        "本池普通候选名单和普通出率使用私服生成数据，不代表官服。账号已有本池旧版隔离保底记录，暂沿用；不会与标准寻访计数合并，也不追溯定向选调。".to_string()
     });
 }
 
