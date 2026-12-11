@@ -82,6 +82,22 @@ pub(super) fn cook(ctx: &mut Context<'_>, req: &Value) -> Result<Value> {
         })
         .unwrap_or(string(&ctx.data["basicConst"], "failedCookFood")?);
     let mut costs = BTreeMap::new();
+    // 客户端不把固定的第 0 槽（水）放进 main；每份成品独立消耗 1 份。
+    // 旧式 JSON 内容包没提供该字段时保留旧行为，不猜物品 ID。
+    let legacy_json = ctx
+        .package
+        .table("sandbox_perm_table")
+        .is_some_and(|table| table.json.is_some());
+    match ctx.data["basicConst"].get("specialMatWater") {
+        None if legacy_json => {}
+        water => {
+            let id = water
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .context("sandbox V2 cooking water is missing")?;
+            accumulate(&mut costs, id, count)?;
+        }
+    }
     for material in main.into_iter().chain(sub.iter().copied()) {
         accumulate(&mut costs, material, count)?;
     }
