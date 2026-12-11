@@ -90,8 +90,9 @@ impl PlayerWorker {
                 })
             }
             ClueOp::Receive { clue_ids } => {
-                let outcome = dtnext_rules::receive_clue_to_stock(&mut self.player, clue, clue_ids)
-                    .map_err(ShardError::from)?;
+                let outcome = dtnext_rules::clue::receive_clue_to_stock_at(
+                    &mut self.player, clue, clue_ids, now,
+                )?;
                 tracing::info!(
                     received = outcome.received,
                     social_point = outcome.social_point,
@@ -158,6 +159,7 @@ impl PlayerWorker {
                 })
             }
             ClueOp::Box => {
+                dtnext_rules::clue::refresh_received_clue_day(&mut self.player, now)?;
                 let outcome = dtnext_rules::get_clue_box(&mut self.player, clue, now)
                     .map_err(ShardError::from)?;
                 let boxed = serde_json::to_vec(&outcome.boxed).unwrap_or_else(|_| b"[]".to_vec());

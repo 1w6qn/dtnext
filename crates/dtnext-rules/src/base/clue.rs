@@ -1852,11 +1852,64 @@ pub struct ReceiveClueOutcome {
     pub social_point: i64,
 }
 
-/// 接收线索到库存（receiveStock → ownStock，按当日计次发信用）。
+/// 以国服 04:00 为界，维护原生信用预览使用的会客室 received。
+///
+/// 旧版仅保留无日期的私有计数。首次见到该槽位时保守沿用已知较大值，
+/// 不重新发放过去的奖励；之后只在明确更晚的游戏日清零。
+pub fn refresh_received_clue_day(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    let Some(slot) = state
+        .object_keys(&["building", "rooms", "MEETING"])
+        .and_then(|slots| slots.into_iter().next())
+    else {
+        return Ok(());
+    };
+    let today = crate::reset::game_day_key(now);
+    let day_path = ["clue", "receivedDay", slot.as_str()];
+    let previous = ext_get_i64(state, &day_path);
+    if previous.is_some_and(|day| day >= today) {
+        return Ok(());
+    }
+    let path = ["building", "rooms", "MEETING", slot.as_str(), "received"];
+    let visible = state.get_i64(&path);
+    let next = match previous {
+        Some(_) => 0,
+        None => {
+            let legacy = ext_get_i64(state, &["clue", "receiveCount", slot.as_str()]).unwrap_or(0);
+            visible.unwrap_or(0).max(legacy).clamp(0, i64::from(i32::MAX))
+        }
+    };
+    if visible.is_some_and(|value| value != next) || (visible.is_none() && next != 0) {
+        state.set_i64(&path, next)?;
+    }
+    ext_set_i64(state, &day_path, today)?;
+    Ok(())
+}
+
+/// 旧的无时间轴接口保留原结算行为。
 pub fn receive_clue_to_stock(
     state: &mut PlayerState,
     constants: &ClueConstants,
     clue_ids: &[String],
+) -> Result<ReceiveClueOutcome, RuleError> {
+    receive_clue_to_stock_inner(state, constants, clue_ids, false)
+}
+
+/// 现行客户端领取：只对实际领取的线索递增原生计数，未领取不改变信用。
+pub fn receive_clue_to_stock_at(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    clue_ids: &[String],
+    now: i64,
+) -> Result<ReceiveClueOutcome, RuleError> {
+    refresh_received_clue_day(state, now)?;
+    receive_clue_to_stock_inner(state, constants, clue_ids, true)
+}
+
+fn receive_clue_to_stock_inner(
+    state: &mut PlayerState,
+    constants: &ClueConstants,
+    clue_ids: &[String],
+    wire_counter: bool,
 ) -> Result<ReceiveClueOutcome, RuleError> {
     let mut outcome = ReceiveClueOutcome::default();
     if clue_ids.is_empty() {
@@ -1868,9 +1921,12 @@ pub fn receive_clue_to_stock(
     let mut room = old.clone();
     let mut own = array_of(&room, "ownStock");
     let mut receive = array_of(&room, "receiveStock");
-    // 当日接收计次属于服务端扩展（旧版写 room.clueReceiveCount，客户端契约里没有）。
-    let mut receive_count =
-        crate::ext::ext_get_i64(state, &["clue", "receiveCount", slot_id.as_str()]).unwrap_or(0);
+    let legacy_count_path = ["clue", "receiveCount", slot_id.as_str()];
+    let mut receive_count = if wire_counter {
+        room.get("received").and_then(Value::as_i64).unwrap_or(0)
+    } else {
+        ext_get_i64(state, &legacy_count_path).unwrap_or(0)
+    };
     let mut credits = 0i64;
     for id in clue_ids {
         let Some(index) = find_clue(&receive, id) else {
@@ -1878,9 +1934,11 @@ pub fn receive_clue_to_stock(
         };
         let clue = receive.remove(index);
         own.push(clue);
-        let bonus = constants.receive_bonus(receive_count + 1);
-        if bonus > 0 {
-            credits = credits.saturating_add(bonus);
+        let bonus = constants.receive_bonus(receive_count.saturating_add(1));
+        credits = credits.saturating_add(bonus);
+        if wire_counter {
+            receive_count = receive_count.saturating_add(1).min(i64::from(i32::MAX));
+        } else if bonus > 0 {
             receive_count += 1;
         }
         outcome.received += 1;
@@ -1890,12 +1948,10 @@ pub fn receive_clue_to_stock(
     }
     room["ownStock"] = Value::Array(own);
     room["receiveStock"] = Value::Array(receive);
-    if receive_count > 0 {
-        crate::ext::ext_set_i64(
-            state,
-            &["clue", "receiveCount", slot_id.as_str()],
-            receive_count,
-        )?;
+    if wire_counter {
+        room["received"] = json!(receive_count);
+    } else if receive_count > 0 {
+        ext_set_i64(state, &legacy_count_path, receive_count)?;
     }
     commit_room(state, &slot_id, &old, &room)?;
     let social_point = add_social_point(state, credits)?;

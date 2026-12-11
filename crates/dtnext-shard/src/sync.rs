@@ -114,6 +114,7 @@ impl ShardWorker {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, ts, OP_SYNC_DATA, |player, package| {
             let state = &mut player.player;
+            dtnext_rules::clue::refresh_received_clue_day(state, ts)?;
             let mut messages = Vec::new();
             if matches!(kind, AccountSync::Data { .. }) {
                 resources.recal_rune.sync_progress(state, ts)?;
