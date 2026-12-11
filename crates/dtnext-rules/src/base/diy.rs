@@ -106,7 +106,7 @@ pub fn change_diy_solution_at(
         && state
             .get_i64(&["building", "rooms", "DORMITORY", room_slot_id, "comfort"])
             .unwrap_or(0)
-            != furniture.solution_comfort(solution);
+            != solution_comfort(furniture, package, solution, true);
     let Some(package) = package.filter(|_| changes_comfort) else {
         return change_diy_solution(state, furniture, room_slot_id, solution, package);
     };
@@ -142,6 +142,29 @@ fn solution_counts(solution: &serde_json::Value) -> Option<std::collections::BTr
     }
     Some(counts)
 }
+/// 宿舍重复上限只用于氛围分数，实际摆放与占库存仍逐件统计。
+fn solution_comfort(
+    furniture: &FurnitureIndex,
+    package: Option<&dtnext_data::Package>,
+    solution: &serde_json::Value,
+    is_dorm: bool,
+) -> i64 {
+    if is_dorm {
+        let limit = package
+            .and_then(|pkg| {
+                pkg.root_record(crate::furniture::BUILDING_TABLE, "clz_Torappu_BuildingData")
+            })
+            .and_then(|row| row.i64("FurniDuplicationLimit"))
+            .filter(|limit| *limit > 0);
+        if let Some((limit, counts)) = limit.zip(solution_counts(solution)) {
+            return counts.into_iter().fold(0i64, |total, (id, count)| {
+                total.saturating_add(furniture.comfort(&id).saturating_mul(count.min(limit)))
+            });
+        }
+    }
+    furniture.solution_comfort(solution)
+}
+
 fn apply_diy_solution(
     state: &mut PlayerState,
     furniture: &FurnitureIndex,
@@ -183,7 +206,7 @@ fn apply_diy_solution(
     {
         return Ok(out);
     }
-    let comfort = furniture.solution_comfort(solution);
+    let comfort = solution_comfort(furniture, package, solution, room_type == "DORMITORY");
     state.set_value(
         &["building", "rooms", &room_type, room_slot_id, "diySolution"],
         solution.clone(),
