@@ -396,9 +396,18 @@ pub fn save_diy_preset_solution(
                 .get("y")
                 .and_then(serde_json::Value::as_f64)
                 .unwrap_or(0.0);
+            let mut position = serde_json::json!({ "x": x, "y": y });
+            // Native presets use an Int32 direction; legacy presets can omit it.
+            if let Some(dir) = coordinate
+                .get("dir")
+                .and_then(serde_json::Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                position["dir"] = serde_json::Value::from(dir);
+            }
             clean.push(serde_json::json!({
                 "id": id,
-                "coordinate": { "x": x, "y": y },
+                "coordinate": position,
             }));
         }
         Some(serde_json::Value::Array(clean))
