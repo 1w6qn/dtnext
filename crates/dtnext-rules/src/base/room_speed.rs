@@ -2611,7 +2611,9 @@ pub(crate) fn write_from_active(
                 .and_then(|package| basic_speed_buff(package, room))
                 .unwrap_or(default_base);
             // 训练位不提供基础加成；现代训练按实际非涣散协助位计算。
-            let base = if speed_members.is_empty() {
+            // Power's flat charging bonus, like its skill contribution, needs an alert operator.
+            let no_active_power_worker = elapsed && room == "POWER" && working_room_chars.is_empty();
+            let base = if speed_members.is_empty() || no_active_power_worker {
                 0.0
             } else if per_member {
                 basic * speed_members.len() as f64
