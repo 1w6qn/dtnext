@@ -499,11 +499,21 @@ fn advance_labor(
     if elapsed <= 0.0 {
         return Ok(());
     }
-    let previous = ext_get(state, LABOR_PROGRESS)
-        .and_then(|value| value.as_f64())
-        .unwrap_or(0.0);
+    let period = constants.labor_recover_time.max(1) as f64;
+    let private = ext_get(state, LABOR_PROGRESS);
+    let private_number = private.as_ref().and_then(Value::as_f64);
+    let public = labor.get("processPoint");
+    let public_point = public.and_then(Value::as_f64).filter(|point| (0.0..period).contains(point));
+    let known_anchor = last.is_finite() && last > 0.0;
+    // An imported native save can start with only completed base-work seconds.
+    // Once the private fraction exists, it alone drives natural recovery.
+    let previous = if private.is_none() && known_anchor {
+        public_point.unwrap_or(0.0) / period
+    } else {
+        private_number.unwrap_or(0.0)
+    };
     let speed = 1.0 + labor["buffSpeed"].as_f64().unwrap_or(0.0).max(0.0);
-    let progress = previous + elapsed * speed / constants.labor_recover_time.max(1) as f64;
+    let progress = previous + elapsed * speed / period;
     let whole = progress.floor();
     let value = labor["value"].as_i64().unwrap_or(0);
     let limit = labor["maxValue"].as_i64().unwrap_or(value);
@@ -512,6 +522,16 @@ fn advance_labor(
         value.saturating_add(whole as i64).min(limit),
     )?;
     state.set_i64(&[base[0], base[1], base[2], "lastUpdateTime"], now)?;
-    ext_set(state, LABOR_PROGRESS, Value::from(progress - whole))?;
+    let remainder = progress - whole;
+    ext_set(state, LABOR_PROGRESS, Value::from(remainder))?;
+    // This is a public projection at the same anchor, even at full stock.
+    // Leave unrecognized imported wire values intact rather than guessing their unit.
+    if known_anchor
+        && (private.is_none() || private_number.is_some_and(|fraction| (0.0..1.0).contains(&fraction)))
+        && (public.is_none() || public_point.is_some())
+        && (0.0..1.0).contains(&remainder)
+    {
+        state.set_f64(&[base[0], base[1], base[2], "processPoint"], remainder * period)?;
+    }
     Ok(())
 }
