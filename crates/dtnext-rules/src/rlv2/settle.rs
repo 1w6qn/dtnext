@@ -211,7 +211,7 @@ fn game_settle_inner(
     // ---- score ----
     let growth_score_cap = buff_score_cap(pkg, &theme);
     let mut score = build_score(
-        state, pkg, &theme, &mode, mode_grade, &record, success, &current, &outer,
+        state, pkg, &theme, &mode, mode_grade, &record, &brief, success, &current, &outer,
         growth_score_cap,
     )?;
     let score_i64 = score.get("score").and_then(Value::as_i64).unwrap_or(0);
@@ -464,6 +464,87 @@ fn game_settle_inner(
     })
 }
 
+fn jiyuan_passed_with_sky_return(
+    state: &mut PlayerState, pkg: &Package, current: &Value, brief: &Value, success: i64,
+) -> Option<i64> {
+    if current.pointer("/game/mode").and_then(Value::as_str) != Some("NORMAL")
+        || brief["mode"].as_str() != Some("NORMAL")
+        || brief["over"].as_bool() != Some(true)
+        || brief["success"].as_i64() != Some(success)
+        || !matches!(success, 0 | 1)
+    {
+        return None;
+    }
+    let zone = current.pointer("/player/cursor/zone")?.as_i64()?;
+    let key = zone.to_string();
+    let base_id = format!("zone_{zone}");
+    let map = current.pointer("/map/zones")?.as_object()?;
+    let ordinary = map.get(&key)?;
+    let id = ordinary["id"].as_str()?;
+    if zone <= 0
+        || ordinary["index"].as_i64() != Some(zone)
+        || ordinary.get("type").is_some()
+        || (id != base_id.as_str() && id != format!("{base_id}_b").as_str())
+        || brief["endZoneId"].as_str() != Some(base_id.as_str())
+    {
+        return None;
+    }
+
+    // Only the positive, witnessed return path can replace the legacy trace score.
+    let sky = current.pointer("/module/sky/zones")?.as_object()?;
+    let private = crate::ext::ext_get(state, &["rlv2", "run", "sky"])?;
+    let private_maps = private.get("maps")?.as_object()?;
+    if private.get("entry").is_some() || sky.is_empty() || sky.len() != private_maps.len()
+        || sky.contains_key(&key)
+    {
+        return None;
+    }
+    let mut sky_ids = Vec::with_capacity(sky.len());
+    for (key, row) in sky {
+        let authored_id = row["id"].as_str()?;
+        let visible = map.get(key)?;
+        let index = key.parse::<i64>().ok()?;
+        let origin = private_maps.get(key)?["origin"].as_i64()?.to_string();
+        if visible["id"].as_str() != Some(authored_id)
+            || visible["type"].as_str() != Some("SP")
+            || visible["index"].as_i64() != Some(index)
+            || row["ap"].as_i64() != Some(0)
+            || !row["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
+            || !visible["nodes"].get(origin.as_str()).is_some_and(Value::is_object)
+        {
+            return None;
+        }
+        sky_ids.push(authored_id);
+    }
+
+    let bonus = super::development::jiyuan_sky_return_bonus(pkg, &sky_ids)?;
+    let entered = crate::ext::ext_get(state, &["rlv2", "run", "enteredZones"])?;
+    let entered = entered.as_object()?;
+    let passed = match crate::ext::ext_get(state, &["rlv2", "run", "passedZones"]) {
+        Some(value) => value.as_i64()?,
+        None if zone == 1 => 0,
+        None => return None,
+    };
+    if entered.len() != usize::try_from(passed).ok()?.checked_add(1)?
+        || !entered.contains_key("zone_1")
+        || !entered.contains_key(&base_id)
+        || entered.values().any(|n| n.as_i64() != Some(1))
+    {
+        return None;
+    }
+    if success == 1 {
+        let (_, _, _, _, _, node) = super::choice::cursor_node_with_index(current)?;
+        if node["zone_end"].as_bool() != Some(true)
+            || super::jiyuan_mechanics::continues(current, zone)
+            || super::training::jiyuan_ending(pkg, node["stage"].as_str()?)?.as_str()
+                != brief["ending"].as_str()?
+        {
+            return None;
+        }
+    }
+    Some(passed.saturating_add(success).saturating_add(bonus))
+}
+
 /// 组装 score 七字段（detail 7 行 / scoreFactor / score / buff / bp / gp / gpChange /
 /// accumulation），顺序与抓包一致（serde_json 默认 BTreeMap，线序由客户端解析，不敏感）。
 #[allow(clippy::too_many_arguments)]
@@ -474,6 +555,7 @@ fn build_score(
     mode: &str,
     mode_grade: i64,
     record: &Value,
+    brief: &Value,
     success: i64,
     current: &Value,
     outer: &Value,
@@ -481,11 +563,15 @@ fn build_score(
 ) -> Result<Value, RuleError> {
     let cnt_zone = record_i64(record, "cntZone");
     let rl06 = theme == "rogue_6";
+    let legacy_tier = cnt_zone - if success == 1 { 0 } else { 1 };
     let zone_tier = if rl06 {
         crate::ext::ext_get_i64(state, &["rlv2", "run", "passedZones"])
             .unwrap_or(0).saturating_add(i64::from(success == 1)).clamp(0, 7)
+    } else if theme == "rogue_5" && mode == "NORMAL" {
+        jiyuan_passed_with_sky_return(state, pkg, current, brief, success)
+            .unwrap_or(legacy_tier).clamp(0, 7)
     } else {
-        (cnt_zone - if success == 1 { 0 } else { 1 }).clamp(0, 7)
+        legacy_tier.clamp(0, 7)
     } as usize;
     let table = if theme == "rogue_6" {
         ZONE_SCORES_ROGUE6
