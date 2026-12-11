@@ -21,7 +21,9 @@ mod elapsed;
 mod hire;
 pub use elapsed::{advance_building, building_clock, fast_forward_work, next_skill_boundary};
 pub(crate) use elapsed::project_labor_speed;
-pub(crate) use hire::{hire_stock_full, refresh_hire_timeline};
+pub(crate) use hire::{
+    enable_hire_tired_work, hire_stock_full, hire_tired_work_enabled, refresh_hire_timeline,
+};
 pub use hire::{enable_hire_idle_mood, hire_idle_mood_enabled};
 
 /// 默认充能恢复间隔（秒/点）；内容包缺表时使用（官方建筑表 360）。

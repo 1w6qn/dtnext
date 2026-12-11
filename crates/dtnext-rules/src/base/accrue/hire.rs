@@ -10,6 +10,7 @@ const ROOM: &str = "HIRE";
 // 办公室机制：基准 12 小时一次，100 点/秒。ResSpeed 只改变推进速度。
 const CONTACT_POINTS: i64 = 12 * 3600 * 100;
 const IDLE_MOOD: &[&str] = &["building", "hireIdleMoodSince"];
+const TIRED_WORK: &[&str] = &["building", "hireTiredWorkSince"];
 
 pub fn hire_idle_mood_enabled(state: &mut PlayerState) -> bool {
     ext_get_i64(state, IDLE_MOOD).is_some()
@@ -17,6 +18,15 @@ pub fn hire_idle_mood_enabled(state: &mut PlayerState) -> bool {
 
 pub fn enable_hire_idle_mood(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
     ext_set_i64(state, IDLE_MOOD, now)?;
+    Ok(())
+}
+
+pub(crate) fn hire_tired_work_enabled(state: &mut PlayerState) -> bool {
+    ext_get_i64(state, TIRED_WORK).is_some()
+}
+
+pub(crate) fn enable_hire_tired_work(state: &mut PlayerState, now: i64) -> Result<(), RuleError> {
+    ext_set_i64(state, TIRED_WORK, now)?;
     Ok(())
 }
 
@@ -76,6 +86,7 @@ fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Con
     let base_speed = phase.i64("ResSpeed").filter(|speed| *speed > 0)?;
     let cap = phase.i64("RefreshTimes").filter(|cap| *cap > 0)?;
     let room = state.get(&["building", "rooms", ROOM, slot])?;
+    let tired_work = hire_tired_work_enabled(state);
     let staffed = room["state"].as_i64() == Some(1)
         && state
             .get(&["building", "roomSlots", slot, "charInstIds"])
@@ -85,11 +96,12 @@ fn contact(state: &mut PlayerState, package: &Package, slot: &str) -> Option<Con
             .flatten()
             .filter_map(Value::as_i64)
             .any(|inst| {
+                // 涣散只影响本人的效率加成，不会让已进驻工位停工。
                 inst > 0
-                    && state
-                        .get_f64(&["building", "chars", &inst.to_string(), "ap"])
-                        .unwrap_or(1.0)
-                        > 0.0
+                    && (tired_work
+                        || state.get_f64(&["building", "chars", &inst.to_string(), "ap"])
+                            .unwrap_or(1.0)
+                            > 0.0)
             });
     let bonus = room["buff"]["speed"].as_f64().unwrap_or(0.0);
     let speed = if staffed {
