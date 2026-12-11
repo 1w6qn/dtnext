@@ -146,17 +146,33 @@ fn day_summary(day: i64, source: Option<&Map<String, Value>>) -> Map<String, Val
 /// 125 = 5000/(50-10)。金额/上限/氛围上限读包，在整数域换算避免浮点重放差异。
 /// CreditComfortFactor 的省略零值是旧客户端字段，不能代替已核对的现行公式。
 pub fn dorm_credit(state: &mut PlayerState, constants: &SocialCreditConstants) -> i64 {
+    dorm_credit_with_package(state, constants, None)
+}
+
+fn dorm_credit_with_package(
+    state: &mut PlayerState,
+    constants: &SocialCreditConstants,
+    package: Option<&Package>,
+) -> i64 {
     if constants.comfort_limit <= 0 || constants.credit_ceiling < constants.credit_guaranteed {
         return 0;
     }
     let Some(Value::Object(rooms)) = state.get(&["building", "rooms", "DORMITORY"]) else {
         return 0;
     };
-    rooms.values().fold(0i64, |total, room| {
+    rooms.iter().fold(0i64, |total, (slot, room)| {
         let Some(room) = room.as_object() else {
             return total;
         };
-        let comfort = integer(room, "comfort").min(constants.comfort_limit);
+        if package.is_some() && crate::diy::completed_dorm_level(state, slot) == Some(0) {
+            return total;
+        }
+        let comfort = if package.is_some() {
+            crate::diy::effective_dorm_comfort(state, package, slot)
+        } else {
+            integer(room, "comfort")
+        }
+        .min(constants.comfort_limit);
         let bonus = i128::from(comfort)
             * i128::from(constants.credit_ceiling - constants.credit_guaranteed)
             / i128::from(constants.comfort_limit);
@@ -206,7 +222,7 @@ pub fn refresh_daily(
     } else {
         0
     };
-    out.comfort_amount = dorm_credit(state, &constants);
+    out.comfort_amount = dorm_credit_with_package(state, &constants, Some(package));
     let mut reward = state
         .get(&["social", "yesterdayReward"])
         .and_then(|value| value.as_object().cloned())

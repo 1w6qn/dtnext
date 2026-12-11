@@ -763,8 +763,9 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
+        let furniture = self.resources.furniture.clone();
         self.commit_user_request_checked(uid, now, OP_UPGRADE_ROOM, |player, package| {
-            player.upgrade_room_response(now, room_slot_id, target_level, package).map_err(ShardError::from)
+            player.upgrade_room_response(now, room_slot_id, target_level, package, &furniture).map_err(ShardError::from)
         })
     }
 
@@ -776,15 +777,17 @@ impl ShardWorker {
         room_slot_id: &str,
         target_level: i64,
     ) -> ShardResult {
+        let furniture = self.resources.furniture.clone();
         self.commit_user_request_checked(uid, now, OP_COMPLETE_UPGRADE_ROOM, |player, package| {
-            player.complete_upgrade_room_response(now, room_slot_id, target_level, package).map_err(ShardError::from)
+            player.complete_upgrade_room_response(now, room_slot_id, target_level, package, &furniture).map_err(ShardError::from)
         })
     }
 
     /// 模块 #2：/building/degradeRoom（先写 WAL，再降级，响应带 delta）。
     fn degrade_room(&mut self, uid: &str, now: i64, room_slot_id: &str, target_level: Option<i64>) -> ShardResult {
+        let furniture = self.resources.furniture.clone();
         self.commit_user_request_checked(uid, now, OP_DEGRADE_ROOM, |player, package| {
-            player.degrade_room_response(now, room_slot_id, target_level, package)
+            player.degrade_room_response(now, room_slot_id, target_level, package, &furniture)
         })
     }
 

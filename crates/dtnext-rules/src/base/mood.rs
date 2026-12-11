@@ -901,6 +901,14 @@ fn room_staffing(state: &mut PlayerState, slot_id: &str) -> (String, i64, Vec<i6
     let level = state
         .get_i64(&["building", "roomSlots", slot_id, "level"])
         .unwrap_or(1);
+    let level = if room_type == "DORMITORY" {
+        crate::diy::completed_dorm_level(state, slot_id).unwrap_or(level)
+    } else {
+        level
+    };
+    if room_type == "DORMITORY" && level == 0 {
+        return (room_type, level, Vec::new());
+    }
     let members = state
         .get(&["building", "roomSlots", slot_id, "charInstIds"])
         .and_then(|value| value.as_array().cloned())
@@ -1714,15 +1722,9 @@ fn recompute_char_scales_inner(
                         }
                     }),
                     "DORMITORY" => {
-                        let comfort = state
-                            .get_f64(&[
-                                "building",
-                                "rooms",
-                                "DORMITORY",
-                                slot_id.as_str(),
-                                "comfort",
-                            ])
-                            .unwrap_or(0.0);
+                        let comfort = crate::diy::effective_dorm_comfort(
+                            state, Some(package), slot_id,
+                        ) as f64;
                         let excluded = dorm_info
                             .get(slot_id)
                             .map(|dorm| dorm.exclude_other.contains(&inst))
