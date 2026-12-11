@@ -28,7 +28,6 @@ mod settlement;
 pub mod cooperative;
 
 const ROOT: [&str; 3] = ["dnExt", "autochess", "runs"];
-const REGULATION_SOLO_PROTECT_SECONDS: i64 = 20;
 const ECONOMY_ACTIONS: &[&str] = &[
     "shopRefresh",
     "shopBuy",
@@ -461,6 +460,29 @@ pub struct RunIdentity {
     pub battle_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SoloReloadPolicy {
+    // The package's named version resolves the scope; this is a duration, not an epoch.
+    reload_seconds: std::num::NonZeroU32,
+    source: String,
+}
+
+fn regulation_solo_reload_seconds(package: &Package, version: &str) -> Result<i64, RuleError> {
+    const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-reload.json");
+    let policies = package.cached_projection(|| {
+        let bytes = package.rule_data("stronghold-solo-reload").unwrap_or(AUDITED);
+        dtnext_json::from_slice::<BTreeMap<String, SoloReloadPolicy>>(bytes)
+            .map_err(|err| RuleError::internal(format!("invalid Stronghold solo reload rule: {err}")))
+    });
+    let policy = policies.as_ref().as_ref().map_err(Clone::clone)?
+        .get(version)
+        .filter(|policy| !policy.source.trim().is_empty())
+        .ok_or_else(|| RuleError::internal("missing audited Stronghold solo reload rule"))?;
+    Ok(i64::from(policy.reload_seconds.get()))
+}
+
+
 pub fn create_team(
     state: &mut PlayerState,
     package: &Package,
@@ -522,13 +544,21 @@ pub fn create_team(
         // AutoChessServiceCommonResultType::TOO_FAST; the client displays protectTs.
         return Ok(json!({"result": 1, "team": empty_team()}));
     }
+    // An existing absolute deadline has already been checked above. Only a new room
+    // computes a deadline with the current package policy; reloads never rebase it.
+    let protect = protect.map(|path| -> Result<_, RuleError> {
+        let seconds = regulation_solo_reload_seconds(package, version)?;
+        let deadline = now.checked_add(seconds)
+            .ok_or_else(|| RuleError::internal("Stronghold solo reload deadline overflow"))?;
+        Ok((path, deadline))
+    }).transpose()?;
     let run = compose_run(
         state, package, data, uid, now, activity, version, season, config, args, identity, false,
     )?;
     season::set_team(state, activity, run.team_info())?;
     run.save(state)?;
-    if let Some(path) = protect {
-        state.set_value(&path, json!(now.saturating_add(REGULATION_SOLO_PROTECT_SECONDS)))?;
+    if let Some((path, deadline)) = protect {
+        state.set_value(&path, json!(deadline))?;
     }
     Ok(json!({"result": 0, "team": run.team_info()}))
 }
