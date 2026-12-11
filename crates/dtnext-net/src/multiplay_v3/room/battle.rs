@@ -194,7 +194,10 @@ impl Scene {
             return None;
         }
         seat.send(wire::scene_join(self, uid, now).ok()?).ok()?;
-        self.players.get_mut(uid)?.seat = Some(seat);
+        let replacing = self.players.get_mut(uid)?.seat.replace(seat).is_some();
+        if replacing {
+            self.cancel_pause_request();
+        }
         if let Some((_, end, reason)) = self.closed {
             let player = self.players.get(uid)?;
             if reason != 0 {
@@ -209,6 +212,10 @@ impl Scene {
                     ))
                     .ok()?;
             }
+        } else if !self.verify2 && self.started.is_some() && self.next_step.is_none() && !self.paused
+        {
+            // First battle seat back after a total disconnect: don't catch up offline time.
+            self.next_step = Some(Instant::now() + Duration::from_millis(u64::from(STEP_MS)));
         }
         self.broadcast(wire::uid_number(216, uid, 0).ok()?);
         Some(())
@@ -280,6 +287,19 @@ impl Scene {
                 if let Ok(frame) = wire::uid_number(216, uid, 2) {
                     self.broadcast(frame);
                 }
+                self.cancel_pause_request();
+                if !self.verify2 && self.players.values().all(|player| player.seat.is_none()) {
+                    // Automatic suspension affects stepping, not the manual pause or deadline.
+                    self.next_step = None;
+                }
+            }
+        }
+    }
+
+    fn cancel_pause_request(&mut self) {
+        if let Some(requester) = self.pause.take() {
+            if let Ok(frame) = wire::uid_number(212, &requester, 3) {
+                self.broadcast(frame);
             }
         }
     }
@@ -292,6 +312,7 @@ impl Scene {
 
     fn close(&mut self, reason: u8, now: i64) {
         self.closed = Some((Instant::now(), now, reason));
+        self.pause = None;
         self.history.clear();
         self.checksums.clear();
         for player in self.players.values_mut() {
@@ -457,6 +478,13 @@ impl Scene {
     }
 
     fn pause(&mut self, uid: &str, action: i8) -> io::Result<()> {
+        // A fresh request cannot stand in for consent from an absent seat.
+        // Resuming an already confirmed pause still does not need a partner.
+        if action == 1
+            && (self.players.len() != 2 || self.players.values().any(|player| player.seat.is_none()))
+        {
+            return Ok(());
+        }
         match action {
             1 if !self.paused && self.pause.is_some() && self.pause.as_deref() != Some(uid) => {
                 self.paused = true;
