@@ -59,6 +59,8 @@ pub enum AssignReject {
     OverCapacity { assigned: i64, capacity: i64 },
     /// 干员已有在训或待领取的计划，不能移出该训练位。
     TrainingLocked { inst_id: i64 },
+    /// 新入训练位的干员不在本级专精候选中。
+    TraineeNotEligible { inst_id: i64 },
 }
 
 fn validate_assignment(
@@ -95,6 +97,17 @@ fn validate_assignment(
         };
         if assigned > capacity {
             return Some(AssignReject::OverCapacity { assigned, capacity });
+        }
+        if room_type == TRAINING_ROOM {
+            // 席位 0 是助教，席位 1 才是学员。只验证新进学员，不能因旧档
+            // 已在席或刚升满而阻止调整助教或撤出学员。
+            let old_trainee = slot["charInstIds"].get(1).and_then(Value::as_i64);
+            if let Some(inst_id) = ids.get(1).copied().filter(|id| *id > 0 && Some(*id) != old_trainee)
+            {
+                if !crate::specialization::can_select_trainee(state, package, inst_id, level) {
+                    return Some(AssignReject::TraineeNotEligible { inst_id });
+                }
+            }
         }
     }
     None
