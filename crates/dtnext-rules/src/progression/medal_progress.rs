@@ -3367,6 +3367,7 @@ fn settle_collection_defs(
 enum MedalScope<'a> {
     All,
     StoryGroup(&'a str),
+    RecalRuneStage { season: &'a str, stage: &'a str },
     CounterTemplate(&'a str),
     CrisisV1(&'a str),
     CrisisV2(&'a str),
@@ -3405,6 +3406,7 @@ impl MedalScope<'_> {
         !matches!(
             self,
             Self::StoryGroup(_)
+                | Self::RecalRuneStage { .. }
                 | Self::Ids(_)
                 | Self::ArkOdc(_)
                 | Self::Newspaper(_)
@@ -3434,6 +3436,11 @@ impl MedalScope<'_> {
             Self::StoryGroup(group) => {
                 def.template == "UnlockStoryGroup"
                     && def.params.first().map(String::as_str) == Some(group)
+            }
+            Self::RecalRuneStage { season, stage } => {
+                def.template == "RecalRuneStageScoreSome"
+                    && def.params.first().map(String::as_str) == Some(season)
+                    && def.params.get(1).map(String::as_str) == Some(stage)
             }
             Self::Ids(ids) => ids.contains(&def.id.as_str()),
             Self::ArkOdc(topic) => {
@@ -3619,6 +3626,16 @@ pub(crate) fn settle_multiplay_v3_medals(
     Ok(())
 }
 
+pub(crate) fn settle_recal_rune_stage_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    season: &str,
+    stage: &str,
+) -> Result<(), RuleError> {
+    refresh_medals_inner(state, pkg, now, MedalScope::RecalRuneStage { season, stage })?;
+    Ok(())
+}
 pub fn refresh_medals(
     state: &mut PlayerState,
     pkg: &Package,
