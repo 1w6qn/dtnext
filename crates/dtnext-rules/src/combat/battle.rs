@@ -64,9 +64,7 @@ use crate::{GrantedItem, RuleError};
 pub(crate) mod activity;
 pub mod continuous;
 
-// 2025-08-02 16:00 UTC+8，夏活更新：演习不扣票，常规作战失败/放弃全退理智。
-// 最新数据包仍保留旧 PracticeTicketCost；历史演习仍使用当时的表值。
-const FREE_PRACTICE_AND_FULL_REFUND_SINCE: i64 = 1_754_121_600;
+mod policy;
 pub mod drop_patterns;
 pub mod report;
 
@@ -1244,6 +1242,7 @@ fn apply_start(
     state: &mut PlayerState,
     writes: &StartWrites<'_>,
     ap_debit: i64,
+    settlement_policy: Option<policy::Settlement>,
 ) -> Result<(), RuleError> {
     if writes.escort_task.is_none() {
         let mut entry = state.dungeon_stage_entry_with_defaults(writes.stage_id);
@@ -1280,6 +1279,7 @@ fn apply_start(
             "assistFriend": writes.assist_friend,
             "isReplay": if writes.is_replay { 1 } else { 0 },
             "ts": writes.ts,
+            "historicalRules": settlement_policy,
             "settled": 0,
         }),
     )?;
@@ -1640,7 +1640,8 @@ fn battle_start_checked(
             }
         }
     }
-    let practice_cost = if now >= FREE_PRACTICE_AND_FULL_REFUND_SINCE {
+    let effective_policy = policy::at_start(package, now)?;
+    let practice_cost = if effective_policy.free_practice {
         0
     } else {
         stage.practice_ticket_cost.max(0)
@@ -1677,7 +1678,7 @@ fn battle_start_checked(
     if ap_charged > 0 && crate::item::current_ap(state, now) < stage.ap_cost {
         return Ok(rejected);
     }
-    let full_refund = now >= FREE_PRACTICE_AND_FULL_REFUND_SINCE && !stage.is_campaign() && !is_interlock;
+    let full_refund = effective_policy.settlement.full_failure_refund && !stage.is_campaign() && !is_interlock;
     let mut ap_fail_return = stage.ap_fail_return;
     if full_refund || no_cost || full_first_fail_refund || (in_year5_chapter && in_ap_protect_period) {
         ap_fail_return = stage.ap_cost;
@@ -1734,6 +1735,7 @@ fn battle_start_checked(
             escort_task: escort_task.as_deref(),
         },
         if deferred_ap { 0 } else { ap_debit },
+        Some(effective_policy.settlement),
     )?;
     if ap_mode == ApMode::Sequential && no_cost {
         state.set_dungeon_stage(&stage.stage_id, DungeonStageField::NoCostCount, 0)?;
@@ -1812,6 +1814,7 @@ pub fn battle_start_replay(
             escort_task: None,
         },
         ap_charged,
+        None,
     )?;
     // 任务事件：消耗理智（与 live 开战同口径）。
     if let Some(package) = package {
@@ -1958,6 +1961,7 @@ fn battle_finish_checked(
     let crystal_arrow_battle = act32side::stage_belongs(&stage_id);
     let arkodc_battle = crate::arkodc::standard_stage(&stage_id);
     let started_at = pending.get("ts").and_then(Value::as_i64).unwrap_or(now);
+    let settlement_policy = policy::for_settlement(package, &pending, started_at)?;
     let act9d0_retro = pending["act9d0Retro"].as_bool() == Some(true);
     let default_battle = !act9d0_retro
         && crate::default_activity::stage_open(package, &stage_id, started_at) == Some(true);
@@ -2266,7 +2270,7 @@ fn battle_finish_checked(
         } else {
             stage.ap_fail_return
         };
-        if started_at >= FREE_PRACTICE_AND_FULL_REFUND_SINCE && !continuous && interlock.is_none() {
+        if settlement_policy.full_failure_refund && !continuous && interlock.is_none() {
             refund = ap_charged;
         }
         let mut enemy_keys: Vec<Value> = report
@@ -2808,8 +2812,7 @@ fn battle_finish_checked(
     }
     // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。
     // 这里含代理指挥+的实际轮数和剿灭的阶梯退款；全权代理不经过本结算。
-    const NET_AP_FAVOR_SINCE: i64 = 1_764_907_200; // 2025-12-05 12:00 CST
-    outcome.favor_gain = if started_at >= NET_AP_FAVOR_SINCE {
+    outcome.favor_gain = if settlement_policy.net_ap_favor {
         total_won_ap.saturating_sub(outcome.ap_fail_return)
     } else if let Some((_, gain)) = &campaign_gain {
         gain.favor
