@@ -10133,7 +10133,7 @@ pub mod request {
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutoChessChooseSkinVoiceRequest {
         pub skin_id: String,
-        pub voice_lan: i64,
+        pub voice_lan: String,
     }
 
     impl AutoChessChooseSkinVoiceRequest {
@@ -10143,7 +10143,7 @@ pub mod request {
             let body = Body::parse(bytes, Self::BODY_MODE)?;
             Ok(Self {
                 skin_id: body.required_string(&["skinId"])?,
-                voice_lan: body.required_i64(&["voiceLan"])?,
+                voice_lan: body.required_string_or_integer(&["voiceLan"])?,
             })
         }
     }
