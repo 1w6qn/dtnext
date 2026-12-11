@@ -117,7 +117,7 @@ fn advance_interval(
         if crate::intimacy::favor_bubbles_enabled(state) {
             crate::intimacy::accrue_favor_bubbles(state, package, now)?;
         } else {
-            accrue_favor(state, constants, now)?;
+            accrue_favor(state, constants, package, now)?;
         }
     }
     if let Some(package) = package {

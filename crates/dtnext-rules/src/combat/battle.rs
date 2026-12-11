@@ -429,10 +429,11 @@ fn apply_battle_favor(
     mainline_bp: Option<&crate::mainline_bp::BattleBonus>,
     main_buff: Option<&crate::mission::main_buff::FavorBonus>,
     mainss_favored: &[&str],
-) {
+) -> Result<(), RuleError> {
     if gain <= 0 {
-        return;
+        return Ok(());
     }
+    let cap = package.map(crate::intimacy::load_max_favor);
     let has_event_bonus = crate::act11d0::stage_belongs(stage)
         || crate::act19side::stage_belongs(stage)
         || act20side::stage_belongs(stage)
@@ -515,8 +516,9 @@ fn apply_battle_favor(
                 points *= 1.0 + percent as f64 / 100.0;
             }
         }
-        state.add_favor_point(&inst, points);
+        crate::progression::favor::add_points(state, package, &inst, points, cap)?;
     }
+    Ok(())
 }
 
 /// 本次行动使用的六星词条：优先读开战凭证（客户端 `extra.sixStar.tags`），
@@ -2804,13 +2806,20 @@ fn battle_finish_checked(
     if activity_battle.is_some() {
         crate::medal_progress::settle_dossoles_medals(state, package, now)?;
     }
-    // 出战干员信赖：3 星按 CompleteFavor，普通通关按 PassFavor（缺省 ApCost）。
-    outcome.favor_gain = match victory_state {
-        COMPLETE_STATE => stage.complete_favor.max(0),
-        2 => stage.pass_favor.max(0),
-        _ => 0,
-    }.saturating_mul(runs);
-    if let Some((_, gain)) = &campaign_gain { outcome.favor_gain = gain.favor; }
+    // 「未许之地」起，信赖按净消耗理智发放，不再按通关星级选静态配置。
+    // 这里含代理指挥+的实际轮数和剿灭的阶梯退款；全权代理不经过本结算。
+    const NET_AP_FAVOR_SINCE: i64 = 1_764_907_200; // 2025-12-05 12:00 CST
+    outcome.favor_gain = if started_at >= NET_AP_FAVOR_SINCE {
+        total_won_ap.saturating_sub(outcome.ap_fail_return)
+    } else if let Some((_, gain)) = &campaign_gain {
+        gain.favor
+    } else {
+        match victory_state {
+            COMPLETE_STATE => stage.complete_favor.max(0),
+            2 => stage.pass_favor.max(0),
+            _ => 0,
+        }.saturating_mul(runs)
+    };
     let obsidian_favor_bonus: Vec<_> = if let Some(entry) = obsidian_entry.filter(|_| outcome.favor_gain > 0) {
         squad_inst_ids(&squad)
             .into_iter()
@@ -2864,7 +2873,7 @@ fn battle_finish_checked(
         combined_boost.as_slice()
     };
     if let Some(deep_sea) = &activities.deep_sea {
-        deep_sea.apply_favor(state, &squad, outcome.favor_gain);
+        deep_sea.apply_favor(state, package, &squad, outcome.favor_gain)?;
     } else {
         let mainss_favored = crate::mainss::favored(package, &stage, started_at);
         outcome.mainss |= !mainss_favored.is_empty();
@@ -2873,7 +2882,7 @@ fn battle_finish_checked(
             &obsidian_favor_bonus, boosted_chars, mainline_bp.active.then_some(&mainline_bp),
             main_buff.as_ref(),
             mainss_favored,
-        );
+        )?;
     }
     // 剿灭关：击杀数计入每周合成玉进度并按上限发放 4003。
     if let Some((kind, _)) = campaign_gain {

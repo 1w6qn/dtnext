@@ -284,6 +284,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let outcome = dtnext_rules::intimacy::consume_intimacy(
             &mut self.player,
+            self.package.as_deref(),
             char_inst_id,
             basic_favor_per_day,
         )
@@ -311,7 +312,7 @@ impl PlayerWorker {
     /// 模块 #2：/building/gainAllIntimacy。
     pub(crate) fn gain_all_intimacy_response(&mut self, now: i64, basic_favor_per_day: i64) -> ShardResult {
         let outcome =
-            dtnext_rules::intimacy::consume_all_intimacy(&mut self.player, basic_favor_per_day)
+            dtnext_rules::intimacy::consume_all_intimacy(&mut self.player, self.package.as_deref(), basic_favor_per_day)
                 .map_err(anyhow_to_shard)?;
         if let Some(package) = self.package.clone() {
             dtnext_rules::mission_on_gain_intimacy(
@@ -353,6 +354,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let outcome = dtnext_rules::intimacy::consume_assist_intimacy_for(
             &mut self.player,
+            self.package.as_deref(),
             char_inst_id,
             max_favor,
         )
@@ -382,6 +384,7 @@ impl PlayerWorker {
     ) -> ShardResult {
         let outcome = dtnext_rules::intimacy::consume_private_dorm_intimacy(
             &mut self.player,
+            self.package.as_deref(),
             char_inst_id,
             max_favor,
         )

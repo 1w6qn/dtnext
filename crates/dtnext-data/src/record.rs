@@ -374,6 +374,23 @@ impl<'a> List<'a> {
         })
     }
 
+    /// 从索引指向的 FlatBuffer 字符串向量起点建立只读视图。
+    pub(crate) fn from_string_vector(
+        buf: &'a [u8], vec_pos: usize, schema: &'a Schema,
+    ) -> Option<Self> {
+        let len = u32le(buf, vec_pos)? as usize;
+        let start = vec_pos.checked_add(4)?;
+        if start.checked_add(len.checked_mul(4)?)? > buf.len() {
+            return None;
+        }
+        Some(Self {
+            source: ListSource::FlatBuffer { buf, start, len },
+            kind: Kind::VecStr,
+            class: None,
+            schema,
+        })
+    }
+
     pub fn len(&self) -> usize {
         match self.source {
             ListSource::FlatBuffer { len, .. } => len,

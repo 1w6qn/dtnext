@@ -253,6 +253,19 @@ impl Package {
         List::from_vector(buf, offset, class, &self.schema)
     }
 
+    /// 按有索引的「字典值是字符串列表」容器读数据。
+    pub fn record_string_list(&self, table: &str, field: &str, key: &str) -> Option<List<'_>> {
+        let table = self.table(table)?;
+        if table.decode != "fbo"
+            || table.containers.get(field)?.value_type != "dict__string__list_string"
+        {
+            return None;
+        }
+        let offset = table.indexes.get(field)?.find(key.as_bytes())? as usize;
+        let buf: &[u8] = table.fbo.as_ref()?.as_ref();
+        List::from_string_vector(buf, offset, &self.schema)
+    }
+
     /// 枚举某容器的主键。基础键沿索引顺序，自定义键按字典序追加。
     ///
     /// 用于需要遍历容器而非按主键取单条的场景（如按名称建 `character_table.Characters` 索引）。

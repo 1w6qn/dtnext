@@ -1355,10 +1355,9 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     };
     let mut matched = 0;
     for char in map.values() {
-        let point = char
-            .get("favorPoint")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
+        let point = super::favor::whole_points(
+            char.get("favorPoint").and_then(serde_json::Value::as_f64).unwrap_or(0.0),
+        );
         if super::favor::percent(pkg, point) >= need {
             matched += 1;
         }

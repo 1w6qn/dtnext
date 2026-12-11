@@ -123,7 +123,7 @@ pub(crate) fn settle_assist_change(
     }
     let targets = favor_targets(player);
     let new_target = incoming > 0 && !targets.contains(&incoming);
-    accrue_favor_for(player, constants, ts, targets, true)?;
+    accrue_favor_for(player, constants, package, ts, targets, true)?;
     if new_target {
         let inst = incoming.to_string();
         let path = ["building", "favor", inst.as_str()];
@@ -137,19 +137,21 @@ pub(crate) fn settle_assist_change(
 }
 
 /// 在岗与副手按时长累积；未发生新版换人的历史档保留原时间戳行为。
-fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, ts: i64) -> Result<usize> {
+fn accrue_favor(player: &mut PlayerState, constants: &BuildingConstants, package: Option<&Package>, ts: i64) -> Result<usize> {
     let targets = favor_targets(player);
     let forward_only = crate::ext::ext_get_i64(player, ASSIST_FAVOR_CHANGED_AT).is_some();
-    accrue_favor_for(player, constants, ts, targets, forward_only)
+    accrue_favor_for(player, constants, package, ts, targets, forward_only)
 }
 
 fn accrue_favor_for(
     player: &mut PlayerState,
     constants: &BuildingConstants,
+    package: Option<&Package>,
     ts: i64,
     targets: Vec<i64>,
     forward_only: bool,
 ) -> Result<usize> {
+    let cap = package.map(crate::intimacy::load_max_favor);
     let per_day = constants.basic_favor_per_day.max(0) as f64;
     let per_sec = (per_day / 24.0).max(1.0) / 3600.0;
     let ts_f = ts as f64;
@@ -177,7 +179,7 @@ fn accrue_favor_for(
             continue;
         }
         // 累加 troop.chars / troop.charGroup 的 favorPoint；不在 troop.chars 则跳过。
-        if !player.add_favor_point(inst_str, gain) {
+        if crate::progression::favor::add_points(player, package, inst_str, gain, cap)?.is_none() {
             continue;
         }
         updated += 1;

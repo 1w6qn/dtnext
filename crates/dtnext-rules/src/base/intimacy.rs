@@ -327,20 +327,22 @@ pub fn confirm_private_dorm_intimacy(
 /// 消费一名干员的 normal 气泡；不影响同一干员的 assist/private。
 pub fn consume_intimacy(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_inst_id: i64,
     max_favor: i64,
 ) -> Result<IntimacyOutcome> {
-    consume_bubble(state, char_inst_id, "normal", max_favor)
+    consume_bubble(state, package, char_inst_id, "normal", max_favor)
 }
 
 /// 消费指定干员的 assist 气泡；保留其他干员与同一干员的其他气泡。
 pub fn consume_assist_intimacy_for(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_inst_id: i64,
     max_favor: i64,
 ) -> Result<AssistIntimacyOutcome> {
     let mut out = AssistIntimacyOutcome::default();
-    let result = consume_bubble(state, char_inst_id, "assist", max_favor)?;
+    let result = consume_bubble(state, package, char_inst_id, "assist", max_favor)?;
     if result.applied {
         out.assist = 1;
         out.reached_cap = result.assist_reached_cap;
@@ -356,7 +358,7 @@ pub fn consume_assist_intimacy(
 ) -> Result<AssistIntimacyOutcome> {
     let mut out = AssistIntimacyOutcome::default();
     for inst_id in building_inst_ids(state) {
-        if consume_bubble(state, inst_id, "assist", max_favor)?.applied {
+        if consume_bubble(state, None, inst_id, "assist", max_favor)?.applied {
             out.assist += 1;
         }
     }
@@ -366,21 +368,22 @@ pub fn consume_assist_intimacy(
 /// 消费全部三类气泡；按各类实际消费数量构造客户端响应。
 pub fn consume_all_intimacy(
     state: &mut PlayerState,
+    package: Option<&Package>,
     max_favor: i64,
 ) -> Result<AllIntimacyOutcome> {
     let mut out = AllIntimacyOutcome::default();
     for inst_id in building_inst_ids(state) {
-        if consume_bubble(state, inst_id, "normal", max_favor)?.applied {
+        if consume_bubble(state, package, inst_id, "normal", max_favor)?.applied {
             out.normal += 1;
         }
-        let assist = consume_bubble(state, inst_id, "assist", max_favor)?;
+        let assist = consume_bubble(state, package, inst_id, "assist", max_favor)?;
         if assist.applied {
             out.assist += 1;
             if assist.assist_reached_cap {
                 out.full_favor_assists.push(inst_id);
             }
         }
-        if consume_private_dorm_intimacy(state, inst_id, max_favor)?.applied {
+        if consume_private_dorm_intimacy(state, package, inst_id, max_favor)?.applied {
             out.private_related += 1;
         }
     }
@@ -390,13 +393,14 @@ pub fn consume_all_intimacy(
 /// 消费私人宿舍气泡；有干员但没有私人宿舍 owner 关联时不发放也不清气泡。
 pub fn consume_private_dorm_intimacy(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_inst_id: i64,
     max_favor: i64,
 ) -> Result<IntimacyOutcome> {
     if !private_dorm_owner(state, char_inst_id) {
         return Ok(empty_intimacy(char_inst_id));
     }
-    consume_bubble(state, char_inst_id, "private", max_favor)
+    consume_bubble(state, package, char_inst_id, "private", max_favor)
 }
 
 /// 仅枚举真实基建干员，按实例数字排序，保证批量消费和 WAL 重放顺序确定。
@@ -626,7 +630,7 @@ fn dorm_comfort_by_floor(state: &mut PlayerState, package: &Package) -> HashMap<
 }
 
 /// 宿舍槽位 → 地下楼层序号（B1=0 … B4=3），取自内容包 `building_data.Layouts` 的唯一布局。
-fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
+pub(crate) fn layout_dorm_storey_rank(package: &Package) -> HashMap<String, i64> {
     let mut ranks = HashMap::new();
     let Some(layout_id) = package.keys("building_data", "Layouts").and_then(|mut keys| {
         keys.sort_unstable();
@@ -689,6 +693,7 @@ fn empty_intimacy(char_inst_id: i64) -> IntimacyOutcome {
 /// 官服差分确认 add 直接为 favorPoint 增量，不按领取次数推导奖励。
 fn consume_bubble(
     state: &mut PlayerState,
+    package: Option<&Package>,
     char_inst_id: i64,
     kind: &str,
     max_favor: i64,
@@ -720,25 +725,13 @@ fn consume_bubble(
             return Ok(empty);
         }
     }
-    let favor = state
-        .get(&["troop", "chars", key.as_str(), "favorPoint"])
-        .and_then(|value| number_f64(&value))
-        .unwrap_or(0.0);
-    let group_favor = state
-        .get(&["troop", "charGroup", char_id.as_str(), "favorPoint"])
-        .and_then(|value| number_f64(&value))
-        .unwrap_or(0.0);
-    // 修复导入档两侧不同步时沿较大值继续，不能把已有超上限信赖压回上限。
-    let base = favor.max(group_favor);
-    let next = base.max((base + add as f64).min(max_favor as f64));
-    state.set_value(
-        &["troop", "chars", key.as_str(), "favorPoint"],
-        number_value(next),
-    )?;
-    state.set_value(
-        &["troop", "charGroup", char_id.as_str(), "favorPoint"],
-        number_value(next),
-    )?;
+    let Some(change) = crate::progression::favor::add_points(
+        state, package, &key, add as f64, Some(max_favor),
+    )? else {
+        return Ok(empty);
+    };
+    let base = change.before;
+    let next = change.after;
     // 官服 gainAllIntimacy_res_1068：消费后 add=-1、ts=0，零点/满信赖也须清除。
     state.set_i64(
         &["building", "chars", key.as_str(), "bubble", kind, "add"],

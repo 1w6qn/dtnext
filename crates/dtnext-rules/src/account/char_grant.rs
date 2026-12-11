@@ -131,6 +131,7 @@ fn create_char(
     changed |= set_char_value(state, char_inst_id, "currentEquip", Value::Null)?;
     changed |= reconcile_skills(state, package, char_inst_id, char_id)?;
     changed |= reconcile_equips(state, char_inst_id, char_id, &infos)?;
+    crate::progression::favor::seed_acquired(state, package, char_id)?;
     Ok(changed)
 }
 

@@ -2652,7 +2652,9 @@ fn evaluate_progress(
             let need = param_num(param, 1, 200);
             let mut hits = 0;
             for entry in &ctx.chars {
-                let point = entry.get("favorPoint").and_then(Value::as_i64).unwrap_or(0);
+                let point = super::favor::whole_points(
+                    entry.get("favorPoint").and_then(Value::as_f64).unwrap_or(0.0),
+                );
                 let percent = match ctx.favor.get(&point) {
                     Some(value) => *value,
                     None => {

@@ -80,15 +80,19 @@ impl<'a> Setup<'a> {
         }
     }
 
-    pub(crate) fn apply_favor(&self, state: &mut PlayerState, squad: &Value, gain: i64) {
+    pub(crate) fn apply_favor(
+        &self, state: &mut PlayerState, package: &Package, squad: &Value, gain: i64,
+    ) -> Result<(), RuleError> {
         if gain <= 0 {
-            return;
+            return Ok(());
         }
+        let cap = Some(crate::intimacy::load_max_favor(package));
         for inst in crate::battle::squad_inst_ids(squad) {
             let inst = inst.to_string();
             let points = battle_favor(state, self.group, &inst, gain);
-            state.add_favor_point(&inst, points);
+            crate::progression::favor::add_points(state, Some(package), &inst, points, cap)?;
         }
+        Ok(())
     }
 
     pub(crate) fn after_grant(
