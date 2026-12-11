@@ -13,9 +13,6 @@ const TABLE: &str = "activity_table";
 const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 
-const FIRST_01_ID: &str = "puzzle_1";
-const FIRST_01_START: i64 = 1_730_433_600;
-
 // #01 原版：用首开截图独立抄录正选格；屏幕向上为行正、向右为列正。
 const FIRST_01_TARGET: &[(i32, i32)] = &[
     (-3, 0),
@@ -28,6 +25,7 @@ const FIRST_01_TARGET: &[(i32, i32)] = &[
 struct FirstPlate {
     id: &'static str,
     directions: usize,
+    expected_sort: Option<i64>,
     zero: &'static [(i32, i32)],
 }
 
@@ -36,33 +34,115 @@ const FIRST_01_PLATES: [FirstPlate; 4] = [
     FirstPlate {
         id: "firework_plate_12",
         directions: 4,
+        expected_sort: None,
         zero: &[(1, -1), (1, 0), (1, 1), (-1, 0), (-2, 0), (-3, 0)],
     },
     FirstPlate {
         id: "firework_plate_13",
         directions: 4,
+        expected_sort: None,
         zero: &[(1, -1), (0, -1), (-1, -1)],
     },
     FirstPlate {
         id: "firework_plate_14",
         directions: 4,
+        expected_sort: None,
         zero: &[(3, 0), (2, -1), (2, 0), (2, 1), (1, 0)],
     },
     FirstPlate {
         id: "firework_plate_15",
         directions: 2,
+        expected_sort: None,
         zero: &[(3, 0), (-3, 0)],
     },
 ];
 
-pub(super) fn is_first_01(activity: &str, puzzle: &str, schedule: &Schedule) -> bool {
-    activity == ORIGINAL
-        && puzzle == FIRST_01_ID
-        && schedule.start == FIRST_01_START
-        && schedule.order == 1
+const FIRST_02_TARGET: &[(i32, i32)] = &[
+    (-3, 0),
+    (-2, 0),
+    (-1, -2), (-1, 1), (-1, 2),
+    (0, -3), (0, -2), (0, 2), (0, 3),
+    (1, -2), (1, 0), (1, 2),
+    (3, 0),
+];
+
+// 2.4.01 首开表的 96 张非工坊样片从 SortId=1 分成 20 个连续组。
+// 19 和其他题有同形件，#02 同时检查方向掩码和组内顺序。
+const FIRST_02_PLATES: [FirstPlate; 4] = [
+    FirstPlate {
+        id: "firework_plate_16",
+        directions: 4,
+        expected_sort: Some(1),
+        zero: &[(3, 0), (1, 0)],
+    },
+    FirstPlate {
+        id: "firework_plate_17",
+        directions: 4,
+        expected_sort: Some(2),
+        zero: &[(3, 0), (-2, 0), (-3, 0)],
+    },
+    FirstPlate {
+        id: "firework_plate_18",
+        directions: 4,
+        expected_sort: Some(3),
+        zero: &[(3, 0), (2, 0), (1, -2), (1, -1)],
+    },
+    FirstPlate {
+        id: "firework_plate_19",
+        directions: 4,
+        expected_sort: Some(4),
+        zero: &[(3, 0), (2, -1), (2, 0), (2, 1)],
+    },
+];
+
+pub(super) struct FirstPuzzleSpec {
+    edition: &'static str,
+    puzzle: &'static str,
+    start: i64,
+    order: usize,
+    target: &'static [(i32, i32)],
+    plates: &'static [FirstPlate],
+    slots: usize,
+    hints: usize,
 }
 
-fn first_01_mask(cells: &[(i32, i32)], turns: usize) -> Option<Mask> {
+static FIRST_PUZZLES: [FirstPuzzleSpec; 2] = [
+    FirstPuzzleSpec {
+        edition: ORIGINAL,
+        puzzle: "puzzle_1",
+        start: 1_730_433_600,
+        order: 1,
+        target: FIRST_01_TARGET,
+        plates: &FIRST_01_PLATES,
+        slots: 6,
+        hints: 3,
+    },
+    FirstPuzzleSpec {
+        edition: ORIGINAL,
+        puzzle: "puzzle_2",
+        start: 1_730_491_200,
+        order: 2,
+        target: FIRST_02_TARGET,
+        plates: &FIRST_02_PLATES,
+        slots: 4,
+        hints: 2,
+    },
+];
+
+pub(super) fn first_puzzle_spec(
+    activity: &str,
+    puzzle: &str,
+    schedule: &Schedule,
+) -> Option<&'static FirstPuzzleSpec> {
+    FIRST_PUZZLES.iter().find(|spec| {
+        spec.edition == activity
+            && spec.puzzle == puzzle
+            && spec.start == schedule.start
+            && spec.order == schedule.order
+    })
+}
+
+fn clockwise_mask(cells: &[(i32, i32)], turns: usize) -> Option<Mask> {
     let mut mask = Mask::default();
     for &(mut row, mut col) in cells {
         for _ in 0..turns {
@@ -221,6 +301,7 @@ pub(super) fn entries(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
 
 struct Plate {
     id: String,
+    sort_id: Option<i64>,
     orientations: Vec<Mask>,
 }
 
@@ -259,6 +340,7 @@ impl Plates {
             }
             all.push(Plate {
                 id: id.to_owned(),
+                sort_id: row.i64("SortId"),
                 orientations,
             });
         }
@@ -269,17 +351,19 @@ impl Plates {
     }
 
     /// 仅重建已有同期画面和样片表共同证实的首开题。
-    pub fn first_01_board(&self) -> Option<Board> {
-        let mut groups = Vec::with_capacity(FIRST_01_PLATES.len());
-        let mut variants = Vec::with_capacity(14);
-        for spec in FIRST_01_PLATES {
-            let plate = self.all.iter().find(|plate| plate.id == spec.id)?;
-            if plate.orientations.len() != spec.directions {
+    pub fn first_puzzle_board(&self, spec: &FirstPuzzleSpec) -> Option<Board> {
+        let mut groups = Vec::with_capacity(spec.plates.len());
+        let mut variants = Vec::with_capacity(spec.plates.iter().map(|p| p.directions).sum());
+        for required in spec.plates {
+            let plate = self.all.iter().find(|plate| plate.id == required.id)?;
+            if plate.orientations.len() != required.directions
+                || required.expected_sort.is_some_and(|sort| plate.sort_id != Some(sort))
+            {
                 return None;
             }
             groups.push(plate.id.clone());
             for (idx, &mask) in plate.orientations.iter().enumerate() {
-                if mask != first_01_mask(spec.zero, idx)? {
+                if mask != clockwise_mask(required.zero, idx)? {
                     return None;
                 }
                 variants.push((
@@ -294,17 +378,21 @@ impl Plates {
         Some(Board {
             groups,
             variants,
-            target: first_01_mask(FIRST_01_TARGET, 0)?,
-            slots: 6,
-            hints: 3,
+            target: clockwise_mask(spec.target, 0)?,
+            slots: spec.slots,
+            hints: spec.hints,
         })
     }
 
-    pub fn board_for(&self, schedule: &Schedule, verified_first_01: bool) -> Result<Board, RuleError> {
-        if verified_first_01 {
-            return self
-                .first_01_board()
-                .ok_or_else(|| RuleError::internal("原版烟花委托 #01 的样片资源不匹配"));
+    pub fn board_for(
+        &self,
+        schedule: &Schedule,
+        verified: Option<&FirstPuzzleSpec>,
+    ) -> Result<Board, RuleError> {
+        if let Some(spec) = verified {
+            return self.first_puzzle_board(spec).ok_or_else(|| {
+                RuleError::internal(format!("原版烟花委托 {} 的样片资源不匹配", spec.puzzle))
+            });
         }
         Ok(self.board(schedule.order))
     }

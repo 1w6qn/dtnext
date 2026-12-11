@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::{
     battle,
-    content::{is_first_01, Activity, Plates, Schedule},
+    content::{first_puzzle_spec, Activity, FirstPuzzleSpec, Plates, Schedule},
     sync_currency, PlateSlot, ACTIVITY_TYPE,
 };
 use crate::RuleError;
@@ -16,7 +16,7 @@ const COMPLETE: i64 = 2;
 const PUZZLES: &str = "fireworkPuzzleDict";
 const STATUS: &str = "puzzleStatus";
 const HINTS: &str = "solutionList";
-const FIRST_01_BOARD_REV: i64 = 1;
+const FIRST_PUZZLE_BOARD_REV: i64 = 1;
 
 fn board_revision_path<'a>(edition: &'a str, puzzle: &'a str) -> [&'a str; 4] {
     ["firework", "commissionBoardRevision", edition, puzzle]
@@ -75,15 +75,16 @@ impl<'a> FireworkProgress<'a> {
                 let status = if open { OPEN } else { LOCKED };
                 // 已存在的题行可能用旧版展示过或发过提示，不能补写新版本。
                 if existing.is_none()
-                    && is_first_01(self.edition, id, schedule)
                     && activity.reward_count == 5
-                    && Plates::load(package)
-                        .is_ok_and(|plates| plates.first_01_board().is_some())
+                    && first_puzzle_spec(self.edition, id, schedule).is_some_and(|spec| {
+                        Plates::load(package)
+                            .is_ok_and(|plates| plates.first_puzzle_board(spec).is_some())
+                    })
                 {
                     crate::ext::ext_set_i64(
                         self.state,
                         &board_revision_path(self.edition, id),
-                        FIRST_01_BOARD_REV,
+                        FIRST_PUZZLE_BOARD_REV,
                     )?;
                 }
                 self.state
@@ -95,10 +96,15 @@ impl<'a> FireworkProgress<'a> {
         Ok(())
     }
 
-    pub fn verified_first_01_board(&mut self, puzzle: &str, schedule: &Schedule) -> bool {
-        is_first_01(self.edition, puzzle, schedule)
-            && crate::ext::ext_get_i64(self.state, &board_revision_path(self.edition, puzzle))
-                == Some(FIRST_01_BOARD_REV)
+    pub fn verified_first_puzzle_spec(
+        &mut self,
+        puzzle: &str,
+        schedule: &Schedule,
+    ) -> Option<&'static FirstPuzzleSpec> {
+        let spec = first_puzzle_spec(self.edition, puzzle, schedule)?;
+        (crate::ext::ext_get_i64(self.state, &board_revision_path(self.edition, puzzle))
+            == Some(FIRST_PUZZLE_BOARD_REV))
+            .then_some(spec)
     }
 
     // 2.7.91 从未完成委托的 solutionList 计算已揭示样片；追加时保留原有样片的扩展字段。
