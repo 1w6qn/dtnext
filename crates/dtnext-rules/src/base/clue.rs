@@ -2208,13 +2208,13 @@ fn purge_expired(room: &mut Value, constants: &ClueConstants, now: i64) -> usize
 /// 线索盒结果。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClueBoxOutcome {
-    /// ownStock + receiveStock 的深拷贝（响应 box 字段）。
+    /// 供接收页使用的候领取线索（响应 box 字段）。
     pub boxed: Vec<Value>,
     /// 本次清理掉的过期线索数。
     pub purged: usize,
 }
 
-/// 获取线索盒（读取前清理过期线索；返回全部线索）。
+/// 获取待领取线索盒；保留既有的过期清理，不搬移任何库存。
 pub fn get_clue_box(
     state: &mut PlayerState,
     constants: &ClueConstants,
@@ -2230,8 +2230,22 @@ pub fn get_clue_box(
     if outcome.purged > 0 {
         refresh_clue_flag(state, &room)?;
     }
-    for key in ["ownStock", "receiveStock"] {
-        outcome.boxed.extend(array_of(&room, key));
+    // 旧档的 receiveStock 仍混合待收和裸记录。只排除明确不待领的条目，
+    // 不能将未分类的有效记录凭来源或数量猜成已收。
+    let placed: std::collections::BTreeSet<&str> = room
+        .get("board")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|board| board.values().filter_map(Value::as_str))
+        .collect();
+    if let Some(receive) = room.get("receiveStock").and_then(Value::as_array) {
+        outcome.boxed.extend(receive.iter().filter(|clue| {
+            let in_use = clue.get("inUse").is_some_and(|flag| {
+                flag.as_i64().is_some_and(|value| value != 0) || flag.as_bool() == Some(true)
+            });
+            !in_use
+                && !clue.get("id").and_then(Value::as_str).is_some_and(|id| placed.contains(id))
+        }).cloned());
     }
     Ok(outcome)
 }
