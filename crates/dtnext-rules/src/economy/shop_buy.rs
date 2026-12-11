@@ -728,16 +728,6 @@ fn buy_store_good(
             )));
         }
     };
-    let mut avail = avail;
-    if kind == ShopListKind::Social && item_ty == crate::credit_shop::CHAR_TYPE {
-        // 干员合同总量由信物数（charPurchase）控制：已达 6 个再买一律拒绝。
-        // 当日 info 只用于展示/幂等，不参与合同限购（否则剩余量会与当日计数叠加误拒）。
-        let bought = crate::credit_shop::purchased_count(state, &item_id);
-        if bought.saturating_add(count) > crate::credit_shop::CONTRACT_MAX {
-            return Ok(BuyOutcome::rejected());
-        }
-        avail = -1;
-    }
     let Some(items) = settle_flat_good(
         state,
         package,
