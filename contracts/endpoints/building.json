@@ -2900,6 +2900,15 @@
           "kind": "json"
         },
         {
+          "name": "additional",
+          "kind": "json"
+        },
+        {
+          "name": "recover_cost",
+          "wire": "recoverCost",
+          "kind": "i64"
+        },
+        {
           "name": "playerDataDelta",
           "kind": "delta"
         }
