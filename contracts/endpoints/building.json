@@ -2006,6 +2006,10 @@
       "encoder": "put_clue_to_the_board_auto",
       "fields": [
         {
+          "name": "count",
+          "kind": "i64"
+        },
+        {
           "name": "playerDataDelta",
           "kind": "delta"
         }
