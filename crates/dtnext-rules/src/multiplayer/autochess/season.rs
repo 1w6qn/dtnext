@@ -534,7 +534,7 @@ impl AccountSquads {
                 return Ok(());
             }
         }
-        let (changed, diy) = chess_pool::sync(state, package, data, activity, version)?;
+        let (changed, diy) = chess_pool::sync_account(state, package, data, activity, version)?;
         *slot = inputs.filter(|_| changed.is_empty() && diy.is_empty()).map(|(chars, squad)| {
             Arc::new(CheckedSquad {
                 package: Arc::downgrade(package),
