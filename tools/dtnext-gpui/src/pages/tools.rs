@@ -44,10 +44,15 @@ impl Desktop {
 
     pub(crate) fn render_maintenance(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.tasks.busy();
+        let source = self.repo.join("Cargo.toml").is_file();
         card(cx, "项目维护",
-            "只从本地缓存构建，不启动或部署服务。日志保存在本次报告目录。",
+            if source {
+                "只从本地缓存构建，不启动或部署服务。日志保存在本次报告目录。"
+            } else {
+                "独立发行包已包含编译好的组件。更新前请停服并备份实例，使用同一版本的完整发行包。"
+            },
         )
-        .child(
+        .when(source, |panel| panel.child(
             div()
                 .flex()
                 .flex_wrap()
@@ -75,7 +80,7 @@ impl Desktop {
                         cx.reveal_path(&this.repo.join("tools/il2cpp-bridge/lua"))
                     }),
                 )),
-        )
+        ))
         .child(self.render_game_source(cx))
         .child(
             button("reveal-game", "打开游戏目录", false, self.game_directory(cx).is_some()).on_click(cx.listener(

@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+-x86_64-(pc-windows-(gnu|msvc)|unknown-linux-gnu)$')][string]$Toolchain
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'archive.ps1')
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if ($IsWindows -and $repo -notmatch '^[D-Zd-z]:[\\/]') { throw 'Windows 发布构建需要非 C 盘工作区。' }
 $target = switch ($Platform) {
@@ -27,13 +28,7 @@ try {
     $dirty = @(git status --porcelain=v1 --untracked-files=all).Count -ne 0
     Assert-Exit 'Check checkout cleanliness'
     if ($env:GITHUB_ACTIONS -ceq 'true' -and $dirty) { throw 'CI checkout is not clean.' }
-    $label = "git-$($commit.Substring(0,12))"
-    if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_REF_TYPE -ceq 'tag') {
-        $label = $env:GITHUB_REF_NAME
-        if ($label -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-            throw 'Release tags must be stable vMAJOR.MINOR.PATCH.'
-        }
-    }
+    $label = Get-ReleaseLabel $commit
     $cargoArgs = @("+$Toolchain")
     $rustc = (& rustc @cargoArgs --version).Trim()
     Assert-Exit 'Read Rust compiler version'

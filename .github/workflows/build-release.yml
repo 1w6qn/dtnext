@@ -84,10 +84,39 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  desktop:
+    name: Assemble Windows desktop
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dtnext-windows-x64-*
+          path: release-parts
+          merge-multiple: true
+      - name: Combine verified Windows packages with the desktop runtime
+        shell: pwsh
+        run: ./scripts/release/desktop.ps1 -Directory release-parts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dtnext-windows-x64-desktop
+          path: |
+            target/release-out/*-windows-x64-desktop.zip
+            target/release-out/*-windows-x64-desktop.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   publish:
     name: Publish version tag
     if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: build
+    needs: [build, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -133,6 +162,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           $names = @(
+            "dtnext-$env:RELEASE_TAG-windows-x64-desktop.zip"
             "dtnext-$env:RELEASE_TAG-windows-x64-core.zip"
             "dtnext-$env:RELEASE_TAG-windows-x64-gpui.zip"
             "dtnext-$env:RELEASE_TAG-linux-x64.tar.gz"
