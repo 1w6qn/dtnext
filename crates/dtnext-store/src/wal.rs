@@ -296,11 +296,66 @@ pub enum AppendDurability {
     Sync,
 }
 
+#[cfg(windows)]
+fn allocation_handle(file: &File) -> Option<File> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        ReOpenFile, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_DATA,
+    };
+
+    // SAFETY: 追加句柄在调用期间有效。对同一文件另取预留权限，不改变写入句柄的追加语义。
+    let raw = unsafe {
+        ReOpenFile(
+            file.as_raw_handle(),
+            FILE_WRITE_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // SAFETY: ReOpenFile 成功返回独立句柄，所有权转交给 File。
+    Some(unsafe { File::from_raw_handle(raw) })
+}
+
+/// 仅增加物理分配量，不能用 set_len 在有效帧后留下零填充。
+#[cfg(windows)]
+fn reserve_wal_space(file: &File, allocation: &mut Option<File>, bytes: u64) -> Option<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAllocationInfo, SetFileInformationByHandle, FILE_ALLOCATION_INFO,
+    };
+
+    let ahead = bytes.checked_add(4 * 1024 * 1024)?;
+    let end = file.metadata().ok()?.len().checked_add(ahead)?;
+    let info = FILE_ALLOCATION_INFO { AllocationSize: i64::try_from(end).ok()? };
+    if allocation.is_none() {
+        *allocation = allocation_handle(file);
+    }
+    let handle = allocation.as_ref()?.as_raw_handle();
+    // SAFETY: 句柄及匹配 FileAllocationInfo 的结构体在同步调用期间都有效。
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            handle,
+            FileAllocationInfo,
+            std::ptr::from_ref(&info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    };
+    (ok != 0).then_some(ahead)
+}
+
 /// WAL 追加器（单文件、单线程）。
 pub struct WalWriter {
     path: PathBuf,
     file: Option<File>,
     seq: u64,
+    #[cfg(windows)]
+    reserve_after: u64,
+    #[cfg(windows)]
+    allocation: Option<File>,
     // 已扫描过的封闭段及其排他结束序号。快照只回收这些段。
     previous: Vec<(u64, PathBuf)>,
 }
@@ -316,6 +371,11 @@ impl WalWriter {
             path,
             file: Some(file),
             seq: start_seq,
+            // 小段按需写入，避免每个空闲分片都占用一块磁盘空间。
+            #[cfg(windows)]
+            reserve_after: 1024 * 1024,
+            #[cfg(windows)]
+            allocation: None,
             previous: Vec::new(),
         })
     }
@@ -373,6 +433,16 @@ impl WalWriter {
         fill_prefix(prefix, self.seq, ts, uid, op, payload)?;
         let file = self.file.as_mut().context("wal writer is closed")?;
         let write_start = Instant::now();
+        #[cfg(windows)]
+        {
+            let bytes = frame.len() as u64;
+            if bytes > self.reserve_after {
+                // 预留失败时本段退回普通追加，仍由下方的写入和耐久操作决定是否提交。
+                self.reserve_after = reserve_wal_space(file, &mut self.allocation, bytes)
+                    .unwrap_or(u64::MAX);
+            }
+            self.reserve_after -= bytes;
+        }
         let wrote = file.write_all(frame);
         let flush_start = Instant::now();
         let result = wrote.and_then(|_| {
@@ -413,6 +483,8 @@ impl WalWriter {
 
     pub fn close(&mut self) -> Result<()> {
         let result = self.sync();
+        #[cfg(windows)]
+        self.allocation.take();
         self.file.take();
         result
     }
