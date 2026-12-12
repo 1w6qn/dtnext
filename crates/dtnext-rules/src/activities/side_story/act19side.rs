@@ -7,6 +7,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
@@ -24,14 +25,11 @@ const FAVOR: [&str; 3] = ["char_4048_doroth", "char_1027_greyy2", "char_135_halo
 const ORIGINAL_OPEN: i64 = 1_657_008_000;
 
 pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with("act19side_")
+    STAGES.belongs(stage)
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or_default()
-        >= 2
+    crate::activities::shared::sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
@@ -61,38 +59,18 @@ pub fn has_activity(package: &Package, now: i64) -> bool {
     edition_at(package, now, true).is_some()
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: "act19side_",
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: Archive::ListedStage(RETRO),
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && edition_at(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
-        && package.record("retro_table", "StageList", stage).is_some()
+    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    let open = package
-        .record("stage_table", "Stages", stage)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(RERUN)
-                .or_else(|| zone.strip_prefix(ORIGINAL))
-        })
-        .and_then(|suffix| {
-            package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
-        })
-        .is_some_and(|row| {
-            matches!((row.i64("StartTs"), row.i64("EndTs")),
-                (Some(start), Some(end)) if (start..=end).contains(&now))
-        });
-    Some(open)
+    STAGES.open(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn player_stage_open(

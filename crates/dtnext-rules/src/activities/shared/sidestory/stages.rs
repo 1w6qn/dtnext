@@ -3,10 +3,27 @@ use dtnext_state::PlayerState;
 
 use crate::{RuleError, battle};
 
+pub(in crate::activities) enum Archive {
+    Activity(&'static str),
+    ListedStage(&'static str),
+}
+
+impl Archive {
+    fn open(&self, package: &Package, stage: &str, now: i64) -> bool {
+        match self {
+            Self::Activity(id) => archive_open(package, id, now),
+            Self::ListedStage(id) => {
+                archive_open(package, id, now)
+                    && package.record("retro_table", "StageList", stage).is_some()
+            }
+        }
+    }
+}
+
 pub(in crate::activities) struct SideStoryStages {
     pub prefix: &'static str,
     pub zone_prefixes: [&'static str; 2],
-    pub retro: &'static str,
+    pub retro: Archive,
 }
 
 impl SideStoryStages {
@@ -21,7 +38,7 @@ impl SideStoryStages {
         now: i64,
         edition: impl FnOnce() -> Option<&'a str>,
     ) -> bool {
-        self.belongs(stage) && edition().is_none() && archived_stage(package, self.retro, stage, now)
+        self.belongs(stage) && edition().is_none() && self.retro.open(package, stage, now)
     }
 
     pub fn open<'a>(
@@ -37,7 +54,7 @@ impl SideStoryStages {
         let [first, second] = self.zone_prefixes;
         Some(match edition() {
             Some(id) => edition_zone_open(package, stage, id, first, second, now),
-            None => archived_stage(package, self.retro, stage, now),
+            None => self.retro.open(package, stage, now),
         })
     }
 }
@@ -92,16 +109,6 @@ pub(in crate::activities) fn archive_open(package: &Package, retro: &str, now: i
         .record("retro_table", "RetroActList", retro)
         .and_then(|row| row.i64("StartTime"))
         .is_some_and(|start| start > 0 && now >= start)
-}
-
-/// 调用者另外核对所属活动、当期窗口与玩家解锁。
-fn archived_stage(
-    package: &Package,
-    retro: &str,
-    stage: &str,
-    now: i64,
-) -> bool {
-    archive_open(package, retro, now) && package.record("retro_table", "StageList", stage).is_some()
 }
 
 pub(in crate::activities) fn stage_state(state: &mut PlayerState, stage: &str) -> i64 {

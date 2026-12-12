@@ -5,7 +5,7 @@ use serde_json::json;
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::SideStoryStages;
+use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::battle::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
@@ -94,7 +94,7 @@ fn credit_currency(
 const STAGES: SideStoryStages = SideStoryStages {
     prefix: STAGE_PREFIX,
     zone_prefixes: [RERUN, ORIGINAL],
-    retro: RETRO,
+    retro: Archive::ListedStage(RETRO),
 };
 
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
