@@ -605,6 +605,27 @@ pub(crate) fn stage_record_at<'a>(package: &'a Package, stage_id: &str, now: i64
     }
 }
 
+/// 只用于提前排除未解锁关卡。实际版本仍由 stage_record_at 按时间选取。
+pub(crate) fn common_stage_prerequisites(package: &Package, id: &str) -> Vec<(String, i64)> {
+    let Some(row) = package.record(STAGE_TABLE, STAGES_CONTAINER, id) else {
+        return Vec::new();
+    };
+    let retro = package.record("retro_table", "StageList", id);
+    // 周年章节会限时解除部分前置，缺少回溯记录时还可能走无前置的悖论模拟。
+    if row.str("ZoneId") == Some(year5::ZONE_ID)
+        || retro.is_some_and(|r| r.str("ZoneId") == Some(year5::ZONE_ID))
+        || (retro.is_none() && is_paradox_stage(package, id.trim()))
+    {
+        return Vec::new();
+    }
+    stage_progress::prerequisites(package, &row)
+        .filter(|condition| {
+            retro.is_none_or(|r| stage_progress::prerequisites(package, &r).any(|c| c == *condition))
+        })
+        .map(|(stage, need)| (stage.to_owned(), need))
+        .collect()
+}
+
 fn resolve_stage_record(
     package: &Package,
     stage_id: &str,
@@ -1019,10 +1040,10 @@ fn power_score_not_enough(
 
 /// 在 handbook_info_table.HandbookStageData 里按 StageId 反查悖论模拟关卡元数据。
 ///
-/// 容器是 `vec<{Key,Value}>` 字典（Key=charId），316 条；按 StageId 线性扫描即可。
+/// 手册按 charId 存储，先用 StageId 索引排除普通关卡，命中后按原表顺序取第一条。
 pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
     let wanted = stage_id.trim();
-    if wanted.is_empty() {
+    if wanted.is_empty() || !is_paradox_stage(package, wanted) {
         return None;
     }
     let keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER)?;
@@ -1086,6 +1107,22 @@ pub fn paradox_meta(package: &Package, stage_id: &str) -> Option<ParadoxMeta> {
         });
     }
     None
+}
+
+fn is_paradox_stage(package: &Package, id: &str) -> bool {
+    struct ParadoxStages(std::collections::HashSet<String>);
+    let stages = package.cached_projection(|| {
+        let keys = package.keys(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER).unwrap_or_default();
+        ParadoxStages(
+            keys.into_iter()
+                .filter_map(|key| {
+                    let row = package.record(HANDBOOK_TABLE, HANDBOOK_STAGE_CONTAINER, &key)?;
+                    Some(row.str("StageId")?.to_owned())
+                })
+                .collect(),
+        )
+    });
+    stages.0.contains(id)
 }
 
 /// 悖论模拟开战资格：持有该干员实例，且达到手册 AWAKE 条件（精英化阶段 / 等级）。
