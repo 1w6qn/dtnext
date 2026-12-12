@@ -1,34 +1,9 @@
-//! /mission/* —— 任务确认、任务组奖励、周期点奖励兑换，以及任务进度引擎。
+//! 任务进度、领取与周期奖励。`mission_table` 的任务类型决定存档分组。
 //!
-//! 语义对齐依据：内容包 `mission_table`（权威）+ 真实官服存档（形状对拍）+
-//! 参考实现（D:/develop/ref/LocalArknights MissionHelper、DoctoratePy / opendoctoratepy 的
-//! per-template handler、DoctorateTs mission/logic.ts + templates/*，只作线索，冲突处以数据为准）。
-//!
-//! - 任务表 Missions 的 Type 决定存档桶（MAIN/DAILY/WEEKLY/SUB/GUIDE/RETRO/...），
-//!   state：1=未解锁 2=进行中 3=已领取（state=2、条件满足且 `progress` 全满才可领取；
-//!   真实档已领取条目存在 value>target 的超额样本，领取与回算都不得把 value 拉小）；
-//! - 目标位（`progress[0].target`）按模板参数位取值（[`target_of`]），不是「恒 1」也不是
-//!   「最大正整数」：内容包 1208 条任务 + 真实档 477 条节点全量对拍 0 差异；
-//! - 进度引擎有两种来源：
-//!   1) 事件推进：关卡通关、击杀、消耗理智、购买、制造、送线索等由调用方 add_progress
-//!      / on_* 增量推进（官方事件累加不夹到 target）；
-//!   2) 状态回算：CompleteMainStage / CompleteAnyStage / HasChar / HasRoom / CharIntimacy
-//!      等可从玩家存档直接算出的模板，在 refresh 时重算（参考实现 evaluateValue 同源）；
-//! - 领取：state=2 + 前置/关卡条件通过 + progress 全满 → state=3、发任务奖励；DAILY/WEEKLY 额外累加
-//!   PeriodicalPoint 并按当期档位自动兑换里程碑奖励；之后按 PreMissionIds 解锁所有后继，
-//!   主线因无显式前置而保留编号顺序；激活时保留进度并立即回算；
-//! - 解锁链：PreMissionIds 全部已领取 + `UnlockCondition=StageCondition`（内容包 1208 条里
-//!   只有这一种枚举值，59 条）按关卡 state 判定；关卡通关后补扫 state=1 的链中任务（否则
-//!   前置领取时条件未满足的任务会永久卡在未解锁）；
-//! - 播种：SUB 新手组按 missionGroup 初始化；SPECIAL_OPERATOR / SPECIAL_OPERATOR_WEEKLY
-//!   按「玩家是否拥有对应特勤干员 + 任务板解锁」播种（真实官服档两个特勤干员都没有、
-//!   也确实没有这两个桶，官方不是登录无条件播种）；活动规则按各自的入口初始化 ACTIVITY 任务；
-//! - 每日/每周刷新（本地 04:00 边界，锚是官方 `status.lastRefreshTs`，对齐参考实现 refreshTime）：
-//!   跨天整桶重建 DAILY 为当前周期的任务组、跨周整桶重建 WEEKLY（全部 WEEKLY 类型任务）
-//!   与 SPECIAL_OPERATOR_WEEKLY（当前生效组），同时清零点数并把里程碑档位整表替换为
-//!   当期奖励组的档位（旧期 id 不保留，真实档同形），并把 lastRefreshTs 推进到 now（跨天时）；
-//!   lastOnlineTs / pushFlags.status 只在新会话（登录）时推进（官服实测同一会话内不变）。
-//! - 未实现的 template 不做回算（保持存档原值），由后续切片的触发点补推进。
+//! 事件累计允许超过目标，状态回算保留已有的超额进度。目标参数因模板而异，
+//! [`target_of`] 的取值已与内容包 1208 条任务及官服存档 477 个节点核对。
+//! 前置任务领取与关卡通关都可能解锁后继，主线缺少显式前置时按编号排序。
+//! 每日和每周任务以 `status.lastRefreshTs` 为锚，在本地 04:00 换期。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -132,7 +107,6 @@ pub enum ActivityClaim<'a> {
     Group(&'a str),
 }
 
-/// Ordinary mission-group claim for activities whose package declares the car-racing type.
 pub fn uses_racing_activity_group(pkg: &Package, activity_id: &str) -> bool {
     pkg.record(ACTIVITY_TABLE, "BasicInfo", activity_id)
         .and_then(|activity| pkg.enum_name("enum__Torappu_ActivityType", activity.i64("Type")?))
@@ -275,13 +249,11 @@ const SPECIAL_OPERATOR_CLASS: &str = "clz_Torappu_SpecialOperatorTable";
 const SPECIAL_OPERATOR_MISSION_FIELD: &str = "NodeUnlockMissionData";
 /// 枢纽活动（ARK_HUB）任务奖励的枢纽币 id：领取时同步累加枢纽币与对应商店币。
 const ARKHUB_MISSION_COIN_ITEM: &str = "act1arkhub_token_seal";
-/// 活动任务的存档桶名（客户端 MissionType.ACTIVITY）。
 const ACTIVITY_MISSION_TYPE: &str = "ACTIVITY";
 const DEEPSEA_ORIGINAL: &str = "act17side";
 const DEEPSEA_RERUN: &str = "act17sre";
 const DEEPSEA_RETRO: &str = "permanent_sub_4_Stultifera_Navis";
 const DEEPSEA_COMPASS: &str = "act17side_token_compass";
-/// 特勤干员任务桶名。
 const SPECIAL_OPERATOR_MISSION_TYPE: &str = "SPECIAL_OPERATOR";
 const MISSION_TYPE_ENUM: &str = "enum__Torappu_MissionType";
 const CHARACTER_TABLE: &str = "character_table";
@@ -289,8 +261,7 @@ const CHARACTER_CONTAINER: &str = "Characters";
 const HANDBOOK_TEAM_TABLE: &str = "handbook_team_table";
 const HANDBOOK_TEAMS_CONTAINER: &str = "HandbookTeams";
 const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
-/// 干员职业枚举：`character_table.Characters[].Profession` 是 int 枚举（实测 Amiya=32=CASTER），
-/// 不是字符串（旧实现读 str 恒空 ⇒ 带职业筛选的 HasChar 任务永远无法完成）。
+/// 内容包的 Profession 是整数枚举，如阿米娅的 32 对应 CASTER。
 const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 
 pub const MISSION_STATE_LOCKED: i64 = 1;
@@ -299,23 +270,17 @@ pub const MISSION_STATE_CLAIMED: i64 = 3;
 
 /// 新手任务组（SUB 桶为空时初始化）。
 const NEWBIE_SUB_GROUP: &str = "sub_g_1";
-/// 普通周任务桶名（MissionType 枚举名）。
 const WEEKLY_MISSION_TYPE: &str = "WEEKLY";
 /// 特勤干员周任务桶名（独立于 MissionGroups 周期组，来自 SoCharMissionGroupInfo）。
 const SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE: &str = "SPECIAL_OPERATOR_WEEKLY";
-/// 官方周期锚：`status.lastRefreshTs`（秒）。参考实现 refreshTime 以它为日/周/月刷新基准。
 const LAST_REFRESH_PATH: [&str; 2] = ["status", "lastRefreshTs"];
-/// 在线时间戳：社交名片用它显示「最后在线」。官服实测只在登录时写（同一会话连续同步不变），
-/// 参考实现 timerefresh.lua:155-205 则每次刷新都写；本仓只在同步的新会话判定中更新。
+/// 官服同一会话内连续同步时，名片的最后在线时间保持不变。
 const LAST_ONLINE_PATH: [&str; 2] = ["status", "lastOnlineTs"];
 /// 客户端战斗加密 key 字段：官服存档里恒等于 lastOnlineTs（登录时刻），会话内同步不推进。
 const PUSH_FLAGS_STATUS_PATH: [&str; 2] = ["pushFlags", "status"];
-/// 新会话判定阈值（秒）：距上次 lastOnlineTs 超过该值视为重新登录。
-/// 官服实测 10s 间隔连续 36 次同步零变化、隔夜重登必变，阈值落在 10s~15h 之间；
-/// 参考实现注释提到 60s 刷新节流，取 60s 既不会在同一次在线会话内误写，也能覆盖重登。
+/// 官服每隔 10 秒连续同步 36 次未变，隔夜重登后更新。60 秒取自参考实现的刷新节流，实际阈值未知。
 const SESSION_GAP_SECONDS: i64 = 60;
 
-/// 任务定义（领取与进度引擎所需的全部字段）。
 #[derive(Debug, Clone, Default)]
 pub struct MissionDef {
     pub id: String,
@@ -333,7 +298,6 @@ pub struct MissionDef {
     pub rewards: Vec<RewardBundle>,
 }
 
-/// 任务组定义。
 #[derive(Debug, Clone, Default)]
 pub struct GroupDef {
     pub ty: String,
@@ -356,7 +320,6 @@ pub struct PeriodRewardDef {
     pub rewards: Vec<RewardBundle>,
 }
 
-/// 一次领取操作的结果。
 #[derive(Debug, Clone, Default)]
 pub struct MissionOutcome {
     pub items: Vec<GrantedItem>,
@@ -452,7 +415,6 @@ fn meta_from_record(
     }
 }
 
-/// 读任务定义（含奖励）。
 pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     let Some(rec) = pkg.record(MISSION_TABLE, "Missions", mission_id) else {
         return act3d0_daily::mission(mission_id);
@@ -462,7 +424,6 @@ pub fn load_mission(pkg: &Package, mission_id: &str) -> Option<MissionDef> {
     Some(meta)
 }
 
-/// 读任务组定义。
 pub fn load_group(pkg: &Package, group_id: &str) -> Option<GroupDef> {
     let Some(rec) = pkg.record(MISSION_TABLE, "MissionGroups", group_id) else {
         return act3d0_daily::group(group_id);
@@ -694,7 +655,6 @@ fn int_or(text: &str, default: i64) -> i64 {
     text.parse::<i64>().unwrap_or(default)
 }
 
-/// 前置任务 + 关卡解锁条件判定。
 pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> bool {
     let Some(meta) = meta_of(pkg, mission_id) else {
         return false;
@@ -959,8 +919,6 @@ fn char_profession(pkg: &Package, char_id: &str) -> String {
     let Some(rec) = pkg.record(CHARACTER_TABLE, CHARACTER_CONTAINER, char_id) else {
         return String::new();
     };
-    // 内容包里 Profession 是 int 枚举（enum__Torappu_ProfessionCategory，如 CASTER/PIONEER），
-    // 旧实现按字符串读 → 恒空 → 带职业筛选的 HasChar 任务永远判不中。
     if let Some(value) = rec.i64("Profession") {
         return pkg
             .enum_name(PROFESSION_ENUM, value)
@@ -971,13 +929,9 @@ fn char_profession(pkg: &Package, char_id: &str) -> String {
 }
 
 /// HasChar：Param = [分支, 需要数量, 精英阶段(evolvePhase), 需要等级, 需要星级(-1/0=不限), 职业(ALL=不限)]。
-///
-/// 返回「满足条件的干员数」。官方事件按干员逐个 +1（进度可超过目标位，真实档
-/// `sub_15` = 3/1、`sub_11` = 2/1），因此这里返回真实计数、交给调用方按 target_of 判定；
-/// Param[2] 是精英阶段门槛（真实档 `sub_10025` = `1,1,1,10,-1,PIONEER` 要求精一），
-/// 旧实现漏判该位会把精零干员算进「精一 10 级」任务。
+/// 官服档 `sub_15` 为 3/1、`sub_11` 为 2/1，按实际人数计数。
+/// `sub_10025` 的 `1,1,1,10,-1,PIONEER` 要求先锋同时满足精一和 10 级。
 fn has_char_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> i64 {
-    // Param = [变体, 需要数量, 精英阶段, 需要等级, 需要星级, 职业]
     if meta.param.len() < 5 {
         return -1;
     }
@@ -1083,9 +1037,7 @@ fn has_equipment_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
 }
 
 /// HasRoom：Param = [变体, 目标房间数, 需要等级, 房间类型]。
-///
-/// 返回「等级达标且已建成的该类型房间数」（目标位 Param[1]，真实档 `guide_54` = 2 间
-/// 2 级发电站 target=2，旧实现恒定返回 1 会把 target 写成 1、提前判定完成）。
+/// 官服档 `guide_54` 要求两间 2 级发电站，目标取房间数。
 fn has_room_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
     if meta.param.len() < 4 {
         return -1;
@@ -1218,11 +1170,7 @@ fn evaluate_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
     }
 }
 
-/// 回算单个任务（仅 state=2），返回是否已达成。
-///
-/// 口径（真实档对拍）：目标位用 [`target_of`]；进度只增不减——官方存档存在 value>target
-/// 的超额样本，回算不得把已存档的大值写小；达成后仍留 state=2（客户端显示可领取），
-/// 由 confirm 置 3 并发奖。
+/// 任务达标后仍处于可领取状态，确认领取时才发奖并置为已领取。
 fn refresh_mission(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1486,7 +1434,6 @@ pub fn on_recover_char_base_ap(
     add_progress_branch(state, pkg, "RecoverCharBaseAp", "0", count)
 }
 
-/// 模板参数取值（越界返回空串）。
 fn param_at(meta: &MissionDef, index: usize) -> &str {
     meta.param.get(index).map(String::as_str).unwrap_or("")
 }
@@ -1900,7 +1847,6 @@ fn power_index(package: &Package) -> Arc<PowerIndex> {
     index
 }
 
-/// 当前存档拥有的干员 id 集合。
 fn owned_char_ids(state: &mut PlayerState) -> HashSet<String> {
     let mut out = HashSet::new();
     let Some(keys) = state.object_keys(&["troop", "chars"]) else {
@@ -2031,13 +1977,8 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
 
 // —— 重置与回算 ——
 
-/// 周期奖励档位重建 + 点数清零（跨天/跨周）。
-///
-/// 官方语义（真实官服档 + 参考实现 dailyRefresh）：刷新时把 `missionRewards.rewards.<TYPE>`
-/// **整表替换为当期奖励组的档位 id**（值 0），旧期档位键不保留——真实档
-/// `rewards.DAILY` 恰为当期 `reward_daily_g_70` 的 10 个 id、`rewards.WEEKLY` 恰为当期
-/// `reward_weekly_g_4` 的 13 个 id，没有历史期残留；旧实现只把「已有键」置 0，
-/// 换期后客户端看到的里程碑列表仍是上一期的 id。
+/// 换期时整表替换档位，不能只清零已有键。官服档仅保留当期 `reward_daily_g_70` 的
+/// 10 个档位和 `reward_weekly_g_4` 的 13 个档位。
 fn reset_rewards_ladder(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2283,7 +2224,6 @@ fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec<String> {
     out
 }
 
-/// 玩家已拥有的特勤干员 charId 集合。
 ///
 /// 数据：`SpecialOperatorTable.OperatorBasicData` 是「特勤干员 charId → 基础数据」的字典，
 /// `NodeUnlockMissionData` 的 60 条任务按 `MissionGroup`（= 特勤干员 charId）分成两组
@@ -2499,7 +2439,6 @@ fn last_refresh_ts(state: &mut PlayerState) -> i64 {
     state.get_i64(&LAST_REFRESH_PATH).unwrap_or(0)
 }
 
-/// 请求边界的轻量门控；为 true 时调用方须先记周期刷新 WAL，再重建任务桶。
 pub fn mission_period_due(state: &mut PlayerState, now: i64) -> bool {
     refresh_due(last_refresh_ts(state), now)
 }
@@ -2734,7 +2673,7 @@ fn next_mission_id(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
     Some(candidate)
 }
 
-/// 战斗结算上下文（live 结算与 WAL 重放共用；字段全部来自 battleStart 凭证 + 战报）。
+/// 战斗任务结算所需的 battleStart 凭证与战报数据。
 #[derive(Debug, Clone, Default)]
 pub struct BattleMissionCtx {
     pub stage_id: String,
@@ -2949,7 +2888,6 @@ pub fn on_battle_finish(
                     None
                 }
             }
-            // 代理作战（isReplay）。
             "StageWithReplay" => {
                 if ctx.is_replay {
                     Some(1)
@@ -4261,8 +4199,6 @@ fn confirm_one_version(
                 .unwrap_or(0)
                 .saturating_add(meta.periodical_point);
             state.set_i64(&period.balance(), points)?;
-            // 逐层达成：按表里「当前组」的 SortIndex 顺序消耗点数，点数不足即停止。
-            // 不能只遍历存档里已有的键：新周期第一次领奖时存档还没有当前组的档位。
             // 原生单领响应不携带物品；保留档位供其独立的兑换入口展示。
             // 批量确认有 items 回执，可在同一次事务中兑换。
             let tiers = if exchange_period_rewards && !period.group.is_empty() {
@@ -4349,8 +4285,7 @@ pub fn confirm_mission_list(
     Ok(out)
 }
 
-/// 当前批量领取：单条规则错误回滚该条状态及奖励，其余条目仍可领取。
-/// 旧入口保留给未标记版本的 WAL，避免改变历史失败条目的重放结果。
+/// 批量领取时按单条回滚状态和奖励，其余任务仍可领取。
 pub fn confirm_mission_list_atomic(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4388,7 +4323,6 @@ pub fn auto_confirm_missions(
     auto_confirm_missions_version(state, pkg, now, mission_type, false)
 }
 
-/// 当前自动领取，任务奖励走版本化消耗品发放路径。
 pub fn auto_confirm_missions_v2(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4462,7 +4396,6 @@ pub fn confirm_mission_group(
     confirm_mission_group_version(state, pkg, now, group_id, false)
 }
 
-/// 当前任务组领取；历史入口保留旧消耗品解释。
 pub fn confirm_mission_group_v2(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4518,15 +4451,8 @@ fn confirm_mission_group_version(
     Ok(out)
 }
 
-/// /mission/confirmMultiGroupMissionList（先逐条确认任务、再逐组领取）。
-///
-/// 官服抓包（参考实现 mission-batch.ts 记录 R-1786877191677-0085）显示客户端此端点
-/// 实际传 `missionIds`；旧实现只读 `missionGroupIds` 并按任务组处理，导致批量领取空转。
-/// 语义对齐参考实现 `collectMultiGroupMissionItems`：
-/// - `mission_ids` 先逐条 confirm（单条失败不中断）；
-/// - `group_ids` 是兼容输入，逐组 confirm、奖励入账但不并入该批量响应的 items；
-///   单组端点自己的响应使用 MissionGroupRewards（包含 charGet），与此批量契约不同；
-/// - 响应 items 只含任务奖励（与参考实现一致）。
+/// 官服抓包 R-1786877191677-0085 中，`confirmMultiGroupMissionList` 传入 `missionIds`。
+/// 兼容输入 `group_ids` 的奖励入账，但响应 `items` 只含任务奖励。
 pub fn confirm_multi_group_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4590,7 +4516,6 @@ pub fn exchange_mission_rewards(
     exchange_mission_rewards_version(state, pkg, now, reward_id, false)
 }
 
-/// 当前周期奖励兑换；旧入口仅供历史 WAL。
 pub fn exchange_mission_rewards_v2(
     state: &mut PlayerState,
     pkg: &Package,
