@@ -153,7 +153,7 @@ struct Plan {
     retro: Map<String, Value>,
     extension: Map<String, Value>,
     original_retro: Option<Value>,
-    original_extension: Option<Value>,
+    original_marker: Option<Value>,
     outcome: RetroRefresh,
     opened_blocks: Vec<String>,
     constants: Constants,
@@ -162,7 +162,7 @@ struct Plan {
 impl Plan {
     fn changed(&self) -> bool {
         self.original_retro.as_ref().and_then(Value::as_object) != Some(&self.retro)
-            || self.original_extension.as_ref().and_then(Value::as_object) != Some(&self.extension)
+            || self.original_marker.as_ref() != self.extension.get("retro")
     }
 
     fn commit(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
@@ -171,7 +171,7 @@ impl Plan {
         if self.original_retro.as_ref().and_then(Value::as_object) != Some(&self.retro) {
             prepared.set_value(&["retro"], Value::Object(self.retro))?;
         }
-        if self.original_extension.as_ref().and_then(Value::as_object) != Some(&self.extension) {
+        if self.original_marker.as_ref() != self.extension.get("retro") {
             prepared.set_value(&["dnExt"], Value::Object(self.extension))?;
         }
         for id in self.opened_blocks {
@@ -186,15 +186,16 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     let current_week = week(now)?;
     let constants = Constants::load(pkg)?;
     let original_retro = partition(state, "retro")?;
-    let original_extension = partition(state, "dnExt")?;
     let mut retro = object(original_retro.clone(), "retro")?;
-    let mut extension = object(original_extension.clone(), "dnExt")?;
-    let mut marker = object(extension.get("retro").cloned(), "dnExt.retro")?;
+    let mut extension = object(partition(state, "dnExt")?, "dnExt")?;
+    // 本计划只修改 dnExt.retro，保留其他扩展的原值和顺序。
+    let original_marker = extension.get_mut("retro").map(Value::take);
+    let mut marker = object(original_marker.clone(), "dnExt.retro")?;
 
     let coin = stored_count(retro.get("coin"), "retro.coin")?;
     let supplement = stored_flag(retro.get("supplement"), "retro.supplement")?;
-    let mut blocks = object(retro.get("block").cloned(), "retro.block")?;
-    let mut trails = object(retro.get("trail").cloned(), "retro.trail")?;
+    let mut blocks = object(retro.get_mut("block").map(Value::take), "retro.block")?;
+    let mut trails = object(retro.get_mut("trail").map(Value::take), "retro.trail")?;
     match retro.get("rewardPerm") {
         None | Some(Value::Array(_)) => {}
         Some(_) => return Err(RuleError::internal("回溯存档结构损坏：retro.rewardPerm")),
@@ -282,7 +283,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
             continue;
         };
         let existed = trails.contains_key(&id);
-        let mut rewards = object(trails.get(&id).cloned(), "retro.trail.<retroId>")?;
+        let mut rewards = object(trails.get_mut(&id).map(Value::take), "retro.trail.<retroId>")?;
         for reward in reward_ids {
             rewards
                 .entry(reward.to_string())
@@ -327,7 +328,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         retro,
         extension,
         original_retro,
-        original_extension,
+        original_marker,
         outcome,
         opened_blocks,
         constants,

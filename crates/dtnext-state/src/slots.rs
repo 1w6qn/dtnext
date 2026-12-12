@@ -273,7 +273,7 @@ impl Obj {
     }
 
     pub(crate) fn to_value(&self) -> Value {
-        let mut map = serde_json::Map::new();
+        let mut map = serde_json::Map::with_capacity(self.len());
         for entry in &self.entries {
             map.insert(entry.key.to_string(), entry.val.to_value());
         }
@@ -359,7 +359,16 @@ impl Val {
         match self {
             Val::Int(n) => Value::from(*n),
             Val::Float(v) => Value::from(*v),
-            Val::Raw(bytes) => dtnext_json::from_slice(bytes).unwrap_or(Value::Null),
+            Val::Raw(bytes) => match bytes.as_ref() {
+                b"null" => Value::Null,
+                b"true" => Value::Bool(true),
+                b"false" => Value::Bool(false),
+                b"[]" => Value::Array(Vec::new()),
+                [b'"', ..] => self.string_value()
+                    .map(|s| Value::String(s.into_owned()))
+                    .unwrap_or(Value::Null),
+                _ => dtnext_json::from_slice(bytes).unwrap_or(Value::Null),
+            },
             Val::Obj(obj) => obj.to_value(),
         }
     }
