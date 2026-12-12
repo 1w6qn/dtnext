@@ -780,6 +780,7 @@ dependencies = [
  "dtnext-state",
  "dtnext-store",
  "flate2",
+ "lz4_flex",
  "md-5",
  "rand 0.8.8",
  "serde",

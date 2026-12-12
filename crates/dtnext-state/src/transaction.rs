@@ -69,6 +69,20 @@ impl PlayerState {
         }
     }
 
+    /// 只为确实有变化的分区构造一次持久化结果。
+    pub fn changed_partition(&mut self, current: &mut Self, key: &str) -> Option<serde_json::Value> {
+        if self.shares_partition(current, key) {
+            return None;
+        }
+        let staged = self.parts[*self.index.get(key)?].tree_ref().ok()?;
+        if let Some(&index) = current.index.get(key) {
+            if current.parts[index].tree_ref().is_ok_and(|old| old.same_content(staged)) {
+                return None;
+            }
+        }
+        Some(staged.to_value())
+    }
+
     /// 两个状态是否仍共享此分区的同一份内容，可在比较候选状态时跳过该分区。
     pub fn shares_partition(&self, other: &Self, key: &str) -> bool {
         let (Some(&left), Some(&right)) = (self.index.get(key), other.index.get(key)) else {

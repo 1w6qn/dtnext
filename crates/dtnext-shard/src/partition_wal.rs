@@ -7,6 +7,9 @@ use serde_json::{Map, Value};
 
 pub(super) const OP_APPLIED: u16 = u16::MAX;
 const VERSION: u8 = 1;
+const LZ4_TAG: &[u8; 4] = b"LZ4\0";
+// 小收据直接写 JSON。限制单次解压分配，超大导入快照也走原文。
+const COMPRESS_RANGE: std::ops::RangeInclusive<usize> = 4096..=16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,12 +54,35 @@ pub(super) fn encode(operation: u16, state: AppliedState) -> Result<Vec<u8>> {
         ensure!(fits_receipt(value, dtnext_json::DEPTH_LIMIT - 3),
             "partition {key} exceeds applied WAL JSON depth limit");
     }
-    Ok(serde_json::to_vec(&Receipt { version: VERSION, operation, state })?)
+    let json = serde_json::to_vec(&Receipt { version: VERSION, operation, state })?;
+    if COMPRESS_RANGE.contains(&json.len()) {
+        let compressed = lz4_flex::compress_prepend_size(&json);
+        let len = LZ4_TAG.len() + compressed.len();
+        if len < json.len() {
+            let mut payload = Vec::with_capacity(len);
+            payload.extend_from_slice(LZ4_TAG);
+            payload.extend_from_slice(&compressed);
+            return Ok(payload);
+        }
+    }
+    Ok(json)
 }
 
 pub(super) fn decode(record: &Record) -> Result<AppliedState> {
     ensure!(record.op == OP_APPLIED, "unsupported WAL op {} at seq {}", record.op, record.seq);
-    let receipt: Receipt = dtnext_json::from_slice(&record.payload).context("invalid applied-state WAL receipt")?;
+    let decoded;
+    let json = if let Some(packed) = record.payload.strip_prefix(LZ4_TAG) {
+        let (size, block) = packed.split_at_checked(4).context("truncated LZ4 receipt header")?;
+        let len = u32::from_le_bytes(size.try_into()?) as usize;
+        ensure!(COMPRESS_RANGE.contains(&len) && record.payload.len() < len,
+            "invalid LZ4 receipt length at seq {}", record.seq);
+        decoded = lz4_flex::decompress(block, len).context("invalid LZ4 receipt block")?;
+        ensure!(decoded.len() == len, "LZ4 receipt length mismatch at seq {}", record.seq);
+        decoded.as_slice()
+    } else {
+        &record.payload
+    };
+    let receipt: Receipt = dtnext_json::from_slice(json).context("invalid applied-state WAL receipt")?;
     ensure!(receipt.version == VERSION && receipt.operation != OP_APPLIED, "unsupported applied-state WAL version or operation");
     Ok(receipt.state)
 }

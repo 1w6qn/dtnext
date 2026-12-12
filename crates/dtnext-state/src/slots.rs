@@ -49,6 +49,20 @@ pub(crate) struct Obj {
 impl Obj {
     const INDEX_THRESHOLD: usize = 8;
 
+    /// 与转成 JSON 对象后比较的语义一致，键序无关，候选态共享的子树无需展开。
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.entries().all(|(key, left)| {
+            let Some(right) = other.get(key) else { return false };
+            match (left, right) {
+                (Val::Obj(a), Val::Obj(b)) => Arc::ptr_eq(a, b) || a.same_content(b),
+                (Val::Int(a), Val::Int(b)) => a == b,
+                (Val::Raw(a), Val::Raw(b)) if Arc::ptr_eq(a, b) || a == b => true,
+                // 不同转义、数值表示和数组仍须按 JSON 值判断。
+                _ => left.to_value() == right.to_value(),
+            }
+        })
+    }
+
     pub(crate) fn empty() -> Self {
         Self {
             entries: Vec::new(),
