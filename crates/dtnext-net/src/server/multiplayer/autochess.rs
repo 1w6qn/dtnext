@@ -371,10 +371,7 @@ async fn assist_candidate(
         args: args.clone(),
     })
     .await;
-    match result {
-        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
-        other => Err(shard_reply(other, 200)),
-    }
+    super::decode_reply(result, None)
 }
 
 async fn assist_list(

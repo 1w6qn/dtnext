@@ -214,11 +214,6 @@ async fn admission(
     mode: &str,
 ) -> Result<Admission, PlayerResponse> {
     let args = json!({"activityId": activity, "modeId": mode});
-    match command(&ctx.state, &ctx.uid, now, "mode", args).await {
-        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|error| {
-            tracing::error!(%error, "Invalid EnemyDuel admission reply");
-            service_unavailable()
-        }),
-        result => Err(shard_reply(result, 200)),
-    }
+    let result = command(&ctx.state, &ctx.uid, now, "mode", args).await;
+    super::decode_reply(result, Some("Invalid EnemyDuel admission reply"))
 }

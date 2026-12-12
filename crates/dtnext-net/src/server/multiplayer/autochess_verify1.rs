@@ -7,7 +7,7 @@ use hyper::Response;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, send_to_shard, service_unavailable, shard_reply};
+use crate::server::{PostContext, bad_request, send_to_shard, service_unavailable};
 use crate::state::ServerState;
 
 type HttpResponse = Response<Full<Bytes>>;
@@ -366,10 +366,8 @@ async fn assist_candidate(
     now: i64,
     args: &Value,
 ) -> Result<Value, HttpResponse> {
-    match send(state, uid, now, "assistCandidate", args.clone()).await {
-        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|_| service_unavailable()),
-        other => Err(shard_reply(other, 200)),
-    }
+    let result = send(state, uid, now, "assistCandidate", args.clone()).await;
+    super::decode_reply(result, None)
 }
 
 async fn assist_list(

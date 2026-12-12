@@ -6,7 +6,7 @@ use dtnext_shard::player_ops::multiplay::MultiplayVerify2;
 use serde_json::{Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
+use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable};
 use crate::multiplay_v3::BattleStart;
 
 pub(crate) async fn get_info(
@@ -194,11 +194,9 @@ async fn lobby(ctx: &PostContext<'_>, now: i64, action: Action, args: Value) -> 
         },
     )
     .await;
-    let Some(Ok(answer)) = out else {
-        return shard_reply(out, 200);
-    };
-    let Ok(fields) = dtnext_json::from_slice::<Value>(&answer.bytes) else {
-        return service_unavailable();
+    let fields: Value = match super::decode_reply(out, None) {
+        Ok(fields) => fields,
+        Err(response) => return response,
     };
     let activity = args["activityId"].as_str().unwrap_or_default();
     let mut response = if let Some(result) = fields["result"].as_i64().filter(|result| *result != 0)
