@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
-use crate::activities::shared::sidestory::{self, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::battle::StandardBattleStage;
 use crate::grant::RewardBundle;
 
@@ -25,7 +25,7 @@ pub(super) fn archive_open(package: &Package, now: i64) -> bool {
 const STAGES: SideStoryStages = SideStoryStages {
     prefix: PREFIX,
     zone_prefixes: [ORIGINAL, RERUN],
-    retro: RETRO,
+    retro: Archive::ListedStage(RETRO),
 };
 
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {

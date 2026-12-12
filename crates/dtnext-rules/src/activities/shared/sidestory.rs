@@ -5,7 +5,7 @@ mod stages;
 mod window;
 
 pub(in crate::activities) use stages::{
-    SideStoryStages, archive_open, edition_suffix, edition_zone_open, seed_open_entries,
+    Archive, SideStoryStages, archive_open, edition_suffix, edition_zone_open, seed_open_entries,
     seed_resolved_stage, seed_stage_entries, stage_cleared, stage_state,
 };
 pub(in crate::activities) use window::{

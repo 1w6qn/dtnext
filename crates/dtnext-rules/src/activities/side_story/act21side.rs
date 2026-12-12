@@ -56,14 +56,11 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
 }
 
 pub fn stage_belongs(id: &str) -> bool {
-    id.starts_with("act21side_")
+    battle::STAGES.belongs(id)
 }
 
 fn retro_available(package: &Package, now: i64) -> bool {
-    package
-        .record("retro_table", "RetroActList", RETRO)
-        .and_then(|row| row.i64("StartTime"))
-        .is_some_and(|start| start > 0 && now >= start)
+    crate::activities::shared::sidestory::archive_open(package, RETRO, now)
 }
 
 fn retro_unlocked(state: &mut PlayerState) -> bool {

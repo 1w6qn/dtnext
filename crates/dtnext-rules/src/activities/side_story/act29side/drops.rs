@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::battle::{seeded_stage_drop, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
@@ -49,40 +50,21 @@ pub(crate) fn grant_activity_item(
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with("act29side_")
+    STAGES.belongs(stage)
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: "act29side_",
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: Archive::Activity(RETRO),
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && active_id(package, now).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
+    STAGES.is_retro(package, stage, now, || active_id(package, now))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let Some(edition) = active_id(package, now) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    let open = package
-        .record("stage_table", "Stages", stage)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(RERUN)
-                .or_else(|| zone.strip_prefix(ORIGINAL))
-        })
-        .and_then(|suffix| {
-            package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
-        })
-        .is_some_and(|row| {
-            matches!((row.i64("StartTs"), row.i64("EndTs")),
-                (Some(start), Some(end)) if (start..=end).contains(&now))
-        });
-    Some(open)
+    STAGES.open(package, stage, now, || active_id(package, now))
 }
 
 pub(crate) fn player_stage_open(
@@ -92,10 +74,7 @@ pub(crate) fn player_stage_open(
     now: i64,
 ) -> bool {
     !stage_belongs(stage)
-        || (state
-            .get_i64(&["dungeon", "stages", ENTRY_STAGE, "state"])
-            .unwrap_or_default()
-            >= 2
+        || (crate::activities::shared::sidestory::stage_cleared(state, ENTRY_STAGE)
             && (!retro_stage(package, stage, now)
                 || crate::retro::flag(state, &["retro", "block", RETRO, "open"])))
 }

@@ -52,10 +52,7 @@ pub(super) fn edition_open(package: &Package, id: &str, now: i64, rewards: bool)
 }
 
 pub(super) fn retro_open(package: &Package, now: i64) -> bool {
-    package
-        .record("retro_table", "RetroActList", PERMANENT)
-        .and_then(|row| row.i64("StartTime"))
-        .is_some_and(|start| start > 0 && now >= start)
+    crate::activities::shared::sidestory::archive_open(package, PERMANENT, now)
 }
 
 pub(super) fn residents<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {

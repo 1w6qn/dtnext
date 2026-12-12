@@ -2,38 +2,27 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::RuleError;
 
 use super::content::{self, TaskKind};
 use super::{
-    DOING, DONE, ENTRY_STAGE, ORIGINAL, RERUN, RETRO, context, edition_at, retro_available,
+    DOING, DONE, ENTRY_STAGE, ORIGINAL, RERUN, RETRO, context, edition_at,
     retro_unlocked, stage_belongs, stage_clear, sync_map, task_path,
 };
 
-pub(crate) fn retro_stage(package: &Package, id: &str, now: i64) -> bool {
-    stage_belongs(id) && edition_at(package, now, false).is_none() && retro_available(package, now)
+pub(super) const STAGES: SideStoryStages = SideStoryStages {
+    prefix: "act21side_",
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: Archive::Activity(RETRO),
+};
+
+pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
+    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
 }
 
-pub(crate) fn stage_open(package: &Package, id: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(id) {
-        return None;
-    }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, id, now));
-    };
-    let open = package
-        .record("stage_table", "Stages", id)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(RERUN)
-                .or_else(|| zone.strip_prefix(ORIGINAL))
-        })
-        .and_then(|zone| package.record("zone_table", "ZoneValidInfo", &format!("{edition}{zone}")))
-        .is_some_and(|row| {
-            matches!((row.i64("StartTs"), row.i64("EndTs")),
-            (Some(start), Some(end)) if (start..=end).contains(&now))
-        });
-    Some(open)
+pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
+    STAGES.open(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn player_stage_open(

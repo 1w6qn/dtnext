@@ -13,6 +13,7 @@ use dtnext_state::PlayerState;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde_json::{json, Value};
 
+use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::battle::{resolve_stage_at, stage_conditions_satisfied};
 use crate::ext::{ext_get_i64, ext_set_i64};
 use crate::mission::{record_act20side, refresh_act20side, Act20sideEvent};
@@ -150,7 +151,7 @@ pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with("act20side_")
+    STAGES.belongs(stage)
 }
 
 pub(crate) fn is_competition_stage(package: &Package, stage: &str) -> bool {
@@ -159,31 +160,18 @@ pub(crate) fn is_competition_stage(package: &Package, stage: &str) -> bool {
         .is_some_and(|rows| content::strings(rows).any(|id| id == stage))
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: "act20side_",
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: Archive::Activity(PERMANENT),
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage) && active_id(package, now).is_none() && content::retro_open(package, now)
+    STAGES.is_retro(package, stage, now, || active_id(package, now))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let Some(id) = active_id(package, now) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    let zone = package
-        .record("stage_table", "Stages", stage)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(RERUN)
-                .or_else(|| zone.strip_prefix(ORIGINAL))
-        })
-        .and_then(|suffix| package.record("zone_table", "ZoneValidInfo", &format!("{id}{suffix}")));
-    Some(zone.is_some_and(|row| {
-        matches!(
-            (row.i64("StartTs"), row.i64("EndTs")),
-            (Some(start), Some(end)) if (start..=end).contains(&now)
-        )
-    }))
+    STAGES.open(package, stage, now, || active_id(package, now))
 }
 
 pub(crate) fn player_stage_open(

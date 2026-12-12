@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 
 use super::{ORIGINAL, RERUN, RETRO, content, edition_at, entry_unlocked, shop_currency};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::{self, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::battle::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
@@ -22,7 +22,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 const STAGES: SideStoryStages = SideStoryStages {
     prefix: STAGE_PREFIX,
     zone_prefixes: [ORIGINAL, RERUN],
-    retro: RETRO,
+    retro: Archive::ListedStage(RETRO),
 };
 
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {

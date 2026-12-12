@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::sidestory::{Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
 use crate::battle::StandardBattleStage;
@@ -23,42 +24,25 @@ pub fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'
 }
 
 pub fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with(STAGE_PREFIX)
+    STAGES.belongs(stage)
 }
 
 pub(crate) fn stage_clear(state: &mut PlayerState, stage: &str) -> bool {
     crate::activities::shared::sidestory::stage_cleared(state, stage)
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: STAGE_PREFIX,
+    zone_prefixes: [ORIGINAL, RERUN],
+    retro: Archive::Activity(RETRO),
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && edition_at(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
+    STAGES.is_retro(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let Some(edition) = edition_at(package, now, false) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    let open = package
-        .record("stage_table", "Stages", stage)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(ORIGINAL)
-                .or_else(|| zone.strip_prefix(RERUN))
-        })
-        .and_then(|zone| package.record("zone_table", "ZoneValidInfo", &format!("{edition}{zone}")))
-        .is_some_and(|row| {
-            matches!((row.i64("StartTs"), row.i64("EndTs")),
-                (Some(start), Some(end)) if (start..=end).contains(&now))
-        });
-    Some(open)
+    STAGES.open(package, stage, now, || edition_at(package, now, false))
 }
 
 pub(crate) fn player_stage_open(
