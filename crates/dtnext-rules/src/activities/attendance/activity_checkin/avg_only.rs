@@ -17,17 +17,24 @@ fn is_open(row: Record<'_>, now: i64) -> bool {
         .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
 }
 
+struct StoryEntries(Vec<usize>);
+
 fn activities(package: &Package) -> impl Iterator<Item = (&str, &str, Record<'_>)> {
     let rows = package
         .root_record(TABLE, ROOT_CLASS)
         .and_then(|root| root.list("BasicInfo"));
-    (0..rows.map_or(0, |rows| rows.len())).filter_map(move |index| {
-        let entry = rows?.table(index)?;
-        let row = entry.table("Value")?;
-        let id = row.str("Id")?;
-        let kind = activity_row_type(package, row)?;
-        // 2021 年的大厅活动列表通过说唱之夜的入口接入断罪者回看。
-        (kind == KIND || (id == RAP_ACTIVITY && kind == "TYPE_ACT17D7")).then_some((kind, id, row))
+    let entries = package.cached_projection(|| {
+        StoryEntries((0..rows.map_or(0, |rows| rows.len())).filter_map(|index| {
+            let row = rows?.table(index)?.table("Value")?;
+            let kind = activity_row_type(package, row)?;
+            // 2021 年的大厅活动列表通过说唱之夜的入口接入断罪者回看。
+            (kind == KIND || (kind == "TYPE_ACT17D7" && row.str("Id") == Some(RAP_ACTIVITY)))
+                .then_some(index)
+        }).collect())
+    });
+    (0..entries.0.len()).filter_map(move |i| {
+        let row = rows?.table(entries.0[i])?.table("Value")?;
+        Some((activity_row_type(package, row)?, row.str("Id")?, row))
     })
 }
 

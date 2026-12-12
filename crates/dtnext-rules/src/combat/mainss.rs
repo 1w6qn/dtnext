@@ -164,19 +164,54 @@ pub(crate) fn is_permanent_stage(package: &Package, stage: &str, now: i64) -> bo
     })
 }
 
+struct StageTimes {
+    start: Option<i64>,
+    end: Option<i64>,
+    limited: Option<i64>,
+    permanent: Option<i64>,
+}
+
+impl StageTimes {
+    fn load(package: &Package, stage: &str) -> Option<Self> {
+        let row = basic(package, activity_for_stage(package, stage)?)?;
+        let valid_from = |table: &str| package.record(table, "StageValidInfo", stage)?.i64("StartTs");
+        Some(Self {
+            start: row.i64("StartTime"),
+            end: row.i64("EndTime"),
+            limited: valid_from(STAGE_TABLE),
+            permanent: valid_from(crate::retro::RETRO_TABLE),
+        })
+    }
+
+    fn permanent_at(&self, now: i64) -> bool {
+        self.end.is_some_and(|end| now > end)
+    }
+
+    fn open(&self, now: i64) -> bool {
+        let valid_from = if self.permanent_at(now) {
+            self.permanent
+        } else if self.end.is_some() && self.start.is_some_and(|start| now >= start) {
+            self.limited
+        } else {
+            None
+        };
+        valid_from.is_some_and(|start| now >= start)
+    }
+}
+
+struct EntryStages(std::collections::HashMap<&'static str, StageTimes>);
+
+impl EntryStages {
+    fn load(package: &Package) -> Self {
+        Self(CHAPTERS.iter()
+            .flat_map(|chapter| std::iter::once(chapter.first_stage).chain(chapter.special_stories.iter().copied()))
+            .filter_map(|stage| Some((stage, StageTimes::load(package, stage)?)))
+            .collect())
+    }
+}
+
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    let id = activity_for_stage(package, stage)?;
-    let table = if is_permanent_stage(package, stage, now) {
-        crate::retro::RETRO_TABLE
-    } else if playing(package, id, now) {
-        STAGE_TABLE
-    } else {
-        return Some(false);
-    };
-    let start = package
-        .record(table, "StageValidInfo", stage)
-        .and_then(|row| row.i64("StartTs"));
-    Some(start.is_some_and(|start| now >= start))
+    Some(StageTimes::load(package, stage)?.open(now))
 }
 
 pub(crate) fn player_stage_open(
@@ -356,6 +391,7 @@ pub(crate) fn grant_currency(
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let unlocked = entered(state);
+    let entries = package.cached_projection(|| EntryStages::load(package));
     for chapter in &CHAPTERS {
         if unlocked && rewarding(package, chapter.id, now) {
             refresh_activity(state, package, chapter, now)?;
@@ -367,8 +403,9 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             state.remove_value_with_delta(&["activity", TYPE, chapter.id])?;
         }
         let stage = chapter.first_stage;
-        if is_permanent_stage(package, stage, now) && stage_open(package, stage, now) == Some(true)
-        {
+        let times = entries.0.get(stage);
+        let stage_open_now = times.is_some_and(|times| times.open(now));
+        if stage_open_now && times.is_some_and(|times| times.permanent_at(now)) {
             let open = passed(state, chapter.permanent_unlock);
             state.set_value(
                 &["retro", "block", chapter.retro, "locked"],
@@ -381,7 +418,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         }
         let path = ["dungeon", "stages", stage];
         if !state.contains(&path)
-            && stage_open(package, stage, now) == Some(true)
+            && stage_open_now
             && player_stage_open(state, package, stage, now)
         {
             state.seed_dungeon_stage(stage)?;
@@ -389,7 +426,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
         for &special in chapter.special_stories {
             let path = ["dungeon", "cowLevel", special];
             if !state.contains(&path)
-                && stage_open(package, special, now) == Some(true)
+                && entries.0.get(special).is_some_and(|times| times.open(now))
                 && player_stage_open(state, package, stage, now)
             {
                 state.set_value(&path, json!({"id": special, "fts": -1, "rts": -1}))?;
