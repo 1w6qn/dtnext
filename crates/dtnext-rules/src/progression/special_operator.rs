@@ -15,14 +15,6 @@ const NODE_TYPE: &str = "enum__Torappu_SpecialOperatorDetailNodeType";
 // 电弧、机械师 PRTS 培训说明；经验阶梯从内容包读取。
 const EXPERIENCE_PER_SCORE: i64 = 27;
 
-fn find_row<'a>(root: &Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    let list = root.list(field)?;
-    (0..list.len())
-        .filter_map(|i| list.table(i))
-        .find(|entry| entry.str("Key") == Some(key))?
-        .table("Value")
-}
-
 pub(crate) fn is_special_operator(pkg: &Package, char_id: &str) -> bool {
     pkg.record(TABLE, "OperatorBasicData", char_id).is_some()
 }
@@ -76,7 +68,7 @@ fn front_satisfied(
         let Some(id) = next.str("FrontNodeId").filter(|id| !id.is_empty()) else {
             return true;
         };
-        let Some(previous) = find_row(detail, "NodeUnlockData", id) else {
+        let Some(previous) = detail.dict_record("NodeUnlockData", id) else {
             return false;
         };
         if confirmed(pkg, nodes, &previous) {
@@ -104,7 +96,7 @@ pub fn unlock_training_node(
     let char_id = character["charId"].as_str().unwrap_or_default();
     let detail =
         detail(pkg, char_id).ok_or_else(|| RuleError::bad_request("该干员没有特勤培训"))?;
-    let node = find_row(&detail, "NodeUnlockData", id)
+    let node = detail.dict_record("NodeUnlockData", id)
         .ok_or_else(|| RuleError::bad_request("未知特勤培训节点"))?;
     let ty = node
         .i64("NodeType")
@@ -127,7 +119,7 @@ pub fn unlock_training_node(
     let mut candidate = state.fork();
     match ty {
         "EVOLVE" => {
-            let phase = find_row(&detail, "EvolveNodeData", id)
+            let phase = detail.dict_record("EvolveNodeData", id)
                 .and_then(|row| row.i64("ToEvolvePhase"))
                 .filter(|phase| (1..=2).contains(phase))
                 .ok_or_else(|| RuleError::internal("特勤精英化节点缺少目标阶段"))?;
@@ -149,7 +141,7 @@ pub fn unlock_training_node(
             }
         }
         "UNIEQUIP" => {
-            let row = find_row(&detail, "UniEquipNodeData", id)
+            let row = detail.dict_record("UniEquipNodeData", id)
                 .ok_or_else(|| RuleError::internal("特勤模组节点缺少配置"))?;
             let equip = row
                 .str("UniEquipId")
@@ -170,7 +162,7 @@ pub fn unlock_training_node(
             candidate.set_value(&path, item)?;
         }
         "SKILL" => {
-            let row = find_row(&detail, "SkillNodeData", id)
+            let row = detail.dict_record("SkillNodeData", id)
                 .ok_or_else(|| RuleError::internal("特勤技能节点缺少配置"))?;
             let level = row.i64("SkillLevel").unwrap_or(1);
             let specialization = row.i64("SkillSpLevel").unwrap_or(0);
@@ -249,14 +241,11 @@ fn sync_automatic_equips(
     let nodes = state
         .get(&["troop", "spOperator", char_id])
         .unwrap_or_default();
-    for row in (0..rows.len())
-        .filter_map(|i| rows.table(i))
-        .filter_map(|row| row.table("Value"))
-    {
+    for row in rows.records().filter_map(|row| row.table("Value")) {
         let (Some(id), Some(equip)) = (row.str("NodeId"), row.str("UniEquipId")) else {
             continue;
         };
-        let Some(node) = find_row(detail, "NodeUnlockData", id) else {
+        let Some(node) = detail.dict_record("NodeUnlockData", id) else {
             continue;
         };
         if node.bool("IfAutoUnlock") != Some(true)
@@ -462,14 +451,11 @@ pub(crate) fn mastery_levels(
     let nodes = state
         .get(&["troop", "spOperator", char_id])
         .unwrap_or(Value::Null);
-    for row in (0..rows.len())
-        .filter_map(|i| rows.table(i))
-        .filter_map(|row| row.table("Value"))
-    {
+    for row in rows.records().filter_map(|row| row.table("Value")) {
         let Some(id) = row.str("NodeId") else {
             continue;
         };
-        let Some(node) = find_row(&detail, "NodeUnlockData", id) else {
+        let Some(node) = detail.dict_record("NodeUnlockData", id) else {
             continue;
         };
         let active = confirmed(pkg, &nodes, &node)
@@ -559,7 +545,7 @@ pub(crate) fn training_value(
                     {
                         let base = detail
                             .as_ref()
-                            .and_then(|detail| find_row(detail, "BandRef", band))
+                            .and_then(|detail| detail.dict_record("BandRef", band))
                             .and_then(|row| row.str("NormalBandId"))
                             .filter(|base| !base.is_empty())
                             .unwrap_or(band);

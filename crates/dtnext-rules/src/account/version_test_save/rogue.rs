@@ -9,15 +9,8 @@ use crate::RuleError;
 
 const TABLE: &str = "roguelike_topic_table";
 
-fn rows<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    record
-        .list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
 fn entries<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    rows(record, field).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
+    record.records(field).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
 }
 
 fn ids<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = &'a str> {
@@ -65,7 +58,7 @@ pub(super) fn complete_roguelike(
         let Some(detail) = package.record(TABLE, "Details", &theme) else {
             continue;
         };
-        let Some(init) = rows(detail, "Init").find(|row| row.i64("ModeId") == Some(2)) else {
+        let Some(init) = detail.records("Init").find(|row| row.i64("ModeId") == Some(2)) else {
             continue;
         };
         let path = ["rlv2", "outer", &theme];
@@ -105,7 +98,7 @@ fn complete_modes(
 ) -> i64 {
     let mut best_normal = 0;
     for row in
-        rows(detail, "Difficulties").filter(|row| enrolled(releases, row.str("EnrollId"), now))
+        detail.records("Difficulties").filter(|row| enrolled(releases, row.str("EnrollId"), now))
     {
         let Some(mode @ ("NORMAL" | "EASY" | "MONTH_TEAM" | "CHALLENGE")) = row
             .i64("ModeDifficulty")
@@ -167,7 +160,7 @@ fn complete_development(
     let Some(nodes) = development::theme_developments(package, theme) else {
         return;
     };
-    for row in (0..nodes.len()).filter_map(|index| nodes.table(index)) {
+    for row in nodes.records() {
         let Some((id, node)) = row.str("Key").zip(row.table("Value")) else {
             continue;
         };
@@ -193,7 +186,7 @@ fn complete_stages(record: &mut Value, detail: Record<'_>) {
 }
 
 fn complete_bank(bank: &mut Value, detail: Record<'_>, theme: &str) {
-    for row in rows(detail, "BankRewards") {
+    for row in detail.records("BankRewards") {
         let Some((id, threshold)) = row.str("RewardId").zip(row.i64("UnlockGoldCnt")) else {
             continue;
         };
@@ -331,7 +324,7 @@ fn complete_archive(
                     at_least(&mut collect["pic"][cg], 1);
                 }
             }
-            for item in rows(book, "ClientEndbookItemDatas") {
+            for item in book.records("ClientEndbookItemDatas") {
                 let Some(id) = item.str("EndBookId") else {
                     continue;
                 };
@@ -370,7 +363,7 @@ fn complete_chats(
             continue;
         }
         let mut floor = 0;
-        for item in rows(chat, "ChatItemList") {
+        for item in chat.records("ChatItemList") {
             floor = floor.max(item.i64("Floor").unwrap_or_default());
             if theme == "rogue_4" {
                 let slot = &mut collect["chatV2"][id];

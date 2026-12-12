@@ -14,12 +14,6 @@ const COMPLETE: i64 = 3;
 const NEW_STORY: i64 = 1;
 const READ_STORY: i64 = 2;
 
-fn rows<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    row.list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
 fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     if !ACTIVITY_IDS.contains(&id) {
         return None;
@@ -27,9 +21,7 @@ fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     let activity = package
         .root_record(ACTIVITY_TABLE, "clz_Torappu_ActivityTable")?
         .table("Activity")?;
-    rows(activity, "TypeAct4d0Data")
-        .find(|row| row.str("Key") == Some(id))?
-        .table("Value")
+    activity.dict_record("TypeAct4d0Data", id)
 }
 
 fn battle_open(package: &Package, id: &str, now: i64) -> bool {
@@ -121,7 +113,7 @@ pub fn claim_reward(
     reward_id: &str,
 ) -> Result<Value, RuleError> {
     let activity = available(state, package, now, id)?;
-    let row = rows(activity, "MileStoneItemList")
+    let row = activity.records("MileStoneItemList")
         .find(|row| row.str("MileStoneId") == Some(reward_id))
         .ok_or_else(|| RuleError::bad_request("未知的旧故事集奖励"))?;
     let claimed = ["activity", PARTITION, id, "milestone", "rewards", reward_id];
@@ -142,7 +134,7 @@ pub fn claim_reward(
             .ok_or_else(|| RuleError::internal("旧故事集干员奖励未入账"))?
     } else {
         let mut expiries = serde_json::Map::new();
-        for row in rows(activity, "ApSupplyOutOfDateDict") {
+        for row in activity.records("ApSupplyOutOfDateDict") {
             if let (Some(key), Some(value)) = (row.str("Key"), row.i64("Value")) {
                 expiries.insert(key.to_owned(), json!(value));
             }
@@ -167,7 +159,7 @@ pub fn claim_reward(
 
 fn story_log_id<'a>(package: &'a Package, activity_id: &str, story_txt: &str) -> Option<&'a str> {
     let group = package.record("story_review_table", "StoryReviews", activity_id)?;
-    rows(group, "InfoUnlockDatas")
+    group.records("InfoUnlockDatas")
         .find(|story| story.str("StoryTxt") == Some(story_txt))?
         .str("StoryId")
 }
@@ -180,13 +172,13 @@ pub fn unlock_story(
     reward_id: &str,
 ) -> Result<String, RuleError> {
     let activity = available(state, package, now, id)?;
-    let row = rows(activity, "MileStoneStoryList")
+    let row = activity.records("MileStoneStoryList")
         .find(|row| row.str("MileStoneId") == Some(reward_id))
         .ok_or_else(|| RuleError::bad_request("未知的旧故事集剧情奖励"))?;
     let story_key = row
         .str("StoryKey")
         .ok_or_else(|| RuleError::internal("旧故事集剧情奖励缺少剧情键"))?;
-    let story_txt = rows(activity, "StoryInfoList")
+    let story_txt = activity.records("StoryInfoList")
         .find(|story| story.str("StoryKey") == Some(story_key))
         .and_then(|story| story.str("StoryId"))
         .ok_or_else(|| RuleError::internal("旧故事集缺少剧本资源路径"))?;
@@ -215,7 +207,7 @@ pub fn finish_story(
     story_key: &str,
 ) -> Result<(), RuleError> {
     let activity = available(state, package, now, id)?;
-    let story_txt = rows(activity, "StoryInfoList")
+    let story_txt = activity.records("StoryInfoList")
         .find(|story| story.str("StoryKey") == Some(story_key))
         .and_then(|story| story.str("StoryId"))
         .ok_or_else(|| RuleError::bad_request("未知的旧故事集剧情"))?;
@@ -239,7 +231,7 @@ pub fn stage_gate(package: &Package, stage_id: &str, now: i64) -> Option<bool> {
     let (id, _) = stage_id.split_once('_')?;
     let activity = detail(package, id)?;
     let normal = stage_id.strip_suffix("#f#").unwrap_or(stage_id);
-    rows(activity, "StageInfo")
+    activity.records("StageInfo")
         .any(|stage| stage.str("StageId") == Some(normal))
         .then(|| battle_open(package, id, now))
 }
@@ -304,7 +296,7 @@ pub(crate) fn adjust_drops(
             continue;
         };
         let own_stage =
-            rows(activity, "StageInfo").position(|row| row.str("StageId") == Some(normal));
+            activity.records("StageInfo").position(|row| row.str("StageId") == Some(normal));
         let eligible = if let Some(index) = own_stage {
             if victory == COMPLETE && stage.first_rewards.iter().any(|item| item.id == currency) {
                 // 同时期首通只保留掉落类别。数量按最邻近的微型故事集同档关卡推定。
