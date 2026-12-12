@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use serde_json::Value;
@@ -31,9 +32,9 @@ pub(crate) enum Val {
 /// 有序键值对（键保留原始转义字节，保证编码逐字节一致）。
 #[derive(Clone)]
 pub(crate) struct Entry {
-    key: String,
+    key: Arc<str>,
     /// 编码前缀（逗号 + 键 + 冒号；编码热路径一次 extend 写完整键与分隔符，首位去掉前导逗号）。
-    head: Vec<u8>,
+    head: Arc<[u8]>,
     val: Val,
 }
 
@@ -41,7 +42,7 @@ pub(crate) struct Entry {
 #[derive(Clone)]
 pub(crate) struct Obj {
     entries: Vec<Entry>,
-    index: HashMap<String, usize>,
+    index: HashMap<Arc<str>, usize>,
 }
 
 impl Obj {
@@ -59,7 +60,7 @@ impl Obj {
             index: HashMap::with_capacity(map.len()),
         };
         for (key, value) in map {
-            obj.append(key.clone(), entry_head(key), Val::from_json(value));
+            obj.append(Arc::from(key.as_str()), entry_head(key), Val::from_json(value));
         }
         obj
     }
@@ -126,7 +127,11 @@ impl Obj {
             let key_start = *i;
             scan_string_end(b, i)?;
             let raw_key = &b[key_start..*i];
-            let key: String = dtnext_json::from_slice(raw_key)?;
+            let key: Arc<str> = if raw_key.contains(&b'\\') {
+                Arc::from(dtnext_json::from_slice::<String>(raw_key)?)
+            } else {
+                Arc::from(serde_json::from_slice::<&str>(raw_key)?)
+            };
             skip_ws(b, i);
             if b.get(*i) != Some(&b':') {
                 bail!("expected ':' after json key");
@@ -181,19 +186,19 @@ impl Obj {
     }
 
     /// 仅追加已确认不存在的键。删除投影只保留键和层级，无需编码前缀。
-    fn append(&mut self, key: String, head: Vec<u8>, val: Val) {
+    fn append(&mut self, key: Arc<str>, head: Vec<u8>, val: Val) {
         self.index.insert(key.clone(), self.entries.len());
-        self.entries.push(Entry { key, head, val });
+        self.entries.push(Entry { key, head: head.into(), val });
     }
 
     /// 对象键名（插入序）。
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|entry| entry.key.as_str())
+        self.entries.iter().map(|entry| entry.key.as_ref())
     }
 
     /// 按存档插入顺序借用对象成员，不构造子树的 JSON 副本。
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &Val)> {
-        self.entries.iter().map(|entry| (entry.key.as_str(), &entry.val))
+        self.entries.iter().map(|entry| (entry.key.as_ref(), &entry.val))
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&Val> {
@@ -213,7 +218,7 @@ impl Obj {
             self.entries[idx].val = val;
             return;
         }
-        self.append(key.to_owned(), entry_head(key), val);
+        self.append(Arc::from(key), entry_head(key), val);
     }
 
     /// 编码为紧凑 JSON 对象字节。
@@ -233,7 +238,7 @@ impl Obj {
     pub(crate) fn to_value(&self) -> Value {
         let mut map = serde_json::Map::new();
         for entry in &self.entries {
-            map.insert(entry.key.clone(), entry.val.to_value());
+            map.insert(entry.key.to_string(), entry.val.to_value());
         }
         Value::Object(map)
     }
@@ -471,7 +476,7 @@ impl Obj {
     pub(crate) fn entries_mut(&mut self) -> impl Iterator<Item = (&str, &mut Val)> {
         self.entries
             .iter_mut()
-            .map(|entry| (entry.key.as_str(), &mut entry.val))
+            .map(|entry| (entry.key.as_ref(), &mut entry.val))
     }
 
     /// 读直接子键的字符串值（字符串叶子以原始字节保存，仅这里解析一次）。
@@ -556,6 +561,8 @@ impl Obj {
 #[derive(Default)]
 pub(crate) struct DeltaNode {
     entries: Vec<(String, DeltaNode)>,
+    // 小对象直接扫描。宽对象的索引只负责查找，编码始终按 entries 的首次插入顺序。
+    index: Option<Box<HashMap<String, usize>>>,
     leaf: Option<Vec<u8>>,
 }
 
@@ -564,19 +571,33 @@ impl DeltaNode {
         self.entries.is_empty()
     }
 
-    pub(crate) fn insert(&mut self, segments: &[String], value: Vec<u8>) {
-        let Some((head, rest)) = segments.split_first() else {
-            self.leaf = Some(value);
-            return;
+    pub(crate) fn insert(&mut self, segments: impl IntoIterator<Item = String>, value: Vec<u8>) {
+        let mut node = self;
+        for key in segments {
+            node = node.child(key);
+        }
+        node.leaf = Some(value);
+    }
+
+    pub(crate) fn child(&mut self, head: String) -> &mut Self {
+        let found = match &self.index {
+            Some(index) => index.get(&head).copied(),
+            None => self.entries.iter().position(|(key, _)| *key == head),
         };
-        let idx = match self.entries.iter().position(|(key, _)| key == head) {
-            Some(idx) => idx,
-            None => {
-                self.entries.push((head.clone(), DeltaNode::default()));
-                self.entries.len() - 1
+        let idx = found.unwrap_or_else(|| {
+            let idx = self.entries.len();
+            self.entries.push((head, DeltaNode::default()));
+            if let Some(index) = &mut self.index {
+                index.insert(self.entries[idx].0.clone(), idx);
+            } else if self.entries.len() == 32 {
+                let index = self.entries.iter().enumerate()
+                    .map(|(i, (key, _))| (key.clone(), i))
+                    .collect();
+                self.index = Some(Box::new(index));
             }
-        };
-        self.entries[idx].1.insert(rest, value);
+            idx
+        });
+        &mut self.entries[idx].1
     }
 
     /// 只写条目（不带外层花括号与前导逗号），供手工续写已开头的 modified 对象。
