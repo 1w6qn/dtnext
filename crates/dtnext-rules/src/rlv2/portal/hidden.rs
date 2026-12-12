@@ -16,6 +16,28 @@ pub(in crate::rlv2) fn destination(theme: &str, choice: &str) -> Option<String> 
     Some(zone)
 }
 
+fn hidden_relic_candidates<'a>(pkg: &Package, detail: &Record<'a>) -> Result<Vec<&'a str>, RuleError> {
+    let items = detail.list("Items")
+        .ok_or_else(|| RuleError::internal("missing Sarkaz item table"))?;
+    // Preserve authored Items order so a held-relic filter cannot reorder the
+    // seeded selection. SECRET relics in this pool are valid exchange items.
+    let candidates = (0..items.len()).filter_map(|i| {
+        let entry = items.table(i)?;
+        let item = entry.table("Value")?;
+        if pkg.enum_name("enum__Torappu_RoguelikeGameItemType", item.i64("Type")?) != Some("RELIC")
+            || pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", item.i64("SubType")?) != Some("SECRET")
+            || item.bool("CanSacrifice") != Some(true)
+        {
+            return None;
+        }
+        entry.str("Key").filter(|id| !id.is_empty())
+    }).collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Err(RuleError::internal("missing Sarkaz secret relic pool"));
+    }
+    Ok(candidates)
+}
+
 pub(in crate::rlv2) fn enter_hidden(
     state: &mut PlayerState,
     pkg: &Package,
@@ -26,6 +48,7 @@ pub(in crate::rlv2) fn enter_hidden(
     choice: &str,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
+    let relics = hidden_relic_candidates(pkg, detail)?;
     let zone_data = scrap::row(detail, "Zones", target)
         .ok_or_else(|| RuleError::bad_request("隐藏区域不在内容包中"))?;
     if !zone_data.bool("IsHiddenZone").unwrap_or(false) {
@@ -170,16 +193,6 @@ pub(in crate::rlv2) fn enter_hidden(
     player["cursor"] = json!({"zone":target_key,"position":null});
     super::super::sarkaz_relics::hidden_rewards(state, pkg, detail, current, player, now)?;
     super::super::sarkaz_refresh::refresh_projection(state, pkg, current);
-    let relics = [
-        "rogue_4_relic_encounter_1",
-        "rogue_4_relic_encounter_2",
-        "rogue_4_relic_encounter_3",
-        "rogue_4_relic_encounter_4",
-        "rogue_4_relic_encounter_5",
-        "rogue_4_relic_encounter_6",
-        "rogue_4_relic_encounter_7",
-        "rogue_4_relic_encounter_8",
-    ];
     let held = current
         .pointer("/inventory/relic")
         .and_then(Value::as_object)
