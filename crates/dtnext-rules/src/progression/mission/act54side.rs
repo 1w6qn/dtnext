@@ -38,9 +38,7 @@ pub(super) fn refresh_mission(
             .fold(0_i64, i64::saturating_add),
         _ => return Ok(false),
     };
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value);
+    let saved = saved_value(state, meta);
     let target = target_of(meta);
     set_node(
         state,

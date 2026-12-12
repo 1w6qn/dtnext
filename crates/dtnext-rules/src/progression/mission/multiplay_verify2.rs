@@ -25,9 +25,7 @@ pub(super) fn update_mission(
     {
         return Ok(None);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value);
+    let saved = saved_value(state, meta);
     let value = stage_score(state, stage_id).max(saved);
     set_node(state, meta, MISSION_STATE_ACTIVE, target, value).map(Some)
 }

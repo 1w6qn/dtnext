@@ -28,38 +28,10 @@ fn inherited_diary(meta: &MissionDef) -> Option<String> {
     Some(format!("11D0Activity_s{number}"))
 }
 
-fn node_path(id: &str) -> [&str; 4] {
-    ["mission", "missions", ACTIVITY_MISSION_TYPE, id]
-}
-
-fn write_progress(
-    state: &mut PlayerState,
-    id: &str,
-    status: i64,
-    target: i64,
-    value: i64,
-) -> Result<bool, RuleError> {
-    let node =
-        json!({"state": status, "progress": [{"target": target, "value": value.clamp(0, target)}]});
-    let path = node_path(id);
-    if state.get(&path).as_ref() == Some(&node) {
-        return Ok(false);
-    }
-    Ok(state.set_value(&path, node)?)
-}
-
 fn progress_value(state: &mut PlayerState, id: &str) -> i64 {
-    state
-        .get(&node_path(id))
-        .and_then(|node| {
-            node.get("progress")?
-                .as_array()?
-                .first()?
-                .get("value")?
-                .as_i64()
-        })
-        .unwrap_or(0)
-        .max(0)
+    progress_entries(state, ACTIVITY_MISSION_TYPE, id)
+        .next()
+        .map_or(0, |(_, value)| value.max(0))
 }
 
 fn unlocked(state: &mut PlayerState) -> bool {
@@ -97,7 +69,7 @@ pub fn refresh_wolumonde(
                 value = value.max(progress_value(state, &original));
             }
         }
-        write_progress(state, &meta.id, next_status, target, value)?;
+        set_node(state, &meta, next_status, target, value)?;
     }
     Ok(())
 }
@@ -213,7 +185,7 @@ pub(crate) fn record_wolumonde_battle(
                 .unwrap_or(0),
         );
         let value = prior.saturating_add(amount).min(target);
-        write_progress(state, &meta.id, MISSION_STATE_ACTIVE, target, value)?;
+        set_node(state, &meta, MISSION_STATE_ACTIVE, target, value)?;
     }
     Ok(())
 }
@@ -283,24 +255,8 @@ pub(super) fn claim(
         }
     }
     grant_mission_rewards(state, pkg, now, &rewards, out, ACTIVITY_MISSION_TYPE, true)?;
-    state.set_i64(
-        &[
-            "mission",
-            "missions",
-            ACTIVITY_MISSION_TYPE,
-            &meta.id,
-            "state",
-        ],
-        MISSION_STATE_CLAIMED,
-    )?;
-    if group.rewards.is_empty()
-        && group
-            .mission_ids
-            .iter()
-            .all(|id| state_of(state, ACTIVITY_MISSION_TYPE, id) == MISSION_STATE_CLAIMED)
-    {
-        state.set_i64(&["mission", "missionGroups", &meta.mission_group], 1)?;
-    }
+    mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
+    complete_rewardless_activity_group(state, &meta.mission_group, group)?;
     crate::medal_progress::settle_wolumonde_medals(state, pkg, now)?;
     out.changed = true;
     Ok(())

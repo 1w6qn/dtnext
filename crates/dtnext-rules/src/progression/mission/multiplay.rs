@@ -115,9 +115,7 @@ fn sync_missions(
         let Some(objective) = Objective::from_mission(meta) else {
             continue;
         };
-        let prior = progress_of(state, meta)
-            .first()
-            .map_or(0, |&(_, value)| value.max(0));
+        let prior = saved_value(state, meta).max(0);
         let value = objective.progress(state, prior, progress(&objective));
         write_node(state, meta, MISSION_STATE_ACTIVE, objective.target(), value)?;
     }
@@ -196,9 +194,7 @@ pub(super) fn claim_one(
     };
     let previous = match state_of(state, &meta.ty, &meta.id) {
         MISSION_STATE_CLAIMED => return Ok(()),
-        MISSION_STATE_ACTIVE => progress_of(state, meta)
-            .first()
-            .map_or(0, |&(_, value)| value.max(0)),
+        MISSION_STATE_ACTIVE => saved_value(state, meta).max(0),
         _ => 0,
     };
     let target = objective.target();

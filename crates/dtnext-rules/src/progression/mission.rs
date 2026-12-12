@@ -756,31 +756,40 @@ fn group_key_of(meta: &MissionDef) -> &str {
     }
 }
 
-fn progress_of(state: &mut PlayerState, meta: &MissionDef) -> Vec<(i64, i64)> {
-    let path = state_path(&meta.ty, &meta.id);
-    let Some(value) = state.get(&[path[0], path[1], path[2], path[3], "progress"]) else {
-        return Vec::new();
+fn progress_entries(
+    state: &mut PlayerState,
+    bucket: &str,
+    id: &str,
+) -> impl ExactSizeIterator<Item = (i64, i64)> {
+    let entries = match state.get(&["mission", "missions", bucket, id, "progress"]) {
+        Some(Value::Array(entries)) => entries,
+        _ => Vec::new(),
     };
-    let Some(array) = value.as_array() else {
-        return Vec::new();
-    };
-    array
-        .iter()
-        .map(|entry| {
-            (
-                entry.get("target").and_then(|v| v.as_i64()).unwrap_or(0),
-                entry.get("value").and_then(|v| v.as_i64()).unwrap_or(0),
-            )
-        })
-        .collect()
+    entries.into_iter().map(|entry| {
+        (
+            entry.get("target").and_then(Value::as_i64).unwrap_or(0),
+            entry.get("value").and_then(Value::as_i64).unwrap_or(0),
+        )
+    })
+}
+
+fn first_progress(state: &mut PlayerState, meta: &MissionDef) -> Option<(i64, i64)> {
+    progress_entries(state, &meta.ty, &meta.id).next()
+}
+
+fn saved_value(state: &mut PlayerState, meta: &MissionDef) -> i64 {
+    first_progress(state, meta).map_or(0, |(_, value)| value)
 }
 
 fn progress_full(state: &mut PlayerState, meta: &MissionDef) -> bool {
-    let progress = progress_of(state, meta);
-    !progress.is_empty()
-        && progress
-            .iter()
-            .all(|&(target, value)| MissionTarget::new(meta, target).reached(value))
+    let mut progress = progress_entries(state, &meta.ty, &meta.id);
+    progress.len() > 0
+        && progress.all(|(target, value)| MissionTarget::new(meta, target).reached(value))
+}
+
+fn mark_claimed(state: &mut PlayerState, bucket: &str, id: &str) -> Result<(), RuleError> {
+    state.set_i64(&["mission", "missions", bucket, id, "state"], MISSION_STATE_CLAIMED)?;
+    Ok(())
 }
 
 struct MissionTarget {
@@ -862,9 +871,10 @@ pub(crate) fn write_mission_node(
 }
 
 pub(crate) fn act13side_mission_progress(state: &mut PlayerState, id: &str) -> (i64, i64) {
-    let node = state.get(&state_path(ACTIVITY_MISSION_TYPE, id));
-    let status = node.as_ref().and_then(|node| node["state"].as_i64()).unwrap_or(0);
-    let value = node.as_ref().and_then(|node| node["progress"][0]["value"].as_i64()).unwrap_or(0);
+    let status = state_of(state, ACTIVITY_MISSION_TYPE, id);
+    let value = progress_entries(state, ACTIVITY_MISSION_TYPE, id)
+        .next()
+        .map_or(0, |(_, value)| value);
     (status, value)
 }
 
@@ -1177,11 +1187,9 @@ fn refresh_mission(
     if value < 0 {
         return Ok(false);
     }
-    let progress = progress_of(state, meta);
-    if progress.is_empty() {
+    let Some((_, stored_value)) = first_progress(state, meta) else {
         return Ok(false);
-    }
-    let stored_value = progress[0].1;
+    };
     // 官方进度只增不减：真实档存在 value > target 的超额样本（guide_34 = 12/1、
     // guide_66 = 22795/500、sub_15 = 3/1），回算不得把已存档的大值写小。
     let value = value.max(stored_value).max(0);
@@ -1277,8 +1285,7 @@ pub fn add_progress(
         if !is_unlocked(state, pkg, &mission_id) {
             continue;
         }
-        let progress = progress_of(state, &meta);
-        let Some((target, value)) = progress.first().copied() else {
+        let Some((target, value)) = first_progress(state, &meta) else {
             continue;
         };
         let required = MissionTarget::new(&meta, target).required();
@@ -1327,8 +1334,7 @@ fn add_progress_where(
         if !is_unlocked(state, pkg, &mission_id) {
             continue;
         }
-        let progress = progress_of(state, &meta);
-        let Some((target, value)) = progress.first().copied() else {
+        let Some((target, value)) = first_progress(state, &meta) else {
             continue;
         };
         let required = MissionTarget::new(&meta, target).required();
@@ -1627,7 +1633,7 @@ pub fn on_upgrade_skill(
         {
             continue;
         }
-        let Some((target, value)) = progress_of(state, &meta).first().copied() else {
+        let Some((target, value)) = first_progress(state, &meta) else {
             continue;
         };
         if value < target
@@ -2406,7 +2412,7 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
             continue;
         }
         let target = target_of(&meta);
-        let value = progress_of(state, &meta).first().map_or(0, |&(_, value)| value);
+        let value = saved_value(state, &meta);
         let available = crate::special_operator::training_value(pkg, &meta.template, &meta.param, total);
         if available > value {
             set_node(state, &meta, MISSION_STATE_ACTIVE, target, available)?;
@@ -2421,7 +2427,7 @@ pub(crate) fn special_training_completed(
     special_operator_mission(pkg, mission).is_some_and(|meta| {
         meta.mission_group == char_id
             && state_of(state, &meta.ty, mission) >= MISSION_STATE_ACTIVE
-            && progress_of(state, &meta).first().is_some_and(|&(_, actual)| actual >= target_of(&meta))
+            && first_progress(state, &meta).is_some_and(|(_, actual)| actual >= target_of(&meta))
     })
 }
 
@@ -2448,7 +2454,7 @@ pub(crate) fn on_rlv2_settled(
             continue;
         }
         let target = target_of(&meta);
-        let value = progress_of(state, &meta).first().map_or(0, |&(_, value)| value);
+        let value = saved_value(state, &meta);
         if value < target {
             set_node(state, &meta, MISSION_STATE_ACTIVE, target, value + 1)?;
         }
@@ -2463,7 +2469,11 @@ fn last_refresh_ts(state: &mut PlayerState) -> i64 {
 
 /// 请求边界的轻量门控；为 true 时调用方须先记周期刷新 WAL，再重建任务桶。
 pub fn mission_period_due(state: &mut PlayerState, now: i64) -> bool {
-    let last = last_refresh_ts(state);
+    refresh_due(last_refresh_ts(state), now)
+}
+
+fn refresh_due(last: i64, now: i64) -> bool {
+    // 导入未来存档或业务时钟回拨时，保留刷新锚和未来周期的进度。
     last <= 0 || game_day_key(last) < game_day_key(now)
 }
 
@@ -2475,24 +2485,18 @@ pub fn refresh_mission_period(
     now: i64,
 ) -> Result<usize, RuleError> {
     let last = last_refresh_ts(state);
-    // 导入未来存档或业务时钟回拨时，不回拨刷新锚、不清掉未来周期的进度。
-    let day_due = last <= 0 || game_day_key(last) < game_day_key(now);
-    let week_due = last <= 0 || game_week_key(last) < game_week_key(now);
-    if !day_due && !week_due {
+    if !refresh_due(last, now) {
         return Ok(0);
     }
-    let mut touched = 0;
-    if day_due {
-        touched += act3d0_daily::reset(state, last, now)?;
-        if crate::user_profile::reset_buy_ap_daily_limit(pkg, state)? {
-            touched += 1;
-        }
-        touched += reseed_daily(state, pkg, now)?;
-        if reset_rewards_ladder(state, pkg, false, now)? {
-            touched += 1;
-        }
+    let mut touched = act3d0_daily::reset(state, last, now)?;
+    if crate::user_profile::reset_buy_ap_daily_limit(pkg, state)? {
+        touched += 1;
     }
-    if week_due {
+    touched += reseed_daily(state, pkg, now)?;
+    if reset_rewards_ladder(state, pkg, false, now)? {
+        touched += 1;
+    }
+    if last <= 0 || game_week_key(last) < game_week_key(now) {
         let owned_so = owned_special_operators(state, pkg);
         touched += reseed_weekly(state, pkg)?;
         touched += seed_special_operator_weekly(state, pkg, now, true, &owned_so)?;
@@ -2500,11 +2504,8 @@ pub fn refresh_mission_period(
             touched += 1;
         }
     }
-    if day_due {
-        state.set_i64(&LAST_REFRESH_PATH, now)?;
-        touched += 1;
-    }
-    Ok(touched)
+    state.set_i64(&LAST_REFRESH_PATH, now)?;
+    Ok(touched + 1)
 }
 
 /// 同步时除周期重置外，补齐已拥有特勤干员的任务，并维护现有新会话判定。
@@ -2538,21 +2539,18 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
                 continue;
             };
             let node_state = state_of(state, &bucket, &mission_id);
-            let progress = progress_of(state, &meta);
-            if progress.is_empty() {
+            let mut progress = progress_entries(state, &meta.ty, &meta.id);
+            let Some(first) = progress.next() else {
                 if node_state == MISSION_STATE_CLAIMED {
                     set_node(state, &meta, MISSION_STATE_CLAIMED, 1, 1)?;
                     touched += 1;
                 }
                 continue;
-            }
+            };
             // 历史存档里有的任务把同一条 progress 复制了多份（官方是单条）。
-            if progress.len() > 1 {
-                let first = progress[0];
-                if progress.iter().all(|entry| *entry == first) {
-                    write_node(state, &meta, node_state.max(1), first.0, first.1)?;
-                    touched += 1;
-                }
+            if progress.len() > 0 && progress.all(|entry| entry == first) {
+                write_node(state, &meta, node_state.max(1), first.0, first.1)?;
+                touched += 1;
             }
         }
     }
@@ -2751,8 +2749,7 @@ pub fn on_diy_comfort(
         if !is_unlocked(state, pkg, &mission_id) {
             continue;
         }
-        let progress = progress_of(state, &meta);
-        let Some((_, value)) = progress.first().copied() else {
+        let Some((_, value)) = first_progress(state, &meta) else {
             continue;
         };
         let current = diy_comfort_value(state, &meta);
@@ -2846,11 +2843,9 @@ pub fn on_battle_finish(
         if !is_unlocked(state, pkg, &mission_id) {
             continue;
         }
-        let progress = progress_of(state, &meta);
-        if progress.is_empty() {
+        let Some((cur_target, cur_value)) = first_progress(state, &meta) else {
             continue;
-        }
-        let (cur_target, cur_value) = progress[0];
+        };
         let branch = param_at(&meta, 0).to_string();
         // 演习没有真实通关/击杀/代理收益，只推进明确要求演习的任务。
         if ctx.is_practice && !(meta.template == "CompleteStage" && branch == "3") {
@@ -3204,12 +3199,8 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
             {
                 continue;
             }
-            let progress = progress_of(state, &meta);
-            let target = progress
-                .first()
-                .map(|(t, _)| *t)
-                .unwrap_or_else(|| target_of(&meta));
-            let value = progress.first().map(|(_, v)| *v).unwrap_or(0);
+            let (target, value) = first_progress(state, &meta)
+                .unwrap_or_else(|| (target_of(&meta), 0));
             if write_node(state, &meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
                 touched += 1;
             }
@@ -3321,9 +3312,7 @@ pub(crate) fn advance_auto_activity_mission(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |(_, value)| *value);
+    let saved = saved_value(state, meta);
     let value = saved.max(0).saturating_add(delta);
     let complete = delta > 0 && value >= target;
     let node_state = if complete {
@@ -3402,9 +3391,7 @@ fn update_act13d5_mission(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |(_, value)| *value);
+    let saved = saved_value(state, meta);
     let stages = param_at(meta, 1);
     let battle = battle.filter(|ctx| stages.split('^').any(|id| id == ctx.stage_id));
     let value = match (meta.template.as_str(), param_at(meta, 0)) {
@@ -3567,7 +3554,7 @@ fn update_deepsea_missions(
         let Some(target) = deepsea_mission_target(&meta) else {
             continue;
         };
-        let current = progress_of(state, &meta).first().map_or(0, |&(_, value)| value);
+        let current = saved_value(state, &meta);
         let value = if meta.template == "CompleteAnyStage" {
             current.max(evaluate_value(state, pkg, &meta))
         } else {
@@ -4068,16 +4055,7 @@ fn confirm_loaded_activity_mission(
     } else {
         std::borrow::Cow::Borrowed(meta.rewards.as_slice())
     };
-    state.set_i64(
-        &[
-            "mission",
-            "missions",
-            ACTIVITY_MISSION_TYPE,
-            mission_id,
-            "state",
-        ],
-        MISSION_STATE_CLAIMED,
-    )?;
+    mark_claimed(state, ACTIVITY_MISSION_TYPE, mission_id)?;
     out.changed = true;
     grant_mission_rewards(state, pkg, now, &rewards, out, &meta.ty, v2 || is_act53side)?;
     if meta.mission_group == crate::act45side::ID
@@ -4231,8 +4209,7 @@ fn confirm_one_version(
         out.changed = true;
         return Ok(());
     }
-    let progress = progress_of(state, &meta);
-    let (target, value) = progress.first().copied().unwrap_or((1, 1));
+    let (target, value) = first_progress(state, &meta).unwrap_or((1, 1));
     let target = target.max(1);
     // 官方进度只增不减：真实档已领取条目存在 value > target 的超额样本（sub_11 = 2/1、
     // guide_34 = 12/1），领取时不得把 value 拉回 target。
@@ -4287,16 +4264,9 @@ fn confirm_one_version(
     // 同链下一个任务置为进行中并立即回算一次（目标位按内容包口径；保留存档里已有的目标值）。
     if let Some(next) = next_mission_id(state, pkg, mission_id) {
         if let Some(next_meta) = meta_of(pkg, &next) {
-            let target = progress_of(state, &next_meta)
-                .first()
-                .map(|(target, _)| *target)
-                .unwrap_or_else(|| target_of(&next_meta))
-                .max(1);
-            let value = progress_of(state, &next_meta)
-                .first()
-                .map(|(_, value)| *value)
-                .unwrap_or(0);
-            if write_node(state, &next_meta, MISSION_STATE_ACTIVE, target, value)? {
+            let (target, value) = first_progress(state, &next_meta)
+                .unwrap_or_else(|| (target_of(&next_meta), 0));
+            if write_node(state, &next_meta, MISSION_STATE_ACTIVE, target.max(1), value)? {
                 refresh_mission(state, pkg, &next_meta)?;
             }
         }

@@ -164,16 +164,7 @@ pub(super) fn claim(
         return Err(RuleError::internal("喧闹法则评定奖励不是当期终极企鹅勋章"));
     }
     crate::act5d0::add_points(state, id, reward.count)?;
-    state.set_i64(
-        &[
-            "mission",
-            "missions",
-            ACTIVITY_MISSION_TYPE,
-            &meta.id,
-            "state",
-        ],
-        MISSION_STATE_CLAIMED,
-    )?;
+    mark_claimed(state, ACTIVITY_MISSION_TYPE, &meta.id)?;
     complete_rewardless_activity_group(state, id, group)?;
 
     let item = GrantedItem {

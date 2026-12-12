@@ -169,10 +169,7 @@ pub(crate) fn record_siracusano_battle(
         {
             continue;
         }
-        let prior = progress_of(state, &meta)
-            .first()
-            .map(|&(_, value)| value)
-            .unwrap_or(0);
+        let prior = saved_value(state, &meta);
         set_node(
             state,
             &meta,

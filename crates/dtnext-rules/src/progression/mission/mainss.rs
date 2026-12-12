@@ -126,9 +126,7 @@ pub(super) fn update_mission(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value);
+    let saved = saved_value(state, meta);
     let value = evaluate_value(state, pkg, meta);
     write_node(
         state,

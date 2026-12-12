@@ -41,9 +41,7 @@ pub(super) fn refresh_mission(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value);
+    let saved = saved_value(state, meta);
     // 首开的指定关卡任务读共享通关等级。复刻及累计通关任务只读本期战斗写入的进度。
     let value = if meta.mission_group == ORIGINAL && meta.template == "CompleteAnyStage" {
         saved.max(evaluate_value(state, pkg, meta))
@@ -85,9 +83,7 @@ pub(crate) fn record_gunsmith_battle(
         {
             continue;
         }
-        let saved = progress_of(state, &meta)
-            .first()
-            .map_or(0, |&(_, value)| value);
+        let saved = saved_value(state, &meta);
         set_node(
             state,
             &meta,

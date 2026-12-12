@@ -102,7 +102,7 @@ pub(crate) fn saved_tuning_completions(state: &mut PlayerState, pkg: &Package, i
             if state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED {
                 int_or(param_at(&meta, 1), 0)
             } else {
-                saved(state, &meta)
+                saved_value(state, &meta).max(0)
             }
         })
         .max()
@@ -150,12 +150,6 @@ pub(crate) fn record_act29side_battle(
     Ok(())
 }
 
-fn saved(state: &mut PlayerState, meta: &MissionDef) -> i64 {
-    progress_of(state, meta)
-        .first()
-        .map_or(0, |&(_, value)| value.max(0))
-}
-
 fn update(
     state: &mut PlayerState,
     pkg: &Package,
@@ -168,7 +162,7 @@ fn update(
         return Ok(false);
     }
     let param = |index| param_at(meta, index);
-    let saved = saved(state, meta);
+    let saved = saved_value(state, meta).max(0);
     let passes = |stage, rank| {
         battle.is_some_and(|(id, result, _)| {
             param(stage).split('^').any(|s| s == id)

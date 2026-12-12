@@ -74,9 +74,7 @@ pub(super) fn update(
     {
         return Ok(false);
     }
-    let saved = progress_of(state, meta)
-        .first()
-        .map_or(0, |(_, value)| *value);
+    let saved = saved_value(state, meta);
     let param = |index| param_at(meta, index);
     let (target, value) = match (meta.template.as_str(), param(0)) {
         ("CompleteAnyStage", "0") => (1, saved.max(evaluate_value(state, pkg, meta))),

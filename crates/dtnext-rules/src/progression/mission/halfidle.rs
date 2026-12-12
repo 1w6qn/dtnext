@@ -30,9 +30,7 @@ fn refresh_group(
         {
             continue;
         }
-        let previous = progress_of(state, meta)
-            .first()
-            .map_or(0, |&(_, value)| value);
+        let previous = saved_value(state, meta);
         if let Some((target, value)) = progress.task(pkg, meta, previous) {
             set_node(
                 state,
@@ -129,10 +127,7 @@ fn claim_refreshed(
     }) {
         return Err(RuleError::internal("次生预案任务奖励未完整发放"));
     }
-    state.set_i64(
-        &["mission", "missions", &meta.ty, &meta.id, "state"],
-        MISSION_STATE_CLAIMED,
-    )?;
+    mark_claimed(state, &meta.ty, &meta.id)?;
     merge_items(&mut out.items, granted.items);
     out.reward_items.extend(granted.reward_items);
     out.changed = true;
