@@ -2,6 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::sidestory::SideStoryStages;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
 
@@ -29,40 +30,21 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 }
 
 pub(crate) fn stage_belongs(stage: &str) -> bool {
-    stage.starts_with("act27side_")
+    STAGES.belongs(stage)
 }
 
+const STAGES: SideStoryStages = SideStoryStages {
+    prefix: "act27side_",
+    zone_prefixes: [RERUN, ORIGINAL],
+    retro: RETRO,
+};
+
 pub(crate) fn retro_stage(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && edition(package, now, false).is_none()
-        && package
-            .record("retro_table", "RetroActList", RETRO)
-            .and_then(|row| row.i64("StartTime"))
-            .is_some_and(|start| start > 0 && now >= start)
-        && package.record("retro_table", "StageList", stage).is_some()
+    STAGES.is_retro(package, stage, now, || edition(package, now, false))
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> Option<bool> {
-    if !stage_belongs(stage) {
-        return None;
-    }
-    let Some(id) = edition(package, now, false) else {
-        return Some(retro_stage(package, stage, now));
-    };
-    let zone = package
-        .record("stage_table", "Stages", stage)
-        .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| {
-            zone.strip_prefix(RERUN)
-                .or_else(|| zone.strip_prefix(ORIGINAL))
-        })
-        .and_then(|suffix| package.record("zone_table", "ZoneValidInfo", &format!("{id}{suffix}")));
-    Some(zone.is_some_and(|row| {
-        matches!(
-            (row.i64("StartTs"), row.i64("EndTs")),
-            (Some(start), Some(end)) if (start..=end).contains(&now)
-        )
-    }))
+    STAGES.open(package, stage, now, || edition(package, now, false))
 }
 
 pub(crate) fn player_stage_open(

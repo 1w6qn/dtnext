@@ -85,7 +85,7 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    crate::activities::shared::sidestory::seed_stage_entries(
+    crate::activities::shared::sidestory::seed_open_entries(
         state,
         package,
         now,
@@ -97,9 +97,8 @@ pub(crate) fn seed_stage_entries(
             "act25side_sp01",
             "act25side_sp02",
         ],
-        |state, id| {
-            stage_open(package, id, now) == Some(true) && player_stage_open(state, package, id, now)
-        },
+        stage_open,
+        player_stage_open,
     )
 }
 

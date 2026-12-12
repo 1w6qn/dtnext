@@ -3,29 +3,81 @@ use dtnext_state::PlayerState;
 
 use crate::{RuleError, battle};
 
+pub(in crate::activities) struct SideStoryStages {
+    pub prefix: &'static str,
+    pub zone_prefixes: [&'static str; 2],
+    pub retro: &'static str,
+}
+
+impl SideStoryStages {
+    pub fn belongs(&self, stage: &str) -> bool {
+        stage.starts_with(self.prefix)
+    }
+
+    pub fn is_retro<'a>(
+        &self,
+        package: &Package,
+        stage: &str,
+        now: i64,
+        edition: impl FnOnce() -> Option<&'a str>,
+    ) -> bool {
+        self.belongs(stage) && edition().is_none() && archived_stage(package, self.retro, stage, now)
+    }
+
+    pub fn open<'a>(
+        &self,
+        package: &Package,
+        stage: &str,
+        now: i64,
+        edition: impl FnOnce() -> Option<&'a str>,
+    ) -> Option<bool> {
+        if !self.belongs(stage) {
+            return None;
+        }
+        let [first, second] = self.zone_prefixes;
+        Some(match edition() {
+            Some(id) => edition_zone_open(package, stage, id, first, second, now),
+            None => archived_stage(package, self.retro, stage, now),
+        })
+    }
+}
+
+pub(in crate::activities) fn seed_open_entries<'a>(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stages: impl IntoIterator<Item = &'a str>,
+    open: impl Fn(&Package, &str, i64) -> Option<bool>,
+    player_open: impl Fn(&mut PlayerState, &Package, &str, i64) -> bool,
+) -> Result<(), RuleError> {
+    seed_stage_entries(state, package, now, stages, |state, id| {
+        open(package, id, now) == Some(true) && player_open(state, package, id, now)
+    })
+}
+
 /// 首开与复刻共享关卡 ID，开放分区仍按所选期次读取。
 pub(in crate::activities) fn edition_suffix<'a>(
     value: &'a str,
-    original: &str,
-    rerun: &str,
+    first: &str,
+    second: &str,
 ) -> Option<&'a str> {
     value
-        .strip_prefix(original)
-        .or_else(|| value.strip_prefix(rerun))
+        .strip_prefix(first)
+        .or_else(|| value.strip_prefix(second))
 }
 
 pub(in crate::activities) fn edition_zone_open(
     package: &Package,
     stage: &str,
     edition: &str,
-    original: &str,
-    rerun: &str,
+    first: &str,
+    second: &str,
     now: i64,
 ) -> bool {
     package
         .record("stage_table", "Stages", stage)
         .and_then(|row| row.str("ZoneId"))
-        .and_then(|zone| edition_suffix(zone, original, rerun))
+        .and_then(|zone| edition_suffix(zone, first, second))
         .and_then(|suffix| {
             package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
         })
@@ -43,7 +95,7 @@ pub(in crate::activities) fn archive_open(package: &Package, retro: &str, now: i
 }
 
 /// 调用者另外核对所属活动、当期窗口与玩家解锁。
-pub(in crate::activities) fn archived_stage(
+fn archived_stage(
     package: &Package,
     retro: &str,
     stage: &str,

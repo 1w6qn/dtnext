@@ -4,8 +4,8 @@ mod stages;
 mod window;
 
 pub(in crate::activities) use stages::{
-    archive_open, archived_stage, edition_suffix, edition_zone_open, seed_resolved_stage,
-    seed_stage_entries, stage_cleared, stage_state,
+    SideStoryStages, archive_open, edition_suffix, edition_zone_open, seed_open_entries,
+    seed_resolved_stage, seed_stage_entries, stage_cleared, stage_state,
 };
 pub(in crate::activities) use window::{
     ActivityPeriod, ActivityWindow, edition_at, in_window, latest_edition_at, row_in_window,
