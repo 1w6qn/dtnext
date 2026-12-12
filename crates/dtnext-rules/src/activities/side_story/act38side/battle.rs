@@ -79,8 +79,9 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
     stage_belongs(stage)
-        && TRUST_BONUS.contains(&char_id)
-        && edition_at(package, started_at, false).is_some()
+        && side_battle::stage_favor_bonus(&TRUST_BONUS, char_id, || {
+            edition_at(package, started_at, false).is_some()
+        })
 }
 
 pub(crate) fn adjust_drops(

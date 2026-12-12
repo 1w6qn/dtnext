@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use crate::activities::shared::sidestory::stage_cleared as passed;
+use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde_json::{Value, json};
 
@@ -93,14 +93,13 @@ pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
             stage.strip_suffix("#f#")?,
         )
     };
-    valid.or_else(base_valid).is_some_and(|row| {
-        matches!((row.i64("StartTs"), row.i64("EndTs")),
-            (Some(start), Some(end)) if (start..=end).contains(&now))
-    })
+    valid.or_else(base_valid).is_some_and(|row| sidestory::valid_at(row, now))
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char: &str) -> bool {
-    FAVOR.contains(&char) && stage_open(package, stage, started_at)
+    sidestory::battle::stage_favor_bonus(&FAVOR, char, || {
+        stage_open(package, stage, started_at)
+    })
 }
 
 pub fn refresh(
@@ -130,7 +129,7 @@ fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    crate::activities::shared::sidestory::seed_stage_entries(
+    sidestory::seed_stage_entries(
         state,
         package,
         now,

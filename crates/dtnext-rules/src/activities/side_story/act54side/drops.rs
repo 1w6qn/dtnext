@@ -33,12 +33,7 @@ pub(crate) fn adjust_drops(
         return;
     }
     // 二星旧磁带数量缺少样本，按常规活动结算为理智的一半。
-    let count = if rank == COMPLETE_STATE {
-        stage.ap_cost
-    } else {
-        stage.ap_cost / 2
-    };
-    normal.push(RewardBundle::new(COIN, count, "ACTIVITY_ITEM"));
+    normal.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
     if rank == COMPLETE_STATE {
         roll_materials(suffix, &stage.stage_id, battle_id, normal);
     }

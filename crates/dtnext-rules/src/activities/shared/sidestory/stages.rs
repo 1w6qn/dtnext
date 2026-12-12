@@ -1,4 +1,4 @@
-use dtnext_data::Package;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 
 use crate::{RuleError, battle};
@@ -83,6 +83,17 @@ pub(in crate::activities) fn edition_suffix<'a>(
         .or_else(|| value.strip_prefix(second))
 }
 
+pub(in crate::activities) fn valid_at(row: Record<'_>, now: i64) -> bool {
+    matches!((row.i64("StartTs"), row.i64("EndTs")),
+        (Some(start), Some(end)) if (start..=end).contains(&now))
+}
+
+pub(in crate::activities) fn stage_valid(package: &Package, stage: &str, now: i64) -> bool {
+    package
+        .record(battle::STAGE_TABLE, battle::STAGE_VALID_INFO_CONTAINER, stage)
+        .is_some_and(|row| valid_at(row, now))
+}
+
 pub(in crate::activities) fn edition_zone_open(
     package: &Package,
     stage: &str,
@@ -98,10 +109,7 @@ pub(in crate::activities) fn edition_zone_open(
         .and_then(|suffix| {
             package.record("zone_table", "ZoneValidInfo", &format!("{edition}{suffix}"))
         })
-        .is_some_and(|zone| {
-            matches!((zone.i64("StartTs"), zone.i64("EndTs")),
-            (Some(start), Some(end)) if (start..=end).contains(&now))
-        })
+        .is_some_and(|zone| valid_at(zone, now))
 }
 
 pub(in crate::activities) fn archive_open(package: &Package, retro: &str, now: i64) -> bool {
@@ -128,10 +136,42 @@ pub(in crate::activities) fn seed_stage_entries<'a>(
     stages: impl IntoIterator<Item = &'a str>,
     mut can_open: impl FnMut(&mut PlayerState, &str) -> bool,
 ) -> Result<(), RuleError> {
+    seed_missing_entries(state, stages, |state, id| {
+        can_open(state, id).then(|| battle::resolve_stage_at(package, id, now)).flatten()
+    })
+}
+
+pub(in crate::activities) fn seed_player_entries<'a>(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stages: impl IntoIterator<Item = &'a str>,
+) -> Result<(), RuleError> {
+    seed_missing_entries(state, stages, |state, id| {
+        battle::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
+    })
+}
+
+pub(in crate::activities) fn seed_static_entries<'a>(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stages: impl IntoIterator<Item = &'a str>,
+    open: impl Fn(&Package, &str, i64) -> bool,
+) -> Result<(), RuleError> {
+    seed_missing_entries(state, stages, |_, id| {
+        open(package, id, now).then(|| battle::resolve_stage(package, id)).flatten()
+    })
+}
+
+fn seed_missing_entries<'a>(
+    state: &mut PlayerState,
+    stages: impl IntoIterator<Item = &'a str>,
+    mut resolve: impl FnMut(&mut PlayerState, &str) -> Option<battle::StandardBattleStage>,
+) -> Result<(), RuleError> {
     for id in stages {
-        let path = ["dungeon", "stages", id];
-        if !state.contains(&path) && can_open(state, id) {
-            seed_resolved_stage(state, id, |_| battle::resolve_stage_at(package, id, now))?;
+        if !state.contains(&["dungeon", "stages", id]) {
+            seed_resolved_stage(state, id, |state| resolve(state, id))?;
         }
     }
     Ok(())

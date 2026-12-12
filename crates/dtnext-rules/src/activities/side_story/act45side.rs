@@ -5,10 +5,8 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::activities::shared::sidestory::stage_cleared as passed;
-use crate::battle::{
-    self, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
-};
+use crate::activities::shared::sidestory::{self, stage_cleared as passed};
+use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::grant::{grant_rewards, RewardBundle};
 use crate::item::{GrantedItem, ITEM_TYPE_ENUM};
 use crate::RuleError;
@@ -44,7 +42,7 @@ fn ordered_rows(list: List<'_>) -> Option<Vec<Record<'_>>> {
 }
 
 pub fn active(package: &Package, now: i64, reward_period: bool) -> bool {
-    use crate::activities::shared::sidestory::{self, ActivityPeriod};
+    use sidestory::ActivityPeriod;
     sidestory::in_window(package, ID, now, ActivityPeriod::from_rewards(reward_period))
 }
 
@@ -53,13 +51,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    active(package, now, false)
-        && package
-            .record(STAGE_TABLE, STAGE_VALID_INFO_CONTAINER, stage)
-            .is_some_and(|row| {
-                matches!((row.i64("StartTs"), row.i64("EndTs")), (Some(start), Some(end))
-                if (start..=end).contains(&now))
-            })
+    active(package, now, false) && sidestory::stage_valid(package, stage, now)
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
@@ -112,18 +104,9 @@ pub(crate) fn grant_currency(
 }
 
 fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
-    for stage_id in ["act45side_st01", "act45side_ex01"] {
-        let path = ["dungeon", "stages", stage_id];
-        if !state.contains(&path)
-            && stage_open(package, stage_id, now)
-            && battle::resolve_stage(package, stage_id).is_some_and(|stage| {
-                battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
-            })
-        {
-            state.seed_dungeon_stage(stage_id)?;
-        }
-    }
-    Ok(())
+    sidestory::seed_static_entries(
+        state, package, now, ["act45side_st01", "act45side_ex01"], stage_open,
+    )
 }
 
 fn advance_entry(
@@ -301,11 +284,6 @@ pub(crate) fn adjust_drops(
         first.push(RewardBundle::new(COIN, first_count, "ACTIVITY_ITEM"));
     }
     if suffix.len() == 2 && rank >= 2 {
-        let count = if rank == COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        regular.push(RewardBundle::new(COIN, count, "ACTIVITY_ITEM"));
+        regular.push(side_battle::ap_currency(COIN, stage.ap_cost, rank));
     }
 }

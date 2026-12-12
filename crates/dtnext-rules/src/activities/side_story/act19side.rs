@@ -7,9 +7,9 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{self, Archive, SideStoryStages};
 use crate::activities::shared::sidestory::battle as side_battle;
-use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
+use crate::battle::StandardBattleStage;
 use crate::grant::RewardBundle;
 use crate::{retro, RuleError};
 
@@ -29,7 +29,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    crate::activities::shared::sidestory::stage_cleared(state, MAIN_ENTRY)
+    sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
@@ -91,23 +91,12 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    for stage in [
-        "act19side_st01",
-        "act19side_ex01",
-        "act19side_s01",
-        "act19side_s02",
-    ] {
-        let path = ["dungeon", "stages", stage];
-        if state.contains(&path) {
-            continue;
-        }
-        if let Some((definition, _)) = battle::resolve_player_stage_at(state, package, stage, now) {
-            if battle::stage_conditions_satisfied(state, &definition.unlock_conditions) {
-                state.seed_dungeon_stage(stage)?;
-            }
-        }
-    }
-    Ok(())
+    sidestory::seed_player_entries(
+        state,
+        package,
+        now,
+        ["act19side_st01", "act19side_ex01", "act19side_s01", "act19side_s02"],
+    )
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
@@ -149,7 +138,9 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, char_id: &str) -> bool {
-    FAVOR.contains(&char_id) && stage_belongs(stage) && edition_at(package, now, false).is_some()
+    side_battle::stage_favor_bonus(&FAVOR, char_id, || {
+        stage_belongs(stage) && edition_at(package, now, false).is_some()
+    })
 }
 
 pub(crate) fn grant_currency(
@@ -218,11 +209,6 @@ pub(crate) fn adjust_drops(
         first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
     }
     if suffix.len() == 2 {
-        let count = if rank == COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+        normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
     }
 }

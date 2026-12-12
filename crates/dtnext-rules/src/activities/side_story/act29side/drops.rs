@@ -1,7 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
-use crate::activities::shared::sidestory::{Archive, SideStoryStages};
+use crate::activities::shared::sidestory::{Archive, SideStoryStages, battle as side_battle};
 use crate::battle::{seeded_stage_drop, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
@@ -95,7 +95,9 @@ pub(crate) fn seed_stage_entries(
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, now: i64, char_id: &str) -> bool {
-    FAVOR.contains(&char_id) && active_id(package, now).is_some() && stage_belongs(stage)
+    side_battle::stage_favor_bonus(&FAVOR, char_id, || {
+        active_id(package, now).is_some() && stage_belongs(stage)
+    })
 }
 
 pub(crate) fn adjust_stage_drops(
