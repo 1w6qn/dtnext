@@ -52,32 +52,24 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
         Some((phase.parse::<i64>().ok()?, level.parse::<i64>().ok()?))
     });
     let base_level = number_after(description, "等级提升至");
-    let Some(Value::Object(chars)) = state.get(&["troop", "chars"]) else {
+    let Some(chars) = state.object_rows(&["troop", "chars"]) else {
         return false;
     };
     let obtained = chars
-        .values()
-        .filter(|character| {
-            let current_rank = character
-                .get("mainSkillLvl")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let current_phase = character
-                .get("evolvePhase")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let current_level = character.get("level").and_then(Value::as_i64).unwrap_or(0);
+        .filter(|(_, character)| {
             if let Some(rank) = rank {
-                current_rank >= rank
-            } else if let Some((phase, level)) = phase {
+                return character.get_i64("mainSkillLvl").unwrap_or(0) >= rank;
+            }
+            let current_phase = character.get_i64("evolvePhase").unwrap_or(0);
+            let current_level = character.get_i64("level").unwrap_or(0);
+            if let Some((phase, level)) = phase {
                 current_phase > phase || current_phase == phase && current_level >= level
             } else {
                 base_level.is_some_and(|level| {
                     current_level >= level
                         || character
-                            .get("charId")
-                            .and_then(Value::as_str)
-                            .and_then(|id| package.record("character_table", "Characters", id))
+                            .get_str("charId")
+                            .and_then(|id| package.record("character_table", "Characters", &id))
                             .and_then(|record| record.list("Phases"))
                             .is_some_and(|phases| {
                                 (0..(current_phase.max(0) as usize).min(phases.len())).any(
@@ -92,6 +84,7 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
                 })
             }
         })
+        .take(count as usize)
         .count();
     obtained >= count as usize
 }
@@ -151,25 +144,9 @@ fn building_done(state: &mut PlayerState, description: &str) -> bool {
             });
     }
     description.contains("专精")
-        && state
-            .get(&["troop", "chars"])
-            .as_ref()
-            .and_then(Value::as_object)
-            .is_some_and(|chars| {
-                chars.values().any(|character| {
-                    character
-                        .get("skills")
-                        .and_then(Value::as_array)
-                        .is_some_and(|skills| {
-                            skills.iter().any(|skill| {
-                                skill
-                                    .get("specializeLevel")
-                                    .and_then(Value::as_i64)
-                                    .is_some_and(|level| level > 0)
-                            })
-                        })
-                })
-            })
+        && state.object_rows(&["troop", "chars"]).is_some_and(|mut chars| {
+            chars.any(|(_, row)| crate::progression::highest_specialization(&row).is_some_and(|level| level > 0))
+        })
 }
 
 fn annihilation_done(

@@ -42,6 +42,14 @@ impl ObjectRow<'_> {
         row.get(name)
     }
 
+    /// 借用数组的 JSON 字节，供调用方按所需字段解码。
+    pub fn array_json(&self, name: &str) -> Option<&[u8]> {
+        match self.field(name)? {
+            Val::Raw(bytes) if bytes.first() == Some(&b'[') => Some(bytes),
+            _ => None,
+        }
+    }
+
     pub fn get_i64(&self, name: &str) -> Option<i64> {
         self.field(name)?.as_i64()
     }
