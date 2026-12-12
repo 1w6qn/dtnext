@@ -279,7 +279,7 @@ async fn run_server() -> anyhow::Result<()> {
         let dir = args.package.as_deref().context("未指定内容包")?;
         let package = resources::with_custom_content(resources::open_package(dir)?, custom_content_path.as_deref())?;
         let bytes = std::fs::read(path).with_context(|| format!("读取 {}", path.display()))?;
-        let patterns = dtnext_rules::battle::drop_patterns::DropPatterns::from_json(&bytes)?;
+        let patterns = dtnext_rules::battle::drop_patterns::DropPatterns::for_inspection(&bytes)?;
         let now = Clock::new(args.frozen_time).server_time_seconds();
         let stages: Vec<_> = args.drop_stage.iter()
             .map(|id| patterns.inspect(&package, id.trim(), now)).collect();

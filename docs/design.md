@@ -244,7 +244,7 @@ PC 2.7.71/2.7.91 的败北保护由战前 `battle.isFailProtect` 提示，触发
 
 普通主线、支线与资源关的三星结算可用 `stage_drop_patterns_path` 指向 [企鹅物流国服逐局模式快照](https://penguin-stats.cn/PenguinStats/api/v2/result/pattern?server=CN&showAllPatterns=true)（数据来源：Penguin Statistics，CC BY-NC 4.0）。按开战时间选择样本窗，以每个模式的出现次数抽取整套材料数量，不把 API 未覆盖的概率重新摊到已上报的掉落。样本不足、过期、未覆盖或与当前内容包不匹配的部分仍走旧估算；非三星、活动特装掉落及首通规则不变。发放结果写入 WAL，重放不读取快照。资源文件不随仓库分发。
 
-离线用 `dtnext --inspect-stage-drops <逐局快照> --package <内容包目录> --drop-stage main_00-01,main_01-07 --frozen-time <业务时间秒>` 核对。按时间窗统计可用次数 `usable`、未上报次数 `uncovered` 和无法匹配次数 `incompatible`，三者之和等于 `samples`。`failures` 按原因和物品列出不匹配次数。`items` 分别统计上报模式与可用模式中的命中局数和物品总件数。同一局的多行同类物品合为一次命中。未上报部分未知，不能把覆盖比例解释为物品掉率。成功提交后，`stage drop coverage` 日志记录实际抽样和回退次数，另分未配置及无可用窗口。
+离线用 `dtnext --inspect-stage-drops <逐局快照> --package <内容包目录> --drop-stage main_00-01,main_01-07 --frozen-time <业务时间秒>` 核对。先按开战时间匹配左闭右开的样本窗口。窗口外显示 `outsideWindow`，窗口内不足 100 局显示 `insufficientSamples` 及局数，均回退到估算。离线检查可以单独读取小样本快照。对足量窗口统计可用次数 `usable`、未上报次数 `uncovered` 和无法匹配次数 `incompatible`，三者之和等于 `samples`。`failures` 按原因和物品分别统计不匹配的局数。同局不同原因可以重叠，不能加总为回退局数。`items` 分别统计上报模式与可用模式中的命中局数和物品总件数。同一局的多行同类物品合为一次命中。未上报部分未知，不能把覆盖比例解释为物品掉率。成功提交后，`stage drop coverage` 日志记录实际抽样和回退次数，另分未配置及无可用窗口。
 
 干员养成、基建设施和专精的同一批材料按实际扣款位置合计后校验。龙门币合并检查钱包余额，其他材料按库存物品 ID 合并。重复费用溢出或余额不足时不提交，成功扣款沿用原有任务计数。
 
