@@ -1,5 +1,10 @@
+use std::sync::OnceLock;
+
 use super::*;
 use crate::act9d0 as event;
+
+type MissionGroup = (GroupDef, Vec<MissionDef>);
+struct EditionMissions(HashMap<String, OnceLock<Option<MissionGroup>>>);
 
 pub fn refresh_act9d0_missions(
     state: &mut PlayerState,
@@ -42,14 +47,21 @@ fn update_group(
     if !event::entered(state, pkg, id) {
         return Ok(0);
     }
-    let Some((group, missions)) = activity_missions(pkg, id) else {
+    let index = pkg.cached_projection(|| {
+        EditionMissions(
+            event::editions(pkg).map(|(id, _)| (id.to_owned(), OnceLock::new())).collect(),
+        )
+    });
+    let Some((group, missions)) =
+        index.0.get(id).and_then(|slot| slot.get_or_init(|| activity_missions(pkg, id)).as_ref())
+    else {
         return Ok(0);
     };
-    if !group_unlocked(state, &group) {
+    if !group_unlocked(state, group) {
         return Ok(0);
     }
     let mut touched = 0;
-    for meta in &missions {
+    for meta in missions {
         touched += usize::from(update_mission(state, pkg, meta, playing, battle)?);
     }
     Ok(touched)
