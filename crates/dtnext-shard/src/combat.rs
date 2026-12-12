@@ -25,7 +25,6 @@ impl ShardWorker {
         }).map(ShardReply::plain)
     }
 
-    /// 通用战斗内核：/campaignV2/battleStart（WAL op=194；被拒不记）。
     pub(super) fn campaign_v2_battle_start(
         &mut self,
         uid: &str,
@@ -285,7 +284,7 @@ impl ShardWorker {
         )))
     }
 
-    /// /quest/saveBattleReplay（WAL op=198；未知 battleId → 400）。
+    /// /quest/saveBattleReplay（未知 battleId → 400）。
     pub(super) fn quest_save_battle_replay(
         &mut self,
         uid: &str,
@@ -309,7 +308,6 @@ impl ShardWorker {
         })
     }
 
-    /// 模块 #25：/trainingGround/battleStart（WAL op=192；被拒不记）。
     pub(super) fn training_ground_battle_start(
         &mut self,
         uid: &str,

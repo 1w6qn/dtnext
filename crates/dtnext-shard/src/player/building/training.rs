@@ -6,7 +6,7 @@ use dtnext_contract::response;
 use dtnext_data::Package;
 
 impl PlayerWorker {
-    /// 模块 #2：/building/upgradeSpecialization（规则拒绝时返回空 delta，状态不变）。
+    /// /building/upgradeSpecialization（规则拒绝时返回空 delta，状态不变）。
     pub(crate) fn upgrade_specialization_response(
         &mut self,
         now: i64,
@@ -53,7 +53,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::upgrade_specialization_body))
     }
 
-    /// 模块 #2：/building/completeUpgradeSpecialization（规则拒绝时返回空 delta）。
+    /// /building/completeUpgradeSpecialization（规则拒绝时返回空 delta）。
     pub(crate) fn complete_upgrade_specialization_response(
         &mut self,
         now: i64,

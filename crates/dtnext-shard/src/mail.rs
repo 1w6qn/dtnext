@@ -634,7 +634,6 @@ impl ShardWorker {
         Ok(ShardReply::plain(bytes))
     }
 
-    /// 模块 #6：邮件附件发放（先写 WAL，再按条目入账）。
     pub(super) fn mail_grant_items(
         &mut self,
         uid: &str,
@@ -679,7 +678,7 @@ impl ShardWorker {
 }
 
 impl PlayerWorker {
-    /// 模块 #6：邮件附件发放的规则处理；按 all 拼 receiveMail/receiveAllMail 的完整响应体。
+    /// 邮件附件发放的规则处理；按 all 拼 receiveMail/receiveAllMail 的完整响应体。
     pub(super) fn mail_grant_items_response(
         &mut self,
         now: i64,

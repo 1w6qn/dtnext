@@ -1,4 +1,4 @@
-//! 战报统计的单场与累计勋章结算及 WAL 恢复。
+//! 单场与累计战报勋章结算。
 
 use std::collections::{HashMap, HashSet};
 
@@ -669,16 +669,13 @@ fn act19side_battle_medal_done(def: &MedalDef, stats: &BattleMedalStats<'_>) -> 
     }
 }
 
-/// 一场战斗的勋章结算结果：新达成的勋章 id + 累计计数增量。
-///
-/// 两者都要写进 WAL：重放时用 id 补 fts，用计数器增量复现累计进度。
 #[derive(Debug, Default)]
 pub struct BattleMedalOutcome {
     /// 本场新达成的勋章 id（单场达成型 + 累计型跨过目标）。
     pub achieved: Vec<String>,
     /// 累计计数增量：(counter_key, delta)，同一计数器键只记一次。
     pub counters: Vec<(String, i64)>,
-    /// 累计型勋章达成时的 (medal_id, progress, target)：重放恢复被冻结的 val（崩溃丢失帧）。
+    /// 达成时冻结的 (medal_id, progress, target)。
     pub vals: Vec<(String, i64, i64)>,
 }
 
@@ -840,7 +837,7 @@ fn cumulative_battle_delta(
 /// 单场统计族（达成型）在本场满足条件即点亮；累计族（TotalSimpleTokenCount /
 /// PassStageKilledTotal）先把本场增量记账进 `dnExt.medal.counters.<key>`，再按「存档基线 +
 /// 计数器」判是否跨过目标（目标位优先沿用存档冻结值）。已达成的章直接跳过，因此重复结算/
-/// 旧存档不会回退。调用方负责把返回值写进 WAL（重放补 fts 与计数器）。
+/// 旧存档不会回退。
 pub fn record_battle_stats(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1088,7 +1085,7 @@ pub fn record_battle_stats(
             }
         }
     }
-    // 集齐章属于最后一枚前置章完成的同一事件，连同原章一起返回给 WAL 记录。
+    // 集齐章与最后一枚前置章在同一事件内达成。
     let collections = settle_collection_medals(state, pkg, now, &out.achieved)?;
     out.achieved.extend(collections);
     mark_pending_finished(state, &out.achieved);

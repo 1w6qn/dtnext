@@ -7,7 +7,7 @@ use dtnext_rules::{ManufactFormula, RuleError};
 use std::collections::HashMap;
 
 impl PlayerWorker {
-    /// 模块 #2：/building/settleManufacture —— 结算制造站产出，响应 {supplement, playerDataDelta}。
+    /// /building/settleManufacture —— 结算制造站产出，响应 {supplement, playerDataDelta}。
     ///
     /// supplement 对齐参考实现：值为结算的房间数（前端用它判断是否有房间被处理）。
     pub(crate) fn settle_manufacture_response(
@@ -55,7 +55,7 @@ impl PlayerWorker {
         Ok(())
     }
 
-    /// 模块 #2：/building/changeManufactureSolution →
+    /// /building/changeManufactureSolution →
     /// 先结算当前方案已产出，再切到目标配方；响应 {"change":false,<delta inner>}（对齐参考实现 res.send({change, ...player.delta})）。
     pub(crate) fn change_manufacture_solution_response(
         &mut self,
@@ -92,7 +92,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #2：/building/accelerateSolution。
+    /// /building/accelerateSolution。
     pub(crate) fn accelerate_solution_response(
         &mut self,
         now: i64,

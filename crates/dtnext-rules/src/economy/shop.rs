@@ -1,18 +1,6 @@
-//! /shop/* —— 商店列表与购买状态投影（切片 69）。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/shop/ 与客户端 2.7.71 CS 契约：
-//! - 商品静态售卖表在内容包外置文件 `data/shop/*.json`（LowGoodList/HighGoodList/ClassicGoodList/
-//!   ExtraGoodList/LMTGSGoodList/EPGSGoodList/RepGoodList/SkinGoodList/CashGoodList/GPGoodList/
-//!   FurniGoodList/SocialGoodList），内容包 `shop_client_table` 只有展示/解锁/礼包元数据；
-//! - 列表响应 = 静态表 + 存档已购（REP availCount 抬升、Social charPurchase/costSocialPoint 合并、
-//!   Extra lastClick 回填）+ 统一补齐 CS 响应类字段（避免客户端 null 解引用）；
-//! - 列表窗口和静态/专用生成器由 `shop-schedule.json` 选择；商品、分组、整店窗口分别处理，
-//!   不把卡池/活动/周期刷新压成同一种商品起止时间；购买侧仍执行自己的时间与限购校验；
-//! - 商品窗口不做过期顺移（例如 `now±N 天`），缺少新载荷时不伪造下一期商品。
-//! - `getGoodPurchaseState` 的 store 由请求 goodIdMap 的桶名决定（未知桶忽略），result 扁平 {goodId:1|-1}；
-//! - 切片 161（task-93）：GP 礼包商店的展示数据来自官方响应载荷 `data/shop/GPGoodList.json`
-//!   （取证见 `tmp/s161/NOTES.md`），并用内容包 `shop_client_table.ShopGPDataDict` 做目录校验、
-//!   按组/商品时间窗和等级过滤；`condtionTriggerGroup` 沿用客户端拼写，回归资格另按玩家权益校验。
+//! 商店列表与购买状态投影（客户端 2.7.71）。
+//! data/shop 提供售价与商品，shop_client_table 补充展示和解锁条件。
+//! shop-schedule.json 选择生成器及窗口，不顺延过期商品。GP 沿用客户端拼写 condtionTriggerGroup。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -88,18 +76,11 @@ pub struct ShopTables {
 }
 
 impl ShopTables {
-    /// 从目录加载 12 份静态售卖表；文件缺失按空对象处理（列表退化为空），整文件非法才报错。
-    ///
-    /// 现金礼包表在加载期做 fail-closed 过滤：夹具里混有测试礼包（`CS_6`
-    /// `diamondNum=doubleCount=99999`、「给你们的小礼物」），若可售会一次发放 99999 源石。
     pub fn from_dir(dir: &Path) -> Result<Self, RuleError> {
         Self::from_source(&DirSource::new(dir))
     }
 
-    /// 从任意字节源加载 12 份静态售卖表（配置库/目录同一条解析路径）。
-    ///
-    /// 缺失文件按空对象处理（列表退化为空），整文件非法才报错；现金礼包表的 fail-closed
-    /// 过滤与 `from_dir` 完全一致。
+    /// 缺失的货单按空表处理，非法文件报错。加载时剔除异常现金礼包。
     pub fn from_source(src: &dyn BlobSource) -> Result<Self, RuleError> {
         let mut cash = load_source(src, FILE_CASH)?;
         sanitize_cash_goods(&mut cash);
@@ -253,8 +234,7 @@ impl ShopTables {
     ) -> Value {
         let mut out = match kind {
             ShopListKind::Low => {
-                // 切片 164：载荷直接来自官服真实响应（groups/shopEndTime/groupsInfo/type 均为
-                // 服务端定义字段），不再用空值覆盖；LS 的「期次轮转」由 refresh_ls_shop 负责。
+                // LS 的分组与截止时间来自官服载荷，期次由 refresh_ls_shop 切换。
                 let mut out = self.low.clone();
                 ensure_array(&mut out, "groups");
                 ensure_array(&mut out, "goodList");
@@ -280,11 +260,7 @@ impl ShopTables {
             ShopListKind::Extra => {
                 let mut out = self.extra.clone();
                 ensure_array(&mut out, "goodList");
-                // 切片 141（D3）：这里**不做**窗口顺移。Extra（采购凭证区）静态数据是旧批次
-                // （goodId 前缀 ES_xShdShopnumber2_*，16/17 条 goodEndTime=-1=无期限，1 条有限
-                // 窗口已过期）；顺移会把历史限时商品改写成「now+90 天」重新常驻在售。
-                // 官方该区按「批次」追加/轮换（PRTS 采购凭证区信物刷新记录 01→05），批次数据
-                // 内容包没有，本轮不做轮换；过期条目在这里过滤，购买侧按原始窗口拒绝。
+                // PRTS 采购凭证区按批次追加信物，缺少下一批货单时不能顺延旧商品。
                 let last_click = state.get_i64(&["shop", "ES", "lastClick"]).unwrap_or(0);
                 set_field(&mut out, "lastClick", json!(last_click));
                 set_field(&mut out, "newFlag", json!([]));
@@ -414,11 +390,7 @@ impl ShopTables {
             .unwrap_or_else(|| kind.generator())
     }
 
-    /// GP 礼包商店列表（切片 161）：官方响应载荷 + 内容包目录校验 + 时间窗/等级过滤。
-    ///
-    /// 不下发：目录外 goodId（月卡 goodId 由内容包根字段 `ShopMonthlySubGoodId` 单独放行）、
-    /// 已过期组/商品、未达 `playerLevel` 的等级包。周期组对象始终补齐（客户端
-    /// `PeriodicityGroup` 不能为 null）；回归条件组只展示真实可售的配置。
+    /// 客户端要求 PeriodicityGroup 非空，回归条件组仅展示可售配置。
     pub fn gp_list(&self, package: Option<&Package>, state: &mut PlayerState, now: i64) -> Value {
         let mut out = self.gp.clone();
         if !out.is_object() {
@@ -518,7 +490,6 @@ impl ShopTables {
         }
         match sub {
             // 月卡按内容包商品 ID 展示；已付款订单才可从支付确认入口发货。
-            // 只下发不售卖（见 tmp/s161/NOTES.md §3）。
             "monthlySub" => monthly_sub_good_id(package).is_some_and(|known| known == good_id),
             "backflow" => package.and_then(|pkg| crate::backflow::pack_offer(state,pkg,now,good_id))
                 .is_some_and(|offer| match offer {
@@ -666,11 +637,7 @@ fn set_field(value: &mut Value, key: &str, field: Value) {
     }
 }
 
-/// 商品时间窗是否仍然开放：`goodStartTime/startTime` 未到或 `goodEndTime/endTime` 已过 → false。
-///
-/// `-1`/`0`/缺失表示该侧无期限（静态表用 `goodEndTime=-1` 表示无期限或未配置，不能当成
-/// 1970 年过期）。切片 141（D3）删除参考实现 `_keepStaticGoodsOpen` 的窗口顺移：过期条目
-/// 直接不下发，避免历史限时商品以 `now±N 天` 的假窗口永久常驻。列表与购买共用本判定。
+/// 商品窗口的 -1、0 或缺失值表示该侧无期限。
 pub(crate) fn good_window_open(good: &Value, now: i64) -> bool {
     let start = good
         .get("goodStartTime")
@@ -782,11 +749,7 @@ pub fn monthly_sub_good_id(package: Option<&Package>) -> Option<String> {
     Some(id.to_string())
 }
 
-/// GP 周期组轮转（切片 161）：官方 pdd 实证——周/月组 id 变化时改写
-/// `shop.GP.<sub>` 为 `{curGroupId: 新组, info: []}`（清掉上一期限购账本）。
-///
-/// 幂等：同组重复调用不改状态；返回是否发生轮转（调用方据此写 WAL，崩溃重放按同一
-/// 载荷/时戳重算）。组窗口未开放时不轮转（fail-closed，避免把有效期内的账本改成过期组）。
+/// 官服 playerDataDelta 显示，周/月礼包仅在新组开放且组 ID 改变时清空对应限购记录。
 pub fn refresh_gp_shop(
     state: &mut PlayerState,
     tables: &ShopTables,
@@ -828,12 +791,8 @@ pub(crate) fn active_unlocked_low_groups(state: &mut PlayerState, tables: &ShopT
     groups.iter().take(end + 1).skip(1).filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
-/// 资质凭证区（LS）期次轮转（切片 164）：官服 getLowGoodList 的 playerDataDelta 实证——
-/// 服务端按当前期次改写 `shop.LS={curShopId,curGroupId,info:[],lggCostTotal:0}`。
-///
-/// 期次 id 从载荷 `groups[0]` 推导（`lggShdShopnumber91_Group_1` ⇒ shopId
-/// `lggShdShopnumber91`）；shopEndTime 已过则不轮转（fail-closed，避免把存档改成过期期次）。
-/// 幂等：期次/分组一致时不写状态；返回是否发生轮转（调用方据此写 WAL）。
+/// 官服 getLowGoodList 的 playerDataDelta 在换期时清空购买记录和累计消费。
+/// 首组 ID 中 _Group_ 之前的部分是期次，过期载荷不能触发轮转。
 pub fn refresh_ls_shop(
     state: &mut PlayerState,
     tables: &ShopTables,

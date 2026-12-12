@@ -191,8 +191,7 @@ fn apply_use_item(
         outcome.items.push(bundle);
     }
     if ap_grant > 0 {
-        // 理智恢复只写 status.ap：参考实现（DoctorateTs inventory.resolveUseItemRewards）
-        // 的 items 只含礼包产出，理智条目不进回执，否则客户端会拿到 id 为空的物品条目。
+        // 理智只写 status.ap，避免回执中出现空 ID 的物品。
         grant(state, now, "", "AP_GAMEPLAY", ap_grant)?;
     }
     Ok(())

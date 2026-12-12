@@ -1,12 +1,6 @@
-//! 干员信赖（/building/gainIntimacy、/building/gainAllIntimacy、/building/gainAssistIntimacy、
-//! /building/confirmPrivateDormIntimacy）与基建信赖气泡生成。
-//!
-//! 新请求只消费 `building.chars[instId].bubble.{normal,assist,private}.add`：
-//! - 客户端 `PlayerBuildingCharBubble.IsEmpty` 按 add < 0 判空，0 也是待领取气泡；
-//! - 所选种类消费后 add=-1、ts=0；私人宿舍还要求 owners/privateRooms 双向关联；
-//! - 消费现有 add 后同步 troop.chars / charGroup，封顶且不降低导入档已有的更高信赖。
-//! - 官服 syncData_res_1004 与 gainAllIntimacy_res_1068：五名助理准确增加 add（125/500），
-//!   且消费后 add=-1、ts=0。
+//! 信赖气泡 add < 0 才为空，零值也可领取。消费后重置 add=-1、ts=0。
+//! 官服 syncData_res_1004 与 gainAllIntimacy_res_1068 中五名助理均按 add 增加信赖。
+//! 同步 troop.chars 和 charGroup 时保留导入档超上限的信赖，私人宿舍需双向关联。
 //!
 //! 气泡生成（时钟载荷 v40 起，`building.favorBubblesSince` 标记）按 PRTS《信赖值》：
 //! - normal：每日 04:00；按全部宿舍氛围总值，单次上限 100；
@@ -15,18 +9,8 @@
 //! - private：每日 04:00/16:00；按所属活动室氛围，单次上限 125；
 //! - 未领取的气泡在下一次同种生成时覆盖；生成只写 add/ts，不直接改 favorPoint。
 //!
-//! 点数换算：真实官服档活动室氛围 3000 → private.add=93，而 5000/楼层 5000/宿舍总值 20000
-//! 分别落在 125/125/500 上限。`floor(氛围 / 32)` 同时满足该非封顶样本与全部封顶样本，
-//! 因此三种气泡共用 1/32 的线性换算；normal/assist 没有非封顶官服样本，该共用费率仍是
-//! 本轮推断。
-//!
-//! 下列旧函数仅保留历史 WAL 行为（旧段均检查点化后才可移除），正常请求使用 consume_*：
-//! 旧行为来自 DoctorateTs app/game/modules/building/logic/chars.ts：
-//! - `_addFavor`：同时写 `troop.chars[instId].favorPoint` 与 `troop.charGroup[charId].favorPoint`（不封顶）；
-//! - `_intimacyGain` = `round(basicFavorPerDay / 60)`（720 → 每次 12 点），下限 1；
-//! - `gainAllIntimacy` 遍历 roomSlots 里的在岗干员（去重）+ building.assist 助战列表（去重），
-//!   响应返回 normal / assist 计数（客户端 `BuildingGainAllIntimacyResponse`）；
-//! - `confirmPrivateDormIntimacy` 把指定干员的信赖直接抬到上限 `FavorTable.maxFavor`（官方 25570）。
+//! 官服活动室氛围 3000 对应 93，符合 floor(氛围 / 32)。普通和副手只有封顶样本，
+//! 共用此换算仍属推断。
 //!
 //! 一手证据：2.7.71 C# PlayerBuildingCharBubble.cs / PlayerBuildingChar.cs；
 //! 2.7.91 本机 IsEmpty RVA 0x2263960（mov eax,[rcx+0x10]; shr eax,31; ret）；

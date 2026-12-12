@@ -17,7 +17,7 @@ pwsh -NoProfile -File scripts/build.ps1 -Production
 cargo build --locked --profile production -p dtnext-bin -p data-package
 ```
 
-`production` 保持原 release 已有的 3 级优化、ThinLTO、单 codegen unit 和 panic abort，同时移除交付二进制的符号，不使用本机专用 CPU 指令集。首次编译仍需要完整构建依赖；只构建两个目标避免编译桥、基准和内部工具。剥离符号不等于提高请求吞吐；没有吞吐数据时不做性能倍数承诺。需要符号排查时用原 `release` 或另行保留受控诊断构建。不要将构建产物与运行数据打进同一个可覆盖目录。
+`production` 沿用 release 的 3 级优化、ThinLTO、单 codegen unit 和 panic abort，剥离符号，不使用本机专用 CPU 指令集。诊断时用带符号的构建。产物与运行数据分目录部署。
 
 ## 生产配置
 
@@ -39,7 +39,9 @@ $releaseId = '替换为已验证发布的 64 位 ID'
 ./target/production/dtnext.exe --config config/dtnext.production.local.toml --resource-release $releaseId
 ```
 
-带 `--resource-release` 的命令才会启动服务。配置检查不读密钥、不验证账号网关网络，也不等于客户端接入验收。上线前用隔离账号验证 TLS、登录、`syncData`、关停恢复及所需的联机路径；启动后还要确认实际监听和发布 ID。由进程管理器以前台方式运行并做正常退出，不用强杀作为部署流程。此版的玩家状态库和应用 WAL 不是上一版的格式。切换时为新版配置全新的 `log_dir`，并隔离其他会被共同写入的实例数据库；不就地转换、不清空旧档。要回退，使用旧程序、旧发布与原 profile 指向未改动的旧实例数据；新版产生的进度留在新版目录，切程序或切资源都不会回滚数据。
+1. [配置检查](../configuration.md#在启动前检查)不启动服务。先用隔离账号验证 TLS、登录、`syncData`、关停恢复和所需联机路径。
+2. 由进程管理器前台运行服务，指定 `--resource-release`，核对监听和发布 ID。切换前正常停服。
+3. 状态库或 WAL 格式变化时，新建 `log_dir` 并隔离共享写入的数据库，保留旧档。回退时用旧程序、旧发布和原配置打开旧数据。新版进度留在新版目录，切换程序或资源不会回滚数据。
 
 停服时检查进程退出码和分片日志。若报告 `final snapshot failed, WAL synced`，保留状态库、格式标记与所有日志段，用完整副本重启核对进度。若同时报告 `WAL close failed`，最近写入的耐久性未知。先保留现场并排查存储故障，不能只用离线快照概览判断最后一次写入是否已保存。
 

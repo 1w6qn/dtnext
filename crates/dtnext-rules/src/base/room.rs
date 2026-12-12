@@ -1,18 +1,5 @@
-//! 房间交互切片：/building/assignChar（干员派驻）+ /building/batchChangeWorkChar（批量换班）+
-//! /building/batchRestChar（批量休息：清岗位 + 空床/满心情腾床安排需休息干员）+
-//! /building/useOnePresetQueue（按 index 应用预设；省略 index 时兼容自动挑最高心情组）。
-//!
-//! assignChar（chars.ts:660）语义：
-//! - 未知房间槽位：不写状态、返回 UnknownRoomSlot（参考实现静默 no-op 并告警）；
-//! - 未知房间槽位：不写状态、返回 UnknownRoomSlot（参考实现静默 no-op 并告警）；
-//! - 进驻上限：building_data.Rooms[roomId].Phases[level-1].MaxStationedNum，超编拒绝；
-//! - 训练锁：训练中（trainee.state == 1）的干员不可派到非训练室；
-//! - 先把目标干员从所有房间的 charInstIds 中置 -1，再整体写入目标房间列表；
-//! - 训练室（TRAINING）额外同步 trainer/trainee 结构。
-//!
-//! 换班前先用旧 speed 推进制造/贸易/训练到请求时刻，再写入新排班并重算心情、
-//! 房间速度、资源点与训练叶子；宿舍「患难之交」也在写入后、重算前执行。
-//! `building.chars[].roomSlotId` 参考实现同样不在 assignChar 里维护，这里保持兼容。
+//! 换班前按旧速度推进制造、贸易和训练，写入排班后先处理「患难之交」，再重算心情与速度。
+//! 派驻以 roomSlots 的 charInstIds 为准，训练室另需同步 trainer 和 trainee。
 
 use std::collections::HashSet;
 
@@ -406,22 +393,8 @@ fn sync_training_room(
     Ok(changed)
 }
 
-// ==================== 批量换班（/building/batchChangeWorkChar） ====================
-//
-// 语义对齐 DoctorateTs app/game/modules/building/logic/chars.ts:848 batchChangeWorkChar：
-// - 显式请求（roomSlotId + charInstIdList）：只改指定房间（清掉这些干员在其它房间的占用后整体写入）；
-// - 只有 roomSlotId：对该房间应用"预设队列里心情比例最高的一组"；
-// - 空体（官方客户端"换班"按钮）= 全局自动模式：遍历所有 roomSlots，有预设队列的房间各自应用
-//   心情比例最高的一组；没有队列的房间跳过。
-// 心情比例 = clamp(ap / FULL_AP, 0, 1) 的平均值（参考实现按平均值比较，不是总和）；
-// 排除训练位干员（trainer/trainee）与涣散（ap <= 0）的组；平手取队列序号靠前者。
-//
-// 与参考实现的差异（记录在案）：
-// - 参考实现用 draft.building.roomSlots 的对象插入顺序遍历；这里按键名排序，保证回放确定性；
-//   本项目 pushMessage 队列尚未实现，num 只写进 tracing 日志；
-// - 参考实现在换班后调用 _recomputeCharScales 重算心情档位；本切片未实现（依赖 buff 系统）；
-// - 显式请求未知槽位：参考实现会因访问 undefined.charInstIds 抛错（500），这里按 no-op 空 delta 处理；
-// - 显式请求不做进驻上限校验（参考实现的 batchChangeWorkChar 也不校验，容量只由 assignChar 管）。
+// 指定名单时直接排班，仅给槽位时自动选组，空请求按槽位键顺序处理全基建。
+// 自动选组比较 clamp(ap / FULL_AP, 0, 1) 的平均值，排除训练位和涣散干员，平手取前组。
 
 /// 心情满值（与 accrue::MAX_CHAR_AP 同值，单位 AP）。
 pub const FULL_AP: i64 = 8_640_000;
@@ -850,9 +823,6 @@ fn pick_highest_ap_preset(
     best
 }
 
-// ==================== 批量休息（/building/batchRestChar） ====================
-//
-//
 // 原生请求无业务字段；显式干员列表为兼容入口。现行规则参照 PRTS《罗德岛基建》
 // 批量编辑以及「相见欢」锁位公告：可用床位优先选低心情干员，满心情者仅在
 // 指定床位被替换时离开。床位按氛围优先、楼层靠上、位置靠前排列。
@@ -1058,18 +1028,6 @@ fn preset_queue_locked(state: &mut PlayerState, room_slot_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-// ==================== 批量休息单测 ====================
-// ==================== 使用预设队列（/building/useOnePresetQueue） ====================
-//
-// 客户端 BuildingUsePresetQueueRequest 包含 slotId:string / index:int；显式 index 应用指定组。
-// 未传 index 的旧入口保留 DoctorateTs app/game/modules/building/logic/misc.ts:178 的自动模式，
-// 也供缺少 index 的历史 WAL 回放，不能让新增校验改变已写入 WAL 的结果：
-// - slotId 缺失 / 未知槽位 / 房间不是带 presetQueue 的类型 / 队列为空 → no-op（200/202 + 空 delta）；
-// - 用 _pickHighestApPreset 的规则（chars.ts:800）挑该房间预设队列里「平均心情比例」最高的一组：
-//   排除含训练位干员（trainer/trainee）的组、排除含涣散（ap<=0）干员的组、平手取先出现组；
-// - 把这组干员从**其它**房间的 charInstIds 置 -1，然后整体写入目标房间；
-// - 参考实现末尾调用 _recomputeCharScales（依赖 buff 系统，未实现，见模块文档）与 202 响应。
-
 /// 一次「使用预设队列」的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsePresetOutcome {
@@ -1221,18 +1179,7 @@ fn apply_auto_preset_queue(
     })
 }
 
-// ==================== 预设队列增删改（/building/addPresetQueue、/deletePresetQueue、/editPresetQueue） ====================
-//
-// 语义对齐 DoctorateTs app/game/modules/building/logic/misc.ts:79 addPresetQueue /
-// :103 deletePresetQueue / :123 editPresetQueue：
-// - slotId 取 slotId ?? roomSlotId（缺省即 no-op）；槽位不存在、或 rooms[roomType][slotId]
-//   对象不存在时 no-op（参考实现 _roomPresetQueue 返回 null，不会顺手创建房间对象）；
-// - add：把当前排班整组追加为新队列（请求体可显式给 charInstIdList 覆盖）；
-// - delete：默认 index = 0，越界 no-op；
-// - edit：必须带 queue（兼容 charInstIdList），默认 index = 0，越界 no-op；
-// - 官方线格式 room.presetQueue 只有干员组数组，没有名称/锁定；参考实现的名称/锁定是私服扩展
-//   （building.presetQueues[slot].name/locked），本切片不实现；末尾 _recomputeCharScales 同样未实现；
-// - 三条端点均返回 200 + playerDataDelta（routes.ts:553-574 用 res.send，不是 202）。
+// 官服 presetQueue 只存干员组数组，不含名称或锁定标记。
 
 /// 一次预设队列增删改的结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1417,5 +1364,3 @@ fn current_assignment(state: &mut PlayerState, room_slot_id: &str) -> Vec<i64> {
 fn ids_to_json(ids: &[i64]) -> serde_json::Value {
     serde_json::Value::Array(ids.iter().map(|id| serde_json::Value::from(*id)).collect())
 }
-
-// ==================== 预设队列增删改单测 ====================

@@ -1,13 +1,5 @@
-//! 制造站生产累计（M2 第二切片）：时间推进 `processPoint` / `outputSolutionCnt`。
-//!
-//! 语义对齐 DoctorateTs `app/game/modules/building/logic/manufacture.ts` 的 `_accrueManufacture`：
-//! - 有效速度 = 1 + room.buff.speed（存档里由客户端/服务端回写的线格式字段）；
-//! - 每次 sync 用房间自维护的 `lastUpdateTime` 算流逝（存档的 saveTime/tailTime 是相对值，不可用）；
-//! - `processPoint += elapsed × 有效速度`，每满配方 `costPoint` 产出 1 方案，按 `remainSolutionCnt` 钳制；
-//! - 产出记到 `outputSolutionCnt`，等客户端调用结算端点时才真正入包（本切片不结算）。
-//!
-//! 配方来自内容包 `building_data.ManufactFormulas`（14 条）。数据缺失时调用方应退回
-//! "只维持未来倒计时"的旧行为（见 dtnext-shard 的 building::tick）。
+//! 制造站按 lastUpdateTime 累计 elapsed × (1 + buff.speed)，存档 saveTime/tailTime 是相对值。
+//! 每满 costPoint 产出一份，受 remainSolutionCnt 限制，outputSolutionCnt 到结算时才入包。
 
 use std::collections::HashMap;
 

@@ -3,7 +3,6 @@
 //! 按 PRTS《采购中心·信用交易所/干员兑换》，次日消费达标的下一份合同才会在
 //! 第 1 栏出现，未买不换、当天售罄不补。顺序及门槛取同版本资源包 CreditUnlockGroup；
 //! 普通商品生成从 data/shop/credit-shop-rows.json 的候选池中按日期确定。
-//! 购买、WAL 回放、商店页和全量同步共用持久化的每日刷新与消费基线。
 
 use std::path::Path;
 
@@ -151,14 +150,8 @@ pub fn social_prefix(now: i64) -> String {
     format!("SOCIAL{year}{month:02}{day:02}")
 }
 
-/// 每日重置：跨日时清空 shop.SOCIAL.info 并把 curShopId 指向当天。
-///
-/// 幂等：日序号相同直接返回 false；序号记在 dnExt.shop.socialDay，重启/重放确定。
-///
-/// 首次见到存档（没有 dnExt 日序号）时先看 `shop.SOCIAL.curShopId`：官服每次下发列表都会
-/// 把它写成 `SOCIAL<yyyymmdd>`（官方存档实测 `SOCIAL20261111`），所以它是可信的「存档当日」
-/// 锚点。当天一致 ⇒ 只补基线、不清档；否则才按跨日清档。旧实现无条件先清空，导入官服存档
-/// 时会把当天已购记录（3 条）洗掉（2026-11-12 官服存档对拍，shop 分区 SOCIAL.info 差异）。
+/// 跨日清空购买记录。导入时若缺少 dnExt 日序，以 SOCIAL<yyyymmdd> 判断是否保留当天记录
+/// （2026-11-12 官服存档对拍）。
 pub fn refresh_daily(state: &mut PlayerState, now: i64) -> Result<bool, RuleError> {
     let day = day_index(now);
     if crate::ext::ext_get_i64(state, &DAY_KEY) == Some(day) {

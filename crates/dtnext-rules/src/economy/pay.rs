@@ -1,12 +1,5 @@
-//! /pay/* —— 支付下单与确认发货。
-//!
-//! 语义对齐参考实现 D:/develop/DoctorateTs/app/game/modules/pay：
-//! - 商品表 data/shop/AllProductList.json（productList 386 条，形状可信/数值不可信），
-//!   下单必须命中在售商品且 storeId 与 goodId 一致；
-//! - 分片保存订单，状态机为 created -> paid -> delivered；客户端不能写付款状态。
-//! - CS_ 发放现金包（含首充双倍），GP_ 发放组合包。常规月卡按内容包 ID 单独识别，
-//!   只接受已付款且金额匹配的订单，不走开发免支付模式。
-//! - 新发货由分片原子落盘。
+//! 分片维护 created → paid → delivered，客户端不能写付款状态。
+//! AllProductList 仅用于匹配在售商品与商店。月卡按内容包 ID 识别，必须已付款且金额匹配。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};

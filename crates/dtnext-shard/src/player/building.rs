@@ -23,7 +23,7 @@ impl PlayerWorker {
         Ok(timed)
     }
 
-    /// 模块 #2：/building/buyLabor —— 费用不足/手数非法时按参考实现返回空 delta（200）。
+    /// /building/buyLabor —— 费用不足/手数非法时按参考实现返回空 delta（200）。
     pub(crate) fn buy_labor_response(
         &mut self,
         now: i64,

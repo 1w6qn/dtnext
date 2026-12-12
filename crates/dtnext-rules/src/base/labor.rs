@@ -1,13 +1,8 @@
-//! 基建无人机（labor）购买（M2 第三十五切片）：/building/buyLabor。
-//!
-//! 语义来源：DoctorateTs app/game/modules/building/logic/trading.ts#buyLabor（Apache 校准）。
+//! 无人机购买按中枢等级选择货币。
 //! - 控制中枢等级 >= building_data.ApToLaborUnlockLevel（官方 4）时用理智兑换：
 //!   \`buyCount = costAp × ApToLaborRatio\`（官方 2，即 1 理智 = 2 架），反算 \`apCost = ceil(buyCount / ratio)\`；
 //! - 中枢未达解锁等级（或 ratio <= 0）时走旧口径：1 源石（androidDiamond）= 10 架；
-//! - 新版请求先结算自然充能，兑换超过库存上限时不扣费；旧 WAL 保留溢出丢弃的逻辑。
-//!
-//! 与参考实现一致的「无变化」口径：手数非正、余额不足、缺 labor 对象都**不写状态**（空 delta），
-//! 不返回业务错误码（参考实现是 \`return;\` 直接返回）。
+//! 先结算自然充能，兑换超出库存上限时不扣费。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;

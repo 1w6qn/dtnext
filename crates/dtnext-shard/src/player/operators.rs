@@ -23,7 +23,7 @@ pub(crate) fn apply_char_template(
 }
 
 impl PlayerWorker {
-    /// 模块 #5：/charBuild/setDefaultSkill 的规则处理（默认技能 / -1 清空）。
+    /// /charBuild/setDefaultSkill（默认技能 / -1 清空）。
     pub(crate) fn set_default_skill_response(
         &mut self,
         char_inst_id: i64,
@@ -41,7 +41,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_default_skill_body))
     }
 
-    /// 模块 #5：/charBuild/upgradeSkill 的规则处理（逐档累计扣费）。
+    /// /charBuild/upgradeSkill（逐档累计扣费）。
     pub(crate) fn upgrade_skill_response(
         &mut self,
         now: i64,
@@ -61,7 +61,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::upgrade_skill_body))
     }
 
-    /// 模块 #5：/charBuild/changeCharSkin 的规则处理。
     pub(crate) fn change_char_skin_response(
         &mut self,
         char_inst_id: i64,
@@ -80,7 +79,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_char_skin_body))
     }
 
-    /// 模块 #5：/charBuild/changeCharTemplate 的规则处理。
     pub(crate) fn change_char_template_response(
         &mut self,
         char_inst_id: i64,
@@ -97,7 +95,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_char_template_body))
     }
 
-    /// 模块 #5：/charBuild/changeSkinSpState 的规则处理。
     pub(crate) fn change_skin_sp_state_response(
         &mut self,
         skin_id: &str,
@@ -116,7 +113,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_skin_sp_state_body))
     }
 
-    /// 模块 #5：/charBuild/boostPotential 的规则处理（result 字段 + delta）。
+    /// /charBuild/boostPotential（result 字段 + delta）。
     pub(crate) fn boost_potential_response(
         &mut self,
         now: i64,
@@ -147,7 +144,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #5：/charBuild/setCharVoiceLan 的规则处理。
     pub(crate) fn set_char_voice_lan_response(
         &mut self,
         char_list: &[i64],
@@ -166,7 +162,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_char_voice_lan_body))
     }
 
-    /// 模块 #5：/charBuild/batchSetCharVoiceLan 的规则处理。
     pub(crate) fn batch_set_char_voice_lan_response(
         &mut self,
         voice_lan: &str,
@@ -178,7 +173,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::batch_set_char_voice_lan_body))
     }
 
-    /// 模块 #5：/char/changeMarkStar 的规则处理。
     pub(crate) fn change_mark_star_response(
         &mut self,
         marks: &serde_json::Map<String, serde_json::Value>,
@@ -193,7 +187,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_mark_star_body))
     }
 
-    /// 模块 #6：/charBuild/upgradeChar 的规则处理。
     pub(crate) fn upgrade_char_response(
         &mut self,
         now: i64,
@@ -214,7 +207,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::upgrade_char_body))
     }
 
-    /// 模块 #6：/charBuild/evolveChar 的规则处理。
     pub(crate) fn evolve_char_response(
         &mut self,
         now: i64,
@@ -235,7 +227,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::evolve_char_body))
     }
 
-    /// 模块 #6：/charBuild/evolveCharUseItem 的规则处理。
     pub(crate) fn evolve_char_use_item_response(
         &mut self,
         char_inst_id: i64,
@@ -259,7 +250,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::evolve_char_use_item_body))
     }
 
-    /// 模块 #6：/charBuild/upgradeCharLevelMaxUseItem 的规则处理。
     pub(crate) fn upgrade_char_level_max_use_item_response(
         &mut self,
         char_inst_id: i64,
@@ -286,7 +276,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #6：/charBuild/upgradeSpecializedSkillUseItem 的规则处理。
     pub(crate) fn upgrade_specialized_skill_use_item_response(
         &mut self,
         char_inst_id: i64,
@@ -319,7 +308,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #6：/charBuild/setEquipment 的规则处理。
     pub(crate) fn set_equipment_response(
         &mut self,
         char_inst_id: i64,
@@ -339,7 +327,6 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::set_equipment_body))
     }
 
-    /// 模块 #6：/charBuild/unlockEquipment 的规则处理。
     pub(crate) fn unlock_equipment_response(
         &mut self,
         now: i64,
@@ -368,7 +355,6 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #6：/charBuild/upgradeEquipment 的规则处理。
     pub(crate) fn upgrade_equipment_response(
         &mut self,
         now: i64,
@@ -399,14 +385,14 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #5：/charBuild/lockChar 的校验（空操作，恒空增量）。
+    /// /charBuild/lockChar 的校验（空操作，恒空增量）。
     pub(crate) fn lock_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
             .map_err(ShardError::from)?;
         Ok(self.delta_reply(response::lock_char_body))
     }
 
-    /// 模块 #5：/charBuild/sellChar 的校验（空操作，恒空增量）。
+    /// /charBuild/sellChar 的校验（空操作，恒空增量）。
     pub(crate) fn sell_char_response(&mut self, char_inst_ids: &[i64]) -> ShardResult {
         dtnext_rules::validate_char_instances(&mut self.player, char_inst_ids)
             .map_err(ShardError::from)?;

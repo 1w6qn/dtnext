@@ -18,7 +18,7 @@ pub(crate) fn settle_act42d0_claim_medals(
     settle_ungrouped_activity_medals(state, package, now, activity_id)
 }
 
-/// 战斗结算已写回区域和创伤干预状态。重放同一结算时按同样的顺序更新勋章。
+/// 更新勋章前，战斗结算已写回区域和创伤干预状态。
 pub(crate) fn settle_act42d0_medals(
     state: &mut PlayerState,
     package: &Package,

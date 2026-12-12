@@ -16,13 +16,7 @@
 
 ## 生成链
 
-`scripts/contract.ps1` 调用 `tools/contract-gen`，合并所有域的端点后，统一检查方法与路径的唯一性、校验客户端类型并排序，输出 `crates/dtnext-contract/src/generated.rs`。
-
-```powershell
-pwsh -NoProfile -File scripts/contract.ps1
-```
-
-`-Check` 按需比较生成文件，`-Report` 按需查看覆盖；二者不必作为每次任务的固定步骤。客户端类型映射仅在需要更新时运行 `scripts/type-map.ps1 -Reference <反编译树>`，也可通过 `ARKNIGHTS_REF` 指定来源。
+按[契约生成命令](../../AGENTS.md#契约生成)运行 `scripts/contract.ps1`。`tools/contract-gen` 合并各域清单，检查方法与路径组合的唯一性及客户端类型，排序后生成 `crates/dtnext-contract/src/generated.rs`。
 
 ## 请求体与路由
 
@@ -92,11 +86,9 @@ HTTP 4xx/5xx 错误与 HTTP 200 的业务失败分别维护；不能仅用 HTTP 
 
 ## 修改一个端点
 
-先修改端点清单并重新生成。在 `handler` 指定的模块实现同名异步函数，接收对应方法的上下文与契约声明的输入，返回 HTTP 响应。首次使用新域时，在网络入口的 `bindings` 模块中导出该域。[网络绑定入口](../../crates/dtnext-net/src/server/handlers.rs)
+修改清单并[重新生成](#生成链)，在 `handler` 对应模块实现同名异步函数，接收方法上下文和契约输入，返回 HTTP 响应。新域须在[网络入口](../../crates/dtnext-net/src/server/handlers.rs)的 `bindings` 中导出。
 
 需要操作当前玩家时，用 `ctx.player()` 将领域操作投递到所属分片。新玩家操作在 `player_ops/<领域>.rs` 声明业务参数、返回类型和周期策略，也可通过 `PlayerUpdate::bind` 组合命令、规则与回包函数。普通写入提交实际变更分区，已付款订单的领取沿用支付收据事务。[领域操作](../../crates/dtnext-shard/src/player_ops) · [烟花委托绑定](../../crates/dtnext-net/src/bindings/act38side.rs) · [购买绑定](../../crates/dtnext-net/src/bindings/shop.rs) · [玩家执行器](../design.md#玩家执行器)
-
-只改本轮涉及的字段和分支。已有报告可从[审计导航](../audit/README.md)定位，运行检查遵循 [AGENTS.md](../../AGENTS.md)。
 
 ## 大厅、基建、成长与系统的 PushMessage（PC 2.7.91）
 

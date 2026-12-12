@@ -1,21 +1,6 @@
-//! 私人宿舍归属（/building/setPrivateDormOwner）。
-//!
-//! setPrivateDormOwner（参考实现 app/game/modules/building/logic/chars.ts 的 setPrivateDormOwner）：
-//! - 客户端 CS 字段是 `charInsId`（大 S），历史私服读 `charInstId` 导致 `owners:[null]` 破坏存档；
-//!   本端两种拼写都接受（`charInstId` 优先，与参考实现一致）；
-//! - 请求缺 charInstId/charInsId → 不写状态、返回 MissingCharInst（参考实现静默 return）；
-//! - `building.rooms.PRIVATE[slotId]` 不存在 → 不写状态、返回 UnknownPrivateRoom（参考实现静默 return）；
-//! - 流程：① 旧 owners 里 >0 且 != 新 id 的干员，从其 `building.chars[id].privateRooms` 移除
-//!   slotId；② 新 owner 若已在其它私人宿舍，从那些 `PRIVATE[otherSlot].owners` 移除该 id；
-//!   ③ `privateRooms = [slotId]`（一干员一私人宿舍）；④ `room.owners = [charInstId]`；
-//! - 正数 owner 必须同时存在于 `troop.chars` 与 `building.chars`，在任何旧归属变更前校验；
-//!   客户端未选择干员时发送 -1（BuildingPrivateSelectIndexState.OverrideSelectConfirmed），
-//!   该哨兵清空 owners，其它非正数与未知干员均拒绝。
-//!
-//! 与参考实现的偏离：
-//! - ③ 只保留 `[slotId]`，同时删掉新 owner 在其它私人宿舍的 `privateRooms` 残留。参考实现把
-//!   slotId 挪到末尾、保留其它槽位（`filter(≠slotId) + [slotId]`），会在「房间 owners 已清空」
-//!   后仍让干员挂着旧宿舍，与它自己注释里的「一干员一私人宿舍」不一致；这里按该不变量收敛。
+//! 私人宿舍 owners 与干员 privateRooms 必须双向一一对应，换人前先校验两份干员表。
+//! 客户端字段为 charInsId，也接受 charInstId。BuildingPrivateSelectIndexState 以 -1 清空归属，
+//! 其他非正数均无效，避免写入 owners:[null]。
 
 use dtnext_state::PlayerState;
 use serde_json::Value;

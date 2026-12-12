@@ -1,43 +1,9 @@
-//! 加工站合成（`/building/workshopSynthesis`）：配方解锁 + 配方级心情/龙门币成本修正 + 消耗与产出。
+//! 加工站按材料、龙门币（含手续费）和进驻者心情限制合成次数。无人或涣散时不扣心情，
+//! 也不触发技能、副产物或蓄力。配方 ApCost 每点为 360000 raw AP。
 //!
-//! 语义对齐 DoctorateTs `app/game/modules/building/logic/manufacture.ts#workshopSynthesis`
-//! 与 `workshop-cost.ts`（Apache 校准）：
-//! - 配方来自内容包 `building_data.WorkshopFormulas`（68 条）：`ItemId/Count`、`GoldCost`（合成手续费）、
-//!   `ApCost`（每次合成的心情消耗，raw AP，1 点 = 360000）、`BuffType`（W_BUILDING/W_EVOLVE/W_ASC/W_SKILL）、
-//!   `Costs`（材料，GOLD 走 `status.gold`）、`RequireRooms`（房间类型位标志 + 曾达等级 + 房间数）、
-//!   `RequireStages`（关卡通关星数）。
-//! - 合成次数按「可承担次数」钳制：材料 / 金币 / 手续费 / 进驻干员心情，任一项不足就少合成；
-//!   `times <= 0` 或一条都合不起 → no-op（返回 `results: null` 且无状态变化）。
-//! - 心情消耗修正（`workshop-cost.ts`）：`心情消耗恒定为 N`（绝对值覆盖）、`心情消耗为 N 的配方全部 ±X`、
-//!   `心情消耗为 N 以上的配方全部 ±X`、`心情消耗为 N 以上的配方全部除以 D`；同组（buffId 去 `[xxx]` 后缀）
-//!   取更高档，`targets`（F_*）与配方 `BuffType`（W_*）逐条比对。`减免龙门币消耗` → 手续费归零。
-//! - 无进驻干员 / 干员涣散（`ap <= 0`）时技能不生效、也不扣心情（与参考实现一致）。
-//!
-//! - 副产物（B 第十切片补齐）：配方 `ExtraOutcomeRate`（基础概率）× 进驻干员技能倍率
-//!   （`副产品的产出概率` 描述，同组取最高后连乘）→ 逐次合成的概率判定；命中后按
-//!   `ExtraOutcomeGroup` 的 `Weight` 加权抽一件。`ws_bonus` 蓄力（`WorkshopBonus` 表：
-//!   charId → `ws_bonus{tier}_{threshold}`）：未自然产出时按心情消耗积点，当次满额即产出；
-//!   `workshop_formula_recovery`（每 N 次没有副产物 → 恢复自身一次配方心情）落在
-//!   `rooms.WORKSHOP[slot].statistic.noAddition`；无进驻干员/涣散时不产生副产物或蓄力。
-//!   命中副产物后还有 `workshop_formula_drop`：「产出 T{档} 品质的副产品时，副产品必定为 X」——
-//!   被抽中的副产物稀有度（`item_table.Items.Rarity`）等于档位时替换成指定物品（物品名按
-//!   `item_table.Items.Name` 索引换 itemId，索引缺失则保留原产物）。
-//! - 随机性重放：WAL 仍只记 `{formulaId, times}`，随机源由 `(uid, 记录 seq, ts, formulaId, times)`
-//!   哈希成固定种子（`SeededRng`）。同一条记录在实时执行与重放时种子相同、前置状态相同 ⇒ 结果一致。
-//!   这也意味着**同一玩家同一秒重复同样的合成请求可能得到相同随机结果**——可接受，且不需要把随机结果
-//!   写进 WAL。
-//!
-//! 概率条件项（B 第十二切片）：宿舍心情阈值（`workshop_formula_dorm` 的 4/20/12 点从描述解析）、
-//! 资源点加成（`workshop_formula_frost`：情报储备按步长、乌萨斯特饮阈值）、具名干员进驻条件
-//! （`workshop_proc_probability&ext`，经 `CharNameIndex` 名字→charId 比对宿舍在岗）。资源点池读官方存档形态
-//! 在岗干员技能产出汇总（`resource_points`，含转化）；没有内容包时回退到 `rooms.*.*.buff.point` 存量求和。
-//! `workshop_formula_cost2`（概率 + 「N 以上 -X 心情」两段）与 `workshop_formula_cost&dorm`（宿舍心情门槛成本）
-//! 都在此实现：后者依版本统计宿舍内低于或不高于描述阈值的干员，达到步长门槛才让成本规则生效。
-//! 资源点生产端已接：宿舍人数/等级、自身心情档位、无条件、工程机器人、控制中枢派系计数、每个招募位
-//! （办公室等级）、每个术语干员进驻宿舍/活动室以外设施的全局计数（见 `resource_points`）。
-//! 仍未实现（参考实现有、这里记录偏离）：`&bd` 后缀技能族——内容包 19 条 `&bd` buff 全部不是 WORKSHOP
-//! 配方技能，加工站数据里没有这类倍率实例；其余设施的 `&bd` 消费/条件效果由各设施自身模块处理。
-//! 任务事件（workshopSynthesis / WorkshopExBonus）已由分片层在实时与 WAL 重放路径派发（见 dtnext-shard）。
+//! 每次合成以 ExtraOutcomeRate 乘同组取最高后的各组倍率，命中后按权重抽取副产物。
+//! 未自然产出时按心情消耗蓄力，满额当次产出。指定掉落按抽中物品的稀有度替换，
+//! 索引缺失时保留原物品。连续未产出次数由房间 statistic.noAddition 记录。
 
 use std::collections::{HashMap, HashSet};
 use crate::random::fnv1a_add;
@@ -708,7 +674,7 @@ pub fn forced_drop_from_buffs(buffs: &[ActiveBuff], formula_type: &str) -> Optio
     }
     None
 }
-/// 合成随机源（实时与重放必须给出相同的值序列）。
+/// 合成随机源由调用方提供。
 pub trait WorkshopRng {
     fn next_f64(&mut self) -> f64;
 }
@@ -734,9 +700,6 @@ impl WorkshopRng for SeededRng {
 }
 
 /// 合成随机种子：`(uid, 记录 seq, ts, formulaId, times)` 的 FNV-1a 64。
-///
-/// WAL 里只记 `{formulaId, times}`；重放时同一个 `seq`/`ts`/`uid` 会得到同一个种子，
-/// 前置状态也由同样的历史记录重放得到 ⇒ 随机结果逐字一致。
 pub fn synthesis_seed(uid: &str, seq: u64, ts: i64, formula_id: &str, times: i64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     fnv1a_add(&mut hash, uid.as_bytes());
@@ -1154,10 +1117,7 @@ pub struct SynthesisPlan {
     pub no_addition: Option<i64>,
 }
 
-/// 加工站合成计划：校验/钳制成本、逐次判定副产物与 ws_bonus 蓄力、结算心情恢复计数。
-///
-/// 随机源由调用方给出（实时与 WAL 重放用同一个 `SeededRng` 种子）；计划本身不改状态，
-/// 调用方先写 WAL 再 `apply_workshop_synthesis`。
+/// 先计算成本、逐次掉落、蓄力和恢复计数，计划本身不修改状态。
 pub fn plan_workshop_synthesis(
     state: &mut PlayerState,
     formulas: &HashMap<String, WorkshopFormula>,
@@ -1580,7 +1540,7 @@ pub fn apply_workshop_synthesis(
             after,
         )?;
     }
-    // 勋章 BuildingWorkshopSynthesisGroupByID：同族不同配方数（实时/重放共用，批量/拆单不重复）。
+    // 勋章按同族不同配方数计，批量和拆单均不重复。
     if plan.applied > 0 {
         crate::medal_progress::record_workshop_group(state, &plan.formula_type, &plan.formula_id);
     }
@@ -1595,10 +1555,7 @@ pub fn apply_workshop_synthesis(
     })
 }
 
-/// 加工站合成：`/building/workshopSynthesis` 的确定性主体（装载蓄力表、固定种子）。
-///
-/// 分片层需要把随机种子绑到 WAL 记录上，因此走 `plan_workshop_synthesis` + `apply_workshop_synthesis`；
-/// 这个包装用固定种子 0，只适合测试与单次调用。
+/// 单次调用使用固定种子 0，分片通过计划接口传入请求种子。
 pub fn workshop_synthesis(
     state: &mut PlayerState,
     formulas: &HashMap<String, WorkshopFormula>,

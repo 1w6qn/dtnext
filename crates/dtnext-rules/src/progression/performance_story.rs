@@ -4,7 +4,7 @@
 //! 与 PlayerDataModel.HasVariantStoryUnlocked（按 unlock.ContainsKey 判断）。
 //! 白名单保留演出变体键和原 storyId 的既有兼容范围；反编译的同步／门控方法未完整恢复，
 //! 尚不能确认线上是否只接受其中一种键或校验时间窗，不从参考服务端推定这些条件。
-//! 成功只写 unlock[id] = 1；已有键不改写。WAL 重放恢复已提交的写入，不重新查当前内容包。
+//! 仅在 unlock[id] 缺失时写入 1。
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -82,7 +82,6 @@ pub fn start_story(
 }
 
 /// op=128 只记录已成功解锁的请求；按接受时的事实恢复，不受后续内容包增删影响。
-/// 旧 WAL 可能曾把已有非 1 标记改成 1，仍需重放这一实际写入。
 pub fn replay_start_story(state: &mut PlayerState, story_id: &str) -> Result<bool, RuleError> {
     let id = story_id.trim();
     if id.is_empty() {

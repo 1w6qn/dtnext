@@ -13,7 +13,7 @@ impl PlayerWorker {
         Ok(())
     }
 
-    /// 模块 #2：/building/settleSale —— 结算每个房间的全部库存订单，响应 {playerDataDelta}。
+    /// /building/settleSale —— 结算每个房间的全部库存订单，响应 {playerDataDelta}。
     pub(crate) fn settle_sale_response(
         &mut self,
         ts: i64,
@@ -44,7 +44,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::settle_sale_body))
     }
 
-    /// 模块 #2：/building/deliveryOrder —— 交付单笔订单（按 instId，缺省队首），响应 {playerDataDelta}。
+    /// /building/deliveryOrder —— 交付单笔订单（按 instId，缺省队首），响应 {playerDataDelta}。
     pub(crate) fn delivery_order_response(
         &mut self,
         ts: i64,
@@ -82,7 +82,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::delivery_order_body))
     }
 
-    /// 模块 #2：/building/deliveryBatchOrder —— 批量交付，响应 {delivered, playerDataDelta}。
+    /// /building/deliveryBatchOrder —— 批量交付，响应 {delivered, playerDataDelta}。
     pub(crate) fn delivery_batch_order_response(
         &mut self,
         ts: i64,
@@ -119,7 +119,7 @@ impl PlayerWorker {
         )))
     }
 
-    /// 模块 #2：/building/accelerateOrder —— 用无人机加速订单，响应 {result, playerDataDelta}。
+    /// /building/accelerateOrder —— 用无人机加速订单，响应 {result, playerDataDelta}。
     ///
     /// 客户端响应类只有 result:int（无自定义内容），这里恒回 0（与服务端权威结果无关）。
     pub(crate) fn accelerate_order_response(
@@ -170,7 +170,7 @@ impl PlayerWorker {
         Ok(ShardReply::plain(response::accelerate_order_body(0, part.as_bytes())))
     }
 
-    /// 模块 #2：/building/changeStrategy。
+    /// /building/changeStrategy。
     pub(crate) fn change_strategy_response(
         &mut self,
         now: i64,
@@ -192,7 +192,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_strategy_body))
     }
 
-    /// 模块 #2：/building/changeSaleSolution（O_DIAMOND 站级门控）。
+    /// /building/changeSaleSolution（O_DIAMOND 站级门控）。
     pub(crate) fn change_sale_solution_response(
         &mut self,
         now: i64,
@@ -229,7 +229,7 @@ impl PlayerWorker {
         Ok(self.delta_reply(response::change_sale_solution_body))
     }
 
-    /// 模块 #2：/building/deleteOrder。
+    /// /building/deleteOrder。
     pub(crate) fn delete_order_response(
         &mut self,
         ts: i64,

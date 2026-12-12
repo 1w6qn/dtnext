@@ -128,7 +128,6 @@ impl ShardWorker {
         );
     }
 
-    /// 模块 #24：/pay/getUnconfirmedOrderIdList（只读；不记 WAL）。
     pub(super) fn pay_get_unconfirmed_order_id_list(&mut self, uid: &str, now: i64) -> ShardResult {
         let uid_num = canonical_pay_uid(uid).unwrap_or(0);
         let ids = match self.pay_orders_load() {

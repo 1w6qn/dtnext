@@ -89,7 +89,7 @@ pub struct BuildCost {
     pub labor: i64,
 }
 
-/// 房间某一级的相位数据（本切片只用到电量/解锁条件/建造成本）。
+/// 房间各等级的电量、解锁条件和建造成本。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomPhase {
     /// 相位电量：POWER 为正（发电），其余为负（耗电）。
@@ -1076,7 +1076,6 @@ fn write_manufacture_capacity(
     Ok(())
 }
 
-// ===== 房间生命周期：升级 / 完成 / 降级 =====
 //
 // 参考实现 D:/develop/DoctorateTs/app/game/modules/building/logic/construction.ts:327-353
 // （upgradeRoom）、:362-372（completeUpgradeRoom）、:382-399（degradeRoom）。

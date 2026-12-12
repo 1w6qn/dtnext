@@ -12,8 +12,6 @@
 //! - `skillTrigStats[]`：`{Key:{charId,skillId},Value}` 技能施放次数；
 //! - `extraBattleInfo{}`：复合键统计（如逐干员 `KILL_COUNT,<charId>`），任务参数的分号
 //!   分隔备选键，逗号分隔键字段，`*` 匹配一个字段。
-//!
-//! WAL 保存本场推进后的绝对值，实时结算与重放共用写档逻辑。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -36,7 +34,7 @@ const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 const POSITION_MELEE: i64 = 1;
 const POSITION_RANGED: i64 = 2;
 
-/// 本场推进（live 直接写档；同一份数据进 WAL op 211，崩溃后重放）。
+/// 本场任务进度的绝对值。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EquipMissionAdvance {
     pub mission_id: String,
@@ -56,9 +54,7 @@ pub struct EquipBattleInput<'a> {
     pub stats: &'a Value,
 }
 
-// ---------------------------------------------------------------------------
 // 静态表索引
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 struct MissionDef {
@@ -170,9 +166,7 @@ fn split_ids(text: &str) -> Vec<String> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
 // 战报统计视图（防御式解析，缺字段 → 对应能力标记 false）
-// ---------------------------------------------------------------------------
 
 #[derive(Default)]
 struct StatView {
@@ -488,9 +482,7 @@ fn fall_down_event(spec: &str) -> bool {
     spec.starts_with("SIMPLE,") && spec.ends_with(",fall_down")
 }
 
-// ---------------------------------------------------------------------------
 // 编队上下文（非助战在场 / 编成限制）
-// ---------------------------------------------------------------------------
 
 struct BattleCtx {
     stage_id: String,
@@ -600,9 +592,7 @@ impl BattleCtx {
     }
 }
 
-// ---------------------------------------------------------------------------
 // 干员属性（编成限制用；内容包 character_table）
-// ---------------------------------------------------------------------------
 
 fn char_attr(package: &Package, char_id: &str, field: &str) -> Option<i64> {
     package
@@ -628,9 +618,7 @@ fn char_position(package: &Package, char_id: &str) -> Option<i64> {
     char_attr(package, char_id, "Position")
 }
 
-// ---------------------------------------------------------------------------
 // 模板推进
-// ---------------------------------------------------------------------------
 
 /// 本场推进结果：SUM 带增量，FIELD/ONCE 只表示命中。
 enum Advance {
@@ -1040,9 +1028,7 @@ fn advance_for(
     hit.then_some(Advance::Hit)
 }
 
-// ---------------------------------------------------------------------------
 // 写档与入口
-// ---------------------------------------------------------------------------
 
 /// 读已有任务的 (value, target)；缺失返回 None。
 fn saved_mission(
@@ -1056,7 +1042,7 @@ fn saved_mission(
     Some((current, target, object))
 }
 
-/// 把一批推进结果写进 `equipment.missions`（live 与 WAL 重放共用；只前移不后退）。
+/// 模组任务进度只增不减。
 pub fn apply_advances(
     state: &mut PlayerState,
     advances: &[EquipMissionAdvance],
@@ -1200,7 +1186,7 @@ fn equip_unlocked(state: &mut PlayerState, inst: i64, equip_id: &str) -> bool {
 
 /// 战斗胜利结算：按本场战报推进在场（非助战）干员所属模组任务。
 ///
-/// 返回本场实际写入的 `(missionId, value, target)`，供 shard 记 WAL op 211（崩溃重放）。
+/// 返回本场实际写入的 `(missionId, value, target)`。
 pub fn record_battle_progress(
     state: &mut PlayerState,
     package: &Package,
@@ -1217,7 +1203,7 @@ pub fn record_battle_progress(
     let stats = StatView::parse(input.stats, &ctx.inst_by_char);
     let mut advances: Vec<EquipMissionAdvance> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    // 按 charId 排序遍历，保证 WAL payload 顺序确定（HashSet 迭代顺序不稳定）。
+    // 按 charId 排序，避免依赖 HashSet 的迭代顺序。
     let mut own_members: Vec<_> = ctx.inst_by_char.iter().collect();
     own_members.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     for (char_id, inst) in own_members {

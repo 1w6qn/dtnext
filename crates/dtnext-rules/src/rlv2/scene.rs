@@ -569,7 +569,7 @@ fn scene_pool(detail: &Record<'_>, theme: &str, node_type: i64) -> Vec<String> {
 ///
 /// WEAK（docs/research/rlv2-move-scene.md R1/R2）：内容包没有 scene→choice 映射、
 /// 子集权重与节点→场景映射，这里按抓包规律拟合（1~4 项、剔除 LEAVE、locked 项可现 0、
-/// 随机奖励类预 roll）。确定性由 (now, theme, event_index) 派生，WAL 重放一致。
+/// 随机奖励类预抽）。种子取自 (now, theme, event_index)。
 pub(super) fn build_scene_content(
     state: &mut PlayerState,
     detail: &Record<'_>,

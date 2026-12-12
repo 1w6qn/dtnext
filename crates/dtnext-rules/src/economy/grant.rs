@@ -1,21 +1,5 @@
-//! 奖励发放（gain item 管道的最小实现）。
-//!
-//! 与 `item.rs` 的消耗侧互补：任务/邮件/兑换等奖励按 `ItemBundle { id, count, type }`
-//! 入账。类型分派对齐参考实现 `D:/develop/DoctorateTs/app/game/kernel/inventory.ts`：
-//!
-//! - status 型（GOLD/DIAMOND/DIAMOND_SHD/HGG_SHD/LGG_SHD/SOCIAL_PT/TKT_* 等）→ `status` 字段；
-//! - `AP_GAMEPLAY` → 先补自然恢复再叠加（与 `item::grant_ap` 同口径）；
-//! - `FURN` → `building.furniture[id].count` 累加 + `building.solution.furnitureTs[id] = now`；
-//! - `CHAR_SKIN` → `skin.characterSkins[id] = 1` + `skin.skinTs[id] = now`；
-//! - consumable 型（AP_SUPPLY/RENAMING_CARD/...）→ `consumable[id][""].count`；
-//! - 其它（MATERIAL/CARD_EXP/PLOT_ITEM/SO_CHAR_EXP/...）→ `inventory[id]`。
-//!
-//! - `CHAR` → 走 `char_grant::grant_char` 入队/重复结算（新干员发凭证、重复发潜能道具），
-//!   需要内容包；缺包时 fail-closed 跳过并记 warn。
-//! - `PLAYER_AVATAR` → `avatar.avatar_icon[id] = { ts: now, src: "other" }`；
-//! - `UNI_COLLECTION`（家具收藏包）→ 读 `item_table.UniCollectionInfo[id].UniqueItem`（实测 55 条、
-//!   内容物全为 `FURN`），按 `type = ItemTypeName(唯一物品 type)` 逐条递归发放，份数乘收藏包数量；
-//!   缺配置时 fail-closed（不发并记 warn），不臆造内容物。
+//! 按物品类型发放奖励。干员入队和重复结算依赖内容包。
+//! 家具收藏包按 UniCollectionInfo.UniqueItem 递归发放，数量乘以包数。
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;

@@ -1,5 +1,5 @@
-//! Semantic operation labels for live commits. All vnext WAL records use a
-//! single versioned applied-state envelope; old command payloads are never replayed.
+//! 操作号仅标识提交来源，WAL 统一记录实际分区变更。
+//! 已退役的 3、126、134..=145、170、178、280、377、378 保留，不再分配。
 
 use dtnext_state::{ChangedPartitions, PlayerState};
 
@@ -13,12 +13,11 @@ pub(super) fn changed_partitions(
 
 pub const OP_SYNC_DATA: u16 = 1;
 pub const OP_USE_ITEM: u16 = 2;
-// 3：旧基建同步，已退役，不再分配。
 pub const OP_SETTLE_MANUFACTURE: u16 = 4;
 pub const OP_ASSIGN_CHAR: u16 = 5;
 pub const OP_BATCH_CHANGE_WORK_CHAR: u16 = 6;
 
-/// 模块 #2：/building/batchRestChar（显式清岗 + 自动补宿舍）。
+/// /building/batchRestChar（显式清岗 + 自动补宿舍）。
 pub const OP_BATCH_REST_CHAR: u16 = 12;
 
 pub const OP_USE_ONE_PRESET_QUEUE: u16 = 13;
@@ -45,10 +44,10 @@ pub const OP_BUILDING_FAST_FORWARD: u16 = 381;
 pub const OP_SET_CARD_SHOW_MEDALS: u16 = 382;
 /// 界面配置随机轮换开关；与选中预设的改变一起提交。
 pub const OP_CHAR_ROTATION_SET_PRESET_RANDOM: u16 = 383;
-/// 本机管理操作：拆除一级舱室（通过分区提交持久化）。
+/// 本机管理操作：拆除一级舱室。
 pub const OP_OPERATOR_DEMOLISH_ROOM: u16 = 384;
 pub const OP_OPERATOR_STRONGHOLD_SAVE: u16 = 385;
-/// First playable role initialization, recorded as a partition commit.
+/// 首次初始化可玩角色。
 pub const OP_NEW_ROLE_SYNC: u16 = 386;
 pub const OP_VERSION_TEST_UNLOCKS: u16 = 387;
 
@@ -81,7 +80,6 @@ pub const OP_BUY_AP: u16 = 54;
 pub const OP_EXCHANGE_DIAMOND_SHARD: u16 = 55;
 pub const OP_USE_ITEMS: u16 = 56;
 
-// 当前任务领奖用这些操作号标记分区收据的来源，直接输入 WAL 已退役。
 pub const OP_CONFIRM_MISSION: u16 = 57;
 pub const OP_CONFIRM_MISSION_LIST: u16 = 58;
 pub const OP_AUTO_CONFIRM_MISSIONS: u16 = 59;
@@ -90,7 +88,6 @@ pub const OP_CONFIRM_MULTI_GROUP_MISSION_LIST: u16 = 61;
 pub const OP_EXCHANGE_MISSION_REWARDS: u16 = 62;
 
 pub const OP_SET_DEFAULT_SKILL: u16 = 63;
-/// /charBuild/upgradeSkill 的分区提交标识；旧输入帧已退役。
 pub const OP_UPGRADE_SKILL: u16 = 64;
 pub const OP_CHANGE_CHAR_SKIN: u16 = 65;
 pub const OP_CHANGE_CHAR_TEMPLATE: u16 = 66;
@@ -131,7 +128,6 @@ pub const OP_GAIN_INTIMACY: u16 = 28;
 
 pub const OP_GAIN_ALL_INTIMACY: u16 = 29;
 
-/// /building/gainAssistIntimacy：v3 含 charInstId/maxFavor，按人消费；v2 全量气泡，旧空体固定全量。
 pub const OP_GAIN_ASSIST_INTIMACY: u16 = 30;
 
 pub const OP_CONFIRM_PRIVATE_DORM_INTIMACY: u16 = 31;
@@ -211,21 +207,15 @@ pub const OP_RECRUIT_BOOST: u16 = 114;
 pub const OP_RECRUIT_FINISH: u16 = 115;
 
 pub const OP_RECRUIT_REFRESH_TAGS: u16 = 116;
-/// 模块 #13：/retro/unlockRetroBlock（{retroId}）。
 pub const OP_RETRO_UNLOCK_BLOCK: u16 = 117;
-/// 模块 #13：/retro/getRetroTrailReward（{retroId,rewardId}）。
 pub const OP_RETRO_TRAIL_REWARD: u16 = 118;
 
-/// 模块 #14：/campaignV2/getBreakReward（{stageId,indexList}）。
 pub const OP_CAMPAIGN_BREAK_REWARD: u16 = 119;
 
-/// 模块 #14：/campaignV2/getExMissionReward（{missionId}）。
 pub const OP_CAMPAIGN_EX_MISSION_REWARD: u16 = 120;
 
-/// 模块 #14：/campaignV2/battleSweep（{stageId,itemId,instId}）。
 pub const OP_CAMPAIGN_BATTLE_SWEEP: u16 = 121;
 pub const OP_INVITE_SWITCH_ACCEPT: u16 = 125;
-// op126 原为通用邀请桩，已停用，不重新分配。
 pub const OP_TEMPLATE_TRAP_SET_SQUAD: u16 = 127;
 pub const OP_PERFORMANCE_STORY_START: u16 = 128;
 pub const OP_DEPOT_VOUCHER_GACHA: u16 = 129;
@@ -234,7 +224,6 @@ pub const OP_DEPOT_USE_MATERIAL_VOUCHER: u16 = 131;
 pub const OP_DEPOT_USE_FULL_POTENTIAL: u16 = 132;
 pub const OP_DEPOT_USE_OPTION_VOUCHER: u16 = 133;
 
-// 134..=145 原用于保全派驻命令日志，保留编号。
 pub const OP_SHOP_BUY_LOW_GOOD: u16 = 146;
 pub const OP_SHOP_BUY_HIGH_GOOD: u16 = 147;
 pub const OP_SHOP_BUY_CLASSIC_GOOD: u16 = 148;
@@ -255,37 +244,21 @@ pub const OP_SHOP_DECOMPOSE_CLASSIC_POTENTIAL: u16 = 162;
 pub const OP_SHOP_USE_VOUCHER_SKIN: u16 = 163;
 /// crisis/getInfo（dirty 才记）
 pub const OP_CRISIS_GET_INFO: u16 = 164;
-/// crisis/battleStart
 pub const OP_CRISIS_BATTLE_START: u16 = 165;
-/// crisis/battleFinish
 pub const OP_CRISIS_BATTLE_FINISH: u16 = 166;
-/// crisis/challengeRewardTask
 pub const OP_CRISIS_CHALLENGE_REWARD_TASK: u16 = 167;
-/// crisis/challengeRewardPoint
 pub const OP_CRISIS_CHALLENGE_REWARD_POINT: u16 = 168;
-/// crisis/challengeRewardAll
 pub const OP_CRISIS_CHALLENGE_REWARD_ALL: u16 = 169;
-// 170：旧危机合约读列表记录，已退役，不再分配。
-/// crisis/buyGoods
 pub const OP_CRISIS_BUY_GOODS: u16 = 171;
-/// crisis/getAllItems
 pub const OP_CRISIS_GET_ALL_ITEMS: u16 = 172;
-/// crisis/unlockMapRank
 pub const OP_CRISIS_UNLOCK_MAP_RANK: u16 = 173;
-/// crisis/unlockRune
 pub const OP_CRISIS_UNLOCK_RUNE: u16 = 174;
 /// crisisV2/getInfo（dirty 才记）
 pub const OP_CRISIS_V2_GET_INFO: u16 = 175;
-/// crisisV2/battleStart
 pub const OP_CRISIS_V2_BATTLE_START: u16 = 176;
-/// crisisV2/battleFinish
 pub const OP_CRISIS_V2_BATTLE_FINISH: u16 = 177;
-// 178 为旧快照路由保留。
-/// crisisV2/getGoodList
 pub const OP_CRISIS_V2_GET_GOOD_LIST: u16 = 179;
-/// crisisV2/buyGood
 pub const OP_CRISIS_V2_BUY_GOOD: u16 = 180;
-/// crisisV2/confirmMissions
 pub const OP_CRISIS_V2_CONFIRM_MISSIONS: u16 = 181;
 
 pub const OP_GACHA_ADVANCED: u16 = 182;
@@ -293,29 +266,20 @@ pub const OP_GACHA_TEN_ADVANCED: u16 = 183;
 pub const OP_GACHA_CHOOSE_POOL_UP: u16 = 184;
 pub const OP_GACHA_FREE_CHAR: u16 = 185;
 
-/// /recalRune/battleStart 的分区提交标识；旧输入帧已退役。
 pub const OP_RECAL_RUNE_BATTLE_START: u16 = 186;
-/// /recalRune/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_RECAL_RUNE_BATTLE_FINISH: u16 = 187;
-/// /recalRune/gainSeasonReward 的分区提交标识；旧领奖帧已退役。
 pub const OP_RECAL_RUNE_SEASON_REWARD: u16 = 188;
 pub const OP_TEMPLATE_SHOP_BUY: u16 = 190;
 pub const OP_TRAINING_GROUND_BATTLE_START: u16 = 192;
 pub const OP_TRAINING_GROUND_BATTLE_FINISH: u16 = 193;
 /// /campaignV2/battleStart（通用战斗内核）。
 pub const OP_CAMPAIGN_V2_BATTLE_START: u16 = 194;
-/// /campaignV2/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_CAMPAIGN_V2_BATTLE_FINISH: u16 = 195;
-/// /quest/battleStart 是分区提交的操作标识。原事件帧已退役。
 pub const OP_QUEST_BATTLE_START: u16 = 196;
-/// /quest/battleFinish 是分区提交的操作标识。原事件帧已退役。
 pub const OP_QUEST_BATTLE_FINISH: u16 = 197;
-/// /quest/saveBattleReplay（questVersion=2 的分区收据）。
 pub const OP_QUEST_SAVE_REPLAY: u16 = 198;
 
-/// /charBuild/addonStage/battleStart 的分区提交标识；旧开战帧已退役。
 pub const OP_CHAR_BUILD_ADDON_START: u16 = 208;
-/// /charBuild/addonStage/battleFinish 的分区提交标识；旧战果帧已退役。
 pub const OP_CHAR_BUILD_ADDON_FINISH: u16 = 209;
 
 
@@ -327,7 +291,6 @@ pub const OP_SHOP_REFRESH_GP: u16 = 213;
 pub const OP_RLV2_CREATE_GAME: u16 = 214;
 pub const OP_RLV2_CHOOSE_INITIAL_RELIC: u16 = 215;
 pub const OP_RLV2_CHOOSE_INITIAL_RECRUIT_SET: u16 = 216;
-/// /rlv2/giveUpGame（无业务参数）。
 pub const OP_RLV2_GIVE_UP_GAME: u16 = 217;
 pub const OP_RLV2_FINISH_EVENT: u16 = 218;
 pub const OP_RLV2_CONFIRM_PREDICT: u16 = 219;
@@ -356,15 +319,13 @@ pub const OP_RLV2_SET_PINNED: u16 = 258;
 pub const OP_RLV2_CHOOSE_INITIAL_EXPLORE_TOOL: u16 = 259;
 pub const OP_RLV2_CONFIRM_ZONE_REWARD: u16 = 260;
 pub const OP_RLV2_REROLL_NODE: u16 = 261;
-/// /social/setAssistCharList 的分区提交标识；旧名单帧已退役。
 pub const OP_SET_ASSIST_CHAR_LIST_V2: u16 = 262;
-/// /social/receiveSocialPoint 的分区提交标识；旧领取帧已退役。
 pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
 pub const OP_RETRO_REFRESH: u16 = 266;
 pub const OP_SOCIAL_COMMIT: u16 = 267;
 pub const OP_RETRO_PASS_REWARD: u16 = 268;
 
-/// 明确以 Minimal 创建的新账号的 v3 寻访来源见证；导入与旧日志不推定新账号。
+/// 明确以 Minimal 创建的新账号的寻访来源见证；导入与旧日志不推定新账号。
 pub const OP_GACHA_FRESH_ORIGIN: u16 = 269;
 
 /// 初代危机合约归档：活动进度与实际发货分区收据。
@@ -372,7 +333,7 @@ pub const OP_RUNE_ARCHIVE_COMMIT: u16 = 270;
 
 /// 形艺特辑：版本化状态与隐藏 JPEG 缩略图分区收据。
 pub const OP_GALLERY_COMMIT: u16 = 272;
-/// 愚人节活动：version=1 的已提交分区结果，包含独立战斗/直播凭证与实际奖励。
+/// 愚人节活动：独立战斗/直播凭证与实际奖励。
 pub const OP_APRIL_FOOL_COMMIT: u16 = 273;
 pub const OP_LONG_TERM_CHECK_IN_REWARD: u16 = 274;
 pub const OP_EDIT_SIX_STAR_TAG: u16 = 275;
@@ -381,11 +342,10 @@ pub const OP_CG_COLLECTION: u16 = 277;
 pub const OP_MAINLINE_CLUE: u16 = 278;
 pub const OP_PIN_SPECIAL_OPERATOR: u16 = 279;
 pub const OP_UNLOCK_SPECIAL_OPERATOR_NODE: u16 = 303;
-// 280：旧基建时间推进，已退役，不再分配。
 pub const OP_BUILDING_ELAPSED_RECYCLE: u16 = 281;
 pub const OP_SETTLE_RECYCLE_ROOM: u16 = 282;
 pub const OP_BOOST_RECYCLE_ROOM: u16 = 283;
-/// /rlv2/getTicketAssistList：通用分区提交的操作标识，冻结候选及其一次性招募效果。
+/// /rlv2/getTicketAssistList：冻结候选及其一次性招募效果。
 pub const OP_RLV2_GET_TICKET_ASSIST_LIST: u16 = 284;
 /// /rlv2/recruitAssistChar；结果从招募券上已冻结的助战列表读取。
 pub const OP_RLV2_RECRUIT_ASSIST_CHAR: u16 = 285;
@@ -481,9 +441,6 @@ pub const OP_CONFIRM_SHARE_MISSION: u16 = 373;
 pub const OP_SANDBOX_V2: u16 = 374;
 pub const OP_SANDBOX_V3: u16 = 375;
 pub const OP_ACT12D6: u16 = 376;
-// 377、378 为已退役的独立基建与系统推送标识，保留编号。
-// 377、378 原为单独消费基建和系统推送的标签，已并入账号同步。
 /// 水月与深蓝之树地区委托。
 pub const OP_RLV2_NODE_MISSION: u16 = 368;
-/// /rlv2/useTotem（载荷 {totemIndex,nodeIndex}）。
 pub const OP_RLV2_USE_TOTEM: u16 = 361;
