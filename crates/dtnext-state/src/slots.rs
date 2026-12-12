@@ -589,12 +589,14 @@ impl Obj {
     /// 写直接子键的浮点值；返回是否真的变化（同值跳过，便于聚合脏标记）。
     pub(crate) fn set_leaf_f64(&mut self, key: &str, value: f64) -> bool {
         let next = Val::from_f64(value);
-        if let Some(old) = self.get(key) {
+        if let Some(old) = self.get_mut(key) {
             if old.matches_write(&next) {
                 return false;
             }
+            *old = next;
+        } else {
+            self.append(Arc::from(key), entry_head(key), next);
         }
-        self.set(key, next);
         true
     }
 
