@@ -16,6 +16,10 @@ fn ensure_unowned_write(path: &[&str]) -> Result<()> {
 pub struct ObjectRow<'a>(&'a Val);
 
 impl ObjectRow<'_> {
+    pub fn to_value(&self) -> Value {
+        self.0.to_value()
+    }
+
     pub fn member(&self, name: &str) -> Option<ObjectRow<'_>> {
         self.field(name).map(ObjectRow)
     }

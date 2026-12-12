@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -47,15 +47,20 @@ fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError>
 }
 
 pub(crate) fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
-    let chars = state.get(&["troop", "chars"]).unwrap_or_else(|| json!({}));
-    let Value::Object(chars) = chars else {
-        return Err(RuleError::internal("invalid troop chars"));
-    };
+    select_roster(state, |_| true)
+}
+
+fn select_roster(state: &mut PlayerState, include: impl Fn(&str) -> bool) -> Result<Roster, RuleError> {
     let mut owned = BTreeMap::new();
+    if !state.contains(&["troop", "chars"]) {
+        return Ok(owned);
+    }
+    let chars = state.object_rows(&["troop", "chars"])
+        .ok_or_else(|| RuleError::internal("invalid troop chars"))?;
     for (_, character) in chars {
-        let id = text(&character, "charId");
-        if !id.is_empty() {
-            owned.entry(id.to_string()).or_insert(character);
+        let Some(id) = character.get_str("charId") else { continue };
+        if !id.is_empty() && include(&id) {
+            owned.entry(id.into_owned()).or_insert_with(|| character.to_value());
         }
     }
     Ok(owned)
@@ -328,16 +333,10 @@ fn fixed_slot(
             integer(&slot, "skillIndex").unwrap_or(-1),
         )
     {
+        if !skill_allowed(package, season, chess_id, &slot, default_skill) {
+            return Err(RuleError::internal("invalid AutoChess default skill"));
+        }
         slot["skillIndex"] = json!(default_skill);
-    }
-    if !skill_allowed(
-        package,
-        season,
-        chess_id,
-        &slot,
-        integer(&slot, "skillIndex").unwrap_or(-1),
-    ) {
-        return Err(RuleError::internal("invalid AutoChess default skill"));
     }
     if backup
         || identity_changed
@@ -598,7 +597,7 @@ fn context<'a>(
     data: &'a AutoChessData,
     act_id: &str,
     version: &str,
-) -> Result<(&'a Value, Squad, Roster), RuleError> {
+) -> Result<(&'a Value, Squad), RuleError> {
     let season = data
         .season(act_id, version)
         .ok_or_else(|| RuleError::bad_request("unknown AutoChess season"))?;
@@ -608,7 +607,7 @@ fn context<'a>(
     let Value::Object(squad) = current else {
         return Err(RuleError::internal("invalid AutoChess chess squad"));
     };
-    Ok((season, squad, roster(state)?))
+    Ok((season, squad))
 }
 
 fn diy_slot(
@@ -821,7 +820,14 @@ pub fn sync(
     act_id: &str,
     version: &str,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
-    let (season, mut squad, owned) = context(state, data, act_id, version)?;
+    let (season, mut squad) = context(state, data, act_id, version)?;
+    // 固定棋位按目录查找干员，自选棋位按已保存的选择查找。
+    let rows = season.get("charShopChessDatas").and_then(Value::as_object);
+    let candidates: HashSet<_> = rows.into_iter().flat_map(|rows| rows.values())
+        .chain(squad.values())
+        .filter_map(|row| row.get("charId")?.as_str())
+        .collect();
+    let owned = select_roster(state, |id| candidates.contains(id))?;
     let changes = refresh(package, data, season, &mut squad, &owned)?;
     // refresh 只在这两组槽位变化时改写阵容。空阵容仍需在首次同步时建档。
     if squad.is_empty() || !changes.0.is_empty() || !changes.1.is_empty() {
@@ -883,7 +889,8 @@ pub fn execute(
     action: &str,
     args: &Value,
 ) -> Result<Value, RuleError> {
-    let (season, mut squad, owned) = context(state, data, act_id, version)?;
+    let (season, mut squad) = context(state, data, act_id, version)?;
+    let owned = roster(state)?;
     refresh(package, data, season, &mut squad, &owned)?;
     let rows = season
         .get("charShopChessDatas")
