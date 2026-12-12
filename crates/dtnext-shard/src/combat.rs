@@ -6,6 +6,25 @@ mod reply;
 pub(super) use reply::FinishFields;
 
 impl ShardWorker {
+    /// 拒绝开战或重复结算时丢弃规则改动，仍交付并消费此前待发的 delta。
+    fn commit_battle_attempt<T>(
+        &mut self,
+        uid: &str,
+        now: i64,
+        operation: u16,
+        attempt: impl FnOnce(&mut PlayerState, Option<&Package>) -> ShardResult<(bool, T)>,
+        encode: impl FnOnce(T, &[u8]) -> ShardResult<Vec<u8>>,
+    ) -> ShardResult {
+        self.commit_user_request_checked(uid, now, operation, |player, package| {
+            let mut prepared = player.player.fork();
+            let (applied, outcome) = attempt(&mut prepared, package)?;
+            if applied {
+                player.player = prepared;
+            }
+            encode(outcome, player.take_delta_part().as_bytes())
+        }).map(ShardReply::plain)
+    }
+
     /// 通用战斗内核：/campaignV2/battleStart（WAL op=194；被拒不记）。
     pub(super) fn campaign_v2_battle_start(
         &mut self,
@@ -19,14 +38,11 @@ impl ShardWorker {
         provider_is_friend: bool,
         is_replay: bool,
     ) -> ShardResult {
-        let package = self.resources.package.clone();
         let battle_id = training_battle_id(now, uid);
-        let (outcome, prepared) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let mut prepared = player.player.fork();
+        self.commit_battle_attempt(uid, now, OP_CAMPAIGN_V2_BATTLE_START, |prepared, package| {
             let outcome = dtnext_rules::battle::campaign_battle_start(
-                &mut prepared,
-                package.as_deref(),
+                prepared,
+                package,
                 now,
                 stage_id.unwrap_or(""),
                 &dtnext_rules::BattleStartOptions {
@@ -37,40 +53,32 @@ impl ShardWorker {
                 },
                 squad,
                 &battle_id,
-            )
-            .map_err(ShardError::from)?;
+            )?;
             if outcome.result == 0 {
                 if let Some(provider) =
                     provider_uid.filter(|value| !value.is_empty() && *value != uid)
                 {
                     dtnext_rules::ext::ext_set(
-                        &mut prepared,
+                        prepared,
                         &["battle", "pendingBattle", "providerUid"],
                         serde_json::json!(provider),
-                    )
-                    .map_err(ShardError::from)?;
+                    )?;
                     dtnext_rules::ext::ext_set(
-                        &mut prepared,
+                        prepared,
                         &["battle", "pendingBattle", "providerIsFriend"],
                         serde_json::json!(provider_is_friend),
-                    )
-                    .map_err(ShardError::from)?;
+                    )?;
                 }
             }
-            (outcome, prepared)
-        };
-        let mut staged = self.players.get(uid).expect("prepared battle player").fork_request();
-        if outcome.result == 0 { staged.player = prepared; }
-        let part = staged.take_delta_part();
-        tracing::info!(stage_id = stage_id.unwrap_or(""), result = outcome.result, "campaignV2 battleStart");
-        let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
-        let reply = Self::tower_bytes(response::campaign_v2_battle_start_body(
-            outcome.result, &battle_id, outcome.ap_fail_return, outcome.is_ap_protect,
-            outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed, part.as_bytes(),
-        ))?;
-        self.append_player_result(uid, now, OP_CAMPAIGN_V2_BATTLE_START, &mut staged.player)?;
-        self.players.get_mut(uid).expect("prepared battle player").publish_request(staged);
-        Ok(reply)
+            Ok((outcome.result == 0, outcome))
+        }, |outcome, delta| {
+            tracing::info!(stage_id = stage_id.unwrap_or(""), result = outcome.result, "campaignV2 battleStart");
+            let battle_id = serde_json::to_vec(&outcome.battle_id).unwrap_or_default();
+            Ok(response::campaign_v2_battle_start_body(
+                outcome.result, &battle_id, outcome.ap_fail_return, outcome.is_ap_protect,
+                outcome.in_ap_protect_period, outcome.notify_power_score_not_enough_if_failed, delta,
+            ))
+        })
     }
 
     /// /campaignV2/battleFinish 将战果、勋章与模组进度合并提交。
@@ -110,7 +118,7 @@ impl ShardWorker {
                 "campaignV2 battleFinish"
             );
             let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-            Self::tower_bytes(response::campaign_v2_battle_finish_body(
+            Ok(ShardReply::plain(response::campaign_v2_battle_finish_body(
                 outcome.result,
                 outcome.ap_fail_return,
                 &fields.exp_scale,
@@ -131,14 +139,14 @@ impl ShardWorker {
                 outcome.campaign_fee_after,
                 push_message.as_deref(),
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
     /// /campaignV2/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
     fn campaign_v2_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
-        let part = self.tower_part(uid);
-        Self::tower_bytes(response::campaign_v2_battle_finish_body(
+        let part = self.take_player_delta_part(uid);
+        Ok(ShardReply::plain(response::campaign_v2_battle_finish_body(
             result,
             0,
             b"0",
@@ -159,7 +167,7 @@ impl ShardWorker {
             0,
             None,
             part.as_bytes(),
-        ))
+        )))
     }
 
     /// /charBuild/addonStage/battleStart 提交开战凭证。
@@ -185,7 +193,7 @@ impl ShardWorker {
                 wrote = mini.wrote,
                 "charBuild addonStage battleStart"
             );
-            Self::tower_bytes(response::char_build_addon_battle_start_body(
+            Ok(ShardReply::plain(response::char_build_addon_battle_start_body(
                 outcome.result,
                 &battle_id,
                 outcome.ap_fail_return,
@@ -193,7 +201,7 @@ impl ShardWorker {
                 outcome.in_ap_protect_period,
                 outcome.notify_power_score_not_enough_if_failed,
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -221,7 +229,7 @@ impl ShardWorker {
                 "charBuild addonStage battleFinish"
             );
             let push_message = Self::equipment_mission_push(&outcome.equip_missions);
-            Self::tower_bytes(response::char_build_addon_battle_finish_body(
+            Ok(ShardReply::plain(response::char_build_addon_battle_finish_body(
                 outcome.result,
                 outcome.ap_fail_return,
                 &fields.exp_scale,
@@ -237,14 +245,14 @@ impl ShardWorker {
                 b"[]",
                 push_message.as_deref(),
                 part.as_bytes(),
-            ))
+            )))
         })
     }
 
     /// /charBuild/addonStage/battleFinish 的空壳响应（缺 data / 无凭证 / 重复结算）。
     fn char_build_addon_battle_finish_shell(&mut self, uid: &str, result: i64) -> ShardResult {
-        let part = self.tower_part(uid);
-        Self::tower_bytes(response::char_build_addon_battle_finish_body(
+        let part = self.take_player_delta_part(uid);
+        Ok(ShardReply::plain(response::char_build_addon_battle_finish_body(
             result,
             0,
             b"0",
@@ -260,7 +268,7 @@ impl ShardWorker {
             b"[]",
             None,
             part.as_bytes(),
-        ))
+        )))
     }
 
     /// /quest/getBattleReplay（只读，不写 WAL；缺省回空串）。
@@ -269,12 +277,12 @@ impl ShardWorker {
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             dtnext_rules::quest_get_battle_replay(&mut player.player, stage_id)
         };
-        let part = self.tower_part(uid);
+        let part = self.take_player_delta_part(uid);
         let replay = serde_json::to_vec(&replay).unwrap_or_default();
-        Self::tower_bytes(response::quest_get_battle_replay_body(
+        Ok(ShardReply::plain(response::quest_get_battle_replay_body(
             &replay,
             part.as_bytes(),
-        ))
+        )))
     }
 
     /// /quest/saveBattleReplay（WAL op=198；未知 battleId → 400）。
@@ -297,8 +305,7 @@ impl ShardWorker {
                     "无法保存回放：未找到战斗的关卡记录",
                 )));
             }
-            let part = player.take_delta_part();
-            Self::tower_bytes(response::quest_save_battle_replay_body(part.as_bytes()))
+            Ok(player.delta_reply(response::quest_save_battle_replay_body))
         })
     }
 
@@ -311,29 +318,21 @@ impl ShardWorker {
     ) -> ShardResult {
         let tables = self.resources.training_ground.clone();
         let battle_id = training_battle_id(now, uid);
-        let (started, prepared) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let mut prepared = player.player.fork();
+        self.commit_battle_attempt(uid, now, OP_TRAINING_GROUND_BATTLE_START, |prepared, _| {
             let started = dtnext_rules::training_ground_battle_start(
-                &mut prepared,
+                prepared,
                 &tables,
                 now,
                 stage_id,
                 &battle_id,
-            )
-            .map_err(ShardError::from)?;
-            (started, prepared)
-        };
-        let mut staged = self.players.get(uid).expect("prepared training player").fork_request();
-        if started.result == 0 { staged.player = prepared; }
-        let part = staged.take_delta_part();
-        let battle_id = serde_json::to_vec(&started.battle_id).unwrap_or_default();
-        let reply = Self::tower_bytes(response::training_ground_battle_start_body(
-            started.result, &battle_id, 0, 0, false, false, part.as_bytes(),
-        ))?;
-        self.append_player_result(uid, now, OP_TRAINING_GROUND_BATTLE_START, &mut staged.player)?;
-        self.players.get_mut(uid).expect("prepared training player").publish_request(staged);
-        Ok(reply)
+            )?;
+            Ok((started.result == 0, started))
+        }, |started, delta| {
+            let battle_id = serde_json::to_vec(&started.battle_id).unwrap_or_default();
+            Ok(response::training_ground_battle_start_body(
+                started.result, &battle_id, 0, 0, false, false, delta,
+            ))
+        })
     }
 
     /// 训练场结算：先验证及准备状态，WAL 追加成功后才发布进度和奖励。
@@ -345,27 +344,19 @@ impl ShardWorker {
         is_cheat: Option<&str>,
     ) -> ShardResult {
         let tables = self.resources.training_ground.clone();
-        let (outcome, prepared) = {
-            let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-            let mut prepared = player.player.fork();
+        self.commit_battle_attempt(uid, now, OP_TRAINING_GROUND_BATTLE_FINISH, |prepared, _| {
             let outcome = dtnext_rules::training_ground_battle_finish(
-                &mut prepared,
+                prepared,
                 &tables,
                 data,
                 is_cheat,
                 now,
-            )
-            .map_err(ShardError::from)?;
-            (outcome, prepared)
-        };
-        let mut staged = self.players.get(uid).expect("prepared training player").fork_request();
-        if outcome.applied { staged.player = prepared; }
-        let part = staged.take_delta_part();
-        let items = Self::granted_items_json(&outcome.items)?;
-        let reply = Self::tower_bytes(response::training_ground_battle_finish_body(outcome.result, &items, part.as_bytes()))?;
-        self.append_player_result(uid, now, OP_TRAINING_GROUND_BATTLE_FINISH, &mut staged.player)?;
-        self.players.get_mut(uid).expect("prepared training player").publish_request(staged);
-        Ok(reply)
+            )?;
+            Ok((outcome.applied, outcome))
+        }, |outcome, delta| {
+            let items = Self::granted_items_json(&outcome.items)?;
+            Ok(response::training_ground_battle_finish_body(outcome.result, &items, delta))
+        })
     }
 
 }

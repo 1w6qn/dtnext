@@ -2,7 +2,6 @@
 
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_data::Package;
 use dtnext_rules::construction::{BuildReject, UpgradeReject};
@@ -21,10 +20,7 @@ impl PlayerWorker {
         let rewards = dtnext_rules::recycle::settle(&mut self.player, package, now, room_slot_ids)?;
         let rewards = Self::granted_items_json(&rewards)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::settle_recycle_room_body(&rewards, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::settle_recycle_room_body(&rewards, part.as_bytes())))
     }
 
     pub(crate) fn boost_recycle_room_response(
@@ -35,11 +31,7 @@ impl PlayerWorker {
         costs: &[dtnext_rules::grant::RewardBundle],
     ) -> ShardResult {
         dtnext_rules::recycle::boost(&mut self.player, package, now, room_slot_id, costs)?;
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::boost_recycle_room_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::boost_recycle_room_body))
     }
 
     /// 模块 #2：/building/setPrivateDormOwner —— 未知宿舍/缺 id 时返回空 delta（200）。
@@ -57,11 +49,7 @@ impl PlayerWorker {
             reject = ?outcome.reject,
             "setPrivateDormOwner"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_private_dorm_owner_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_private_dorm_owner_body))
     }
 
     pub(crate) fn clean_room_slot_response(
@@ -78,10 +66,7 @@ impl PlayerWorker {
             "cleanRoomSlot"
         );
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::clean_room_slot_body(i64::from(outcome.is_some()), part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::clean_room_slot_body(i64::from(outcome.is_some()), part.as_bytes())))
     }
 
     /// 模块 #2：/building/upgradeRoom → 升级房间，响应 {playerDataDelta}。
@@ -118,10 +103,7 @@ impl PlayerWorker {
         )
         .then_some(LABOR_SYNC_FAILED_RESULT);
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::upgrade_room_body(labor_failure, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::upgrade_room_body(labor_failure, part.as_bytes())))
     }
 
     /// 模块 #2：/building/completeUpgradeRoom → 完成建造/升级，响应 {playerDataDelta}（HTTP 202）。
@@ -151,11 +133,7 @@ impl PlayerWorker {
             event_building = outcome.event_building,
             "completeUpgradeRoom applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::complete_upgrade_room_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::complete_upgrade_room_body))
     }
 
     pub(crate) fn degrade_room_response(
@@ -181,10 +159,7 @@ impl PlayerWorker {
         )?;
         let payback = Self::granted_items_json(&payback)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::degrade_room_body(&payback, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::degrade_room_body(&payback, part.as_bytes())))
     }
 
     /// 模块 #2：/building/buildRoom → 建造房间，响应 {playerDataDelta}。
@@ -214,9 +189,6 @@ impl PlayerWorker {
         )
         .then_some(LABOR_SYNC_FAILED_RESULT);
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::build_room_body(labor_failure, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::build_room_body(labor_failure, part.as_bytes())))
     }
 }

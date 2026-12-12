@@ -48,15 +48,15 @@ impl ShardWorker {
             }
         }
         let result = match &edit.action {
-            RoomAction::Clean if state == -1 => self.clean_room_slot(uid, now, id),
+            RoomAction::Clean if state == -1 => self.clean_room_slot(uid, now, id).map(drop),
             RoomAction::Build { room } if state == 0 && valid(room) && room != "NONE" =>
-                self.build_room(uid, now, id, room),
+                self.build_room(uid, now, id, room).map(drop),
             RoomAction::Upgrade if state == 2 && level > 0 =>
-                self.upgrade_room(uid, now, id, level + 1),
+                self.upgrade_room(uid, now, id, level + 1).map(drop),
             RoomAction::Finish if state == 1 && level > 0 =>
-                self.complete_upgrade_room(uid, now, id, level),
+                self.complete_upgrade_room(uid, now, id, level).map(drop),
             RoomAction::Downgrade if state == 2 && level > 1 =>
-                self.degrade_room(uid, now, id, Some(level)),
+                self.degrade_room(uid, now, id, Some(level)).map(drop),
             RoomAction::Demolish if state == 2 && level == 1 && base_inspection::REMOVABLE.contains(&room) =>
                 self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_DEMOLISH_ROOM, |staged, package| {
                     construction::apply_timed_change(
@@ -64,7 +64,7 @@ impl ShardWorker {
                         |player| construction::demolish_empty_room(player, package, id),
                         |applied| *applied,
                     ).map_err(ShardError::from)?;
-                    Self::tower_bytes(Vec::new())
+                    Ok(())
                 }),
             _ => return Err(Error::Invalid),
         };

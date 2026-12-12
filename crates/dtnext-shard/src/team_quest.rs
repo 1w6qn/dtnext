@@ -8,7 +8,7 @@ use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
 use crate::{
-    anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker, };
+    anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult, ShardWorker, };
 
 mod journal;
 pub(crate) use journal::Journal;
@@ -127,9 +127,8 @@ impl ShardWorker {
         }
         self.commit_user_request_checked(uid, now, persist::OP_TEAM_QUEST, |player, _| {
             refresh_player(&mut player.player, &resources, uid, now)?;
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn team_quest_command(
@@ -236,7 +235,7 @@ impl ShardWorker {
                         player.take_delta_part().as_bytes(),
                     ),
                 };
-                Self::tower_bytes(bytes)
+                Ok(ShardReply::plain(bytes))
             },
         )?;
         if let (Some(index), Some(journal)) = (processed_invite, &resources.team_quest_journal) {

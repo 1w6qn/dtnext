@@ -2,7 +2,6 @@
 
 use super::PlayerWorker;
 use crate::{ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::response;
 use dtnext_rules::{RuleError, TradingConstants};
 
@@ -42,11 +41,7 @@ impl PlayerWorker {
             orders = outcome.count(),
             "settleSale"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::settle_sale_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::settle_sale_body))
     }
 
     /// 模块 #2：/building/deliveryOrder —— 交付单笔订单（按 instId，缺省队首），响应 {playerDataDelta}。
@@ -84,11 +79,7 @@ impl PlayerWorker {
             delivered = outcome.count() > 0,
             "deliveryOrder"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::delivery_order_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::delivery_order_body))
     }
 
     /// 模块 #2：/building/deliveryBatchOrder —— 批量交付，响应 {delivered, playerDataDelta}。
@@ -122,13 +113,10 @@ impl PlayerWorker {
         let delivered_bytes = serde_json::to_vec(&map).unwrap_or_else(|_| b"{}".to_vec());
         tracing::info!(rooms = slot_list.len(), "deliveryBatchOrder");
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::delivery_batch_order_body(
-                &delivered_bytes,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::delivery_batch_order_body(
+            &delivered_bytes,
+            part.as_bytes(),
+        )))
     }
 
     /// 模块 #2：/building/accelerateOrder —— 用无人机加速订单，响应 {result, playerDataDelta}。
@@ -179,10 +167,7 @@ impl PlayerWorker {
         )
         .map_err(ShardError::from)?;
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::accelerate_order_body(0, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::accelerate_order_body(0, part.as_bytes())))
     }
 
     /// 模块 #2：/building/changeStrategy。
@@ -204,11 +189,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeStrategy"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_strategy_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_strategy_body))
     }
 
     /// 模块 #2：/building/changeSaleSolution（O_DIAMOND 站级门控）。
@@ -245,11 +226,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "changeSaleSolution"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_sale_solution_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_sale_solution_body))
     }
 
     /// 模块 #2：/building/deleteOrder。
@@ -280,10 +257,6 @@ impl PlayerWorker {
             remaining = outcome.remaining,
             "deleteOrder"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::delete_order_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::delete_order_body))
     }
 }

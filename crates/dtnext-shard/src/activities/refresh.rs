@@ -14,9 +14,8 @@ impl ShardWorker {
             if let Some(package) = package {
                 refresh(&mut player.player, package, now)?;
             }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(crate) fn refresh_activity_if_needed<T>(

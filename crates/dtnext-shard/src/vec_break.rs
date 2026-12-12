@@ -1,7 +1,7 @@
 use dtnext_rules::vec_break::{self, BattleMode, StartBattle, Version};
 use serde_json::{json, to_vec, Value};
 
-use super::{anyhow_to_shard, persist, response, ShardError, ShardResult, ShardWorker};
+use super::{anyhow_to_shard, persist, response, ShardError, ShardReply, ShardResult, ShardWorker};
 
 pub(super) fn operation(version: Version) -> u16 {
     match version {
@@ -26,9 +26,9 @@ impl ShardWorker {
             let package = package.ok_or_else(content_unavailable)?;
             vec_break::change_buff(&mut player.player, package, activity_id, now, buffs)?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(response::vec_break_v2_change_buff_list_body(
+            Ok(ShardReply::plain(response::vec_break_v2_change_buff_list_body(
                 delta.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -57,7 +57,7 @@ impl ShardWorker {
                 Version::Original => response::vec_break_original_set_defend_body(delta.as_bytes()),
                 Version::V2 => response::vec_break_v2_set_defend_body(delta.as_bytes()),
             };
-            Self::tower_bytes(bytes)
+            Ok(ShardReply::plain(bytes))
         })
     }
 
@@ -97,7 +97,7 @@ impl ShardWorker {
                 },
             )?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(encoder(
+            Ok(ShardReply::plain(encoder(
                 0,
                 &to_vec(&battle_id)?,
                 0,
@@ -105,7 +105,7 @@ impl ShardWorker {
                 false,
                 false,
                 delta.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -134,11 +134,11 @@ impl ShardWorker {
                     &battle_id,
                 )?;
                 let delta = player.take_delta_part();
-                Self::tower_bytes(response::vec_break_original_battle_start_body(
+                Ok(ShardReply::plain(response::vec_break_original_battle_start_body(
                     0,
                     &to_vec(&battle_id)?,
                     delta.as_bytes(),
-                ))
+                )))
             },
         )
     }
@@ -174,7 +174,7 @@ impl ShardWorker {
                 })
                 .transpose()?;
             let Some(mode) = mode else {
-                return Self::tower_bytes(response::vec_break_original_battle_finish_body(
+                return Ok(ShardReply::plain(response::vec_break_original_battle_finish_body(
                     i64::from(!outcome.accepted),
                     0,
                     b"0",
@@ -193,13 +193,13 @@ impl ShardWorker {
                     false,
                     push.as_deref(),
                     delta.as_bytes(),
-                ));
+                )));
             };
             let encoder = match mode {
                 BattleMode::Offense => response::vec_break_v2_battle_finish_body,
                 BattleMode::Defense => response::vec_break_v2_defend_finish_body,
             };
-            Self::tower_bytes(encoder(
+            Ok(ShardReply::plain(encoder(
                 i64::from(!outcome.accepted),
                 0,
                 b"0",
@@ -222,7 +222,7 @@ impl ShardWorker {
                 outcome.fin_ts,
                 push.as_deref(),
                 delta.as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -231,10 +231,10 @@ impl ShardWorker {
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let seasons = vec_break::season_record(&mut player.player, package.as_deref(), now);
         let delta = player.take_delta_part();
-        Self::tower_bytes(response::vec_break_v2_get_season_record_body(
+        Ok(ShardReply::plain(response::vec_break_v2_get_season_record_body(
             &to_vec(&seasons)?,
             delta.as_bytes(),
-        ))
+        )))
     }
 }
 

@@ -9,8 +9,7 @@ mod training;
 mod workshop;
 
 use super::PlayerWorker;
-use crate::{ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
+use crate::{ShardError, ShardResult};
 use dtnext_contract::response;
 use dtnext_rules::RuleError;
 
@@ -44,10 +43,6 @@ impl PlayerWorker {
             labor_value = outcome.labor_value,
             "buyLabor"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::buy_labor_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::buy_labor_body))
     }
 }

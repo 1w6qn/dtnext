@@ -37,7 +37,7 @@ impl PlayerWorker {
         }
         body.extend_from_slice(b",\"playerDataDelta\":{\"modified\":{},\"deleted\":{}}}");
         self.player.clear_dirty();
-        let reply = ShardReply { bytes: body.into(), gzip: false };
+        let reply = ShardReply::plain(body);
         if push.is_none() {
             self.cache_response(self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, false), false);
         } else {
@@ -64,7 +64,7 @@ impl PlayerWorker {
         body.extend_from_slice(b",\"playerDataDelta\":{");
         let reusable = self.player.write_building_delta_fields(&mut body);
         body.extend_from_slice(b"}}");
-        let reply = ShardReply { bytes: body.into(), gzip: false };
+        let reply = ShardReply::plain(body);
         if reusable {
             self.cache_response(self.sync_cache_entry(ts, version, &reply.bytes, accept_gzip, true), true);
         } else {
@@ -87,22 +87,16 @@ impl PlayerWorker {
 
     pub(crate) fn sync_status_reply(&mut self, ts: i64, push: Option<&[u8]>) -> ShardReply {
         let part = self.take_delta_part();
-        ShardReply {
-            bytes: Bytes::from(response::sync_status_body(ts, b"{}", push, part.as_bytes())),
-            gzip: false,
-        }
+        ShardReply::plain(response::sync_status_body(ts, b"{}", push, part.as_bytes()))
     }
 
     pub(crate) fn sync_push_message_reply(&mut self, ts: i64, push: Option<&[u8]>) -> ShardReply {
         let part = self.take_delta_part();
-        ShardReply {
-            bytes: Bytes::from(response::sync_push_message_body(
-                ts,
-                ts + 60,
-                push,
-                part.as_bytes(),
-            )),
-            gzip: false,
-        }
+        ShardReply::plain(response::sync_push_message_body(
+            ts,
+            ts + 60,
+            push,
+            part.as_bytes(),
+        ))
     }
 }

@@ -108,7 +108,7 @@ fn cached_finish(
             dtnext_json::from_str(&format!("{{{}}}", player.take_delta_part()))?;
         serde_json::to_vec(&body)?
     };
-    ShardWorker::tower_bytes(bytes).map(Some)
+    Ok(Some(ShardReply::plain(bytes)))
 }
 
 // 战斗重试可以返回原奖励；只有仍吻合当前存档的绝对值补丁才能重发。

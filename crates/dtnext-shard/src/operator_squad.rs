@@ -119,18 +119,16 @@ impl ShardWorker {
         if slots == previous["slots"] {
             return Ok(json!({ "squadId": squad_id, "slots": slots, "changed": false }));
         }
-        let mut saved = Value::Null;
-        self.commit_user_request_checked(
+        let saved = self.commit_user_request_checked(
             uid,
             now,
             persist::OP_SQUAD_FORMATION,
             |staged, package| {
                 dtnext_rules::squad_formation(&mut staged.player, package, squad_id, &slots)?;
-                saved = staged
+                Ok(staged
                     .player
                     .get(&["troop", "squads", key.as_str(), "slots"])
-                    .unwrap_or(Value::Null);
-                Self::tower_bytes(Vec::new())
+                    .unwrap_or(Value::Null))
             },
         )
         .map_err(|err| {

@@ -2,7 +2,7 @@ use dtnext_rules::act11d0::fog::{self, WARRANT_ID};
 
 
 use super::{
-    EMPTY_DELTA, ShardError, ShardResult, ShardWorker, persist, response,
+    EMPTY_DELTA, ShardError, ShardReply, ShardResult, ShardWorker, persist, response,
 };
 
 impl ShardWorker {
@@ -21,8 +21,7 @@ impl ShardWorker {
                         stage_id,
                         now,
                     )?;
-                    let delta = player.take_delta_part();
-                    Self::tower_bytes(response::quest_unlock_stage_fog_body(delta.as_bytes()))
+                    Ok(player.delta_reply(response::quest_unlock_stage_fog_body))
                 },
             );
         }
@@ -47,7 +46,7 @@ impl ShardWorker {
                 Ok((receipt, bytes))
             },
             |worker, staged, (_receipt, bytes)| {
-                let reply = Self::tower_bytes(bytes)?;
+                let reply = ShardReply::plain(bytes);
                 worker.append_player_result(uid, now, persist::OP_UNLOCK_STAGE_FOG, staged)?;
                 Ok(reply)
             },

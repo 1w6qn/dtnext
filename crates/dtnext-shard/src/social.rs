@@ -48,9 +48,8 @@ impl ShardWorker {
             if let Some(package) = package {
                 dtnext_rules::social_credit::refresh_daily(&mut staged.player, package, now)?;
             }
-            Self::tower_bytes(Vec::new())
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn social_command(
@@ -83,12 +82,9 @@ impl ShardWorker {
             _ => false,
         };
         if no_change && !take_delta {
-            return Ok(ShardReply {
-                bytes: Bytes::from_static(
-                    b"{\"data\":null,\"delta\":{\"modified\":{},\"deleted\":{}}}",
-                ),
-                gzip: false,
-            });
+            return Ok(ShardReply::plain(Bytes::from_static(
+                b"{\"data\":null,\"delta\":{\"modified\":{},\"deleted\":{}}}",
+            )));
         }
         let mut prepared = player.player.fork();
         let data = match dtnext_rules::building_events::apply(
@@ -138,10 +134,7 @@ impl ShardWorker {
             .map_err(|e| ShardError::internal(e.to_string()))?;
         let bytes = serde_json::to_vec(&serde_json::json!({"data":data,"delta":delta}))
             .map_err(|e| ShardError::internal(e.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     pub(super) fn existing_social_player(&mut self, uid: &str) -> ShardResult<&mut PlayerWorker> {
@@ -206,7 +199,7 @@ impl ShardWorker {
         if let Some((name, number)) = nickname {
             use dtnext_rules::social_profile::{nickname, nickname_number};
             if nickname(state) != *name || (!number.is_empty() && nickname_number(state) != *number) {
-                return Ok(ShardReply { bytes: Bytes::new(), gzip: false });
+                return Ok(ShardReply::plain(Bytes::new()));
             }
         }
         let mut profile = match context {
@@ -238,7 +231,7 @@ impl ShardWorker {
             profile["magazineBoard"] = serde_json::Value::Array(board);
         }
         let bytes = serde_json::to_vec(&profile).map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+        Ok(ShardReply::plain(bytes))
     }
 
     pub(super) fn friend_request_flag(
@@ -252,13 +245,13 @@ impl ShardWorker {
         let flag = i64::from(pending);
         let Some(player) = self.find_social_player(uid)? else {
             return if !pending && !take_delta {
-                Self::tower_bytes(Vec::new())
+                Ok(ShardReply::plain(Bytes::new()))
             } else {
                 Err(RuleError::bad_request("玩家不存在").into())
             };
         };
         if !take_delta && player.player.get_i64(path).unwrap_or(0) == flag {
-            return Self::tower_bytes(Vec::new());
+            return Ok(ShardReply::plain(Bytes::new()));
         }
         self.prepare_social_period(uid, now)?;
         self.prepare_mission_period(uid, now)?;
@@ -266,7 +259,7 @@ impl ShardWorker {
         self.commit_user_partitions(uid, now, OP_SET_PUSH_FLAG, dtnext_store::wal::AppendDurability::Sync, |candidate, _| {
             candidate.player.set_i64(path, flag).map_err(anyhow_to_shard)?;
             let bytes = if take_delta { candidate.take_delta_part().into_bytes() } else { Vec::new() };
-            Self::tower_bytes(bytes)
+            Ok(ShardReply::plain(bytes))
         })
     }
 
@@ -275,7 +268,7 @@ impl ShardWorker {
         let board = dtnext_rules::others_message_board_content(&mut player.player, now);
         let visitors: Vec<_> = board.this_week.iter().map(|v| dtnext_rules::meeting_board::public_board_visitor(v, true)).collect();
         let bytes = serde_json::to_vec(&visitors).map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+        Ok(ShardReply::plain(bytes))
     }
 
     pub(super) fn visit_building(&mut self, uid: &str, now: i64, friend_id: &str) -> ShardResult {

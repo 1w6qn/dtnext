@@ -2,7 +2,7 @@ use dtnext_rules::multiplay::{self, Action};
 use dtnext_store::wal::AppendDurability;
 use serde_json::Value;
 
-use super::{ShardError, ShardResult, ShardWorker, persist};
+use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
     pub(super) fn refresh_multiplay(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -27,9 +27,7 @@ impl ShardWorker {
             } else {
                 multiplay::validate_client_log(player, now, args)?
             };
-            return Self::tower_bytes(
-                serde_json::to_vec(&response)?,
-            );
+            return ShardReply::json(&response);
         }
         // The matchmaking outbox removes this result only after the player's receipt survives a crash.
         let durability = if action == Action::RecordOutcome {
@@ -55,7 +53,7 @@ impl ShardWorker {
                 response["playerDataDelta"] = delta;
             }
             let bytes = serde_json::to_vec(&response)?;
-            Self::tower_bytes(bytes)
+            Ok(ShardReply::plain(bytes))
         })
     }
 }

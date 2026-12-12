@@ -86,33 +86,15 @@ impl ShardWorker {
         now: i64,
         apply: impl FnOnce(&mut PlayerState, Option<&Package>) -> Result<Value, ShardError>,
     ) -> ShardResult {
-        let state = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
-        let mut staged = PlayerWorker::new(state, self.resources.package.clone());
-        let mut result = apply(&mut staged.player, self.resources.package.as_deref())?;
-        let current = self.players.get_mut(uid).expect("gallery player prepared");
-        let partitions = persist::changed_partitions(&mut current.player, &mut staged.player)?;
-        let delta = staged.take_delta_part();
-        let delta: Value =
-            dtnext_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())?;
-        result
-            .as_object_mut()
-            .ok_or_else(|| ShardError::internal("invalid gallery result"))?
-            .insert("playerDataDelta".to_string(), delta);
-        let bytes =
-            serde_json::to_vec(&result)?;
-        if !partitions.is_empty() {
-            self.store
-                .as_mut()
-                .ok_or_else(|| ShardError::unavailable("形艺特辑写入需要持久化日志"))?
-                .append_checked(now, uid, persist::OP_GALLERY_COMMIT, partitions)
-                .map_err(anyhow_to_shard)?;
-        }
-        let current = self.players.get_mut(uid).expect("gallery player prepared");
-        current.publish_state(staged.player);
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        self.commit_logged_object(
+            uid,
+            now,
+            persist::OP_GALLERY_COMMIT,
+            "形艺特辑写入需要持久化日志",
+            "invalid gallery result",
+            &[],
+            apply,
+        )
     }
 
     pub(super) fn gallery_thumbnail(
@@ -128,10 +110,7 @@ impl ShardWorker {
                 None => false,
             };
         if !known {
-            return Ok(ShardReply {
-                bytes: Bytes::new(),
-                gzip: false,
-            });
+            return Ok(ShardReply::plain(Bytes::new()));
         }
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let leaf = player.player.get(&["gallery", "leafMap", leaf_id]);
@@ -149,10 +128,7 @@ impl ShardWorker {
             .and_then(|image| image.get("data"))
             .and_then(Value::as_str)
             .unwrap_or_default();
-        Ok(ShardReply {
-            bytes: Bytes::copy_from_slice(data.as_bytes()),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(Bytes::copy_from_slice(data.as_bytes())))
     }
 }
 

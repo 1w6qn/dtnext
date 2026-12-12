@@ -5,7 +5,7 @@ use dtnext_rules::{act27side, act35side, act44side, act_dp, arcade, boss_rush, e
 use serde_json::json;
 
 use super::{
-    persist, response, ShardError, ShardResult,
+    persist, response, ShardError, ShardReply, ShardResult,
     ShardWorker,
 };
 
@@ -247,7 +247,7 @@ impl ShardWorker {
                     }
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(ShardReply::plain(bytes))
         })
     }
 }

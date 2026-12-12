@@ -3,7 +3,6 @@
 use super::PlayerWorker;
 use dtnext_rules::building_report::{assist_report_favor_snapshot, assist_report_record_assist_change};
 use crate::{anyhow_to_shard, business_error, ShardError, ShardReply, ShardResult};
-use bytes::Bytes;
 use dtnext_contract::{errors, response};
 use dtnext_data::Package;
 use dtnext_rules::RuleError;
@@ -26,11 +25,7 @@ impl PlayerWorker {
                 "assignChar rejected; returning empty delta"
             );
         }
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::assign_char_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::assign_char_body))
     }
 
     /// 批量换班，按本次实际变化人数提示。
@@ -56,10 +51,7 @@ impl PlayerWorker {
         );
         let push = crate::building::batch_push("buildingBatchChangeWorkChar", outcome.changed_count);
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::batch_change_work_char_body(part.as_bytes(), push.as_deref())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::batch_change_work_char_body(part.as_bytes(), push.as_deref())))
     }
 
     /// 模块 #2：/building/batchRestChar —— 清岗 + 自动补宿舍，响应 {playerDataDelta}（HTTP 200）。
@@ -78,10 +70,7 @@ impl PlayerWorker {
         );
         let push = crate::building::batch_push("buildingBatchRestChar", outcome.removed + outcome.filled);
         let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::batch_rest_char_body(part.as_bytes(), push.as_deref())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::batch_rest_char_body(part.as_bytes(), push.as_deref())))
     }
 
     /// 模块 #2：/building/useOnePresetQueue —— 应用推荐预设队列，响应 {playerDataDelta}（HTTP 202）。
@@ -105,11 +94,7 @@ impl PlayerWorker {
             chars = ?outcome.char_inst_ids,
             "useOnePresetQueue applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::use_one_preset_queue_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::use_one_preset_queue_body))
     }
 
     /// 模块 #2：/building/addPresetQueue —— 追加预设队列，响应 {playerDataDelta}（HTTP 200）。
@@ -127,11 +112,7 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "addPresetQueue applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::add_preset_queue_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::add_preset_queue_body))
     }
 
     /// 模块 #2：/building/deletePresetQueue —— 按下标删除，响应 {playerDataDelta}（HTTP 200）。
@@ -148,11 +129,7 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "deletePresetQueue applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::delete_preset_queue_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::delete_preset_queue_body))
     }
 
     /// 模块 #2：/building/editPresetQueue —— 覆盖指定下标，响应 {playerDataDelta}（HTTP 200）。
@@ -171,11 +148,7 @@ impl PlayerWorker {
             queue_len = outcome.queue_len,
             "editPresetQueue applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::edit_preset_queue_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::edit_preset_queue_body))
     }
 
     /// 模块 #2：/building/setBuildingAssist —— 未知实例按参考实现回 400（CHAR_INST_NOT_FOUND）。
@@ -210,11 +183,7 @@ impl PlayerWorker {
             changed = outcome.changed,
             "setBuildingAssist applied"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::set_building_assist_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::set_building_assist_body))
     }
 
     /// 模块 #2：/building/changePresetName。
@@ -231,11 +200,7 @@ impl PlayerWorker {
             applied = outcome.applied,
             "changePresetName"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::change_preset_name_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::change_preset_name_body))
     }
 
     /// 模块 #2：/building/editLockQueue。
@@ -252,10 +217,6 @@ impl PlayerWorker {
             updated = outcome.updated,
             "editLockQueue"
         );
-        let part = self.take_delta_part();
-        Ok(ShardReply {
-            bytes: Bytes::from(response::edit_lock_queue_body(part.as_bytes())),
-            gzip: false,
-        })
+        Ok(self.delta_reply(response::edit_lock_queue_body))
     }
 }

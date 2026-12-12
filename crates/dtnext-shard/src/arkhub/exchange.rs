@@ -218,7 +218,7 @@ impl ShardWorker {
             }
             _ => return Err(exchange_invalid()),
         };
-        Self::tower_bytes(encode(&result)?)
+        ShardReply::json(&result)
     }
 
     pub(super) fn arkhub_recover_exchange(

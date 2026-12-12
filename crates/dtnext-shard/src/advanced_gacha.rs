@@ -4,7 +4,7 @@ use dtnext_rules::{GachaTables, RuleError};
 
 use serde_json::{Value, json};
 
-use super::{Package, PlayerState, ShardError, ShardResult, ShardWorker, response};
+use super::{Package, PlayerState, ShardError, ShardReply, ShardResult, ShardWorker, response};
 use crate::persist::{OP_GACHA_ADVANCED, OP_GACHA_TEN_ADVANCED};
 
 enum Tickets { Single(Option<String>), Ten(Value) }
@@ -198,7 +198,7 @@ impl ShardWorker {
                         response::ten_advanced_gacha_body(0, &encode(items)?, delta.as_bytes())
                     }
                 };
-                Ok((Self::tower_bytes(body)?, tickets.op()))
+                Ok((ShardReply::plain(body), tickets.op()))
             },
             |worker, staged, (reply, operation)| {
                 worker.append_player_result(uid, now, operation, staged)?;

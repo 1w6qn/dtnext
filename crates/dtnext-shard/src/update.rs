@@ -28,7 +28,7 @@ type Project<O> = fn(O, &[u8]) -> Result<Vec<u8>, serde_json::Error>;
 
 fn project_reply<O>(project: Project<O>, outcome: O, delta: &[u8]) -> ShardResult {
     let body = project(outcome, delta).map_err(|error| ShardError::internal(error.to_string()))?;
-    Ok(ShardReply { bytes: body.into(), gzip: false })
+    Ok(ShardReply::plain(body))
 }
 
 enum UpdateRule<C, O> {

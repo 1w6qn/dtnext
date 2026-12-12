@@ -50,11 +50,9 @@ impl ShardWorker {
             return Err(SaveError::Invalid);
         }
         if co_op || save_inspection::has_solo_run(&root, &runs) { return Err(SaveError::Busy); }
-        let mut applied = false;
-        self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE, |staged, _| {
-            applied = save_inspection::set_value(&mut staged.player, &data, now,
-                &edit.activity, &edit.version, &edit.field, edit.expected, edit.value)?;
-            Self::tower_bytes(Vec::new())
+        let applied = self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE, |staged, _| {
+            Ok(save_inspection::set_value(&mut staged.player, &data, now,
+                &edit.activity, &edit.version, &edit.field, edit.expected, edit.value)?)
         }).map_err(|_| SaveError::Unavailable)?;
         if !applied { return Err(SaveError::Stale); }
         tracing::info!(uid, request_id, activity=%edit.activity, field=%edit.field,
@@ -171,13 +169,13 @@ impl ShardWorker {
             self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, _| {
                 let package = player.package.as_ref().ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 if data.is_legacy() && autochess::season::check_entry(&mut player.player, activity).is_err() {
-                    return Self::tower_bytes(Vec::new());
+                    return Ok(());
                 }
                 player.account_squads.refresh(&mut player.player, package, &data, activity, version, now)?;
                 if let Some(rooms) = rooms.as_ref() {
                     rooms.sync_team(&mut player.player, uid, activity, now)?;
                 }
-                Self::tower_bytes(Vec::new())
+                Ok(())
             })?;
         }
         Ok(())
@@ -232,7 +230,7 @@ impl ShardWorker {
                 let value = autochess::chess_pool::system_assist_candidate(
                     &package, &data, activity, version, args,
                 )?;
-                return Self::tower_bytes(encode(&value)?);
+                return ShardReply::json(&value);
             }
             if !self.players.contains_key(uid) {
                 let known = match self.store.as_ref() {
@@ -240,7 +238,7 @@ impl ShardWorker {
                     None => false,
                 };
                 if !known {
-                    return Self::tower_bytes(b"null".to_vec());
+                    return Ok(ShardReply::plain(b"null".to_vec()));
                 }
             }
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
@@ -253,17 +251,17 @@ impl ShardWorker {
                 uid,
                 args,
             )?;
-            return Self::tower_bytes(encode(&value)?);
+            return ShardReply::json(&value);
         }
         if action == "getFriendCharAssistList" {
             let (activity, _) = assist_season(&data, now, args)?;
             let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
             autochess::season::check_entry(&mut player.player, activity)?;
-            return Self::tower_bytes(response::auto_chess_get_friend_char_assist_list_body(
+            return Ok(ShardReply::plain(response::auto_chess_get_friend_char_assist_list_body(
                 &encode(&args["assistList"])?,
                 b"[]",
                 dtnext_contract::encode::EMPTY_DELTA,
-            ));
+            )));
         }
         let template_shop = self.resources.template_shop.clone();
         let rooms = self
@@ -311,7 +309,7 @@ impl ShardWorker {
                             _ => response::invite_switch_accept_body(result, delta.as_bytes()),
                         }
                     };
-                    return Self::tower_bytes(bytes);
+                    return Ok(ShardReply::plain(bytes));
                 }
                 let package =
                     package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
@@ -339,7 +337,7 @@ impl ShardWorker {
                     if action == "socket" {
                         let mut snapshot = reply.value;
                         snapshot["legacySeason"] = json!(legacy);
-                        return Self::tower_bytes(encode(&snapshot)?);
+                        return ShardReply::json(&snapshot);
                     }
                     reply.value
                 } else {
@@ -357,7 +355,7 @@ impl ShardWorker {
                                 args,
                             )?;
                             snapshot["legacySeason"] = json!(legacy);
-                            return Self::tower_bytes(encode(&snapshot)?);
+                            return ShardReply::json(&snapshot);
                         }
                         "createTeam" => {
                             autochess::simulation::create_team(
@@ -406,10 +404,10 @@ impl ShardWorker {
                     }
                 };
                 if action == "getGoodList" {
-                    return Self::tower_bytes(response::auto_chess_get_good_list_body(
+                    return Ok(ShardReply::plain(response::auto_chess_get_good_list_body(
                         &encode(&value["data"])?,
                         value["nextSyncTime"].as_i64().unwrap_or(0),
-                    ));
+                    )));
                 }
                 if action == "syncInfo" {
                     if let (Some(rooms), Some(activity)) = (rooms.as_ref(), args["actId"].as_str())
@@ -567,7 +565,7 @@ impl ShardWorker {
                 };
                 let bytes = crate::activities::push::attach(&mut player.player, bytes,
                     |path| matches!(path, "autoChessSeasonUnlockMode" | "unlockAutoChessSkin"))?;
-                Self::tower_bytes(bytes)
+                Ok(ShardReply::plain(bytes))
             });
         if action == "createTeam" {
             if let Some(rooms) = &rooms {

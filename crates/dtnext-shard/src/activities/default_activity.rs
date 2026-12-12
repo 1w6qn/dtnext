@@ -1,6 +1,6 @@
 use dtnext_rules::{default_activity, mission};
 
-use crate::{ShardError, ShardResult, ShardWorker, anyhow_to_shard, persist, response};
+use crate::{ShardError, ShardReply, ShardResult, ShardWorker, anyhow_to_shard, persist, response};
 
 impl ShardWorker {
     pub(crate) fn refresh_default_activity(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -31,7 +31,7 @@ impl ShardWorker {
         let state = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         let shop = default_activity::get_shop(state, &package, now, activity_id)?;
         let shop = serde_json::to_vec(&shop)?;
-        Self::tower_bytes(response::default_activity_shop_info_body(&shop))
+        Ok(ShardReply::plain(response::default_activity_shop_info_body(&shop)))
     }
 
     pub(crate) fn default_activity_exchange_shop(

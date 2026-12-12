@@ -5,7 +5,7 @@ use dtnext_rules::{
 use serde_json::Value;
 use dtnext_store::wal::AppendDurability;
 
-use super::{ShardError, ShardResult, ShardWorker, persist};
+use super::{ShardError, ShardReply, ShardResult, ShardWorker, persist};
 
 impl ShardWorker {
     pub(super) fn refresh_multiplay_v3(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
@@ -49,7 +49,7 @@ impl ShardWorker {
                 crate::activities::push::merge(&mut response, push)?;
             }
             let bytes = serde_json::to_vec(&response)?;
-            Self::tower_bytes(bytes)
+            Ok(ShardReply::plain(bytes))
         })
     }
 }

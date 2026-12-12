@@ -118,7 +118,7 @@ impl Operation for BackflowV2ShopPreview {
             &self.shop_ids,
         );
         let body = serde_json::to_vec(&preview)?;
-        ShardWorker::tower_bytes(response::backflow_v2_get_show_detail_body(0, &body))
+        Ok(ShardReply::plain(response::backflow_v2_get_show_detail_body(0, &body)))
     }
 }
 

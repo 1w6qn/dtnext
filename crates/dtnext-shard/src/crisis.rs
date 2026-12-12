@@ -5,13 +5,13 @@ use super::*;
 impl ShardWorker {
     /// 危机合约结果收据：先准备/编码，再追加 WAL，最后发布状态。
     /// 收据复用已验证的分区差异编码，重放不重新解释已退市的赛季数据。
-    pub(super) fn crisis_transaction(
+    fn crisis_transaction<T>(
         &mut self,
         uid: &str,
         now: i64,
         op: u16,
-        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult,
-    ) -> ShardResult {
+        action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult<T>,
+    ) -> ShardResult<T> {
         let initial = self.player_mut(uid).map_err(anyhow_to_shard)?.player.fork();
         let package = self.resources.package.clone();
         let mut staged = PlayerWorker::new(initial, package.clone());
@@ -29,11 +29,11 @@ impl ShardWorker {
                 .map_err(ShardError::from)?;
             let data =
                 serde_json::to_vec(&out.data).map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_get_info_body(
+            Ok(ShardReply::plain(response::crisis_get_info_body(
                 out.ts,
                 &data,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -64,12 +64,12 @@ impl ShardWorker {
             .map_err(ShardError::from)?;
             let id =
                 serde_json::to_vec(&battle_id).map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_battle_start_body(
+            Ok(ShardReply::plain(response::crisis_battle_start_body(
                 0,
                 &id,
                 br#""""#,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -96,13 +96,13 @@ impl ShardWorker {
                 }),
             )
             .map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_battle_finish_body(
+            Ok(ShardReply::plain(response::crisis_battle_finish_body(
                 0,
                 out.score,
                 &update,
                 out.ts,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -138,7 +138,7 @@ impl ShardWorker {
             }
             let items = Self::granted_items_json(&out)?;
             let part = player.take_delta_part();
-            Self::tower_bytes(match op {
+            Ok(ShardReply::plain(match op {
                 OP_CRISIS_CHALLENGE_REWARD_ALL => {
                     response::crisis_challenge_reward_all_body(&items, part.as_bytes())
                 }
@@ -152,7 +152,7 @@ impl ShardWorker {
                         .map_err(|e| ShardError::internal(e.to_string()))?;
                     response::crisis_challenge_reward_task_body(&task, &items, part.as_bytes())
                 }
-            })
+            }))
         })
     }
 
@@ -192,10 +192,10 @@ impl ShardWorker {
                 perm,
             )
             .map_err(ShardError::from)?;
-            Self::tower_bytes(response::crisis_buy_goods_body(
+            Ok(ShardReply::plain(response::crisis_buy_goods_body(
                 &Self::granted_items_json(&out.items)?,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -207,9 +207,9 @@ impl ShardWorker {
             ).map_err(ShardError::from)?;
             let shop = serde_json::to_vec(&shop).map_err(|e| ShardError::internal(e.to_string()))?;
             let boxes = serde_json::to_vec(&boxes).map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_get_all_items_body(
+            Ok(ShardReply::plain(response::crisis_get_all_items_body(
                 &Self::granted_items_json(&items)?, &shop, &boxes, player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -219,10 +219,10 @@ impl ShardWorker {
             let items = dtnext_rules::crisis::v1_unlock_map_rank_live(
                 &mut player.player, package, &tables, now, map_id, level,
             ).map_err(ShardError::from)?;
-            Self::tower_bytes(response::crisis_unlock_map_rank_body(
+            Ok(ShardReply::plain(response::crisis_unlock_map_rank_body(
                 &Self::granted_items_json(&items)?,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -250,9 +250,9 @@ impl ShardWorker {
                     &mut player.player, package, now, &tables.v1_season_id(),
                 ).map_err(ShardError::from)?;
             }
-            Self::tower_bytes(response::crisis_unlock_rune_body(
+            Ok(ShardReply::plain(response::crisis_unlock_rune_body(
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -263,11 +263,11 @@ impl ShardWorker {
             serde_json::to_vec(&body["season"]).map_err(|e| ShardError::internal(e.to_string()))?;
         let progress = serde_json::to_vec(&body["progressGoodList"])
             .map_err(|e| ShardError::internal(e.to_string()))?;
-        Self::tower_bytes(if v2 {
+        Ok(ShardReply::plain(if v2 {
             response::crisis_v2_get_good_list_body(&permanent, &season, &progress, part.as_bytes())
         } else {
             response::crisis_get_good_list_body(&permanent, &season, &progress, part.as_bytes())
-        })
+        }))
     }
 
     pub(super) fn refresh_crisis_v2(&mut self, uid: &str, now: i64) -> std::result::Result<(), ShardError> {
@@ -281,9 +281,8 @@ impl ShardWorker {
         self.crisis_transaction(uid, now, OP_CRISIS_V2_GET_INFO, |player, _| {
             dtnext_rules::crisis::v2_refresh(&mut player.player, &tables, now)
                 .map_err(ShardError::from)?;
-            Ok(ShardReply { bytes: Bytes::new(), gzip: false })
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn crisis_v2_get_info(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -292,11 +291,11 @@ impl ShardWorker {
             let info = dtnext_rules::crisis::v2_get_info(&mut player.player, &tables, now)
                 .map_err(ShardError::from)?;
             let info = serde_json::to_vec(&info).map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_v2_get_info_body(
+            Ok(ShardReply::plain(response::crisis_v2_get_info_body(
                 now,
                 &info,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -318,11 +317,11 @@ impl ShardWorker {
             .map_err(ShardError::from)?;
             let id =
                 serde_json::to_vec(&battle_id).map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_v2_battle_start_body(
+            Ok(ShardReply::plain(response::crisis_v2_battle_start_body(
                 0,
                 &id,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -346,10 +345,10 @@ impl ShardWorker {
             let count = serde_json::to_vec(&out.rune_count).unwrap();
             let comment_new = serde_json::to_vec(&out.comment_new).unwrap();
             let comment_old = serde_json::to_vec(&out.comment_old).unwrap();
-            Self::tower_bytes(response::crisis_v2_battle_finish_body(
+            Ok(ShardReply::plain(response::crisis_v2_battle_finish_body(
                 0, &map, &runes, out.is_new_record, &record, &current, &count,
                 &comment_new, &comment_old, out.ts, player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -358,11 +357,11 @@ impl ShardWorker {
         let body = dtnext_rules::crisis::v2_get_snapshot(&mut player.player);
         let simple = serde_json::to_vec(&body["simple"]).unwrap();
         let detail = serde_json::to_vec(&body["detail"]).unwrap();
-        Self::tower_bytes(response::crisis_v2_get_snapshot_body(
+        Ok(ShardReply::plain(response::crisis_v2_get_snapshot_body(
             &simple,
             &detail,
             player.take_delta_part().as_bytes(),
-        ))
+        )))
     }
 
     pub(super) fn crisis_v2_get_good_list(&mut self, uid: &str, now: i64) -> ShardResult {
@@ -395,10 +394,10 @@ impl ShardWorker {
             )
             .map_err(ShardError::from)?;
             let items = serde_json::to_vec(&items).map_err(|e| ShardError::internal(e.to_string()))?;
-            Self::tower_bytes(response::crisis_v2_buy_good_body(
+            Ok(ShardReply::plain(response::crisis_v2_buy_good_body(
                 &items,
                 player.take_delta_part().as_bytes(),
-            ))
+            )))
         })
     }
 
@@ -425,10 +424,10 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?;
                 let rewards = Self::granted_items_json(&out.items)?;
-                Self::tower_bytes(response::crisis_v2_confirm_missions_body(
+                Ok(ShardReply::plain(response::crisis_v2_confirm_missions_body(
                     &rewards,
                     player.take_delta_part().as_bytes(),
-                ))
+                )))
             },
         )
     }

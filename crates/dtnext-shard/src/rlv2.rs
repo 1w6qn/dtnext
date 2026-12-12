@@ -18,9 +18,8 @@ impl ShardWorker {
         }
         self.commit_user_request_checked(uid, now, OP_RLV2_ACTIVE_RECRUIT_TICKET, |player, _| {
             dtnext_rules::rlv2::enable_hope_pricing(&mut player.player)?;
-            Ok(ShardReply::plain(Vec::new()))
-        })?;
-        Ok(())
+            Ok(())
+        })
     }
 
     pub(super) fn rlv2_copper(
@@ -363,8 +362,7 @@ impl ShardWorker {
             |player, _| {
                 dtnext_rules::rlv2::confirm_predict(&mut player.player)?;
                 tracing::info!("rlv2 confirmPredict");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_confirm_predict_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_confirm_predict_body))
             },
         )
     }
@@ -409,8 +407,7 @@ impl ShardWorker {
                     ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let changed = dtnext_rules::rlv2::active_recruit_ticket(&mut player.player, package, now, id)?;
                 tracing::info!(id, changed, "rlv2 activeRecruitTicket");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_active_recruit_ticket_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_active_recruit_ticket_body))
             },
         )
     }
@@ -450,8 +447,7 @@ impl ShardWorker {
             |player, _| {
                 let changed = dtnext_rules::rlv2::close_recruit_ticket(&mut player.player, id)?;
                 tracing::info!(id, changed, "rlv2 closeRecruitTicket");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_close_recruit_ticket_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_close_recruit_ticket_body))
             },
         )
     }
@@ -478,8 +474,7 @@ impl ShardWorker {
                     profession,
                     assist_list,
                 )?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_get_ticket_assist_list_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_get_ticket_assist_list_body))
             },
         )
     }
@@ -519,8 +514,7 @@ impl ShardWorker {
                 let package = package.ok_or_else(||
                     ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 dtnext_rules::rlv2::stash_recruit_ticket(&mut player.player, package, index)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_stash_recruit_ticket_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_stash_recruit_ticket_body))
             },
         )
     }
@@ -537,8 +531,7 @@ impl ShardWorker {
                 let package = package.ok_or_else(||
                     ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 dtnext_rules::rlv2::use_stashed_ticket(&mut player.player, package, now, id)?;
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_use_stashed_ticket_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_use_stashed_ticket_body))
             },
         )
     }
@@ -705,8 +698,7 @@ impl ShardWorker {
                     ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let changed = dtnext_rules::rlv2::reroll_node(&mut player.player, package, now, node_index)?;
                 tracing::info!(changed, node_index, "rlv2 rerollNode");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_reroll_node_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_reroll_node_body))
             },
         )
     }
@@ -720,8 +712,7 @@ impl ShardWorker {
                     ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let changed = dtnext_rules::rlv2::shop_battle_start(&mut player.player, package, now)?;
                 tracing::info!(changed, "rlv2 shopBattleStart");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_shop_battle_start_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_shop_battle_start_body))
             },
         )
     }
@@ -739,8 +730,7 @@ impl ShardWorker {
             |worker, package| {
                 let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
                 dtnext_rules::rlv2::node_mission(&mut worker.player, package, now, action)?;
-                let part = worker.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_node_mission_confirm_body(part.as_bytes())))
+                Ok(worker.delta_reply(response::rlv2_node_mission_confirm_body))
             },
         )
     }
@@ -752,8 +742,7 @@ impl ShardWorker {
             |player, _| {
                 let changed = dtnext_rules::rlv2::read_ending_change(&mut player.player)?;
                 tracing::info!(changed, "rlv2 readEndingChange");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_read_ending_change_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_read_ending_change_body))
             },
         )
     }
@@ -767,8 +756,7 @@ impl ShardWorker {
                     ShardError::internal("内容包未加载，无法处理集成战略请求"))?;
                 let changed = dtnext_rules::rlv2::set_pinned(&mut player.player, package, id)?;
                 tracing::info!(changed, id = ?id, "rlv2 setPinned");
-                let part = player.take_delta_part();
-                Ok(ShardReply::plain(response::rlv2_set_pinned_body(part.as_bytes())))
+                Ok(player.delta_reply(response::rlv2_set_pinned_body))
             },
         )
     }
