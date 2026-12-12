@@ -16,19 +16,14 @@ fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
         .list(field)
 }
 
-fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
 fn key_values(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
-    rows(list).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
+    list.into_iter().flat_map(List::records).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
 }
 
 /// 在第一个匹配的键停止；即使缺少 Value，也不改用后面同名的行。
 pub(in crate::activities) fn first_detail<'a>(package: &'a Package, field: &str, id: &str) -> Option<Record<'a>> {
-    rows(detail_list(package, field))
-        .find(|row| row.str("Key") == Some(id))?
+    detail_list(package, field)?
+        .find_by_str("Key", id)?
         .table("Value")
 }
 

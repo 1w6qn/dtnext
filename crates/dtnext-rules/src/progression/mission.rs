@@ -3226,11 +3226,12 @@ fn max_only_template(template: &str) -> bool {
     matches!(template, "StageWithEnemyKill" | "BattleWithEnemyKill")
 }
 
+fn activity_mission_list(pkg: &Package) -> Option<dtnext_data::List<'_>> {
+    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?.list(ACTIVITY_MISSION_FIELD)
+}
+
 fn activity_mission_rows(pkg: &Package) -> impl Iterator<Item = Record<'_>> {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+    activity_mission_list(pkg).into_iter().flat_map(dtnext_data::List::records)
 }
 
 fn group_mission_rows<'a>(
@@ -3294,21 +3295,13 @@ pub(crate) fn activity_missions(
     group_id: &str,
 ) -> Option<(GroupDef, Vec<MissionDef>)> {
     let group = activity_group(pkg, group_id)?;
-    let rows = pkg
-        .root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?
-        .list(ACTIVITY_MISSION_FIELD)?;
-    let missions = (0..rows.len())
-        .filter_map(|index| rows.table(index))
+    let missions = activity_mission_list(pkg)?
+        .records()
         .filter(|row| row.str("MissionGroup") == Some(group_id))
-        .filter_map(|row| {
-            let id = row.str("Id")?;
-            if !group.mission_ids.iter().any(|member| member == id) {
-                return None;
-            }
-            let mut meta = meta_from_record(pkg, id, &row, Some(ACTIVITY_MISSION_TYPE));
-            meta.rewards = rewards_of(pkg, &row);
-            Some(meta)
+        .filter(|row| {
+            row.str("Id").is_some_and(|id| group.mission_ids.iter().any(|member| member == id))
         })
+        .filter_map(|row| activity_definition(pkg, &row, true))
         .collect();
     Some((group, missions))
 }
@@ -4275,34 +4268,16 @@ fn confirm_one_version(
                 Vec::new()
             };
             for (_, reward_def) in tiers {
-                let already = state
-                    .get_i64(&[
-                        "mission",
-                        "missionRewards",
-                        "rewards",
-                        type_key,
-                        reward_def.id.as_str(),
-                    ])
-                    .unwrap_or(0);
-                if already != 0 {
-                    continue;
+                match claim_period_tier(
+                    state, point_field, type_key, &reward_def.id, reward_def.cost, Some(points),
+                )? {
+                    TierClaim::AlreadyClaimed => continue,
+                    TierClaim::Insufficient => break,
+                    TierClaim::Claimed(remaining) => {
+                        points = remaining;
+                        rewards.extend(reward_def.rewards);
+                    }
                 }
-                if points < reward_def.cost {
-                    break;
-                }
-                points -= reward_def.cost;
-                state.set_i64(&["mission", "missionRewards", point_field], points)?;
-                state.set_i64(
-                    &[
-                        "mission",
-                        "missionRewards",
-                        "rewards",
-                        type_key,
-                        reward_def.id.as_str(),
-                    ],
-                    1,
-                )?;
-                rewards.extend(reward_def.rewards);
             }
         }
         _ => rewards.extend(meta.rewards),
@@ -4631,6 +4606,35 @@ pub fn exchange_mission_rewards_v2(
     exchange_mission_rewards_version(state, pkg, now, reward_id, true)
 }
 
+enum TierClaim {
+    AlreadyClaimed,
+    Insufficient,
+    Claimed(i64),
+}
+
+fn claim_period_tier(
+    state: &mut PlayerState,
+    point_field: &str,
+    type_key: &str,
+    reward_id: &str,
+    cost: i64,
+    current_points: Option<i64>,
+) -> Result<TierClaim, RuleError> {
+    let claimed = ["mission", "missionRewards", "rewards", type_key, reward_id];
+    if state.get_i64(&claimed).unwrap_or(0) != 0 {
+        return Ok(TierClaim::AlreadyClaimed);
+    }
+    let balance = ["mission", "missionRewards", point_field];
+    let points = current_points.unwrap_or_else(|| state.get_i64(&balance).unwrap_or(0));
+    if points < cost {
+        return Ok(TierClaim::Insufficient);
+    }
+    let remaining = points - cost;
+    state.set_i64(&balance, remaining)?;
+    state.set_i64(&claimed, 1)?;
+    Ok(TierClaim::Claimed(remaining))
+}
+
 fn exchange_mission_rewards_version(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4664,38 +4668,26 @@ fn exchange_mission_rewards_version(
             reward_def.rewards = current.rewards;
         }
     }
-    if state
-        .get_i64(&["mission", "missionRewards", "rewards", type_key, reward_id])
-        .unwrap_or(0)
-        != 0
-    {
-        // 已领取：把奖励内容原样回显（客户端据此停止重试，不重复发货）。
-        let granted = reward_def
-            .rewards
-            .iter()
-            .map(|bundle| GrantedItem {
-                id: bundle.id.clone(),
-                count: bundle.count,
-                ty: bundle.item_type.clone(),
-            })
-            .collect::<Vec<_>>();
-        merge_items(&mut out.items, granted);
-        return Ok(out);
+    match claim_period_tier(
+        state, point_field, type_key, reward_id, reward_def.cost, None,
+    )? {
+        TierClaim::AlreadyClaimed => {
+            // 已领取：把奖励内容原样回显（客户端据此停止重试，不重复发货）。
+            let granted = reward_def
+                .rewards
+                .iter()
+                .map(|bundle| GrantedItem {
+                    id: bundle.id.clone(),
+                    count: bundle.count,
+                    ty: bundle.item_type.clone(),
+                })
+                .collect::<Vec<_>>();
+            merge_items(&mut out.items, granted);
+            return Ok(out);
+        }
+        TierClaim::Insufficient => return Ok(out),
+        TierClaim::Claimed(_) => {}
     }
-    let points = state
-        .get_i64(&["mission", "missionRewards", point_field])
-        .unwrap_or(0);
-    if points < reward_def.cost {
-        return Ok(out);
-    }
-    state.set_i64(
-        &["mission", "missionRewards", point_field],
-        points - reward_def.cost,
-    )?;
-    state.set_i64(
-        &["mission", "missionRewards", "rewards", type_key, reward_id],
-        1,
-    )?;
     grant_mission_rewards(state, pkg, now, &reward_def.rewards, &mut out, type_key, v2)?;
     out.changed = true;
     Ok(out)
