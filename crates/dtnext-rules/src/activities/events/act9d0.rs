@@ -21,7 +21,7 @@ const FIRST_CLEAR: &str = include_str!("../../../../../data/act9d0/first-clear.j
 const NORMAL_COIN: &str = include_str!("../../../../../data/act9d0/normal-coin.json");
 const FAVORS: &str = include_str!("../../../../../data/act9d0/favor.json");
 
-fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
+pub(crate) fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
     crate::activities::shared::tables::detail_entries(package, "TypeAct9d0Data")
 }
 
@@ -534,6 +534,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
+struct StageFamilies(Vec<(String, String)>);
+
 fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let families: Vec<_> = active_ids(package, now, false)
         .filter(|id| !custom_edition(id) || crate::act13d5::is_edition(id))
@@ -542,16 +544,22 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     if families.is_empty() {
         return Ok(());
     }
-    for id in package.keys("stage_table", "Stages").unwrap_or_default() {
-        let path = ["dungeon", "stages", id.as_str()];
-        if state.contains(&path)
-            || !native_zone(package, &id)
-                .and_then(|(_, _, detail)| token_family(detail))
-                .is_some_and(|family| families.contains(&family))
-        {
-            continue;
+    // 首开和复刻沿用关卡。只索引静态归属，保留原表顺序以便依次检查前置关卡。
+    let stages = package.cached_projection(|| {
+        let mut entries = Vec::new();
+        for id in package.keys("stage_table", "Stages").unwrap_or_default() {
+            if let Some(family) =
+                native_zone(package, &id).and_then(|(_, _, detail)| token_family(detail))
+            {
+                entries.push((id, family.to_owned()));
+            }
         }
-        seed_stage(state, package, &id, now)?;
+        StageFamilies(entries)
+    });
+    for (id, family) in &stages.0 {
+        if families.contains(&family.as_str()) && !state.contains(&["dungeon", "stages", id]) {
+            seed_stage(state, package, id, now)?;
+        }
     }
     Ok(())
 }
