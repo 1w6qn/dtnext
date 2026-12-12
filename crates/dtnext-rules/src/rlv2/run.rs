@@ -228,6 +228,7 @@ fn create_game_inner(
     });
     if theme == super::sarkaz_mechanics::THEME {
         super::sarkaz_mechanics::initialise(state, pkg, &mut current, unlocked.as_ref(), now)?;
+        super::sarkaz_mechanics::start_exchange_score(state, pkg, &current)?;
         super::sarkaz_challenge::initialise(&mut current);
     }
     if matches!(theme, "rogue_5" | "rogue_6") {

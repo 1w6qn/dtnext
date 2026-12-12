@@ -609,7 +609,16 @@ fn build_score(
             .unwrap_or_else(|| progress_items(state, current));
         (steps, relics.saturating_add(collected), progress_recruits(state, current))
     } else {
-        (steps, progress_items(state, current), progress_recruits(state, current))
+        let adjust = theme == super::sarkaz_mechanics::THEME
+            && mode == "NORMAL"
+            && crate::ext::ext_get_i64(state, &["rlv2", "record", "items"]).is_none();
+        let held = progress_items(state, current);
+        let missing = if adjust {
+            super::sarkaz_mechanics::lost_secret_relic_score_count(state, pkg, current)
+        } else {
+            0
+        };
+        (steps, held.saturating_add(missing), progress_recruits(state, current))
     };
     let detail = json!([
         [if rl06 { zone_tier.min(6) } else { zone_tier } as i64, zone_score],

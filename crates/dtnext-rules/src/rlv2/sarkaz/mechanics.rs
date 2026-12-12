@@ -493,6 +493,65 @@ pub(in crate::rlv2) fn enqueue_exchange(
         "content":{"sacrifice":{"type":0,"priceId":"","cost":0}}}))
 }
 
+const EXCHANGE_SCORE: &[&str] = &["rlv2", "run", "sarkaz", "exchangeScore"];
+
+fn tracks_exchange_score(current: &Value) -> bool {
+    current["game"]["theme"].as_str() == Some(THEME)
+        && current["game"]["mode"].as_str() == Some("NORMAL")
+}
+
+pub(in crate::rlv2) fn start_exchange_score(
+    state: &mut PlayerState, pkg: &Package, current: &Value,
+) -> Result<(), RuleError> {
+    if tracks_exchange_score(current) {
+        crate::ext::ext_set(state, EXCHANGE_SCORE, json!({
+            "package": pkg.content_hash, "lost": {},
+        }))?;
+    }
+    Ok(())
+}
+
+fn exchange_score(
+    state: &mut PlayerState, pkg: &Package, current: &Value,
+) -> Option<Value> {
+    if !tracks_exchange_score(current) {
+        return None;
+    }
+    crate::ext::ext_get(state, EXCHANGE_SCORE).filter(|score| {
+        score["package"].as_str() == Some(pkg.content_hash.as_str())
+            && score["lost"].is_object()
+    })
+}
+
+fn mark_traded_secret_relic(
+    state: &mut PlayerState, pkg: &Package, current: &Value, detail: &Record<'_>, id: &str,
+) -> Result<(), RuleError> {
+    let Some(mut score) = exchange_score(state, pkg, current) else { return Ok(()); };
+    let secret = super::super::scrap::row(detail, "Items", id)
+        .and_then(|item| item.i64("SubType"))
+        .and_then(|kind| pkg.enum_name("enum__Torappu_RoguelikeGameItemSubType", kind))
+        == Some("SECRET");
+    // Called only after a verified sacrifice removed a RELIC the authored
+    // package lets the player exchange. Record distinct relic ids, not slots.
+    if secret && score["lost"].get(id).is_none() {
+        score["lost"][id] = Value::Bool(true);
+        crate::ext::ext_set(state, EXCHANGE_SCORE, score)?;
+    }
+    Ok(())
+}
+
+pub(in crate::rlv2) fn lost_secret_relic_score_count(
+    state: &mut PlayerState, pkg: &Package, current: &Value,
+) -> i64 {
+    let Some(score) = exchange_score(state, pkg, current) else { return 0; };
+    let held = current["inventory"]["relic"].as_object();
+    score["lost"].as_object().into_iter().flatten()
+        .filter(|(id, flag)| flag.as_bool() == Some(true) && !held.is_some_and(|entries| {
+            entries.values().any(|item| item["id"].as_str() == Some(id.as_str()))
+        }))
+        .count() as i64
+}
+
 pub(in crate::rlv2) fn resolve_exchange(
     state: &mut PlayerState, pkg: &Package, now: i64, choice: Option<&str>, leave: bool,
 ) -> Result<Vec<Value>, RuleError> {
@@ -521,7 +580,7 @@ pub(in crate::rlv2) fn resolve_exchange(
         let option = format!("choice_ro4_sacrifice1_{}", tier + 2);
         let scene = format!("scene_ro4_sacrifice1_{}", tier);
         let seq = next_event_index(state)?;
-        consumed = Some(instance);
+        consumed = Some((instance, id.to_owned()));
         json!({
             "index":format!("e_{seq}"),"type":"SCENE","content":{"scene":{
                 "id":scene,"choices":{(&option):1},
@@ -530,7 +589,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             }},
         })
     };
-    if let Some(instance) = consumed {
+    if let Some((instance, id)) = consumed {
         state.remove_value_with_delta(&["rlv2","current","inventory","relic",instance])?;
         current["inventory"]["relic"]
             .as_object_mut()
@@ -543,6 +602,7 @@ pub(in crate::rlv2) fn resolve_exchange(
             state, pkg, &detail, &mut current, &mut player, false, now,
         )?;
         super::super::sarkaz_relics::project_layers(pkg, &detail, &mut current, &player);
+        mark_traded_secret_relic(state, pkg, &current, &detail, &id)?;
         current["player"] = player;
         refresh_fragment_weights(pkg, &mut current);
         update_troop_weights(pkg, &mut current);
