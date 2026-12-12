@@ -61,19 +61,6 @@ impl ShardWorker {
             Ok(reply)
         })
     }
-    pub(super) fn commit_operator_growth_request(&mut self, uid: &str, now: i64, operation: u16, char_inst_id: i64, action: impl Fn(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
-        let resources = self.resources.clone();
-        self.commit_user_request_checked(uid, now, operation, move |staged, package| {
-            let original = staged.player.fork();
-            let stationed = building::is_stationed_instance(&mut staged.player, char_inst_id);
-            let before = staged.player.version();
-            if stationed && package.is_some() { initialize_current_building_skill_scope(&mut staged.player, &resources, now)?; }
-            let after = staged.player.version();
-            let reply = action(staged, package)?;
-            if after != before && staged.player.version() == after { staged.player = original; return action(staged, package); }
-            Ok(reply)
-        })
-    }
     pub(super) fn commit_activity_vote_request(&mut self, uid: &str, now: i64, activity_id: &str, taste_choice: i64, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
         let (counter, field) = match taste_choice { 1 => ("sweet", "sweetVote"), 2 => ("salty", "saltyVote"), _ => return self.commit_user_request_checked(uid, now, OP_ACTIVITY_CHECKIN, action) };
         self.commit_staged_request(uid, action, |worker, staged, reply| {
@@ -122,16 +109,31 @@ impl ShardWorker {
             if changed { crate::rlv2::attach_transition_pushes(reply, snapshot, &mut staged.player, package) } else { Ok(reply) }
         })
     }
-    pub(super) fn commit_building_scope_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, scope_inst: Option<i64>, action: impl Fn(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_building_scope_request(
+        &mut self,
+        uid: &str,
+        now: i64,
+        op: u16,
+        scope_inst: Option<i64>,
+        action: impl Fn(&mut PlayerWorker, Option<&Package>) -> ShardResult,
+    ) -> ShardResult {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, now, op, move |staged, package| {
-            let initialize = scope_inst.is_none_or(|inst| building::is_stationed_instance(&mut staged.player, inst));
+            if scope_inst.is_some_and(|id| !building::is_stationed_instance(&mut staged.player, id))
+                || package.is_none()
+            {
+                return action(staged, package);
+            }
+
             let original = staged.player.fork();
-            let before = staged.player.version();
-            if initialize && package.is_some() { initialize_current_building_skill_scope(&mut staged.player, &resources, now)?; }
-            let after = staged.player.version();
+            initialize_current_building_skill_scope(&mut staged.player, &resources, now)?;
+            let after_tick = staged.player.version();
             let reply = action(staged, package)?;
-            if initialize && after != before && staged.player.version() == after { staged.player = original; return action(staged, package); }
+            // 业务未改变状态时，撤销单独的基建结算并按原状态重新生成回包。
+            if after_tick != original.version() && staged.player.version() == after_tick {
+                staged.player = original;
+                return action(staged, package);
+            }
             Ok(reply)
         })
     }

@@ -597,7 +597,6 @@ impl ShardWorker {
         self.commit_timed_action(uid, now, building::timed::TimedAction::SettleManufacture { room_slot_ids: room_slot_ids.into(), supplement })
     }
 
-    /// 模块 #2：/building/assignChar（先写 WAL，再改房间槽位，响应带 delta）。
     fn assign_char(
         &mut self,
         uid: &str,
@@ -609,10 +608,6 @@ impl ShardWorker {
             uid,
             now,
             OP_ASSIGN_CHAR,
-            serde_json::json!({
-                "roomSlotId": room_slot_id,
-                "charInstIdList": char_inst_ids,
-            }),
             None,
             |player, package| {
                 player
@@ -622,7 +617,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #2：/building/batchChangeWorkChar（先写 WAL，再批量换班，响应带 delta）。
     fn batch_change_work_char(
         &mut self,
         uid: &str,
@@ -634,10 +628,6 @@ impl ShardWorker {
             uid,
             now,
             OP_BATCH_CHANGE_WORK_CHAR,
-            serde_json::json!({
-                "roomSlotId": room_slot_id,
-                "charInstIdList": char_inst_ids,
-            }),
             None,
             |player, package| {
                 player
@@ -647,7 +637,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #2：/building/batchRestChar（先写 WAL，再清岗/补宿舍，响应带 delta）。
     fn batch_rest_char(
         &mut self,
         uid: &str,
@@ -658,7 +647,6 @@ impl ShardWorker {
             uid,
             now,
             OP_BATCH_REST_CHAR,
-            serde_json::json!({ "charInstIdList": char_inst_ids }),
             None,
             |player, package| {
                 player
@@ -668,7 +656,6 @@ impl ShardWorker {
         )
     }
 
-    /// 模块 #2：/building/useOnePresetQueue（先写 WAL，再应用预设队列，响应带 delta）。
     fn use_one_preset_queue(
         &mut self,
         uid: &str,
@@ -680,7 +667,6 @@ impl ShardWorker {
             uid,
             now,
             OP_USE_ONE_PRESET_QUEUE,
-            serde_json::json!({ "slotId": room_slot_id, "index": index }),
             None,
             |player, package| {
                 player
@@ -1226,7 +1212,6 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, OP_CHANGE_CHAR_SKIN, |p, package| p.change_char_skin_response(char_inst_id, skin_id, package))
     }
 
-    /// 模块 #5：/charBuild/changeCharTemplate（先写 WAL，再切异格模板）。
     fn change_char_template(
         &mut self,
         uid: &str,
@@ -1238,7 +1223,6 @@ impl ShardWorker {
             uid,
             now,
             OP_CHANGE_CHAR_TEMPLATE,
-            serde_json::json!({ "charInstId": char_inst_id, "templateId": template_id }),
             Some(char_inst_id),
             |player, package| {
                 player.change_char_template_response(char_inst_id, template_id, package)
@@ -1303,11 +1287,11 @@ impl ShardWorker {
         char_inst_id: i64,
         exp_mats: &[(String, i64)],
     ) -> ShardResult {
-        self.commit_operator_growth_request(
+        self.commit_building_scope_request(
             uid,
             now,
             OP_UPGRADE_CHAR,
-            char_inst_id,
+            Some(char_inst_id),
             |player, package| player.upgrade_char_response(now, char_inst_id, exp_mats, package),
         )
     }
@@ -1320,11 +1304,11 @@ impl ShardWorker {
         char_inst_id: i64,
         dest_evolve_phase: i64,
     ) -> ShardResult {
-        self.commit_operator_growth_request(
+        self.commit_building_scope_request(
             uid,
             now,
             OP_EVOLVE_CHAR,
-            char_inst_id,
+            Some(char_inst_id),
             |player, package| {
                 player.evolve_char_response(now, char_inst_id, dest_evolve_phase, package)
             },
@@ -1340,11 +1324,11 @@ impl ShardWorker {
         item_id: &str,
         inst_id: &str,
     ) -> ShardResult {
-        self.commit_operator_growth_request(
+        self.commit_building_scope_request(
             uid,
             now,
             OP_EVOLVE_CHAR_USE_ITEM,
-            char_inst_id,
+            Some(char_inst_id),
             |player, package| {
                 player.evolve_char_use_item_response(char_inst_id, item_id, inst_id, now, package)
             },
@@ -1360,11 +1344,11 @@ impl ShardWorker {
         item_id: &str,
         inst_id: &str,
     ) -> ShardResult {
-        self.commit_operator_growth_request(
+        self.commit_building_scope_request(
             uid,
             now,
             OP_UPGRADE_CHAR_LEVEL_MAX_USE_ITEM,
-            char_inst_id,
+            Some(char_inst_id),
             |player, package| {
                 player.upgrade_char_level_max_use_item_response(
                     char_inst_id,
