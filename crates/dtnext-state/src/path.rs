@@ -20,6 +20,10 @@ impl ObjectRow<'_> {
         self.field(name).map(ObjectRow)
     }
 
+    pub fn as_i64(&self) -> Option<i64> {
+        self.0.as_i64()
+    }
+
     pub fn is_object(&self) -> bool {
         matches!(self.0, Val::Obj(_))
     }
