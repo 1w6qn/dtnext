@@ -810,6 +810,7 @@ dependencies = [
  "anyhow",
  "dtnext-json",
  "lz4_flex",
+ "memchr",
  "serde_json",
 ]
 
