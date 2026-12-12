@@ -43,19 +43,34 @@ impl ObjectRow<'_> {
 }
 
 impl PlayerState {
+    fn partition_tree(&mut self, key: &str) -> Option<&Obj> {
+        self.parts[*self.index.get(key)?].tree_ref().ok()
+    }
+
+    fn slot_at(&mut self, path: &[&str]) -> Option<&Val> {
+        let (head, rest) = path.split_first()?;
+        if rest.is_empty() {
+            return None;
+        }
+        self.partition_tree(head)?.get_at(rest)
+    }
+
+    fn object_at(&mut self, path: &[&str]) -> Option<&Obj> {
+        let (head, rest) = path.split_first()?;
+        let root = self.partition_tree(head)?;
+        if rest.is_empty() {
+            return Some(root);
+        }
+        let Val::Obj(object) = root.get_at(rest)? else { return None };
+        Some(object)
+    }
+
     /// 按存档顺序扫描子对象；需要修改状态时，先筛选键再按业务顺序写入。
     pub fn object_rows<'a>(
         &'a mut self,
         path: &[&str],
     ) -> Option<impl ExactSizeIterator<Item = (&'a Arc<str>, ObjectRow<'a>)> + 'a> {
-        let (head, rest) = path.split_first()?;
-        let tree = self.parts[*self.index.get(*head)?].tree_ref().ok()?;
-        let rows = if rest.is_empty() {
-            tree
-        } else {
-            let Val::Obj(rows) = tree.get_at(rest)? else { return None };
-            rows.as_ref()
-        };
+        let rows = self.object_at(path)?;
         Some(rows.shared_entries().map(|(key, value)| (key, ObjectRow(value))))
     }
 
@@ -107,8 +122,7 @@ impl PlayerState {
     /// 读一个路径的当前值（返回克隆的 Value；热路径请用 get_i64）。
     pub fn get(&mut self, path: &[&str]) -> Option<Value> {
         let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        let tree = self.parts[idx].tree_ref().ok()?;
+        let tree = self.partition_tree(head)?;
         if rest.is_empty() {
             return Some(tree.to_value());
         }
@@ -116,21 +130,12 @@ impl PlayerState {
     }
 
     pub fn get_i64(&mut self, path: &[&str]) -> Option<i64> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        if rest.is_empty() {
-            return None;
-        }
-        let tree = self.parts[idx].tree_ref().ok()?;
-        tree.i64_at(rest)
+        self.slot_at(path)?.as_i64()
     }
 
     /// 读一个路径上的字符串字段。
     pub fn get_str(&mut self, path: &[&str]) -> Option<String> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        let value = self.parts[idx].tree_ref().ok()?.get_at(rest)?;
-        Some(value.string_value()?.into_owned())
+        self.slot_at(path)?.string_value().map(|text| text.into_owned())
     }
 
     /// 按存档键序查找子对象的字符串字段。只读取指定列，首个返回 Some 的成员胜出。
@@ -140,17 +145,7 @@ impl PlayerState {
         field: &str,
         mut select: impl FnMut(&str, &str) -> Option<T>,
     ) -> Option<T> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        let root = self.parts[idx].tree_ref().ok()?;
-        let rows = if rest.is_empty() {
-            root
-        } else {
-            let Val::Obj(rows) = root.get_at(rest)? else {
-                return None;
-            };
-            rows
-        };
+        let rows = self.object_at(path)?;
         rows.entries().find_map(|(key, value)| {
             let Val::Obj(row) = value else { return None };
             let text = row.get(field)?.string_value()?;
@@ -160,9 +155,7 @@ impl PlayerState {
 
     /// 只看名册中是否出现指定干员或模板，不校验实例号与皮肤所有权。
     pub fn has_character_or_template(&mut self, char_id: &str) -> bool {
-        let Some(&index) = self.index.get("troop") else { return false };
-        let Ok(troop) = self.parts[index].tree_ref() else { return false };
-        let Some(Val::Obj(chars)) = troop.get("chars") else { return false };
+        let Some(chars) = self.object_at(&["troop", "chars"]) else { return false };
         chars.entries().any(|(_, value)| {
             let Val::Obj(row) = value else { return false };
             row.get("charId").and_then(Val::string_value).as_deref() == Some(char_id)
@@ -172,35 +165,12 @@ impl PlayerState {
 
     /// 读取对象中的成员数，不克隆对象、键名或内容。
     pub fn object_len(&mut self, path: &[&str]) -> Option<usize> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        let tree = self.parts[idx].tree_ref().ok()?;
-        if rest.is_empty() {
-            return Some(tree.len());
-        }
-        let Val::Obj(object) = tree.get_at(rest)? else {
-            return None;
-        };
-        Some(object.len())
+        Some(self.object_at(path)?.len())
     }
 
     /// 对象路径下的键名列表（返回排序后的键；避免为取键名克隆整棵子树）。
     pub fn object_keys(&mut self, path: &[&str]) -> Option<Vec<String>> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        let tree = self.parts[idx].tree_ref().ok()?;
-        let obj = if rest.is_empty() {
-            tree
-        } else {
-            let mut cur = tree;
-            for seg in rest {
-                cur = match cur.get(seg)? {
-                    Val::Obj(obj) => obj,
-                    _ => return None,
-                };
-            }
-            cur
-        };
+        let obj = self.object_at(path)?;
         let mut keys: Vec<String> = obj.keys().map(str::to_string).collect();
         keys.sort();
         Some(keys)
@@ -235,24 +205,14 @@ impl PlayerState {
 
     /// 读数组路径的元素个数（只扫描原始字节，不构造 Value；贸易站库存上限判断每 tick 用）。
     pub fn array_len(&mut self, path: &[&str]) -> Option<usize> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        if rest.is_empty() {
-            return None;
-        }
-        self.parts[idx].tree_ref().ok()?.array_len_at(rest)
+        self.slot_at(path)?.array_len()
     }
 
     /// 读一个浮点字段（生产进度等 processPoint；整数同样可读）。
     ///
     /// 直接读槽树，不构造 serde_json::Value（AP/信赖结算每 tick 读数百次）。
     pub fn get_f64(&mut self, path: &[&str]) -> Option<f64> {
-        let (head, rest) = path.split_first()?;
-        let idx = *self.index.get(*head)?;
-        if rest.is_empty() {
-            return None;
-        }
-        self.parts[idx].tree_ref().ok()?.f64_at(rest)
+        self.slot_at(path)?.as_f64()
     }
 
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
