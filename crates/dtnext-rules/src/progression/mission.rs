@@ -2275,7 +2275,7 @@ fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bo
 
 struct SpecialOperatorIds(HashSet<String>);
 
-fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
+pub(crate) fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
     let known = pkg.cached_projection(|| {
         let mut ids = HashSet::new();
         if let Some(list) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
@@ -2536,11 +2536,12 @@ pub fn refresh_mission_period(
 
 /// 同步时除周期重置外，补齐已拥有特勤干员的任务，并维护现有新会话判定。
 /// 官服存档 lastRefreshTs 可早于 lastOnlineTs=pushFlags.status；普通业务不能改后两者。
-fn reset_periodic(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
+fn reset_periodic(
+    state: &mut PlayerState, pkg: &Package, now: i64, owned_so: &HashSet<String>,
+) -> Result<usize, RuleError> {
     let mut touched = refresh_mission_period(state, pkg, now)?;
-    let owned_so = owned_special_operators(state, pkg);
-    touched += seed_special_operator_weekly(state, pkg, now, false, &owned_so)?;
-    touched += seed_special_operator(state, pkg, &owned_so)?;
+    touched += seed_special_operator_weekly(state, pkg, now, false, owned_so)?;
+    touched += seed_special_operator(state, pkg, owned_so)?;
     let last_online = state.get_i64(&LAST_ONLINE_PATH).unwrap_or(0);
     if last_online <= 0 || now.saturating_sub(last_online) >= SESSION_GAP_SECONDS {
         // 新会话：lastOnlineTs 与 pushFlags.status 同时推进到本次登录时刻（官服两值相等）。
@@ -2655,7 +2656,14 @@ pub fn refresh_missions(
     pkg: &Package,
     now: i64,
 ) -> Result<usize, RuleError> {
-    let mut touched = reset_periodic(state, pkg, now)?;
+    let owned = owned_special_operators(state, pkg);
+    refresh_with_operators(state, pkg, now, &owned)
+}
+
+pub(crate) fn refresh_with_operators(
+    state: &mut PlayerState, pkg: &Package, now: i64, owned: &HashSet<String>,
+) -> Result<usize, RuleError> {
+    let mut touched = reset_periodic(state, pkg, now, owned)?;
     touched += repair_progress(state, pkg)?;
     touched += repair_completed_groups(state, pkg)?;
     touched += seed_initial_main(state, pkg, now)?;
