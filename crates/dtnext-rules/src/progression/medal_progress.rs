@@ -1413,13 +1413,13 @@ fn evaluate(
             if group.is_empty() {
                 return None;
             }
-            let review = pkg.record("story_review_table", "StoryReviews", group)?;
-            let stories = review.list("InfoUnlockDatas")?;
-            let wanted: HashSet<&str> = (0..stories.len())
-                .filter_map(|index| stories.table(index))
-                .filter_map(|story| story.str("StoryId"))
-                .filter(|id| !id.is_empty())
-                .collect();
+            let override_stories;
+            let wanted = if def.params.first() == param.first() {
+                def.story_ids.as_deref()?
+            } else {
+                override_stories = story_ids(pkg, group)?;
+                &override_stories
+            };
             if wanted.is_empty() {
                 return None;
             }
@@ -2553,17 +2553,22 @@ fn evaluate_progress(
             // param = [分号分隔的任务列表, 需要数量]；目标取 param[1]（列表长度只是可选任务总数）。
             let raw = param.first().map(String::as_str).unwrap_or("");
             if raw.contains(';') {
-                let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
-                let act13side = raw.starts_with("13sreActivity_");
-                let original = act13side && crate::act13side::reward_period_id(pkg, now) == Some(crate::act13side::ORIGINAL);
-                let hits = wanted.iter().filter(|id| {
-                    if original {
-                        id.strip_prefix("13sreActivity_").is_some_and(|suffix| ctx.claimed.contains(&format!("13sideActivity_{suffix}")))
+                let original = raw.starts_with("13sreActivity_")
+                    && crate::act13side::reward_period_id(pkg, now) == Some(crate::act13side::ORIGINAL);
+                let mut total = 0;
+                let mut hits = 0;
+                for id in raw.split(';').filter(|id| !id.is_empty()) {
+                    total += 1;
+                    let claimed = if original {
+                        id.strip_prefix("13sreActivity_").is_some_and(|suffix| {
+                            ctx.claimed.contains(&format!("13sideActivity_{suffix}"))
+                        })
                     } else {
-                        ctx.claimed.contains(**id)
-                    }
-                }).count() as i64;
-                let target = param_num(param, 1, wanted.len() as i64);
+                        ctx.claimed.contains(id)
+                    };
+                    hits += i64::from(claimed);
+                }
+                let target = param_num(param, 1, total);
                 Some((hits, target))
             } else {
                 Some((ctx.claimed.len() as i64, param_num(param, 0, 0)))
@@ -3066,10 +3071,24 @@ impl StageList {
     }
 }
 
+fn story_ids(pkg: &Package, group: &str) -> Option<HashSet<String>> {
+    let review = pkg.record("story_review_table", "StoryReviews", group)?;
+    let stories = review.list("InfoUnlockDatas")?;
+    Some(
+        (0..stories.len())
+            .filter_map(|index| stories.table(index))
+            .filter_map(|story| story.str("StoryId"))
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 struct MedalDef {
     roster_slot: Option<usize>,
     counter_key: Option<String>,
     stages: Option<Box<StageList>>,
+    story_ids: Option<Box<HashSet<String>>>,
     id: String,
     template: String,
     params: Vec<String>,
@@ -3208,6 +3227,11 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
                 roster_slot,
                 id,
                 stages,
+                story_ids: if template == "UnlockStoryGroup" {
+                    params.first().and_then(|group| story_ids(package, group)).map(Box::new)
+                } else {
+                    None
+                },
                 counter_key: counter_key(template, &params),
                 template: template.to_string(),
                 params,
@@ -4106,6 +4130,14 @@ fn refresh_with_defs(
         };
         let param = params.as_deref().unwrap_or(&def.params);
         let dossoles = medal_id.starts_with("medal_activity_12side_");
+        // 活动专用规则回退到通用模板时同样复用干员快照，期次覆盖参数时独立回算。
+        let evaluate_default = |ctx: &mut Ctx, state: &mut PlayerState| {
+            if let (Some(roster), Some(slot), None) = (roster, def.roster_slot, &params) {
+                *roster.values[slot].get_or_init(|| evaluate(pkg, ctx, state, def, param, now))
+            } else {
+                evaluate(pkg, ctx, state, def, param, now)
+            }
+        };
         let policy = if template == "ActivityCoinCost" { consumption.get(def) } else { None };
         let derived = if let Some(policy) = policy {
             let baseline = ctx.baselines.get(policy.baseline_key()).copied().unwrap_or(0);
@@ -4129,13 +4161,10 @@ fn refresh_with_defs(
                 "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
                 | "medal_activity_12side_09" | "medal_activity_12side_10"
                     if crate::act12side::active_id(pkg, now).is_none() => None,
-                _ => evaluate(pkg, &mut ctx, state, def, param, now),
+                _ => evaluate_default(&mut ctx, state),
             }
-        } else if let (Some(roster), Some(slot), None) = (roster, def.roster_slot, &params) {
-            // 活动期次覆盖参数时走独立回算。只复用推导值，存档目标与完成通知仍逐次核对。
-            *roster.values[slot].get_or_init(|| evaluate(pkg, &mut ctx, state, def, param, now))
         } else {
-            evaluate(pkg, &mut ctx, state, def, param, now)
+            evaluate_default(&mut ctx, state)
         };
         let Some(derived) = derived else {
             continue;
