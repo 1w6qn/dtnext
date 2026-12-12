@@ -45,6 +45,8 @@ pwsh -NoProfile -File scripts/autochess-schema.ps1 -Reference "<客户端类型�
 
 `Package::open` 打开内容包，FBO 和索引使用 mmap，JSON 表保留自身读取路径。常用接口为 `record`、`record_list`、`root_record`、`keys`、`enum_name`。
 
+- `List::records` 按原序遍历有效表项。`record::rows`、`record::strings`、`record::key_values` 对缺失列表返回空迭代器，跳过不可读项。需要保留位置或拒绝坏项时逐项按下标读取。
+- `Record::dict_record` 在首个匹配键处停止，缺值时返回空。`record::key_values` 保留所有有效键值对和重复键，适合跳过无效行后继续匹配。
 - 表、容器和字段名从本包 schema 或记录结构取得，不按旧 JSON 导出形状猜测。
 - 缺 schema 的旧包可能以空 schema 打开，不能据此声称结构化字段查询成功。
 - `keys` 的调用方在顺序影响状态或随机结果时显式排序。
