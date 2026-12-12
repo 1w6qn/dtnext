@@ -51,17 +51,10 @@ fn advance_interval(
         return Ok(false);
     }
     let mut missing = Vec::new();
-    let mut before = Vec::new();
     if let Some(rows) = state.object_rows(&["building", "chars"]) {
-        if package.is_some() {
-            before.reserve(rows.len());
-        }
         for (key, row) in rows {
             if row.get_f64("lastApAddTime").is_none() {
                 missing.push(key.clone());
-            }
-            if package.is_some() {
-                before.push((key.clone(), row.get_f64("ap").unwrap_or(0.0)));
             }
         }
     }
@@ -71,7 +64,9 @@ fn advance_interval(
     }
     let track_contacts = crate::clue::tendency_enabled(state);
     let mut cursor = clock.unwrap_or(now);
-    for _ in 0..MAX_SEGMENTS {
+    let mut before = None;
+    let mut recovered = 0;
+    for segment in 0..MAX_SEGMENTS {
         let next = if let Some(package) = package.filter(|_| cursor < now) {
             next_skill_boundary(state, cursor, Some(package))
                 .unwrap_or(now)
@@ -85,6 +80,13 @@ fn advance_interval(
         } else {
             now
         };
+        // 单段直接使用心情推进的恢复人数。跨段可能反复恢复和消耗，只按首尾净增计数。
+        if segment == 0 && next < now && package.is_some() {
+            before = state.object_rows(&["building", "chars"]).map(|rows| {
+                rows.map(|(key, row)| (key.clone(), row.get_f64("ap").unwrap_or(0.0)))
+                    .collect::<Vec<_>>()
+            });
+        }
         // 区间内先消费旧速率；到边界后更新心情、暖机以及所有相关技能投影。
         let mut slots = state
             .object_keys(&["building", "rooms", "MANUFACTURE"])
@@ -106,7 +108,7 @@ fn advance_interval(
             crate::recycle::advance(state, package, next)?;
         }
         advance_labor(state, constants, next)?;
-        accrue_char_ap(state, next)?;
+        recovered = accrue_char_ap(state, next)?.1;
         ext_set_i64(state, CLOCK, next)?;
         accrue_warmup(state, next)?;
         if wall_now.is_none() {
@@ -129,10 +131,9 @@ fn advance_interval(
         }
     }
     if let Some(package) = package {
-        let recovered = before
-            .into_iter()
-            .filter(|(key, ap)| mood(state, key) > *ap)
-            .count();
+        if let Some(before) = before {
+            recovered = before.into_iter().filter(|(key, ap)| mood(state, key) > *ap).count();
+        }
         if recovered > 0 {
             crate::mission::on_recover_char_base_ap(state, package, recovered as i64)?;
         }
