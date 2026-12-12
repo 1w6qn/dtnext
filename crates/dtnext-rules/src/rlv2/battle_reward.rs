@@ -535,7 +535,7 @@ pub(super) fn grant_reward_item(
                                     )?);
                                 }
                             }
-                            "immediate_mutation" => dice::grant_immediate_mutation(detail, current, now, id),
+                            "immediate_mutation" => dice::grant_immediate_mutation(state, detail, current, now, id)?,
                             "immediate_virtue" => dice::grant_immediate_virtues(
                                 detail, current, now, id, amount.max(0) as usize,
                             ),

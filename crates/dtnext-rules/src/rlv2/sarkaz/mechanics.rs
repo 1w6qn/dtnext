@@ -1063,6 +1063,65 @@ pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_lev
     }
 }
 
+pub(in crate::rlv2) fn battle_exp_bonus(state: &mut PlayerState, pkg: &Package, current: &Value) -> i64 {
+    let unlocked = crate::ext::ext_get(state, DEVELOPMENTS);
+    let history: i64 = super::super::development::theme_display_values(
+        pkg, THEME, unlocked.as_ref(), "display_exp",
+    ).sum();
+    // FragmentData.Value 是价值，经验百分比只在对应物品的 Usage 中给出。
+    let inspiration = match current["module"]["fragment"]["currInspiration"]["id"].as_str() {
+        Some("rogue_4_fragment_F_15") => 25,
+        Some("rogue_4_fragment_F_16") => 50,
+        _ => 0,
+    };
+    history + inspiration
+}
+
+// PRTS「无终奇语」r457243。隐藏区域按关卡所属层，挑战关按内容扩展Ⅰ独立结算。
+pub(in crate::rlv2) fn battle_exp(stage: &str) -> i64 {
+    match stage {
+        "ro4_n_2_6" => 16,
+        "ro4_e_2_6" => 20,
+        "ro4_n_3_7" => 18,
+        "ro4_e_3_7" => 28,
+        "ro4_n_4_8" | "ro4_n_4_9" => 20,
+        "ro4_e_4_8" | "ro4_e_4_9" => 33,
+        "ro4_n_5_8" => 25,
+        "ro4_e_5_8" => 39,
+        "ro4_b_1" | "ro4_b_2" | "ro4_b_3" => 32,
+        "ro4_b_1_b" | "ro4_b_1_c" | "ro4_b_2_b" | "ro4_b_2_c" | "ro4_b_3_b" | "ro4_b_3_c" => 36,
+        "ro4_b_4" | "ro4_b_4_b" | "ro4_b_4_c" | "ro4_b_4_d"
+        | "ro4_b_5" | "ro4_b_5_b" | "ro4_b_5_c" | "ro4_b_5_d" => 50,
+        "ro4_b_6" | "ro4_b_7" => 70,
+        "ro4_b_8" | "ro4_b_9" => 0,
+        "ro4_t_1" => 5,
+        "ro4_t_2" | "ro4_ev_1" => 10,
+        "ro4_t_3" | "ro4_ev_2" => 15,
+        "ro4_t_4" | "ro4_t_5" | "ro4_e_t_2" | "ro4_e_t_3" | "ro4_e_t_5" | "ro4_e_t_6" => 25,
+        "ro4_e_t_4" => 36,
+        "ro4_t_6" => 18,
+        "ro4_t_7" => 33,
+        "ro4_t_8" | "ro4_e_t_8" => 20,
+        "ro4_duel_1" => 13,
+        "ro4_duel_2" => 16,
+        "ro4_duel_3" => 22,
+        // 表中 5 已计入「片瓣」，其减半效果由 up_reward 统一计算。
+        "ro4_duel_b" => 10,
+        _ => match stage.rsplit_once('_').map(|(group, _)| group) {
+            Some("ro4_n_1") => 10,
+            Some("ro4_n_2" | "ro4_e_1") => 12,
+            Some("ro4_n_3") => 13,
+            Some("ro4_n_4") => 15,
+            Some("ro4_n_5" | "ro4_n_6" | "ro4_n_7") => 20,
+            Some("ro4_e_2") => 18,
+            Some("ro4_e_3") => 25,
+            Some("ro4_e_4") => 30,
+            Some("ro4_e_5" | "ro4_e_6" | "ro4_e_7") => 36,
+            _ => 0,
+        },
+    }
+}
+
 pub(in crate::rlv2) fn battle_rewards(
     pkg: &Package,
     current: &Value,

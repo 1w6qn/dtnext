@@ -272,6 +272,7 @@ pub(in crate::rlv2) fn enter_caerula(
     let origin = json!({"returnZone": source, "returnPosition": position});
     let map = crate::rlv2::map::generate_rogue2_hidden_zone(detail, seed)
         .ok_or_else(|| RuleError::internal("绀碧摇篮关卡缺失"))?;
+    super::super::caerula_progress::note_zone(state, current, 7)?;
     current["map"]["zones"]["7"] = map["zones"]["7"].clone();
     crate::ext::ext_set(state, &["rlv2", "portal", "hidden", "7"], origin)?;
     player["cursor"] = json!({"zone": 7, "position": null});

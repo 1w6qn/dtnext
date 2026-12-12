@@ -1500,15 +1500,17 @@ fn select_choice_inner(
     let pool_config = active_pool_config(state, &theme)?;
     let detail = common::theme_detail(pkg, &theme)?;
     let current = common::require_current(state)?;
-    if theme == "rogue_6" && current["player"]["state"].as_str() == Some("INIT") {
-        return super::blackstream_opening::choose_support(
+    if matches!(theme.as_str(), "rogue_1" | "rogue_6") && current["player"]["state"] == "INIT" {
+        let choose_support = if theme == "rogue_6" {
+            super::blackstream_opening::choose_support
+        } else {
+            super::phantom_opening::choose_support
+        };
+        let outcome = choose_support(
             state, pkg, &detail, current, choice, now, pool_config.as_ref(),
-        );
-    }
-    if theme == "rogue_1" && current["player"]["state"].as_str() == Some("INIT") {
-        return super::phantom_opening::choose_support(
-            state, pkg, &detail, current, choice, now, pool_config.as_ref(),
-        );
+        )?;
+        crate::ext::ext_set(state, &["rlv2", "run", "initial", "support"], json!(choice))?;
+        return Ok(outcome);
     }
     let player = common::player_from_current(&current)?;
     common::ensure_active(&player)?;
@@ -2519,6 +2521,9 @@ fn select_choice_inner(
     }
     // 开局支援选项只是 INIT 序列中的一步：清掉 SUPPORT 事件后仍停在 INIT（官方 n=1654/2054）。
     if event_type == "GAME_INIT_SUPPORT" {
+        if theme != "rogue_2" {
+            crate::ext::ext_set(state, &["rlv2", "run", "initial", "support"], json!(choice))?;
+        }
         next_state = "INIT";
     }
     // 发奖可能在 pending 头部插入 RECRUIT（gain_recruit_ticket），按事件 index 精确移除旧场景。

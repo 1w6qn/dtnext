@@ -15,8 +15,7 @@
 //! - HARD 难度在内容包 Difficulties 里没有 ModeDifficulty=3 行，2125 抓包 factor=1.2，等于
 //!   普通难度 Grade=4 的 1.2：先按「HARD 回退到 (NORMAL, 4)」处理（单样本 WEAK）；
 //! - detailStr 用未压缩的 zlib stored block，客户端可解码，体积大于官服样本。
-//! - detailStr 按 V1 口径（lead m09980）：zones[].steps 由 player.trace 生成，未采集的
-//!   battle/scenes/shop/initial 细项留空。
+//! - detailStr 按 player.trace 合并本局采集的战斗和招募，未采集的场景与商店细项省略。
 //! - game.challenge 只按 mode==CHALLENGE 生成空 items + mission{before=brief.innerMission,...}，
 //!   706 单样本；
 //! - 黑流树海另结算生命游戏、源流样本、本月委托与实践者报酬。
@@ -793,19 +792,58 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+pub(super) fn record_opening(
+    state: &mut PlayerState,
+    inventory: &Value,
+    group: &str,
+) -> Result<(), RuleError> {
+    let (_, relics) = relic_and_band(inventory);
+    crate::ext::ext_set(state, &["rlv2", "run", "initialRecruitGroup"], json!(group))?;
+    crate::ext::ext_set(state, &["rlv2", "run", "initial", "relics"], json!(relics))?;
+    Ok(())
+}
+
+pub(super) fn record_recruit(
+    state: &mut PlayerState,
+    current: &Value,
+    ticket: &Value,
+    result: &Value,
+    cost: i64,
+) -> Result<(), RuleError> {
+    if current["game"]["theme"] == "rogue_2" {
+        return Ok(());
+    }
+    let (key, entry) = if result["isUpgrade"] == true {
+        ("upgrades", json!({"charId":result["charId"], "cost":cost}))
+    } else {
+        ("recruits", json!({"charId":result["charId"], "type":result["type"], "cost":cost}))
+    };
+    let index;
+    let path: &[&str] = if ticket["from"] == "initial" || current["player"]["state"] == "INIT" {
+        &["rlv2", "run", "initial", key]
+    } else {
+        let Some(step) = current["player"]["trace"].as_array().and_then(|trace| trace.len().checked_sub(1)) else {
+            return Ok(());
+        };
+        index = step.to_string();
+        &["rlv2", "run", "steps", &index, key]
+    };
+    let mut entries: Vec<Value> = crate::ext::ext_read(state, path)?.unwrap_or_default();
+    entries.push(entry);
+    crate::ext::ext_write(state, path, &entries)?;
+    Ok(())
+}
+
 /// 生成 detailStr：base64(zlib(JSON))。
 ///
 /// 官方 backend 用 deflate；rules 依赖里没有 flate2，这里用 zlib 合法但**不压缩**的
 /// stored block（0x78 0x01 + stored + adler32），客户端 inflate 能解。
 ///
-/// V1（lead m09980）仅写入可从 current 推导的值，未采集字段保留空结构。
-/// - rogue_1/3/4/5：{brief,troopChars,initial,zones}；zones.index/zoneId/variation 取
+/// - 非水月主题：{brief,troopChars,initial,zones}；zones.index/zoneId/variation 取
 ///   map.zones；pass = zoneId != brief.endZoneId；zones.steps 按 player.trace 生成
 ///   {index = x*100+y, position, type, pass}；失败局终战层最后一个 step pass=false
-///   （官方 6 份样本 4/4）；initial 只有 mode/band 有真值，数组字段留空。
-/// - rogue_2：san.end 取 brief.endProperty.san、san.zone 留空；virtue 取 record.squadBuff；
-///   mutation.id 取 record.charBuff[0]（没有则空串）、mutation.chars 取 record.charBuff；
-///   dice / special 未采集，留空。
+///   （官方 6 份样本 4/4）；initial 取开局支援、发券时的藏品和逐次招募记录。
+/// - rogue_2：按进入顺序记录各区域初始灯火，骰子只计确认的点数，排异按获得顺序记录实例 ID。
 pub fn build_detail_str(
     state: &mut PlayerState,
     theme: &str,
@@ -837,30 +875,22 @@ pub fn build_detail_str(
             .filter(|value| value.is_array())
             .cloned()
             .unwrap_or_else(|| json!([]));
-        let char_buff = record
-            .get("charBuff")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mutation_id = char_buff.first().map(value_text).unwrap_or_default();
-        object.insert("san".into(), json!({ "end": san_end, "zone": [] }));
+        super::caerula_progress::history(state, san_end, &mut object);
         object.insert("virtue".into(), virtue);
-        object.insert(
-            "mutation".into(),
-            json!({ "id": mutation_id, "chars": char_buff }),
-        );
-        object.insert("dice".into(), json!([]));
         object.insert("special".into(), json!({}));
     } else {
+        let initial = crate::ext::ext_get(state, &["rlv2", "run", "initial"]).unwrap_or_default();
+        let group = crate::ext::ext_get(state, &["rlv2", "run", "initialRecruitGroup"]);
         object.insert(
             "initial".into(),
             json!({
                 "mode": brief.get("mode").cloned().unwrap_or(Value::Null),
                 "band": brief.get("band").cloned().unwrap_or(Value::Null),
-                "relics": [],
-                "recruitSet": Value::Null,
-                "recruits": [],
-                "upgrades": [],
+                "relics": initial["relics"].as_array().map(Vec::as_slice).unwrap_or_default(),
+                "support": initial["support"].as_str().unwrap_or_default(),
+                "recruitSet": group,
+                "recruits": initial["recruits"].as_array().map(Vec::as_slice).unwrap_or_default(),
+                "upgrades": initial["upgrades"].as_array().map(Vec::as_slice).unwrap_or_default(),
             }),
         );
         let success = brief.get("success").and_then(Value::as_i64).unwrap_or(0);
@@ -868,6 +898,7 @@ pub fn build_detail_str(
             .get("endZoneId")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let history = crate::ext::ext_get(state, &["rlv2", "run", "steps"]).unwrap_or_default();
         let mut zones = Vec::new();
         for zone in trace_zone_order(&trace) {
             let base = record_zone(&map, zone);
@@ -877,15 +908,16 @@ pub fn build_detail_str(
                 .unwrap_or_default()
                 .to_string();
             let pass = end_zone.is_empty() || zone_id != end_zone;
-            let entries: Vec<&Value> = trace
+            let entries: Vec<_> = trace
                 .iter()
-                .filter(|entry| entry.get("zone").and_then(Value::as_i64) == Some(zone))
+                .enumerate()
+                .filter(|(_, entry)| entry.get("zone").and_then(Value::as_i64) == Some(zone))
                 .collect();
             let last = entries.len().saturating_sub(1);
             let steps: Vec<Value> = entries
-                .iter()
+                .into_iter()
                 .enumerate()
-                .map(|(index, entry)| {
+                .map(|(index, (trace_index, entry))| {
                     let x = entry
                         .pointer("/position/x")
                         .and_then(Value::as_i64)
@@ -902,12 +934,19 @@ pub fn build_detail_str(
                         && !end_zone.is_empty()
                         && zone_id == end_zone
                         && index == last;
-                    json!({
+                    let mut step = json!({
                         "index": format!("{}", x * 100 + y),
                         "position": { "x": x, "y": y },
                         "type": node_type,
                         "pass": !failed_tail,
-                    })
+                    });
+                    let detail = &history[trace_index.to_string()];
+                    for key in ["battle", "recruits", "upgrades"] {
+                        if let Some(value) = detail.get(key) {
+                            step[key] = value.clone();
+                        }
+                    }
+                    step
                 })
                 .collect();
             zones.push(json!({
@@ -1266,8 +1305,7 @@ pub fn build_summary(
     end_property.insert("populationMax".into(), json!(population_max));
     match theme.as_str() {
         "rogue_2" => {
-            // 抓包：NORMAL 0 / CHALLENGE 100（264/706 两样本，WEAK）。
-            let san = if mode == "CHALLENGE" { 100 } else { 0 };
+            let san = super::caerula_combat::light(&current);
             end_property.insert("san".into(), json!(san));
         }
         "rogue_3" => {

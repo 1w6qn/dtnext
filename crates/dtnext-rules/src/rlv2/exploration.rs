@@ -90,6 +90,7 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
         module = current["module"].take();
         state.set_value(&["rlv2", "current", "inventory"], current["inventory"].take())?;
     } else if theme == "rogue_2" {
+        super::caerula_progress::note_zone(state, &current, 1)?;
         super::caerula_difficulty::grant_floor_dice(pkg, &current, &mut module);
     } else if theme == "rogue_3" {
         let mut current = state

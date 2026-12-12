@@ -1,5 +1,11 @@
 # rlv2 战斗闭环只读取证（moveAndBattleStart / battleFinish / chooseBattleReward / finishBattleReward）
 
+## 2026-12-12 战斗经验和战损
+
+水月与萨卡兹按关卡 ID 取基础经验，[水月与深蓝之树](https://prts.wiki/w/水月与深蓝之树)和[无终奇语 r457243](https://prts.wiki/w/无终奇语?oldid=457243)的「作战指挥经验值及源石锭数量」为依据。内容包的 `PlayerLevelTable.Exp` 只用于升级。水月四个认知塑造节点分别乘 1.1，最后向下取整。官服 `battleFinish_response116/128/142` 的基础经验为 10、10、12，获得 14、14、17。萨卡兹将历史重构与本场灵感相加，再与藏品倍率相乘。缺少萨卡兹官服样本，`ro4_e_t_5` 和 `ro4_e_t_8` 暂沿用普通版本，表中未列经验的终局关按 0 处理。
+
+萨米 `battleFinish_res_1957/1995/2029` 的连续完美值为 13、0、1。1995 的 `earn` 中护盾减 5、生命减 1、伤害为 1。仅损失护盾仍符合[完美作战条件](https://prts.wiki/w/集成战略?oldid=448680)。`property.conPerfectBattle` 只计连续次数，`record.cntPerfectBattle` 取本局累计值。
+
 > **当前对照（2026-12-09）**：以下切片所称 `moveTo`、商店与 `gameSettle` 未接是历史状态；当前端点已在[契约](../../contracts/endpoints/roguelike.json)登记，战斗奖励与主题覆盖分开验。[复核索引](../roadmap.md#文档未接项复核)。
 
 > 任务：task-124（只读调研）。唯一写文件：本文件；临时脚本/摘录在 tmp/rlv2combat。

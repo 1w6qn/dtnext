@@ -1887,7 +1887,7 @@ fn execute_route(
     let pushes = finish_grid_route(&mut candidate, pkg, &plan, now, temporary)?;
     if let Terminal::Battle { squad, .. } = terminal {
         crate::rlv2::blackstream_battle::prepare(&mut candidate, pkg, squad)?;
-        super::super::collection::record_battle_squad(&mut candidate, pkg, now, squad)?;
+        super::super::battle::record_battle_squad(&mut candidate, squad)?;
     }
     *state = candidate;
     Ok(pushes)
