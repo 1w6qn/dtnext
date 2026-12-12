@@ -1,5 +1,5 @@
 //! 国服逐局掉落观察的抽样器。资料来自运营配置；本模块无网络或文件访问。
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -40,12 +40,31 @@ struct Drop {
 #[derive(Default)]
 pub struct DropPatterns {
     stages: BTreeMap<String, BTreeMap<WindowKey, Window>>,
+    insufficient: BTreeSet<String>,
+}
+
+/// 一次结算内的实际取样次数，含多倍代理。仅在提交后供分片记录。
+#[derive(Debug, Clone, Default)]
+pub struct DropCoverage {
+    pub sampled: u64,
+    pub unconfigured: u64,
+    pub unavailable: u64,
+    pub uncovered: u64,
+    pub incompatible: u64,
 }
 
 struct Window {
     times: u64,
     covered: u64,
     entries: Vec<(u64, Vec<Drop>)>,
+}
+
+#[derive(Default)]
+struct ItemTotals {
+    reported: u64,
+    units: u128,
+    usable: u64,
+    usable_units: u128,
 }
 
 fn ordinary_stage_id(id: &str) -> bool {
@@ -58,7 +77,13 @@ impl DropPatterns {
             .map_err(|err| RuleError::internal(format!("掉落模式快照格式无效：{err}")))?;
         let mut out = Self::default();
         for row in snapshot.pattern_matrix {
-            if !ordinary_stage_id(&row.stage_id) || row.times < 100 || row.quantity == 0 {
+            if !ordinary_stage_id(&row.stage_id) || row.quantity == 0 {
+                continue;
+            }
+            if row.times < 100 {
+                if row.stage_id.len() <= 64 {
+                    out.insufficient.insert(row.stage_id);
+                }
                 continue;
             }
             if row.stage_id.len() > 64
@@ -92,18 +117,110 @@ impl DropPatterns {
         Ok(out)
     }
 
+    fn window(&self, id: &str, started_at: i64) -> Option<(&WindowKey, &Window)> {
+        let timestamp = started_at.checked_mul(1000)?;
+        self.stages.get(id)?.iter().rev()
+            .find(|((start, end), _)| *start <= timestamp && end.is_none_or(|end| timestamp < end))
+    }
+
+    /// 以样本原始次数为权重，保留未上报概率，不能把可匹配部分归一到 100%。
+    pub fn inspect(&self, package: &dtnext_data::Package, id: &str, now: i64) -> serde_json::Value {
+        use serde_json::json;
+        if !ordinary_stage_id(id) {
+            return json!({"stageId": id, "status": "unsupported"});
+        }
+        let Some(stage) = super::resolve_stage_at(package, id, now) else {
+            return json!({"stageId": id, "status": "missingStage"});
+        };
+        let Some(((start, end), window)) = self.window(id, now) else {
+            let reason = if self.stages.contains_key(id) { "outsideWindow" }
+                else if self.insufficient.contains(id) { "insufficientSamples" }
+                else { "missingSamples" };
+            return json!({"stageId": id, "status": reason});
+        };
+        let mut previous = 0;
+        let mut usable = 0;
+        let mut reasons = BTreeMap::new();
+        let mut items = BTreeMap::<&str, ItemTotals>::new();
+        for (upto, pattern) in &window.entries {
+            let weight = *upto - previous;
+            let result = Self::materialize(&stage, pattern, "");
+            // 同局同一物品可以分多行上报。命中局数只计一次，件数按整局累计。
+            let mut counts = BTreeMap::<&str, u64>::new();
+            for drop in pattern {
+                *counts.entry(&drop.item_id).or_default() += drop.quantity as u64;
+            }
+            for (item, count) in counts {
+                let totals = items.entry(item).or_default();
+                let units = u128::from(count) * u128::from(weight);
+                totals.reported += weight;
+                totals.units += units;
+                if result.is_ok() {
+                    totals.usable += weight;
+                    totals.usable_units += units;
+                }
+            }
+            match result {
+                Ok(_) => usable += weight,
+                Err((reason, item)) => *reasons.entry((reason, item)).or_insert(0u64) += weight,
+            }
+            previous = *upto;
+        }
+        let failures: Vec<_> = reasons.into_iter().map(|((reason, item), samples)| {
+            json!({"reason": reason, "itemId": item, "samples": samples})
+        }).collect();
+        let items: Vec<_> = items.into_iter().map(|(item, totals)| {
+            json!({
+                "itemId": item,
+                "reportedHits": totals.reported, "reportedUnits": u64::try_from(totals.units).ok(),
+                "usableHits": totals.usable, "usableUnits": u64::try_from(totals.usable_units).ok(),
+            })
+        }).collect();
+        json!({
+            "stageId": id, "status": if usable == window.times { "complete" }
+                else if usable == 0 { "incompatible" } else { "partial" },
+            "startMs": start, "endMs": end, "samples": window.times, "usable": usable,
+            "uncovered": window.times - window.covered, "incompatible": window.covered - usable,
+            "failures": failures, "items": items,
+        })
+    }
+
     pub(super) fn roll(
-        &self,
+        patterns: Option<&Self>,
         stage: &StandardBattleStage,
         battle_id: &str,
         started_at: i64,
+        stats: &mut Option<DropCoverage>,
     ) -> Option<Groups> {
-        let timestamp = started_at.checked_mul(1000)?;
-        let windows = self.stages.get(&stage.stage_id)?;
-        let (_, window) = windows.iter().rev()
-            .find(|((start, end), _)| *start <= timestamp && end.is_none_or(|end| timestamp < end))?;
+        if !ordinary_stage_id(&stage.stage_id) {
+            return None;
+        }
+        let stats = stats.get_or_insert_with(DropCoverage::default);
+        let Some(patterns) = patterns else {
+            stats.unconfigured += 1;
+            return None;
+        };
+        let Some((_, window)) = patterns.window(&stage.stage_id, started_at) else {
+            stats.unavailable += 1;
+            return None;
+        };
         let selected = seeded_stage_drop(battle_id, &stage.stage_id, usize::MAX / 2) % window.times;
-        let (_, pattern) = window.entries.get(window.entries.partition_point(|row| row.0 <= selected))?;
+        let Some((_, pattern)) = window.entries.get(window.entries.partition_point(|row| row.0 <= selected)) else {
+            stats.uncovered += 1;
+            return None;
+        };
+        let groups = Self::materialize(stage, pattern, battle_id).ok();
+        if groups.is_some() {
+            stats.sampled += 1;
+        } else {
+            stats.incompatible += 1;
+        }
+        groups
+    }
+
+    fn materialize<'a>(
+        stage: &StandardBattleStage, pattern: &'a [Drop], battle_id: &str,
+    ) -> Result<Groups, (&'static str, &'a str)> {
         let mut normal = Vec::new();
         let mut unusual = Vec::new();
         let mut additional = Vec::new();
@@ -116,7 +233,7 @@ impl DropPatterns {
                 candidates.sort_by(|a, b| a.item_id.cmp(&b.item_id));
                 candidates.dedup_by(|a, b| a.item_id == b.item_id);
                 if candidates.is_empty() {
-                    return None;
+                    return Err(("missingFurniture", &drop.item_id));
                 }
                 for index in 0..drop.quantity as usize {
                     let roll = seeded_stage_drop(battle_id, &stage.stage_id, (usize::MAX / 2) + 1 + index);
@@ -128,19 +245,19 @@ impl DropPatterns {
             let mut entries = stage.drop_entries.iter().filter(|entry| {
                 entry.item_id == drop.item_id && matches!(entry.drop_type, 2..=4)
             });
-            let entry = entries.next()?;
+            let entry = entries.next().ok_or(("missingItem", drop.item_id.as_str()))?;
             if entries.any(|other| (other.drop_type, &other.item_type) != (entry.drop_type, &entry.item_type)) {
-                return None;
+                return Err(("ambiguousGroup", &drop.item_id));
             }
             let rewards = match entry.drop_type {
                 2 => &mut normal,
                 3 => &mut unusual,
                 4 => &mut additional,
-                _ => return None,
+                _ => return Err(("unsupportedGroup", &drop.item_id)),
             };
             rewards.push(bundle(entry, drop.quantity));
         }
-        Some((normal, unusual, additional, furniture))
+        Ok((normal, unusual, additional, furniture))
     }
 }
 

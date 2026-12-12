@@ -1,52 +1,62 @@
-//! Versioned applied state only: recovery never re-executes commands or consults content.
+//! DTL3 只记录已确定的结果，不接受业务命令。
 use anyhow::{ensure, Context, Result};
 use dtnext_state::PlayerState;
+use dtnext_store::wal::Record;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
 pub(super) const OP_APPLIED: u16 = u16::MAX;
+const VERSION: u8 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Receipt { version: u8, operation: u16, state: AppliedState }
+struct Receipt {
+    version: u8,
+    operation: u16,
+    state: AppliedState,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-enum AppliedState { Partitions { partitions: Map<String, Value> }, Snapshot { snapshot: Value } }
+pub(super) enum AppliedState {
+    Partitions { partitions: Map<String, Value> },
+    Snapshot { snapshot: Value },
+}
 
-pub(super) fn encode(operation: u16, partitions: Map<String, Value>) -> Result<Vec<u8>> {
-    validate_parts(&partitions)?;
-    Ok(serde_json::to_vec(&Receipt { version: 1, operation, state: AppliedState::Partitions { partitions } })?)
-}
-pub(super) fn encode_snapshot(operation: u16, snapshot: Value) -> Result<Vec<u8>> {
-    validate_parts(snapshot.as_object().context("applied WAL snapshot must be an object")?)?;
-    Ok(serde_json::to_vec(&Receipt { version: 1, operation, state: AppliedState::Snapshot { snapshot } })?)
-}
-/// Transitional live encoder interface, not a legacy recovery reader. Inputs must
-/// already contain final partitions; source-command payloads fail before publication.
-pub(super) fn normalize(operation: u16, bytes: &[u8]) -> Result<Vec<u8>> {
-    if operation == OP_APPLIED { decode(bytes)?; return Ok(bytes.to_vec()); }
-    let mut value: Value = dtnext_json::from_slice(bytes).context("applied WAL requires a final-state payload")?;
-    let partitions = value.get_mut("partitions").and_then(Value::as_object_mut)
-        .context("source-intent WAL is forbidden: final partitions are required")?;
-    encode(operation, std::mem::take(partitions))
-}
-fn validate_parts(parts: &Map<String, Value>) -> Result<()> {
-    let mut candidate = PlayerState::from_save_str("{}")?;
-    for (key, value) in parts {
-        ensure!(!key.is_empty() && !key.chars().any(char::is_control), "invalid applied WAL partition key");
-        candidate.restore_partition(key, value.clone())?;
+impl AppliedState {
+    pub(super) fn validate(&self) -> Result<&Map<String, Value>> {
+        let parts = match self {
+            Self::Partitions { partitions } => partitions,
+            Self::Snapshot { snapshot } => snapshot.as_object().context("applied WAL snapshot must be an object")?,
+        };
+        for (key, value) in parts {
+            PlayerState::validate_restored_partition(key, value)?;
+        }
+        Ok(parts)
     }
-    Ok(())
 }
-pub(super) fn decode(bytes: &[u8]) -> Result<Receipt> {
-    let receipt: Receipt = dtnext_json::from_slice(bytes).context("invalid applied-state WAL receipt")?;
-    ensure!(receipt.version == 1 && receipt.operation != OP_APPLIED, "unsupported applied-state WAL version or operation");
-    match &receipt.state { AppliedState::Partitions { partitions } => validate_parts(partitions)?, AppliedState::Snapshot { snapshot } => validate_parts(snapshot.as_object().context("invalid WAL snapshot")?)? }
-    Ok(receipt)
-}
-pub(super) fn is_snapshot(receipt: &Receipt) -> bool { matches!(receipt.state, AppliedState::Snapshot { .. }) }
-pub(super) fn replay(state: &mut PlayerState, receipt: Receipt) -> Result<()> {
-    match receipt.state {
-        AppliedState::Partitions { partitions } => super::persist::apply_partitions(state, &partitions),
-        AppliedState::Snapshot { snapshot } => { *state = PlayerState::from_save_shared(std::sync::Arc::new(serde_json::to_vec(&snapshot)?))?; Ok(()) }
+
+fn fits_receipt(value: &Value, remaining: usize) -> bool {
+    match value {
+        Value::Object(fields) => remaining > 0 && fields.values().all(|v| fits_receipt(v, remaining - 1)),
+        Value::Array(items) => remaining > 0 && items.iter().all(|v| fits_receipt(v, remaining - 1)),
+        _ => true,
     }
+}
+
+pub(super) fn encode(operation: u16, state: AppliedState) -> Result<Vec<u8>> {
+    ensure!(operation != OP_APPLIED, "reserved applied-state WAL operation");
+    // 单独可解码的分区包进 Receipt、state、分区表之后仍须能被恢复端读取。
+    for (key, value) in state.validate()? {
+        ensure!(fits_receipt(value, dtnext_json::DEPTH_LIMIT - 3),
+            "partition {key} exceeds applied WAL JSON depth limit");
+    }
+    Ok(serde_json::to_vec(&Receipt { version: VERSION, operation, state })?)
+}
+
+pub(super) fn decode(record: &Record) -> Result<AppliedState> {
+    ensure!(record.op == OP_APPLIED, "unsupported WAL op {} at seq {}", record.op, record.seq);
+    let receipt: Receipt = dtnext_json::from_slice(&record.payload).context("invalid applied-state WAL receipt")?;
+    ensure!(receipt.version == VERSION && receipt.operation != OP_APPLIED, "unsupported applied-state WAL version or operation");
+    Ok(receipt.state)
 }

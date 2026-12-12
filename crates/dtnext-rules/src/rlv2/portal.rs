@@ -19,8 +19,9 @@ pub(super) fn sky_entry_supported(choice: &str) -> bool {
     sky::entry_supported(choice)
 }
 
-pub(super) fn leave_special(
+fn leave_special(
     state: &mut PlayerState,
+    pkg: &Package,
     current: &mut Value,
     player: &mut Value,
 ) -> Result<bool, RuleError> {
@@ -34,10 +35,7 @@ pub(super) fn leave_special(
     if sky::leave(state, current, player, zone)? {
         return Ok(true);
     }
-    if hidden::leave(state, current, player, zone)? {
-        return Ok(true);
-    }
-    Ok(false)
+    hidden::leave(state, pkg, current, player, zone)
 }
 
 pub fn leave_special_zone(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
@@ -55,23 +53,20 @@ fn leave_special_zone_inner(state: &mut PlayerState, pkg: &Package, now: i64) ->
         .get("player")
         .cloned()
         .ok_or_else(|| RuleError::bad_request("当前没有进行中的集成战略对局"))?;
+    // 返回来源地图会消耗返回点，必须先保留当前节点尚未完成的选择。
+    if player["state"] != "WAIT_MOVE"
+        || player["pending"].as_array().is_some_and(|events| !events.is_empty())
+    {
+        return Err(RuleError::bad_request(match current["game"]["theme"].as_str() {
+            Some("rogue_6") => "请先完成黑潭当前节点",
+            Some("rogue_5") => "请先完成岁兽残识当前节点",
+            _ => "请先完成特殊区域当前节点",
+        }));
+    }
     let inventory_before = current.get("inventory").cloned();
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_6")
-        && player.get("pending").and_then(Value::as_array).is_some_and(|events| !events.is_empty())
-    {
-        return Err(RuleError::bad_request("请先完成黑潭当前节点"));
-    }
-    if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5")
-        && (player["pending"].as_array().is_some_and(|events| !events.is_empty())
-            || player["state"].as_str() != Some("WAIT_MOVE"))
-    {
-        return Err(RuleError::bad_request("请先完成岁兽残识当前节点"));
-    }
-    if !leave_special(state, &mut current, &mut player)? {
+    if !leave_special(state, pkg, &mut current, &mut player)? {
         return Err(RuleError::bad_request("当前不在可离开的特殊区域"));
     }
-    player["state"] = json!("WAIT_MOVE");
-    player["pending"] = json!([]);
     current["player"] = player.clone();
     if current.pointer("/game/theme").and_then(Value::as_str) == Some("rogue_5") {
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, "rogue_5")

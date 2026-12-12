@@ -206,7 +206,7 @@ impl ShardWorker {
                 auto_deploy.is_some(),
                 act24_id.is_some(),
             );
-            self.append_activity_battle(uid, now, operation, &mut prepared)?;
+            self.append_player_result(uid, now, operation, &mut prepared)?;
             let player = self.players.get_mut(uid).expect("prepared battle player");
             player.publish_state(prepared);
         }

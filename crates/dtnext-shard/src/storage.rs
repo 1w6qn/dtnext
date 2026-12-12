@@ -11,7 +11,9 @@ use dtnext_config::ShardDatabase;
 use dtnext_store::PlayerStore as PlayerDb;
 
 use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
+use serde_json::{Map, Value};
 
+use crate::partition_wal::{self, AppliedState, OP_APPLIED};
 use crate::persist;
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
@@ -94,9 +96,7 @@ impl ShardStore {
     ) -> Result<Option<Self>> {
         let dir = log_dir.join(format!("shard-{shard_id}"));
         Self::validate_database(&dir, backend)?;
-        wal::validate_directory_records(&dir, |record| {
-            replay::validate_pending_formats(std::iter::once(Ok(record.clone())))
-        })?;
+        wal::validate_directory_records(&dir, replay::validate_record)?;
 
         let opened = match backend {
             ShardDatabase::Redb => PlayerDb::redb(&dir.join(dtnext_store::PLAYER_DB_FILE), cache_bytes),
@@ -171,14 +171,14 @@ impl ShardStore {
         ts: i64,
         uid: &str,
         op: u16,
-        payload: &[u8],
+        partitions: Map<String, Value>,
     ) -> Result<()> {
         let durability = if op == persist::OP_SAVE_IMPORT {
             AppendDurability::Sync
         } else {
             AppendDurability::Flush
         };
-        self.append_with_durability(ts, uid, op, payload, durability)
+        self.append_with_durability(ts, uid, op, partitions, durability)
     }
 
     pub(super) fn append_with_durability(
@@ -186,20 +186,32 @@ impl ShardStore {
         ts: i64,
         uid: &str,
         op: u16,
-        payload: &[u8],
+        partitions: Map<String, Value>,
         durability: AppendDurability,
     ) -> Result<()> {
+        self.append_applied(ts, uid, op, AppliedState::Partitions { partitions }, durability)?;
+        Ok(())
+    }
+
+    fn append_applied(
+        &mut self,
+        ts: i64,
+        uid: &str,
+        op: u16,
+        state: AppliedState,
+        durability: AppendDurability,
+    ) -> Result<Vec<u8>> {
         if self.wal_failed {
             anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
         }
-        let payload = crate::partition_wal::normalize(op, payload)?;
-        if let Err(err) = self.wal.append(ts, uid, crate::partition_wal::OP_APPLIED, &payload, durability) {
+        let payload = partition_wal::encode(op, state)?;
+        if let Err(err) = self.wal.append(ts, uid, OP_APPLIED, &payload, durability) {
             self.wal_failed = true;
             return Err(err);
         }
         self.next_seq = self.wal.seq();
         self.dirty.insert(uid.to_string());
-        Ok(())
+        Ok(payload)
     }
 
     pub(super) fn append_save_import(
@@ -208,17 +220,27 @@ impl ShardStore {
         payload: Vec<u8>,
         resident: bool,
     ) -> Result<()> {
-        let seq = self.next_seq;
         let snapshot = dtnext_json::from_slice(&payload).context("invalid imported snapshot")?;
-        let payload = crate::partition_wal::encode_snapshot(persist::OP_SAVE_IMPORT, snapshot)?;
-        self.append_with_durability(0, uid, crate::partition_wal::OP_APPLIED, &payload, AppendDurability::Sync)?;
+        self.append_snapshot(uid, persist::OP_SAVE_IMPORT, snapshot, resident, AppendDurability::Sync)
+    }
+
+    fn append_snapshot(
+        &mut self,
+        uid: &str,
+        op: u16,
+        snapshot: Value,
+        resident: bool,
+        durability: AppendDurability,
+    ) -> Result<()> {
+        let seq = self.next_seq;
+        let payload = self.append_applied(0, uid, op, AppliedState::Snapshot { snapshot }, durability)?;
         if resident {
             self.full_save.insert(uid.to_owned());
         } else {
             self.pending
                 .entry(uid.to_owned())
                 .or_default()
-                .push(PendingRecord::owned(seq, 0, crate::partition_wal::OP_APPLIED, payload));
+                .push(PendingRecord::owned(seq, 0, OP_APPLIED, payload));
         }
         Ok(())
     }
@@ -453,8 +475,9 @@ impl ShardStore {
         }
     }
 
-    fn close(mut self) {
-        self.wal.close();
+    fn close(mut self) -> Result<()> {
+        anyhow::ensure!(!self.wal_failed, "earlier WAL append failed; recovery required");
+        self.wal.close()
     }
 
     /// 物化一个玩家：状态库分区行 > 种子，然后按序重放 seq >= base_seq 的尾部记录。
@@ -479,40 +502,32 @@ impl ShardStore {
         uid: &str,
     ) -> Result<PlayerState> {
         let loaded = self.db.load_player(uid).with_context(|| format!("load state rows for uid {uid}"))?;
-        let (base_seq, mut state) = match loaded {
-            Some((base_seq, parts)) => (base_seq, PlayerState::from_parts(parts).with_context(|| format!("rebuild state for uid {uid}"))?),
-            None => {
-                self.full_save.insert(uid.to_owned());
-                let pending = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
-                if pending.is_empty() {
-                    let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
-                    if matches!(seed, PlayerSeed::Minimal) {
-                        dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
-                        dtnext_rules::onboarding::mark_new(&mut initial)?;
-                    }
-                    // Initialize schema defaults and the authoritative UID once,
-                    // before the first snapshot. Existing players skip this path.
-                    let projection = dtnext_rules::save_repair::prepare(&mut initial, context.initial_package(), uid)?;
-                    projection.apply(&mut initial)?;
-                    let snapshot = dtnext_json::from_slice(&initial.storage_bytes())?;
-                    let payload = crate::partition_wal::encode_snapshot(persist::OP_GACHA_FRESH_ORIGIN, snapshot)?;
-                    let seq = self.next_seq;
-                    self.append_with_durability(0, uid, crate::partition_wal::OP_APPLIED, &payload, AppendDurability::Flush)?;
-                    self.pending.entry(uid.to_owned()).or_default().push(PendingRecord::owned(seq, 0, crate::partition_wal::OP_APPLIED, payload));
-                } else {
-                    let first = wal::pending_records(uid, pending, 0).next().context("missing initial player snapshot")??;
-                    anyhow::ensure!(first.op == crate::partition_wal::OP_APPLIED && crate::partition_wal::is_snapshot(&crate::partition_wal::decode(&first.payload)?), "player WAL has no initial applied snapshot for uid {uid}");
-                }
-                (0, PlayerState::from_save_str("{}")?)
-            }
-        };
         let records = self.pending.get(uid).map(Vec::as_slice).unwrap_or_default();
-        replay::validate_pending_formats(wal::pending_records(uid, records, base_seq))?;
-        for record in wal::pending_records(uid, records, base_seq) {
-            let record = record?;
-            let receipt = crate::partition_wal::decode(&record.payload)?;
-            if crate::partition_wal::is_snapshot(&receipt) { self.full_save.insert(uid.to_owned()); }
-            context.apply(&mut state, &record).with_context(|| format!("replay applied WAL seq {} for uid {uid}", record.seq))?;
+        let (base_seq, state) = match loaded {
+            Some((base_seq, parts)) => {
+                let state = PlayerState::from_parts(parts).with_context(|| format!("rebuild state for uid {uid}"))?;
+                (base_seq, Some(state))
+            }
+            None if records.is_empty() => {
+                let mut initial = seed.load().with_context(|| format!("load initial seed for uid {uid}"))?;
+                if matches!(seed, PlayerSeed::Minimal) {
+                    dtnext_rules::gacha::initialize_fresh_gacha_pity(&mut initial)?;
+                    dtnext_rules::onboarding::mark_new(&mut initial)?;
+                }
+                let projection = dtnext_rules::save_repair::prepare(&mut initial, context.initial_package(), uid)?;
+                projection.apply(&mut initial)?;
+                let snapshot = dtnext_json::from_slice(&initial.storage_bytes())?;
+                let state = replay::snapshot_state(&snapshot)?;
+                // 物化完成前保留首帧，后续步骤失败时不得从种子重新初始化。
+                self.append_snapshot(uid, persist::OP_GACHA_FRESH_ORIGIN, snapshot, false, AppendDurability::Flush)?;
+                self.full_save.insert(uid.to_owned());
+                return Ok(state);
+            }
+            None => (0, None),
+        };
+        let (mut state, full_save) = replay::rebuild(uid, state, wal::pending_records(uid, records, base_seq))?;
+        if full_save {
+            self.full_save.insert(uid.to_owned());
         }
         // Recovery clears response deltas, but keeps persistence dirtiness so the
         // next checkpoint includes every recovered result before segment deletion.
@@ -626,21 +641,29 @@ impl ShardWorker {
         store.snapshot(&self.seed, &context, &mut self.players)
     }
 
-    /// 关停：写最终快照、压缩库文件并关闭 WAL。
-    pub(super) fn shutdown(&mut self) {
-        if let Err(err) = self.snapshot() {
-            tracing::warn!(error = %err, "final shard snapshot failed");
+    pub(super) fn shutdown(&mut self) -> Result<()> {
+        let snapshot = self.snapshot();
+        if snapshot.is_ok() {
+            if let Some(store) = self.store.as_mut() {
+                store.compact();
+            }
         }
-        if let Some(store) = self.store.as_mut() {
-            store.compact();
+        // 快照失败时仍要尝试同步 WAL，区分可从日志恢复与耐久性未知。
+        match (snapshot, self.close()) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error.context("final snapshot failed, WAL synced")),
+            (Ok(()), Err(error)) => Err(error.context("WAL close failed")),
+            (Err(snapshot), Err(wal)) => {
+                anyhow::bail!("final snapshot failed ({snapshot:#}), WAL close failed ({wal:#})")
+            }
         }
-        self.close();
     }
 
     /// 只关闭 WAL（不写快照，等同崩溃现场）。
-    pub(super) fn close(&mut self) {
+    pub(super) fn close(&mut self) -> Result<()> {
         if let Some(store) = self.store.take() {
-            store.close();
+            store.close()?;
         }
+        Ok(())
     }
 }

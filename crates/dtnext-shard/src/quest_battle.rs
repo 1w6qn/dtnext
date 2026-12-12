@@ -7,7 +7,6 @@ use serde_json::Value;
 use std::ops::ControlFlow;
 
 mod activity;
-mod commit;
 
 mod receipt;
 mod reply;
@@ -117,13 +116,21 @@ impl ShardWorker {
                 act24_id.is_some(),
                 self.store.is_some(),
             );
-            self.append_activity_battle(uid, now, operation, &mut prepared)?;
+            self.append_player_result(uid, now, operation, &mut prepared)?;
         }
         if activities.checkin_counter.is_some() || outcome.applied {
             self.players
                 .get_mut(uid)
                 .expect("prepared battle player")
                 .publish_state(prepared);
+            if let Some(stats) = outcome.drop_coverage.as_ref() {
+                tracing::info!(
+                    stage = outcome.stage_id.as_deref().unwrap_or_default(),
+                    sampled = stats.sampled, unconfigured = stats.unconfigured,
+                    unavailable = stats.unavailable, uncovered = stats.uncovered,
+                    incompatible = stats.incompatible, "stage drop coverage"
+                );
+            }
         }
         if outcome.six_star_extra.is_none() {
             self.refresh_after_quest_finish(uid, now, &outcome);

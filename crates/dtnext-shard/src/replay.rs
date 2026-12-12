@@ -1,25 +1,69 @@
-//! Strict applied-state recovery. No game rule, RNG, clock or content lookup runs here.
-use super::{partition_wal, PlayerState};
+//! 仅新玩家读取种子和内容包。恢复只消费已有快照与变更分区。
+use super::partition_wal::{self, AppliedState};
 use crate::resources::ShardResources;
-use dtnext_store::wal::Record;
+use anyhow::{Context as _, Result};
 use dtnext_data::Package;
-#[derive(Clone, Copy)]
-pub(super) struct Context<'a> { initial_package: Option<&'a Package> }
-impl<'a> Context<'a> {
-    pub(super) fn from_resources(resources: &'a ShardResources) -> Self { Self { initial_package: resources.package.as_deref() } }
-    /// Fresh seeds only. Applied-record recovery never calls this accessor.
-    pub(super) fn initial_package(&self) -> Option<&'a Package> { self.initial_package }
+use dtnext_state::PlayerState;
+use dtnext_store::wal::Record;
+use serde_json::Value;
+use std::sync::Arc;
 
-    pub(super) fn apply(&self, state: &mut PlayerState, record: &Record) -> anyhow::Result<()> {
-        anyhow::ensure!(record.op == partition_wal::OP_APPLIED, "unsupported source-intent WAL op {} at seq {}", record.op, record.seq);
-        partition_wal::replay(state, partition_wal::decode(&record.payload)?)
+#[derive(Clone, Copy)]
+pub(super) struct Context<'a> {
+    initial_package: Option<&'a Package>,
+}
+
+impl<'a> Context<'a> {
+    pub(super) fn from_resources(resources: &'a ShardResources) -> Self {
+        Self { initial_package: resources.package.as_deref() }
+    }
+
+    pub(super) fn initial_package(&self) -> Option<&'a Package> {
+        self.initial_package
     }
 }
-pub(super) fn validate_pending_formats(records: impl IntoIterator<Item = anyhow::Result<Record>>) -> anyhow::Result<()> {
+
+pub(super) fn validate_record(record: &Record) -> Result<()> {
+    partition_wal::decode(record)?.validate()?;
+    Ok(())
+}
+
+pub(super) fn snapshot_state(snapshot: &Value) -> Result<PlayerState> {
+    PlayerState::from_save_shared(Arc::new(serde_json::to_vec(snapshot)?))
+}
+
+/// 整段回放独占候选态，任意一帧失败都丢弃它，无需为每条记录再复制一份。
+pub(super) fn rebuild(
+    uid: &str,
+    mut state: Option<PlayerState>,
+    records: impl Iterator<Item = Result<Record>>,
+) -> Result<(PlayerState, bool)> {
+    let mut full_save = false;
     for record in records {
         let record = record?;
-        anyhow::ensure!(record.op == partition_wal::OP_APPLIED, "unsupported legacy WAL op {} at seq {}", record.op, record.seq);
-        partition_wal::decode(&record.payload)?;
+        full_save |= apply(&mut state, &record)
+            .with_context(|| format!("replay applied WAL seq {} for uid {uid}", record.seq))?;
     }
-    Ok(())
+    let state = state.with_context(|| format!("missing initial player snapshot for uid {uid}"))?;
+    Ok((state, full_save))
+}
+
+fn apply(state: &mut Option<PlayerState>, record: &Record) -> Result<bool> {
+    let applied = partition_wal::decode(record)?;
+    match applied {
+        AppliedState::Partitions { partitions } => {
+            let state = state.as_mut().with_context(|| {
+                format!("player WAL has no initial applied snapshot for uid {}", record.uid)
+            })?;
+            for (key, value) in partitions {
+                state.restore_partition(&key, value)?;
+            }
+            Ok(false)
+        }
+        AppliedState::Snapshot { ref snapshot } => {
+            applied.validate()?;
+            *state = Some(snapshot_state(snapshot)?);
+            Ok(true)
+        }
+    }
 }

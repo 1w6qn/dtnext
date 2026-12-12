@@ -315,7 +315,33 @@ fn check_balance(
     Ok(())
 }
 
-/// 扣除已通过余额校验的龙门币，同时记录限时任务中的实际支出。
+/// 费用按实际扣款来源累计。不同材料类型可能共用库存键，所有龙门币共用钱包。
+pub(crate) fn first_shortage<'a>(
+    state: &mut PlayerState,
+    costs: impl Iterator<Item = (&'a str, bool, i64)>,
+) -> Option<(&'a str, i64, i64)> {
+    let mut totals = std::collections::BTreeMap::new();
+    for (id, gold, count) in costs.filter(|(_, _, n)| *n > 0) {
+        let key = (!gold).then_some(id);
+        let (total, have) = totals.entry(key).or_insert_with(|| {
+            let balance = match key {
+                None => state.wallet_balance(dtnext_state::WalletCurrency::Gold),
+                Some(item) => state.inventory_count(item),
+            };
+            (0i64, balance)
+        });
+        let Some(need) = total.checked_add(count) else {
+            return Some((id, i64::MAX, *have));
+        };
+        if *have < need {
+            return Some((id, need, *have));
+        }
+        *total = need;
+    }
+    None
+}
+
+/// 仅成功扣除的龙门币计入限时任务。
 pub(crate) fn debit_gold(
     state: &mut PlayerState,
     package: Option<&Package>,
@@ -325,7 +351,10 @@ pub(crate) fn debit_gold(
     if amount <= 0 {
         return Ok(());
     }
-    let balance = state.get_i64(&["status", "gold"]).unwrap_or(0);
+    let balance = state.wallet_balance(dtnext_state::WalletCurrency::Gold);
+    if balance < amount {
+        return Err(insufficient("龙门币"));
+    }
     state.wallet_set(dtnext_state::WalletCurrency::Gold, balance - amount)?;
     if let Some(package) = package {
         crate::mission::mission_only::record_gold(state, package, now, amount)?;

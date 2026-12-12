@@ -1149,10 +1149,7 @@ fn advance_after_exit(
     } else if cursor_x < last_column {
         return Ok(unchanged);
     }
-    if super::portal::leave_hidden(state, current, player, zone)? {
-        if theme == super::sarkaz_mechanics::THEME {
-            super::sarkaz_relics::project_layers(pkg, detail, current, player);
-        }
+    if super::portal::leave_hidden(state, pkg, current, player, zone)? {
         return Ok(unchanged);
     }
     let is_portal_zone = current

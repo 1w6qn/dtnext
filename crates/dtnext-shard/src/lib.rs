@@ -359,6 +359,8 @@ struct ShardWorker {
     access_seq: u64,
     /// 无持久化的分片用这个计数器给合成随机种子提供"序号"（有 WAL 时用记录序号）。
     synthesis_seq: u64,
+    /// 以启动配置为准，存储关闭或不可用时不能退回内存提交。
+    memory_only: bool,
     store: Option<ShardStore>,
     /// 自动快照间隔；None = 禁用自动快照（关停时仍会写最终快照）。
     snapshot_interval: Option<Duration>,
@@ -401,6 +403,7 @@ impl ShardWorker {
             resident_order: std::collections::BTreeMap::new(),
             access_seq: 0,
             synthesis_seq: 0,
+            memory_only: settings.log_dir.is_none(),
             store,
             snapshot_interval,
             shop_free_cash: settings.shop_free_cash,
@@ -448,7 +451,6 @@ impl ShardWorker {
         )
     }
 
-    /// 与旧 syncData 记录分离，初始化/跨周只在有实际变化时追加日志。
     fn refresh_retro(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let Some(package) = self.resources.package.clone() else {
             return Ok(());
@@ -460,15 +462,7 @@ impl ShardWorker {
         if !outcome.changed {
             return Ok(());
         }
-        let partitions = persist::changed_partitions(&mut player.player, &mut prepared);
-        let payload =
-            serde_json::to_vec(&serde_json::json!({"retroVersion": 1, "partitions": partitions}))
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-        self.store
-            .as_mut()
-            .ok_or_else(|| ShardError::unavailable("回溯持久化不可用"))?
-            .append_checked(now, uid, persist::OP_RETRO_REFRESH, &payload)
-            .map_err(anyhow_to_shard)?;
+        self.append_player_result(uid, now, persist::OP_RETRO_REFRESH, &mut prepared)?;
         let player = self.players.get_mut(uid).expect("player was prepared");
         player.publish_state(prepared);
         Ok(())
@@ -1558,7 +1552,6 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, OP_CHAR_ROTATION_UPDATE_PRESET, |p, package| p.char_rotation_update_preset_response(preset_id, flag, data, package))
     }
 
-    /// 模块 #8：/quest/squadFormation（准备成功并写 WAL 后覆盖编队槽位；WAL op=89）。
     fn squad_formation(
         &mut self,
         uid: &str,
@@ -1566,21 +1559,19 @@ impl ShardWorker {
         squad_id: i64,
         slots: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_SQUAD_FORMATION, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_SQUAD_FORMATION, |player, _| {
             player.squad_formation_response(squad_id, slots)
         })
     }
 
-    /// 模块 #8：/quest/changeSquadName（准备成功并写 WAL 后写编队名；WAL op=90）。
     fn change_squad_name(&mut self, uid: &str, now: i64, squad_id: i64, name: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_CHANGE_SQUAD_NAME, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_CHANGE_SQUAD_NAME, |player, _| {
             player.change_squad_name_response(squad_id, name)
         })
     }
 
-    /// 模块 #8：/quest/unlockHideStage（准备成功并写 WAL 后解锁隐藏关；WAL op=91）。
     fn unlock_hide_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_UNLOCK_HIDE_STAGE, |player, package| {
             player.unlock_hide_stage_response(stage_id, package, now)
         })
     }
@@ -1613,7 +1604,24 @@ impl ShardWorker {
 
     /// /quest/finishStoryStage。参与全服签到计数的首通和分片统计一起提交。
     fn finish_story_stage(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_checkin_story_stage(uid, now, stage_id)
+        self.commit_staged_request(
+            uid,
+            |player, package| player.finish_story_stage_response(now, stage_id, package),
+            |worker, staged, (reply, counter)| {
+                if let Some(counter) = counter {
+                    worker.commit_checkin_counter(
+                        uid,
+                        staged,
+                        dtnext_rules::activity_checkin::all_player::ACTIVITY_ID,
+                        counter,
+                        1,
+                    )?;
+                } else {
+                    worker.append_player_result(uid, now, OP_FINISH_STORY_STAGE, staged)?;
+                }
+                Ok(reply)
+            },
+        )
     }
 
     /// 模块 #9：/reslock/*（准备态通过后才记 WAL 和搬动物品；WAL op=96）。
@@ -3260,28 +3268,25 @@ impl ShardWorker {
         self.commit_user_request_checked(uid, now, OP_ADDON_STORY_UNLOCK, |p, package| p.addon_story_unlock_response(now, char_id, story_id, package))
     }
 
-    /// 模块 #8：/quest/getMainlineCache（准备成功并写 WAL 后清空主线奖励缓存；WAL op=93）。
     fn get_mainline_cache(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_GET_MAINLINE_CACHE, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_GET_MAINLINE_CACHE, |player, package| {
             player.get_mainline_cache_response(now, package)
         })
     }
 
-    /// 模块 #8：/quest/getCowLevelReward（准备成功并写 WAL 后发牛关奖励；WAL op=94）。
     fn get_cow_level_reward(&mut self, uid: &str, now: i64, stage_id: &str) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_GET_COW_LEVEL_REWARD, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_GET_COW_LEVEL_REWARD, |player, package| {
             player.get_cow_level_reward_response(now, stage_id, package)
         })
     }
 
-    /// 模块 #8：/quest/getMainlineRecordRewards（准备成功并写 WAL 后发节点奖励；WAL op=95）。
     fn get_mainline_record_rewards(
         &mut self,
         uid: &str,
         now: i64,
         stage_ids: &[String],
     ) -> ShardResult {
-        self.commit_quest_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_GET_MAINLINE_RECORD_REWARDS,

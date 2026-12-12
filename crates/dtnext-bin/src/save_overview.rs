@@ -239,6 +239,16 @@ fn replay_list(dungeon: &Value, ext: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn stage_progress(dungeon: &Value, ext: &Value, id: &str) -> Value {
+    let stage = &dungeon["stages"][id];
+    json!({
+        "stageId": id, "state": stage["state"].as_i64(),
+        "starts": stage["startTimes"].as_i64(), "clears": stage["completeTimes"].as_i64(),
+        "replayFlag": stage["hasBattleReplay"].as_i64(),
+        "replayAvailable": saved_replay(dungeon, ext, id).is_some(),
+    })
+}
+
 fn overview_snapshot(
     path: &Path,
     uid: &str,
@@ -272,33 +282,60 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     let troop = partition(&rows, "troop")?;
     let inventory = partition(&rows, "inventory")?;
     let mut overview = project(&status, &troop, &inventory, "snapshot", uid, json!(seq));
+    let mut progress = json!({
+        "registerTs": status["registerTs"].as_i64(),
+        "lastRefreshTs": status["lastRefreshTs"].as_i64(),
+        "named": status["nickName"].as_str().map(|name| !name.is_empty()),
+        "stages": null, "claimedMissions": null,
+    });
+    let mut solo_runs = Value::Null;
     if history_available {
-        let history = partition(&rows, "dnExt")?;
+        let mut history = partition(&rows, "dnExt")?;
         overview["drawHistory"] = history
             .pointer("/gacha/localDrawHistory")
             .filter(|value| value.is_array())
             .cloned()
             .unwrap_or_else(|| json!([]));
-        overview["replays"] = json!(replay_list(&partition(&rows, "dungeon")?, &history));
+        let dungeon = partition(&rows, "dungeon")?;
+        overview["replays"] = json!(replay_list(&dungeon, &history));
+        progress["onboardingPhase"] = json!(history.pointer("/onboarding/phase").and_then(Value::as_i64));
+        progress["stages"] = json!(["main_00-01", "tr_01", "main_00-02", "main_01-07"]
+            .map(|id| stage_progress(&dungeon, &history, id)));
+        if let Some(runs) = history.pointer_mut("/autochess/runs") {
+            solo_runs = runs.take();
+        }
     } else {
         overview["drawHistory"] = Value::Null;
         overview["replays"] = Value::Null;
     }
     overview["shopStatus"] = json!(partition(&rows, "shop")?.as_object());
-    if let Ok(Some((_, rogue))) = dtnext_store::read_player_snapshot(path, uid, &["rlv2"]) {
-        if let Ok(rogue) = partition(&rogue, "rlv2") {
-            overview["rogue"] = dtnext_rules::rlv2::inspection::project(&rogue["current"]);
+    // 单独限量读取可选大分区。快照已切换时不能把两次进度拼成同一份概览。
+    let optional = |key: &str| {
+        let (version, parts) = dtnext_store::read_player_snapshot(path, uid, &[key]).ok()??;
+        if version != seq {
+            return None;
+        }
+        partition(&parts, key).ok()
+    };
+    if let Some(mission) = optional("mission") {
+        if let Some(buckets) = mission["missions"].as_object() {
+            progress["claimedMissions"] = Value::Object(buckets.iter().filter_map(|(key, rows)| {
+                let claimed = rows.as_object()?.values().filter(|row| {
+                    row["state"] == dtnext_rules::mission::MISSION_STATE_CLAIMED
+                }).count();
+                Some((key.clone(), json!(claimed)))
+            }).collect());
         }
     }
-    if let Ok(Some((_, parts))) = dtnext_store::read_player_snapshot(path, uid, &["autochessPerm"]) {
-        if let Ok(root) = partition(&parts, "autochessPerm") {
-            overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(&root, None, 0, false);
-        }
+    overview["progress"] = progress;
+    if let Some(rogue) = optional("rlv2") {
+        overview["rogue"] = dtnext_rules::rlv2::inspection::project(&rogue["current"]);
     }
-    if let Ok(Some((_, building))) = dtnext_store::read_player_snapshot(path, uid, &["building"]) {
-        if let Ok(building) = partition(&building, "building") {
-            overview["building"] = dtnext_rules::base_inspection::project(&building, None);
-        }
+    if let Some(root) = optional("autochessPerm") {
+        overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(&root, None, 0, &solo_runs, None);
+    }
+    if let Some(building) = optional("building") {
+        overview["building"] = dtnext_rules::base_inspection::project(&building, None);
     }
     println!("{overview}");
     Ok(())
@@ -320,7 +357,9 @@ pub fn print_maxed_template(path: &Path) -> Result<()> {
     overview["shopStatus"] = json!(seed["shop"].as_object());
     overview["rogue"] = dtnext_rules::rlv2::inspection::project(&seed["rlv2"]["current"]);
     overview["building"] = dtnext_rules::base_inspection::project(&seed["building"], None);
-    overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(&seed["autochessPerm"], None, 0, false);
+    overview["stronghold"] = dtnext_rules::autochess::save_inspection::view(
+        &seed["autochessPerm"], None, 0, &Value::Null, Some(false),
+    );
     println!("{overview}");
     Ok(())
 }

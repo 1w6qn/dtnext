@@ -188,6 +188,8 @@ shard.execute(uid, now, update.bind(command)).await
 - 钱包、顶层库存与待结算战斗数据在库内采用各自的版本化投影；其他分区也有明确的行版本。客户端全量、增量与人工 JSON 导入、导出仍走原有 JSON 边界，不能把磁盘行直接发给客户端。
 - 玩家写操作在候选态执行。应用 WAL 使用 `DTL3` 帧和版本化结果：首次物化的玩家先记录初始化快照，其后记录变更分区。恢复只应用快照和分区结果，不调用当前规则、不重抽随机数、不查询当前内容包，也不从当前种子补旧局。旧帧与未知版本不进入恢复。普通追加和强制落盘保持各提交入口指定的耐久级别。
 - 从检查点验证连续序号及完整帧校验，按玩家惰性恢复。快照按脏分区写入，同批覆盖序号落盘后才回收已覆盖的日志；未覆盖部分和原始坏日志均不当作成功。见 [应用帧](../crates/dtnext-store/src/wal.rs)、[分片快照](../crates/dtnext-shard/src/storage.rs)、[结果编解码](../crates/dtnext-shard/src/partition_wal.rs)。
+- 写入前检查完整结果帧的 JSON 嵌套深度。启动预检顺序读取并校验每一帧，取得状态库检查点后建立待恢复索引。物化时按玩家基线解码尾部结果，遇到缺失的初始快照或非法分区即丢弃整份候选态，并保留待恢复记录。
+- 正常关停会等待全部分片退出。最终快照失败时仍尝试同步并关闭 WAL，任一分片失败都会使进程以非零状态退出。未配置 `log_dir` 时可以在内存中建档、刷新周期和进行普通作战，退出后进度不保留。跨玩家收据仍需持久化。
 - 邮件领取和付款发货可在所属分片库内一次提交玩家变更与业务收据。跨分片交换和联机结算使用各自的提交决定或待发送队列，参与方按身份独立提交并防重；不宣称跨玩家的数据库事务。断线重连不能代替持久化收据。见 [邮件](../crates/dtnext-shard/src/mail.rs)、[订单](../crates/dtnext-shard/src/pay.rs)、[交换提交](../crates/dtnext-shard/src/arkhub/exchange.rs) 和 [多人待发送队列](../crates/dtnext-match/src/outbox.rs)。
 
 战斗的共用部分按职责集中：[战报解析与统计投影](../crates/dtnext-rules/src/combat/battle/report.rs) 归规则层，[普通关卡事务](../crates/dtnext-shard/src/quest_battle.rs) 和 [战役、密录、回放及训练接线](../crates/dtnext-shard/src/combat.rs) 归分片，[战斗请求辅助](../crates/dtnext-net/src/server/handlers/battle_support.rs) 归接入层。共用解析和回包不合并各玩法的开战条件、失败返还、奖励或重放记录。
@@ -242,6 +244,10 @@ PC 2.7.71/2.7.91 的败北保护由战前 `battle.isFailProtect` 提示，触发
 
 普通主线、支线与资源关的三星结算可用 `stage_drop_patterns_path` 指向 [企鹅物流国服逐局模式快照](https://penguin-stats.cn/PenguinStats/api/v2/result/pattern?server=CN&showAllPatterns=true)（数据来源：Penguin Statistics，CC BY-NC 4.0）。按开战时间选择样本窗，以每个模式的出现次数抽取整套材料数量，不把 API 未覆盖的概率重新摊到已上报的掉落。样本不足、过期、未覆盖或与当前内容包不匹配的部分仍走旧估算；非三星、活动特装掉落及首通规则不变。发放结果写入 WAL，重放不读取快照。资源文件不随仓库分发。
 
+离线用 `dtnext --inspect-stage-drops <逐局快照> --package <内容包目录> --drop-stage main_00-01,main_01-07 --frozen-time <业务时间秒>` 核对。按时间窗统计可用次数 `usable`、未上报次数 `uncovered` 和无法匹配次数 `incompatible`，三者之和等于 `samples`。`failures` 按原因和物品列出不匹配次数。`items` 分别统计上报模式与可用模式中的命中局数和物品总件数。同一局的多行同类物品合为一次命中。未上报部分未知，不能把覆盖比例解释为物品掉率。成功提交后，`stage drop coverage` 日志记录实际抽样和回退次数，另分未配置及无可用窗口。
+
+干员养成、基建设施和专精的同一批材料按实际扣款位置合计后校验。龙门币合并检查钱包余额，其他材料按库存物品 ID 合并。重复费用溢出或余额不足时不提交，成功扣款沿用原有任务计数。
+
 好友确认申请时分别读取双方的 `gamedata_const.BaseMaxFriendNum` 与当前会客室相位的 `building_data.MeetingData.Phases[].FriendSlotInc`；任一方满员会保留申请。未建会客室只用基础上限。见[国服扩容公告](https://ak.hypergryph.com/news/8571)。
 
 可选时装回顾展目录配置在 `SkinGoodList.json`。 `gachaGoodList` 各行沿用原生展示字段，需明确 `currencyUnit=DIAMOND_SHD`、价格、开售与结束时间、限购次数、`gachaItemInfo.skins` 和按时装 ID 的正整数 `weights`；权重不发给客户端。仅从尚未拥有的池内抽取，全有时改发不失效的回顾入场券。 `reviewVoucherPeriods` 为 `[{startTs, skinIds, description}]`，使用最近已生效的一期校验指定凭证实例与白名单。未配置不出售，也不从普通服装目录推测兑换资格。见[官方回顾展规则](https://ak.hypergryph.com/news/5101.html)。
@@ -260,7 +266,7 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 `/sandboxPerm/sandboxV2/*` 按 PC 2.7.91 客户端声明和 2024 年 5 月国服抓包接入。主地图的区块、连接及开局配置取自同期抓包。素材、关卡、配方、成长条件、陌域和险途配置读取 `sandbox_perm_table`。世界规则推进决断、生息日、季节、量定、事件及任务，经营规则处理驻扎地、工坊、厨房和补给，战斗规则负责出击凭证、敌袭、陌域、战争浪潮、险途和环廊竞赛。 [沙洲遗闻](https://prts.wiki/w/沙洲遗闻) · [陌域](https://prts.wiki/w/沙洲遗闻/陌域) · [环廊源石虫庆典](https://prts.wiki/w/沙洲遗闻/环廊源石虫庆典?oldid=431193)
 
-`sandboxPerm.template.SANDBOX_V2` 保存客户端可见的主题进度，`summary` 镜像生息日、季节和险途状态。`dnExt.sandboxV2` 保存读档快照、战斗凭证及竞赛记录。量定、陌域及奖励档发放的繁荣点数存入 `tshop`，模板商店根据在售档期的 `maxPrice`、历史购买和余额限制新增点数。分片在候选状态完成校验、规则、奖励和 delta 编码，使用 `OP_USER_COMMIT_V2` 记录实际变更分区后发布结果。恢复直接应用已记录的分区，保留当时的随机结果、取数版本和业务时间。 [规则入口](../crates/dtnext-rules/src/game_modes/sandbox_v2.rs)
+`sandboxPerm.template.SANDBOX_V2` 保存客户端可见的主题进度，`summary` 镜像生息日、季节和险途状态。`dnExt.sandboxV2` 保存读档快照、战斗凭证及竞赛记录。量定、陌域及奖励档发放的繁荣点数存入 `tshop`，模板商店根据在售档期的 `maxPrice`、历史购买和余额限制新增点数。分片在候选状态完成校验、规则、奖励和 delta 编码，使用 `DTL3` 记录实际变更分区后发布结果。恢复直接应用已记录的分区，保留当时的随机结果、取数版本和业务时间。 [规则入口](../crates/dtnext-rules/src/game_modes/sandbox_v2.rs)
 
 三幕主线通过任务、关隘、指定首领与剧情敌袭推进，后段条件依据国服内容包和剧情链核对。读档同时恢复剧情校验记录和敌袭触发标记。第 25、60、100 日的固定敌袭、集结回补和流寇、窃贼条件按敌袭记录实现，常规敌袭的周期、随机起点与稀有掉落仍缺少同期回包。 [剧情链](https://prts.wiki/w/沙洲遗闻/剧情链) · [敌袭记录](https://prts.wiki/w/沙洲遗闻/敌袭记录)
 
@@ -272,7 +278,7 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 
 `/sandboxPerm/sandboxV3/*` 按 PC 客户端声明接入。主题存档关卡、模式、难度、区块邻接、商品、科技、配方和奖励取自 `sandbox_perm_table`。普通关卡沿固定区块开局，待开发区按可重放的随机序列从区块池拼图。外勤依次经过倾向选择、招募、建设、跨天日报、派遣和休整，达成总目标、未过当日指标或用完天数时进入局终结算。基地经营与外勤分开存储，建设元件、建设装置和统筹点数由结算写入主题存档，采购平台验收单写入 `tshop` 并沿用档期上限。计分和资源换算以 2026 年 5 月上线的规则及当前内容包为准。 [重启锚点](https://prts.wiki/w/重启锚点?oldid=444288) · [后勤部](https://prts.wiki/w/重启锚点/后勤部) · [餐食](https://prts.wiki/w/重启锚点/餐食?oldid=428070)
 
-`sandboxPerm.template.SANDBOX_V3` 保存客户端投影，`summary` 镜像基地等级和在局状态。`dnExt.sandboxV3` 保存建设序号、当日战斗凭证、结算回执及按难度累计的领袖击杀。分片在同一候选状态应用消耗、发奖、勋章进度和 delta，使用 `OP_USER_COMMIT_V2` 记录实际变更分区。复登重开同一建设日复用战斗凭证，重复结算沿用已持久化的回执。 [规则入口](../crates/dtnext-rules/src/game_modes/sandbox_v3.rs)
+`sandboxPerm.template.SANDBOX_V3` 保存客户端投影，`summary` 镜像基地等级和在局状态。`dnExt.sandboxV3` 保存建设序号、当日战斗凭证、结算回执及按难度累计的领袖击杀。分片在同一候选状态应用消耗、发奖、勋章进度和 delta，使用 `DTL3` 记录实际变更分区。复登重开同一建设日复用战斗凭证，重复结算沿用已持久化的回执。 [规则入口](../crates/dtnext-rules/src/game_modes/sandbox_v3.rs)
 
 基地布局以玩家手动摆放的建筑和已清理残骸保存。建造和升级按官方蓝图的地块范围、占地朝向、通道与交叉枢纽重算。补给车轨道需从出发站连到终点，渠道兼作道路。设施、动物和布局分别计分，能源按实际占地判定增幅范围，供给站、兽栏和农田的加成在下一次外勤开局时计入。待开发区结算将每个建设日取得的幸运掉落兑换为景观建筑。 [官方蓝图](https://ak.hypergryph.com/ra/relaunchanchor) · [后勤部](https://prts.wiki/w/重启锚点/后勤部) · [信息记录中心](https://prts.wiki/w/重启锚点/信息记录中心?oldid=441624)
 

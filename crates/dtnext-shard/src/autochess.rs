@@ -32,10 +32,9 @@ impl ShardWorker {
         let persistent = self.store.is_some();
         let player = &mut self.player_mut(uid).map_err(|_| SaveError::Unavailable)?.player;
         let root = player.get(&["autochessPerm"]).unwrap_or_default();
-        let busy = co_op || root["seasons"].as_object().into_iter().flat_map(|rows| rows.keys())
-                .any(|id| save_inspection::run_in_progress(player, id));
+        let runs = player.get(&["dnExt", "autochess", "runs"]).unwrap_or_default();
         let Some(edit) = edit else {
-            let mut view = save_inspection::view(&root, data.as_deref(), now, busy);
+            let mut view = save_inspection::view(&root, data.as_deref(), now, &runs, Some(co_op));
             view["persistent"] = json!(persistent);
             view["uid"] = json!(uid);
             return Ok(view);
@@ -52,7 +51,7 @@ impl ShardWorker {
         {
             return Err(SaveError::Invalid);
         }
-        if busy { return Err(SaveError::Busy); }
+        if co_op || save_inspection::has_solo_run(&root, &runs) { return Err(SaveError::Busy); }
         let mut applied = false;
         self.commit_user_request_checked(uid, now, persist::OP_OPERATOR_STRONGHOLD_SAVE, |staged, _| {
             applied = save_inspection::set_value(&mut staged.player, &data, now,
@@ -64,7 +63,7 @@ impl ShardWorker {
             old=edit.expected, new=edit.value, "local operator edited Stronghold save");
         let player = &mut self.player_mut(uid).map_err(|_| SaveError::Unavailable)?.player;
         let root = player.get(&["autochessPerm"]).unwrap_or_default();
-        let mut view = save_inspection::view(&root, Some(&data), now, false);
+        let mut view = save_inspection::view(&root, Some(&data), now, &runs, Some(co_op));
         view["persistent"] = json!(true);
         view["uid"] = json!(uid);
         view["saved"] = json!(true);
@@ -285,8 +284,13 @@ impl ShardWorker {
         };
         let mut settled = None;
         use dtnext_store::wal::AppendDurability;
-        // 房间库确认席位后会删除结算来源，玩家回执必须先同步落盘。
-        let durability = if action == "createTeam" || (action == "settleGame" && rooms.is_some()) {
+        // 暂离回执会让客户端立即退场。续局、终止和结算也须在回执前固定，
+        // 包括未配置联合房间库的单人服务。普通局内操作仍沿用批量刷写。
+        let checkpoint = !legacy && (action == "quitGame"
+            || action == "socket" && matches!(args["command"].as_str(), Some("pause" | "resume" | "quit")));
+        let durability = if action == "createTeam" || checkpoint
+            || action == "settleGame" && (!legacy || rooms.is_some())
+        {
             AppendDurability::Sync
         } else {
             AppendDurability::Flush

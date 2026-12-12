@@ -7,7 +7,8 @@ use serde_json::Value;
 use simd_json::{Node, StaticNode, Tape};
 use std::{any::TypeId, cell::RefCell, collections::HashSet, io::Read};
 
-const DEPTH_LIMIT: usize = 127;
+/// JSON 解码器允许的最大容器嵌套层数，写入带外层对象的记录时也要计入包装层。
+pub const DEPTH_LIMIT: usize = 127;
 // Typed SIMD decoding also builds a Serde DOM to preserve strict visitor
 // semantics. Keep that intermediate limited to small DTOs; larger inputs
 // decode into the target directly, without scratch, tape or intermediate DOM.

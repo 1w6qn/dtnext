@@ -91,6 +91,15 @@ struct Args {
     /// 内容包目录（pkg/<content_hash>/），缺省读配置
     #[arg(long)]
     package: Option<String>,
+    /// 离线核对普通关三星掉落样本及回退占比。指定逐局模式 JSON 和 --drop-stage。
+    #[arg(long, requires_all = ["package", "drop_stage"], conflicts_with_all = [
+        "config", "listen", "seed_save", "launcher_stdin", "history_activity", "history_list",
+        "check_custom_content", "prepare_resources", "resource_release", "check_asset_distribution"
+    ])]
+    inspect_stage_drops: Option<std::path::PathBuf>,
+    /// 要核对的关卡 ID，可用逗号分隔。
+    #[arg(long, requires = "inspect_stage_drops", value_delimiter = ',')]
+    drop_stage: Vec<String>,
     /// 自定义内容 JSON，优先于主配置的 custom_content_path。
     #[arg(long, conflicts_with_all = ["history_list", "history_activity", "check_config", "prepare_resources", "check_asset_distribution"])]
     custom_content: Option<std::path::PathBuf>,
@@ -266,6 +275,19 @@ async fn run_server() -> anyhow::Result<()> {
         return Ok(());
     }
     let custom_content_path = args.custom_content.as_ref().or(cfg.custom_content_path.as_ref()).cloned();
+    if let Some(path) = &args.inspect_stage_drops {
+        let dir = args.package.as_deref().context("未指定内容包")?;
+        let package = resources::with_custom_content(resources::open_package(dir)?, custom_content_path.as_deref())?;
+        let bytes = std::fs::read(path).with_context(|| format!("读取 {}", path.display()))?;
+        let patterns = dtnext_rules::battle::drop_patterns::DropPatterns::from_json(&bytes)?;
+        let now = Clock::new(args.frozen_time).server_time_seconds();
+        let stages: Vec<_> = args.drop_stage.iter()
+            .map(|id| patterns.inspect(&package, id.trim(), now)).collect();
+        println!("{}", serde_json::json!({
+            "contentHash": package.content_hash, "businessTime": now, "stages": stages
+        }));
+        return Ok(());
+    }
     if args.check_custom_content {
         let dir = args.package.as_deref().context("--check-custom-content 需要 --package")?;
         let path = custom_content_path.as_deref()
@@ -739,13 +761,19 @@ async fn run_server() -> anyhow::Result<()> {
     }
     listener_tasks.shutdown().await;
     let shutdown = tokio::task::spawn_blocking(move || {
-        if let Some(join) = manage_thread {
-            let _ = join.join();
-        }
-        state.shutdown();
-    }).await.context("shard shutdown task failed");
+        let admin_panicked = manage_thread.is_some_and(|join| join.join().is_err());
+        state.shutdown()?;
+        anyhow::ensure!(!admin_panicked, "admin thread panicked");
+        Ok::<_, anyhow::Error>(())
+    }).await.context("shard shutdown task failed").and_then(|result| result);
+    if let Err(error) = shutdown {
+        return match http_result {
+            Ok(()) => Err(error),
+            Err(http) => Err(error.context(format!("HTTP server also failed: {http:#}"))),
+        };
+    }
     tracing::info!("dtnext stopped");
-    http_result.and(shutdown)
+    http_result
     }.await;
     match runtime_result {
         Err(error) if _logging.is_some() => {

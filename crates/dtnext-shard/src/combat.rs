@@ -285,7 +285,7 @@ impl ShardWorker {
         battle_id: &str,
         battle_replay: &str,
     ) -> ShardResult {
-        self.commit_quest_request(uid, now, OP_QUEST_SAVE_REPLAY, |player, _| {
+        self.commit_user_request_checked(uid, now, OP_QUEST_SAVE_REPLAY, |player, _| {
             let stage_id = dtnext_rules::quest_save_battle_replay(
                 &mut player.player,
                 battle_id,

@@ -41,19 +41,6 @@ where
     changed
 }
 
-/// 在各收据完成版本、分区及形状校验后，一次发布冻结的分区值。
-pub(super) fn apply_partitions(
-    state: &mut PlayerState,
-    parts: &Map<String, Value>,
-) -> anyhow::Result<()> {
-    let mut staged = state.fork();
-    for (key, value) in parts {
-        staged.restore_partition(key, value.clone())?;
-    }
-    *state = staged;
-    Ok(())
-}
-
 pub const OP_SYNC_DATA: u16 = 1;
 pub const OP_USE_ITEM: u16 = 2;
 // 3：旧基建同步，已退役，不再分配。
@@ -403,7 +390,6 @@ pub const OP_RLV2_REROLL_NODE: u16 = 261;
 pub const OP_SET_ASSIST_CHAR_LIST_V2: u16 = 262;
 /// /social/receiveSocialPoint 的分区提交标识；旧领取帧已退役。
 pub const OP_RECEIVE_SOCIAL_POINT_V2: u16 = 264;
-pub const OP_USER_COMMIT_V2: u16 = 265;
 pub const OP_RETRO_REFRESH: u16 = 266;
 pub const OP_SOCIAL_COMMIT: u16 = 267;
 pub const OP_RETRO_PASS_REWARD: u16 = 268;

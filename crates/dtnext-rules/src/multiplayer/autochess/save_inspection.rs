@@ -2,13 +2,44 @@
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
-use super::{AutoChessData, shop, simulation};
+use super::{AutoChessData, shop};
 use crate::RuleError;
 
 const ROOT: &str = "autochessPerm";
 pub const MAX_VALUE: i64 = i32::MAX as i64;
 
-pub fn view(root: &Value, data: Option<&AutoChessData>, now: i64, busy: bool) -> Value {
+pub fn has_solo_run(root: &Value, runs: &Value) -> bool {
+    root["seasons"].as_object().into_iter().flat_map(|rows| rows.keys())
+        .any(|id| runs.get(id).is_some())
+}
+
+fn solo_progress(run: &Value, activity: &str) -> Option<Value> {
+    if run["activityId"].as_str()? != activity {
+        return None;
+    }
+    // 联合局由房间库管理。玩家分区中的 team 可能只是导入或上次连接留下的引用。
+    let phase = run["phase"].as_str()?;
+    let resume = (phase == "paused").then(|| {
+        if run["soloBattleStart"].is_object() {
+            "battle"
+        } else {
+            run["pausedPreparationPhase"].as_str().unwrap_or("preparation")
+        }
+    });
+    Some(json!({
+        "version": run["versionId"].as_str()?,
+        "mode": run["modeId"].as_str()?,
+        "phase": phase,
+        "resumePhase": resume,
+        "round": run["round"].as_u64(),
+        "hp": run["hp"].as_i64(),
+        "coin": run["economy"]["coin"].as_i64(),
+    }))
+}
+
+pub fn view(
+    root: &Value, data: Option<&AutoChessData>, now: i64, runs: &Value, room_active: Option<bool>,
+) -> Value {
     let active = data.and_then(|data| data.active_version(now));
     let seasons: Vec<_> = root["seasons"]
         .as_object()
@@ -52,6 +83,7 @@ pub fn view(root: &Value, data: Option<&AutoChessData>, now: i64, busy: bool) ->
                 })).collect();
             Some(json!({
                 "id": id, "version": version, "current": is_current,
+                "solo": runs.get(id).and_then(|run| solo_progress(run, id)),
                 "trophies": row["trophyNum"].as_i64(),
                 "earned": row["farmCoin"].as_i64(),
                 "balance": shop_id.and_then(|id| root["shop"]["seasonShop"][id]["coin"].as_i64()),
@@ -59,11 +91,9 @@ pub fn view(root: &Value, data: Option<&AutoChessData>, now: i64, busy: bool) ->
             }))
         })
         .collect();
-    json!({"seasons": seasons, "busy": busy})
-}
-
-pub fn run_in_progress(state: &mut PlayerState, activity: &str) -> bool {
-    simulation::has_run(state, activity)
+    // 离线快照没有联合房间库，不能从空队伍或空引用断言当前可编辑。
+    let busy = if has_solo_run(root, runs) { Some(true) } else { room_active };
+    json!({"seasons": seasons, "busy": busy, "roomActive": room_active})
 }
 
 /// Returns false for stale data or an unsupported field. Values are validated

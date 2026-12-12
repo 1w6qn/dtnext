@@ -19,13 +19,13 @@ pub(super) fn run_shard(
     settings: ShardSettings,
     opened: Option<ShardStore>,
     social_directory: Arc<SocialDirectory>,
-) {
+) -> anyhow::Result<()> {
     let poll_interval = Duration::from_millis((settings.snapshot_interval_ms / 2).clamp(50, 1_000));
     let waker = Waker::from(Arc::new(ShardThread(thread::current())));
     let mut worker = ShardWorker::new(id, seed, resources, settings, opened, social_directory);
     worker.recover_arkhub_exchanges(id, shards);
     worker.recover_autochess_switches(shards);
-    let requested_shutdown = loop {
+    loop {
         let req = match recv_timeout(&mut rx, &waker, poll_interval) {
             Ok(req) => req,
             Err(RecvTimeoutError::Timeout) => {
@@ -36,24 +36,19 @@ pub(super) fn run_shard(
                 worker.maybe_snapshot();
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => break false,
+            Err(RecvTimeoutError::Disconnected) => return worker.close(),
         };
         match req {
             ShardMessage::Player(task) => task.run(&mut worker),
-            ShardMessage::Shutdown(reply) => {
-                worker.shutdown();
-                let _ = reply.send(());
-                break true;
-            }
+            ShardMessage::Shutdown => break,
         }
         // 玩家请求处理完再顺带处理少量控制命令：管理面有进展，但玩家热路径优先。
         drain_control(&mut worker, &mut ctx_rx, 2);
         worker.maybe_snapshot();
-    };
-    if !requested_shutdown {
-        worker.close();
     }
+    worker.shutdown()?;
     tracing::info!(shard = id, "shard runtime stopped");
+    Ok(())
 }
 
 /// 处理一批管理面控制命令（最多 max 条）。

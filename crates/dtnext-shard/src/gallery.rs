@@ -102,12 +102,10 @@ impl ShardWorker {
         let bytes =
             serde_json::to_vec(&result).map_err(|error| ShardError::internal(error.to_string()))?;
         if !partitions.is_empty() {
-            let payload = serde_json::to_vec(&json!({"galleryVersion":1,"partitions":partitions}))
-                .map_err(|error| ShardError::internal(error.to_string()))?;
             self.store
                 .as_mut()
                 .ok_or_else(|| ShardError::unavailable("形艺特辑写入需要持久化日志"))?
-                .append_checked(now, uid, persist::OP_GALLERY_COMMIT, &payload)
+                .append_checked(now, uid, persist::OP_GALLERY_COMMIT, partitions)
                 .map_err(anyhow_to_shard)?;
         }
         let current = self.players.get_mut(uid).expect("gallery player prepared");
