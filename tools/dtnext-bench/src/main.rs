@@ -341,6 +341,41 @@ impl PhaseRequests {
     }
 }
 
+const LATENCY_BATCH_SIZE: usize = 64;
+
+// 每个连接仅暂存固定数量的原始样本，避免按连接复制整组直方图。
+struct LatencyBatch<'a> {
+    histograms: &'a Mutex<Vec<Histogram<u64>>>,
+    samples: Vec<(usize, u64)>,
+}
+
+impl LatencyBatch<'_> {
+    fn record(&mut self, op: usize, micros: u64) {
+        self.samples.push((op, micros));
+        if self.samples.len() == LATENCY_BATCH_SIZE {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.samples.is_empty() {
+            return;
+        }
+        let samples = self.samples.drain(..);
+        if let Ok(mut histograms) = self.histograms.lock() {
+            for (op, micros) in samples {
+                let _ = histograms[op].record(micros);
+            }
+        }
+    }
+}
+
+impl Drop for LatencyBatch<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 async fn run_phase(
     args: &Args,
     client: &BenchClient,
@@ -390,6 +425,10 @@ async fn run_phase(
         let uid_prefix = args.uid_prefix.clone();
         let secret = secret.clone();
         tasks.push(tokio::spawn(async move {
+            let mut latency = LatencyBatch {
+                histograms: &hist,
+                samples: Vec::with_capacity(if record { LATENCY_BATCH_SIZE } else { 0 }),
+            };
             while let Some((seq, slot)) = requests.next().await {
                 let op_idx = schedule[(seq as usize) % schedule.len()];
                 let op = &ops[op_idx];
@@ -412,9 +451,7 @@ async fn run_phase(
                             if record {
                                 let begin = if requests.next_slot.is_some() { slot } else { started };
                                 let micros = begin.elapsed().as_micros().max(1) as u64;
-                                if let Ok(mut guard) = hist.lock() {
-                                    let _ = guard[op_idx].record(micros);
-                                }
+                                latency.record(op_idx, micros);
                             }
                         } else {
                             failed[op_idx].fetch_add(1, Ordering::Relaxed);

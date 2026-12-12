@@ -97,35 +97,34 @@ pub(crate) fn build_from_bundles(
     let mut entries: Vec<(&'static str, Best)> = best.into_iter().collect();
     entries.sort_by_key(|(table, _)| *table);
 
-    let mut written: Vec<PackageTable> = Vec::new();
+    let mut written = Vec::with_capacity(entries.len());
     let mut hasher_all = Sha256::new();
-    let mut pending: Vec<(String, String, Vec<u8>)> = Vec::new();
-    for (table, best) in entries {
+    let mut pending = Vec::with_capacity(entries.len());
+    for (table, mut best) in entries {
         if best.script.len() <= 128 {
             dtnext_log::diagnostic!("{table}: too short ({} B), skipped", best.script.len());
             continue;
         }
-        let payload = &best.script[128..];
-        let (decode, bytes) = if validate_fbo(payload).is_ok() {
-            ("fbo", payload.to_vec())
-        } else if let Ok(json) = aes_decrypt_json(payload) {
-            ("aes-json", json)
+        let payload = &mut best.script[128..];
+        let (decode, ext, range) = if validate_fbo(payload).is_ok() {
+            ("fbo", "fbo", 128..best.script.len())
+        } else if let Ok(plain) = aes_decrypt_json(payload) {
+            // JSON 明文位于签名头和 IV 之后，不包含末尾填充。
+            let start = 128 + 16;
+            ("aes-json", "json", start..start + plain.len())
         } else {
             dtnext_log::diagnostic!("{table}: unsupported payload ({} B)", payload.len());
             continue;
         };
-        let mut hasher = Sha256::new();
-        hasher.update(&bytes);
-        let payload_sha256 = hex::encode(&hasher.finalize());
+        let payload_sha256 = hex::encode(&Sha256::digest(&best.script[range.clone()]));
         hasher_all.update(table.as_bytes());
         hasher_all.update(b":");
         hasher_all.update(decode.as_bytes());
         hasher_all.update(b":");
         hasher_all.update(payload_sha256.as_bytes());
         hasher_all.update(b"\n");
-        let ext = if decode == "fbo" { "fbo" } else { "json" };
-        let payload_bytes = bytes.len();
-        pending.push((table.to_string(), ext.to_string(), bytes));
+        let payload_bytes = range.len();
+        pending.push((best.script, range));
         written.push(PackageTable {
             name: table.to_string(),
             raw_name: Some(best.raw_name),
@@ -142,8 +141,8 @@ pub(crate) fn build_from_bundles(
     let content_hash = hex::encode(&hasher_all.finalize());
     let pkg_dir = output.join("pkg").join(&content_hash);
     fs::create_dir_all(pkg_dir.join("tables"))?;
-    for (table, ext, bytes) in &pending {
-        fs::write(pkg_dir.join("tables").join(format!("{table}.{ext}")), bytes)?;
+    for (table, (script, range)) in written.iter().zip(pending) {
+        fs::write(pkg_dir.join(&table.file), &script[range])?;
     }
 
     let manifest = PackageManifest {
@@ -184,7 +183,7 @@ pub(crate) fn build_from_bundles(
 }
 
 /// AES-128-CBC 解密 AES 表载荷（payload 已去掉 128B 签名头）。
-fn aes_decrypt_json(payload: &[u8]) -> Result<Vec<u8>> {
+fn aes_decrypt_json(payload: &mut [u8]) -> Result<&[u8]> {
     use aes::Aes128;
     use cbc::cipher::block_padding::Pkcs7;
     use cbc::cipher::{BlockDecryptMut, KeyIvInit};
@@ -198,16 +197,15 @@ fn aes_decrypt_json(payload: &[u8]) -> Result<Vec<u8>> {
         iv[i] = payload[i] ^ CRYPT_MASK[16 + i];
     }
     let key = &CRYPT_MASK[..16];
-    let mut buf = payload[16..].to_vec();
+    let buf = &mut payload[16..];
     if buf.len() % 16 != 0 {
         bail!("aes ciphertext not block aligned: {}", buf.len());
     }
     let plain = Decryptor::<Aes128>::new_from_slices(key, &iv)
         .map_err(|e| anyhow::anyhow!("aes key/iv invalid: {e}"))?
-        .decrypt_padded_mut::<Pkcs7>(&mut buf)
+        .decrypt_padded_mut::<Pkcs7>(buf)
         .map_err(|e| anyhow::anyhow!("aes decrypt failed: {e}"))?;
-    let bytes = plain.to_vec();
-    dtnext_json::from_slice::<serde_json::Value>(&bytes)
+    dtnext_json::from_slice::<serde_json::Value>(plain)
         .context("aes plaintext is not valid json")?;
-    Ok(bytes)
+    Ok(plain)
 }

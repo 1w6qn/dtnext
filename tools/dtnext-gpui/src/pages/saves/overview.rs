@@ -214,9 +214,8 @@ impl Library {
 
 #[derive(Default)]
 struct ListCache {
-    indexed: bool,
-    items: Vec<SearchText>,
-    operators: Vec<SearchText>,
+    items: Option<ItemIndex>,
+    operators: Option<Vec<SearchText>>,
     item_selection: Option<((String, Option<&'static str>), Rc<ItemSelection>)>,
     operator_selection: Option<(OperatorFilter, Rc<OperatorSelection>)>,
 }
@@ -236,9 +235,14 @@ impl SearchText {
     }
 }
 
+struct ItemIndex {
+    entries: Vec<(SearchText, &'static str)>,
+    kinds: Rc<[&'static str]>,
+}
+
 struct ItemSelection {
     indices: Vec<usize>,
-    kinds: Vec<&'static str>,
+    kinds: Rc<[&'static str]>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -258,39 +262,33 @@ struct OperatorSelection {
 }
 
 impl Library {
-    fn prepare_search(&self, overview: &Overview, cache: &mut ListCache) {
-        if cache.indexed { return; }
-        cache.items = overview.items.as_deref().unwrap_or_default().iter()
-            .map(|i| SearchText::new(&i.id, label(&self.catalog.items, &i.id))).collect();
-        cache.operators = overview.operators.iter()
-            .map(|op| SearchText::new(&op.id, label(&self.catalog.operators, &op.id))).collect();
-        cache.indexed = true;
-    }
-
     fn selected_items(&self, overview: &Overview, query: String) -> Rc<ItemSelection> {
         let mut cache = self.list_cache.borrow_mut();
-        self.prepare_search(overview, &mut cache);
         let key = (query, self.item_kind);
         if let Some((previous, selection)) = &cache.item_selection {
             if previous == &key { return selection.clone(); }
         }
         let words: Vec<_> = key.0.split_whitespace().collect();
-        let items = overview.items.as_deref().unwrap_or_default();
-        let indices = items.iter().enumerate().filter_map(|(index, item)| {
-            (self.item_kind.is_none_or(|kind|
-                kind == item_kind(label(&self.catalog.item_types, &item.id)))
-                && cache.items[index].matches(&words)).then_some(index)
+        let items = cache.items.get_or_insert_with(|| {
+            let mut kinds = std::collections::BTreeSet::new();
+            let entries = overview.items.as_deref().unwrap_or_default().iter().map(|item| {
+                let kind = item_kind(label(&self.catalog.item_types, &item.id));
+                kinds.insert(kind);
+                (SearchText::new(&item.id, label(&self.catalog.items, &item.id)), kind)
+            }).collect();
+            ItemIndex { entries, kinds: kinds.into_iter().collect() }
+        });
+        let indices = items.entries.iter().enumerate().filter_map(|(index, (text, kind))| {
+            (self.item_kind.is_none_or(|selected| selected == *kind)
+                && text.matches(&words)).then_some(index)
         }).collect();
-        let kinds = items.iter().map(|item| item_kind(label(&self.catalog.item_types, &item.id)))
-            .collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        let selection = Rc::new(ItemSelection { indices, kinds });
+        let selection = Rc::new(ItemSelection { indices, kinds: items.kinds.clone() });
         cache.item_selection = Some((key, selection.clone()));
         selection
     }
 
     fn selected_operators(&self, overview: &Overview, query: String) -> Rc<OperatorSelection> {
         let mut cache = self.list_cache.borrow_mut();
-        self.prepare_search(overview, &mut cache);
         let key = OperatorFilter {
             query, phase: self.operator_phase, profession: self.profession.clone(),
             branch: self.branch.clone(), sort: self.sort, ascending: self.ascending,
@@ -298,6 +296,10 @@ impl Library {
         if let Some((previous, selection)) = &cache.operator_selection {
             if previous == &key { return selection.clone(); }
         }
+        let operators = cache.operators.get_or_insert_with(|| {
+            overview.operators.iter()
+                .map(|op| SearchText::new(&op.id, label(&self.catalog.operators, &op.id))).collect()
+        });
         let details = |op: &Operator| {
             op.current_tmpl.as_deref().and_then(|id| self.catalog.operator_details.get(id))
                 .or_else(|| self.catalog.operator_details.get(&op.id))
@@ -321,7 +323,7 @@ impl Library {
             (key.phase.is_none_or(|phase| op.phase == Some(phase))
                 && key.profession.as_deref().is_none_or(|kind| d.and_then(|d| d.profession.as_deref()) == Some(kind))
                 && key.branch.as_deref().is_none_or(|kind| d.and_then(|d| d.branch.as_deref()) == Some(kind))
-                && cache.operators[index].matches(&words)).then_some(index)
+                && operators[index].matches(&words)).then_some(index)
         }).collect();
         indices.sort_by(|a, b| {
             let (a, b) = (&overview.operators[*a], &overview.operators[*b]);
