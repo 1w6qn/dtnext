@@ -88,12 +88,27 @@ pub(crate) fn seed_stage_entries(
     package: &Package,
     now: i64,
 ) -> Result<(), RuleError> {
-    sidestory::seed_player_entries(
-        state,
-        package,
-        now,
-        ["act19side_st01", "act19side_ex01", "act19side_s01", "act19side_s02"],
-    )
+    for id in ["act19side_st01", "act19side_ex01", "act19side_s01", "act19side_s02"] {
+        if state.contains(&["dungeon", "stages", id]) {
+            continue;
+        }
+        // 未开启回溯或隐藏关时跳过战斗配置解析。表键与实际关卡不一致时仍以解析结果为准。
+        if !player_stage_open(state, package, id, now)
+            && [("stage_table", "Stages"), ("retro_table", "StageList")]
+                .into_iter()
+                .all(|(table, list)| {
+                    package.record(table, list, id)
+                        .and_then(|row| row.str("StageId"))
+                        .is_none_or(|actual| actual == id)
+                })
+        {
+            continue;
+        }
+        sidestory::seed_resolved_stage(state, id, |state| {
+            crate::battle::resolve_player_stage_at(state, package, id, now).map(|(stage, _)| stage)
+        })?;
+    }
+    Ok(())
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
