@@ -10,7 +10,7 @@ pub(in crate::activities) fn verified_basic<'a>(package: &'a Package, id: &str, 
     (name == kind && row.str("Id") == Some(id)).then_some(row)
 }
 
-fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
+pub(in crate::activities) fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
     package
         .root_record("activity_table", "clz_Torappu_ActivityTable")?
         .table("Activity")?
