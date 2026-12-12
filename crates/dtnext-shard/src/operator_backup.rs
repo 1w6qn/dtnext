@@ -73,7 +73,9 @@ impl ShardWorker {
             None => Vec::new(),
         };
         let action = match op {
-            BackupOperation::List => return Ok(json!({"entries": index, "limit": MAX_BACKUPS})),
+            BackupOperation::List => return Ok(json!({
+                "entries": index, "limit": MAX_BACKUPS, "currentPackageHash": package_hash
+            })),
             BackupOperation::Write(action) => action,
         };
         let make_live = |worker: &mut ShardWorker| -> Result<Vec<u8>, BackupError> {

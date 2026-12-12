@@ -1,4 +1,5 @@
 mod actions;
+mod slots;
 mod state;
 mod view;
 

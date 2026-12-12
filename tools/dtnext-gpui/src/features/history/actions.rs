@@ -15,8 +15,10 @@ use std::{
 };
 
 #[derive(Deserialize)]
-struct HistoryList {
-    activities: Vec<Activity>,
+pub(super) struct HistoryList {
+    #[serde(rename = "contentHash")]
+    pub(super) content_hash: String,
+    pub(super) activities: Vec<Activity>,
 }
 
 fn resolve_history_package(release: Result<PathBuf>) -> Result<PathBuf> {
@@ -54,7 +56,7 @@ fn catalog_command(repo: &Path, package: &Path) -> Result<Command> {
     Ok(cmd)
 }
 
-fn read_catalog(repo: &Path, package: &Path) -> Result<Vec<Activity>> {
+pub(super) fn read_catalog(repo: &Path, package: &Path) -> Result<HistoryList> {
     let out = catalog_command(repo, package)?
         .output()
         .context("无法启动活动目录读取工具")?;
@@ -68,7 +70,8 @@ fn read_catalog(repo: &Path, package: &Path) -> Result<Vec<Activity>> {
     }
     ensure!(out.stdout.len() <= 2 * 1024 * 1024, "活动目录超过读取上限");
     let report: HistoryList = dtnext_json::from_slice(&out.stdout).context("活动目录格式错误")?;
-    Ok(report.activities)
+    ensure!(backend::hex64(&report.content_hash), "活动目录缺少有效的内容包摘要");
+    Ok(report)
 }
 
 impl Desktop {
@@ -104,14 +107,19 @@ impl Desktop {
         let repo = self.repo.clone();
         let task = cx.background_executor().spawn(async move {
             let package = resolve_history_package(release)?;
-            read_catalog(&repo, &package)
+            let report = read_catalog(&repo, &package)?;
+            Ok::<_, anyhow::Error>(Catalog::Ready {
+                rows: report.activities,
+                package,
+                hash: report.content_hash,
+            })
         });
         cx.spawn(async move |weak, cx| {
             let result = task.await;
             let _ = weak.update(cx, |ui, cx| {
                 if ui.history.catalog_generation == generation {
                     ui.history.catalog = match result {
-                        Ok(rows) => Catalog::Ready(rows),
+                        Ok(catalog) => catalog,
                         Err(error) => Catalog::Failed(format!("{error:#}")),
                     };
                     cx.notify();
@@ -134,15 +142,28 @@ impl Desktop {
     }
 
     fn history_selection(&self, cx: &App) -> Result<HistorySelection> {
+        let (package, content_hash, expected_clock, slot, root) =
+            if let Some(saved) = self.history.restored_slot() {
+                let package = saved.package.as_ref().context("未找到原内容包")?;
+                let time = saved.time.as_ref().map_err(|reason| anyhow::anyhow!("{reason}"))?;
+                (package.path.clone(), saved.hash.clone(), Some(*time), saved.name.clone(), saved.root.clone())
+            } else {
+                let Catalog::Ready { package, hash, .. } = &self.history.catalog else {
+                    anyhow::bail!("请先读取活动目录");
+                };
+                (package.clone(), hash.clone(), None, self.value(Field::HistorySlot, cx), self.history_root(self.history.standalone)?)
+            };
         Ok(HistorySelection {
-            package: resolve_history_package(self.release().map(|release| release.package.clone()))?,
+            package,
+            content_hash,
+            expected_clock,
             activity: self
                 .history
                 .activity()
                 .context("请从目录选择活动期次")?
                 .id
                 .clone(),
-            slot: self.value(Field::HistorySlot, cx),
+            slot,
             day: if self.history.phase == Phase::Day {
                 let day: u32 = self
                     .value(Field::HistoryDay, cx)
@@ -154,7 +175,7 @@ impl Desktop {
                 String::new()
             },
             rewards: self.history.phase == Phase::Rewards,
-            standalone: self.history.standalone,
+            root,
         })
     }
 
@@ -168,7 +189,6 @@ impl Desktop {
             history_key(&selection.activity) && history_key(&selection.slot),
             "活动 ID 和槽名只能包含字母、数字、下划线和连字符（1–96 字符）"
         );
-        let saves = self.history_root(selection.standalone)?;
         let archive = launch_path("ASSETROOT")?
             .unwrap_or_else(|| self.repo.join("data/resource-cache/resource-history"));
         cmd.arg("--package")
@@ -178,13 +198,15 @@ impl Desktop {
                 &selection.activity,
                 "--history-slot",
                 &selection.slot,
+                "--history-content-hash",
+                &selection.content_hash,
                 "--history-assets",
                 "windows",
                 "--history-check",
                 "--history-cache-only",
             ])
             .arg("--history-root")
-            .arg(path_text(&saves))
+            .arg(path_text(&selection.root))
             .arg("--history-asset-root")
             .arg(path_text(&archive));
         if selection.rewards {
@@ -245,7 +267,7 @@ impl Desktop {
             .arg("-ServerExe")
             .arg(path_text(&history_server(&self.repo)?))
             .arg("-HistoryRoot")
-            .arg(path_text(&self.history_root(p.standalone)?));
+            .arg(path_text(&p.root));
             for (key, flag) in [
                 ("INSTALLSTATEPATH", "-InstallStatePath"),
                 ("ASSETROOT", "-AssetRoot"),

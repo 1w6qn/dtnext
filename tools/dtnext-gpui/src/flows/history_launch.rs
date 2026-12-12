@@ -9,11 +9,13 @@ use crate::{backend, history_key};
 #[derive(PartialEq, Eq)]
 pub(crate) struct HistorySelection {
     pub(crate) package: PathBuf,
+    pub(crate) root: PathBuf,
+    pub(crate) content_hash: String,
+    pub(crate) expected_clock: Option<i64>,
     pub(crate) activity: String,
     pub(crate) slot: String,
     pub(crate) day: String,
     pub(crate) rewards: bool,
-    pub(crate) standalone: bool,
 }
 
 pub(crate) struct Verification {
@@ -50,10 +52,16 @@ impl HistoryLaunchFlow {
         ensure!(history_key(version), "预览资源版本无效");
         let content_hash = report["contentHash"].as_str().filter(|hash| backend::hex64(hash))
             .context("缺少有效的历史内容包摘要")?;
+        ensure!(content_hash == selection.content_hash, "内容包已变化，请重新读取活动目录");
         let manifest_sha256 = report["assets"]["manifestSha256"].as_str()
             .filter(|hash| backend::hex64(hash)).context("缺少有效的历史资源清单摘要")?;
         let saved_time = Option::<i64>::deserialize(
             report.get("savedTime").context("缺少存档时间状态")?)?;
+        if let Some(expected) = selection.expected_clock {
+            ensure!(saved_time == Some(expected), "原存档已变化或不可用，请刷新存档列表");
+            ensure!(selection.rewards || !selection.day.is_empty() || time == expected,
+                "漫游时间与原存档不一致，请刷新存档列表");
+        }
         *self = Self::Ready {
             selection,
             verification: Verification {
@@ -75,10 +83,10 @@ impl HistoryLaunchFlow {
         }
     }
 
-    pub(crate) fn verified_slot(&self, slot: &str, standalone: bool) -> Option<&Verification> {
+    pub(crate) fn verified_slot(&self, slot: &str, root: &std::path::Path) -> Option<&Verification> {
         match self {
             Self::Ready { selection, verification }
-                if selection.slot == slot && selection.standalone == standalone => Some(verification),
+                if selection.slot == slot && selection.root == root => Some(verification),
             _ => None,
         }
     }

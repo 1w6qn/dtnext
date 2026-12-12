@@ -324,6 +324,7 @@ td { height: 48px; }
 td.number, th.number { text-align: right; white-space: nowrap; }
 .catalog-table td:first-child:not(.empty-cell), .backup-table td:first-child:not(.empty-cell) { min-width: 7em; overflow-wrap: anywhere; }
 .catalog-table td:nth-child(n+3), .backup-table td:nth-child(2), .backup-table td:nth-child(3) { white-space: nowrap; }
+.backup-table td code { display: block; max-width: 24em; min-width: 12em; overflow-wrap: anywhere; white-space: normal; }
 .empty-cell { padding: 34px 12px; color: var(--muted); text-align: center; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }

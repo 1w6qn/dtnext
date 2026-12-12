@@ -4,6 +4,8 @@ use chrono::{DateTime, Datelike, FixedOffset};
 use gpui::{Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde::Deserialize;
+use super::slots::SavedSlots;
+
 pub(crate) struct HistoryPage {
     pub(super) catalog: Catalog,
     pub(super) catalog_generation: u64,
@@ -12,6 +14,7 @@ pub(crate) struct HistoryPage {
     pub(super) edition: Option<bool>,
     pub(super) year: Option<i32>,
     pub(super) selected: Option<usize>,
+    pub(super) saved: Option<SavedSlots>,
     pub(crate) search: Entity<InputState>,
     pub(crate) slot: Entity<InputState>,
     pub(crate) day: Entity<InputState>,
@@ -25,14 +28,14 @@ pub(crate) struct HistoryPage {
 pub(super) enum Catalog {
     Idle,
     Loading,
-    Ready(Vec<Activity>),
+    Ready { rows: Vec<Activity>, package: std::path::PathBuf, hash: String },
     Failed(String),
 }
 
 impl Catalog {
     pub(super) fn rows(&self) -> Option<&[Activity]> {
         match self {
-            Self::Ready(rows) => Some(rows),
+            Self::Ready { rows, .. } => Some(rows),
             _ => None,
         }
     }
@@ -169,6 +172,7 @@ impl HistoryPage {
             edition: None,
             year: None,
             selected: None,
+            saved: None,
             search: input(window, cx, "搜索活动名称或 ID", String::new()),
             slot: input(window, cx, "存档槽名", "default".into()),
             day: input(window, cx, "1–366", "1".into()),
@@ -204,6 +208,7 @@ impl HistoryPage {
         self.edition = None;
         self.year = None;
         self.selected = None;
+        self.saved = None;
         self.flow.clear();
     }
 
@@ -233,6 +238,7 @@ impl HistoryPage {
             .and_then(|rows| rows.iter().position(|row| row.id == id))
             .with_context(|| format!("当前目录没有活动 {id}"))?;
         self.selected = Some(index);
+        self.saved = None;
         self.phase = Phase::Resume;
         self.advanced = false;
         self.flow.clear();
@@ -240,6 +246,9 @@ impl HistoryPage {
     }
 
     pub(super) fn activity(&self) -> Option<&Activity> {
+        if let Some(saved) = &self.saved {
+            return saved.opened.as_ref().map(|(_, activity)| activity);
+        }
         self.catalog.rows()?.get(self.selected?)
     }
 
