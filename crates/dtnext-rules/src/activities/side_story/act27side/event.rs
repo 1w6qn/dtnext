@@ -1,6 +1,6 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::json;
+use crate::activities::shared::currency::credit_shop_coin;
 
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::SideStoryStages;
@@ -89,8 +89,7 @@ pub(crate) fn grant_currency(
         RERUN_COIN => (RERUN, RERUN_SHOP),
         _ => return Ok(false),
     };
-    let balance = balance(state, id, shop).saturating_add(reward.count);
-    write_currency(state, id, shop, balance)?;
+    credit_shop_coin(state, TYPE, id, shop, reward.count)?;
     Ok(true)
 }
 
@@ -100,30 +99,7 @@ pub(super) fn sync_currency(state: &mut PlayerState, id: &str) -> Result<(), Rul
     } else {
         RERUN_SHOP
     };
-    let balance = balance(state, id, shop);
-    write_currency(state, id, shop, balance)
-}
-
-fn balance(state: &mut PlayerState, id: &str, shop: &str) -> i64 {
-    state
-        .get_i64(&["tshop", shop, "coin"])
-        .or_else(|| state.get_i64(&["activity", TYPE, id, "coin"]))
-        .unwrap_or_default()
-        .max(0)
-}
-
-fn write_currency(
-    state: &mut PlayerState,
-    id: &str,
-    shop: &str,
-    balance: i64,
-) -> Result<(), RuleError> {
-    if !state.contains(&["tshop", shop]) {
-        state.set_value(&["tshop", shop], json!({"info": [], "progressInfo": {}}))?;
-    }
-    state.set_i64(&["tshop", shop, "coin"], balance)?;
-    state.set_i64(&["activity", TYPE, id, "coin"], balance)?;
-    Ok(())
+    credit_shop_coin(state, TYPE, id, shop, 0)
 }
 
 pub(crate) fn convert_furniture(

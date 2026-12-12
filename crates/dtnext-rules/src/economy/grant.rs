@@ -763,20 +763,51 @@ pub(crate) fn has_furniture_conversion(package: &Package, activity_id: &str, ite
     furniture_conversion(package, activity_id, item_id).is_some()
 }
 
+pub(crate) fn replication_entries<'a>(package: &'a Package, edition: &str) -> Option<List<'a>> {
+    package
+        .record("replicate_table", "Replications", edition)?
+        .list("ReplicateList")
+}
+
+pub(crate) fn matching_replication_items<'a: 'id, 'id>(
+    entries: List<'a>,
+    item_id: &'id str,
+) -> impl Iterator<Item = (Record<'a>, Record<'a>)> + 'id {
+    entries.records().filter_map(move |row| {
+        let item = row.table("Item")?;
+        (item.str("Id") == Some(item_id)).then_some((row, item))
+    })
+}
+
 fn furniture_conversion<'a>(
     package: &'a Package,
     activity_id: &str,
     item_id: &str,
 ) -> Option<(dtnext_data::Record<'a>, dtnext_data::Record<'a>)> {
-    let entries = package
-        .record("replicate_table", "Replications", activity_id)?
-        .list("ReplicateList")?;
-    (0..entries.len())
-        .filter_map(|index| {
-            let entry = entries.table(index)?;
-            Some((entry, entry.table("Item")?))
-        })
-        .find(|(_, item)| item.str("Id") == Some(item_id))
+    matching_replication_items(replication_entries(package, activity_id)?, item_id).next()
+}
+
+pub(crate) fn split_furniture(
+    state: &mut PlayerState,
+    reward: &RewardBundle,
+    limit: i64,
+    vouchers: impl FnOnce(i64) -> Result<i64, RuleError>,
+) -> Result<Vec<RewardBundle>, RuleError> {
+    let owned = state
+        .get_i64(&["building", "furniture", &reward.id, "count"])
+        .unwrap_or(0)
+        .max(0);
+    let furniture = reward.count.min(limit.saturating_sub(owned).max(0));
+    let duplicates = reward.count - furniture;
+    let mut rewards = Vec::with_capacity(2);
+    if furniture > 0 {
+        rewards.push(RewardBundle::new(&reward.id, furniture, "FURN"));
+    }
+    // 未超限时不读取凭证配置，部分条目只有家具定义。
+    if duplicates > 0 {
+        rewards.push(RewardBundle::new("REP_COIN", vouchers(duplicates)?, "REP_COIN"));
+    }
+    Ok(rewards)
 }
 
 pub(crate) fn replicate_furniture(
@@ -792,19 +823,8 @@ pub(crate) fn replicate_furniture(
         .i64("Count")
         .filter(|count| valid.contains(count))
         .ok_or_else(|| RuleError::internal("复刻家具数量上限无效"))?;
-    let owned = state
-        .get_i64(&["building", "furniture", &reward.id, "count"])
-        .unwrap_or(0)
-        .max(0);
-    // 先补足活动限定家具，重复取得的部分逐件换为情报凭证。
-    let furniture = reward.count.min((limit - owned).max(0));
-    let duplicates = reward.count - furniture;
-    let mut rewards = Vec::with_capacity(2);
-    if furniture > 0 {
-        rewards.push(RewardBundle::new(reward.id.clone(), furniture, "FURN"));
-    }
-    if duplicates > 0 {
-        let vouchers = entry
+    split_furniture(state, reward, limit, |duplicates| {
+        entry
             .table("ReplicateTokenItem")
             .filter(|token| {
                 token.str("Id") == Some("REP_COIN")
@@ -816,8 +836,6 @@ pub(crate) fn replicate_furniture(
             .and_then(|token| token.i64("Count"))
             .and_then(|count| count.checked_mul(duplicates))
             .filter(|count| valid.contains(count))
-            .ok_or_else(|| RuleError::internal("复刻家具转换数量无效"))?;
-        rewards.push(RewardBundle::new("REP_COIN", vouchers, "REP_COIN"));
-    }
-    Ok(rewards)
+            .ok_or_else(|| RuleError::internal("复刻家具转换数量无效"))
+    })
 }

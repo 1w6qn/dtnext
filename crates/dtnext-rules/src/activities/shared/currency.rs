@@ -96,3 +96,27 @@ impl ActivityWallet<'_> {
         Ok(true)
     }
 }
+
+/// 商店优先，活动分区只作余额镜像；这类代币不从仓库迁入。
+pub(in crate::activities) fn credit_shop_coin(
+    state: &mut PlayerState,
+    activity_type: &str,
+    edition: &str,
+    shop: &str,
+    added: i64,
+) -> Result<(), RuleError> {
+    let coin = ["tshop", shop, "coin"];
+    let mirror = ["activity", activity_type, edition, "coin"];
+    let balance = state
+        .get_i64(&coin)
+        .or_else(|| state.get_i64(&mirror))
+        .unwrap_or_default()
+        .max(0)
+        .saturating_add(added);
+    if !state.contains(&coin[..2]) {
+        state.set_value(&coin[..2], json!({"info": [], "progressInfo": {}}))?;
+    }
+    state.set_i64(&coin, balance)?;
+    state.set_i64(&mirror, balance)?;
+    Ok(())
+}
