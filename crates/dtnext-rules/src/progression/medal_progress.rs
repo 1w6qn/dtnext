@@ -184,21 +184,20 @@ struct Ctx<'a> {
     crisis_v2: Option<HashMap<String, CrisisV2Season>>,
     /// 集成战略各主题快照（rlv2.outer；Rlv2* 静态勋章用；惰性加载）。
     rlv2: Option<HashMap<String, Rlv2Theme>>,
-    sandbox: HashMap<(&'static str, String), Option<Value>>,
+    sandbox_v3: HashMap<String, Option<Value>>,
     /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
     crisis_v1: Option<HashMap<String, CrisisV1Season>>,
 }
 
 impl Ctx<'_> {
-    fn sandbox_topic(
+    fn sandbox_v3_topic(
         &mut self,
         state: &mut PlayerState,
-        version: &'static str,
         theme: &str,
     ) -> Option<&Value> {
-        self.sandbox
-            .entry((version, theme.to_owned()))
-            .or_insert_with(|| state.get(&["sandboxPerm", "template", version, theme]))
+        self.sandbox_v3
+            .entry(theme.to_owned())
+            .or_insert_with(|| state.get(&["sandboxPerm", "template", "SANDBOX_V3", theme]))
             .as_ref()
     }
 
@@ -1814,7 +1813,7 @@ fn sandbox_v3_achievement(
     achieve: &str,
     complete_threshold: i64,
 ) -> Option<i64> {
-    let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+    let topic = ctx.sandbox_v3_topic(state, theme)?;
     let collect = topic.get("collect");
     let done = collect
         .and_then(|collect| collect.get("complete"))
@@ -2098,12 +2097,8 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let level = topic
-                .get("base")
-                .and_then(|base| base.get("baseLv"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+            let topic = state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let level = topic.member("base").and_then(|base| base.get_i64("baseLv")).unwrap_or(0);
             Some((level, target))
         }
         "Sbv2FinishQuest" => {
@@ -2115,11 +2110,9 @@ fn evaluate_progress(
             if theme.is_empty() || cond.is_empty() {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let done = topic
-                .get("quest")
-                .and_then(|quest| quest.get("complete"))
-                .and_then(Value::as_array)
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let done = state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme, "quest", "complete"])
+                .as_ref().and_then(Value::as_array)
                 .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(cond)));
             Some((i64::from(done), 1))
         }
@@ -2130,13 +2123,9 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let count = topic
-                .get("cook")
-                .and_then(|cook| cook.get("book"))
-                .and_then(Value::as_object)
-                .map(|book| book.len() as i64)
-                .unwrap_or(0);
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let count = state.object_len(&["sandboxPerm", "template", "SANDBOX_V2", theme, "cook", "book"])
+                .unwrap_or(0) as i64;
             Some((count, target))
         }
         "Sbv2PlaceBuilding" => {
@@ -2147,24 +2136,16 @@ fn evaluate_progress(
             if theme.is_empty() {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let nodes = topic
-                .get("main")
-                .and_then(|main| main.get("stage"))
-                .and_then(|stage| stage.get("node"))
-                .and_then(Value::as_object);
-            let placed = nodes.is_some_and(|nodes| {
-                nodes.values().any(|node| {
-                    node.get("building")
-                        .and_then(Value::as_array)
-                        .is_some_and(|list| {
-                            list.iter().any(|item| {
-                                let key = item.get("key").and_then(Value::as_str).unwrap_or("");
-                                building_id.is_empty() || key == building_id
-                            })
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let placed = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "main", "stage", "node"])
+                .is_some_and(|mut nodes| nodes.any(|(_, node)| {
+                    node.get_value("building").as_ref().and_then(Value::as_array).is_some_and(|list| {
+                        list.iter().any(|item| {
+                            let key = item.get("key").and_then(Value::as_str).unwrap_or("");
+                            building_id.is_empty() || key == building_id
                         })
-                })
-            });
+                    })
+                }));
             Some((i64::from(placed), 1))
         }
         "Sbv2PassRiftLevel" => {
@@ -2182,19 +2163,12 @@ fn evaluate_progress(
                 .rsplit("_")
                 .next()
                 .and_then(|tail| tail.parse::<i64>().ok());
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let levels = topic
-                .get("riftInfo")
-                .and_then(|rift| rift.get("difficultyLvMax"))
-                .and_then(Value::as_object);
-            let done = levels.is_some_and(|map| match need {
-                Some(need) => map
-                    .iter()
-                    .filter(|(id, _)| id.starts_with("random_dungeon_"))
-                    .filter_map(|(_, level)| level.as_i64())
-                    .any(|level| level >= need),
-                None => map.keys().any(|id| id.starts_with("random_dungeon_")),
-            });
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let done = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "riftInfo", "difficultyLvMax"])
+                .is_some_and(|mut levels| levels.any(|(id, level)| {
+                    id.starts_with("random_dungeon_")
+                        && need.is_none_or(|need| level.as_i64().is_some_and(|level| level >= need))
+                }));
             Some((i64::from(done), 1))
         }
         "Sbv2CatchAnimal" => {
@@ -2216,16 +2190,11 @@ fn evaluate_progress(
                 .filter(|id| !id.is_empty())
                 .collect();
             let in_wanted = |id: &str| wanted.is_empty() || wanted.contains(&id);
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
             let mut caught = 0i64;
-            if let Some(nodes) = topic
-                .get("main")
-                .and_then(|main| main.get("stage"))
-                .and_then(|stage| stage.get("node"))
-                .and_then(Value::as_object)
-            {
-                for node in nodes.values() {
-                    let Some(animals) = node.get("animal").and_then(Value::as_array) else {
+            if let Some(nodes) = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "main", "stage", "node"]) {
+                for (_, node) in nodes {
+                    let Some(Value::Array(animals)) = node.get_value("animal") else {
                         continue;
                     };
                     for animal in animals {
@@ -2242,20 +2211,15 @@ fn evaluate_progress(
                     }
                 }
             }
-            if let Some(book) = topic
-                .get("build")
-                .and_then(|build| build.get("animal"))
-                .and_then(Value::as_object)
-            {
+            if let Some(book) = state.object_rows(&["sandboxPerm", "template", "SANDBOX_V2", theme, "build", "animal"]) {
                 for (id, count) in book {
-                    if !in_wanted(id) {
-                        continue;
+                    if in_wanted(id) {
+                        caught += count.as_i64().unwrap_or(0);
                     }
-                    caught += count.as_i64().unwrap_or(0);
                 }
             }
-            let recorded = crate::ext::ext_get(state, &["medal", "sandboxV2Catches", theme]);
-            let recorded = recorded.as_ref().and_then(Value::as_object).into_iter().flatten()
+            let recorded = state.object_rows(&[crate::ext::EXT, "medal", "sandboxV2Catches", theme])
+                .into_iter().flatten()
                 .filter(|(id, _)| in_wanted(id))
                 .filter_map(|(_, count)| count.as_i64())
                 .fold(0i64, i64::saturating_add);
@@ -2268,13 +2232,9 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let count = topic
-                .get("tech")
-                .and_then(|tech| tech.get("unlock"))
-                .and_then(Value::as_array)
-                .map(|list| list.len() as i64)
-                .unwrap_or(0);
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let count = state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme, "tech", "unlock"])
+                .as_ref().and_then(Value::as_array).map_or(0, |items| items.len() as i64);
             Some((count, target))
         }
         "Sbv2SurviveDays" => {
@@ -2288,25 +2248,15 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let history_best = topic
-                .get("challenge")
-                .and_then(|challenge| challenge.get("best"))
-                .and_then(|best| best.get("day"))
-                .and_then(Value::as_i64)
+            let topic = state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let history_best = topic.member("challenge")
+                .and_then(|challenge| challenge.member("best")?.get_i64("day"))
                 .unwrap_or(0);
             let running = if mode == "challenge"
-                && topic
-                    .get("status")
-                    .and_then(|status| status.get("isChallenge"))
-                    .and_then(Value::as_bool)
-                    == Some(true)
+                && topic.member("status").and_then(|status| status.get_value("isChallenge")) == Some(Value::Bool(true))
             {
-                topic
-                    .get("main")
-                    .and_then(|main| main.get("game"))
-                    .and_then(|game| game.get("day"))
-                    .and_then(Value::as_i64)
+                topic.member("main")
+                    .and_then(|main| main.member("game")?.get_i64("day"))
                     .unwrap_or(0)
             } else {
                 0
@@ -2320,13 +2270,9 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
-            let count = topic
-                .get("base")
-                .and_then(|base| base.get("bossKill"))
-                .and_then(Value::as_array)
-                .map(|list| list.len() as i64)
-                .unwrap_or(0);
+            state.object_row(&["sandboxPerm", "template", "SANDBOX_V2", theme])?;
+            let count = state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme, "base", "bossKill"])
+                .as_ref().and_then(Value::as_array).map_or(0, |items| items.len() as i64);
             Some((count, target))
         }
         "Sbv3BaseUpgrade" => {
@@ -2340,7 +2286,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let level = ctx.sandbox_topic(state, "SANDBOX_V3", theme)
+            let level = ctx.sandbox_v3_topic(state, theme)
                 .and_then(|topic| {
                     topic
                         .get("base")
@@ -2367,7 +2313,7 @@ fn evaluate_progress(
                 .filter(|(_, tail)| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
                 .map(|(line, _)| line)
                 .unwrap_or(quest);
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+            let topic = ctx.sandbox_v3_topic(state, theme)?;
             let group = topic.get("quest");
             let complete_done = group
                 .and_then(|group| group.get("complete"))
@@ -2429,7 +2375,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+            let topic = ctx.sandbox_v3_topic(state, theme)?;
             let count = topic
                 .get("inventory")
                 .and_then(|inventory| inventory.get("cookbook"))
@@ -2445,7 +2391,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+            let topic = ctx.sandbox_v3_topic(state, theme)?;
             let count = topic
                 .get("base")
                 .and_then(|base| base.get("debris"))
@@ -2465,7 +2411,7 @@ fn evaluate_progress(
                 return None;
             }
             let prefix = format!("{theme}_building_base_decoration");
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+            let topic = ctx.sandbox_v3_topic(state, theme)?;
             let count = topic
                 .get("base")
                 .and_then(|base| base.get("building"))
@@ -2494,7 +2440,7 @@ fn evaluate_progress(
                 .get(2)
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(0);
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+            let topic = ctx.sandbox_v3_topic(state, theme)?;
             let mut cleared = 0i64;
             if let Some(map) = topic
                 .get("dungeon")
@@ -2531,7 +2477,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
+            let topic = ctx.sandbox_v3_topic(state, theme)?;
             let count = topic
                 .get("tech")
                 .and_then(|tech| tech.get("unlock"))
@@ -3084,7 +3030,51 @@ fn story_ids(pkg: &Package, group: &str) -> Option<HashSet<String>> {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MedalActivity {
+    Casimir,
+    Dossoles,
+    Wolumonde,
+    IdealCity,
+    Act19side,
+    Siracusano,
+    Tuning,
+    Volcano,
+    LoneTrail,
+    Firework,
+    Gunsmith,
+    Ruin,
+    Snow,
+    Halfidle,
+    AutochessObjectives,
+    Other,
+}
+
+impl MedalActivity {
+    fn of(medal_id: &str) -> Self {
+        match medal_id {
+            _ if medal_id.starts_with("medal_activity_13d5_") => Self::Casimir,
+            _ if medal_id.starts_with("medal_activity_12side_") => Self::Dossoles,
+            _ if medal_id.starts_with("medal_activity_11d0_") => Self::Wolumonde,
+            _ if medal_id.starts_with("medal_activity_20side_") => Self::IdealCity,
+            _ if medal_id.starts_with("medal_activity_19side_") => Self::Act19side,
+            _ if medal_id.starts_with("medal_activity_21side_") => Self::Siracusano,
+            _ if medal_id.starts_with("medal_activity_29side_") => Self::Tuning,
+            _ if medal_id.starts_with("medal_activity_27side_") => Self::Volcano,
+            _ if medal_id.starts_with("medal_activity_25side_") => Self::LoneTrail,
+            _ if act38side::is_medal(medal_id) => Self::Firework,
+            _ if medal_id.starts_with("medal_activity_42side_") => Self::Gunsmith,
+            _ if act44side::is_medal(medal_id) => Self::Ruin,
+            _ if act46side::is_medal(medal_id) => Self::Snow,
+            _ if medal_id.starts_with("medal_activity_1vhalfidle_") => Self::Halfidle,
+            _ if medal_id == "medal_activity_1vautochess_01" => Self::AutochessObjectives,
+            _ => Self::Other,
+        }
+    }
+}
+
 struct MedalDef {
+    activity: MedalActivity,
     roster_slot: Option<usize>,
     counter_key: Option<String>,
     stages: Option<Box<StageList>>,
@@ -3224,6 +3214,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
                 _ => None,
             };
             defs.push(MedalDef {
+                activity: MedalActivity::of(&id),
                 roster_slot,
                 id,
                 stages,
@@ -4056,7 +4047,7 @@ fn refresh_with_defs(
         crisis_v2: None,
         crisis_v1: None,
         rlv2: None,
-        sandbox: HashMap::new(),
+        sandbox_v3: HashMap::new(),
         baselines,
         themes: None,
     };
@@ -4082,23 +4073,23 @@ fn refresh_with_defs(
             continue;
         }
         let medal_id = &def.id;
-        if !casimir_open && medal_id.starts_with("medal_activity_13d5_") {
+        if !casimir_open && def.activity == MedalActivity::Casimir {
             continue;
         }
         let template = def.template.as_str();
-        let wolumonde = medal_id.starts_with("medal_activity_11d0_");
-        let ideal_city = medal_id.starts_with("medal_activity_20side_");
-        let act19side = medal_id.starts_with("medal_activity_19side_");
-        let siracusano = medal_id.starts_with("medal_activity_21side_");
-        let tuning = medal_id.starts_with("medal_activity_29side_");
-        let volcano = medal_id.starts_with("medal_activity_27side_");
-        let lone_trail = medal_id.starts_with("medal_activity_25side_");
-        let firework = act38side::is_medal(medal_id);
-        let gunsmith = medal_id.starts_with("medal_activity_42side_");
-        let ruin = act44side::is_medal(medal_id);
-        let snow = act46side::is_medal(medal_id);
-        let halfidle = medal_id.starts_with("medal_activity_1vhalfidle_");
-        let autochess_objectives = medal_id == "medal_activity_1vautochess_01";
+        let wolumonde = def.activity == MedalActivity::Wolumonde;
+        let ideal_city = def.activity == MedalActivity::IdealCity;
+        let act19side = def.activity == MedalActivity::Act19side;
+        let siracusano = def.activity == MedalActivity::Siracusano;
+        let tuning = def.activity == MedalActivity::Tuning;
+        let volcano = def.activity == MedalActivity::Volcano;
+        let lone_trail = def.activity == MedalActivity::LoneTrail;
+        let firework = def.activity == MedalActivity::Firework;
+        let gunsmith = def.activity == MedalActivity::Gunsmith;
+        let ruin = def.activity == MedalActivity::Ruin;
+        let snow = def.activity == MedalActivity::Snow;
+        let halfidle = def.activity == MedalActivity::Halfidle;
+        let autochess_objectives = def.activity == MedalActivity::AutochessObjectives;
         if (wolumonde && wolumonde_edition.is_none())
             || (ideal_city && ideal_city_edition.is_none())
             || (act19side && (act19side_edition.is_none() || !crate::act19side::entered(state)))
@@ -4129,7 +4120,7 @@ fn refresh_with_defs(
             None
         };
         let param = params.as_deref().unwrap_or(&def.params);
-        let dossoles = medal_id.starts_with("medal_activity_12side_");
+        let dossoles = def.activity == MedalActivity::Dossoles;
         // 活动专用规则回退到通用模板时同样复用干员快照，期次覆盖参数时独立回算。
         let evaluate_default = |ctx: &mut Ctx, state: &mut PlayerState| {
             if let (Some(roster), Some(slot), None) = (roster, def.roster_slot, &params) {
