@@ -10,7 +10,7 @@ use crate::RuleError;
 
 use super::{
     ACTIVITY_BASIC_INFO, ACTIVITY_TABLE, MedalDef, act38side,
-    act44side, act46side, additive_baselines, bump_counter,
+    act44side, act46side, bump_counter,
     counter_key, counter_value, ensure_medal_entry, entry_done,
     freeze_baselines, in_activity_window, load_stages, mark_pending_finished,
     medal_defs, param_num, saved_progress, saved_target,
@@ -1014,8 +1014,7 @@ pub fn record_battle_stats(
     }
     // 累计族：先冻结基线（首次见到某计数器键时取存档里同族最高进度），再按本场增量记账。
     let consumption = super::activity_consumption::Targets::for_package(pkg);
-    let derived = additive_baselines(state, &defs, &consumption);
-    let baselines = freeze_baselines(state, &defs, derived, &consumption);
+    let baselines = freeze_baselines(state, &defs, &consumption);
     let mut seen: HashSet<String> = HashSet::new();
     for def in defs.iter() {
         if !CUMULATIVE_BATTLE_TEMPLATES.contains(&def.template.as_str()) {

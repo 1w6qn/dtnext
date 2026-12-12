@@ -231,7 +231,7 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
     if now < start {
         return Ok(());
     }
-    if state.get(OUTER).is_none_or(|outer| !outer.is_object()) {
+    if state.object_len(OUTER).is_none() {
         let Some(init) = find_init_row(&detail, "NORMAL", 0, None) else {
             return Ok(());
         };

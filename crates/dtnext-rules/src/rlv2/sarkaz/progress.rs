@@ -217,7 +217,7 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };
-    if !state.get(OUTER).is_some_and(|value| value.is_object()) {
+    if state.object_len(OUTER).is_none() {
         let Some(init) = find_init_row(&detail, "NORMAL", 0, None) else {
             return Ok(());
         };
