@@ -134,9 +134,7 @@ fn initialize(
     state.set_value(&["activity", TYPE, id, "favorList"], json!(event::FAVOR))?;
     for (key, default) in [("point", json!(STARTING_POINTS)), ("got", json!([]))] {
         let path = ["activity", TYPE, id, "milestone", key];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, default)?;
-        }
+        state.set_if_missing_or_null(&path, || default)?;
     }
     let mut market = load_market(state, id)?;
     if market.group_id().is_none() && market.state != Phase::BeforeSale {

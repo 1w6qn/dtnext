@@ -66,9 +66,7 @@ pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_
 }
 
 fn write_coin(state: &mut PlayerState, amount: i64) -> Result<(), RuleError> {
-    if !state.contains(&["tshop", SHOP]) {
-        state.set_value(&["tshop", SHOP], json!({"info": [], "progressInfo": {}}))?;
-    }
+    state.set_if_missing(&["tshop", SHOP], || json!({"info": [], "progressInfo": {}}))?;
     state.set_i64(&["tshop", SHOP, "coin"], amount)?;
     state.set_i64(&["activity", TYPE, ID, "coin"], amount)?;
     Ok(())
@@ -103,14 +101,10 @@ fn initialize(state: &mut PlayerState) -> Result<(), RuleError> {
     state.set_value(&["activity", TYPE, ID, "favorList"], json!(FAVOR))?;
     for field in ["enemySlot", "food"] {
         let path = ["activity", TYPE, ID, "dexNav", field];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, json!({}))?;
-        }
+        state.set_if_missing_or_null(&path, || json!({}))?;
     }
     let path = ["activity", TYPE, ID, "dexNav", "rewardState"];
-    if state.get(&path).is_none_or(|value| value.is_null()) {
-        state.set_i64(&path, UNFINISHED)?;
-    }
+    state.set_if_missing_or_null(&path, || json!(UNFINISHED))?;
     Ok(())
 }
 

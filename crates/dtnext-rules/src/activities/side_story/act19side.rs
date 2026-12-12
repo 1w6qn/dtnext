@@ -128,9 +128,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     state.set_value(&["activity", TYPE, id, "favorList"], json!(favor))?;
     for (key, default) in [("news", json!({})), ("campaignCnt", json!(0))] {
         let path = ["activity", TYPE, id, key];
-        if !state.contains(&path) {
-            state.set_value(&path, default)?;
-        }
+        state.set_if_missing(&path, || default)?;
     }
     crate::mission::refresh_act19side_missions(state, package, now)?;
     crate::medal_progress::settle_act19side_medals(state, package, now)?;
@@ -176,9 +174,7 @@ fn write_coin(
     state.set_i64(&["activity", TYPE, activity, "coin"], count)?;
     for (key, default) in [("info", json!([])), ("progressInfo", json!({}))] {
         let path = ["tshop", shop, key];
-        if !state.contains(&path) {
-            state.set_value(&path, default)?;
-        }
+        state.set_if_missing(&path, || default)?;
     }
     Ok(())
 }

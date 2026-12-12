@@ -169,9 +169,7 @@ fn refresh_board(
         ("majorFinDic", json!({})),
     ] {
         let path = ["activity", TYPE, id, field];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, default)?;
-        }
+        state.set_if_missing_or_null(&path, || default)?;
     }
     let day = game_day_key(now);
     let previous = ext_get_i64(state, &[EXT, id, "day"]);

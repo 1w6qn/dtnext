@@ -78,13 +78,6 @@ fn context(state: &mut PlayerState, package: &Package, now: i64) -> Option<&'sta
         .or_else(|| (retro_available(package, now) && retro_unlocked(state)).then_some(RETRO))
 }
 
-fn ensure(state: &mut PlayerState, path: &[&str], default: Value) -> Result<(), RuleError> {
-    if !state.contains(path) {
-        state.set_value(path, default)?;
-    }
-    Ok(())
-}
-
 fn task_path<'a>(card: &'a str, ring: &'a str, task: &'a str, field: &'a str) -> [&'a str; 8] {
     [MAP, "card", card, "taskRing", ring, "task", task, field]
 }
@@ -149,7 +142,7 @@ fn sync_card(
         state.set_i64(&card_path, 1)?;
         crate::system_push::enqueue(state, "siracusaMapCardState",
             json!({"cardId":card_id,"state":1}))?;
-        ensure(state, &[MAP, "card", card_id, "item"], json!({}))?;
+        state.set_if_missing(&[MAP, "card", card_id, "item"], || json!({}))?;
     }
     let mut previous_claimed = true;
     for &ring_id in &card.rings {
@@ -191,14 +184,12 @@ fn sync_card(
             state.set_i64(&task_path(card_id, ring_id, id, "state"), status)?;
             match task.kind {
                 TaskKind::Avg { .. } => {
-                    ensure(state, &task_path(card_id, ring_id, id, "option"), json!([]))?
+                    state.set_if_missing(&task_path(card_id, ring_id, id, "option"), || json!([]))?;
                 }
                 TaskKind::Battle { .. } => {
-                    ensure(
-                        state,
-                        &task_path(card_id, ring_id, id, "progress"),
-                        json!({"value": i64::from(status == DONE), "target": 1}),
-                    )?;
+                    state.set_if_missing(&task_path(card_id, ring_id, id, "progress"), || {
+                        json!({"value": i64::from(status == DONE), "target": 1})
+                    })?;
                 }
             }
             if open {
@@ -225,11 +216,11 @@ fn sync_map(
     mode: &str,
     now: i64,
 ) -> Result<(), RuleError> {
-    ensure(state, &[MAP, "select"], Value::Null)?;
-    ensure(state, &[MAP, "card"], json!({}))?;
-    ensure(state, &[MAP, "area"], json!({}))?;
-    ensure(state, &[MAP, "opera", "like"], json!({}))?;
-    ensure(state, &[MAP, "opera", "release"], json!({}))?;
+    state.set_if_missing(&[MAP, "select"], || Value::Null)?;
+    state.set_if_missing(&[MAP, "card"], || json!({}))?;
+    state.set_if_missing(&[MAP, "area"], || json!({}))?;
+    state.set_if_missing(&[MAP, "opera", "like"], || json!({}))?;
+    state.set_if_missing(&[MAP, "opera", "release"], || json!({}))?;
 
     let maximum = data.cards.len() as i64;
     let total = if mode == ORIGINAL {

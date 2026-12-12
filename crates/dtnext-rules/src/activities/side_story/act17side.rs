@@ -546,9 +546,7 @@ fn refresh_group(
         "techTrees",
         "logs",
     ] {
-        if !state.contains(&[SAVE, part]) {
-            state.set_value(&[SAVE, part], json!({}))?;
-        }
+        state.set_if_missing(&[SAVE, part], || json!({}))?;
     }
     if let Source::Activity { start, .. } = group.source {
         let marker = &["act17side", "treasureRound"];

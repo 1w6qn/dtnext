@@ -102,9 +102,7 @@ fn initialize(
         ("globalBan", json!(false)),
     ] {
         let path = ["activity", TYPE, id, field];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, value)?;
-        }
+        state.set_if_missing_or_null(&path, || value)?;
     }
     for (&tool, data) in &activity.tools {
         let path = ["activity", TYPE, id, "tool", tool];

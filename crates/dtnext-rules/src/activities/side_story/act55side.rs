@@ -146,9 +146,7 @@ fn refresh_activity(
 ) -> Result<Unlocks, RuleError> {
     let id = &activity.id;
     let base = ["activity", TYPE, id];
-    if state.get(&base).is_none_or(|value| value.is_null()) {
-        state.set_value(&base, json!({}))?;
-    }
+    state.set_if_missing_or_null(&base, || json!({}))?;
     let was_open = state.get(&["activity", TYPE, id, "outerOpen"]) == Some(Value::Bool(true));
     let entry_completed = state
         .get_i64(&["dungeon", "stages", &activity.entry_stage, "state"])

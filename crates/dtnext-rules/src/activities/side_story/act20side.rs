@@ -294,16 +294,9 @@ fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<()
     }
     if workshop_unlocked(state, package) {
         for key in ["battleCar", "exhibitionCar"] {
-            if state.get(&["car", key]).is_none_or(|value| value.is_null()) {
-                state.set_value(&["car", key], empty_car())?;
-            }
+            state.set_if_missing_or_null(&["car", key], empty_car)?;
         }
-        if state
-            .get(&["car", "accessories"])
-            .is_none_or(|value| value.is_null())
-        {
-            state.set_value(&["car", "accessories"], json!({}))?;
-        }
+        state.set_if_missing_or_null(&["car", "accessories"], || json!({}))?;
     }
     Ok(())
 }
@@ -389,9 +382,7 @@ fn fill_retro_parts(state: &mut PlayerState, package: &Package) -> Result<(), Ru
     }
     if found {
         for key in ["battleCar", "exhibitionCar"] {
-            if state.get(&["car", key]).is_none_or(|value| value.is_null()) {
-                state.set_value(&["car", key], empty_car())?;
-            }
+            state.set_if_missing_or_null(&["car", key], empty_car)?;
         }
         ext_set_i64(state, &[EXT, "retroStocked"], 1)?;
     }

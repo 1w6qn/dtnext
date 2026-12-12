@@ -97,9 +97,7 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<
         ("unlockedTags", json!({})),
     ] {
         let path = ["activity", TYPE, id, key];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, default)?;
-        }
+        state.set_if_missing_or_null(&path, || default)?;
     }
     if let Some((shop, coin)) = shop_currency(id) {
         let amount = currency_balance(state, id, coin, shop);
@@ -112,14 +110,10 @@ fn initialize(state: &mut PlayerState, id: &str, activity: &Activity) -> Result<
     state.set_i64(&["activity", TYPE, id, "informantPt"], tokens)?;
     for (key, default) in [("point", json!(0)), ("got", json!([]))] {
         let path = ["activity", TYPE, id, "milestone", key];
-        if state.get(&path).is_none_or(|value| value.is_null()) {
-            state.set_value(&path, default)?;
-        }
+        state.set_if_missing_or_null(&path, || default)?;
     }
     let game_path = ["activity", TYPE, id, "game"];
-    if !state.contains(&game_path) {
-        state.set_value(&game_path, Value::Null)?;
-    }
+    state.set_if_missing(&game_path, || Value::Null)?;
     state.set_value(&open_path, json!(should_open))?;
     Ok(should_open && !was_open)
 }
