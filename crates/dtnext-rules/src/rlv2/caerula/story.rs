@@ -314,7 +314,7 @@ fn preview_ending(current: &Value, player: &mut Value) -> Option<Value> {
     }
     player["toEnding"] = json!(ending);
     player["chgEnding"] = json!(true);
-    Some(json!({"path":"rlv2ChangeEnding","payload":{}}))
+    Some(push::change_ending())
 }
 
 pub(in crate::rlv2) fn relic_ending_preview(current: &Value, player: &mut Value, id: &str) -> Vec<Value> {

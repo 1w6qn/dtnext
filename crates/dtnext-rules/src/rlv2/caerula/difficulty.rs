@@ -23,7 +23,7 @@ pub(in crate::rlv2) fn opening(
     let light = 100 - 15 * (i64::from(grade >= 6) + i64::from(grade >= 10));
     if light < 100 {
         current["module"]["san"]["sanity"] = json!(light);
-        pushes.push(json!({"path":"rlv2SanRangeChg","payload":{"sanAfter":light,"sanBefore":100}}));
+        pushes.push(push::message("rlv2SanRangeChg", json!({"sanAfter":light,"sanBefore":100})));
     }
     let relic = if grade >= 16 {
         "rogue_2_relic_fight_159"
@@ -33,7 +33,7 @@ pub(in crate::rlv2) fn opening(
         return Ok(pushes);
     };
     gain_exploration_relic(state, pkg, current, THEME, relic, now)?;
-    pushes.push(json!({"path":"rlv2GotRandRelic","payload":{"idList":[relic]}}));
+    pushes.push(push::random_relic(relic));
     Ok(pushes)
 }
 
@@ -82,9 +82,7 @@ pub(in crate::rlv2) fn enter_floor(
             super::super::caerula_progress::note_symbols(state, current)?;
         }
     }
-    Ok(vec![
-        json!({"path":"rlv2GotRandRelic","payload":{"idList":[relic]}}),
-    ])
+    Ok(vec![push::random_relic(relic)])
 }
 
 pub(in crate::rlv2) fn grant_floor_dice(pkg: &Package, current: &Value, module: &mut Value) {

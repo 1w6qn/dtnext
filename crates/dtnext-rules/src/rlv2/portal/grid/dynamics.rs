@@ -381,7 +381,7 @@ pub(in crate::rlv2) fn settle_resident_victory(
     crate::ext::ext_set(&mut candidate, &bandit_path(&zone_key), json!(occupied))?;
     *state = candidate;
     Ok(vec![
-        json!({"path":"rlv2SettleBandit","payload":{}}),
-        json!({"path":"rlv2NodeChange","payload":{"nodeList":cleared}}),
+        push::empty("rlv2SettleBandit"),
+        push::node_change(cleared),
     ])
 }

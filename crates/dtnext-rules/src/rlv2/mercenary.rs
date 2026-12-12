@@ -227,8 +227,6 @@ pub(super) fn retire(
         run_counter_add(state, &["retiredMercenaries"], leaving.len() as i64);
     }
     Ok((!leaving.is_empty()).then(|| {
-        json!({
-            "path": "rlv2MercenaryLeave", "payload": {"charIdList": leaving},
-        })
+        push::message("rlv2MercenaryLeave", json!({"charIdList": leaving}))
     }))
 }

@@ -424,7 +424,7 @@ pub fn set_troop_carry(
     let after = weight_state(&current);
     state.set_value(FRAGMENT, current["module"]["fragment"].take())?;
     Ok(if after > before {
-        vec![json!({"path": "rlv2WeightWorse", "payload": {}})]
+        vec![push::empty("rlv2WeightWorse")]
     } else {
         Vec::new()
     })

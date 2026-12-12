@@ -132,7 +132,7 @@ pub(in crate::rlv2) fn after_battle(
             current["inventory"].take(),
         )?;
         pushes.extend(notify_ending(player, "ro6_ending_4"));
-        pushes.push(json!({"path":"rlv2GotRandRelic","payload":{"idList":[id]}}));
+        pushes.push(push::random_relic(id));
     }
     Ok(pushes)
 }

@@ -174,7 +174,7 @@ impl ShardWorker {
                 let version = player.player.version();
                 let pushes = dtnext_rules::rlv2::finish_event(&mut player.player, package, now)?;
                 let changed = player.player.version() != version;
-                let push_bytes = (!pushes.is_empty()).then(|| rlv2_push_bytes(&pushes));
+                let push_bytes = rlv2_optional_push_bytes(&pushes);
                 let part = player.take_delta_part();
                 Ok((
                     changed,
@@ -383,7 +383,7 @@ impl ShardWorker {
                 let outcome = dtnext_rules::rlv2::use_totem(
                     &mut player.player, package, now, totem_index, node_index,
                 )?;
-                let pushes = (!outcome.pushes.is_empty()).then(|| rlv2_push_bytes(&outcome.pushes));
+                let pushes = rlv2_optional_push_bytes(&outcome.pushes);
                 let targets = serde_json::to_vec(&outcome.targets)?;
                 let part = player.take_delta_part();
                 Ok(ShardReply::plain(response::rlv2_use_totem_body(
@@ -844,7 +844,7 @@ impl ShardWorker {
                 ),
             };
             let pushes = result?;
-            let pushes = (!pushes.is_empty()).then(|| rlv2_push_bytes(&pushes));
+            let pushes = rlv2_optional_push_bytes(&pushes);
             let delta = staged.take_delta_part();
             attach_transition_pushes(ShardReply::plain(encode(pushes.as_deref(), delta.as_bytes())), snapshot, &mut staged.player, package)
         })

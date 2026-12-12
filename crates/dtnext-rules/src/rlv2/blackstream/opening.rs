@@ -754,7 +754,7 @@ fn enter_first_floor(
         .collect();
     adjacent.sort_unstable_by(|a, b| b.cmp(a));
     if !adjacent.is_empty() {
-        pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":adjacent}}));
+        pushes.push(push::node_change(adjacent));
     }
     save(state, current, player, true)?;
     Ok(pushes)

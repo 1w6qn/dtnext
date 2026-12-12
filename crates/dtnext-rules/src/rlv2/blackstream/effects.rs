@@ -1,6 +1,7 @@
 //! RL06 常规层的实托邦及命运节点。地图／战斗调用方负责选择时机、投影和提交。
 //! `Weather` 是客户端 `current.module.weather`；第五层真箱落点只写入 dnExt。
 
+use crate::rlv2::push;
 use std::collections::BTreeMap;
 
 use dtnext_data::{Package, Record};
@@ -307,7 +308,7 @@ pub(crate) struct WeatherClear {
 
 impl WeatherClear {
     pub(crate) fn push_message(&self) -> Value {
-        json!({"path": "rlv2WeatherClear", "payload": {"mainId": self.main_id, "subId": self.sub_id}})
+        push::message("rlv2WeatherClear", json!({"mainId": self.main_id, "subId": self.sub_id}))
     }
 }
 
