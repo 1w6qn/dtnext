@@ -594,8 +594,7 @@ pub fn boost(
         return Ok(false);
     }
     for (id, count) in quantities {
-        let current = candidate.inventory_count(id);
-        candidate.inventory_set(id, current - count)?;
+        crate::item::Resource::Inventory(id).debit(&mut candidate, Some((package, now)), id, count)?;
     }
     write_boost(&mut candidate, slot, updated)?;
     crate::accrue::refresh_staffing(&mut candidate, Some(package), now)?;

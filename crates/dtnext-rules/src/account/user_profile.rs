@@ -204,7 +204,8 @@ pub fn use_rename_card(
         count: 1,
     };
     crate::item::check_consumable_expiry(state, item_id, request.inst_id.as_deref(), now)?;
-    crate::item::deduct(state, &item_type, item_id, item_id, request.inst_id.as_deref(), 1)?;
+    crate::item::Resource::of(&item_type, item_id, request.inst_id.as_deref())
+        .debit(state, Some((package, now)), item_id, 1)?;
     state.set_value(
         &["status", "nickName"],
         Value::String(nick_name.to_string()),
@@ -289,7 +290,8 @@ pub fn buy_ap(
     if !unlimited {
         state.set_i64(&["status", "buyApRemainTimes"], remain - 1)?;
     }
-    state.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamond - cost)?;
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+        .debit(state, package.map(|pkg| (pkg, now)), "至纯源石", cost)?;
     let ap = grant_ap(state, now, one_diamond_ap)?;
     Ok(BuyApOutcome { allowed: true, ap })
 }
@@ -319,11 +321,14 @@ pub fn exchange_diamond_shard(
     let rate = constant(package, "DiamondToShdRate")
         .unwrap_or(DEFAULT_DIAMOND_TO_SHD)
         .max(1);
-    let shard = state.get_i64(&["status", "diamondShard"]).unwrap_or(0);
-    let added = count.checked_mul(rate).and_then(|amount| shard.checked_add(amount))
+    let amount = count.checked_mul(rate)
         .ok_or_else(|| RuleError::bad_request("兑换数量超出上限"))?;
-    state.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamond - count)?;
-    state.wallet_set(dtnext_state::WalletCurrency::DiamondShard, added)?;
+    let mut next = state.fork();
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+        .debit(&mut next, None, "至纯源石", count)?;
+    let added = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::DiamondShard)
+        .credit(&mut next, amount)?;
+    *state = next;
     Ok(DiamondShardOutcome::Ok { shard: added })
 }
 

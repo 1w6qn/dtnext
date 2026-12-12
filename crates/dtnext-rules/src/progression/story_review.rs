@@ -789,7 +789,7 @@ pub fn unlock_story_by_coin(
         if state.inventory_count(&cost.item_id) < cost.count {
             return Err(RuleError::bad_request("事相碎片不足"));
         }
-        state.inventory_add(&cost.item_id, -cost.count)?;
+        crate::item::Resource::Inventory(&cost.item_id).debit(state, Some((package, now)), "事相碎片", cost.count)?;
         stories.push(json!({ "id": story_id, "uts": now, "rc": 0 }));
     }
     write_review(state, review)?;

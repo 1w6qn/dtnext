@@ -1302,13 +1302,8 @@ fn apply_start(
     }
     if writes.is_practice {
         if writes.practice_cost > 0 {
-            let current = state
-                .get_i64(&["status", "practiceTicket"])
-                .unwrap_or(0)
-                .max(0);
-            state.wallet_set(dtnext_state::WalletCurrency::PracticeTicket,
-                (current - writes.practice_cost).max(0),
-            )?;
+            crate::item::Resource::Wallet(dtnext_state::WalletCurrency::PracticeTicket)
+                .debit(state, None, "演习券", writes.practice_cost)?;
         }
     } else if ap_debit > 0 && !crate::item::debit_ap(state, writes.ts, ap_debit)? {
         return Err(RuleError::bad_request("理智不足，无法开始作战"));
@@ -2648,8 +2643,7 @@ fn battle_finish_checked(
     }
     outcome.changed = true;
     if outcome.gold_gain > 0 {
-        let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-        state.wallet_set(dtnext_state::WalletCurrency::Gold, gold.saturating_add(outcome.gold_gain))?;
+        crate::item::grant(state, now, GOLD_ID, GOLD_TYPE, outcome.gold_gain)?;
         outcome.rewards.push(GrantedItem {
             id: GOLD_ID.to_string(),
             count: outcome.gold_gain,

@@ -8,7 +8,7 @@
 
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{PlayerState, WalletCurrency};
 
 use crate::RuleError;
 
@@ -183,14 +183,8 @@ fn apply_use_item(
         }
     }
 
-    deduct(
-        state,
-        &item_type,
-        &item_name,
-        &req.item_id,
-        req.inst_id.as_deref(),
-        req.count,
-    )?;
+    Resource::of(&item_type, &req.item_id, req.inst_id.as_deref())
+        .debit(state, Some((pkg, now)), &item_name, req.count)?;
 
     for bundle in pack {
         grant(state, now, &bundle.id, &bundle.ty, bundle.count)?;
@@ -214,14 +208,8 @@ pub fn check_use_item(
     req: &UseItemRequest,
 ) -> Result<(), RuleError> {
     let (item_type, item_name, _, _) = use_item_plan(pkg, req)?;
-    check_balance(
-        state,
-        &item_type,
-        &item_name,
-        &req.item_id,
-        req.inst_id.as_deref(),
-        req.count,
-    )
+    Resource::of(&item_type, &req.item_id, req.inst_id.as_deref())
+        .check(state, &item_name, req.count).map(|_| ())
 }
 
 fn use_item_plan(
@@ -283,51 +271,103 @@ pub(crate) fn item_meta(pkg: &Package, item_id: &str) -> Result<(String, String)
     Ok((ty, name))
 }
 
-/// 余额校验：按类型选余额来源，不足直接报错（只读）。
-fn check_balance(
-    state: &mut PlayerState,
-    item_type: &str,
-    item_name: &str,
-    item_id: &str,
-    inst_id: Option<&str>,
-    count: i64,
-) -> Result<(), RuleError> {
-    if let Some(field) = status_field(item_type) {
-        let cur = state.get_i64(&["status", field]).unwrap_or(0);
-        if cur < count {
-            return Err(insufficient(item_name));
-        }
-        return Ok(());
-    }
-    if is_consumable_type(item_type) {
-        let inst = inst_id.unwrap_or("");
-        let path = ["consumable", item_id, inst, "count"];
-        let cur = state.get_i64(&path).unwrap_or(0);
-        if cur < count {
-            return Err(insufficient(item_name));
-        }
-        return Ok(());
-    }
-    let cur = state.inventory_count(item_id);
-    if cur < count {
-        return Err(insufficient(item_name));
-    }
-    Ok(())
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Resource<'a> {
+    Wallet(WalletCurrency),
+    Inventory(&'a str),
+    Consumable(&'a str, &'a str),
 }
 
-/// 费用按实际扣款来源累计。不同材料类型可能共用库存键，所有龙门币共用钱包。
+impl<'a> Resource<'a> {
+    pub(crate) fn of(ty: &str, id: &'a str, inst: Option<&'a str>) -> Self {
+        if let Some(currency) = status_currency(ty) {
+            Self::Wallet(currency)
+        } else if is_consumable_type(ty) {
+            Self::Consumable(id, inst.unwrap_or(""))
+        } else {
+            Self::Inventory(id)
+        }
+    }
+
+    pub(crate) fn material(id: &'a str, gold: bool) -> Self {
+        if gold { Self::Wallet(WalletCurrency::Gold) } else { Self::Inventory(id) }
+    }
+
+    pub(crate) fn totals(
+        costs: impl Iterator<Item = (Self, i64)>,
+    ) -> Option<std::collections::BTreeMap<Self, i64>> {
+        let mut totals = std::collections::BTreeMap::new();
+        for (resource, count) in costs.filter(|(_, n)| *n > 0) {
+            let total = totals.entry(resource).or_insert(0i64);
+            *total = total.checked_add(count)?;
+        }
+        Some(totals)
+    }
+
+    pub(crate) fn balance(self, state: &mut PlayerState) -> i64 {
+        match self {
+            Self::Wallet(currency) => state.wallet_balance(currency),
+            Self::Inventory(id) => state.inventory_count(id),
+            Self::Consumable(id, inst) => state.get_i64(&["consumable", id, inst, "count"]).unwrap_or(0),
+        }
+    }
+
+    fn set(self, state: &mut PlayerState, count: i64) -> Result<(), RuleError> {
+        match self {
+            Self::Wallet(currency) => state.wallet_set(currency, count)?,
+            Self::Inventory(id) => state.inventory_set(id, count)?,
+            Self::Consumable(id, inst) => state.set_i64(&["consumable", id, inst, "count"], count)?,
+        };
+        Ok(())
+    }
+
+    pub(crate) fn credit(self, state: &mut PlayerState, count: i64) -> Result<i64, RuleError> {
+        if count < 0 {
+            return Err(RuleError::bad_request("到账数量不能为负"));
+        }
+        let next = self.balance(state).checked_add(count)
+            .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
+        self.set(state, next)?;
+        Ok(next)
+    }
+
+    fn check(self, state: &mut PlayerState, name: &str, count: i64) -> Result<i64, RuleError> {
+        if count <= 0 {
+            return Err(RuleError::bad_request("数量必须为正整数"));
+        }
+        let balance = self.balance(state);
+        if balance < count {
+            return Err(insufficient(name));
+        }
+        Ok(balance - count)
+    }
+
+    /// 预付制造成本在收货时统一记进度，预扣和退还均不发事件。
+    pub(crate) fn debit(
+        self,
+        state: &mut PlayerState,
+        event: Option<(&Package, i64)>,
+        name: &str,
+        count: i64,
+    ) -> Result<(), RuleError> {
+        let remaining = self.check(state, name, count)?;
+        self.set(state, remaining)?;
+        if let (Self::Wallet(WalletCurrency::Gold), Some((package, now))) = (self, event) {
+            crate::mission::mission_only::record_gold(state, package, now, count)?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn first_shortage<'a>(
     state: &mut PlayerState,
     costs: impl Iterator<Item = (&'a str, bool, i64)>,
 ) -> Option<(&'a str, i64, i64)> {
     let mut totals = std::collections::BTreeMap::new();
     for (id, gold, count) in costs.filter(|(_, _, n)| *n > 0) {
-        let key = (!gold).then_some(id);
+        let key = Resource::material(id, gold);
         let (total, have) = totals.entry(key).or_insert_with(|| {
-            let balance = match key {
-                None => state.wallet_balance(dtnext_state::WalletCurrency::Gold),
-                Some(item) => state.inventory_count(item),
-            };
+            let balance = key.balance(state);
             (0i64, balance)
         });
         let Some(need) = total.checked_add(count) else {
@@ -341,56 +381,33 @@ pub(crate) fn first_shortage<'a>(
     None
 }
 
-/// 仅成功扣除的龙门币计入限时任务。
+pub(crate) fn pay_materials<'a>(
+    state: &mut PlayerState,
+    event: Option<(&Package, i64)>,
+    costs: impl Iterator<Item = (&'a str, bool, i64)>,
+) -> Result<(), RuleError> {
+    let costs = costs.map(|(id, gold, count)| (Resource::material(id, gold), count));
+    let totals = Resource::totals(costs).ok_or_else(|| RuleError::bad_request("材料消耗溢出"))?;
+    for (&resource, &count) in &totals {
+        resource.check(state, "材料", count)?;
+    }
+    for (resource, count) in totals {
+        resource.debit(state, event, "材料", count)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn debit_gold(
     state: &mut PlayerState,
-    package: Option<&Package>,
+    package: &Package,
     now: i64,
     amount: i64,
 ) -> Result<(), RuleError> {
     if amount <= 0 {
         return Ok(());
     }
-    let balance = state.wallet_balance(dtnext_state::WalletCurrency::Gold);
-    if balance < amount {
-        return Err(insufficient("龙门币"));
-    }
-    state.wallet_set(dtnext_state::WalletCurrency::Gold, balance - amount)?;
-    if let Some(package) = package {
-        crate::mission::mission_only::record_gold(state, package, now, amount)?;
-    }
-    Ok(())
-}
-
-/// 扣减本体：先校验余额，再按同一来源扣减（不产生负库存）。
-pub(crate) fn deduct(
-    state: &mut PlayerState,
-    item_type: &str,
-    item_name: &str,
-    item_id: &str,
-    inst_id: Option<&str>,
-    count: i64,
-) -> Result<(), RuleError> {
-    if count <= 0 {
-        return Err(RuleError::bad_request("数量必须为正整数"));
-    }
-    check_balance(state, item_type, item_name, item_id, inst_id, count)?;
-    if let Some(currency) = status_currency(item_type) {
-        let cur = state.wallet_balance(currency);
-        state.wallet_set(currency, cur - count)?;
-        return Ok(());
-    }
-    if is_consumable_type(item_type) {
-        let inst = inst_id.unwrap_or("");
-        let path = ["consumable", item_id, inst, "count"];
-        let cur = state.get_i64(&path).unwrap_or(0);
-        state.set_i64(&path, cur - count)?;
-        return Ok(());
-    }
-    // inventory 类型与未登记类型：都落在 inventory[itemId]
-    let _ = is_inventory_type(item_type);
-    state.inventory_add(item_id, -count)?;
-    Ok(())
+    Resource::Wallet(WalletCurrency::Gold)
+        .debit(state, Some((package, now)), "龙门币", amount)
 }
 
 /// 发放理智（AP_GAMEPLAY，与参考实现同口径）：
@@ -482,14 +499,6 @@ pub(crate) fn grant(
     item_type: &str,
     qty: i64,
 ) -> Result<(), RuleError> {
-    if let Some(currency) = status_currency(item_type) {
-        let cur = state.wallet_balance(currency);
-        let next = cur
-            .checked_add(qty)
-            .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
-        state.wallet_set(currency, next)?;
-        return Ok(());
-    }
     match item_type {
         "AP_GAMEPLAY" => {
             grant_ap(state, now, qty)?;
@@ -502,23 +511,7 @@ pub(crate) fn grant(
             )?;
             Ok(())
         }
-        _ if is_consumable_type(item_type) => {
-            let path = ["consumable", item_id, "", "count"];
-            let cur = state.get_i64(&path).unwrap_or(0);
-            let next = cur
-                .checked_add(qty)
-                .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
-            state.set_i64(&path, next)?;
-            Ok(())
-        }
-        _ => {
-            state
-                .inventory_count(item_id)
-                .checked_add(qty)
-                .ok_or_else(|| RuleError::bad_request("物品数量溢出"))?;
-            state.inventory_add(item_id, qty)?;
-            Ok(())
-        }
+        _ => Resource::of(item_type, item_id, None).credit(state, qty).map(|_| ()),
     }
 }
 

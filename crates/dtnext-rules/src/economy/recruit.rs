@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::char_grant::{grant_char, CharGetOutcome};
-use crate::item::deduct;
+use crate::item::Resource;
 use crate::RuleError;
 
 mod slot_rules;
@@ -839,7 +839,7 @@ pub fn normal_gacha(
             RecruitStartRecord { tags, selection: Some(RecruitSelection { char_id, filter_tags }) }
         }
     };
-    crate::item::debit_gold(state, Some(package), now, gold)?;
+    crate::item::debit_gold(state, package, now, gold)?;
     let select: Vec<Value> = tag_list
         .iter()
         .map(|tag| json!({ "tagId": tag, "pick": i64::from(record.selection.is_none()) }))
@@ -857,14 +857,7 @@ pub fn normal_gacha(
         )?;
     }
     // 招募许可由专用规则扣减，不属于 /user/useItem 允许直接使用的物品。
-    deduct(
-        state,
-        "TKT_RECRUIT",
-        "招聘许可",
-        RECRUIT_LICENSE_ID,
-        None,
-        1,
-    )?;
+    Resource::of("TKT_RECRUIT", RECRUIT_LICENSE_ID, None).debit(state, Some((package, now)), "招聘许可", 1)?;
     // 任务事件：公开招募开始（NormalGacha / BoostNormalGacha）。
     crate::mission::on_recruit_start(state, package)?;
     Ok(record)
@@ -890,14 +883,7 @@ pub fn boost_normal_gacha(
     check_recruit_balance(state, "instantFinishTicket", 1, "加急许可")?;
     write_slot_i64(state, slot_id, "realFinishTs", now)?;
     complete_normal_slot(state, slot_id)?;
-    deduct(
-        state,
-        "TKT_INST_FIN",
-        "加急许可",
-        INSTANT_TICKET_ID,
-        None,
-        1,
-    )?;
+    Resource::of("TKT_INST_FIN", INSTANT_TICKET_ID, None).debit(state, None, "加急许可", 1)?;
     Ok(())
 }
 

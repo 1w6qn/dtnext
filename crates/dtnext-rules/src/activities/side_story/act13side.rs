@@ -335,7 +335,7 @@ fn give_rewards(
         }
     }
     if after > before {
-        state.inventory_add(&org.prestige_id, after - before)?;
+        crate::item::Resource::Inventory(&org.prestige_id).credit(state, after - before)?;
         items.extend(
             org.ranks
                 .iter()

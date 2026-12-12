@@ -259,11 +259,7 @@ fn award_board_credit(
     now: i64,
     reward: i64,
 ) -> Result<(), RuleError> {
-    let social_point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-    state.wallet_set(
-        dtnext_state::WalletCurrency::SocialPoint,
-        social_point.saturating_add(reward),
-    )?;
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, reward)?;
     leave["lastUpdateSpTs"] = json!(now);
     Ok(())
 }
@@ -481,8 +477,7 @@ pub fn claim_info_share_reward(
         return Ok(false);
     }
     let (_, bonus) = info_share_constants(Some(package));
-    let point = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, point.saturating_add(bonus))?;
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint).credit(state, bonus)?;
     state.set_i64(&["building", "rooms", "MEETING", &slot, "infoShare", "reward"], 0)?;
     ext_set_i64(state, &["meetingBoard", "infoShare", "claimed"], deadline)?;
     Ok(true)
@@ -734,14 +729,11 @@ pub(crate) fn credit_active_share_visit(
     let awarded = if prior_visit || used >= daily_limit {
         0
     } else {
-        let balance = state.get_i64(&["status", "socialPoint"]).unwrap_or(0);
-        let next = balance.saturating_add(bonus);
-        let awarded = next.saturating_sub(balance);
-        if awarded == 0 {
+        if bonus == 0 {
             return Ok(0);
         }
-        state.wallet_set(SocialPoint, next)?;
-        awarded
+        crate::item::Resource::Wallet(SocialPoint).credit(state, bonus)?;
+        bonus
     };
     // 新账本明确记录达到日上限而未发奖的会话；不能把同秒的
     // 主机访问回执误作旧版本已发奖，跨日仍可领取同场尚未拿到的信用。
@@ -819,8 +811,8 @@ pub fn visit_building(
         });
     }
     let bonus = constants.visitor_bonus.max(0);
-    let next_point = social_point.saturating_add(bonus);
-    state.wallet_set(dtnext_state::WalletCurrency::SocialPoint, next_point)?;
+    let next_point = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::SocialPoint)
+        .credit(state, bonus)?;
     ext_set_i64(state, &["meetingBoard", "visitCreditDay"], day_key)?;
     ext_set_i64(
         state,

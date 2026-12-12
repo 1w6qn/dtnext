@@ -1350,21 +1350,15 @@ pub fn plan_workshop_synthesis(
     };
     // 依次用材料、手续费、心情钳制可合成次数。
     let mut affordable = times;
-    for cost in &formula.costs {
-        let per = cost.count.max(0);
-        if per <= 0 {
-            continue;
-        }
-        let have = if cost.ty == ITEM_TYPE_GOLD {
-            state.get_i64(&["status", "gold"]).unwrap_or(0)
-        } else {
-            state.inventory_count(&cost.id)
-        };
-        affordable = affordable.min(have.max(0) / per);
-    }
-    if gold_cost_per > 0 {
-        let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-        affordable = affordable.min(gold.max(0) / gold_cost_per);
+    // 手续费和配方中的龙门币共用余额，重复材料也按合计消耗计算。
+    let inputs = formula.costs.iter().map(|cost| {
+        (crate::item::Resource::material(&cost.id, cost.ty == ITEM_TYPE_GOLD), cost.count)
+    });
+    let fee = crate::item::Resource::Wallet(dtnext_state::WalletCurrency::Gold);
+    let per_batch = crate::item::Resource::totals(inputs.chain([(fee, gold_cost_per)]))
+        .ok_or_else(|| RuleError::bad_request("加工成本溢出"))?;
+    for (resource, per) in per_batch {
+        affordable = affordable.min(resource.balance(state).max(0) / per);
     }
     if let Some((_, _, _, _, ap)) = &workshop_char {
         if ap_cost_per > 0 {
@@ -1613,30 +1607,10 @@ pub fn apply_workshop_synthesis(
     now: i64,
     plan: &SynthesisPlan,
 ) -> Result<SynthesisOutcome, RuleError> {
-    let gold_before = state.get_i64(&["status", "gold"]).unwrap_or(0);
-    for (ty, id, total) in &plan.costs {
-        if *total <= 0 {
-            continue;
-        }
-        if *ty == ITEM_TYPE_GOLD {
-            let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-            state.wallet_set(dtnext_state::WalletCurrency::Gold, (gold - total).max(0))?;
-        } else {
-            state.inventory_add(id, -total)?;
-        }
-    }
-    if plan.gold_cost_per > 0 {
-        let fee = plan.gold_cost_per * plan.applied;
-        let gold = state.get_i64(&["status", "gold"]).unwrap_or(0);
-        state.wallet_set(dtnext_state::WalletCurrency::Gold, (gold - fee).max(0))?;
-    }
-    let gold_after = state.get_i64(&["status", "gold"]).unwrap_or(0);
-    crate::mission::mission_only::record_gold(
-        state,
-        package,
-        now,
-        gold_before.saturating_sub(gold_after),
-    )?;
+    let fee = plan.gold_cost_per.checked_mul(plan.applied)
+        .ok_or_else(|| RuleError::bad_request("加工手续费溢出"))?;
+    let costs = plan.costs.iter().map(|(ty, id, total)| (id.as_str(), *ty == ITEM_TYPE_GOLD, *total));
+    crate::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, fee)]))?;
     if let Some(inst) = plan.workshop_char {
         let cost = plan.ap_cost_per * plan.applied;
         let key = inst.to_string();
@@ -1662,13 +1636,14 @@ pub fn apply_workshop_synthesis(
             }
         }
     }
-    let gained = plan.item_count * plan.applied;
+    let gained = plan.item_count.checked_mul(plan.applied)
+        .ok_or_else(|| RuleError::bad_request("加工产出溢出"))?;
     if gained > 0 {
-        state.inventory_add(&plan.item_id, gained)?;
+        crate::item::Resource::Inventory(&plan.item_id).credit(state, gained)?;
     }
     for (item_id, count) in &plan.bonus {
         if *count > 0 {
-            state.inventory_add(item_id, *count)?;
+            crate::item::Resource::Inventory(item_id).credit(state, *count)?;
         }
     }
     if plan.update_bonus {

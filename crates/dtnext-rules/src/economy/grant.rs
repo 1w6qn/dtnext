@@ -20,7 +20,6 @@
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 
-use crate::item::{grant_ap, is_consumable_type};
 use crate::{GrantedItem, RuleError};
 
 /// 内容包物品类型枚举；未知值沿用奖励定义的 MATERIAL 缺省。
@@ -317,11 +316,6 @@ pub fn grant_reward(
             }
         }
     }
-    if let Some(currency) = super::item::status_currency(ty) {
-        let cur = state.wallet_balance(currency);
-        state.wallet_set(currency, cur.saturating_add(reward.count))?;
-        return Ok(true);
-    }
     match ty {
         "EMOTICON_SET" => {
             let path = ["emoticon", "unlockTheme"];
@@ -383,10 +377,6 @@ pub fn grant_reward(
         {
             Ok(true)
         }
-        "AP_GAMEPLAY" => {
-            grant_ap(state, now, reward.count)?;
-            Ok(true)
-        }
         "FURN" => {
             let count_path = ["building", "furniture", id, "count"];
             let in_use_path = ["building", "furniture", id, "inUse"];
@@ -415,14 +405,6 @@ pub fn grant_reward(
             if !state.contains(&["homeTheme", "themes", id]) {
                 state.set_value(&["homeTheme", "themes", id], serde_json::json!({"unlock": now}))?;
             }
-            Ok(true)
-        }
-        "PLAYER_AVATAR" => {
-            // 参考实现 inventory.ts:646-651：头像按 id 写 { ts: now, src: "other" }。
-            state.set_value(
-                &["avatar", "avatar_icon", id],
-                serde_json::json!({ "ts": now, "src": "other" }),
-            )?;
             Ok(true)
         }
         "UNI_COLLECTION" => {
@@ -469,14 +451,8 @@ pub fn grant_reward(
             }
             Ok(true)
         }
-        _ if is_consumable_type(ty) => {
-            let path = ["consumable", id, "", "count"];
-            let cur = state.get_i64(&path).unwrap_or(0);
-            state.set_i64(&path, cur.saturating_add(reward.count))?;
-            Ok(true)
-        }
         _ => {
-            state.inventory_add(id, reward.count)?;
+            crate::item::grant(state, now, id, ty, reward.count)?;
             Ok(true)
         }
     }

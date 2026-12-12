@@ -46,7 +46,7 @@ use serde_json::{json, Map, Value};
 use crate::char_grant::{grant_char, CharGetOutcome};
 use crate::char_ops::{CHARACTER_TABLE, CHARS_CONTAINER};
 use crate::ext::{ext_get_i64, ext_set_i64};
-use crate::item::{deduct, item_type_name, status_field};
+use crate::item::{item_type_name, Resource};
 use crate::RuleError;
 
 #[path = "gacha_guarantee.rs"]
@@ -2289,15 +2289,7 @@ fn cost_balance(state: &mut PlayerState, cost: &Cost, pool_id: &str) -> i64 {
             .get_i64(&["gacha", "limit", pool_id, "leastFree"])
             .unwrap_or(0);
     }
-    if let Some(field) = status_field(&cost.ty) {
-        return state.get_i64(&["status", field]).unwrap_or(0);
-    }
-    if crate::item::is_consumable_type(&cost.ty) {
-        return state
-            .get_i64(&["consumable", &cost.id, "", "count"])
-            .unwrap_or(0);
-    }
-    state.inventory_count(&cost.id)
+    Resource::of(&cost.ty, &cost.id, None).balance(state)
 }
 
 /// 扣费前整体校验（任何一项不足 → 400）。
@@ -2324,10 +2316,8 @@ fn deduct_costs(
             state.set_i64(&["gacha", "limit", pool_id, "leastFree"], left.max(0))?;
             continue;
         }
-        deduct(state, &cost.ty, &cost.id, &cost.id, None, cost.count)?;
-        if cost.ty == "GOLD" {
-            crate::mission::mission_only::record_gold(state, package, now, cost.count)?;
-        }
+        Resource::of(&cost.ty, &cost.id, None)
+            .debit(state, Some((package, now)), &cost.id, cost.count)?;
     }
     Ok(())
 }

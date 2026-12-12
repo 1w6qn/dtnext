@@ -624,10 +624,8 @@ pub fn upgrade_char(
     if gold > 0 && have_gold < gold {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    for (item_id, count) in &cards {
-        state.inventory_add(item_id, -count)?;
-    }
-    crate::item::debit_gold(state, Some(package), now, gold)?;
+    let costs = cards.iter().map(|(id, count)| (id.as_str(), false, *count));
+    crate::item::pay_materials(state, Some((package, now)), costs.chain([("龙门币", true, gold)]))?;
     let previous_level = char_i64(&char, "level").unwrap_or(0);
     let level_changed = level != previous_level;
     let exp_changed = exp != char_i64(&char, "exp").unwrap_or(0);
@@ -737,26 +735,6 @@ pub fn evolve_char(
     Ok(GrowthOutcome::done(char_inst_id))
 }
 
-/// 新请求必须指定 consumable 实例；None 仅供旧 WAL 重放既有 inventory 记录。
-enum VoucherBalance {
-    LegacyInventory,
-    Consumable { inst_id: String, count: i64 },
-}
-
-impl VoucherBalance {
-    fn consume(self, state: &mut PlayerState, item_id: &str) -> Result<(), RuleError> {
-        match self {
-            Self::LegacyInventory => {
-                state.inventory_add(item_id, -1)?;
-            }
-            Self::Consumable { inst_id, count } => {
-                state.set_i64(&["consumable", item_id, &inst_id, "count"], count - 1)?;
-            }
-        }
-        Ok(())
-    }
-}
-
 /// 直升券的公共准备：实例、星级、道具家族、有效期和对应库存全部通过后才返回扣费计划。
 fn prepare_voucher(
     state: &mut PlayerState,
@@ -764,9 +742,9 @@ fn prepare_voucher(
     char_inst_id: i64,
     item_id: &str,
     family: &str,
-    item_inst_id: Option<&str>,
+    item_inst_id: &str,
     now: i64,
-) -> Option<(Map<String, Value>, String, VoucherBalance)> {
+) -> Option<(Map<String, Value>, String, String)> {
     let char = char_object(state, char_inst_id)?;
     let char_id = char_id_of(&char)?;
     if crate::special_operator::is_special_operator(package, &char_id) {
@@ -776,38 +754,27 @@ fn prepare_voucher(
     if !voucher_matches(package, item_id, family, rarity) {
         return None;
     }
-    let balance = match item_inst_id {
-        None => {
-            // 旧版本只从 inventory 扣券。旧日志不能在升级后改为消耗后来发放的 consumable。
-            if state.inventory_count(item_id) < 1 {
-                return None;
-            }
-            VoucherBalance::LegacyInventory
+    let raw = item_inst_id;
+    let mut inst_id = if raw.is_empty() {
+        String::new()
+    } else {
+        if !raw.bytes().all(|ch| ch.is_ascii_digit()) {
+            return None;
         }
-        Some(raw) => {
-            let mut inst_id = if raw.is_empty() {
-                String::new()
-            } else {
-                if !raw.bytes().all(|ch| ch.is_ascii_digit()) {
-                    return None;
-                }
-                raw.parse::<i64>().ok()?.to_string()
-            };
-            // 发奖器的永久券使用空键；原生请求的缺省 int 实例为 0。
-            if inst_id == "0" && !state.contains(&["consumable", item_id, "0"]) {
-                inst_id.clear();
-            }
-            let count = state.get_i64(&["consumable", item_id, &inst_id, "count"])?;
-            let expire_at = state
-                .get_i64(&["consumable", item_id, &inst_id, "ts"])
-                .unwrap_or(-1);
-            if count < 1 || (expire_at > 0 && expire_at <= now) {
-                return None;
-            }
-            VoucherBalance::Consumable { inst_id, count }
-        }
+        raw.parse::<i64>().ok()?.to_string()
     };
-    Some((char, char_id, balance))
+    // 发奖器的永久券使用空键；原生请求的缺省 int 实例为 0。
+    if inst_id == "0" && !state.contains(&["consumable", item_id, "0"]) {
+        inst_id.clear();
+    }
+    let count = state.get_i64(&["consumable", item_id, &inst_id, "count"])?;
+    let expire_at = state
+        .get_i64(&["consumable", item_id, &inst_id, "ts"])
+        .unwrap_or(-1);
+    if count < 1 || (expire_at > 0 && expire_at <= now) {
+        return None;
+    }
+    Some((char, char_id, inst_id))
 }
 
 /// /charBuild/evolveCharUseItem：精二直升券（VOUCHER_ELITE_II_*）。
@@ -816,13 +783,13 @@ pub fn evolve_char_use_item(
     package: Option<&Package>,
     char_inst_id: i64,
     item_id: &str,
-    item_inst_id: Option<&str>,
+    item_inst_id: &str,
     now: i64,
 ) -> Result<GrowthOutcome, RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验证书"));
     };
-    let Some((char, char_id, balance)) = prepare_voucher(
+    let Some((char, char_id, inst_id)) = prepare_voucher(
         state,
         package,
         char_inst_id,
@@ -838,7 +805,7 @@ pub fn evolve_char_use_item(
     if phase >= 2 {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    balance.consume(state, item_id)?;
+    crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "evolvePhase", json!(2))?;
     set_char_value(state, char_inst_id, "level", json!(1))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
@@ -855,13 +822,13 @@ pub fn upgrade_char_level_max_use_item(
     package: Option<&Package>,
     char_inst_id: i64,
     item_id: &str,
-    item_inst_id: Option<&str>,
+    item_inst_id: &str,
     now: i64,
 ) -> Result<GrowthOutcome, RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验证书"));
     };
-    let Some((char, char_id, balance)) = prepare_voucher(
+    let Some((char, char_id, inst_id)) = prepare_voucher(
         state,
         package,
         char_inst_id,
@@ -881,7 +848,7 @@ pub fn upgrade_char_level_max_use_item(
     if char_i64(&char, "level").unwrap_or(1) >= max_level {
         return Ok(GrowthOutcome::empty(char_inst_id));
     }
-    balance.consume(state, item_id)?;
+    crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     set_char_value(state, char_inst_id, "level", json!(max_level))?;
     set_char_value(state, char_inst_id, "exp", json!(0))?;
     record_operator(state, package, now, char_inst_id, OperatorEvent::Level {
@@ -897,13 +864,13 @@ pub fn upgrade_specialized_skill_use_item(
     char_inst_id: i64,
     skill_index: i64,
     item_id: &str,
-    item_inst_id: Option<&str>,
+    item_inst_id: &str,
     now: i64,
 ) -> Result<GrowthOutcome, RuleError> {
     let Some(package) = package else {
         return Err(RuleError::internal("内容包缺失，无法校验证书"));
     };
-    let Some((char, _char_id, balance)) = prepare_voucher(
+    let Some((char, _char_id, inst_id)) = prepare_voucher(
         state,
         package,
         char_inst_id,
@@ -947,7 +914,7 @@ pub fn upgrade_specialized_skill_use_item(
     skill.insert("specializeLevel".to_string(), json!(3));
     skill.insert("state".to_string(), json!(0));
     skill.insert("completeUpgradeTime".to_string(), json!(-1));
-    balance.consume(state, item_id)?;
+    crate::item::Resource::Consumable(item_id, &inst_id).debit(state, None, item_id, 1)?;
     crate::char_ops::set_profile_value(
         state,
         char_inst_id,

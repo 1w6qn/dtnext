@@ -189,7 +189,8 @@ pub fn purchase_levels(
     let point = point.saturating_add(threshold - base).min(active_cap);
     bp["point"] = json!(point);
     let mut candidate = state.fork();
-    candidate.wallet_set(dtnext_state::WalletCurrency::AndroidDiamond, diamond - cost)?;
+    crate::item::Resource::Wallet(dtnext_state::WalletCurrency::AndroidDiamond)
+        .debit(&mut candidate, Some((pkg, now)), "至纯源石", cost)?;
     let items = deliver(
         &mut candidate,
         pkg,

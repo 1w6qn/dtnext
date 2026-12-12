@@ -390,7 +390,7 @@ pub fn decompose_furniture(
     let (product_id, per) = index.product(furni_id);
     let total = per.saturating_mul(times);
     if total > 0 {
-        state.inventory_add(&product_id, total)?;
+        crate::item::Resource::Inventory(&product_id).credit(state, total)?;
     }
     out.applied = true;
     out.remaining = remaining;
@@ -403,8 +403,7 @@ pub fn decompose_furniture(
     let (percentage, group) = index.byproduct(furni_id);
     if percentage > 0 && !group.is_empty() {
         let counter = crate::ext::ext_get_i64(state, DECOMPOSE_SEQ_PATH).unwrap_or(0);
-        // 计数器让每次成功分解的前置序列不同；实时与 WAL 重放同一前置状态 + 同一记录顺序
-        // ⇒ 同一计数器值 ⇒ 同一随机序列。
+        // 相同家具和数量的连续分解也要使用不同的随机序列。
         let mut rng = SeededRng::new(decompose_seed(counter, furni_id, times));
         let chance = percentage as f64 / 100.0;
         let mut gained: Vec<(String, i64)> = Vec::new();
@@ -418,7 +417,7 @@ pub fn decompose_furniture(
             if item_count <= 0 {
                 continue;
             }
-            state.inventory_add(&item_id, item_count)?;
+            crate::item::Resource::Inventory(&item_id).credit(state, item_count)?;
             merge_bundle(&mut gained, item_id, item_count);
         }
         // 只有真正掷过随机才推进计数器，保证官方数据下 dnExt 保持缺席。
