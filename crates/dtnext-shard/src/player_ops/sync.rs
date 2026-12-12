@@ -38,6 +38,18 @@ player_operation! {
 }
 
 player_operation! {
+    SyncStatusIfReady { flag: bool }
+    [Skip -> Option<ShardReply>] |worker, uid, now| {
+        // 回退前不能推进周期或消费 delta。
+        if !worker.social_ready(uid, flag) {
+            return Ok(None);
+        }
+        SyncStatus::PERIODS.prepare(worker, uid, now)?;
+        SyncStatus {}.run(worker, uid, now).map(Some)
+    }
+}
+
+player_operation! {
     SyncPushMessage {}
     [Ordinary] |worker, uid, now| worker.sync_push_message(uid, now)
 }

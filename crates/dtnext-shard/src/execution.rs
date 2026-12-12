@@ -10,7 +10,7 @@ pub(crate) enum Periods {
 }
 
 impl Periods {
-    fn prepare(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult<()> {
+    pub(crate) fn prepare(self, worker: &mut ShardWorker, uid: &str, now: i64) -> ShardResult<()> {
         match self {
             Self::Ordinary => {
                 worker.prepare_social_period(uid, now)?;
