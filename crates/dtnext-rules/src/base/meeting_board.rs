@@ -2,7 +2,7 @@
 
 mod history;
 pub use history::public_card as public_board_visitor;
-pub(crate) use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time, week as board_week};
+pub(crate) use history::{visitor_card, visit as record_board_visit, emoji as record_board_emoji, emote_time};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
