@@ -23,7 +23,7 @@ use serde_json::{Map, Value};
 
 use crate::april_fool;
 use crate::reset::{game_day_key, latest_game_day_start};
-use crate::grant::{RewardBundle, grant_activity_rewards};
+use crate::grant::{RewardBundle, RewardDecodeError, grant_activity_rewards};
 use crate::{GrantedItem, RuleError};
 
 const TABLE: &str = "activity_table";
@@ -167,20 +167,15 @@ fn reward_list(
 }
 
 fn reward_from_record(package: &Package, item: Record<'_>) -> Result<RewardBundle, RuleError> {
-    let id = item
-        .str("Id")
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| RuleError::internal("活动奖励缺少物品 id"))?;
-    let count = item
-        .i64("Count")
-        .filter(|value| *value > 0)
-        .ok_or_else(|| RuleError::internal(format!("活动奖励数量无效: {id}")))?;
-    let item_type = item
-        .i64("Type")
-        .and_then(|value| package.enum_name(ITEM_ENUM, value))
-        .filter(|value| *value != "NONE")
-        .ok_or_else(|| RuleError::internal(format!("活动奖励类型无效: {id}")))?;
-    Ok(RewardBundle::new(id, count, item_type))
+    RewardBundle::try_from_record(package, item, |id| !id.trim().is_empty()).map_err(|error| {
+        let id = item.str("Id").unwrap_or_default();
+        match error {
+            RewardDecodeError::InvalidRecord => RuleError::internal("活动奖励列表包含无效条目"),
+            RewardDecodeError::MissingId => RuleError::internal("活动奖励缺少物品 id"),
+            RewardDecodeError::InvalidCount => RuleError::internal(format!("活动奖励数量无效: {id}")),
+            RewardDecodeError::InvalidType => RuleError::internal(format!("活动奖励类型无效: {id}")),
+        }
+    })
 }
 
 fn rewards_from_record(

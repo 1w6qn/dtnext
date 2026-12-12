@@ -318,13 +318,8 @@ pub fn confirm_six_star_reward(
                     .ok_or_else(invalid)?;
                 for index in 0..list.len() {
                     let row = list.table(index).ok_or_else(invalid)?;
-                    let id = row.str("Id").filter(|id| !id.trim().is_empty()).ok_or_else(invalid)?;
-                    let count = row.i64("Count").filter(|count| *count > 0).ok_or_else(invalid)?;
-                    let ty = row.i64("Type")
-                        .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
-                        .filter(|ty| *ty != "NONE")
-                        .ok_or_else(invalid)?;
-                    let reward = RewardBundle::new(id, count, ty);
+                    let reward = RewardBundle::try_from_record(package, row, |id| !id.trim().is_empty())
+                        .map_err(|_| invalid())?;
                     let granted = grant_confirmed_bundle(&mut prepared, Some(package), now, &reward)?
                         .ok_or_else(invalid)?;
                     merge_items(&mut items, granted);

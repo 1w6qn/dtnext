@@ -65,6 +65,27 @@ impl RewardBundle {
         }
     }
 
+    pub(crate) fn try_from_record(
+        package: &Package,
+        record: Record<'_>,
+        valid_id: impl FnOnce(&str) -> bool,
+    ) -> Result<Self, RewardDecodeError> {
+        let id = record
+            .str("Id")
+            .filter(|id| valid_id(id))
+            .ok_or(RewardDecodeError::MissingId)?;
+        let count = record
+            .i64("Count")
+            .filter(|&count| count > 0)
+            .ok_or(RewardDecodeError::InvalidCount)?;
+        let ty = record
+            .i64("Type")
+            .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+            .filter(|&ty| ty != "NONE")
+            .ok_or(RewardDecodeError::InvalidType)?;
+        Ok(Self::new(id, count, ty))
+    }
+
     /// 首个无效条目即失败；列表是否允许为空由业务决定。
     pub(crate) fn try_from_list(
         package: &Package,
@@ -73,20 +94,7 @@ impl RewardBundle {
         let mut out = Vec::with_capacity(list.len());
         for index in 0..list.len() {
             let record = list.table(index).ok_or(RewardDecodeError::InvalidRecord)?;
-            let id = record
-                .str("Id")
-                .filter(|id| !id.is_empty())
-                .ok_or(RewardDecodeError::MissingId)?;
-            let count = record
-                .i64("Count")
-                .filter(|&count| count > 0)
-                .ok_or(RewardDecodeError::InvalidCount)?;
-            let ty = record
-                .i64("Type")
-                .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
-                .filter(|&ty| ty != "NONE")
-                .ok_or(RewardDecodeError::InvalidType)?;
-            out.push(Self::new(id, count, ty));
+            out.push(Self::try_from_record(package, record, |id| !id.is_empty())?);
         }
         Ok(out)
     }
