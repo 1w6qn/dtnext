@@ -372,13 +372,8 @@ async fn command_json(
     action: Action,
     args: Value,
 ) -> Result<Map<String, Value>, HttpResponse> {
-    match command(state, uid, now, action, args).await {
-        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|error| {
-            tracing::error!(%error, "无效的促融共竞分片响应");
-            service_unavailable()
-        }),
-        result => Err(shard_reply(result, 200)),
-    }
+    let result = command(state, uid, now, action, args).await;
+    super::decode_reply(result, Some("无效的促融共竞分片响应"))
 }
 
 async fn lobby(

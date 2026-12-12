@@ -8,7 +8,7 @@ use hyper::Response;
 use serde_json::{Map, Value, json};
 
 use crate::bindings::PlayerResponse;
-use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable, shard_reply};
+use crate::server::{PostContext, bad_request, json_ok, send_to_shard, service_unavailable};
 use crate::state::ServerState;
 
 use crate::multiplay::RoomCommand;
@@ -301,13 +301,8 @@ async fn command_fields(
     action: Action,
     args: Value,
 ) -> Result<Map<String, Value>, HttpResponse> {
-    match command(state, uid, now, action, args).await {
-        Some(Ok(reply)) => dtnext_json::from_slice(&reply.bytes).map_err(|error| {
-            tracing::error!(%error, "无效的罗德岛防御协议分片响应");
-            service_unavailable()
-        }),
-        result => Err(shard_reply(result, 200)),
-    }
+    let result = command(state, uid, now, action, args).await;
+    super::decode_reply(result, Some("无效的罗德岛防御协议分片响应"))
 }
 
 async fn admission(
