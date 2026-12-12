@@ -2,15 +2,9 @@
 
 use super::*;
 use crate::activities::side_story::act55side;
+use crate::player_ops::sync::AccountSync;
 use crate::resources::ShardResources;
 use serde_json::{Value, json};
-
-#[derive(Clone, Copy)]
-enum AccountSync {
-    Data { accept_gzip: bool },
-    Status,
-    Push,
-}
 
 impl ShardWorker {
     fn refresh_online_activities(&mut self, uid: &str, ts: i64) -> Result<(), ShardError> {

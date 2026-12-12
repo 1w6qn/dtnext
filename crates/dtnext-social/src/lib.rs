@@ -2,12 +2,13 @@
 
 mod store;
 
+use std::hash::{BuildHasher, RandomState};
 use std::{io, path::Path, sync::Arc};
 
 use bytes::Bytes;
 use dtnext_rules::social::{SocialState, MAX_STAR_FRIENDS};
 use dtnext_shard::player_ops::social::{FriendRequestFlag, SocialFriendAccess, SocialFriendLimit};
-use dtnext_shard::player_ops::sync::SyncStatusIfReady;
+use dtnext_shard::player_ops::sync::{AccountSync, SyncIfReady};
 use dtnext_shard::{PlayerOperation, ShardDispatchError, ShardError, ShardResult, ShardRouter};
 use tokio::sync::Mutex;
 
@@ -94,15 +95,18 @@ struct CommittedEdit {
 pub struct SocialStore {
     relations: Arc<store::Relations>,
     router: Arc<ShardRouter>,
+    delivery_hash: RandomState,
     delivery_locks: Arc<[Mutex<()>]>,
 }
 
 impl SocialStore {
     pub fn open(path: impl AsRef<Path>, router: Arc<ShardRouter>) -> io::Result<Self> {
-        let delivery_locks = (0..router.len()).map(|_| Mutex::new(())).collect();
+        // 按接收者分散等待，避免一个慢请求阻塞整个玩家分片的红点投递。
+        let delivery_locks = (0..1024).map(|_| Mutex::new(())).collect();
         Ok(Self {
             relations: Arc::new(store::Relations::open(path.as_ref())?),
             router,
+            delivery_hash: RandomState::new(),
             delivery_locks,
         })
     }
@@ -190,21 +194,31 @@ impl SocialStore {
         self.player_query(uid, now, SocialFriendLimit {}).await
     }
 
-    /// 保持分片投递顺序，仅在无需红点写入和跨玩家投递时合并状态同步。
-    pub async fn try_sync_status(
+    fn delivery_lock(&self, uid: &str) -> &Mutex<()> {
+        &self.delivery_locks[self.delivery_hash.hash_one(uid) as usize % self.delivery_locks.len()]
+    }
+
+    /// 保持接收者投递顺序，仅在无需红点写入和跨玩家投递时合并账号同步。
+    pub async fn try_sync(
         &self,
         uid: &str,
         now: i64,
+        sync: AccountSync,
     ) -> Result<Option<ShardResult>, ShardDispatchError> {
-        let _delivery = self.delivery_locks[self.router.shard_id_for(uid)].lock().await;
+        let delivery = self.delivery_lock(uid).lock().await;
         let (flag, pending) = self.relations.flag(uid);
         if pending {
             return Ok(None);
         }
         let result = self.router.handle_for(uid)
-            .execute(uid, now, SyncStatusIfReady { flag })
+            .execute(uid, now, SyncIfReady { flag, sync })
             .await?;
-        Ok(result.transpose())
+        drop(delivery);
+        match result {
+            Ok(None) => Ok(None),
+            Ok(Some(response)) => response.await.map(Some).map_err(|_| ShardDispatchError::ReplyLost),
+            Err(error) => Ok(Some(Err(error))),
+        }
     }
 
     /// 全量同步也校正已有存档中的红点，保留该账号尚未领取的 delta。
@@ -229,9 +243,7 @@ impl SocialStore {
         mode: Delivery,
     ) -> Result<Option<Bytes>, EditError> {
         // 同一接收者从读取投递值到分片确认始终串行；关系编辑仍能独立提交。
-        let _delivery = self.delivery_locks[self.router.shard_id_for(uid)]
-            .lock()
-            .await;
+        let _delivery = self.delivery_lock(uid).lock().await;
         let (flag, pending) = self.relations.flag(uid);
         if !pending && matches!(mode, Delivery::Pending) {
             return Ok(None);
