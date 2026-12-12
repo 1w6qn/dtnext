@@ -613,55 +613,11 @@ fn write_cleared_slot(
     Ok(())
 }
 
-/// Initialize the authored control room on the verified ordinary unlock only.
-pub(crate) fn initialize_first_base(
-    state: &mut PlayerState, package: &Package, stage_id: &str,
-) -> Result<(), RuleError> {
-    const BUNDLED: &[u8] = include_bytes!("../../../../data/rule-data/building-first-unlock.json");
-    static RULE: std::sync::OnceLock<Option<FirstBaseRule>> = std::sync::OnceLock::new();
-    let Some(rule) = RULE.get_or_init(|| dtnext_json::from_slice::<FirstBaseRule>(BUNDLED).ok()).as_ref() else {
-        return Ok(());
-    };
-    if rule.stage_id != stage_id
-        || rule.content_hash != package.content_hash
-        || !crate::onboarding::started(state)
-        || state.object_len(&["building", "roomSlots"]) != Some(0)
-        || !state.get(&["building", "rooms"]).as_ref().and_then(Value::as_object)
-            .is_some_and(|rooms| rooms.values().all(|room| room.as_object().is_some_and(|rows| rows.is_empty())))
-        || package.record(crate::battle::STAGE_TABLE, crate::battle::STAGES_CONTAINER, stage_id).is_none()
-    {
-        return Ok(());
-    }
-    let level = i64::from(rule.initial_level.get());
-    if room_phase(package, "CONTROL", level).is_none() {
-        return Ok(());
-    }
-    let Some(control) = package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")
-        .and_then(|root| root.str("ControlSlotId")).filter(|id| !id.is_empty())
-    else {
-        return Ok(());
-    };
-    let configured_layout = state.get(&["building", "layout"]);
-    let layout = match configured_layout.as_ref() {
-        None => rule.default_layout.as_str(),
-        Some(Value::String(layout)) if !layout.trim().is_empty() => layout.as_str(),
-        _ => return Ok(()),
-    };
-    let Some(slots) = package.record(BUILDING_TABLE, "Layouts", layout)
-        .and_then(|layout| layout.list("Slots"))
-    else {
-        return Ok(());
-    };
-    let matches = (0..slots.len()).filter_map(|i| slots.table(i))
-        .filter(|row| row.str("Key") == Some(control)
-            && row.table("Value").and_then(|slot| slot.str("Id")) == Some(control))
-        .take(2).count();
-    if matches != 1 {
-        return Ok(());
-    }
-    write_cleared_slot(state, control, Some("CONTROL"), level)?;
-    touch_max_level(state, "CONTROL", level)
-}
+const FIRST_BASE_RULE_DATA: &str = "building-first-unlock";
+const FIRST_BASE_RULE_BUNDLED: &[u8] =
+    include_bytes!("../../../../data/rule-data/building-first-unlock.json");
+// Room phases are indexed at level - 1; the first authored phase has level 1.
+const FIRST_CONTROL_LEVEL: u8 = 1;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -670,8 +626,108 @@ struct FirstBaseRule {
     stage_id: String,
     default_layout: String,
     initial_level: std::num::NonZeroU8,
-    #[serde(rename = "sources")]
-    _sources: Vec<String>,
+    sources: Vec<String>,
+}
+
+fn control_slot_id(package: &Package) -> Option<&str> {
+    package.root_record(BUILDING_TABLE, "clz_Torappu_BuildingData")?
+        .str("ControlSlotId")
+        .filter(|id| !id.is_empty())
+}
+
+fn layout_has_unique_control(package: &Package, layout: &str, control: &str) -> bool {
+    let Some(slots) = package.record(BUILDING_TABLE, "Layouts", layout)
+        .filter(|row| row.str("Id") == Some(layout))
+        .and_then(|row| row.list("Slots"))
+    else {
+        return false;
+    };
+    (0..slots.len()).filter_map(|i| slots.table(i))
+        .filter(|row| {
+            row.str("Key") == Some(control)
+                && row.table("Value").and_then(|slot| slot.str("Id")) == Some(control)
+        })
+        .take(2).count() == 1
+}
+
+fn first_base_rule(package: &Package) -> std::sync::Arc<Result<Option<FirstBaseRule>, RuleError>> {
+    package.cached_projection(|| {
+        let bytes = package.rule_data(FIRST_BASE_RULE_DATA).unwrap_or(FIRST_BASE_RULE_BUNDLED);
+        let rule: FirstBaseRule = dtnext_json::from_slice(bytes)
+            .map_err(|error| RuleError::internal(format!("invalid building-first-unlock: {error}")))?;
+        if rule.content_hash.len() != 64
+            || !rule.content_hash.bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || rule.stage_id.trim().is_empty()
+            || rule.default_layout.trim().is_empty()
+            || rule.initial_level.get() != FIRST_CONTROL_LEVEL
+            || !rule.sources.iter().any(|source| !source.trim().is_empty())
+        {
+            return Err(RuleError::internal(
+                "building-first-unlock requires a canonical package hash, stage, layout, first phase and source",
+            ));
+        }
+        if rule.content_hash != package.content_hash {
+            return Ok(None);
+        }
+        let native_stage = package
+            .record(crate::battle::STAGE_TABLE, crate::battle::STAGES_CONTAINER, &rule.stage_id)
+            .is_some_and(|stage| {
+                stage.pos() != 0
+                    && stage.str("StageId") == Some(rule.stage_id.as_str())
+                    && !stage.bool("IsStoryOnly").unwrap_or_default()
+                    && package.enum_name("enum__Torappu_StageType", stage.i64("StageType").unwrap_or_default())
+                        == Some("MAIN")
+            });
+        let first_phase = room_phase(package, "CONTROL", i64::from(rule.initial_level.get()));
+        if !native_stage || first_phase.is_none()
+            || !control_slot_id(package)
+                .is_some_and(|slot| layout_has_unique_control(package, &rule.default_layout, slot))
+        {
+            return Err(RuleError::internal(
+                "building-first-unlock does not match the native stage or control-room layout",
+            ));
+        }
+        Ok(Some(rule))
+    })
+}
+
+/// Validate and cache the startup policy before a first clear can consume its trigger.
+pub fn validate_first_base_rule(package: &Package) -> Result<(), RuleError> {
+    first_base_rule(package).as_ref().as_ref().map(|_| ()).map_err(Clone::clone)
+}
+
+/// Initialize the authored control room on the verified ordinary unlock only.
+pub(crate) fn initialize_first_base(
+    state: &mut PlayerState, package: &Package, stage_id: &str,
+) -> Result<(), RuleError> {
+    let policy = first_base_rule(package);
+    let Some(rule) = policy.as_ref().as_ref().map_err(Clone::clone)? else {
+        return Ok(());
+    };
+    if rule.stage_id != stage_id
+        || !crate::onboarding::started(state)
+        || state.object_len(&["building", "roomSlots"]) != Some(0)
+        || !state.get(&["building", "rooms"]).as_ref().and_then(Value::as_object)
+            .is_some_and(|rooms| rooms.values().all(|room| room.as_object().is_some_and(|rows| rows.is_empty())))
+    {
+        return Ok(());
+    }
+    let Some(control) = control_slot_id(package) else {
+        return Ok(());
+    };
+    let configured_layout = state.get(&["building", "layout"]);
+    let layout = match configured_layout.as_ref() {
+        None => rule.default_layout.as_str(),
+        Some(Value::String(layout)) if !layout.trim().is_empty() => layout.as_str(),
+        _ => return Ok(()),
+    };
+    if !layout_has_unique_control(package, layout, control) {
+        return Ok(());
+    }
+    let level = i64::from(rule.initial_level.get());
+    write_cleared_slot(state, control, Some("CONTROL"), level)?;
+    touch_max_level(state, "CONTROL", level)
 }
 
 pub(crate) fn seed_maxed_slots(
