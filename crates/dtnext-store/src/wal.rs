@@ -16,6 +16,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
 const LOG_MAGIC: &[u8; 4] = b"DTL3";
@@ -101,21 +102,33 @@ pub fn pending_records<'a>(
         })
     })
 }
-/// 把一条记录编码成 DTL3 帧：magic|seq u64|ts i64|uid_len u16|uid|op u16|payload_len u32|crc u32|payload。
-fn encode_frame(seq: u64, ts: i64, uid: &str, op: u16, payload: &[u8]) -> Vec<u8> {
-    let uid_bytes = uid.as_bytes();
-    let mut frame =
-        Vec::with_capacity(WAL_HEADER_LEN + uid_bytes.len() + WAL_TAIL_LEN + payload.len());
-    frame.extend_from_slice(LOG_MAGIC);
-    frame.extend_from_slice(&seq.to_le_bytes());
-    frame.extend_from_slice(&(ts as u64).to_le_bytes());
-    frame.extend_from_slice(&(uid_bytes.len() as u16).to_le_bytes());
-    frame.extend_from_slice(uid_bytes);
-    frame.extend_from_slice(&op.to_le_bytes());
-    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    frame.extend_from_slice(&crc32fast::hash(payload).to_le_bytes());
-    frame.extend_from_slice(payload);
-    frame
+
+/// 编码正文时为 DTL3 的固定字段和变长 uid 留出空间。
+pub fn frame_prefix_len(uid: &str) -> Result<usize> {
+    ensure!(u16::try_from(uid.len()).is_ok(), "WAL uid exceeds frame length");
+    Ok(WAL_HEADER_LEN + uid.len() + WAL_TAIL_LEN)
+}
+
+/// magic|seq u64|ts i64|uid_len u16|uid|op u16|payload_len u32|crc u32|payload。
+fn fill_prefix(
+    mut prefix: &mut [u8],
+    seq: u64,
+    ts: i64,
+    uid: &str,
+    op: u16,
+    payload: &[u8],
+) -> Result<()> {
+    let len = u32::try_from(payload.len()).context("WAL payload exceeds frame length")?;
+    prefix.write_all(LOG_MAGIC)?;
+    prefix.write_all(&seq.to_le_bytes())?;
+    prefix.write_all(&ts.to_le_bytes())?;
+    prefix.write_all(&(uid.len() as u16).to_le_bytes())?;
+    prefix.write_all(uid.as_bytes())?;
+    prefix.write_all(&op.to_le_bytes())?;
+    prefix.write_all(&len.to_le_bytes())?;
+    prefix.write_all(&crc32fast::hash(payload).to_le_bytes())?;
+    debug_assert!(prefix.is_empty());
+    Ok(())
 }
 
 struct WalScan {
@@ -343,27 +356,26 @@ impl WalWriter {
         self.seq
     }
 
-    /// 追加一条记录；由调用方选择成功回报前是否同步到磁盘。
-    pub fn append(
+    /// 调用方已在正文前预留 frame_prefix_len(uid) 字节。只在追加成功后返回正文。
+    pub fn append_frame<'a>(
         &mut self,
         ts: i64,
         uid: &str,
         op: u16,
-        payload: &[u8],
+        frame: &'a mut [u8],
         durability: AppendDurability,
-    ) -> Result<()> {
-        ensure!(
-            u16::try_from(uid.len()).is_ok(),
-            "WAL uid exceeds frame length"
-        );
-        ensure!(
-            u32::try_from(payload.len()).is_ok(),
-            "WAL payload exceeds frame length"
-        );
+    ) -> Result<&'a [u8]> {
+        let frame_start = Instant::now();
         let next_seq = self.seq.checked_add(1).context("WAL sequence overflow")?;
-        let frame = encode_frame(self.seq, ts, uid, op, payload);
+        let offset = frame_prefix_len(uid)?;
+        let (prefix, payload) = frame.split_at_mut_checked(offset)
+            .context("missing WAL frame prefix")?;
+        fill_prefix(prefix, self.seq, ts, uid, op, payload)?;
         let file = self.file.as_mut().context("wal writer is closed")?;
-        let result = file.write_all(&frame).and_then(|_| {
+        let write_start = Instant::now();
+        let wrote = file.write_all(frame);
+        let flush_start = Instant::now();
+        let result = wrote.and_then(|_| {
             if durability == AppendDurability::Sync {
                 file.sync_all()
             } else {
@@ -377,8 +389,21 @@ impl WalWriter {
             }
             return Err(error).with_context(|| format!("append wal {}", self.path.display()));
         }
+        let finish = Instant::now();
+        if finish.duration_since(frame_start) >= Duration::from_millis(100) {
+            tracing::warn!(
+                wal = %self.path.display(),
+                seq = self.seq,
+                bytes = frame.len(),
+                sync = durability == AppendDurability::Sync,
+                frame_us = (write_start - frame_start).as_micros() as u64,
+                write_us = (flush_start - write_start).as_micros() as u64,
+                durability_us = (finish - flush_start).as_micros() as u64,
+                "slow WAL append"
+            );
+        }
         self.seq = next_seq;
-        Ok(())
+        Ok(&frame[offset..])
     }
 
     fn sync(&self) -> Result<()> {

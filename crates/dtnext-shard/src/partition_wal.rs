@@ -49,7 +49,12 @@ pub(super) struct Encoder {
 }
 
 impl Encoder {
-    pub(super) fn encode(&mut self, operation: u16, state: AppliedState<ChangedPartitions>) -> Result<&[u8]> {
+    pub(super) fn encode_frame(
+        &mut self,
+        prefix: usize,
+        operation: u16,
+        state: AppliedState<ChangedPartitions>,
+    ) -> Result<&mut [u8]> {
         ensure!(operation != OP_APPLIED, "reserved applied-state WAL operation");
         // 大快照使用过的缓冲不留给后续小收据。压缩区保留已初始化的空间。
         for buffer in [&mut self.json, &mut self.packed] {
@@ -59,6 +64,7 @@ impl Encoder {
         }
         let json = &mut self.json;
         json.clear();
+        json.resize(prefix, 0);
         match state {
             AppliedState::Partitions { partitions } => {
                 write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"partitions","partitions":"#)?;
@@ -75,18 +81,19 @@ impl Encoder {
                 serde_json::to_writer(&mut *json, &Receipt { version: VERSION, operation, state })?;
             }
         }
-        if COMPRESS_RANGE.contains(&json.len()) {
+        let body = &json[prefix..];
+        if COMPRESS_RANGE.contains(&body.len()) {
             let header = LZ4_TAG.len() + 4;
-            let capacity = header + lz4_flex::block::get_maximum_output_size(json.len());
+            let capacity = prefix + header + lz4_flex::block::get_maximum_output_size(body.len());
             if self.packed.len() < capacity {
                 self.packed.resize(capacity, 0);
             }
-            let len = header + lz4_flex::block::compress_into(json, &mut self.packed[header..])?;
-            if len < json.len() {
-                let payload = &mut self.packed[..len];
+            let payload = &mut self.packed[prefix..];
+            let len = header + lz4_flex::block::compress_into(body, &mut payload[header..])?;
+            if len < body.len() {
                 payload[..LZ4_TAG.len()].copy_from_slice(LZ4_TAG);
-                payload[LZ4_TAG.len()..header].copy_from_slice(&(json.len() as u32).to_le_bytes());
-                return Ok(payload);
+                payload[LZ4_TAG.len()..header].copy_from_slice(&(body.len() as u32).to_le_bytes());
+                return Ok(&mut self.packed[..prefix + len]);
             }
         }
         Ok(json)
