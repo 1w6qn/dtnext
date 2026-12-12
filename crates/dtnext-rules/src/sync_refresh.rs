@@ -5,10 +5,10 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 use std::sync::Arc;
-pub use crate::rlv2::blackstream::progress::CheckedBlackstream;
+use crate::rlv2::blackstream::progress::CheckedBlackstream;
 
 use crate::ext::{ext_get, ext_set};
-use crate::medal_progress::{refresh_medals, MedalRefresh};
+use crate::medal_progress::{refresh_sync_medals, MedalRefresh, RosterMedals};
 use crate::mission::refresh_missions;
 use crate::RuleError;
 
@@ -23,11 +23,17 @@ pub struct SyncRefresh {
     pub skipped: bool,
 }
 
+#[derive(Clone, Default)]
+pub struct SyncCache {
+    blackstream: Option<Arc<CheckedBlackstream>>,
+    roster: Option<Arc<RosterMedals>>,
+}
+
 pub fn refresh_sync(
     state: &mut PlayerState,
     pkg: &Arc<Package>,
     now: i64,
-    blackstream: &mut Option<Arc<CheckedBlackstream>>,
+    cache: &mut SyncCache,
 ) -> Result<SyncRefresh, RuleError> {
     crate::progression::favor::reconcile_import(state, pkg)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
@@ -41,13 +47,13 @@ pub fn refresh_sync(
             skipped: true,
         });
     }
-    crate::rlv2::blackstream::progress::sync_cached(state, pkg, now, blackstream)?;
+    crate::rlv2::blackstream::progress::sync_cached(state, pkg, now, &mut cache.blackstream)?;
     crate::rlv2::jiyuan::progress::sync(state, pkg, now)?;
     crate::rlv2::sarkaz::progress::sync(state, pkg, now)?;
     crate::rlv2::sami::progress::sync(state, pkg, now)?;
     refresh_missions(state, pkg, now)?;
     crate::equipment_mission::seed_owned_missions(state, pkg)?;
-    let medals = refresh_medals(state, pkg, now)?;
+    let medals = refresh_sync_medals(state, pkg, now, &mut cache.roster)?;
     // 必须取刷新后的版本号。写入门控自身还会使版本加一。
     let version = state.version() as i64;
     ext_set(
