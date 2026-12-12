@@ -173,6 +173,7 @@ fn char_entries(state: &mut PlayerState) -> Vec<Value> {
 struct Ctx {
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
     chars: Vec<Value>,
+    first_gain: Option<HashMap<String, i64>>,
     /// 已完成（state=3）的任务 id 集合。
     claimed: HashSet<String>,
     /// favorPoint → 信赖百分比缓存（同一信赖点的干员很多）。
@@ -1067,6 +1068,25 @@ fn in_activity_window(window: (i64, i64), now: i64) -> bool {
     (start <= 0 || now >= start) && (end <= 0 || now <= end)
 }
 
+struct ZoneActivities(HashMap<String, Option<String>>);
+
+impl ZoneActivities {
+    fn load(pkg: &Package) -> Self {
+        let mut zones = HashMap::new();
+        if let Some(list) = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
+            .and_then(|root| root.list(ACTIVITY_ZONE_MAP))
+        {
+            for index in 0..list.len() {
+                let Some(entry) = list.table(index) else { continue };
+                let Some(zone) = entry.str("Key") else { continue };
+                // 与顺序查找一致，首条映射即使缺少 Value 也不能回退到后续重复键。
+                zones.entry(zone.to_owned()).or_insert_with(|| entry.str("Value").map(str::to_owned));
+            }
+        }
+        Self(zones)
+    }
+}
+
 /// 关卡所属原活动：复刻仍使用原关卡 id，优先读该 id 对应的活动，缺失时走区域映射。
 fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_data::Record<'a>> {
     if let Some(id) = stage_activity_id(stage_id) {
@@ -1076,17 +1096,8 @@ fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_data::R
     }
     let stage = pkg.record(STAGE_TABLE, STAGE_CONTAINER, stage_id)?;
     let zone = stage.str("ZoneId")?;
-    let root = pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)?;
-    let list = root.list(ACTIVITY_ZONE_MAP)?;
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
-        if entry.str("Key") == Some(zone) {
-            return pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, entry.str("Value")?);
-        }
-    }
-    None
+    let zones = pkg.cached_projection(|| ZoneActivities::load(pkg));
+    pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, zones.0.get(zone)?.as_deref()?)
 }
 
 /// 「加入游戏天数」按**日历日差（1-based）**推进，不是 `(now - registerTs) / 86400` 的秒数除法。
@@ -1567,12 +1578,17 @@ fn evaluate(
             if ids.is_empty() {
                 return None;
             }
-            let progress = ids.iter().filter(|&&id| {
-                ctx.chars.iter().any(|entry| {
-                    entry.get("charId").and_then(Value::as_str) == Some(id)
-                        && entry.get("gainTime").and_then(Value::as_i64).is_some_and(|ts| ts <= deadline)
-                })
-            }).count() as i64;
+            let first_gain = ctx.first_gain.get_or_insert_with(|| {
+                let mut times = HashMap::<String, i64>::new();
+                for entry in &ctx.chars {
+                    let Some(id) = entry.get("charId").and_then(Value::as_str) else { continue };
+                    let Some(ts) = entry.get("gainTime").and_then(Value::as_i64) else { continue };
+                    times.entry(id.to_owned()).and_modify(|t| *t = (*t).min(ts)).or_insert(ts);
+                }
+                times
+            });
+            let progress = ids.iter().filter(|&&id| first_gain.get(id).is_some_and(|&ts| ts <= deadline))
+                .count() as i64;
             Some(Derived::Progress { progress, target: ids.len() as i64 })
         }
         crate::act35side::MEDAL_TEMPLATE => Some(Derived::Progress {
@@ -4031,6 +4047,7 @@ fn refresh_medals_inner(
     // 共享快照只读一次（干员列表与已完成任务集合）。
     let mut ctx = Ctx {
         chars: char_entries(state),
+        first_gain: None,
         claimed: claimed_missions(state),
         favor: HashMap::new(),
         stages: None,
