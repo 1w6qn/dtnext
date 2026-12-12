@@ -835,15 +835,13 @@ fn skip_ws_info(b: &[u8], i: &mut usize, info: &mut ScanInfo) {
 /// 扫过一个字符串 token（i 指向起始引号），返回结束后的位置。
 fn scan_string_end(b: &[u8], i: &mut usize) -> Result<usize> {
     let mut j = *i + 1;
-    while j < b.len() {
-        match b[j] {
-            b'\\' => j += 2,
-            b'"' => {
-                *i = j + 1;
-                return Ok(j + 1);
-            }
-            _ => j += 1,
+    while let Some(offset) = b.get(j..).and_then(|rest| memchr::memchr2(b'"', b'\\', rest)) {
+        j += offset;
+        if b[j] == b'"' {
+            *i = j + 1;
+            return Ok(j + 1);
         }
+        j += 2;
     }
     bail!("unterminated json string")
 }
@@ -852,9 +850,8 @@ fn scan_string_info(b: &[u8], i: &mut usize, info: &mut ScanInfo) -> Result<()> 
     let start = *i;
     let end = scan_string_end(b, i)?;
     let token = &b[start..end];
-    if token
-        .windows(2)
-        .any(|w| w[0] == b'\\' && (w[1] == b'u' || w[1] == b'/'))
+    if !info.string_exotic && memchr::memchr_iter(b'\\', token)
+        .any(|pos| matches!(token.get(pos + 1), Some(b'u' | b'/')))
     {
         info.string_exotic = true;
     }
