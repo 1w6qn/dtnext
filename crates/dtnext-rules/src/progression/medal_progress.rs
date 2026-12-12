@@ -6,7 +6,7 @@
 //! 集齐章仅由前置章首次达成触发，延迟处理见 [`mark_pending_finished`]。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -164,7 +164,7 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
 struct Ctx<'a> {
     defs: &'a MedalDefs,
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
-    chars: Vec<MedalChar>,
+    chars: std::cell::OnceCell<Vec<MedalChar>>,
     first_gain: Option<HashMap<String, i64>>,
     /// 已完成（state=3）的任务 id 集合。
     claimed: HashSet<String>,
@@ -1283,6 +1283,7 @@ fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
 }
 
 /// 单个模板的回算结果：带进度条的模板写 `val`，只有达成标记的模板（Flag）只点 `fts`。
+#[derive(Clone, Copy)]
 enum Derived {
     Progress { progress: i64, target: i64 },
     Flag(bool),
@@ -1506,7 +1507,7 @@ fn evaluate(
             }
             let first_gain = ctx.first_gain.get_or_insert_with(|| {
                 let mut times = HashMap::<String, i64>::new();
-                for entry in &ctx.chars {
+                for entry in ctx.chars.get_or_init(|| char_entries(state)) {
                     let (Some(id), Some(ts)) = (&entry.id, entry.gain_time) else { continue };
                     times.entry(id.to_owned()).and_modify(|t| *t = (*t).min(ts)).or_insert(ts);
                 }
@@ -1880,12 +1881,12 @@ fn evaluate_progress(
             Some((join_game_days(register, now), target))
         }
         "CharNum" => {
-            let count = ctx.chars.len() as i64;
+            let count = ctx.chars.get_or_init(|| char_entries(state)).len() as i64;
             Some((count, param_num(param, 0, 0)))
         }
         "GotChars" => {
             let raw = param.first().map(String::as_str).unwrap_or("");
-            let chars = &ctx.chars;
+            let chars = ctx.chars.get_or_init(|| char_entries(state));
             if raw.contains(';') {
                 let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
                 let hits = chars
@@ -1909,7 +1910,7 @@ fn evaluate_progress(
         "CharEvolveCount" => {
             let need = param_num(param, 1, 2);
             let hits = ctx
-                .chars
+                .chars.get_or_init(|| char_entries(state))
                 .iter()
                 .filter(|entry| entry.phase >= need)
                 .count() as i64;
@@ -1923,7 +1924,7 @@ fn evaluate_progress(
             let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
             if !wanted.is_empty() {
                 let hits = ctx
-                    .chars
+                    .chars.get_or_init(|| char_entries(state))
                     .iter()
                     .filter(|entry| {
                         entry.id.as_deref().is_some_and(|id| wanted.contains(&id))
@@ -1933,7 +1934,7 @@ fn evaluate_progress(
                 Some((hits, wanted.len() as i64))
             } else {
                 let hits = ctx
-                    .chars
+                    .chars.get_or_init(|| char_entries(state))
                     .iter()
                     .filter(|entry| entry.potential >= need)
                     .count() as i64;
@@ -1943,7 +1944,7 @@ fn evaluate_progress(
         "CharSkillSpecCount" => {
             let need = param_num(param, 1, 3);
             let hits = ctx
-                .chars
+                .chars.get_or_init(|| char_entries(state))
                 .iter()
                 .filter(|entry| entry.highest_spec.is_some_and(|level| level >= need))
                 .count() as i64;
@@ -1958,7 +1959,7 @@ fn evaluate_progress(
                 return None;
             }
             let hits = ctx
-                .chars
+                .chars.get_or_init(|| char_entries(state))
                 .iter()
                 .filter(|entry| entry.skill_level >= need)
                 .count() as i64;
@@ -1972,7 +1973,7 @@ fn evaluate_progress(
             if char_id.is_empty() {
                 return None;
             }
-            let hit = ctx.chars.iter().any(|entry| {
+            let hit = ctx.chars.get_or_init(|| char_entries(state)).iter().any(|entry| {
                 entry.id.as_deref() == Some(char_id)
                     && entry.phase >= need
             });
@@ -2553,7 +2554,7 @@ fn evaluate_progress(
             let need = param_num(param, 1, 200);
             let counts = ctx.favor.get_or_insert_with(|| {
                 let mut points = HashMap::<i64, i64>::new();
-                for entry in &ctx.chars {
+                for entry in ctx.chars.get_or_init(|| char_entries(state)) {
                     *points.entry(entry.favor_points).or_default() += 1;
                 }
                 points.into_iter().map(|(point, count)| (super::favor::percent(pkg, point), count)).collect()
@@ -3079,6 +3080,7 @@ impl StageList {
 }
 
 struct MedalDef {
+    roster_slot: Option<usize>,
     counter_key: Option<String>,
     stages: Option<Box<StageList>>,
     id: String,
@@ -3089,6 +3091,7 @@ struct MedalDef {
 }
 
 struct MedalDefs {
+    roster_count: usize,
     rows: Vec<MedalDef>,
     positions: HashMap<String, usize>,
     baseline_keys: Vec<String>,
@@ -3170,6 +3173,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
         }
     }
     let mut defs = Vec::new();
+    let mut roster_count = 0;
     if let Some(keys) = package.keys(MEDAL_TABLE, MEDAL_CONTAINER) {
         for id in keys {
             let Some(rec) = package.record(MEDAL_TABLE, MEDAL_CONTAINER, &id) else {
@@ -3202,7 +3206,19 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
                 ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
                 _ => None,
             };
+            // 仅限输入为 troop.chars 和内容包的模板，业务时间和其他分区不得参与。
+            let roster_slot = match template {
+                "CharNum" | "GotChars" | "GotCharsBeforeTime" | "CharEvolveCount"
+                | "CharEvolvePhase" | "CharPotential" | "CharSkillCount"
+                | "CharSkillSpecCount" | "CharFavorCount" => {
+                    let slot = roster_count;
+                    roster_count += 1;
+                    Some(slot)
+                }
+                _ => None,
+            };
             defs.push(MedalDef {
+                roster_slot,
                 id,
                 stages,
                 counter_key: counter_key(template, &params),
@@ -3218,6 +3234,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
     }
     let baseline_keys = baseline_keys(&defs, &activity_consumption::Targets::for_package(package));
     let defs = Arc::new(MedalDefs {
+        roster_count,
         tower_levels: load_tower_levels(package),
         crisis_perm_maps: crisis_v2_permanent_maps(&defs),
         positions: defs.iter().enumerate().map(|(i, def)| (def.id.clone(), i)).collect(),
@@ -3935,11 +3952,62 @@ pub fn settle_story_group_medals(
     refresh_medals_inner(state, pkg, now, MedalScope::StoryGroup(group_id))
 }
 
+pub(crate) struct RosterMedals {
+    stamp: dtnext_state::ObjectStamp,
+    defs: Weak<MedalDefs>,
+    values: Box<[OnceLock<Option<Derived>>]>,
+}
+
+impl RosterMedals {
+    fn prepare<'a>(
+        cached: &'a mut Option<Arc<Self>>,
+        state: &mut PlayerState,
+        defs: &Arc<MedalDefs>,
+    ) -> Option<&'a Self> {
+        let Some(stamp) = state.object_stamp(&["troop", "chars"]) else {
+            *cached = None;
+            return None;
+        };
+        if cached.as_ref().is_none_or(|last| {
+            last.defs.as_ptr() != Arc::as_ptr(defs) || !last.stamp.matches(&stamp)
+        }) {
+            *cached = Some(Arc::new(Self {
+                stamp,
+                defs: Arc::downgrade(defs),
+                values: (0..defs.roster_count).map(|_| OnceLock::new()).collect(),
+            }));
+        }
+        cached.as_deref()
+    }
+}
+
+pub(crate) fn refresh_sync_medals(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    cached: &mut Option<Arc<RosterMedals>>,
+) -> Result<MedalRefresh, RuleError> {
+    let defs = medal_defs(pkg, now);
+    let roster = RosterMedals::prepare(cached, state, &defs);
+    refresh_with_defs(state, pkg, now, MedalScope::All, &defs, roster)
+}
+
 fn refresh_medals_inner(
     state: &mut PlayerState,
     pkg: &Package,
     now: i64,
     scope: MedalScope<'_>,
+) -> Result<MedalRefresh, RuleError> {
+    refresh_with_defs(state, pkg, now, scope, &medal_defs(pkg, now), None)
+}
+
+fn refresh_with_defs(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    scope: MedalScope<'_>,
+    defs: &MedalDefs,
+    roster: Option<&RosterMedals>,
 ) -> Result<MedalRefresh, RuleError> {
     let mut out = MedalRefresh::default();
     // 只有全量刷新可以消费其他事件留下的 pending。
@@ -3949,7 +4017,6 @@ fn refresh_medals_inner(
         HashSet::new()
     };
     // 尚无进度的勋章可能没有存档条目，须遍历内容包。
-    let defs = medal_defs(pkg, now);
     let consumption = activity_consumption::Targets::for_package(pkg);
     if !scope.is_full() && !defs.iter().any(|def| scope.includes(pkg, def, &consumption)) {
         return Ok(out);
@@ -3957,13 +4024,13 @@ fn refresh_medals_inner(
 
     // 事件累计类模板的计数器基线（首次推导后冻结进 dnExt，避免回算值被重复当历史）。
     let baselines = if scope.needs_baselines() {
-        freeze_baselines(state, &defs, &consumption)
+        freeze_baselines(state, defs, &consumption)
     } else {
         HashMap::new()
     };
     let mut ctx = Ctx {
-        defs: &defs,
-        chars: char_entries(state),
+        defs,
+        chars: std::cell::OnceCell::new(),
         first_gain: None,
         claimed: claimed_missions(state),
         favor: None,
@@ -4077,6 +4144,9 @@ fn refresh_medals_inner(
                     if crate::act12side::active_id(pkg, now).is_none() => None,
                 _ => evaluate(pkg, &mut ctx, state, def, param, now),
             }
+        } else if let (Some(roster), Some(slot), None) = (roster, def.roster_slot, &params) {
+            // 活动期次覆盖参数时走独立回算。只复用推导值，存档目标与完成通知仍逐次核对。
+            *roster.values[slot].get_or_init(|| evaluate(pkg, &mut ctx, state, def, param, now))
         } else {
             evaluate(pkg, &mut ctx, state, def, param, now)
         };
@@ -4188,7 +4258,7 @@ fn refresh_medals_inner(
     } else {
         Vec::new()
     };
-    for id in settle_collection_defs(state, &defs, now, newly_finished)? {
+    for id in settle_collection_defs(state, defs, now, newly_finished)? {
         if !scope.is_full() {
             event_finished.push(id.clone());
         }

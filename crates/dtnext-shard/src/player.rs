@@ -26,7 +26,7 @@ pub(super) struct PlayerWorker {
     pub(super) mail_meta_cache: Option<crate::mail::CachedMailMeta>,
     pub(super) account_squads: dtnext_rules::autochess::season::AccountSquads,
     pub(super) checked_retro: Option<dtnext_rules::retro_refresh::CheckedRetro>,
-    pub(super) checked_blackstream: Option<Arc<dtnext_rules::sync_refresh::CheckedBlackstream>>,
+    pub(super) sync_cache: dtnext_rules::sync_refresh::SyncCache,
     /// 最近一次访问序号（LRU）。
     pub(super) last_used: u64,
     /// Informational notice is sent at most once per resident player, not persisted in the save.
@@ -99,7 +99,7 @@ impl PlayerWorker {
         let mut candidate = Self::new(self.player.fork(), self.package.clone());
         candidate.sent_server_notice = self.sent_server_notice;
         candidate.account_squads = self.account_squads.clone();
-        candidate.checked_blackstream = self.checked_blackstream.clone();
+        candidate.sync_cache = self.sync_cache.clone();
         candidate.cache = self.cache.clone();
         candidate.building_cache = self.building_cache.clone();
         candidate
@@ -109,7 +109,7 @@ impl PlayerWorker {
         self.publish_state(candidate.player);
         self.sent_server_notice = candidate.sent_server_notice;
         self.account_squads = candidate.account_squads;
-        self.checked_blackstream = candidate.checked_blackstream;
+        self.sync_cache = candidate.sync_cache;
         self.cache = candidate.cache.filter(|cache| cache.matches_user(&self.player));
         self.building_cache = candidate.building_cache.filter(|cache| cache.version == self.player.version());
     }
@@ -135,7 +135,7 @@ impl PlayerWorker {
         self.mail_meta_cache = None;
         self.account_squads = Default::default();
         self.checked_retro = None;
-        self.checked_blackstream = None;
+        self.sync_cache = Default::default();
         self.player.compact_memory();
     }
 
@@ -148,7 +148,7 @@ impl PlayerWorker {
             mail_meta_cache: None,
             account_squads: Default::default(),
             checked_retro: None,
-            checked_blackstream: None,
+            sync_cache: Default::default(),
             last_used: 0,
             sent_server_notice: false,
         }

@@ -143,7 +143,7 @@ impl ShardWorker {
                 dtnext_rules::credit_shop_refresh_daily(state, ts)?;
                 if let Some(package) = resources.package.as_ref() {
                     let medals = dtnext_rules::refresh_sync(
-                        state, package, ts, &mut player.checked_blackstream,
+                        state, package, ts, &mut player.sync_cache,
                     )?.medals.finished_ids;
                     if !medals.is_empty() {
                         messages.push(json!({"path":"medalFinish", "payload":{"idList":medals}}));
