@@ -3,7 +3,7 @@
 //! 编辑非当前预设只修改预设；切换当前预设时才完整校验并应用外观。
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{ObjectRow, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::RuleError;
@@ -152,8 +152,7 @@ fn validate_theme(state: &mut PlayerState, package: &Package, id: &str) -> Resul
 
 struct OwnedAppearance<'a> {
     package: &'a Package,
-    chars: Map<String, Value>,
-    skins: Map<String, Value>,
+    state: &'a mut PlayerState,
 }
 
 struct ValidatedProfile {
@@ -170,7 +169,7 @@ pub(crate) fn secretary_profile(
     inst_id: i64,
     skin_id: &str,
 ) -> Result<String, RuleError> {
-    let appearance = OwnedAppearance::read(state, package)?;
+    let mut appearance = OwnedAppearance::read(state, package)?;
     let profile = appearance.profile(skin_id, Some(inst_id), None, false)?;
     Ok(profile.char_id)
 }
@@ -186,41 +185,18 @@ pub(crate) fn validate_owned_appearance(
 }
 
 impl<'a> OwnedAppearance<'a> {
-    fn read(state: &mut PlayerState, package: &'a Package) -> Result<Self, RuleError> {
-        let chars = match state.get(&["troop", "chars"]) {
-            Some(Value::Object(chars)) => chars,
-            _ => return Err(RuleError::bad_request("缺少玩家干员记录")),
-        };
-        let skins = match state.get(&["skin", "characterSkins"]) {
-            Some(Value::Object(skins)) => skins,
-            None => Map::new(),
-            _ => return Err(RuleError::internal("皮肤拥有记录必须是对象")),
-        };
-        Ok(Self {
-            package,
-            chars,
-            skins,
-        })
-    }
-
-    fn character<'b>(&self, value: &'b Value, char_id: &str) -> Option<&'b Value> {
-        if value.get("charId").and_then(Value::as_str) == Some(char_id) {
-            Some(value)
-        } else {
-            // 已解锁并保存的异格模板仍归属于基础干员实例。
-            value.get("tmpl")?.get(char_id)
+    fn read(state: &'a mut PlayerState, package: &'a Package) -> Result<Self, RuleError> {
+        if state.object_len(&["troop", "chars"]).is_none() {
+            return Err(RuleError::bad_request("缺少玩家干员记录"));
         }
-    }
-
-    fn skin_allowed(&self, char: &Value, char_id: &str, skin_id: &str) -> bool {
-        skin_id == format!("{char_id}#1")
-            || (skin_id == format!("{char_id}#2")
-                && char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0) >= 2)
-            || self.skins.get(skin_id).and_then(Value::as_i64).unwrap_or(0) > 0
+        if state.object_row(&["skin", "characterSkins"]).is_some_and(|row| !row.is_object()) {
+            return Err(RuleError::internal("皮肤拥有记录必须是对象"));
+        }
+        Ok(Self { package, state })
     }
 
     fn profile(
-        &self,
+        &mut self,
         skin_id: &str,
         inst_hint: Option<i64>,
         expected_char: Option<&str>,
@@ -241,24 +217,33 @@ impl<'a> OwnedAppearance<'a> {
         if expected_char.is_some_and(|expected| expected != char_id) {
             return Err(RuleError::bad_request("皮肤与干员不匹配"));
         }
+        let unlocked = skin_id == format!("{char_id}#1")
+            || self.state.get_i64(&["skin", "characterSkins", skin_id]).unwrap_or(0) > 0;
+        let elite = skin_id == format!("{char_id}#2");
+        let allowed = |row: ObjectRow<'_>| {
+            // 异格模板仍归属于基础干员实例，精英阶段取对应模板。
+            let phase = if row.get_str("charId").as_deref() == Some(char_id) {
+                row.get_i64("evolvePhase")
+            } else {
+                row.member("tmpl")?.member(char_id)?.get_i64("evolvePhase")
+            };
+            Some(unlocked || (elite && phase.unwrap_or(0) >= 2))
+        };
         let inst_id = if let Some(inst_id) = inst_hint {
-            let character = self
-                .chars
-                .get(&inst_id.to_string())
-                .and_then(|value| self.character(value, char_id))
+            let accessible = self.state
+                .object_row(&["troop", "chars", &inst_id.to_string()])
+                .and_then(allowed)
                 .ok_or_else(|| RuleError::bad_request("助理干员实例不存在或与皮肤不匹配"))?;
-            if !self.skin_allowed(character, char_id, skin_id) {
+            if !accessible {
                 return Err(RuleError::bad_request("助理皮肤尚未解锁"));
             }
             inst_id
         } else {
-            self.chars
-                .iter()
-                .filter_map(|(id, value)| {
+            self.state.object_rows(&["troop", "chars"])
+                .ok_or_else(|| RuleError::bad_request("缺少玩家干员记录"))?
+                .filter_map(|(id, row)| {
                     let inst_id = id.parse::<i64>().ok().filter(|id| *id > 0)?;
-                    let character = self.character(value, char_id)?;
-                    self.skin_allowed(character, char_id, skin_id)
-                        .then_some(inst_id)
+                    allowed(row)?.then_some(inst_id)
                 })
                 .min()
                 .ok_or_else(|| RuleError::bad_request("未拥有该干员或皮肤尚未解锁"))?
@@ -271,7 +256,7 @@ impl<'a> OwnedAppearance<'a> {
         })
     }
 
-    fn slots(&self, value: &Value, max_slots: usize) -> Result<Vec<Value>, RuleError> {
+    fn slots(&mut self, value: &Value, max_slots: usize) -> Result<Vec<Value>, RuleError> {
         let slots = value
             .as_array()
             .ok_or_else(|| RuleError::bad_request("slots 必须是数组"))?;
@@ -303,7 +288,7 @@ impl<'a> OwnedAppearance<'a> {
 }
 
 fn preset_profile(
-    catalog: &OwnedAppearance<'_>,
+    catalog: &mut OwnedAppearance<'_>,
     preset: &Map<String, Value>,
 ) -> Result<ValidatedProfile, RuleError> {
     let profile = string_field(preset, "profile")?;
@@ -377,11 +362,11 @@ pub fn set_current(
     let theme = string_field(preset, "homeTheme")?.to_string();
     validate_background(state, package, &background)?;
     validate_theme(state, package, &theme)?;
-    let catalog = OwnedAppearance::read(state, package)?;
+    let mut catalog = OwnedAppearance::read(state, package)?;
     // V080 presets only contain background, theme and slots. Preserve global
     // secretary when applying one; continue honoring explicit older data.
     let profile = preset.get("profile").filter(|value| !value.is_null())
-        .map(|_| preset_profile(&catalog, preset)).transpose()?;
+        .map(|_| preset_profile(&mut catalog, preset)).transpose()?;
     let slots = preset
         .get("slots")
         .ok_or_else(|| RuleError::bad_request("缺少轮换皮肤列表"))?;
@@ -460,19 +445,19 @@ pub(crate) fn initialize_preset(state: &mut PlayerState, package: &Package) -> R
     {
         return Ok(());
     }
-    let Ok(catalog) = OwnedAppearance::read(state, package) else {
-        return Ok(());
-    };
     let skin_sp = state.get(&["status", "secretarySkinSp"])
         .and_then(|value| bool_value(&value, "secretarySkinSp").ok())
         .unwrap_or(false);
+    let Ok(mut catalog) = OwnedAppearance::read(state, package) else {
+        return Ok(());
+    };
     if catalog.profile(&skin_id, None, Some(&char_id), skin_sp).is_err() {
         return Ok(());
     }
     let compatible = limit(package, "CharRotationSkinListMaxCnt").ok().and_then(|max| {
         find_compatible_preset(presets, &background, &theme, |preset| {
             let profile_matches = preset.get("profile").filter(|value| !value.is_null())
-                .is_none_or(|_| preset_profile(&catalog, preset).is_ok_and(|profile| {
+                .is_none_or(|_| preset_profile(&mut catalog, preset).is_ok_and(|profile| {
                     profile.char_id == char_id && profile.skin_id == skin_id
                         && profile.special == skin_sp
                 }));
@@ -529,7 +514,7 @@ pub fn create_preset(
     let char_id = const_string(data, "DefaultCrpresetCharId")?;
     validate_background(state, package, &background)?;
     validate_theme(state, package, &theme)?;
-    let catalog = OwnedAppearance::read(state, package)?;
+    let mut catalog = OwnedAppearance::read(state, package)?;
     let profile = catalog.profile(&profile_id, None, Some(&char_id), false)?;
     presets.insert(
         inst_id.clone(),
@@ -612,7 +597,7 @@ pub fn update_preset(
     }
     if flag & (PRESET_SECRETARY | PRESET_SLOTS) != 0 {
         let package = package_required(package)?;
-        let catalog = OwnedAppearance::read(state, package)?;
+        let mut catalog = OwnedAppearance::read(state, package)?;
         if flag & PRESET_SECRETARY != 0 {
             let requested_skin = alias_value(patch, "profile", "secretarySkinId");
             let skin = match requested_skin {

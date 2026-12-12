@@ -194,11 +194,24 @@ struct Ctx<'a> {
     crisis_v2: Option<HashMap<String, CrisisV2Season>>,
     /// 集成战略各主题快照（rlv2.outer；Rlv2* 静态勋章用；惰性加载）。
     rlv2: Option<HashMap<String, Rlv2Theme>>,
+    sandbox: HashMap<(&'static str, String), Option<Value>>,
     /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
     crisis_v1: Option<HashMap<String, CrisisV1Season>>,
 }
 
 impl Ctx<'_> {
+    fn sandbox_topic(
+        &mut self,
+        state: &mut PlayerState,
+        version: &'static str,
+        theme: &str,
+    ) -> Option<&Value> {
+        self.sandbox
+            .entry((version, theme.to_owned()))
+            .or_insert_with(|| state.get(&["sandboxPerm", "template", version, theme]))
+            .as_ref()
+    }
+
     /// 集成战略主题快照（惰性加载一次）。
     fn rlv2_theme(&mut self, state: &mut PlayerState, theme: &str) -> Option<&Rlv2Theme> {
         if self.rlv2.is_none() {
@@ -1793,16 +1806,6 @@ fn evaluate(
             .map(|(progress, target)| Derived::Progress { progress, target }),
     }
 }
-/// 生息演算 V2（沙洲遗闻）主题分区：`sandboxPerm.template.SANDBOX_V2.<主题>`。
-fn sandbox_v2_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
-    state.get(&["sandboxPerm", "template", "SANDBOX_V2", theme])
-}
-
-/// 生息演算 V3（重启锚点）主题分区：`sandboxPerm.template.SANDBOX_V3.<主题>`。
-fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
-    state.get(&["sandboxPerm", "template", "SANDBOX_V3", theme])
-}
-
 /// Sbv3 成就桥接：读 `sandboxPerm.template.SANDBOX_V3.<主题>.collect`。
 ///
 /// - `complete.achievement` 含 `achieve` ⇒ 该成就已完成，返回内容表阈值 `complete_threshold`
@@ -1811,12 +1814,13 @@ fn sandbox_v3_topic(state: &mut PlayerState, theme: &str) -> Option<Value> {
 ///   （不让半程为 0 的勋章占条目）。
 ///
 fn sandbox_v3_achievement(
+    ctx: &mut Ctx,
     state: &mut PlayerState,
     theme: &str,
     achieve: &str,
     complete_threshold: i64,
 ) -> Option<i64> {
-    let topic = sandbox_v3_topic(state, theme)?;
+    let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
     let collect = topic.get("collect");
     let done = collect
         .and_then(|collect| collect.get("complete"))
@@ -2100,7 +2104,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let level = topic
                 .get("base")
                 .and_then(|base| base.get("baseLv"))
@@ -2117,7 +2121,7 @@ fn evaluate_progress(
             if theme.is_empty() || cond.is_empty() {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let done = topic
                 .get("quest")
                 .and_then(|quest| quest.get("complete"))
@@ -2132,7 +2136,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let count = topic
                 .get("cook")
                 .and_then(|cook| cook.get("book"))
@@ -2149,7 +2153,7 @@ fn evaluate_progress(
             if theme.is_empty() {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let nodes = topic
                 .get("main")
                 .and_then(|main| main.get("stage"))
@@ -2184,7 +2188,7 @@ fn evaluate_progress(
                 .rsplit("_")
                 .next()
                 .and_then(|tail| tail.parse::<i64>().ok());
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let levels = topic
                 .get("riftInfo")
                 .and_then(|rift| rift.get("difficultyLvMax"))
@@ -2218,7 +2222,7 @@ fn evaluate_progress(
                 .filter(|id| !id.is_empty())
                 .collect();
             let in_wanted = |id: &str| wanted.is_empty() || wanted.contains(&id);
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let mut caught = 0i64;
             if let Some(nodes) = topic
                 .get("main")
@@ -2270,7 +2274,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let count = topic
                 .get("tech")
                 .and_then(|tech| tech.get("unlock"))
@@ -2290,7 +2294,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let history_best = topic
                 .get("challenge")
                 .and_then(|challenge| challenge.get("best"))
@@ -2322,7 +2326,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v2_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V2", theme)?;
             let count = topic
                 .get("base")
                 .and_then(|base| base.get("bossKill"))
@@ -2342,7 +2346,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let level = sandbox_v3_topic(state, theme)
+            let level = ctx.sandbox_topic(state, "SANDBOX_V3", theme)
                 .and_then(|topic| {
                     topic
                         .get("base")
@@ -2369,7 +2373,7 @@ fn evaluate_progress(
                 .filter(|(_, tail)| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
                 .map(|(line, _)| line)
                 .unwrap_or(quest);
-            let topic = sandbox_v3_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
             let group = topic.get("quest");
             let complete_done = group
                 .and_then(|group| group.get("complete"))
@@ -2396,7 +2400,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let progress = sandbox_v3_achievement(state, theme, "achieve_3_26", 50)?;
+            let progress = sandbox_v3_achievement(ctx, state, theme, "achieve_3_26", 50)?;
             Some((progress, target))
         }
         "Sbv3DungeonKillEnemyType" => {
@@ -2421,7 +2425,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let progress = sandbox_v3_achievement(state, theme, "achieve_2_3", 4000)?;
+            let progress = sandbox_v3_achievement(ctx, state, theme, "achieve_2_3", 4000)?;
             Some((progress, target))
         }
         "Sbv3GainCookbook" => {
@@ -2431,7 +2435,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v3_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
             let count = topic
                 .get("inventory")
                 .and_then(|inventory| inventory.get("cookbook"))
@@ -2447,7 +2451,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v3_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
             let count = topic
                 .get("base")
                 .and_then(|base| base.get("debris"))
@@ -2467,7 +2471,7 @@ fn evaluate_progress(
                 return None;
             }
             let prefix = format!("{theme}_building_base_decoration");
-            let topic = sandbox_v3_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
             let count = topic
                 .get("base")
                 .and_then(|base| base.get("building"))
@@ -2496,7 +2500,7 @@ fn evaluate_progress(
                 .get(2)
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(0);
-            let topic = sandbox_v3_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
             let mut cleared = 0i64;
             if let Some(map) = topic
                 .get("dungeon")
@@ -2533,7 +2537,7 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let topic = sandbox_v3_topic(state, theme)?;
+            let topic = ctx.sandbox_topic(state, "SANDBOX_V3", theme)?;
             let count = topic
                 .get("tech")
                 .and_then(|tech| tech.get("unlock"))
@@ -3939,6 +3943,7 @@ fn refresh_medals_inner(
         crisis_v2: None,
         crisis_v1: None,
         rlv2: None,
+        sandbox: HashMap::new(),
         baselines,
         themes: None,
     };
