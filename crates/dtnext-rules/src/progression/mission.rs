@@ -173,11 +173,13 @@ pub fn confirm_activity_missions(
             act24side::confirm_act24side_missions(state, pkg, now, id, claim)
         }
         crate::act27side::ORIGINAL | crate::act27side::RERUN => {
-            act27side::confirm(state, pkg, now, activity_id, claim)
+            confirm_activity_ids(state, pkg, now, activity_id, claim, DuplicateIds::Keep)
         }
         id if act29side::is_edition(id) => act29side::confirm_missions(state, pkg, now, id, claim),
         crate::act32side::ID => act32side::confirm_missions(state, pkg, now, claim),
-        crate::act36side::ID => act36side::confirm_missions(state, pkg, now, claim),
+        crate::act36side::ID => {
+            confirm_activity_ids(state, pkg, now, activity_id, claim, DuplicateIds::Keep)
+        }
         crate::act42side::content::ORIGINAL | crate::act42side::content::RERUN => {
             act42side::confirm_gunsmith_missions(state, pkg, now, activity_id, claim)
         }
@@ -214,6 +216,22 @@ fn confirm_activity_group(
     activity_id: &str,
     claim: ActivityClaim<'_>,
 ) -> Result<MissionOutcome, RuleError> {
+    confirm_activity_ids(state, pkg, now, activity_id, claim, DuplicateIds::Skip)
+}
+
+enum DuplicateIds {
+    Keep,
+    Skip,
+}
+
+fn confirm_activity_ids(
+    state: &mut PlayerState,
+    pkg: &Package,
+    now: i64,
+    activity_id: &str,
+    claim: ActivityClaim<'_>,
+    duplicates: DuplicateIds,
+) -> Result<MissionOutcome, RuleError> {
     let mut out = MissionOutcome::default();
     let Some((group, missions)) = activity_missions(pkg, activity_id) else {
         return Ok(out);
@@ -221,10 +239,11 @@ fn confirm_activity_group(
     let mut one = [String::new()];
     let mut seen = HashSet::new();
     for id in activity_claim_ids(activity_id, claim, &group, &mut one) {
-        if seen.insert(id) {
-            if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
-                confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
-            }
+        if matches!(duplicates, DuplicateIds::Skip) && !seen.insert(id) {
+            continue;
+        }
+        if let Some(meta) = missions.iter().find(|meta| meta.id == *id) {
+            confirm_loaded_activity_mission(state, pkg, now, meta, &group, &mut out, true)?;
         }
     }
     Ok(out)
@@ -575,6 +594,27 @@ pub fn weekly_reward_group(pkg: &Package, now: i64) -> String {
     best.map(|(_, group)| group).unwrap_or_default()
 }
 
+struct RewardPeriod {
+    bucket: &'static str,
+    point_field: &'static str,
+    group: String,
+}
+
+impl RewardPeriod {
+    fn current(pkg: &Package, now: i64, is_weekly: bool) -> Self {
+        let (bucket, point_field, group) = if is_weekly {
+            ("WEEKLY", "weeklyPoint", weekly_reward_group(pkg, now))
+        } else {
+            ("DAILY", "dailyPoint", daily_reward_group(pkg, now))
+        };
+        Self { bucket, point_field, group }
+    }
+
+    fn balance(&self) -> [&'static str; 3] {
+        ["mission", "missionRewards", self.point_field]
+    }
+}
+
 /// 当前奖励组的全部档位（按 SortIndex 升序）。自动兑换必须按表里的档位走，
 /// 不能只遍历存档里已有的键：新周期首次领取时存档还没有当前组的键。
 fn period_rewards_for_group(
@@ -704,6 +744,14 @@ fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> 
         }
     }
     true
+}
+
+fn ensure_group_marker(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
+    let path = ["mission", "missionGroups", id];
+    if !state.contains(&path) {
+        state.set_i64(&path, 0)?;
+    }
+    Ok(())
 }
 
 fn group_unlocked(state: &mut PlayerState, group: &GroupDef) -> bool {
@@ -1774,9 +1822,7 @@ fn seed_following_guide_groups(
                 refresh_mission(state, pkg, &meta)?;
             }
         }
-        if !state.contains(&["mission", "missionGroups", &id]) {
-            state.set_i64(&["mission", "missionGroups", &id], 0)?;
-        }
+        ensure_group_marker(state, &id)?;
     }
     Ok(touched)
 }
@@ -1998,40 +2044,26 @@ fn reset_rewards_ladder(
     is_weekly: bool,
     now: i64,
 ) -> Result<bool, RuleError> {
-    let bucket = if is_weekly { "WEEKLY" } else { "DAILY" };
-    let point_field = if is_weekly {
-        "weeklyPoint"
-    } else {
-        "dailyPoint"
-    };
-    let group = if is_weekly {
-        weekly_reward_group(pkg, now)
-    } else {
-        daily_reward_group(pkg, now)
-    };
+    let period = RewardPeriod::current(pkg, now, is_weekly);
     let mut changed = false;
-    if state
-        .get_i64(&["mission", "missionRewards", point_field])
-        .unwrap_or(0)
-        != 0
-    {
-        state.set_i64(&["mission", "missionRewards", point_field], 0)?;
+    if state.get_i64(&period.balance()).unwrap_or(0) != 0 {
+        state.set_i64(&period.balance(), 0)?;
         changed = true;
     }
     // 数据缺当期奖励组：不清档位表，避免把已领标记整表抹掉。
-    if group.is_empty() {
+    if period.group.is_empty() {
         return Ok(changed);
     }
-    let tiers = period_rewards_for_group(pkg, is_weekly, &group, now);
+    let tiers = period_rewards_for_group(pkg, is_weekly, &period.group, now);
     if tiers.is_empty() {
         return Ok(changed);
     }
     let mut ladder = Map::new();
-    for (_, def) in &tiers {
-        ladder.insert(def.id.clone(), json!(0));
+    for (_, def) in tiers {
+        ladder.insert(def.id, json!(0));
     }
     let node = Value::Object(ladder);
-    let path = ["mission", "missionRewards", "rewards", bucket];
+    let path = ["mission", "missionRewards", "rewards", period.bucket];
     if state.get(&path).as_ref() != Some(&node) {
         state.set_value(&path, node)?;
         changed = true;
@@ -2642,9 +2674,7 @@ fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result
             refresh_mission(state, pkg, &meta)?;
         }
     }
-    if !state.contains(&["mission", "missionGroups", &id]) {
-        state.set_i64(&["mission", "missionGroups", &id], 0)?;
-    }
+    ensure_group_marker(state, &id)?;
     Ok(touched)
 }
 
@@ -4225,29 +4255,23 @@ fn confirm_one_version(
     match meta.ty.as_str() {
         "DAILY" | "WEEKLY" => {
             let is_weekly = meta.ty == "WEEKLY";
-            let (point_field, type_key, group) = if is_weekly {
-                ("weeklyPoint", "WEEKLY", weekly_reward_group(pkg, now))
-            } else {
-                ("dailyPoint", "DAILY", daily_reward_group(pkg, now))
-            };
+            let period = RewardPeriod::current(pkg, now, is_weekly);
             let mut points = state
-                .get_i64(&["mission", "missionRewards", point_field])
+                .get_i64(&period.balance())
                 .unwrap_or(0)
                 .saturating_add(meta.periodical_point);
-            state.set_i64(&["mission", "missionRewards", point_field], points)?;
+            state.set_i64(&period.balance(), points)?;
             // 逐层达成：按表里「当前组」的 SortIndex 顺序消耗点数，点数不足即停止。
             // 不能只遍历存档里已有的键：新周期第一次领奖时存档还没有当前组的档位。
             // 原生单领响应不携带物品；保留档位供其独立的兑换入口展示。
             // 批量确认有 items 回执，可在同一次事务中兑换。
-            let tiers = if exchange_period_rewards && !group.is_empty() {
-                period_rewards_for_group(pkg, is_weekly, &group, now)
+            let tiers = if exchange_period_rewards && !period.group.is_empty() {
+                period_rewards_for_group(pkg, is_weekly, &period.group, now)
             } else {
                 Vec::new()
             };
             for (_, reward_def) in tiers {
-                match claim_period_tier(
-                    state, point_field, type_key, &reward_def.id, reward_def.cost, Some(points),
-                )? {
+                match claim_period_tier(state, &period, &reward_def, Some(points))? {
                     TierClaim::AlreadyClaimed => continue,
                     TierClaim::Insufficient => break,
                     TierClaim::Claimed(remaining) => {
@@ -4584,22 +4608,20 @@ enum TierClaim {
 
 fn claim_period_tier(
     state: &mut PlayerState,
-    point_field: &str,
-    type_key: &str,
-    reward_id: &str,
-    cost: i64,
+    period: &RewardPeriod,
+    reward: &PeriodRewardDef,
     current_points: Option<i64>,
 ) -> Result<TierClaim, RuleError> {
-    let claimed = ["mission", "missionRewards", "rewards", type_key, reward_id];
+    let claimed = ["mission", "missionRewards", "rewards", period.bucket, &reward.id];
     if state.get_i64(&claimed).unwrap_or(0) != 0 {
         return Ok(TierClaim::AlreadyClaimed);
     }
-    let balance = ["mission", "missionRewards", point_field];
+    let balance = period.balance();
     let points = current_points.unwrap_or_else(|| state.get_i64(&balance).unwrap_or(0));
-    if points < cost {
+    if points < reward.cost {
         return Ok(TierClaim::Insufficient);
     }
-    let remaining = points - cost;
+    let remaining = points - reward.cost;
     state.set_i64(&balance, remaining)?;
     state.set_i64(&claimed, 1)?;
     Ok(TierClaim::Claimed(remaining))
@@ -4616,31 +4638,20 @@ fn exchange_mission_rewards_version(
     let Some(mut reward_def) = load_period_reward(pkg, reward_id) else {
         return Ok(out);
     };
-    let (point_field, type_key) = if reward_def.is_weekly {
-        ("weeklyPoint", "WEEKLY")
-    } else {
-        ("dailyPoint", "DAILY")
-    };
+    let period = RewardPeriod::current(pkg, now, reward_def.is_weekly);
     // 只允许兑换当期奖励组的档位：跨期后旧档位 id 已从存档档位表移除，若不校验，
     // 客户端报一个历史 rewardId 就能用当期点数换到上一期（甚至过期活动）的奖励。
-    let current_group = if reward_def.is_weekly {
-        weekly_reward_group(pkg, now)
-    } else {
-        daily_reward_group(pkg, now)
-    };
-    if current_group.is_empty() || reward_def.group_id != current_group {
+    if period.group.is_empty() || reward_def.group_id != period.group {
         return Ok(out);
     }
     if !reward_def.is_weekly && collection::historical_daily_point(pkg, now).is_some() {
-        if let Some((_, current)) = period_rewards_for_group(pkg, false, &current_group, now)
+        if let Some((_, current)) = period_rewards_for_group(pkg, false, &period.group, now)
             .into_iter().find(|(_, def)| def.id == reward_id)
         {
             reward_def.rewards = current.rewards;
         }
     }
-    match claim_period_tier(
-        state, point_field, type_key, reward_id, reward_def.cost, None,
-    )? {
+    match claim_period_tier(state, &period, &reward_def, None)? {
         TierClaim::AlreadyClaimed => {
             // 已领取：把奖励内容原样回显（客户端据此停止重试，不重复发货）。
             let granted = reward_def
@@ -4658,7 +4669,7 @@ fn exchange_mission_rewards_version(
         TierClaim::Insufficient => return Ok(out),
         TierClaim::Claimed(_) => {}
     }
-    grant_mission_rewards(state, pkg, now, &reward_def.rewards, &mut out, type_key, v2)?;
+    grant_mission_rewards(state, pkg, now, &reward_def.rewards, &mut out, period.bucket, v2)?;
     out.changed = true;
     Ok(out)
 }

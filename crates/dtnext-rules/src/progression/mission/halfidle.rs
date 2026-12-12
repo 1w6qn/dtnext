@@ -42,9 +42,7 @@ fn refresh_group(
         }
     }
     progress.save_baselines(state)?;
-    if !state.contains(&["mission", "missionGroups", ID]) {
-        state.set_i64(&["mission", "missionGroups", ID], 0)?;
-    }
+    ensure_group_marker(state, ID)?;
     complete_rewardless_activity_group(state, ID, group)
 }
 
