@@ -574,7 +574,7 @@ impl<'a> Content<'a> {
     }
 }
 
-fn values<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
+fn values<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> + Clone {
     record.records(field).filter_map(|row| row.table("Value"))
 }
 
