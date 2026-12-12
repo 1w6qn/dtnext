@@ -18,6 +18,24 @@ use crate::act46side::battle as snow_mountain;
 use crate::activity_checkin::year5;
 use crate::RuleError;
 
+/// 按活动配置顺序逐个判断，后续关卡可见前面刚写入的记录。
+pub(crate) fn unlock_activity_stages<'a>(
+    state: &mut PlayerState,
+    stage_ids: impl IntoIterator<Item = &'a str>,
+    mut stage_open: impl FnMut(&mut PlayerState, &str) -> bool,
+) -> Result<Vec<String>, RuleError> {
+    let mut unlocked = Vec::new();
+    for id in stage_ids {
+        if state.get(&[DUNGEON, "stages", id]).is_none_or(|value| value.is_null())
+            && stage_open(state, id)
+        {
+            state.seed_dungeon_stage(id)?;
+            unlocked.push(id.to_owned());
+        }
+    }
+    Ok(unlocked)
+}
+
 /// 关卡解锁条件完成度枚举名（StageData.UnlockCondition[].CompleteState）。
 pub const UNLOCK_RANK_ENUM: &str = "enum__Torappu_PlayerBattleRank";
 

@@ -10,11 +10,12 @@ use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::battle::report::{login_time_of, marked_cheat, match_stage_report};
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
+use crate::combat::stage_progress::unlock_activity_stages;
 use crate::ext::{ext_read, ext_remove, ext_write};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
 use crate::medal_progress::{self, BattleMedalStats};
-use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::RuleError;
 
 use content::{cups, rows, stage_open, Cup, TYPE};
@@ -104,19 +105,12 @@ fn unlock_stages(
     cup: &Cup<'_>,
     now: i64,
 ) -> Result<Vec<String>, RuleError> {
-    let mut unlocked = Vec::new();
-    if cup.playing(now) {
-        for (id, _) in cup.stages() {
-            let path = ["dungeon", "stages", id];
-            if state.get(&path).is_none_or(|value| value.is_null())
-                && stage_open(state, package, id, now)
-            {
-                state.seed_dungeon_stage(id)?;
-                unlocked.push(id.to_owned());
-            }
-        }
+    if !cup.playing(now) {
+        return Ok(Vec::new());
     }
-    Ok(unlocked)
+    unlock_activity_stages(state, cup.stages().map(|(id, _)| id), |state, id| {
+        stage_open(state, package, id, now)
+    })
 }
 
 pub fn refresh(
@@ -366,12 +360,7 @@ pub fn finish(
 }
 
 fn match_report(battle: &Battle, data: &str) -> Option<Value> {
-    let report = decrypt_battle_data(data, battle.login_time).ok()?;
-    let matches = report["battleId"].as_str() == Some(battle.id.as_str())
-        && report
-            .get("stageId")
-            .is_none_or(|id| id.as_str() == Some(battle.stage.as_str()));
-    matches.then_some(report)
+    match_stage_report(data, battle.login_time, &battle.id, &battle.stage)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -503,12 +492,4 @@ pub fn claim(
 
 fn integer(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse().ok())
-}
-
-fn marked_cheat(value: &Value) -> bool {
-    value.get("isCheat").is_some_and(|flag| match flag {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(text) => !text.is_empty() && text != "0",
-        _ => flag.as_i64() != Some(0),
-    })
 }
