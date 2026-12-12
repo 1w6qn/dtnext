@@ -99,7 +99,7 @@ impl ShardWorker {
             let delta = player.take_delta_part();
             Self::tower_bytes(encoder(
                 0,
-                &to_vec(&battle_id).map_err(json_error)?,
+                &to_vec(&battle_id)?,
                 0,
                 0,
                 false,
@@ -136,7 +136,7 @@ impl ShardWorker {
                 let delta = player.take_delta_part();
                 Self::tower_bytes(response::vec_break_original_battle_start_body(
                     0,
-                    &to_vec(&battle_id).map_err(json_error)?,
+                    &to_vec(&battle_id)?,
                     delta.as_bytes(),
                 ))
             },
@@ -167,13 +167,12 @@ impl ShardWorker {
                 battle_data,
             )?;
             let delta = player.take_delta_part();
-            let unlocked = to_vec(&outcome.unlocked_stages).map_err(json_error)?;
+            let unlocked = to_vec(&outcome.unlocked_stages)?;
             let push = (!outcome.medals.is_empty())
                 .then(|| {
                     to_vec(&[json!({"path":"medalFinish","payload":{"idList":outcome.medals}})])
                 })
-                .transpose()
-                .map_err(json_error)?;
+                .transpose()?;
             let Some(mode) = mode else {
                 return Self::tower_bytes(response::vec_break_original_battle_finish_body(
                     i64::from(!outcome.accepted),
@@ -181,8 +180,8 @@ impl ShardWorker {
                     b"0",
                     b"0",
                     b"[]",
-                    &to_vec(&outcome.rewards).map_err(json_error)?,
-                    &to_vec(&outcome.first_rewards).map_err(json_error)?,
+                    &to_vec(&outcome.rewards)?,
+                    &to_vec(&outcome.first_rewards)?,
                     &unlocked,
                     b"[]",
                     b"[]",
@@ -233,7 +232,7 @@ impl ShardWorker {
         let seasons = vec_break::season_record(&mut player.player, package.as_deref(), now);
         let delta = player.take_delta_part();
         Self::tower_bytes(response::vec_break_v2_get_season_record_body(
-            &to_vec(&seasons).map_err(json_error)?,
+            &to_vec(&seasons)?,
             delta.as_bytes(),
         ))
     }
@@ -241,8 +240,4 @@ impl ShardWorker {
 
 fn content_unavailable() -> ShardError {
     ShardError::unavailable("矢量突破内容包不可用")
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

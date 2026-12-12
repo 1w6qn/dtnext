@@ -34,13 +34,12 @@ impl ShardWorker {
             Action::Sell { .. } => Some(response::act27side_sell_body),
             Action::Settle => None,
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT27SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("火山旅梦内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT27SIDE, "火山旅梦内容包不可用", |player, package| {
             let settlement =
                 act27side::apply(&mut player.player, package, now, activity_id, command)?;
             let delta = player.take_delta_part();
             let body = if let Some(settlement) = settlement {
-                let rewards = serde_json::to_vec(&settlement.rewards).map_err(json_error)?;
+                let rewards = serde_json::to_vec(&settlement.rewards)?;
                 response::act27side_sale_settle_body(
                     settlement.point_prev,
                     &rewards,
@@ -49,11 +48,7 @@ impl ShardWorker {
             } else {
                 encode.expect("营业结算必须返回奖励回执")(delta.as_bytes())
             };
-            Self::tower_bytes(body)
+            Ok(body)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

@@ -140,13 +140,11 @@ impl ShardWorker {
     ) -> ShardResult {
         let data = self.resources.autochess_season.clone()
             .ok_or_else(|| ShardError::unavailable("历史卫戍协议内容目录不可用"))?;
-        self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_AUTOCHESS, "卫戍协议内容包不可用", |player, package| {
             let claim = autochess::claim_milestones(
                 &mut player.player, package, &data, activity, now, milestone,
             )?;
-            let items = serde_json::to_vec(&claim.items)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let items = serde_json::to_vec(&claim.items)?;
             let push = (!claim.medals.is_empty()).then(|| encode(&json!([{
                 "path": "medalFinish", "payload": {"idList": claim.medals},
             }]))).transpose()?;
@@ -154,13 +152,12 @@ impl ShardWorker {
             let bytes = if milestone.is_some() {
                 response::activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
             } else {
-                let milestones = serde_json::to_vec(&claim.milestones)
-                    .map_err(|error| ShardError::internal(error.to_string()))?;
+                let milestones = serde_json::to_vec(&claim.milestones)?;
                 response::activity_reward_all_milestone_body(
                     &milestones, &items, push.as_deref(), delta.as_bytes(),
                 )
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
 

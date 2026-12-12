@@ -24,8 +24,7 @@ impl ShardWorker {
                 candidates.clear();
             }
         }
-        self.commit_user_request_checked(uid, now, persist::OP_ACT20SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("理想城内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT20SIDE, "理想城内容包不可用", |player, package| {
             let encode: fn(&Value, &[u8]) -> Result<Vec<u8>, ShardError> = match &command {
                 Act20SideCommand::BattleCar { .. } => {
                     |_, delta| Ok(response::act20side_battle_car_body(delta))
@@ -87,7 +86,7 @@ impl ShardWorker {
                 uid,
             )?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(encode(&out, delta.as_bytes())?)
+            encode(&out, delta.as_bytes())
         })
     }
 }

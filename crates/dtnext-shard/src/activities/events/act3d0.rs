@@ -31,7 +31,7 @@ impl ShardWorker {
             .ok_or_else(|| ShardError::unavailable("火蓝之心内容包不可用"))?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let info = act3d0::gacha_info(&mut player.player, &package, now, activity_id)?;
-        let info = serde_json::to_vec(&info).map_err(json_error)?;
+        let info = serde_json::to_vec(&info)?;
         Self::tower_bytes(response::act3d0_get_gacha_info_body(&info))
     }
 
@@ -42,8 +42,7 @@ impl ShardWorker {
         activity_id: &str,
         command: Act3D0Command,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT3D0, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("火蓝之心内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT3D0, "火蓝之心内容包不可用", |player, package| {
             let state = &mut player.player;
             let body = match command {
                 Act3D0Command::SelectFaction { faction } => {
@@ -54,7 +53,7 @@ impl ShardWorker {
                 Act3D0Command::ClaimMilestone { reward_id } => {
                     let item =
                         act3d0::claim_milestone(state, package, now, activity_id, &reward_id)?;
-                    let item = serde_json::to_vec(&item).map_err(json_error)?;
+                    let item = serde_json::to_vec(&item)?;
                     let delta = player.take_delta_part();
                     response::act3d0_get_milestone_reward_body(&item, delta.as_bytes())
                 }
@@ -68,18 +67,14 @@ impl ShardWorker {
                         count,
                         rand::random(),
                     )?;
-                    let items = serde_json::to_vec(&outcome.items).map_err(json_error)?;
-                    let unlock = serde_json::to_vec(&outcome.unlock).map_err(json_error)?;
-                    let clues = serde_json::to_vec(&outcome.clues).map_err(json_error)?;
+                    let items = serde_json::to_vec(&outcome.items)?;
+                    let unlock = serde_json::to_vec(&outcome.unlock)?;
+                    let clues = serde_json::to_vec(&outcome.clues)?;
                     let delta = player.take_delta_part();
                     response::act3d0_gacha_body(&items, &unlock, &clues, delta.as_bytes())
                 }
             };
-            Self::tower_bytes(body)
+            Ok(body)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

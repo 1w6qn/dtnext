@@ -1,7 +1,7 @@
 mod commands;
 pub use commands::*;
 
-use crate::{ShardError, ShardReply, ShardResult, ShardWorker};
+use crate::{ShardReply, ShardResult, ShardWorker};
 use crate::execution::{Operation, Periods};
 use dtnext_contract::response;
 
@@ -117,7 +117,7 @@ impl Operation for BackflowV2ShopPreview {
             now,
             &self.shop_ids,
         );
-        let body = serde_json::to_vec(&preview).map_err(|error| ShardError::internal(error.to_string()))?;
+        let body = serde_json::to_vec(&preview)?;
         ShardWorker::tower_bytes(response::backflow_v2_get_show_detail_body(0, &body))
     }
 }

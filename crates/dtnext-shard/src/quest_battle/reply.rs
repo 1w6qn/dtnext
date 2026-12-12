@@ -133,8 +133,7 @@ impl ShardWorker {
         cached_delta: Option<&str>,
     ) -> ShardResult {
         let part = self.quest_reply_delta(uid, cached_delta);
-        let id = serde_json::to_vec(battle_id)
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let id = serde_json::to_vec(battle_id)?;
         Self::tower_bytes(response::quest_battle_continue_body(
             i64::from(!battle_id.is_empty()),
             &id,

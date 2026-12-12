@@ -15,8 +15,7 @@ impl ShardWorker {
         activity_id: &str,
         action: Action,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_HALFIDLE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("次生预案内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_HALFIDLE, "次生预案内容包不可用", |player, package| {
             let battle_id = if matches!(action, Action::Start { .. }) {
                 random_battle_id()
             } else {
@@ -107,8 +106,8 @@ impl ShardWorker {
                 Action::ReplaceRate { .. } => response::halfidle_replace_rate_body(push, delta),
                 Action::SetAssist { .. } => response::halfidle_set_assist_char_body(delta),
             };
-            Self::tower_bytes(crate::activities::push::attach(&mut player.player, bytes,
-                |path| path.starts_with("act1halfidle"))?)
+            crate::activities::push::attach(&mut player.player, bytes,
+                |path| path.starts_with("act1halfidle"))
         })
     }
 
@@ -118,8 +117,7 @@ impl ShardWorker {
         now: i64,
         milestone: Option<&str>,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_HALFIDLE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("次生预案内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_HALFIDLE, "次生预案内容包不可用", |player, package| {
             let claimed = halfidle::claim(&mut player.player, package, now, milestone)?;
             let items = encode(&claimed.items)?;
             let push = encode_push(&claimed.push)?;
@@ -134,8 +132,8 @@ impl ShardWorker {
                     delta.as_bytes(),
                 )
             };
-            Self::tower_bytes(crate::activities::push::attach(&mut player.player, bytes,
-                |path| path.starts_with("act1halfidle"))?)
+            crate::activities::push::attach(&mut player.player, bytes,
+                |path| path.starts_with("act1halfidle"))
         })
     }
 }

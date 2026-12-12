@@ -25,8 +25,7 @@ impl ShardWorker {
             Act54SideCommand::Reading { spread_id } => Action::Reading(spread_id),
             Act54SideCommand::GetFinalReward => Action::GetFinalReward,
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT54SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("今日答案内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT54SIDE, "今日答案内容包不可用", |player, package| {
             let outcome = act54side::apply(
                 &mut player.player,
                 package,
@@ -35,7 +34,7 @@ impl ShardWorker {
                 action,
                 rand::random(),
             )?;
-            let rewards = serde_json::to_vec(&outcome.rewards).map_err(json_error)?;
+            let rewards = serde_json::to_vec(&outcome.rewards)?;
             let push = crate::activities::push::append_encoded(None, outcome.push)?;
             let delta = player.take_delta_part();
             let response = match command {
@@ -48,11 +47,7 @@ impl ShardWorker {
                     delta.as_bytes(),
                 ),
             };
-            Self::tower_bytes(response)
+            Ok(response)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

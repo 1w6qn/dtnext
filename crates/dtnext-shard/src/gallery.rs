@@ -93,14 +93,13 @@ impl ShardWorker {
         let partitions = persist::changed_partitions(&mut current.player, &mut staged.player)?;
         let delta = staged.take_delta_part();
         let delta: Value =
-            dtnext_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            dtnext_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())?;
         result
             .as_object_mut()
             .ok_or_else(|| ShardError::internal("invalid gallery result"))?
             .insert("playerDataDelta".to_string(), delta);
         let bytes =
-            serde_json::to_vec(&result).map_err(|error| ShardError::internal(error.to_string()))?;
+            serde_json::to_vec(&result)?;
         if !partitions.is_empty() {
             self.store
                 .as_mut()

@@ -41,9 +41,7 @@ impl ShardWorker {
             ),
             Act44SideCommand::UseInsight => (Action::Insight, response::act44side_use_insight_body),
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT44SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("相谈室·御影活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT44SIDE, "相谈室·御影活动内容包不可用", |player, package| {
             let version = player.player.version();
             act44side::apply(&mut player.player, package, now, activity_id, action)?;
             let delta = if version == player.player.version() {
@@ -51,7 +49,7 @@ impl ShardWorker {
             } else {
                 player.take_delta_part()
             };
-            Self::tower_bytes(encode(delta.as_bytes()))
+            Ok(encode(delta.as_bytes()))
         })
     }
 }

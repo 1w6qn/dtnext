@@ -17,8 +17,7 @@ impl ShardWorker {
         now: i64,
         command: ActDpCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT_DP, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("逐影集趣内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT_DP, "逐影集趣内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 ActDpCommand::Start {
@@ -38,7 +37,7 @@ impl ShardWorker {
                             assist_friend: &assist_friend,
                         },
                     )?;
-                    let battle_id = to_vec(&battle_id).map_err(json_error)?;
+                    let battle_id = to_vec(&battle_id)?;
                     response::act_dp_battle_start_body(
                         0,
                         &battle_id,
@@ -66,7 +65,7 @@ impl ShardWorker {
                             trap_status: &trap_status,
                         },
                     )?;
-                    let unlocked = to_vec(&outcome.unlocked_stages).map_err(json_error)?;
+                    let unlocked = to_vec(&outcome.unlocked_stages)?;
                     let mut push = Vec::new();
                     if !outcome.stickers.is_empty() {
                         push.push(json!({
@@ -82,8 +81,7 @@ impl ShardWorker {
                     }
                     let push = (!push.is_empty())
                         .then(|| to_vec(&push))
-                        .transpose()
-                        .map_err(json_error)?;
+                        .transpose()?;
                     response::act_dp_battle_finish_body(
                         i64::from(!outcome.accepted),
                         0,
@@ -108,11 +106,7 @@ impl ShardWorker {
                     )
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

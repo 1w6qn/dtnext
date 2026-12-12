@@ -12,9 +12,7 @@ impl ShardWorker {
         newspaper_id: &str,
         cards: &[String],
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT55SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("战时新闻委员会内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT55SIDE, "战时新闻委员会内容包不可用", |player, package| {
             let settlement = act55side::settle(
                 &mut player.player,
                 package,
@@ -23,10 +21,10 @@ impl ShardWorker {
                 newspaper_id,
                 cards,
             )?;
-            let rewards = serde_json::to_vec(&settlement.rewards).map_err(json_error)?;
+            let rewards = serde_json::to_vec(&settlement.rewards)?;
             let push = with_unlock_push(None, &settlement.unlocks)?;
             let delta = player.take_delta_part();
-            Self::tower_bytes(response::act55side_settle_game_body(
+            Ok(response::act55side_settle_game_body(
                 &rewards,
                 settlement.score,
                 settlement.prev_state,
@@ -61,8 +59,4 @@ pub(crate) fn append_unlock_messages(messages: &mut Vec<Value>, unlocks: &Unlock
             "payload": {"actId": act_id, "newspaperId": paper}
         }));
     }
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

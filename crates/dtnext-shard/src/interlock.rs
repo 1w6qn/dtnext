@@ -19,8 +19,7 @@ impl ShardWorker {
         activity_id: &str,
         command: InterlockCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_INTERLOCK, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("联锁竞赛内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_INTERLOCK, "联锁竞赛内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 InterlockCommand::Claim { milestone_id } => {
@@ -31,7 +30,7 @@ impl ShardWorker {
                         activity_id,
                         milestone_id.as_deref(),
                     )?;
-                    let items = to_vec(&result.reward_items).map_err(json_error)?;
+                    let items = to_vec(&result.reward_items)?;
                     let encode = if milestone_id.is_some() {
                         response::interlock_milestone_body
                     } else {
@@ -80,7 +79,7 @@ impl ShardWorker {
                             final_trial,
                         },
                     )?;
-                    let battle_id = to_vec(&outcome.battle_id).map_err(json_error)?;
+                    let battle_id = to_vec(&outcome.battle_id)?;
                     let encode = if final_trial {
                         response::interlock_final_battle_start_body
                     } else {
@@ -114,7 +113,7 @@ impl ShardWorker {
                     finish_reply(player, result, final_trial)?
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
 }
@@ -129,23 +128,22 @@ fn finish_reply(
     let unusual = ShardWorker::granted_items_json(&outcome.unusual_rewards)?;
     let additional = ShardWorker::granted_items_json(&outcome.additional_rewards)?;
     let furniture = ShardWorker::granted_items_json(&outcome.furniture_rewards)?;
-    let unlocks = to_vec(&outcome.unlock_stages).map_err(json_error)?;
-    let gold_scale = to_vec(&outcome.gold_scale).map_err(json_error)?;
-    let exp_scale = to_vec(&outcome.exp_scale).map_err(json_error)?;
+    let unlocks = to_vec(&outcome.unlock_stages)?;
+    let gold_scale = to_vec(&outcome.gold_scale)?;
+    let exp_scale = to_vec(&outcome.exp_scale)?;
     let mut push = ShardWorker::equipment_mission_push(&outcome.equip_missions);
     if !outcome.medals.is_empty() {
         let mut messages: Vec<serde_json::Value> = push
             .as_deref()
             .map(dtnext_json::from_slice)
-            .transpose()
-            .map_err(json_error)?
+            .transpose()?
             .unwrap_or_default();
         messages.push(json!({"path": "medalFinish", "payload": {"idList": outcome.medals}}));
-        push = Some(to_vec(&messages).map_err(json_error)?);
+        push = Some(to_vec(&messages)?);
     }
     let delta = player.take_delta_part();
     if final_trial {
-        let drops = to_vec(&outcome.interlock.stages).map_err(json_error)?;
+        let drops = to_vec(&outcome.interlock.stages)?;
         return Ok(response::interlock_final_battle_finish_body(
             outcome.result,
             outcome.ap_fail_return,
@@ -191,8 +189,4 @@ fn finish_reply(
         push.as_deref(),
         delta.as_bytes(),
     ))
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

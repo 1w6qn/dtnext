@@ -16,8 +16,7 @@ impl ShardWorker {
         act_id: &str,
         command: Act29SideCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT29SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("循心觅迹内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT29SIDE, "循心觅迹内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 Act29SideCommand::StartMajorInvest => {
@@ -37,28 +36,26 @@ impl ShardWorker {
                         &fragments,
                         orche_id.as_deref().unwrap_or_default(),
                     )?;
-                    let melody_id = serde_json::to_vec(&melody_id).map_err(json_error)?;
+                    let melody_id = serde_json::to_vec(&melody_id)?;
                     let delta = player.take_delta_part();
                     response::act29side_syncthesize_body(&melody_id, delta.as_bytes())
                 }
                 Act29SideCommand::CommitMelody { melody_id, npc } => {
                     let outcome =
                         act29side::commit_melody(state, package, now, act_id, &melody_id, &npc)?;
-                    let items = serde_json::to_vec(&outcome.items).map_err(json_error)?;
+                    let items = serde_json::to_vec(&outcome.items)?;
                     let last_major_npc =
-                        serde_json::to_vec(&outcome.last_major_npc).map_err(json_error)?;
+                        serde_json::to_vec(&outcome.last_major_npc)?;
                     let daily_answer = outcome
                         .daily_answer
                         .as_ref()
                         .map(serde_json::to_vec)
-                        .transpose()
-                        .map_err(json_error)?;
+                        .transpose()?;
                     let answer = outcome
                         .answer
                         .as_ref()
                         .map(serde_json::to_vec)
-                        .transpose()
-                        .map_err(json_error)?;
+                        .transpose()?;
                     let delta = player.take_delta_part();
                     response::act29side_commit_melody_body(
                         outcome.is_correct,
@@ -72,9 +69,9 @@ impl ShardWorker {
                     )
                 }
             };
-            Self::tower_bytes(crate::activities::push::attach(
+            crate::activities::push::attach(
                 &mut player.player, bytes, |path| path == "act29sideUnlockToken",
-            )?)
+            )
         })
     }
 }
@@ -90,8 +87,4 @@ pub(crate) fn with_unlock_push(
         push,
         [json!({"path": "act29sideUnlockSystem", "payload": {"actId": act_id}})],
     )
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }

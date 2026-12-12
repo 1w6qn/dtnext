@@ -1,6 +1,6 @@
 use dtnext_rules::act20side;
 
-use crate::{anyhow_to_shard, ShardError, ShardResult, ShardWorker};
+use crate::{anyhow_to_shard, ShardResult, ShardWorker};
 
 impl ShardWorker {
     pub(crate) fn act20side_exhibition_profile(
@@ -20,8 +20,7 @@ impl ShardWorker {
         }
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let profile = act20side::exhibition_profile(&mut player.player, &package, uid, id, now);
-        let bytes = serde_json::to_vec(&profile)
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let bytes = serde_json::to_vec(&profile)?;
         Self::tower_bytes(bytes)
     }
 }

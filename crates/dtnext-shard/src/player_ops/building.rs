@@ -1,7 +1,7 @@
 mod commands;
 pub use commands::*;
 
-use crate::{ShardError, ShardReply, ShardResult, ShardWorker};
+use crate::{ShardReply, ShardResult, ShardWorker};
 use crate::execution::{Operation, Periods};
 use tokio::sync::oneshot;
 
@@ -273,7 +273,7 @@ impl Operation for BuildingVisitSnapshot {
     fn run(self, worker: &mut ShardWorker, uid: &str, _now: i64) -> ShardResult {
         let player = worker.existing_social_player(uid)?;
         let snapshot = dtnext_rules::social_profile::building_visit_snapshot(&mut player.player, uid);
-        let bytes = serde_json::to_vec(&snapshot).map_err(|error| ShardError::internal(error.to_string()))?;
+        let bytes = serde_json::to_vec(&snapshot)?;
         Ok(ShardReply { bytes: bytes.into(), gzip: false })
     }
 }

@@ -27,20 +27,15 @@ impl ShardWorker {
         activity_id: &str,
         index: i64,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_COLLECTION, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_COLLECTION, "活动内容包不可用", |player, package| {
             let items =
                 collection::claim_milestone(&mut player.player, package, now, activity_id, index)?;
-            let items = serde_json::to_vec(&items)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let items = serde_json::to_vec(&items)?;
             let delta = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::activity_get_collection_reward_body(
-                    &items,
-                    delta.as_bytes(),
-                )),
-                gzip: false,
-            })
+            Ok(response::activity_get_collection_reward_body(
+                &items,
+                delta.as_bytes(),
+            ))
         })
     }
 
@@ -132,8 +127,7 @@ impl ShardWorker {
                         activity_id,
                         claim,
                     )?;
-                    serde_json::to_vec(&outcome.reward_items)
-                        .map_err(|error| ShardError::internal(error.to_string()))?
+                    serde_json::to_vec(&outcome.reward_items)?
                 } else {
                     b"[]".to_vec()
                 };

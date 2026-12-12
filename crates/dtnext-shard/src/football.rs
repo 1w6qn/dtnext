@@ -18,8 +18,7 @@ impl ShardWorker {
         activity_id: &str,
         command: FootballCommand,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT_FOOTBALL, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("阵地足球内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT_FOOTBALL, "阵地足球内容包不可用", |player, package| {
             let state = &mut player.player;
             let bytes = match command {
                 FootballCommand::Start {
@@ -40,7 +39,7 @@ impl ShardWorker {
                     )?;
                     response::activity_football_battle_start_body(
                         0,
-                        &to_vec(&battle_id).map_err(json_error)?,
+                        &to_vec(&battle_id)?,
                         0,
                         false,
                         false,
@@ -63,9 +62,9 @@ impl ShardWorker {
                         b"0",
                         b"0",
                         b"[]",
-                        &to_vec(&finish.rewards).map_err(json_error)?,
-                        &to_vec(&finish.first_rewards).map_err(json_error)?,
-                        &to_vec(&finish.unlock_stages).map_err(json_error)?,
+                        &to_vec(&finish.rewards)?,
+                        &to_vec(&finish.first_rewards)?,
+                        &to_vec(&finish.unlock_stages)?,
                         b"[]",
                         b"[]",
                         b"[]",
@@ -86,14 +85,14 @@ impl ShardWorker {
                 }
                 FootballCommand::ClaimMilestone { milestone_id } => {
                     let claim = football::claim(state, package, now, activity_id, milestone_id.as_deref())?;
-                    let items = to_vec(&claim.items).map_err(json_error)?;
+                    let items = to_vec(&claim.items)?;
                     let push = encode_push(claim.medals, Vec::new())?;
                     let delta = player.take_delta_part();
                     if milestone_id.is_some() {
                         response::activity_reward_milestone_body(&items, push.as_deref(), delta.as_bytes())
                     } else {
                         response::activity_reward_all_milestone_body(
-                            &to_vec(&claim.milestones).map_err(json_error)?,
+                            &to_vec(&claim.milestones)?,
                             &items,
                             push.as_deref(),
                             delta.as_bytes(),
@@ -101,7 +100,7 @@ impl ShardWorker {
                     }
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
 }
@@ -116,9 +115,5 @@ fn encode_push(
     (!messages.is_empty())
         .then(|| to_vec(&messages))
         .transpose()
-        .map_err(json_error)
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
+        .map_err(ShardError::from)
 }

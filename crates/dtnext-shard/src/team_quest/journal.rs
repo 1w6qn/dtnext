@@ -84,12 +84,12 @@ impl Transaction<'_> {
             .as_deref()
             .map(dtnext_json::from_slice)
             .transpose()
-            .map_err(super::json_error)
+            .map_err(ShardError::from)
     }
 
     fn set(&mut self, family: &str, id: &str, value: &impl Serialize) -> Result<(), ShardError> {
         let key = self.key(family, id);
-        let bytes = serde_json::to_vec(value).map_err(super::json_error)?;
+        let bytes = serde_json::to_vec(value)?;
         self.changes.insert(key, Some(bytes));
         Ok(())
     }

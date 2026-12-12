@@ -48,14 +48,13 @@ impl ShardWorker {
         } else {
             staged.take_delta_part()
         };
-        let delta: Value = dtnext_json::from_str(&format!("{{{delta}}}"))
-            .map_err(|error| ShardError::internal(error.to_string()))?;
+        let delta: Value = dtnext_json::from_str(&format!("{{{delta}}}"))?;
         result
             .as_object_mut()
             .ok_or_else(|| ShardError::internal("无效的活动响应"))?
             .insert("playerDataDelta".to_owned(), delta);
         let bytes =
-            serde_json::to_vec(&result).map_err(|error| ShardError::internal(error.to_string()))?;
+            serde_json::to_vec(&result)?;
         if !partitions.is_empty() {
             self.store
                 .as_mut()

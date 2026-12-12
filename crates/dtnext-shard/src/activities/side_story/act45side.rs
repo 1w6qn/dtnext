@@ -25,9 +25,7 @@ impl ShardWorker {
         activity_id: &str,
         action: Action,
     ) -> ShardResult {
-        self.commit_user_request_checked(uid, now, persist::OP_ACT45SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("无忧梦呓活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT45SIDE, "无忧梦呓活动内容包不可用", |player, package| {
             let rewards = act45side::apply(&mut player.player, package, now, activity_id, action)?;
             let delta = player.take_delta_part();
             let body = match action {
@@ -37,7 +35,7 @@ impl ShardWorker {
                     delta.as_bytes(),
                 ),
             };
-            Self::tower_bytes(body)
+            Ok(body)
         })
     }
 }

@@ -29,86 +29,33 @@ pub(crate) async fn daily_mission_random(
         .await
 }
 
-pub(crate) async fn daily_mission_accept(
-    ctx: PostContext<'_>,
-    req: request::Act13SideDailyMissionAcceptRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::Accept { pool_idx: req.pool_idx },
-        })
-        .await
-}
-
-pub(crate) async fn daily_mission_cancel(
-    ctx: PostContext<'_>,
-    req: request::Act13SideDailyMissionCancelRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::Cancel { board_idx: req.board_idx },
-        })
-        .await
-}
-
-pub(crate) async fn daily_mission_commit(
-    ctx: PostContext<'_>,
-    req: request::Act13SideDailyMissionCommitRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::CommitDaily { board_idx: req.board_idx },
-        })
-        .await
-}
-
-pub(crate) async fn daily_mission_replace(
-    ctx: PostContext<'_>,
-    req: request::Act13SideDailyMissionReplaceRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::Replace { board_idxs: req.board_idxs, pool_idx: req.pool_idx },
-        })
-        .await
-}
-
-pub(crate) async fn long_mission_commit(
-    ctx: PostContext<'_>,
-    req: request::Act13SideLongTermMissionCommitRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::CommitLong { mission_id: req.mission_id },
-        })
-        .await
-}
-
-pub(crate) async fn long_mission_commit_batch(
-    ctx: PostContext<'_>,
-    req: request::Act13SideLongTermMissionAllCommitRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::CommitGroup { group_id: req.group_id },
-        })
-        .await
-}
-
-pub(crate) async fn clear_flag(
-    ctx: PostContext<'_>,
-    req: request::Act13SideClearFlagRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act13Side {
-            activity_id: req.activity_id,
-            action: Act13SideAction::ClearFlag { flag: req.flag },
-        })
-        .await
+crate::bindings::player_commands! {
+    daily_mission_accept(req: request::Act13SideDailyMissionAcceptRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::Accept { pool_idx: req.pool_idx },
+    };
+    daily_mission_cancel(req: request::Act13SideDailyMissionCancelRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::Cancel { board_idx: req.board_idx },
+    };
+    daily_mission_commit(req: request::Act13SideDailyMissionCommitRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::CommitDaily { board_idx: req.board_idx },
+    };
+    daily_mission_replace(req: request::Act13SideDailyMissionReplaceRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::Replace { board_idxs: req.board_idxs, pool_idx: req.pool_idx },
+    };
+    long_mission_commit(req: request::Act13SideLongTermMissionCommitRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::CommitLong { mission_id: req.mission_id },
+    };
+    long_mission_commit_batch(req: request::Act13SideLongTermMissionAllCommitRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::CommitGroup { group_id: req.group_id },
+    };
+    clear_flag(req: request::Act13SideClearFlagRequest) => Act13Side {
+        activity_id: req.activity_id,
+        action: Act13SideAction::ClearFlag { flag: req.flag },
+    };
 }

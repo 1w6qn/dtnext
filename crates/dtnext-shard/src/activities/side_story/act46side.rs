@@ -30,9 +30,7 @@ impl ShardWorker {
             Act46SideCommand::EndRound { activity_id } => (activity_id, Action::EndRound),
             Act46SideCommand::SettleGame { activity_id } => (activity_id, Action::Settle),
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT46SIDE, |player, package| {
-            let package =
-                package.ok_or_else(|| ShardError::unavailable("研发部活动内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT46SIDE, "研发部活动内容包不可用", |player, package| {
             let outcome =
                 act46side::apply(&mut player.player, package, now, uid, activity_id, action)?;
             let delta = player.take_delta_part();
@@ -47,16 +45,16 @@ impl ShardWorker {
                                 "path": "act46sideMonoStageUnlock",
                                 "payload": {"actId": activity_id, "stageId": stage_id},
                             });
-                            serde_json::to_vec(&[message]).map_err(json_error)
+                            serde_json::to_vec(&[message]).map_err(ShardError::from)
                         })
                         .transpose()?;
                     response::act46side_settle_game_body(
-                        &serde_json::to_vec(&settlement.stage_id).map_err(json_error)?,
-                        &serde_json::to_vec(&settlement.resources).map_err(json_error)?,
+                        &serde_json::to_vec(&settlement.stage_id)?,
+                        &serde_json::to_vec(&settlement.resources)?,
                         settlement.score,
                         settlement.target,
                         settlement.is_high_score,
-                        &serde_json::to_vec(&settlement.rewards).map_err(json_error)?,
+                        &serde_json::to_vec(&settlement.rewards)?,
                         push.as_deref(),
                         delta,
                     )
@@ -71,19 +69,16 @@ impl ShardWorker {
                     encode_event(
                         event.task_progressed,
                         event.combo,
-                        &serde_json::to_vec(&event.before_task_ids).map_err(json_error)?,
+                        &serde_json::to_vec(&event.before_task_ids)?,
                         delta,
                     )
                 }
             };
-            Self::tower_bytes(bytes)
+            Ok(bytes)
         })
     }
 }
 
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
-}
 
 pub(crate) fn with_outer_open_push(
     push: Option<Vec<u8>>,

@@ -4,99 +4,37 @@ use dtnext_contract::request;
 use dtnext_shard::player_ops::activity::{Act12D6, Act12D6Command};
 use serde_json::Value;
 
-pub(crate) async fn create_game(
-    ctx: PostContext<'_>,
-    req: request::Act12D6CreateGameRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: req.activity_id,
-            command: Act12D6Command::Create { mode: req.mode },
-        })
-        .await
-}
-
-pub(crate) async fn give_up_game(
-    ctx: PostContext<'_>,
-    req: request::Act12D6GiveUpGameRequest,
-) -> PlayerResponse {
-    ctx.player().execute(Act12D6 { activity_id: req.activity_id, command: Act12D6Command::GiveUp }).await
-}
-
-pub(crate) async fn finish_game(
-    ctx: PostContext<'_>,
-    req: request::Act12D6FinishGameRequest,
-) -> PlayerResponse {
-    ctx.player().execute(Act12D6 { activity_id: req.activity_id, command: Act12D6Command::Finish }).await
-}
-
-pub(crate) async fn upgrade_out_buff(
-    ctx: PostContext<'_>,
-    req: request::Act12D6UpgradeOutBuffRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: req.activity_id,
-            command: Act12D6Command::Upgrade { buff_id: req.buff_id },
-        })
-        .await
-}
-
-pub(crate) async fn milestone_reward(
-    ctx: PostContext<'_>,
-    req: request::Act12D6MileStoneRewardRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: req.activity_id,
-            command: Act12D6Command::Claim { milestone_id: req.mid },
-        })
-        .await
-}
-
-pub(crate) async fn milestone_reward_try_best(
-    ctx: PostContext<'_>,
-    req: request::Act12D6MileStoneRewardTryBestRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 { activity_id: req.activity_id, command: Act12D6Command::ClaimAll })
-        .await
-}
-
-pub(crate) async fn choose_initial_relic(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeSelectInitialRelicRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::ChooseInitialRelic { select: req.select },
-        })
-        .await
-}
-
-pub(crate) async fn choose_initial_scene(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeSelectInitialChoiceRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::ChooseInitialScene { choice_id: req.choice_id },
-        })
-        .await
-}
-
-pub(crate) async fn choose_initial_recruit(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeSelectInitialRecruitRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::ChooseInitialRecruit { select: req.select },
-        })
-        .await
+crate::bindings::player_commands! {
+    create_game(req: request::Act12D6CreateGameRequest) => Act12D6 {
+        activity_id: req.activity_id,
+        command: Act12D6Command::Create { mode: req.mode },
+    };
+    give_up_game(req: request::Act12D6GiveUpGameRequest) =>
+        Act12D6 { activity_id: req.activity_id, command: Act12D6Command::GiveUp };
+    finish_game(req: request::Act12D6FinishGameRequest) =>
+        Act12D6 { activity_id: req.activity_id, command: Act12D6Command::Finish };
+    upgrade_out_buff(req: request::Act12D6UpgradeOutBuffRequest) => Act12D6 {
+        activity_id: req.activity_id,
+        command: Act12D6Command::Upgrade { buff_id: req.buff_id },
+    };
+    milestone_reward(req: request::Act12D6MileStoneRewardRequest) => Act12D6 {
+        activity_id: req.activity_id,
+        command: Act12D6Command::Claim { milestone_id: req.mid },
+    };
+    milestone_reward_try_best(req: request::Act12D6MileStoneRewardTryBestRequest) =>
+        Act12D6 { activity_id: req.activity_id, command: Act12D6Command::ClaimAll };
+    choose_initial_relic(req: request::RoguelikeSelectInitialRelicRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::ChooseInitialRelic { select: req.select },
+    };
+    choose_initial_scene(req: request::RoguelikeSelectInitialChoiceRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::ChooseInitialScene { choice_id: req.choice_id },
+    };
+    choose_initial_recruit(req: request::RoguelikeSelectInitialRecruitRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::ChooseInitialRecruit { select: req.select },
+    };
 }
 
 pub(crate) async fn move_to(
@@ -111,25 +49,13 @@ pub(crate) async fn move_to(
         .await
 }
 
-pub(crate) async fn finish_node(
-    ctx: PostContext<'_>,
-    _: request::RoguelikeFinishNodeRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::FinishNode })
-        .await
-}
-
-pub(crate) async fn buy_goods(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeBuyGoodsRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::BuyGoods { select: req.select },
-        })
-        .await
+crate::bindings::player_commands! {
+    finish_node(_: request::RoguelikeFinishNodeRequest) =>
+        Act12D6 { activity_id: "act12d6".to_owned(), command: Act12D6Command::FinishNode };
+    buy_goods(req: request::RoguelikeBuyGoodsRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::BuyGoods { select: req.select },
+    };
 }
 
 pub(crate) async fn select_reward(
@@ -147,58 +73,29 @@ pub(crate) async fn select_reward(
         .await
 }
 
-pub(crate) async fn select_choice(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeSelectChoiceRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::SelectChoice { choice: req.choice },
-        })
-        .await
-}
-
-pub(crate) async fn activate_ticket(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeActivateTicketRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::ActivateTicket { ticket_index: req.ticket_index },
-        })
-        .await
-}
-
-pub(crate) async fn recruit_char(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeRecruitCharRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::RecruitChar {
-                ticket_index: req.ticket_index,
-                inst_id: req.inst_id,
-            },
-        })
-        .await
-}
-
-pub(crate) async fn upgrade_char(
-    ctx: PostContext<'_>,
-    req: request::RoguelikeUpgradeCharRequest,
-) -> PlayerResponse {
-    ctx.player()
-        .execute(Act12D6 {
-            activity_id: "act12d6".to_owned(),
-            command: Act12D6Command::UpgradeChar {
-                ticket_index: req.ticket_index,
-                inst_id: req.inst_id,
-            },
-        })
-        .await
+crate::bindings::player_commands! {
+    select_choice(req: request::RoguelikeSelectChoiceRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::SelectChoice { choice: req.choice },
+    };
+    activate_ticket(req: request::RoguelikeActivateTicketRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::ActivateTicket { ticket_index: req.ticket_index },
+    };
+    recruit_char(req: request::RoguelikeRecruitCharRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::RecruitChar {
+            ticket_index: req.ticket_index,
+            inst_id: req.inst_id,
+        },
+    };
+    upgrade_char(req: request::RoguelikeUpgradeCharRequest) => Act12D6 {
+        activity_id: "act12d6".to_owned(),
+        command: Act12D6Command::UpgradeChar {
+            ticket_index: req.ticket_index,
+            inst_id: req.inst_id,
+        },
+    };
 }
 
 pub(crate) async fn battle_start(

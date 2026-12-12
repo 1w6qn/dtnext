@@ -96,8 +96,7 @@ impl ShardWorker {
                 .map_err(ShardError::from)?;
             let part = player.take_delta_part();
             tracing::info!(stage_id, "towerBattleStart");
-            let battle_id_json = serde_json::to_vec(&battle_id)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let battle_id_json = serde_json::to_vec(&battle_id)?;
             Self::tower_bytes(response::tower_battle_start_body(
                 0,
                 &battle_id_json,

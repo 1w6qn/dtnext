@@ -124,8 +124,7 @@ impl ShardWorker {
                     )?;
                 }
                 if !player.sent_server_notice {
-                    let notice: Vec<Value> = dtnext_json::from_slice(&resources.server_notice)
-                        .map_err(|error| ShardError::internal(error.to_string()))?;
+                    let notice: Vec<Value> = dtnext_json::from_slice(&resources.server_notice)?;
                     messages.extend(notice);
                     player.sent_server_notice = true;
                 }
@@ -155,8 +154,7 @@ impl ShardWorker {
                     }
                 }
             }
-            let push = (!messages.is_empty()).then(|| serde_json::to_vec(&messages)).transpose()
-                .map_err(|error| ShardError::internal(error.to_string()))?;
+            let push = (!messages.is_empty()).then(|| serde_json::to_vec(&messages)).transpose()?;
             let push = push.as_deref();
             Ok(match kind {
                 AccountSync::Data { accept_gzip } => player.sync_data_response(ts, accept_gzip, push),

@@ -30,8 +30,7 @@ impl ShardWorker {
             Act35SideCommand::NextRound => Action::NextRound,
             Act35SideCommand::Settle => Action::Settle,
         };
-        self.commit_user_request_checked(uid, now, persist::OP_ACT35SIDE, |player, package| {
-            let package = package.ok_or_else(|| ShardError::unavailable("宝石铭刻内容包不可用"))?;
+        self.commit_package_request(uid, now, persist::OP_ACT35SIDE, "宝石铭刻内容包不可用", |player, package| {
             let outcome =
                 act35side::apply(&mut player.player, package, now, uid, activity_id, action)?;
             let delta = player.take_delta_part();
@@ -45,7 +44,7 @@ impl ShardWorker {
                 } => response::act35side_process_body(
                     score,
                     task_finished,
-                    &serde_json::to_vec(&frames).map_err(json_error)?,
+                    &serde_json::to_vec(&frames)?,
                     delta,
                 ),
                 Outcome::Settled(settlement) => {
@@ -56,10 +55,10 @@ impl ShardWorker {
                             Some(serde_json::to_vec(&[json!({
                             "path": "act35sideUnlockChallenge",
                             "payload": {"actId": activity_id, "unlock": settlement.unlocked},
-                        })]).map_err(json_error)?)
+                        })])?)
                         };
                     response::act35side_settle_body(
-                        &serde_json::to_vec(&settlement.challenge_id).map_err(json_error)?,
+                        &serde_json::to_vec(&settlement.challenge_id)?,
                         settlement.score,
                         settlement.old_round,
                         settlement.new_round,
@@ -72,7 +71,7 @@ impl ShardWorker {
                     )
                 }
             };
-            Self::tower_bytes(body)
+            Ok(body)
         })
     }
 }
@@ -88,8 +87,4 @@ pub(crate) fn with_unlock_push(
         push,
         [json!({"path":"act35sideUnlockCarving","payload":{"actId":activity_id}})],
     )
-}
-
-fn json_error(error: serde_json::Error) -> ShardError {
-    ShardError::internal(error.to_string())
 }
