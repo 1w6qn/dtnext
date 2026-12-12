@@ -128,10 +128,8 @@ impl PlayerState {
         self.remove_value_inner(&["inventory", item_id], true)
     }
 
-    /// Authoritative recovery/seed/import boundary, never a business command.
-    /// Whole partitions must use this rather than bypass currency ownership
-    /// through a generic status/inventory replacement.
-    pub fn restore_partition(&mut self, key: &str, value: Value) -> Result<bool> {
+    /// 结果日志预检和实际恢复共用分区约束，预检不需要构造临时玩家。
+    pub fn validate_restored_partition(key: &str, value: &Value) -> Result<()> {
         if key.is_empty() || key.chars().any(char::is_control) {
             return Err(anyhow!("invalid restored partition key"));
         }
@@ -159,6 +157,12 @@ impl PlayerState {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// 仅供恢复、种子和导入使用。业务写入仍走钱包与库存接口。
+    pub fn restore_partition(&mut self, key: &str, value: Value) -> Result<bool> {
+        Self::validate_restored_partition(key, &value)?;
         self.replace_partition(key, serde_json::to_vec(&value)?)
     }
 }

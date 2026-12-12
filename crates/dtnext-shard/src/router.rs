@@ -13,7 +13,7 @@ pub struct ShardHandle {
 
 pub(super) enum ShardMessage {
     Player(PlayerTask),
-    Shutdown(std::sync::mpsc::Sender<()>),
+    Shutdown,
 }
 
 #[derive(Debug)]
@@ -280,7 +280,7 @@ pub struct ShardRouter {
     social_directory: Arc<SocialDirectory>,
     team_quest_ids: std::collections::BTreeSet<String>,
     multiplay_v3_ids: std::collections::BTreeSet<String>,
-    joins: Mutex<Vec<Option<JoinHandle<()>>>>,
+    joins: Mutex<Vec<JoinHandle<Result<()>>>>,
 }
 
 impl ShardRouter {
@@ -339,7 +339,7 @@ impl ShardRouter {
                 .with_context(|| format!("spawn shard {id}"))?;
             handles.push(ShardHandle { id, tx });
             controls.push(ControlHandle { id, tx: ctx_tx });
-            joins.push(Some(join));
+            joins.push(join);
         }
         Ok(Self {
             handles,
@@ -400,19 +400,20 @@ impl ShardRouter {
         shard_id_for(uid, self.len())
     }
 
-    /// 优雅关停：每片写最终快照并等线程退出。
-    pub fn shutdown(&self) {
+    /// 先通知所有分片，再由线程返回最终落盘结果。不得在写盘途中超时退出。
+    pub fn shutdown(&self) -> Result<()> {
+        let mut failures = Vec::new();
         for handle in &self.handles {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let shutdown = ShardMessage::Shutdown(tx);
-            if handle.tx.blocking_send(shutdown).is_ok() {
-                let _ = rx.recv_timeout(Duration::from_secs(30));
+            if handle.tx.blocking_send(ShardMessage::Shutdown).is_err() {
+                failures.push(format!("shard {}: queue closed before shutdown", handle.id));
             }
         }
-        self.join_threads();
+        self.join_threads(&mut failures);
+        anyhow::ensure!(failures.is_empty(), "shard shutdown failed: {}", failures.join("; "));
+        Ok(())
     }
 
-    fn join_threads(&self) {
+    fn join_threads(&self, failures: &mut Vec<String>) {
         let joins = {
             let mut guard = self
                 .joins
@@ -420,8 +421,12 @@ impl ShardRouter {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut *guard)
         };
-        for join in joins.into_iter().flatten() {
-            let _ = join.join();
+        for (id, join) in joins.into_iter().enumerate() {
+            match join.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => failures.push(format!("shard {id}: {error:#}")),
+                Err(_) => failures.push(format!("shard {id}: worker panicked")),
+            }
         }
     }
 }
@@ -430,7 +435,11 @@ impl Drop for ShardRouter {
     fn drop(&mut self) {
         // 通道关闭 → 分片线程退出；这里不写最终快照（等同进程崩溃语义）。
         self.handles.clear();
-        self.join_threads();
+        let mut failures = Vec::new();
+        self.join_threads(&mut failures);
+        for failure in failures {
+            tracing::error!(error = %failure, "shard close failed on drop");
+        }
     }
 }
 

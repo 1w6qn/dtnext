@@ -104,10 +104,13 @@ pub(crate) fn merge_costs(
             .iter_mut()
             .find(|existing| existing.id == item.id && existing.ty == item.ty)
         {
-            existing.count += item.count;
-        } else {
-            costs.push(item);
+            if let Some(total) = existing.count.checked_add(item.count) {
+                existing.count = total;
+                continue;
+            }
         }
+        // 过大时保留两项，交给合计余额检查拒绝，避免饱和后误判足额。
+        costs.push(item);
     }
 }
 
@@ -390,19 +393,10 @@ fn skill_upgrade_plan(
     })
 }
 
-/// 材料是否足额（GOLD 走 status.gold，其余走 inventory）。
 pub(crate) fn costs_affordable(state: &mut PlayerState, costs: &[CharCostItem]) -> bool {
-    for cost in costs {
-        let have = if cost.ty == "GOLD" {
-            state.get_i64(&["status", "gold"]).unwrap_or(0)
-        } else {
-            state.inventory_count(&cost.id)
-        };
-        if have < cost.count {
-            return false;
-        }
-    }
-    true
+    crate::item::first_shortage(
+        state, costs.iter().map(|item| (item.id.as_str(), item.ty == "GOLD", item.count)),
+    ).is_none()
 }
 
 /// 扣减材料（先校验后扣，避免半途失败）。

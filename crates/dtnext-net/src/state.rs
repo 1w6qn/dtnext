@@ -385,8 +385,8 @@ impl ServerState {
     }
 
     /// 优雅关停：让每个分片写最终快照、关闭 WAL 后退出（阻塞直到完成）。
-    pub fn shutdown(&self) {
-        self.router.shutdown();
+    pub fn shutdown(&self) -> anyhow::Result<()> {
+        self.router.shutdown()
     }
 }
 

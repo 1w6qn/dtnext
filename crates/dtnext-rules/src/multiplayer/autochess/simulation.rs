@@ -1777,12 +1777,13 @@ fn native_solo_settlement_response(mut response: Value, regulation: bool) -> Val
     response
 }
 
-fn cached_solo_settlement_response(receipt: &Value, regulation: bool) -> Option<Value> {
+fn cached_solo_settlement_response(receipt: &Value, regulation: impl FnOnce() -> bool) -> Option<Value> {
     let response = receipt.get("response")?.clone();
     // A disconnected/removed room can fall through to the solo HTTP dispatcher.
     // All joint receipts have a roomId; do not reinterpret even malformed ones.
     let solo = receipt.get("roomId").is_none() && !text(receipt, "gameId").is_empty();
-    Some(native_solo_settlement_response(response, regulation && solo))
+    let regulation = solo && receipt["soloRegulationSummary"].as_bool().unwrap_or_else(regulation);
+    Some(native_solo_settlement_response(response, regulation))
 }
 
 pub fn http_command(
@@ -1828,7 +1829,7 @@ pub fn http_command(
                 if settlement::is_cooperative_receipt(receipt) {
                     settlement::evicted_cooperative_response(receipt, package, data, activity)
                 } else {
-                    cached_solo_settlement_response(receipt, is_regulation_summary())
+                    cached_solo_settlement_response(receipt, is_regulation_summary)
                 }
             });
             if let Some(value) = value {
@@ -1871,9 +1872,14 @@ pub fn http_command(
             if run.scene_id != text(args, "sceneId") || run.phase.is_lobby() {
                 return Ok(json!({"result": 1, "battleId": ""}));
             }
-            if run.login_time.is_none() && run.phase != Phase::Finished {
-                run.login_time = Some(crate::battle::report::login_time_of(state));
-                run.save(state)?;
+            // 重新登录后从暂离场景再开战，后续战报属于本次进场，局号与棋盘仍沿用原局。
+            let reenter = run.phase == Phase::Paused && super::data::is_regulation_version(&run.version_id);
+            if run.phase != Phase::Finished && (run.login_time.is_none() || reenter) {
+                let login_time = crate::battle::report::login_time_of(state);
+                if run.login_time != Some(login_time) {
+                    run.login_time = Some(login_time);
+                    run.save(state)?;
+                }
             }
             Ok(json!({"result": 0, "battleId": run.battle_id}))
         }
@@ -1913,16 +1919,14 @@ pub fn http_command(
                 season::refresh(state, package, data, now)?;
             }
             clear_team(state, activity)?;
+            // 收据保留内部状态码，同时固定首个回执的映射，重启换包后不能重算映射。
+            let regulation = is_regulation_summary() && super::data::is_regulation_version(&run.version_id);
             state.set_value(
                 &receipt,
-                json!({"gameId": run.scene_id, "response": result}),
+                json!({"gameId": run.scene_id, "response": result, "soloRegulationSummary": regulation}),
             )?;
             state.remove_value(&Run::path(activity))?;
-            // Persist the internal receipt unchanged; project only the outgoing JSON.
-            Ok(native_solo_settlement_response(
-                result,
-                is_regulation_summary() && super::data::is_regulation_version(&run.version_id),
-            ))
+            Ok(native_solo_settlement_response(result, regulation))
         }
         _ => Err(RuleError::bad_request("未知的卫戍协议模拟操作")),
     }

@@ -3,7 +3,6 @@ use crate::player_ops::activity::Act5D1Action;
 use super::*;
 use dtnext_rules::mission::ActivityClaim;
 use dtnext_rules::rune::{self, StartRequest};
-use serde_json::json;
 
 
 
@@ -66,7 +65,7 @@ impl ShardWorker {
     pub(super) fn refresh_act5d1(&mut self, uid: &str, now: i64) -> Result<(), ShardError> {
         let tables = self.resources.rune_archive.clone();
         if tables.day().is_some() {
-            self.commit_rune_archive(uid, now, |staged, _| {
+            self.commit_user_request_checked(uid, now, persist::OP_RUNE_ARCHIVE_COMMIT, |staged, _| {
                 rune::refresh(&mut staged.player, &tables)?;
                 Self::tower_bytes(Vec::new())
             })?;
@@ -173,13 +172,12 @@ impl ShardWorker {
             let current = worker.players.get_mut(uid).expect("player was prepared");
             let parts = persist::changed_partitions(&mut current.player, staged);
             if !parts.is_empty() {
-                let payload = encode(&json!({"runeArchiveVersion": 1, "partitions": parts}))?;
                 let store = worker
                     .store
                     .as_mut()
                     .ok_or_else(|| ShardError::unavailable("初代危机合约需要可用的持久化日志"))?;
                 store
-                    .append_checked(now, uid, persist::OP_RUNE_ARCHIVE_COMMIT, &payload)
+                    .append_checked(now, uid, persist::OP_RUNE_ARCHIVE_COMMIT, parts)
                     .map_err(anyhow_to_shard)?;
             }
             Ok(reply)

@@ -225,7 +225,8 @@ pub struct StandardBattleFinishOutcome {
     pub complete_times_delta: i64,
     pub no_cost_cnt: Option<i64>,
     pub first_rewards: Vec<GrantedItem>,
-    /// 普通掉落（DropType NORMAL 命中；响应 rewards 的一部分，WAL 单列以免和合成金币重复）。
+    pub drop_coverage: Option<drop_patterns::DropCoverage>,
+    /// 普通掉落（响应 rewards 的一部分）。
     pub drop_rewards: Vec<GrantedItem>,
     /// 特殊掉落（DropType SPECIAL 命中；响应 unusualRewards）。
     pub unusual_rewards: Vec<GrantedItem>,
@@ -2694,9 +2695,14 @@ fn battle_finish_checked(
             ) {
                 (normal, Vec::new(), Vec::new(), furniture)
             } else {
-                drop_patterns.filter(|_| victory_state == COMPLETE_STATE)
-                    .and_then(|patterns| patterns.roll(&stage, &battle_id, started_at))
-                    .unwrap_or_else(|| roll_stage_drops(&stage, &battle_id, victory_state))
+                let observed = if victory_state == COMPLETE_STATE {
+                    drop_patterns::DropPatterns::roll(
+                        drop_patterns, &stage, &battle_id, started_at, &mut outcome.drop_coverage,
+                    )
+                } else {
+                    None
+                };
+                observed.unwrap_or_else(|| roll_stage_drops(&stage, &battle_id, victory_state))
             };
         if let Some(drop_info) = year5_drops.filter(|_| victory_state == COMPLETE_STATE) {
             let (first, regular) = year5::stages::token_rewards(drop_info, ap_charged);

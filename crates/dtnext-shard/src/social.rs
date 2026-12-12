@@ -43,7 +43,13 @@ impl ShardWorker {
         {
             return Ok(());
         }
-        self.social_command(uid, now, "refresh", &serde_json::Value::Null, false)?;
+        // 周期推进只更新当前玩家。跨玩家的投递和回执仍走下方持久化入口。
+        self.commit_user_request_checked(uid, now, persist::OP_SOCIAL_COMMIT, |staged, package| {
+            if let Some(package) = package {
+                dtnext_rules::social_credit::refresh_daily(&mut staged.player, package, now)?;
+            }
+            Self::tower_bytes(Vec::new())
+        })?;
         Ok(())
     }
 
@@ -103,8 +109,6 @@ impl ShardWorker {
         };
         let parts = persist::changed_partitions(&mut player.player, &mut prepared);
         if !parts.is_empty() {
-            let payload = serde_json::to_vec(&serde_json::json!({"version":1,"partitions":parts}))
-                .map_err(|e| ShardError::internal(e.to_string()))?;
             let store = self
                 .store
                 .as_mut()
@@ -116,7 +120,7 @@ impl ShardWorker {
                 AppendDurability::Flush
             };
             store
-                .append_with_durability(now, uid, persist::OP_SOCIAL_COMMIT, &payload, durability)
+                .append_with_durability(now, uid, persist::OP_SOCIAL_COMMIT, parts, durability)
                 .map_err(anyhow_to_shard)?;
             let player = self.players.get_mut(uid).expect("prepared player");
             player.publish_state(prepared);
@@ -158,7 +162,11 @@ impl ShardWorker {
     }
 
     pub(super) fn social_outbox(&mut self, uid: &str) -> ShardResult<Vec<SocialOutboxEntry>> {
-        let state = &mut self.existing_social_player(uid)?.player;
+        // 首次同步先尝试排空发件箱，角色尚未建立时没有可投递事件。
+        let Some(player) = self.find_social_player(uid)? else {
+            return Ok(Vec::new());
+        };
+        let state = &mut player.player;
         let ids = state.object_keys(&["dnExt", "socialOutbox"]).unwrap_or_default();
         let mut ordered: Vec<_> = ids.into_iter().map(|id| {
             let ts = state.get_i64(&["dnExt", "socialOutbox", &id, "ts"]).unwrap_or(0);

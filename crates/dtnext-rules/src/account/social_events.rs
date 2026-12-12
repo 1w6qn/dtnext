@@ -57,10 +57,6 @@ pub fn apply(
         crate::social_credit::refresh_daily(state, package, now)?;
     }
     match action {
-        "refresh" => {
-            crate::social_credit::refresh_daily(state, package, now)?;
-            Ok(Value::Null)
-        }
         "ack" => {
             let id = text(args, "id")?;
             ext_remove(state, &["socialOutbox", id])?;

@@ -319,7 +319,7 @@ pub use sp_char::{
 };
 pub use specialization::{
     complete_upgrade_specialization, spec_cond, upgrade_specialization, SpecCompleteOutcome,
-    SpecCond, SpecCostItem, SpecReject, SpecUpgradeOutcome, UpgradeRequest,
+    SpecCond, SpecReject, SpecUpgradeOutcome, UpgradeRequest,
 };
 pub use story_review::{
     finish_story, group_key_of, mark_story_acce_known, read_story, reward_group, trail_reward,

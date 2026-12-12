@@ -965,24 +965,11 @@ fn unlock_satisfied(
     room_count.is_none()
 }
 
-/// 成本足额校验（物品/金币/劳动力）。返回 Some(reject) 表示不足。
 fn can_afford(state: &mut PlayerState, cost: &BuildCost) -> Option<BuildReject> {
-    for item in &cost.items {
-        if item.count <= 0 {
-            continue;
-        }
-        let have = if item.ty == ITEM_TYPE_GOLD {
-            state.get_i64(&["status", "gold"]).unwrap_or(0)
-        } else {
-            state.inventory_count(&item.id)
-        };
-        if have < item.count {
-            return Some(BuildReject::CannotAfford {
-                id: item.id.clone(),
-                need: item.count,
-                have,
-            });
-        }
+    if let Some((id, need, have)) = crate::item::first_shortage(
+        state, cost.items.iter().map(|item| (item.id.as_str(), item.ty == ITEM_TYPE_GOLD, item.count)),
+    ) {
+        return Some(BuildReject::CannotAfford { id: id.to_owned(), need, have });
     }
     if cost.labor > 0 {
         let labor = state

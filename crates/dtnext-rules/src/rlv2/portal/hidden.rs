@@ -228,19 +228,18 @@ pub(in crate::rlv2) fn enter_hidden(
 
 pub(in crate::rlv2) fn leave(
     state: &mut PlayerState,
-    _current: &mut Value,
+    pkg: &Package,
+    current: &mut Value,
     player: &mut Value,
     zone: i64,
 ) -> Result<bool, RuleError> {
-    let Some(map_id) = state
-        .get(&["rlv2", "current", "map", "zones", &zone.to_string(), "id"])
-        .and_then(|value| value.as_str().map(str::to_owned))
-    else {
+    let Some(map_id) = current["map"]["zones"][zone.to_string()]["id"].as_str() else {
         return Ok(false);
     };
-    let caerula_hideout = map_id == "zone_7" && current_theme(state).as_deref() == Some("rogue_2");
+    let theme = current["game"]["theme"].as_str();
+    let caerula_hideout = map_id == "zone_7" && theme == Some("rogue_2");
     if (!map_id.starts_with("zone_portal_") && !caerula_hideout)
-        || matches!(map_id.as_str(), "zone_portal_travel_1" | super::super::sarkaz_rescue::TERMINAL_ZONE)
+        || matches!(map_id, "zone_portal_travel_1" | super::super::sarkaz_rescue::TERMINAL_ZONE)
     {
         return Ok(false);
     }
@@ -250,6 +249,11 @@ pub(in crate::rlv2) fn leave(
     };
     player["cursor"] =
         json!({"zone":origin.get("returnZone"),"position":origin.get("returnPosition")});
+    if theme == Some(super::super::sarkaz_mechanics::THEME) {
+        let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, super::super::sarkaz_mechanics::THEME)
+            .ok_or_else(|| RuleError::internal("萨卡兹内容包缺失"))?;
+        super::super::sarkaz_relics::project_layers(pkg, &detail, current, player);
+    }
     crate::ext::ext_remove(state, &["rlv2", "portal", "hidden", &zone.to_string()])?;
     Ok(true)
 }

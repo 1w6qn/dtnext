@@ -158,6 +158,8 @@
 实现（RULES/battle.rs `resolve_stage` → `StageDropEntry`，SHARD 5 条 finish + WAL 重放）：dt1/dt8 仍走 `first_rewards`（dt8 DIAMOND 进 `status.androidDiamond`），dt2→`rewards`、dt3→`unusualRewards`、dt4→`additionalRewards`，`Type=FURN` 一律 `furnitureRewards`；数量固定 1（内容包无 Count 字段）；OccurPercent 概率桶取参考实现口径（ALWAYS=100%、ALMOST=75%、USUAL=40%、OFTEN dt2=15%/dt4=20%、SOMETIMES dt2=3%/dt3=4%/dt4=1%，**非官服证据，标 WEAK**），随机源 = battleId+stageId+条目序号哈希（FNV-1a + splitmix64，无新依赖）。WAL payload 新增四类「已入账」结果，重放按载荷发放不重掷 ⇒ kill -9 不重复不丢失；campaign/quest/addon/rune/vecBreak 五个 finish 响应端把四个 `b"[]"` 换成实际数组（alert 仍空）。
 
 验证：`tmp/s153/probe.mjs` **109 PASS / 0 FAIL** —— 真实档同步不产生掉落（inventory/gold/dungeon 逐字节一致、二次同步稳定）；main_01-07 必发 dt2 `30012` + dt4 `2001` 且不跨类；main_02-07 GOLD 必发（该关 GoldGain=0）；main_04-10 连打 12 局概率档分类边界无污染；演习/失败零掉落；重复 finish `result=1` 不重发；kill -9 重放存档逐字节一致且掉落恰好 +1；首通 dt8 `4002` 仅一次。质量门 workspace all-targets 0 warning、contract 310/348/309/348。
+
+**2026-12-12 逐局样本覆盖复核。** [同一 2.8.01 内容包](quest-squad-client-route-ui-2026-11-30.md#2026-12-12-无种子档补充)，业务时间 1797033600，企鹅物流国服模式快照 SHA-256 `a4ab0a5a328b5aa63ddf90b212c0eb09da29809746fc9d2f195369012a59f38f`。按[离线统计口径](../design.md#9-规则层)，1-7 可用 745,926,217 局，未覆盖 63,739,188 局。0-1 的 55,236 局均无法区分 2001 属于普通或额外奖励，另有 1,007 局未覆盖。4-6 可用 157/253 局，余下含 30013 分组冲突、缺家具和未上报。该快照用于检查匹配范围，不作为官服概率或实际抽取记录。
 证据：RULES/battle.rs first_clear=(state_before!=3 && cs==3)||(state_before==3 && cs==4)。内容包无"通关星数→首通"字段；PRTS 待证。
 修法：以 PRTS/官服存档反推（参考实现按 completeState>=2 结算，但不发首通奖）。若官方 2 星即算首次通关，应改为 (state_before==0||1) && cs>=2；同时 completeTimes 计数应覆盖 cs==2/3/4。
 

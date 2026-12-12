@@ -45,8 +45,6 @@ pub(crate) use wisdom::settle_assistance;
 pub const CHARACTER_TABLE: &str = "character_table";
 /// character_table 的主键容器。
 pub const CHARS_CONTAINER: &str = "Characters";
-/// 物品类型枚举名（LevelUpCost[].Type → MATERIAL / GOLD ...）。
-pub const ITEM_TYPE_ENUM: &str = "enum__Torappu_ItemType";
 /// 干员职业枚举名（CharacterData.Profession 用 ProfessionCategory 位值）。
 pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 
@@ -62,21 +60,12 @@ const DEFAULT_ROOM_LEVEL: i64 = 3;
 /// 专精基础训练时长兜底（官方专一 8 小时）。
 const DEFAULT_LVL_UP_TIME: i64 = 28800;
 
-/// 专精材料（character_table LevelUpCost 的一件，对齐 ItemBundle）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpecCostItem {
-    pub id: String,
-    /// 物品类型名（MATERIAL / GOLD ...）。
-    pub ty: String,
-    pub count: i64,
-}
-
 /// 某个专精档位的配置（LvlUpTime / 材料 / 精英化前置）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecCond {
     /// 基础训练时长（秒）：专一 28800 / 专二 57600 / 专三 86400。
     pub lvl_up_time: i64,
-    pub costs: Vec<SpecCostItem>,
+    pub costs: Vec<crate::CharCostItem>,
     /// 该档位自带的精英化前置（官方数据恒为 2）。
     pub phase_need: i64,
 }
@@ -201,23 +190,8 @@ pub fn spec_cond(
         .and_then(|cond| cond.i64("Phase"))
         .unwrap_or(0)
         .max(0);
-    let mut costs = Vec::new();
-    if let Some(list) = entry.list("LevelUpCost") {
-        for index in 0..list.len() {
-            let Some(item) = list.table(index) else {
-                continue;
-            };
-            let ty = item.i64("Type").unwrap_or(0);
-            costs.push(SpecCostItem {
-                id: item.str("Id").unwrap_or_default().to_string(),
-                ty: package
-                    .enum_name(ITEM_TYPE_ENUM, ty)
-                    .unwrap_or("MATERIAL")
-                    .to_string(),
-                count: item.i64("Count").unwrap_or(0),
-            });
-        }
-    }
+    let costs = entry.list("LevelUpCost").into_iter()
+        .flat_map(|list| crate::char_ops::cost_items(package, list)).collect();
     Some(SpecCond {
         lvl_up_time,
         costs,
@@ -727,44 +701,6 @@ fn settle_skill(
     crate::char_ops::set_profile_value(state, inst, &char, template.as_deref(), "skills", skills)
 }
 
-/// 材料足额校验：返回第一件不足的材料。
-fn short_cost(state: &mut PlayerState, costs: &[SpecCostItem]) -> Option<SpecCostItem> {
-    for item in costs {
-        if item.count <= 0 {
-            continue;
-        }
-        let have = if item.ty == "GOLD" {
-            state.get_i64(&["status", "gold"]).unwrap_or(0)
-        } else {
-            state.inventory_count(&item.id)
-        };
-        if have < item.count {
-            return Some(item.clone());
-        }
-    }
-    None
-}
-
-/// 扣减材料（GOLD 走 status.gold，其余走 inventory）。
-fn pay_costs(
-    state: &mut PlayerState,
-    package: &Package,
-    now: i64,
-    costs: &[SpecCostItem],
-) -> Result<(), RuleError> {
-    for item in costs {
-        if item.count <= 0 {
-            continue;
-        }
-        if item.ty == "GOLD" {
-            crate::item::debit_gold(state, Some(package), now, item.count)?;
-        } else {
-            state.inventory_add(&item.id, -item.count)?;
-        }
-    }
-    Ok(())
-}
-
 /// 选训练室：优先该干员已在的房，其次空训练位，最后第一个房间（参考实现口径）。
 fn choose_room<'a>(
     rooms: &'a Map<String, Value>,
@@ -1187,11 +1123,11 @@ pub fn upgrade_specialization(
         out.reject = Some(SpecReject::RoomLevelTooLow);
         return Ok(out);
     }
-    if short_cost(state, &cond.costs).is_some() {
+    if !crate::char_ops::costs_affordable(state, &cond.costs) {
         out.reject = Some(SpecReject::CannotAfford);
         return Ok(out);
     }
-    pay_costs(state, package, event_time, &cond.costs)?;
+    crate::char_ops::pay_costs(state, package, event_time, &cond.costs)?;
 
     // 武道：累计满上限 + 教官持有技能 + 职业匹配 + 目标专一 → 立即完成并消耗。
     let slot_chars = room_chars(state, &slot_id);

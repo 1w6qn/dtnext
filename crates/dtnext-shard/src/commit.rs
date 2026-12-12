@@ -37,14 +37,17 @@ impl ShardWorker {
     }
 
     pub(super) fn append_player_result_durable(&mut self, uid: &str, now: i64, operation: u16, staged: &mut PlayerState, durability: AppendDurability) -> Result<(), ShardError> {
-        if self.store.is_none() { return Ok(()); }
+        let Some(store) = self.store.as_mut() else {
+            return if self.memory_only {
+                Ok(())
+            } else {
+                Err(ShardError::unavailable("玩家持久化不可用"))
+            };
+        };
         let current = &mut self.players.get_mut(uid).expect("player was prepared").player;
         let partitions = persist::changed_partitions(current, staged);
         if !partitions.is_empty() {
-            let bytes = crate::partition_wal::encode(operation, partitions).map_err(anyhow_to_shard)?;
-            if let Some(store) = self.store.as_mut() {
-                store.append_with_durability(now, uid, crate::partition_wal::OP_APPLIED, &bytes, durability).map_err(anyhow_to_shard)?;
-            }
+            store.append_with_durability(now, uid, operation, partitions, durability).map_err(anyhow_to_shard)?;
         }
         Ok(())
     }
