@@ -892,8 +892,9 @@ impl Desktop {
                 page.child(div().flex().flex_wrap().gap_2().items_center()
                     .child(div().text_sm().text_color(p.accent).child(format!(
                         "官服导入 · 独立副本 · 来源 UID {}", crate::pages::official::masked_uid(uid))))
-                    .child(button("save-official-source", "前往官服账号", false, true)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Official, cx)))))
+                    .when(!self.management_only, |row| row.child(
+                        button("save-official-source", "前往官服账号", false, true)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.navigate(Page::Official, cx))))))
             })
             .when(self.service.is_some(), |d| {
                 d.child(div().text_sm().text_color(p.muted).child(if stopping {

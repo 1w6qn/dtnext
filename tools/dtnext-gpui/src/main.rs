@@ -99,6 +99,7 @@ struct Desktop {
     custom_theme_inputs: [Entity<InputState>; 4],
     theme_feedback: Option<String>,
     repo: PathBuf,
+    management_only: bool,
     page: Page,
     subpage_return: Option<Page>,
     launch: pages::connection::LaunchPage,
@@ -188,6 +189,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Self {
         let custom = appearance::load_custom(&repo);
+        let management_only = backend::read_json(&repo.join("build-manifest.json"), 1024 * 1024)
+            .is_ok_and(|m| m["platform"] == "windows-x64-management");
         let resources = pages::releases::ResourcePage::new(&repo, window, cx);
         let releases = resources.registry.root.clone().unwrap_or_else(|| repo.join("data/resources"));
         let empty = String::new();
@@ -216,7 +219,8 @@ impl Desktop {
             stories: pages::story::Stories::new(window, cx),
             friends: pages::friends::FriendsPage::new(window, cx),
             repo,
-            page: Page::Launch,
+            management_only,
+            page: if management_only { Page::Releases } else { Page::Launch },
             subpage_return: None,
             launch: Default::default(),
             artwork: Default::default(),
@@ -430,7 +434,14 @@ impl Desktop {
         self.launch.resource_pinned = false;
         self.resources.scanned_root = None;
         self.resources.recycled.clear();
-        let root = backend::local(&self.value(Field::ReleaseRoot, cx))?;
+        let requested = self.value(Field::ReleaseRoot, cx);
+        let default_root = self.repo.join("data/resources");
+        let root = if requested == path_text(&default_root) && !default_root.try_exists()? {
+            // 新解压的桌面包不带资源。空库完成扫描后即可在资源页导入首个发布。
+            backend::subdirs(&self.repo, &["data", "resources"])?
+        } else {
+            backend::local(&requested)?
+        };
         let index = crate::catalog::resources::releases(&root)?;
         let library = self.resources.registry.library(&root);
         let hidden = library.hidden_groups(&index.all);
@@ -767,13 +778,15 @@ fn history_key(value: &str) -> bool {
 }
 
 fn find_repo() -> Result<PathBuf> {
-    let here = std::env::current_dir()?;
     let executable = std::env::current_exe()?;
-    let dir = here
+    // 从另一个源码目录或旧版桌面启动时，不能沿用调用方的存档与配置。
+    let here = std::env::current_dir().ok();
+    let dir = executable
         .ancestors()
-        .chain(executable.ancestors().skip(1))
+        .skip(1)
+        .chain(here.iter().flat_map(|p| p.ancestors()))
         .find(|p| p.join("start-gui.vbs").is_file())
-        .context("请从 DoctorateNext 仓库启动")?;
+        .context("找不到 start-gui.vbs，请完整解压桌面包或从源码目录启动")?;
     backend::local(&path_text(dir))
 }
 
@@ -879,7 +892,7 @@ fn run() -> Result<()> {
                 move |window, cx| {
                     let desktop = cx.new(|cx| {
                         let mut ui = Desktop::new(repo, appearance, window, cx);
-                        if history_entry {
+                        if history_entry && !ui.management_only {
                             ui.page = Page::History;
                             ui.history.standalone = true;
                         }
@@ -893,7 +906,9 @@ fn run() -> Result<()> {
                             if !history_entry {
                                 ui.find_existing_server(cx);
                             }
-                            ui.inspect_client_at_startup(cx);
+                            if !ui.management_only {
+                                ui.inspect_client_at_startup(cx);
+                            }
                         });
                         let weak = desktop.downgrade();
                         window.on_window_should_close(cx, move |_, cx| {

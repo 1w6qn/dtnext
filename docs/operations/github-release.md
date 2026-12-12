@@ -8,6 +8,16 @@
 
 桌面包不包含游戏客户端、游戏资产、安装状态、缓存、账号、管理令牌、存档或本机配置。可以在资源库导入已有的完整资源发布。从本机游戏目录准备资源还需要与客户端匹配的 `data/schemas` 和 `config/resources.toml` 列出的必需 JSON 目录，见[资源更新](../resource-updates.md)。桌面启动器不负责安装客户端桥。
 
+## 本机管理包
+
+只需要本机资源、服务端、存档、备份与导入及基建规划时，可在 Windows 的干净源码目录运行以下命令。它使用项目的 GNU 工具链和桌面 MSVC 工具链，核对宿主和版本，按两个工作区的锁文件构建。默认从本机 Windows SDK 定位 x64 着色器编译器，也可设置 `GPUI_FXC_PATH`。依赖已缓存时可加 `-Offline`。
+
+```powershell
+pwsh -NoProfile -File scripts/release/management.ps1 -RustVersion 1.99.1
+```
+
+取 `target/release-out` 中的 `dtnext-<版本>-windows-x64-management.zip` 和相邻的 `.sha256`，整包解压后双击 `start-gui.vbs`。首次启动在「本机资源」导入完整发布。管理包只打入服务端、资源打包器、基建规划器、GPUI 和所需运行文件，不附游戏资源或客户端桥，也不启动游戏。管理包和构建它的服务组件包仅供本地生成，GitHub 的四项发行清单保持不变。
+
 ## 产物清单
 
 | 产物 | 内容 |

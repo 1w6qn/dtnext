@@ -50,6 +50,8 @@ $env:DTNEXT_GUI_MANAGEPORT = [string]$ManagePort
 Push-Location -LiteralPath $repo
 try {
     if ($BuildOnly -or $Check -or -not [IO.File]::Exists($bin)) {
+        . (Join-Path $PSScriptRoot 'lib/gpui-fxc.ps1')
+        Initialize-GpuiShaderCompiler
         $mode = if ($Check) { 'check' } else { 'build' }
         $opts = @($mode, '--manifest-path', $manifest, '--target', 'x86_64-pc-windows-msvc')
         if ([IO.File]::Exists((Join-Path $repo 'tools/dtnext-gpui/Cargo.lock'))) { $opts += '--locked' }

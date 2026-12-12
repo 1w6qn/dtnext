@@ -213,13 +213,23 @@ impl Desktop {
 
         let p = self.appearance.palette();
         let compact = width < px(770.);
-        let sections = [
-            (Page::Launch, "game-ui/play.svg"),
-            (Page::SaveLibrary, "game-ui/save.svg"),
-            (Page::Official, "game-ui/operator.svg"),
-            (Page::History, "game-ui/history.svg"),
-            (Page::Tools, "game-ui/tools.svg"),
-        ];
+        let sections = if self.management_only {
+            [
+                (Page::Releases, "game-ui/base.svg"),
+                (Page::Server, "game-ui/play.svg"),
+                (Page::SaveLibrary, "game-ui/save.svg"),
+                (Page::Backups, "game-ui/history.svg"),
+                (Page::Planner, "game-ui/tools.svg"),
+            ]
+        } else {
+            [
+                (Page::Launch, "game-ui/play.svg"),
+                (Page::SaveLibrary, "game-ui/save.svg"),
+                (Page::Official, "game-ui/operator.svg"),
+                (Page::History, "game-ui/history.svg"),
+                (Page::Tools, "game-ui/tools.svg"),
+            ]
+        };
         let nav_item = |page: Page, icon| {
             let selected = active == page;
             let color = if selected { p.accent } else { p.text };
@@ -257,7 +267,7 @@ impl Desktop {
             .children(sections.map(|(page, icon)| nav_item(page, icon)))
             .when(!compact, |nav| nav.child(div().flex_1().min_h(px(16.)).mb_1()
                 .border_b_1().border_color(p.surface)))
-            .child(nav_item(Page::Settings, "game-ui/settings.svg"))
+            .when(!self.management_only, |nav| nav.child(nav_item(Page::Settings, "game-ui/settings.svg")))
             .when(compact, |nav| nav.child(div().flex_1()))
             .child(theme)
     }
@@ -589,7 +599,8 @@ impl Render for Desktop {
         let viewport = window.viewport_size();
         let compact = viewport.width < px(770.);
         let p = self.appearance.palette();
-        let sidebar = self.navigation(back_target.section(), viewport.width, cx);
+        let active = if self.management_only { self.page } else { back_target.section() };
+        let sidebar = self.navigation(active, viewport.width, cx);
         let managed = matches!(
             self.page,
             Page::Server | Page::Backups | Page::SaveLibrary | Page::Releases | Page::Settings
@@ -679,7 +690,7 @@ impl Render for Desktop {
                         .min_w(px(0.))
                         .min_h(px(0.))
                         .child(div().size_full().max_w(px(workspace_width)).flex().flex_col()
-                            .when(section != self.page, |view| view.child(self.workspace_back_bar(back_target, cx)))
+                            .when(!self.management_only && section != self.page, |view| view.child(self.workspace_back_bar(back_target, cx)))
                             .child(div().relative().flex_1().min_h_0().w_full()
                                 .child(
                                     div().id(("workspace-page", scroll_key)).size_full()

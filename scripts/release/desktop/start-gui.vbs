@@ -11,8 +11,9 @@ End If
 shell.CurrentDirectory = root
 gui = fs.BuildPath(root, "target\gpui\x86_64-pc-windows-msvc\debug\dtnext-gpui.exe")
 If Not fs.FileExists(gui) Or Not fs.FileExists("target\debug\dtnext.exe") Or _
-        Not fs.FileExists("target\debug\data-package.exe") Or Not fs.FileExists("scripts\gpui\client-inspect.ps1") Then
-    Fail "桌面包不完整。请重新解压整个 windows-x64-desktop.zip，保留目录结构。"
+        Not fs.FileExists("target\debug\data-package.exe") Or Not fs.FileExists("scripts\gpui\save-overview.ps1") Or _
+        Not fs.FileExists("build-manifest.json") Then
+    Fail "桌面包不完整。请重新解压整个桌面包，保留目录结构。"
 End If
 
 On Error Resume Next
