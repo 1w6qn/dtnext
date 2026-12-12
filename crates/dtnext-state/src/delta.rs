@@ -264,7 +264,7 @@ fn missing_children(
         match current.get(key) {
             None => {
                 let object = match old.get(key) {
-                    Some(Val::Obj(obj)) => Some(Arc::new(obj.clone())),
+                    Some(Val::Obj(obj)) => Some(Arc::clone(obj)),
                     _ => None,
                 };
                 missing.push((

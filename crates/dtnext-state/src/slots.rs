@@ -25,8 +25,8 @@ pub(crate) enum Val {
     Float(f64),
     /// 其它值的原始紧凑 JSON 字节（保序、保转义、零解析）。
     Raw(Vec<u8>),
-    /// 嵌套对象（继续类型化）。
-    Obj(Obj),
+    /// 候选状态写入时只复制路径上的对象，兄弟子树继续共享。
+    Obj(Arc<Obj>),
 }
 
 /// 有序键值对（键保留原始转义字节，保证编码逐字节一致）。
@@ -70,10 +70,10 @@ impl Obj {
         let mut shape = Self::empty();
         for entry in &self.entries {
             let value = match &entry.val {
-                Val::Obj(object) => Val::Obj(object.deletion_shape()),
+                Val::Obj(object) => Val::Obj(Arc::new(object.deletion_shape())),
                 _ => Val::Int(0),
             };
-            shape.append(entry.key.clone(), Vec::new(), value);
+            shape.append(entry.key.clone(), Arc::clone(&entry.head), value);
         }
         shape
     }
@@ -81,9 +81,7 @@ impl Obj {
     pub(crate) fn encode_deletion_shape(&self, out: &mut Vec<u8>) {
         out.push(b'{');
         for (index, entry) in self.entries.iter().enumerate() {
-            if index != 0 { out.push(b','); }
-            write_key_json(out, &entry.key);
-            out.push(b':');
+            out.extend_from_slice(&entry.head[usize::from(index == 0)..]);
             match &entry.val {
                 Val::Obj(object) => object.encode_deletion_shape(out),
                 _ => out.push(b'0'),
@@ -127,7 +125,8 @@ impl Obj {
             let key_start = *i;
             scan_string_end(b, i)?;
             let raw_key = &b[key_start..*i];
-            let key: Arc<str> = if raw_key.contains(&b'\\') {
+            let escaped = raw_key.contains(&b'\\');
+            let key: Arc<str> = if escaped {
                 Arc::from(dtnext_json::from_slice::<String>(raw_key)?)
             } else {
                 Arc::from(serde_json::from_slice::<&str>(raw_key)?)
@@ -136,13 +135,19 @@ impl Obj {
             if b.get(*i) != Some(&b':') {
                 bail!("expected ':' after json key");
             }
+            // 紧凑 JSON 的非首键已有完整前缀。空白和转义仍按规范重新编码。
+            let prefix = if !escaped && b[key_start - 1] == b',' && *i == key_start + raw_key.len() {
+                Some(&b[key_start - 1..=*i])
+            } else {
+                None
+            };
             *i += 1;
             skip_ws(b, i);
             let val = Self::parse_value_at(b, i)?;
             if let Some(&idx) = obj.index.get(&key) {
                 obj.entries[idx].val = val;
             } else {
-                let head = entry_head(&key);
+                let head = prefix.map(Arc::from).unwrap_or_else(|| entry_head(&key));
                 obj.append(key, head, val);
             }
             skip_ws(b, i);
@@ -159,7 +164,7 @@ impl Obj {
 
     fn parse_value_at(b: &[u8], i: &mut usize) -> Result<Val> {
         match b.get(*i) {
-            Some(b'{') => Ok(Val::Obj(Self::parse_object_at(b, i)?)),
+            Some(b'{') => Ok(Val::Obj(Arc::new(Self::parse_object_at(b, i)?))),
             Some(b'"') => {
                 let start = *i;
                 scan_string_end(b, i)?;
@@ -185,10 +190,10 @@ impl Obj {
         }
     }
 
-    /// 仅追加已确认不存在的键。删除投影只保留键和层级，无需编码前缀。
-    fn append(&mut self, key: Arc<str>, head: Vec<u8>, val: Val) {
+    /// 仅追加已确认不存在的键。
+    fn append(&mut self, key: Arc<str>, head: Arc<[u8]>, val: Val) {
         self.index.insert(key.clone(), self.entries.len());
-        self.entries.push(Entry { key, head: head.into(), val });
+        self.entries.push(Entry { key, head, val });
     }
 
     /// 对象键名（插入序）。
@@ -205,11 +210,16 @@ impl Obj {
         self.index.get(key).map(|&idx| &self.entries[idx].val)
     }
 
-    pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Val> {
+    fn get_mut(&mut self, key: &str) -> Option<&mut Val> {
         match self.index.get(key) {
             Some(&idx) => Some(&mut self.entries[idx].val),
             None => None,
         }
+    }
+
+    pub(crate) fn child_mut(&mut self, key: &str) -> Option<&mut Obj> {
+        let Val::Obj(child) = self.get_mut(key)? else { return None };
+        Some(Arc::make_mut(child))
     }
 
     /// 设置键值（已存在则保持位置，否则追加）。
@@ -225,11 +235,7 @@ impl Obj {
     pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         out.push(b'{');
         for (n, entry) in self.entries.iter().enumerate() {
-            if n == 0 {
-                out.extend_from_slice(&entry.head[1..]);
-            } else {
-                out.extend_from_slice(&entry.head);
-            }
+            out.extend_from_slice(&entry.head[usize::from(n == 0)..]);
             entry.val.encode(out);
         }
         out.push(b'}');
@@ -344,7 +350,7 @@ impl Val {
             }
             // 对象要建成槽树而不是原始字节：否则后续对它的嵌套路径写入会命中
             // 「state path ... hits a non-object」（战斗凭证写 settled 就是这种用法）。
-            Value::Object(map) => Val::Obj(Obj::from_json_map(map)),
+            Value::Object(map) => Val::Obj(Arc::new(Obj::from_json_map(map))),
             _ => Val::Raw(serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())),
         }
     }
@@ -527,10 +533,7 @@ impl Obj {
             }
             return Some(removed.val);
         }
-        match self.get_mut(head) {
-            Some(Val::Obj(inner)) => inner.remove_at(rest),
-            _ => None,
-        }
+        self.child_mut(head)?.remove_at(rest)
     }
 
     /// 设置嵌套路径（中间缺失的键按空对象补齐）；返回是否真的改变。
@@ -548,10 +551,10 @@ impl Obj {
             return Ok(true);
         }
         if self.get(head).is_none() {
-            self.set(head, Val::Obj(Obj::empty()));
+            self.set(head, Val::Obj(Arc::new(Obj::empty())));
         }
-        match self.get_mut(head) {
-            Some(Val::Obj(inner)) => inner.set_at(rest, val),
+        match self.child_mut(head) {
+            Some(inner) => inner.set_at(rest, val),
             _ => bail!("state path {segments:?} hits a non-object"),
         }
     }
@@ -667,12 +670,12 @@ pub(crate) fn write_i64(out: &mut Vec<u8>, n: i64) {
     out.extend_from_slice(&buf[i..]);
 }
 
-fn entry_head(key: &str) -> Vec<u8> {
+fn entry_head(key: &str) -> Arc<[u8]> {
     let mut head = Vec::with_capacity(key.len() + 4);
     head.push(b',');
     write_key_json(&mut head, key);
     head.push(b':');
-    head
+    head.into()
 }
 
 pub(crate) fn encode_key_json(key: &str) -> Vec<u8> {
