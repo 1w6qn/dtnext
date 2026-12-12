@@ -916,6 +916,20 @@ fn mission_node(node_state: i64, target: i64, value: i64) -> Value {
     })
 }
 
+/// 只识别完整的单目标 0/1 节点。额外字段和旧格式仍走原值比较与修复。
+fn binary_progress(row: &dtnext_state::ObjectRow<'_>, phase: i64) -> Option<i64> {
+    static PROGRESS: std::sync::OnceLock<[Vec<u8>; 2]> = std::sync::OnceLock::new();
+    if row.field_count() != Some(2) || row.get_i64("state") != Some(phase) {
+        return None;
+    }
+    let raw = row.array_json("progress")?;
+    let values = PROGRESS.get_or_init(|| [0, 1].map(|value| {
+        serde_json::to_vec(&mission_node(MISSION_STATE_ACTIVE, 1, value)["progress"])
+            .expect("numeric mission progress")
+    }));
+    values.iter().position(|progress| progress == raw).map(|value| value as i64)
+}
+
 pub(crate) fn write_mission_node(
     state: &mut PlayerState,
     bucket: &str,
