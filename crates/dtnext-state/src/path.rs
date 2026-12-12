@@ -78,6 +78,11 @@ impl PlayerState {
         Some(object)
     }
 
+    /// 借用分区内的单个成员。非对象仍视为存在，字段读取返回 None。
+    pub fn object_row(&mut self, path: &[&str]) -> Option<ObjectRow<'_>> {
+        self.slot_at(path).map(ObjectRow)
+    }
+
     /// 按存档顺序扫描子对象；需要修改状态时，先筛选键再按业务顺序写入。
     pub fn object_rows<'a>(
         &'a mut self,

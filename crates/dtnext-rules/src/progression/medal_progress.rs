@@ -161,7 +161,8 @@ fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
 }
 
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
-struct Ctx {
+struct Ctx<'a> {
+    defs: &'a MedalDefs,
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
     chars: Vec<MedalChar>,
     first_gain: Option<HashMap<String, i64>>,
@@ -177,8 +178,6 @@ struct Ctx {
     char_stories: Option<HashMap<String, HashSet<Arc<str>>>>,
     /// 剧情组 id → 已解锁剧情 id 集合（按内容表匹配时排除重复/其它组条目）。
     story_groups: Option<HashMap<String, HashSet<String>>>,
-    /// 塔 id → (普通层数, 困难层数)（PassTower 用；惰性加载）。
-    tower_levels: Option<HashMap<String, (i64, i64)>>,
     /// 塔 id → (best, hardBest)（tower.outer.towers；PassTower 用；惰性加载）。
     tower_best: Option<HashMap<String, (i64, i64)>>,
     /// 已完成「无失误通关」的塔 id 集合（dnExt.tower.noMistake；PassTower 隐藏章用）。
@@ -197,11 +196,9 @@ struct Ctx {
     rlv2: Option<HashMap<String, Rlv2Theme>>,
     /// 危机合约 V1 赛季快照（crisis.season；CrisisTaskSome/CrisisUnlockPermRuneSome 用；惰性加载）。
     crisis_v1: Option<HashMap<String, CrisisV1Season>>,
-    /// V2 赛季 id → 主测试地地图 id（由勋章节点清单里的 pack_/reward_ 前缀推导）。
-    crisis_perm_maps: HashMap<String, String>,
 }
 
-impl Ctx {
+impl Ctx<'_> {
     /// 集成战略主题快照（惰性加载一次）。
     fn rlv2_theme(&mut self, state: &mut PlayerState, theme: &str) -> Option<&Rlv2Theme> {
         if self.rlv2.is_none() {
@@ -639,16 +636,12 @@ fn claimed_missions(state: &mut PlayerState) -> std::collections::HashSet<String
         return out;
     };
     for bucket in buckets {
-        let Some(ids) = state.object_keys(&["mission", "missions", bucket.as_str()]) else {
+        let Some(rows) = state.object_rows(&["mission", "missions", bucket.as_str()]) else {
             continue;
         };
-        for id in ids {
-            if state
-                .get_i64(&["mission", "missions", bucket.as_str(), id.as_str(), "state"])
-                .unwrap_or(0)
-                == 3
-            {
-                out.insert(id);
+        for (id, row) in rows {
+            if row.get_i64("state") == Some(3) {
+                out.insert(id.to_string());
             }
         }
     }
@@ -799,13 +792,14 @@ fn additive_baselines(
 ) -> HashMap<String, i64> {
     let mut out: HashMap<String, i64> = HashMap::new();
     for def in defs {
-        let Some(mut key) = counter_key(&def.template, &def.params) else {
+        let Some(key) = &def.counter_key else {
             continue;
         };
-        let progress = state
-            .get(&["medal", "medals", def.id.as_str()])
-            .and_then(|value| value.get("val").cloned())
-            .and_then(|val| val.as_array().and_then(|items| items.first().cloned()))
+        let Some(val) = state.get(&["medal", "medals", &def.id, "val"]) else {
+            continue;
+        };
+        let mut key = key.clone();
+        let progress = val.as_array().and_then(|items| items.first())
             .and_then(|first| {
                 let pair = first.as_array()?;
                 if def.id == "medal_activity_11d0_09" && pair.get(1).and_then(Value::as_i64) == Some(4000) {
@@ -862,7 +856,7 @@ fn baseline_keys(
 ) -> Vec<String> {
     let mut keys: Vec<String> = defs
         .iter()
-        .filter_map(|def| counter_key(&def.template, &def.params))
+        .filter_map(|def| def.counter_key.clone())
         .collect();
     if defs.iter().any(|def| def.id == "medal_activity_11d0_09") {
         keys.push("ActivityCoinCost|act11d0".to_owned());
@@ -1464,13 +1458,7 @@ fn evaluate(
                     target: 1,
                 });
             }
-            if ctx.tower_levels.is_none() {
-                ctx.tower_levels = Some(load_tower_levels(pkg));
-            }
-            let counts = ctx
-                .tower_levels
-                .as_ref()
-                .and_then(|map| map.get(tower_id).copied());
+            let counts = ctx.defs.tower_levels.get(tower_id).copied();
             let Some((normal, hard_count)) = counts else {
                 // 塔已从内容包下架（tower_n_01..04）：无法回算，保持存档原值。
                 return None;
@@ -2602,7 +2590,7 @@ fn evaluate_progress(
             let Some(season) = ctx.crisis_v2.as_ref().and_then(|map| map.get(season_id)) else {
                 return None;
             };
-            let permanent_map = ctx.crisis_perm_maps.get(season_id).map(String::as_str);
+            let permanent_map = ctx.defs.crisis_perm_maps.get(season_id).map(String::as_str);
             let mut hits = 0i64;
             let mut listed = 0i64;
             for node in nodes.split(';').filter(|node| !node.is_empty()) {
@@ -2649,7 +2637,7 @@ fn evaluate_progress(
             let Some(season) = ctx.crisis_v2.as_ref().and_then(|map| map.get(season_id)) else {
                 return None;
             };
-            let permanent_map = ctx.crisis_perm_maps.get(season_id).map(String::as_str);
+            let permanent_map = ctx.defs.crisis_perm_maps.get(season_id).map(String::as_str);
             let dims = if permanent_map == Some(map_id) {
                 Some(if template == "CrisisV2DimScoreTotal" {
                     &season.score_total
@@ -3084,6 +3072,7 @@ impl StageList {
 }
 
 struct MedalDef {
+    counter_key: Option<String>,
     stages: Option<Box<StageList>>,
     id: String,
     template: String,
@@ -3095,6 +3084,8 @@ struct MedalDef {
 struct MedalDefs {
     rows: Vec<MedalDef>,
     baseline_keys: Vec<String>,
+    tower_levels: HashMap<String, (i64, i64)>,
+    crisis_perm_maps: HashMap<String, String>,
 }
 
 impl std::ops::Deref for MedalDefs {
@@ -3176,6 +3167,7 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
             defs.push(MedalDef {
                 id,
                 stages,
+                counter_key: counter_key(template, &params),
                 template: template.to_string(),
                 params,
                 pre: str_list(&rec, "PreMedalIdList"),
@@ -3187,7 +3179,12 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
         }
     }
     let baseline_keys = baseline_keys(&defs, &activity_consumption::Targets::for_package(package));
-    let defs = Arc::new(MedalDefs { rows: defs, baseline_keys });
+    let defs = Arc::new(MedalDefs {
+        tower_levels: load_tower_levels(package),
+        crisis_perm_maps: crisis_v2_permanent_maps(&defs),
+        rows: defs,
+        baseline_keys,
+    });
     if let Ok(mut guard) = cache.lock() {
         *guard = Some((key, Arc::clone(&defs)));
     }
@@ -3380,7 +3377,7 @@ impl MedalScope<'_> {
             Self::Act45SideCharacter => def.id == "medal_hidden_45side_01",
             Self::Volcano => def.id.starts_with("medal_activity_27side_"),
             Self::CounterTemplate(template) => {
-                def.template == template && counter_key(&def.template, &def.params).is_some()
+                def.template == template && def.counter_key.is_some()
             }
             Self::CrisisV1(season_id) => {
                 matches!(def.template.as_str(), "CrisisStageScoreSome" | "CrisisStageScoreBeforeTime"
@@ -3926,6 +3923,7 @@ fn refresh_medals_inner(
         HashMap::new()
     };
     let mut ctx = Ctx {
+        defs: &defs,
         chars: char_entries(state),
         first_gain: None,
         claimed: claimed_missions(state),
@@ -3934,7 +3932,6 @@ fn refresh_medals_inner(
         campaign_kills: None,
         char_stories: None,
         story_groups: None,
-        tower_levels: None,
         tower_best: None,
         no_mistake: None,
         item_times: None,
@@ -3942,7 +3939,6 @@ fn refresh_medals_inner(
         crisis_v2: None,
         crisis_v1: None,
         rlv2: None,
-        crisis_perm_maps: crisis_v2_permanent_maps(&defs),
         baselines,
         themes: None,
     };
@@ -4042,14 +4038,9 @@ fn refresh_medals_inner(
         let Some(derived) = derived else {
             continue;
         };
-        let current = state.get(&["medal", "medals", medal_id.as_str()]);
-        let fts = current
-            .as_ref()
-            .and_then(|value| value.get("fts"))
-            .and_then(Value::as_i64)
-            .unwrap_or(-1);
+        let current = state.object_row(&["medal", "medals", medal_id.as_str()]);
         // 官服勋章达成后冻结进度，包括 66/30 等超额值。
-        if fts > 0 {
+        if current.as_ref().and_then(|row| row.get_i64("fts")).is_some_and(|fts| fts > 0) {
             continue;
         }
         match derived {
@@ -4067,14 +4058,12 @@ fn refresh_medals_inner(
                 progress,
                 target: derived_target,
             } => {
-                let existing_target = current
-                    .as_ref()
-                    .and_then(|value| value.get("val"))
+                let val = current.as_ref().and_then(|row| row.get_value("val"));
+                let pair = val.as_ref()
                     .and_then(Value::as_array)
                     .and_then(|val| val.first())
-                    .and_then(Value::as_array)
-                    .and_then(|first| first.get(1))
-                    .and_then(Value::as_i64);
+                    .and_then(Value::as_array);
+                let existing_target = pair.and_then(|first| first.get(1)).and_then(Value::as_i64);
                 let target = match existing_target {
                     Some(value)
                         if value > 0
@@ -4103,14 +4092,7 @@ fn refresh_medals_inner(
                 if target <= 0 {
                     continue;
                 }
-                let current_progress = current
-                    .as_ref()
-                    .and_then(|value| value.get("val"))
-                    .and_then(Value::as_array)
-                    .and_then(|val| val.first())
-                    .and_then(Value::as_array)
-                    .and_then(|first| first.first())
-                    .and_then(Value::as_i64);
+                let current_progress = pair.and_then(|first| first.first()).and_then(Value::as_i64);
                 // 独立期次的任务按本期重新计算，其余进度保留历史最高值。
                 let saved_progress = current_progress.unwrap_or(0).max(0);
                 let progress = if (wolumonde || ideal_city || siracusano || lone_trail || volcano || tuning || firework || ruin || snow)
@@ -4141,7 +4123,7 @@ fn refresh_medals_inner(
                     )?;
                     out.updated += 1;
                 }
-                if fts <= 0 && progress >= target {
+                if progress >= target {
                     state.set_i64(&["medal", "medals", medal_id.as_str(), "fts"], now)?;
                     newly_finished.insert(medal_id.clone());
                     out.updated += 1;
