@@ -1,6 +1,6 @@
 //! DTL3 只记录已确定的结果，不接受业务命令。
 use anyhow::{ensure, Context, Result};
-use dtnext_state::{ChangedPartitions, PlayerState};
+use dtnext_state::{ChangedPartitions, PartitionEncodeCache, PlayerState};
 use dtnext_store::wal::Record;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -112,6 +112,7 @@ impl AppliedState {
 
 #[derive(Default)]
 pub(super) struct Encoder {
+    cache: PartitionEncodeCache,
     json: Vec<u8>,
     packed: Vec<u8>,
 }
@@ -136,7 +137,7 @@ impl Encoder {
         match state {
             AppliedState::Partitions { partitions } => {
                 write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"partitions","partitions":"#)?;
-                partitions.append_json(json)?;
+                partitions.append_json(json, &mut self.cache)?;
             }
             AppliedState::Snapshot { snapshot } => {
                 write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"snapshot","snapshot":"#)?;

@@ -282,13 +282,21 @@ impl Obj {
     }
 
     /// 结果日志按 JSON 值编码。字段名前缀已在建树时规范化，原始叶子仍可能含转义或非规范数字。
-    pub(crate) fn encode_changes(&self, out: &mut Vec<u8>, remaining: usize) -> Result<()> {
+    pub(crate) fn encode_changes(
+        &self,
+        out: &mut Vec<u8>,
+        remaining: usize,
+        mut children: Option<&mut crate::PartitionEncodeCache>,
+    ) -> Result<()> {
         let Some(depth) = remaining.checked_sub(1) else { bail!("partition too deep") };
         out.push(b'{');
         for (i, entry) in self.entries.iter().enumerate() {
             out.extend_from_slice(&entry.head[usize::from(i == 0)..]);
             match &entry.val {
-                Val::Obj(child) => child.encode_changes(out, depth)?,
+                Val::Obj(child) => match children.as_deref_mut() {
+                    Some(cache) => cache.append(child, out, depth)?,
+                    None => child.encode_changes(out, depth, None)?,
+                },
                 Val::Raw(bytes) => match bytes.as_ref() {
                     b"null" | b"true" | b"false" => out.extend_from_slice(bytes),
                     b"[]" if depth > 0 => out.extend_from_slice(bytes),

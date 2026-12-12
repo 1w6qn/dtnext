@@ -10,7 +10,7 @@ pub use economy::WalletCurrency;
 mod path;
 pub use path::ObjectRow;
 mod changes;
-pub use changes::ChangedPartitions;
+pub use changes::{ChangedPartitions, PartitionEncodeCache};
 mod slots;
 mod snapshot;
 mod transaction;
