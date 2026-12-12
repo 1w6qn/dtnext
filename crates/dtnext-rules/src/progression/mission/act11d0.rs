@@ -10,22 +10,6 @@ pub(crate) struct WolumondeBattle<'a> {
     pub extra_info: &'a Value,
 }
 
-fn definitions<'a>(pkg: &'a Package, id: &'a str) -> impl Iterator<Item = MissionDef> + 'a {
-    pkg.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-        .and_then(|root| root.list(ACTIVITY_MISSION_FIELD))
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-        .filter(move |row| row.str("MissionGroup") == Some(id))
-        .filter_map(move |row| {
-            Some(meta_from_record(
-                pkg,
-                row.str("Id")?,
-                &row,
-                Some(ACTIVITY_MISSION_TYPE),
-            ))
-        })
-}
-
 fn event_target(meta: &MissionDef) -> i64 {
     match meta.template.as_str() {
         "EnemyKill" => meta
@@ -97,7 +81,7 @@ pub fn refresh_wolumonde(
         return Ok(());
     }
     crate::act11d0::seed_stage_entries(state, pkg, now)?;
-    for meta in definitions(pkg, id) {
+    for meta in activity_definitions(pkg, id, false) {
         let status = state_of(state, ACTIVITY_MISSION_TYPE, &meta.id);
         if status == MISSION_STATE_CLAIMED {
             continue;
@@ -208,7 +192,7 @@ pub(crate) fn record_wolumonde_battle(
     if !unlocked(state) {
         return Ok(());
     }
-    for meta in definitions(pkg, id) {
+    for meta in activity_definitions(pkg, id, false) {
         if state_of(state, ACTIVITY_MISSION_TYPE, &meta.id) == MISSION_STATE_CLAIMED {
             continue;
         }
