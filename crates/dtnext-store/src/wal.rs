@@ -432,17 +432,22 @@ impl WalWriter {
             .context("missing WAL frame prefix")?;
         fill_prefix(prefix, self.seq, ts, uid, op, payload)?;
         let file = self.file.as_mut().context("wal writer is closed")?;
-        let write_start = Instant::now();
+        let reserve_start = Instant::now();
+        #[cfg(not(windows))]
+        let write_start = reserve_start;
         #[cfg(windows)]
-        {
+        let write_start = {
             let bytes = frame.len() as u64;
-            if bytes > self.reserve_after {
+            if let Some(remaining) = self.reserve_after.checked_sub(bytes) {
+                self.reserve_after = remaining;
+                reserve_start
+            } else {
                 // 预留失败时本段退回普通追加，仍由下方的写入和耐久操作决定是否提交。
                 self.reserve_after = reserve_wal_space(file, &mut self.allocation, bytes)
-                    .unwrap_or(u64::MAX);
+                    .map_or(u64::MAX, |ahead| ahead - bytes);
+                Instant::now()
             }
-            self.reserve_after -= bytes;
-        }
+        };
         let wrote = file.write_all(frame);
         let flush_start = Instant::now();
         let result = wrote.and_then(|_| {
@@ -466,7 +471,8 @@ impl WalWriter {
                 seq = self.seq,
                 bytes = frame.len(),
                 sync = durability == AppendDurability::Sync,
-                frame_us = (write_start - frame_start).as_micros() as u64,
+                frame_us = (reserve_start - frame_start).as_micros() as u64,
+                reserve_us = (write_start - reserve_start).as_micros() as u64,
                 write_us = (flush_start - write_start).as_micros() as u64,
                 durability_us = (finish - flush_start).as_micros() as u64,
                 "slow WAL append"
