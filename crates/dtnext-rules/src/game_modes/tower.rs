@@ -12,6 +12,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::battle::report::{decrypt_battle_data, login_time_of};
 use crate::ext::{ext_get, ext_remove, ext_set};
@@ -330,36 +331,43 @@ struct SeasonInfo {
     towers: Vec<String>,
     replicated_towers: Vec<String>,
     cards: Vec<String>,
+    missions: Vec<(String, MissionDef)>,
 }
 
-fn season_infos(package: Option<&Package>) -> Vec<SeasonInfo> {
-    let Some(package) = package else {
-        return Vec::new();
-    };
+struct TowerSeasons(Vec<Arc<SeasonInfo>>);
+
+fn season_infos(package: &Package) -> TowerSeasons {
     let Some(keys) = package.keys(TOWER_TABLE, SEASON_INFOS) else {
-        return Vec::new();
+        return TowerSeasons(Vec::new());
     };
     let mut out = Vec::with_capacity(keys.len());
     for key in keys {
         let Some(record) = package.record(TOWER_TABLE, SEASON_INFOS, &key) else {
             continue;
         };
-        out.push(SeasonInfo {
+        let missions = mission_ids_of_group(Some(package), &key)
+            .into_iter()
+            .filter_map(|id| mission_def(Some(package), &id).map(|def| (id, def)))
+            .collect();
+        out.push(Arc::new(SeasonInfo {
             id: key,
             start: record.i64("StartTs").unwrap_or(0),
             end: record.i64("EndTs").unwrap_or(0),
             towers: list_strings(record, "Towers"),
             replicated_towers: list_strings(record, "ReplicatedTowers"),
             cards: list_strings(record, "SeasonCards"),
-        });
+            missions,
+        }));
     }
-    out
+    TowerSeasons(out)
 }
 
-fn current_season(package: Option<&Package>, now: i64) -> Option<SeasonInfo> {
-    season_infos(package)
-        .into_iter()
+fn current_season(package: Option<&Package>, now: i64) -> Option<Arc<SeasonInfo>> {
+    let package = package?;
+    let seasons = package.cached_projection(|| season_infos(package));
+    seasons.0.iter()
         .find(|season| now >= season.start && now <= season.end)
+        .cloned()
 }
 
 // PRTS「保全派驻」：每月 16 日 04:00 刷新报酬额度，四期重置派驻清理记录。
@@ -947,20 +955,20 @@ pub(crate) fn seed_maxed_unlocks(
             root["outer"]["training"][&id] = json!(1);
         }
     }
-    let mut released: Vec<_> = season_infos(pkg)
-        .into_iter()
+    let seasons = package.cached_projection(|| season_infos(package));
+    let mut released: Vec<_> = seasons.0.iter()
         .filter(|season| season.start <= now)
-        .flat_map(|season| season.towers)
+        .flat_map(|season| &season.towers)
         .collect();
     released.sort_unstable();
     released.dedup();
     for id in released {
-        if tower_levels(pkg, &id, false).is_empty() {
+        if tower_levels(pkg, id, false).is_empty() {
             continue;
         }
         root["outer"]["hasTowerPass"] = json!(1);
-        if !tower_levels(pkg, &id, true).is_empty() {
-            root["outer"]["towers"][&id]["unlockHard"] = json!(true);
+        if !tower_levels(pkg, id, true).is_empty() {
+            root["outer"]["towers"][id]["unlockHard"] = json!(true);
         }
     }
     store_tower(state, root)?;

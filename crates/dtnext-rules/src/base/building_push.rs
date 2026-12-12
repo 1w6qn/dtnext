@@ -124,26 +124,25 @@ fn refresh_formulas(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    let rooms = formula_unlock::room_unlock_snapshot(state);
+    let mut rooms = None;
     let mut rows = formulas
         .values()
         .filter(|f| !f.require_rooms.is_empty() || !f.require_stages.is_empty())
+        .filter(|f| !seen.contains(&f.formula_id))
+        .filter(|f| {
+            let snapshot = rooms.get_or_insert_with(|| formula_unlock::room_unlock_snapshot(state));
+            formula_unlock::requirements_satisfied_with(
+                state,
+                &f.require_rooms,
+                &f.require_stages,
+                snapshot,
+            )
+        })
         .collect::<Vec<_>>();
     rows.sort_unstable_by_key(|f| &f.formula_id);
     let mut alerts = Vec::new();
     for f in rows {
-        if seen.contains(&f.formula_id)
-            || !formula_unlock::requirements_satisfied_with(
-                state,
-                &f.require_rooms,
-                &f.require_stages,
-                rooms.clone(),
-            )
-        {
-            continue;
-        }
-        seen.insert(f.formula_id.clone());
-        if baseline.is_some() {
+        if seen.insert(f.formula_id.clone()) && baseline.is_some() {
             let name = package
                 .record("item_table", "Items", &f.item_id)
                 .and_then(|row| row.str("Name"))

@@ -86,7 +86,7 @@ pub fn requirements_satisfied(
     stages: &[StageRequirement],
 ) -> bool {
     let snapshot = room_unlock_snapshot(state);
-    requirements_satisfied_with(state, rooms, stages, snapshot)
+    requirements_satisfied_with(state, rooms, stages, &snapshot)
 }
 
 /// 同 `requirements_satisfied`，但房间快照由调用方给出（多条配方批量判定时避免重复遍历）。
@@ -94,7 +94,7 @@ pub fn requirements_satisfied_with(
     state: &mut PlayerState,
     rooms: &[RoomRequirement],
     stages: &[StageRequirement],
-    snapshot: RoomUnlockSnapshot,
+    snapshot: &RoomUnlockSnapshot,
 ) -> bool {
     for req in rooms {
         let reached = snapshot

@@ -168,8 +168,9 @@ fn collect_account_push(
     if let Some(package) = package {
         building = dtnext_rules::building_push::refresh(state, package, now, &resources.workshop_formulas)?;
         let before = dtnext_rules::tower::UnlockSnapshot::capture(state);
-        dtnext_rules::tower_refresh_period(state, Some(package), now)?;
-        tower = before.after(state);
+        if dtnext_rules::tower_refresh_period(state, Some(package), now)? {
+            tower = before.after(state);
+        }
     }
     messages.extend(dtnext_rules::system_push::refresh(
         state, package, resources.crisis.as_deref(), resources.shop.as_deref(),
