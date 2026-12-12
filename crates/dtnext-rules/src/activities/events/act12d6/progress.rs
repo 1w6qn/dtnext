@@ -55,11 +55,7 @@ fn window(package: &Package) -> Option<(i64, i64, i64)> {
         if package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?) != Some(FAMILY) {
             return None;
         }
-        let start = row.i64("StartTime")?;
-        let end = row.i64("EndTime")?;
-        let reward_end = row.i64("RewardEndTime")?;
-        return (start > 0 && start <= end && end <= reward_end)
-            .then_some((start, end, reward_end));
+        return crate::activities::shared::window::validated_times(row);
     }
     let table = history();
     Some((table.start_time, table.end_time, table.reward_end_time))

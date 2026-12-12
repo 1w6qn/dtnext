@@ -3,6 +3,7 @@
 pub(crate) mod drops;
 pub(crate) mod hidden;
 
+use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
@@ -38,11 +39,6 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
         let Some(basic) = package.record("activity_table", "BasicInfo", id) else {
             return false;
         };
-        let end_field = if reward_period {
-            "RewardEndTime"
-        } else {
-            "EndTime"
-        };
         let start = basic.i64("StartTime").unwrap_or_default();
         let start = if *id == ORIGINAL && start == 1_656_993_600 {
             ORIGINAL_OPEN
@@ -50,8 +46,8 @@ pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Op
             start
         };
         start > 0
-            && basic
-                .i64(end_field)
+            && ActivityPeriod::from_rewards(reward_period)
+                .end(basic)
                 .is_some_and(|end| (start..=end).contains(&now))
     })
 }

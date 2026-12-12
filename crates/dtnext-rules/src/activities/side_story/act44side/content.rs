@@ -4,7 +4,7 @@ use dtnext_data::{List, Package, Record};
 
 use crate::RuleError;
 use crate::activities::shared::milestone::Milestone;
-use crate::activities::shared::sidestory::{self, ActivityPeriod, ActivityWindow};
+use crate::activities::shared::window::{self, ActivityPeriod, ActivityWindow};
 use crate::grant::RewardBundle;
 use crate::item::ITEM_TYPE_ENUM;
 
@@ -45,7 +45,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
 }
 
 pub(super) fn active_id(package: &Package, now: i64, reward_period: bool) -> Option<&str> {
-    sidestory::latest_edition_at(
+    window::latest_edition_at(
         details(package).filter_map(|(id, _)| Some((id, schedule(package, id)?))),
         ActivityPeriod::from_rewards(reward_period),
         now,
@@ -64,7 +64,7 @@ pub(super) fn token<'a>(package: &'a Package, id: &str) -> Option<(&'a str, Stri
 
 fn schedule(package: &Package, id: &str) -> Option<ActivityWindow> {
     let basic = crate::activities::shared::tables::verified_basic(package, id, ACTIVITY_TYPE)?;
-    ActivityWindow::read(basic)
+    ActivityWindow::validated(basic)
 }
 
 fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {

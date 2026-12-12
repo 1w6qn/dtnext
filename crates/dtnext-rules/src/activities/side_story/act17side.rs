@@ -3,6 +3,7 @@
 pub(crate) mod battle;
 mod content;
 
+use crate::activities::shared::window::ActivityPeriod;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
@@ -103,27 +104,15 @@ pub(crate) fn compass_group(item: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn medal_group(package: &Package, now: i64) -> Option<&'static str> {
-    [REISSUE, ORIGINAL].into_iter().find(|id| {
-        package
-            .record("activity_table", "BasicInfo", id)
-            .is_some_and(|row| {
-                row.i64("StartTime")
-                    .zip(row.i64("EndTime"))
-                    .is_some_and(|(start, end)| (start..=end).contains(&now))
-            })
-    })
+    [REISSUE, ORIGINAL]
+        .into_iter()
+        .find(|id| ActivityPeriod::Play.is_open(package, id, now))
 }
 
 pub(crate) fn score_shop_activity(package: &Package, now: i64) -> Option<&'static str> {
-    [REISSUE, ORIGINAL].into_iter().find(|id| {
-        package
-            .record("activity_table", "BasicInfo", id)
-            .is_some_and(|row| {
-                row.i64("StartTime")
-                    .zip(row.i64("RewardEndTime"))
-                    .is_some_and(|(start, end)| (start..=end).contains(&now))
-            })
-    })
+    [REISSUE, ORIGINAL]
+        .into_iter()
+        .find(|id| ActivityPeriod::Claim.is_open(package, id, now))
 }
 
 pub(crate) fn grant_compass(

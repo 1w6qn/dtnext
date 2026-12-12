@@ -82,7 +82,7 @@ pub(super) fn window(package: &Package, id: &str) -> Option<Window> {
     }
     let row = package.record(TABLE, "BasicInfo", id)?;
     let kind = package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)?;
-    let (start, end, reward_end) = crate::activities::shared::sidestory::validated_times(row)?;
+    let (start, end, reward_end) = crate::activities::shared::window::validated_times(row)?;
     (kind == TYPE).then_some(Window {
         start,
         end,

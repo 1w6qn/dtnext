@@ -44,7 +44,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {
 }
 
 pub(super) fn times(package: &Package, id: &str) -> Option<(i64, i64, i64)> {
-    crate::activities::shared::sidestory::validated_times(basic_info(package, id)?)
+    crate::activities::shared::window::validated_times(basic_info(package, id)?)
 }
 
 fn basic_info<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -57,7 +57,7 @@ fn read_activity(
     basic: Record<'_>,
     detail: Record<'_>,
 ) -> Option<Activity> {
-    let (start_ts, end_ts, reward_end_ts) = crate::activities::shared::sidestory::validated_times(basic)?;
+    let (start_ts, end_ts, reward_end_ts) = crate::activities::shared::window::validated_times(basic)?;
     let constants = detail.table("ConstData")?;
     let stage_entries = detail.list("MonopolyStageDataMap")?;
     let mut stages = Vec::with_capacity(stage_entries.len());

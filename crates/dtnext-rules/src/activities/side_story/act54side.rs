@@ -1,5 +1,6 @@
 //! 「月行水上」的塔罗牌盒、固定牌阵和日常占卜。
 
+use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::BTreeMap;
 
 use dtnext_data::Package;
@@ -65,10 +66,7 @@ pub(crate) fn entered(state: &mut PlayerState) -> bool {
 }
 
 pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
-    package.record(TABLE, "BasicInfo", ID).is_some_and(|row| {
-        matches!((row.i64("StartTime"), row.i64("RewardEndTime")),
-            (Some(start), Some(end)) if (start..=end).contains(&now))
-    })
+    ActivityPeriod::Claim.is_open(package, ID, now)
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
@@ -167,9 +165,7 @@ pub fn compile(package: &Package) -> Option<Config> {
         })
         .collect::<Option<_>>()?;
     let final_reward = RewardBundle::from_record(package, constants.table("FinalReward")?);
-    let start = basic.i64("StartTime")?;
-    let end = basic.i64("EndTime")?;
-    let reward_end = basic.i64("RewardEndTime")?;
+    let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();
     if cards.is_empty()
         || !spreads.values().any(|spread| !spread.repeatable)
         || spreads

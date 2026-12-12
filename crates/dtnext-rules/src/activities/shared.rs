@@ -5,3 +5,4 @@ pub(super) mod milestone;
 pub(super) mod sidestory;
 pub(crate) mod tables;
 pub mod template_trap;
+pub(super) mod window;

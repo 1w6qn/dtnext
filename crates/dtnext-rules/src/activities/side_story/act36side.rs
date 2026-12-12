@@ -1,8 +1,9 @@
 //! 泰拉饭的活动进度、涂写本与市场代币。
 
+use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
 
-use dtnext_data::{List, Package, Record};
+use dtnext_data::{List, Package};
 use dtnext_state::PlayerState;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -28,24 +29,12 @@ const UNFINISHED: i64 = 0;
 const FINISHED: i64 = 1;
 const CLAIMED: i64 = 2;
 
-fn activity(package: &Package) -> Option<Record<'_>> {
-    package.record("activity_table", "BasicInfo", ID)
-}
-
-fn in_window(package: &Package, now: i64, end: &str) -> bool {
-    activity(package).is_some_and(|row| {
-        row.i64("StartTime")
-            .zip(row.i64(end))
-            .is_some_and(|(start, end)| (start..=end).contains(&now))
-    })
-}
-
 pub(crate) fn playing(package: &Package, now: i64) -> bool {
-    in_window(package, now, "EndTime")
+    ActivityPeriod::Play.is_open(package, ID, now)
 }
 
 pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
-    in_window(package, now, "RewardEndTime")
+    ActivityPeriod::Claim.is_open(package, ID, now)
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {

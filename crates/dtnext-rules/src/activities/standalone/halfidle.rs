@@ -6,6 +6,7 @@ mod production;
 mod roster;
 mod tech;
 
+use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
 pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
@@ -51,13 +52,14 @@ impl<'a> Content<'a> {
         let root = package.root_record(TABLE, "clz_Torappu_ActivityTable")?;
         let detail = entries(root.table("Activity")?.list("TypeAct1VHalfIdleData"))
             .find_map(|(id, row)| (id == ID).then_some(row))?;
+        let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();
         Some(Self {
             detail,
             constants: detail.table("ConstData")?,
             items: root.table("HalfIdleData")?,
-            start: basic.i64("StartTime")?,
-            end: basic.i64("EndTime")?,
-            reward_end: basic.i64("RewardEndTime")?,
+            start,
+            end,
+            reward_end,
         })
     }
 

@@ -131,7 +131,7 @@ impl Activity {
 
 pub(super) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-    let (start, end, reward_end) = crate::activities::shared::sidestory::validated_times(basic)?;
+    let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
     Some(Schedule {
         start,
         end,

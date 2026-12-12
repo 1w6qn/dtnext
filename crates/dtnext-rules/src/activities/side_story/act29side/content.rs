@@ -67,7 +67,7 @@ struct Schedule {
 
 fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     let basic = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-    let (start, end, _) = crate::activities::shared::sidestory::validated_times(basic)?;
+    let (start, end, _) = crate::activities::shared::window::validated_times(basic)?;
     // PC 2.7.71 的 Act29sideEntryTuningViewModel 在超过 EndTime 时关闭玩法入口。
     // 复刻的 act29sre_invest 跨日追踪也在 EndTime 截止。
     Some(Schedule { start, end })

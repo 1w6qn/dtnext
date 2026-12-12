@@ -79,7 +79,7 @@ pub(super) fn open_window(package: &Package, id: &str) -> Option<(i64, i64, i64)
         return None;
     }
     let row = crate::activities::shared::tables::verified_basic(package, id, TYPE)?;
-    crate::activities::shared::sidestory::validated_times(row)
+    crate::activities::shared::window::validated_times(row)
 }
 
 pub(super) fn load(package: &Package, id: &str) -> Result<Activity, RuleError> {

@@ -76,12 +76,8 @@ impl<'a> Group<'a> {
                 .record(ACTIVITY_TABLE, "BasicInfo", id)
                 .filter(|row| row.i64("Type") == Some(ACTIVITY_TYPE_ID))
                 .ok_or_else(invalid)?;
-            let start = row.i64("StartTime").ok_or_else(invalid)?;
-            let end = row.i64("EndTime").ok_or_else(invalid)?;
-            let reward_end = row.i64("RewardEndTime").ok_or_else(invalid)?;
-            if start <= 0 || start > end || end > reward_end {
-                return Err(invalid());
-            }
+            let (start, end, reward_end) =
+                crate::activities::shared::window::validated_times(row).ok_or_else(invalid)?;
             (
                 Source::Activity {
                     start,

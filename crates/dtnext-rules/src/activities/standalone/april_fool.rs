@@ -5,6 +5,7 @@ mod act4;
 mod act6;
 mod battles;
 
+use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -56,10 +57,7 @@ fn activity_info<'a>(package: &'a Package, family: &str) -> Option<Record<'a>> {
 }
 
 fn in_window(info: Record<'_>, now: i64, reward: bool) -> bool {
-    let end = if reward { "RewardEndTime" } else { "EndTime" };
-    info.i64("StartTime")
-        .zip(info.i64(end))
-        .is_some_and(|(start, end)| start > 0 && (start..=end).contains(&now))
+    ActivityPeriod::from_rewards(reward).contains_with_positive_start(info, now)
 }
 
 fn window(package: &Package, family: &str, now: i64, reward: bool) -> bool {
