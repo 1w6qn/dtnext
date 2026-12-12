@@ -63,6 +63,7 @@ use dtnext_state::PlayerState;
 
 use super::skill_text::{
     character_name, first_signed_number, keyword_after, keyword_texts, number_after, room_has_name,
+    term_member_names,
 };
 use crate::building_skills::{
     active_buffs_with_slot_selection, buff_group_key, ActiveBuff,
@@ -476,23 +477,6 @@ fn gold_line_base(
         }
     }
     lines
-}
-
-/// 官方术语（`gamedata_const.TermDescriptionDict`）名单里的干员显示名。
-pub(crate) fn term_member_names(package: &Package, term_id: &str) -> Vec<String> {
-    let Some(record) = package.record("gamedata_const", "TermDescriptionDict", term_id) else {
-        return Vec::new();
-    };
-    record
-        .str("Description")
-        .unwrap_or_default()
-        .lines()
-        .skip(1)
-        .flat_map(|line| line.split(['、', '，', ',']))
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 /// 基建内在岗（`building.roomSlots` 的干员）里属于该术语名单的人数。

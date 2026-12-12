@@ -42,7 +42,7 @@
 use std::collections::{HashMap, HashSet};
 use crate::random::fnv1a_add;
 
-use dtnext_data::{record::Record, Package};
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::construction::ITEM_TYPE_GOLD;
@@ -197,93 +197,36 @@ pub struct WorkshopFormula {
 
 /// 读入全部加工配方；内容包缺失/损坏时返回空表（调用方按未知配方 no-op）。
 pub fn load_workshop_formulas(package: &Package) -> HashMap<String, WorkshopFormula> {
-    let mut out = HashMap::new();
-    let Some(table) = package.table(BUILDING_TABLE) else {
-        return out;
-    };
-    let Some(container) = table.containers.get(WORKSHOP_FORMULAS_FIELD) else {
-        return out;
-    };
-    let Some(class_name) = container.class.as_deref() else {
-        return out;
-    };
-    let Some(class) = package.schema.class(class_name) else {
-        return out;
-    };
-    let Some(index) = table.indexes.get(WORKSHOP_FORMULAS_FIELD) else {
-        return out;
-    };
-    let Some(fbo) = table.fbo.as_ref() else {
-        return out;
-    };
-    for (key, offset) in index.iter() {
-        let Some(record) = Record::new(fbo, offset as usize, class, &package.schema) else {
-            continue;
-        };
-        if let Some(formula) = parse_formula(&record, package) {
-            out.insert(formula.formula_id.clone(), formula);
-        } else if let Ok(key) = std::str::from_utf8(key) {
-            tracing::warn!(formula_id = key, "skip malformed workshop formula");
-        }
-    }
-    out
-}
-
-fn parse_formula(record: &Record<'_>, package: &Package) -> Option<WorkshopFormula> {
-    let formula_id = record.str("FormulaId")?.to_string();
-    let item_id = record.str("ItemId")?.to_string();
-    let mut costs = Vec::new();
-    if let Some(list) = record.list("Costs") {
-        for i in 0..list.len() {
-            let Some(bundle) = list.table(i) else {
-                continue;
-            };
-            let Some(id) = bundle.str("Id") else {
-                continue;
-            };
-            costs.push(FormulaCost {
-                id: id.to_string(),
-                ty: bundle.i64("Type").unwrap_or(0),
-                count: bundle.i64("Count").unwrap_or(0),
-            });
-        }
-    }
-    let require_rooms = crate::formula_unlock::parse_room_requirements(record);
-    let require_stages = crate::formula_unlock::parse_stage_requirements(record);
-    let mut extra_outcome_group = Vec::new();
-    if let Some(list) = record.list("ExtraOutcomeGroup") {
-        for i in 0..list.len() {
-            let Some(item) = list.table(i) else {
-                continue;
-            };
-            let Some(item_id) = item.str("ItemId") else {
-                continue;
-            };
-            extra_outcome_group.push(ExtraOutcomeItem {
-                item_id: item_id.to_string(),
-                item_count: item.i64("ItemCount").unwrap_or(1).max(1),
-                weight: item.i64("Weight").unwrap_or(1).max(1),
-            });
-        }
-    }
-    Some(WorkshopFormula {
-        formula_id,
-        item_id,
-        count: record.i64("Count").unwrap_or(1),
-        gold_cost: record.i64("GoldCost").unwrap_or(0),
-        ap_cost: record.i64("ApCost").unwrap_or(0),
-        buff_type: record.str("BuffType").unwrap_or("W_BUILDING").to_string(),
-        formula_type: record
-            .i64("FormulaType")
-            .and_then(|value| package.enum_name(FORMULA_TYPE_ENUM, value))
-            .unwrap_or("")
-            .to_string(),
-        costs,
-        require_rooms,
-        require_stages,
-        extra_outcome_rate: record.f32("ExtraOutcomeRate").unwrap_or(0.0).max(0.0) as f64,
-        extra_outcome_group,
-    })
+    super::formula::load(
+        package,
+        WORKSHOP_FORMULAS_FIELD,
+        "skip malformed workshop formula",
+        |id, ty, count| FormulaCost { id, ty, count },
+        |fields, row| WorkshopFormula {
+            formula_id: fields.formula_id,
+            item_id: fields.item_id,
+            count: fields.count,
+            gold_cost: row.i64("GoldCost").unwrap_or(0),
+            ap_cost: row.i64("ApCost").unwrap_or(0),
+            buff_type: row.str("BuffType").unwrap_or("W_BUILDING").to_owned(),
+            formula_type: row
+                .i64("FormulaType")
+                .and_then(|value| package.enum_name(FORMULA_TYPE_ENUM, value))
+                .unwrap_or("")
+                .to_owned(),
+            costs: fields.costs,
+            require_rooms: fields.require_rooms,
+            require_stages: fields.require_stages,
+            extra_outcome_rate: row.f32("ExtraOutcomeRate").unwrap_or(0.0).max(0.0) as f64,
+            extra_outcome_group: row.records("ExtraOutcomeGroup").filter_map(|item| {
+                Some(ExtraOutcomeItem {
+                    item_id: item.str("ItemId")?.to_owned(),
+                    item_count: item.i64("ItemCount").unwrap_or(1).max(1),
+                    weight: item.i64("Weight").unwrap_or(1).max(1),
+                })
+            }).collect(),
+        },
+    )
 }
 
 /// 配方解锁：房间类型曾达等级 / 房间数 + 关卡通关星数（`unlocks.ts#isFormulaUnlocked`）。
@@ -321,18 +264,6 @@ pub(crate) struct CostRule {
     group: String,
 }
 
-/// 锚点之后第一个 `<@cc.…>` 标签里的数值（标签内文本到下一个 `<` 为止）。
-fn tag_number_after(text: &str, anchor: &str) -> Option<f64> {
-    let start = text.find(anchor)? + anchor.len();
-    let rest = &text[start..];
-    let tag_at = rest.find("<@cc.")?;
-    let after_tag = &rest[tag_at..];
-    let close = after_tag.find('>')?;
-    let inner = &after_tag[close + 1..];
-    let end = inner.find('<')?;
-    inner[..end].trim().parse::<f64>().ok()
-}
-
 /// 锚点到「的配方」/「全部」之间的片段（判「以上」阈值用）。
 fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
     let start = text.find(anchor)? + anchor.len();
@@ -348,7 +279,7 @@ fn clause_between<'a>(text: &'a str, anchor: &str) -> Option<&'a str> {
 pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> Option<CostRule> {
     let group = buff_group_key(buff_id).to_string();
     if description.contains("心情消耗恒定为") {
-        let amount = tag_number_after(description, "心情消耗恒定为")?;
+        let amount = first_tag_number_after(description, "心情消耗恒定为")?;
         return Some(CostRule {
             kind: CostRuleKind::Absolute,
             need: 0.0,
@@ -357,7 +288,7 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
             group,
         });
     }
-    let need = match tag_number_after(description, "心情消耗为") {
+    let need = match first_tag_number_after(description, "心情消耗为") {
         Some(need) => need,
         None if fixed
             && matches!(
@@ -374,7 +305,7 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
                 kind: CostRuleKind::Delta,
                 need: 0.0,
                 threshold: true,
-                amount: tag_number_after(description, anchor)?,
+                amount: first_tag_number_after(description, anchor)?,
                 group,
             });
         }
@@ -384,7 +315,7 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
         .map(|clause| clause.contains("以上"))
         .unwrap_or(false);
     if description.contains("全部除以") {
-        let amount = tag_number_after(description, "全部除以")?;
+        let amount = first_tag_number_after(description, "全部除以")?;
         return Some(CostRule {
             kind: CostRuleKind::Divide,
             need,
@@ -394,7 +325,7 @@ pub(crate) fn parse_cost_rule(description: &str, buff_id: &str, fixed: bool) -> 
         });
     }
     if description.contains("全部") {
-        let amount = tag_number_after(description, "全部")?;
+        let amount = first_tag_number_after(description, "全部")?;
         return Some(CostRule {
             kind: CostRuleKind::Delta,
             need,
@@ -651,27 +582,8 @@ impl ItemCatalog {
 /// 读入 `item_table.Items` 建物品目录；内容包缺失/损坏时返回空目录（替换规则随之失效）。
 pub fn load_item_catalog(package: &Package) -> ItemCatalog {
     let mut catalog = ItemCatalog::default();
-    let Some(table) = package.table("item_table") else {
-        return catalog;
-    };
-    let (Some(container), Some(index), Some(fbo)) = (
-        table.containers.get("Items"),
-        table.indexes.get("Items"),
-        table.fbo.as_ref(),
-    ) else {
-        return catalog;
-    };
-    let Some(class_name) = container.class.as_deref() else {
-        return catalog;
-    };
-    let Some(class) = package.schema.class(class_name) else {
-        return catalog;
-    };
-    for (key, offset) in index.iter() {
+    for (key, record) in package.indexed_records("item_table", "Items") {
         let Ok(item_id) = std::str::from_utf8(key) else {
-            continue;
-        };
-        let Some(record) = Record::new(fbo, offset as usize, class, &package.schema) else {
             continue;
         };
         let Some(name) = record.str("Name") else {
@@ -730,10 +642,7 @@ pub fn load_char_names(package: &Package) -> CharNameIndex {
         return catalog;
     };
     for char_id in char_ids {
-        let Some(record) = package.record("character_table", "Characters", &char_id) else {
-            continue;
-        };
-        let Some(name) = record.str("Name") else {
+        let Some(name) = super::skill_text::character_name(package, &char_id) else {
             continue;
         };
         if name.is_empty() {

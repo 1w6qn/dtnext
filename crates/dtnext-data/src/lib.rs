@@ -281,6 +281,23 @@ impl Package {
         List::from_string_vector(buf, offset, &self.schema)
     }
 
+    /// 按基础包索引顺序遍历单条记录容器，跳过不可读记录。保留原始键，不叠加自定义内容。
+    pub fn indexed_records<'a>(
+        &'a self,
+        table: &str,
+        field: &str,
+    ) -> impl Iterator<Item = (&'a [u8], Record<'a>)> {
+        let source = self.table(table).and_then(|table| {
+            let class = self.schema.class(table.containers.get(field)?.class.as_deref()?)?;
+            Some((table.indexes.get(field)?, table.fbo.as_ref()?, class))
+        });
+        source.into_iter().flat_map(move |(index, buf, class)| {
+            index.iter().filter_map(move |(key, offset)| {
+                Record::new(buf, offset as usize, class, &self.schema).map(|row| (key, row))
+            })
+        })
+    }
+
     /// 枚举某容器的主键。基础键沿索引顺序，自定义键按字典序追加。
     ///
     /// 用于需要遍历容器而非按主键取单条的场景（如按名称建 `character_table.Characters` 索引）。

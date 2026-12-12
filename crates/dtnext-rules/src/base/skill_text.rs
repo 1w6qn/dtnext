@@ -45,3 +45,20 @@ pub(super) fn room_has_name(package: &Package, room_chars: &[String], name: &str
         .iter()
         .any(|id| character_name(package, id) == Some(name))
 }
+
+/// 官方术语（`gamedata_const.TermDescriptionDict`）名单里的干员显示名。
+pub(super) fn term_member_names(package: &Package, term_id: &str) -> Vec<String> {
+    let Some(record) = package.record("gamedata_const", "TermDescriptionDict", term_id) else {
+        return Vec::new();
+    };
+    record
+        .str("Description")
+        .unwrap_or_default()
+        .lines()
+        .skip(1)
+        .flat_map(|line| line.split(['、', '，', ',']))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}

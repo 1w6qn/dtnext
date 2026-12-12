@@ -211,13 +211,13 @@ fn term_counts(
         .iter()
         .filter_map(|inst| {
             let id = state.get_str(&["troop", "chars", &inst.to_string(), "charId"])?;
-            package.record("character_table", "Characters", &id)?.str("Name")
+            super::skill_text::character_name(package, &id)
         })
         .collect();
     terms
         .into_iter()
         .filter_map(|term| {
-            let roster = crate::room_speed::term_member_names(package, &term);
+            let roster = super::skill_text::term_member_names(package, &term);
             if roster.is_empty() {
                 return None;
             }
