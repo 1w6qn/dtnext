@@ -194,17 +194,12 @@ fn current_fee(root: &Value) -> i64 {
         .max(0)
 }
 
-fn week_key(ts: i64) -> i64 {
-    // 周一 04:00 UTC+8 = 周日 20:00 UTC。
-    ((ts.saturating_add(4 * 3600)).div_euclid(86400) + 3).div_euclid(7)
-}
-
 fn budget(root: &Value, package: &Package, now: i64) -> (i64, i64, i64) {
     let last = root
         .get("lastRefreshTs")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    let before = if last <= 0 || week_key(last) != week_key(now) {
+    let before = if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
         0
     } else {
         current_fee(root)
@@ -228,7 +223,7 @@ fn ensure_week(root: &mut Value, package: &Package, now: i64) {
         .get("lastRefreshTs")
         .and_then(Value::as_i64)
         .unwrap_or(0);
-    if last <= 0 || week_key(last) != week_key(now) {
+    if last <= 0 || crate::reset::game_week_key(last) != crate::reset::game_week_key(now) {
         root["lastRefreshTs"] = json!(now);
     }
 }

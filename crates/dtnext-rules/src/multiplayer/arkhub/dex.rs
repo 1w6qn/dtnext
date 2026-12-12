@@ -631,10 +631,6 @@ fn missing_creature(id: u64) -> RuleError {
     RuleError::bad_request(format!("ArkDex creature {id} is not owned"))
 }
 
-fn game_day(now: i64) -> i64 {
-    now.saturating_add(4 * 3600).div_euclid(86_400)
-}
-
 fn millis(now: i64) -> i64 {
     now.saturating_mul(1000)
 }

@@ -2,7 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use super::{
-    day_index, last_refresh_ts, meta_of, param_at, progress_of, state_of, target_of, write_node,
+    game_day_key, last_refresh_ts, meta_of, param_at, progress_of, state_of, target_of, write_node,
     GroupDef, MissionDef, PeriodRewardDef, RewardBundle, RuleError, MISSION_STATE_ACTIVE,
 };
 use crate::ext::{ext_get_i64, ext_remove, ext_set_i64};
@@ -243,7 +243,7 @@ pub(super) fn advance(
     accept: &dyn Fn(&MissionDef) -> bool,
 ) -> Result<usize, RuleError> {
     let last = last_refresh_ts(state);
-    if delta <= 0 || !in_period(now) || day_index(last) != day_index(now) {
+    if delta <= 0 || !in_period(now) || game_day_key(last) != game_day_key(now) {
         return Ok(0);
     }
     let Some(chain) = CHAINS.iter().find(|chain| chain.template == template) else {

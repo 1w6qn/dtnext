@@ -6,7 +6,7 @@ use crate::{
     RuleError,
     ext::{ext_get, ext_set},
 };
-use crate::reset::game_day_key;
+use crate::reset::{game_day_key, game_week_key};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
@@ -39,9 +39,6 @@ struct Visitor {
 
 type History = BTreeMap<i64, Week>;
 
-pub(crate) fn week(ts: i64) -> i64 {
-    game_day_key(ts).saturating_add(3).div_euclid(7)
-}
 fn load(state: &mut PlayerState) -> History {
     ext_get(state, HISTORY)
         .and_then(|value| serde_json::from_value(value).ok())
@@ -114,7 +111,7 @@ pub(crate) fn visit(
     let Some(slot) = meeting_slot(state) else {
         return Ok(());
     };
-    if ts > now || week(ts) < week(now).saturating_sub(1) {
+    if ts > now || game_week_key(ts) < game_week_key(now).saturating_sub(1) {
         return Ok(());
     }
     let mut leave = super::read_leave(state, &slot).unwrap_or_else(super::default_message_leave);
@@ -123,8 +120,8 @@ pub(crate) fn visit(
         super::store_leave(state, &slot, &leave)?;
     }
     let mut history = load(state);
-    history.retain(|w, _| *w >= week(now).saturating_sub(1) && *w <= week(now));
-    let current = history.entry(week(ts)).or_default();
+    history.retain(|w, _| *w >= game_week_key(now).saturating_sub(1) && *w <= game_week_key(now));
+    let current = history.entry(game_week_key(ts)).or_default();
     current.total = current.total.saturating_add(1);
     let daily = current.days.entry(game_day_key(ts)).or_default();
     *daily = daily.saturating_add(1);
@@ -160,7 +157,7 @@ pub(crate) fn visit(
             emoji_at: 0,
         });
     }
-    if let Some(current) = history.get(&week(now)) {
+    if let Some(current) = history.get(&game_week_key(now)) {
         let (available, earned) = credit_amounts(current, Some(pkg));
         if !leave["sp"].is_object() {
             leave["sp"] = super::default_message_leave()["sp"].clone();
@@ -179,12 +176,12 @@ pub(crate) fn emoji(
     uid: &str,
     emoji: &str,
 ) -> Result<(), RuleError> {
-    if ts > now || week(ts) != week(now) {
+    if ts > now || game_week_key(ts) != game_week_key(now) {
         return Ok(());
     }
     let mut history = load(state);
     if let Some(row) = history
-        .get_mut(&week(ts))
+        .get_mut(&game_week_key(ts))
         .and_then(|week| week.visitors.iter_mut().find(|r| r.uid == uid))
     {
         if ts >= row.emoji_at {
@@ -210,8 +207,8 @@ pub(crate) fn decorate(
     board: &mut BoardContent,
 ) {
     let history = load(state);
-    let current = history.get(&week(now));
-    let previous = history.get(&week(now).saturating_sub(1));
+    let current = history.get(&game_week_key(now));
+    let previous = history.get(&game_week_key(now).saturating_sub(1));
     if !history.is_empty() {
         board.weekly_visit = current.map_or(0, |w| w.total);
         board.last_week_visit = previous.map_or(0, |w| w.total);
