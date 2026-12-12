@@ -239,84 +239,80 @@ fn replay_list(dungeon: &Value, ext: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn stage_progress(dungeon: &Value, ext: &Value, id: &str) -> Value {
+fn stage_progress(dungeon: &Value, ext: Option<&Value>, id: &str) -> Value {
     let stage = &dungeon["stages"][id];
+    let found = saved_replay(dungeon, ext.unwrap_or(&Value::Null), id).is_some();
+    // 标记已置位但扩展分区超限时，不能据此断定录像正文丢失。
+    let known = found || ext.is_some() || stage["hasBattleReplay"].as_i64() != Some(1);
     json!({
         "stageId": id, "state": stage["state"].as_i64(),
         "starts": stage["startTimes"].as_i64(), "clears": stage["completeTimes"].as_i64(),
         "replayFlag": stage["hasBattleReplay"].as_i64(),
-        "replayAvailable": saved_replay(dungeon, ext, id).is_some(),
+        "replayAvailable": known.then_some(found),
     })
 }
 
-fn overview_snapshot(
-    path: &Path,
-    uid: &str,
-) -> Result<(Option<dtnext_store::PlayerSnapshot>, bool)> {
-    const ALL: &[&str] = &["status", "troop", "inventory", "dnExt", "dungeon", "shop"];
-    const NO_SHOP: &[&str] = &["status", "troop", "inventory", "dnExt", "dungeon"];
-    const NO_HISTORY: &[&str] = &["status", "troop", "inventory", "shop"];
-    const CORE: &[&str] = &["status", "troop", "inventory"];
-    for (parts, history_available) in [(ALL, true), (NO_SHOP, true), (NO_HISTORY, false)] {
-        match dtnext_store::read_player_snapshot(path, uid, parts) {
-            Ok(rows) => return Ok((rows, history_available)),
-            // A large optional partition need not make the entire overview unavailable.
-            Err(error)
-                if error
-                    .chain()
-                    .any(|reason| reason.to_string() == "存档分区超过读取限制") => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok((dtnext_store::read_player_snapshot(path, uid, CORE)?, false))
-}
-
 pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
+    use dtnext_store::{PlayerSnapshotReader, SnapshotPartition};
+
     validate_snapshot(path, uid)?;
-    let (rows, history_available) = overview_snapshot(path, uid)?;
-    let Some((seq, rows)) = rows else {
+    let Some(reader) = PlayerSnapshotReader::open(path, uid)? else {
         println!("{}", json!({"found": false, "source":"snapshot"}));
         return Ok(());
     };
-    let status = partition(&rows, "status")?;
-    let troop = partition(&rows, "troop")?;
-    let inventory = partition(&rows, "inventory")?;
-    let mut overview = project(&status, &troop, &inventory, "snapshot", uid, json!(seq));
+    let read = |key: &str| -> Result<Option<Value>> {
+        match reader.partition(key)? {
+            SnapshotPartition::Missing => Ok(Some(Value::Null)),
+            SnapshotPartition::TooLarge => Ok(None),
+            SnapshotPartition::Json(bytes) => dtnext_json::from_slice(&bytes)
+                .map(Some)
+                .with_context(|| format!("无法读取 {key} 分区")),
+        }
+    };
+    let status = read("status")?.context("status 分区超过读取限制")?;
+    let troop = read("troop")?.context("troop 分区超过读取限制")?;
+    let inventory = read("inventory")?.context("inventory 分区超过读取限制")?;
+    let mut overview = project(&status, &troop, &inventory, "snapshot", uid, json!(reader.seq));
     let mut progress = json!({
         "registerTs": status["registerTs"].as_i64(),
         "lastRefreshTs": status["lastRefreshTs"].as_i64(),
         "named": status["nickName"].as_str().map(|name| !name.is_empty()),
         "stages": null, "claimedMissions": null,
     });
-    let mut solo_runs = Value::Null;
-    if history_available {
-        let mut history = partition(&rows, "dnExt")?;
+    let mut unavailable = BTreeMap::new();
+    let mut optional = |key: &'static str| {
+        let reason = match read(key) {
+            Ok(Some(value)) => return Some(value),
+            Ok(None) => "tooLarge",
+            Err(_) => "readFailed",
+        };
+        unavailable.insert(key, reason);
+        None
+    };
+    let mut history = optional("dnExt");
+    if let Some(history) = &history {
         overview["drawHistory"] = history
             .pointer("/gacha/localDrawHistory")
             .filter(|value| value.is_array())
             .cloned()
             .unwrap_or_else(|| json!([]));
-        let dungeon = partition(&rows, "dungeon")?;
-        overview["replays"] = json!(replay_list(&dungeon, &history));
         progress["onboardingPhase"] = json!(history.pointer("/onboarding/phase").and_then(Value::as_i64));
-        progress["stages"] = json!(["main_00-01", "tr_01", "main_00-02", "main_01-07"]
-            .map(|id| stage_progress(&dungeon, &history, id)));
-        if let Some(runs) = history.pointer_mut("/autochess/runs") {
-            solo_runs = runs.take();
-        }
     } else {
         overview["drawHistory"] = Value::Null;
-        overview["replays"] = Value::Null;
     }
-    overview["shopStatus"] = json!(partition(&rows, "shop")?.as_object());
-    // 单独限量读取可选大分区。快照已切换时不能把两次进度拼成同一份概览。
-    let optional = |key: &str| {
-        let (version, parts) = dtnext_store::read_player_snapshot(path, uid, &[key]).ok()??;
-        if version != seq {
-            return None;
-        }
-        partition(&parts, key).ok()
-    };
+    let dungeon = optional("dungeon");
+    if let Some(dungeon) = &dungeon {
+        progress["stages"] = json!(["main_00-01", "tr_01", "main_00-02", "main_01-07"]
+            .map(|id| stage_progress(dungeon, history.as_ref(), id)));
+    }
+    overview["replays"] = json!(dungeon.as_ref().zip(history.as_ref())
+        .map(|(dungeon, history)| replay_list(dungeon, history)));
+    let solo_runs = history.as_mut()
+        .and_then(|ext| ext.pointer_mut("/autochess/runs"))
+        .map(Value::take)
+        .unwrap_or(Value::Null);
+    drop((history, dungeon));
+    overview["shopStatus"] = optional("shop").filter(Value::is_object).unwrap_or(Value::Null);
     if let Some(mission) = optional("mission") {
         if let Some(buckets) = mission["missions"].as_object() {
             progress["claimedMissions"] = Value::Object(buckets.iter().filter_map(|(key, rows)| {
@@ -336,6 +332,9 @@ pub fn print_snapshot(path: &Path, uid: &str) -> Result<()> {
     }
     if let Some(building) = optional("building") {
         overview["building"] = dtnext_rules::base_inspection::project(&building, None);
+    }
+    if !unavailable.is_empty() {
+        overview["unavailablePartitions"] = json!(unavailable);
     }
     println!("{overview}");
     Ok(())

@@ -202,6 +202,9 @@ impl Desktop {
         }
         if let Some(run) = &season.solo {
             output = output.child(div().text_sm().text_color(p.text).child(run.summary()));
+        } else if let Some(reason) = overview.snapshot_issue(&["dnExt"]) {
+            output = output.child(div().text_sm().text_color(p.muted)
+                .child(format!("单人续局状态未知。{reason}")));
         }
         if model.room_active == Some(true) {
             output = output.child(div().text_sm().child("联合模拟正在组队或对局中。"));
