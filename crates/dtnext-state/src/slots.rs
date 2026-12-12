@@ -54,9 +54,12 @@ impl Obj {
 
     /// 由 `serde_json` 对象建槽树（键序与 Value 的 Map 一致）。
     pub(crate) fn from_json_map(map: &serde_json::Map<String, Value>) -> Self {
-        let mut obj = Self::empty();
+        let mut obj = Self {
+            entries: Vec::with_capacity(map.len()),
+            index: HashMap::with_capacity(map.len()),
+        };
         for (key, value) in map {
-            obj.push(key.clone(), encode_key_json(key), Val::from_json(value));
+            obj.append(key.clone(), entry_head(key), Val::from_json(value));
         }
         obj
     }
@@ -69,7 +72,7 @@ impl Obj {
                 Val::Obj(object) => Val::Obj(object.deletion_shape()),
                 _ => Val::Int(0),
             };
-            shape.push(entry.key.clone(), Vec::new(), value);
+            shape.append(entry.key.clone(), Vec::new(), value);
         }
         shape
     }
@@ -78,7 +81,7 @@ impl Obj {
         out.push(b'{');
         for (index, entry) in self.entries.iter().enumerate() {
             if index != 0 { out.push(b','); }
-            out.extend_from_slice(&encode_key_json(&entry.key));
+            write_key_json(out, &entry.key);
             out.push(b':');
             match &entry.val {
                 Val::Obj(object) => object.encode_deletion_shape(out),
@@ -124,11 +127,6 @@ impl Obj {
             scan_string_end(b, i)?;
             let raw_key = &b[key_start..*i];
             let key: String = dtnext_json::from_slice(raw_key)?;
-            let key_json = if raw_key.contains(&b'\\') {
-                serde_json::to_vec(&key)?
-            } else {
-                raw_key.to_vec()
-            };
             skip_ws(b, i);
             if b.get(*i) != Some(&b':') {
                 bail!("expected ':' after json key");
@@ -136,7 +134,12 @@ impl Obj {
             *i += 1;
             skip_ws(b, i);
             let val = Self::parse_value_at(b, i)?;
-            obj.push(key, key_json, val);
+            if let Some(&idx) = obj.index.get(&key) {
+                obj.entries[idx].val = val;
+            } else {
+                let head = entry_head(&key);
+                obj.append(key, head, val);
+            }
             skip_ws(b, i);
             match b.get(*i) {
                 Some(b',') => *i += 1,
@@ -177,17 +180,9 @@ impl Obj {
         }
     }
 
-    /// 替换（保持原位置）或追加一个键。
-    fn push(&mut self, key: String, key_json: Vec<u8>, val: Val) {
-        if let Some(&idx) = self.index.get(&key) {
-            self.entries[idx].val = val;
-            return;
-        }
+    /// 仅追加已确认不存在的键。删除投影只保留键和层级，无需编码前缀。
+    fn append(&mut self, key: String, head: Vec<u8>, val: Val) {
         self.index.insert(key.clone(), self.entries.len());
-        let mut head = Vec::with_capacity(key_json.len() + 2);
-        head.push(b',');
-        head.extend_from_slice(&key_json);
-        head.push(b':');
         self.entries.push(Entry { key, head, val });
     }
 
@@ -218,17 +213,7 @@ impl Obj {
             self.entries[idx].val = val;
             return;
         }
-        let key_json = encode_key_json(key);
-        self.index.insert(key.to_string(), self.entries.len());
-        let mut head = Vec::with_capacity(key_json.len() + 2);
-        head.push(b',');
-        head.extend_from_slice(&key_json);
-        head.push(b':');
-        self.entries.push(Entry {
-            key: key.to_string(),
-            head,
-            val,
-        });
+        self.append(key.to_owned(), entry_head(key), val);
     }
 
     /// 编码为紧凑 JSON 对象字节。
@@ -530,11 +515,10 @@ impl Obj {
     pub(crate) fn remove_at(&mut self, segments: &[&str]) -> Option<Val> {
         let (head, rest) = segments.split_first()?;
         if rest.is_empty() {
-            let pos = *self.index.get(*head)?;
+            let pos = self.index.remove(*head)?;
             let removed = self.entries.remove(pos);
-            self.index.clear();
-            for (n, entry) in self.entries.iter().enumerate() {
-                self.index.insert(entry.key.clone(), n);
+            for (n, entry) in self.entries.iter().enumerate().skip(pos) {
+                *self.index.get_mut(&entry.key).expect("indexed entry") = n;
             }
             return Some(removed.val);
         }
@@ -601,7 +585,7 @@ impl DeltaNode {
             if n > 0 {
                 out.push(b',');
             }
-            out.extend_from_slice(&encode_key_json(key));
+            write_key_json(out, key);
             out.push(b':');
             match &node.leaf {
                 Some(bytes) => out.extend_from_slice(bytes),
@@ -662,17 +646,28 @@ pub(crate) fn write_i64(out: &mut Vec<u8>, n: i64) {
     out.extend_from_slice(&buf[i..]);
 }
 
-/// 键的 JSON 编码（简单键直接加引号，含转义字符时才走 serde）。
+fn entry_head(key: &str) -> Vec<u8> {
+    let mut head = Vec::with_capacity(key.len() + 4);
+    head.push(b',');
+    write_key_json(&mut head, key);
+    head.push(b':');
+    head
+}
+
 pub(crate) fn encode_key_json(key: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(key.len() + 2);
+    write_key_json(&mut out, key);
+    out
+}
+
+pub(crate) fn write_key_json(out: &mut Vec<u8>, key: &str) {
     let simple = key.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\');
     if simple {
-        let mut out = Vec::with_capacity(key.len() + 2);
         out.push(b'"');
         out.extend_from_slice(key.as_bytes());
         out.push(b'"');
-        out
     } else {
-        serde_json::to_vec(key).unwrap_or_else(|_| b"\"\"".to_vec())
+        serde_json::to_writer(out, key).expect("string key is JSON");
     }
 }
 

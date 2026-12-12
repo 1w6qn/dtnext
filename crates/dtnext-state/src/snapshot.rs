@@ -1,6 +1,6 @@
 //! 玩家的公开投影与持久化快照分别编码。
 
-use crate::slots::encode_key_json;
+use crate::slots::write_key_json;
 use crate::{EXT_PARTITION, Partition, PlayerState};
 
 pub(super) const CHAR_ROTATION: &str = "charRotation";
@@ -26,7 +26,7 @@ impl Partition {
                         if key == STORED_PRESET_RANDOM {
                             out.extend_from_slice(br#""presetRandom""#);
                         } else {
-                            out.extend_from_slice(&encode_key_json(key));
+                            write_key_json(out, key);
                         }
                         out.push(b':');
                         value.encode(out);
