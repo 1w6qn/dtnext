@@ -61,6 +61,9 @@ use serde_json::Value;
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use super::skill_text::{
+    character_name, first_signed_number, keyword_after, keyword_texts, number_after, room_has_name,
+};
 use crate::building_skills::{
     active_buffs_with_slot_selection, buff_group_key, ActiveBuff,
 };
@@ -380,17 +383,6 @@ fn dorm_level_total(slots: &[(String, String, i64, Vec<i64>)]) -> i64 {
         .sum()
 }
 
-/// 取 `anchor` 之后第一个数字（描述里的数值常被包成 `<@cc.kw>4</>`）。
-fn number_after(text: &str, anchor: &str) -> Option<i64> {
-    let start = text.find(anchor)? + anchor.len();
-    let rest = &text[start..];
-    let first = rest.find(|ch: char| ch.is_ascii_digit())?;
-    let digits: String = rest[first..]
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
-    digits.parse::<i64>().ok()
-}
 
 /// `idx` 之前最后一个带 `%` 的数值（小数）；描述里常写成「基础 +5%，每…额外 +15%」。
 fn percent_before(description: &str, idx: usize) -> f64 {
@@ -504,22 +496,6 @@ pub(crate) fn term_member_names(package: &Package, term_id: &str) -> Vec<String>
 }
 
 /// 基建内在岗（`building.roomSlots` 的干员）里属于该术语名单的人数。
-fn stationed_term_count(char_ids: &HashMap<i64, String>, package: &Package, term_id: &str) -> i64 {
-    let names = term_member_names(package, term_id);
-    if names.is_empty() {
-        return 0;
-    }
-    char_ids
-        .values()
-        .filter(|char_id| {
-            package
-                .record("character_table", "Characters", char_id)
-                .and_then(|record| record.str("Name"))
-                .is_some_and(|name| names.iter().any(|candidate| candidate == name))
-        })
-        .count() as i64
-}
-
 fn stationed_term_count_scoped(
     slots: &[(String, String, i64, Vec<i64>)],
     char_ids: &HashMap<i64, String>,
@@ -528,26 +504,16 @@ fn stationed_term_count_scoped(
     exclude_activity_room: bool,
 ) -> i64 {
     if !exclude_activity_room {
-        return stationed_term_count(char_ids, package, term_id);
-    }
-    let names = term_member_names(package, term_id);
-    if names.is_empty() {
-        return 0;
+        return term_count(char_ids.values(), package, term_id);
     }
     let mut seen = HashSet::new();
-    slots
+    let stationed = slots
         .iter()
         .filter(|(_, room, _, _)| room != "PRIVATE")
         .flat_map(|(_, _, _, members)| members)
         .filter(|inst| seen.insert(**inst))
-        .filter_map(|inst| char_ids.get(inst))
-        .filter(|char_id| {
-            package
-                .record("character_table", "Characters", char_id)
-                .and_then(|record| record.str("Name"))
-                .is_some_and(|name| names.iter().any(|candidate| candidate == name))
-        })
-        .count() as i64
+        .filter_map(|inst| char_ids.get(inst));
+    term_count(stationed, package, term_id)
 }
 
 /// 房间内条件技能需要的成员上下文。
@@ -720,10 +686,7 @@ fn training_base_roster_value(description: &str, context: &RoomMemberContext<'_>
         }
         for inst in members.iter().filter(|&&inst| seen.insert(inst)) {
             let char_id = context.stationed.get(inst)?;
-            let name = context
-                .package
-                .record("character_table", "Characters", char_id)?
-                .str("Name")?;
+            let name = character_name(context.package, char_id)?;
             count += i64::from(names.iter().any(|member| member == name));
         }
     }
@@ -799,7 +762,7 @@ fn training_speed_value(
         if target
             .branch
             .as_deref()
-            .is_some_and(|branch| keyword_texts(branches).contains(&branch))
+            .is_some_and(|branch| keyword_texts(branches).any(|name| name == branch))
         {
             value += training_percent(effect, "训练速度额外")?;
         }
@@ -891,17 +854,19 @@ fn has_standard_conversion(context: &RoomMemberContext<'_>) -> bool {
 }
 
 /// 指定干员集合里命中术语名单的人数。
-fn term_count(chars: &[String], package: &Package, term_id: &str) -> i64 {
+fn term_count<'a>(
+    chars: impl IntoIterator<Item = &'a String>,
+    package: &Package,
+    term_id: &str,
+) -> i64 {
     let names = term_member_names(package, term_id);
     if names.is_empty() {
         return 0;
     }
     chars
-        .iter()
+        .into_iter()
         .filter(|char_id| {
-            package
-                .record("character_table", "Characters", char_id)
-                .and_then(|record| record.str("Name"))
+            character_name(package, char_id)
                 .is_some_and(|name| names.iter().any(|candidate| candidate == name))
         })
         .count() as i64
@@ -914,9 +879,7 @@ fn named_member_count(
     names: &[impl AsRef<str>],
 ) -> Option<i64> {
     chars.iter().try_fold(0_i64, |count, char_id| {
-        let name = package
-            .record("character_table", "Characters", char_id)?
-            .str("Name")?;
+        let name = character_name(package, char_id)?;
         Some(count + i64::from(names.iter().any(|candidate| candidate.as_ref() == name)))
     })
 }
@@ -1019,29 +982,12 @@ fn rooms_with_term(
         .iter()
         .filter(|(_, room, _, _)| !exclude_activity_room || room != "PRIVATE")
         .filter(|(_, _, _, members)| {
-            let chars: Vec<String> = members
+            let chars = members
                 .iter()
-                .filter_map(|inst| context.stationed.get(inst).cloned())
-                .collect();
-            term_count(&chars, context.package, term_id) > 0
+                .filter_map(|inst| context.stationed.get(inst));
+            term_count(chars, context.package, term_id) > 0
         })
         .count() as i64
-}
-
-/// 描述里所有 `<@cc.kw>名称</>` 标签（按出现顺序）。
-fn keyword_texts(description: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = description;
-    while let Some(start) = rest.find("<@cc.kw>") {
-        let after = &rest[start + "<@cc.kw>".len()..];
-        let Some(end) = after.find("</>") else {
-            break;
-        };
-        let raw = &after[..end];
-        out.push(raw.rsplit('>').next().unwrap_or(raw));
-        rest = &after[end + "</>".len()..];
-    }
-    out
 }
 
 /// 「工作场所」口径：输出型设施，不含宿舍/私人房间。
@@ -1067,26 +1013,10 @@ fn name_in_work_place(context: &RoomMemberContext<'_>, name: &str) -> bool {
                 context
                     .stationed
                     .get(inst)
-                    .and_then(|char_id| {
-                        context
-                            .package
-                            .record("character_table", "Characters", char_id)
-                    })
-                    .and_then(|record| record.str("Name"))
+                    .and_then(|char_id| character_name(context.package, char_id))
                     == Some(name)
             })
     })
-}
-
-/// `当与<@cc.kw>某干员</>` 里的显示名；兼容名字前再包一层 `<$cc.*>` 的写法。
-fn keyword_after<'a>(description: &'a str, anchor: &str) -> Option<&'a str> {
-    let start = description.find(anchor)? + anchor.len();
-    let rest = &description[start..];
-    let kw = rest.find("<@cc.kw>")? + "<@cc.kw>".len();
-    let tail = &rest[kw..];
-    let end = tail.find("</>")?;
-    let raw = &tail[..end];
-    Some(raw.rsplit('>').next().unwrap_or(raw))
 }
 
 /// 具名组合技能检查进驻；训练室条件只接受协助位。
@@ -1100,12 +1030,7 @@ fn stationed_name(context: &RoomMemberContext<'_>, name: &str, room: Option<&str
                 && context
                     .stationed
                     .get(inst)
-                    .and_then(|char_id| {
-                        context
-                            .package
-                            .record("character_table", "Characters", char_id)
-                    })
-                    .and_then(|record| record.str("Name"))
+                    .and_then(|char_id| character_name(context.package, char_id))
                     == Some(name)
         })
     })
@@ -1140,9 +1065,8 @@ fn power_links<'a>(
                         .iter()
                         .filter(|(other, _, _, _)| other != slot)
                         .flat_map(|(_, _, _, members)| members)
-                        .filter_map(|inst| char_ids.get(inst).cloned())
-                        .collect::<Vec<_>>();
-                    if term_count(&others, package, &term) == 0 {
+                        .filter_map(|inst| char_ids.get(inst));
+                    if term_count(others, package, &term) == 0 {
                         links.extra_facilities = links
                             .extra_facilities
                             .max(number_after(desc, "额外").unwrap_or(0));
@@ -1179,11 +1103,10 @@ fn partner_speed_value(
                 .filter(|(_, room, _, _)| room == "POWER")
                 .flat_map(|(_, _, _, members)| members)
                 .filter(|other| **other != inst)
-                .filter_map(|other| context.stationed.get(other).cloned())
-                .collect::<Vec<_>>();
+                .filter_map(|other| context.stationed.get(other));
             (
                 0.0,
-                term_count(&others, context.package, &term) > 0,
+                term_count(others, context.package, &term) > 0,
                 percent_after(desc, desc.find("则")?)?,
             )
         }
@@ -1319,14 +1242,7 @@ fn conditional_speed_value(
         let mut value = first * count as f64;
         if description.contains("当与") {
             if let Some(name) = keyword_after(description, "当与") {
-                let matched = context.room_chars.iter().any(|char_id| {
-                    context
-                        .package
-                        .record("character_table", "Characters", char_id)
-                        .and_then(|record| record.str("Name"))
-                        == Some(name)
-                });
-                if matched {
+                if room_has_name(context.package, context.room_chars, name) {
                     value += percentages.get(1).copied().unwrap_or(0.0);
                 }
             }
@@ -1374,13 +1290,7 @@ fn conditional_speed_value(
         let matched = if let Some(term) = description_term_id(description) {
             term_count(context.working_room_chars, context.package, &term) > 0
         } else if let Some(name) = keyword_after(description, "当与") {
-            context.room_chars.iter().any(|char_id| {
-                context
-                    .package
-                    .record("character_table", "Characters", char_id)
-                    .and_then(|record| record.str("Name"))
-                    == Some(name)
-            })
+            room_has_name(context.package, context.room_chars, name)
         } else {
             false
         };
@@ -1565,14 +1475,8 @@ fn facility_family(buff_id: &str) -> bool {
 
 /// 「仓库容量上限 +N」：从关键词之后的第一个带符号整数读取（可位于 vup/vdown 标签内）。
 fn capacity_points(description: &str) -> Option<i64> {
-    let anchor = description.find("仓库容量上限")? + "仓库容量上限".len();
-    let rest = &description[anchor..];
-    let start = rest.find(|ch: char| ch == '+' || ch == '-' || ch.is_ascii_digit())?;
-    let tail = &rest[start..];
-    let end = tail
-        .find(|ch: char| !(ch == '+' || ch == '-' || ch.is_ascii_digit()))
-        .unwrap_or(tail.len());
-    tail[..end].parse::<i64>().ok()
+    let (_, rest) = description.split_once("仓库容量上限")?;
+    first_signed_number(rest)
 }
 
 /// 每格仓库容量 → 生产力（`manu_prod_spd_variable` / `_variable3`）。
@@ -2013,10 +1917,9 @@ fn member_speed_contributions(
                     .iter()
                     .filter(|(_, room, _, _)| room == "POWER")
                     .flat_map(|(_, _, _, members)| members)
-                    .filter_map(|inst| context.stationed.get(inst).cloned())
-                    .collect::<Vec<_>>();
+                    .filter_map(|inst| context.stationed.get(inst));
                 let step = number_after(desc, "每有")?.max(1);
-                let count = term_count(&stationed, context.package, &term);
+                let count = term_count(stationed, context.package, &term);
                 let speed = if buff_targets_match(&buff.targets, context.formula_type) {
                     parse_percent_values(desc).first().copied()? * (count / step) as f64
                 } else {
@@ -2357,9 +2260,7 @@ pub(crate) fn write_from_active(
                 .flat_map(|(_, _, _, members)| members)
                 .filter_map(|inst| char_ids.get(inst))
                 .filter(|id| {
-                    package
-                        .record("character_table", "Characters", id)
-                        .and_then(|record| record.str("Name"))
+                    character_name(package, id)
                         .is_some_and(|name| names.iter().any(|known| known == name))
                 })
                 .count();
