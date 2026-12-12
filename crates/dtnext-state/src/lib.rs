@@ -20,6 +20,8 @@ mod economy;
 pub use dungeon::{DungeonStageEntry, DungeonStageField};
 pub use economy::WalletCurrency;
 mod path;
+mod changes;
+pub use changes::ChangedPartitions;
 mod slots;
 mod snapshot;
 mod transaction;

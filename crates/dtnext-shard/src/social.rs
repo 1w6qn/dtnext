@@ -107,7 +107,7 @@ impl ShardWorker {
                     .map_err(ShardError::from)?
             }
         };
-        let parts = persist::changed_partitions(&mut player.player, &mut prepared);
+        let parts = persist::changed_partitions(&mut player.player, &mut prepared)?;
         if !parts.is_empty() {
             let store = self
                 .store

@@ -130,11 +130,19 @@ impl PlayerState {
 
     /// 结果日志预检和实际恢复共用分区约束，预检不需要构造临时玩家。
     pub fn validate_restored_partition(key: &str, value: &Value) -> Result<()> {
+        Self::validate_partition_with(key, || std::borrow::Cow::Borrowed(value))
+    }
+
+    pub(crate) fn validate_partition_with<'a>(
+        key: &str,
+        read: impl FnOnce() -> std::borrow::Cow<'a, Value>,
+    ) -> Result<()> {
         if key.is_empty() || key.chars().any(char::is_control) {
             return Err(anyhow!("invalid restored partition key"));
         }
         match key {
             "inventory" => {
+                let value = read();
                 let items = value
                     .as_object()
                     .ok_or_else(|| anyhow!("restored inventory must be an object"))?;
@@ -143,6 +151,7 @@ impl PlayerState {
                 }
             }
             "status" => {
+                let value = read();
                 let profile = value
                     .as_object()
                     .ok_or_else(|| anyhow!("restored status must be an object"))?;

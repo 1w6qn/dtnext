@@ -9,6 +9,16 @@ use std::{any::TypeId, cell::RefCell, collections::HashSet, io::Read};
 
 /// JSON 解码器允许的最大容器嵌套层数，写入带外层对象的记录时也要计入包装层。
 pub const DEPTH_LIMIT: usize = 127;
+
+/// 外层已占用的容器深度由调用方扣除，空容器也占一层。
+pub fn fits_depth(value: &Value, remaining: usize) -> bool {
+    match value {
+        Value::Object(fields) => remaining > 0 && fields.values().all(|v| fits_depth(v, remaining - 1)),
+        Value::Array(items) => remaining > 0 && items.iter().all(|v| fits_depth(v, remaining - 1)),
+        _ => true,
+    }
+}
+
 // Typed SIMD decoding also builds a Serde DOM to preserve strict visitor
 // semantics. Keep that intermediate limited to small DTOs; larger inputs
 // decode into the target directly, without scratch, tape or intermediate DOM.

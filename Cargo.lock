@@ -812,6 +812,7 @@ dependencies = [
  "dtnext-json",
  "lz4_flex",
  "memchr",
+ "serde",
  "serde_json",
 ]
 

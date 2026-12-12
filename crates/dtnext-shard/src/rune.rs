@@ -170,7 +170,7 @@ impl ShardWorker {
     ) -> ShardResult {
         self.commit_staged_request(uid, action, |worker, staged, reply| {
             let current = worker.players.get_mut(uid).expect("player was prepared");
-            let parts = persist::changed_partitions(&mut current.player, staged);
+            let parts = persist::changed_partitions(&mut current.player, staged)?;
             if !parts.is_empty() {
                 let store = worker
                     .store
