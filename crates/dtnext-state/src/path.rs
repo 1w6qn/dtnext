@@ -47,7 +47,7 @@ impl PlayerState {
             let full: Vec<String> = path.iter().map(|segment| (*segment).to_string()).collect();
             if !self.deleted.iter().any(|deleted| deleted.path == full) {
                 let object = match removed {
-                    Val::Obj(obj) => Some(Arc::new(obj)),
+                    Val::Obj(obj) => Some(obj),
                     _ => None,
                 };
                 self.deleted.push(DeletedValue { path: full, object });

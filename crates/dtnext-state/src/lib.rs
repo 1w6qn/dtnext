@@ -379,7 +379,7 @@ impl PlayerState {
             let Ok(tree) = part.tree_mut() else {
                 return (0, 0);
             };
-            let Some(Val::Obj(chars)) = tree.get_mut("chars") else {
+            let Some(chars) = tree.child_mut("chars") else {
                 return (0, 0);
             };
             for (inst, val) in chars.entries_mut() {
@@ -391,6 +391,7 @@ impl PlayerState {
                 if elapsed <= 0.0 {
                     continue;
                 }
+                let ch = Arc::make_mut(ch);
                 if ch.set_leaf_f64("lastApAddTime", ts) {
                     advanced += 1;
                     if !whole {
@@ -446,18 +447,18 @@ impl PlayerState {
             let Ok(tree) = part.tree_mut() else {
                 return false;
             };
-            let Some(Val::Obj(chars)) = tree.get_mut("chars") else {
+            let Some(chars) = tree.child_mut("chars") else {
                 return false;
             };
-            let Some(Val::Obj(ch)) = chars.get_mut(inst) else {
+            let Some(ch) = chars.child_mut(inst) else {
                 return false;
             };
             let favor = ch.leaf_f64("favorPoint").unwrap_or(0.0);
             changed |= ch.set_leaf_f64("favorPoint", favor + gain);
             let char_id = ch.leaf_str("charId").unwrap_or_default();
             if !char_id.is_empty() {
-                if let Some(Val::Obj(groups)) = tree.get_mut("charGroup") {
-                    if let Some(Val::Obj(group)) = groups.get_mut(char_id.as_str()) {
+                if let Some(groups) = tree.child_mut("charGroup") {
+                    if let Some(group) = groups.child_mut(char_id.as_str()) {
                         let group_favor = group.leaf_f64("favorPoint").unwrap_or(0.0);
                         changed |= group.set_leaf_f64("favorPoint", group_favor + gain);
                         group_path = Some(char_id);
