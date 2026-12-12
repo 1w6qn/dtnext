@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, RwLock, Weak};
 
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
@@ -723,12 +724,47 @@ fn diy_slot(
     Ok(slot)
 }
 
+struct DefaultSquad {
+    data: Weak<AutoChessData>,
+    version: String,
+    slots: Squad,
+}
+
+#[derive(Default)]
+struct DefaultSquads(RwLock<BTreeMap<String, Arc<DefaultSquad>>>);
+
+fn default_squad(
+    package: &Package,
+    data: &Arc<AutoChessData>,
+    activity: &str,
+    version: &str,
+) -> Option<Arc<DefaultSquad>> {
+    let cache = package.cached_projection(DefaultSquads::default);
+    if let Some(last) = cache.0.read().ok()?.get(activity) {
+        if last.data.as_ptr() == Arc::as_ptr(data) && last.version == version {
+            return Some(Arc::clone(last));
+        }
+    }
+    // 仅用目录和空名册生成，不把玩家的编队、助战或装备选择带入共享数据。
+    let season = data.season(activity, version)?;
+    let mut slots = Squad::new();
+    refresh(package, data, season, &mut slots, &Roster::new(), None).ok()?;
+    let defaults = Arc::new(DefaultSquad {
+        data: Arc::downgrade(data),
+        version: version.to_owned(),
+        slots,
+    });
+    cache.0.write().ok()?.insert(activity.to_owned(), Arc::clone(&defaults));
+    Some(defaults)
+}
+
 fn refresh(
     package: &Package,
     data: &AutoChessData,
     season: &Value,
     squad: &mut Squad,
     owned: &Roster,
+    defaults: Option<&Squad>,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let rows = season
         .get("charShopChessDatas")
@@ -796,6 +832,19 @@ fn refresh(
             }
             continue;
         }
+        if let Some(default) = defaults.and_then(|slots| slots.get(chess_id)) {
+            if !owned.contains_key(text(row, "charId")) {
+                match squad.get(chess_id) {
+                    None => {
+                        squad.insert(chess_id.clone(), default.clone());
+                        changed.push(chess_id.clone());
+                        continue;
+                    }
+                    Some(previous) if previous == default => continue,
+                    Some(_) => {}
+                }
+            }
+        }
         let slot = fixed_slot(
             package,
             data,
@@ -820,6 +869,28 @@ pub fn sync(
     act_id: &str,
     version: &str,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
+    sync_inner(state, package, data, act_id, version, None)
+}
+
+pub(super) fn sync_account(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &Arc<AutoChessData>,
+    act_id: &str,
+    version: &str,
+) -> Result<(Vec<String>, Vec<String>), RuleError> {
+    let defaults = default_squad(package, data, act_id, version);
+    sync_inner(state, package, data, act_id, version, defaults.as_ref().map(|d| &d.slots))
+}
+
+fn sync_inner(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    act_id: &str,
+    version: &str,
+    defaults: Option<&Squad>,
+) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let (season, mut squad) = context(state, data, act_id, version)?;
     // 固定棋位按目录查找干员，自选棋位按已保存的选择查找。
     let rows = season.get("charShopChessDatas").and_then(Value::as_object);
@@ -828,7 +899,7 @@ pub fn sync(
         .filter_map(|row| row.get("charId")?.as_str())
         .collect();
     let owned = select_roster(state, |id| candidates.contains(id))?;
-    let changes = refresh(package, data, season, &mut squad, &owned)?;
+    let changes = refresh(package, data, season, &mut squad, &owned, defaults)?;
     // refresh 只在这两组槽位变化时改写阵容。空阵容仍需在首次同步时建档。
     if squad.is_empty() || !changes.0.is_empty() || !changes.1.is_empty() {
         state.set_value(
@@ -891,7 +962,7 @@ pub fn execute(
 ) -> Result<Value, RuleError> {
     let (season, mut squad) = context(state, data, act_id, version)?;
     let owned = roster(state)?;
-    refresh(package, data, season, &mut squad, &owned)?;
+    refresh(package, data, season, &mut squad, &owned, None)?;
     let rows = season
         .get("charShopChessDatas")
         .and_then(Value::as_object)

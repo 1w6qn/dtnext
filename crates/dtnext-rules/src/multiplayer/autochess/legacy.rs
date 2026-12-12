@@ -579,6 +579,8 @@ pub(super) struct MissionFacts<'a> {
     pub active_bonds: &'a [(&'a str, i64)],
 }
 
+struct RegulationMissions(Vec<MissionDef>);
+
 pub(super) fn update_missions(
     state: &mut PlayerState,
     package: &Package,
@@ -586,10 +588,15 @@ pub(super) fn update_missions(
     now: i64,
     facts: Option<MissionFacts<'_>>,
 ) -> Result<(), RuleError> {
-    let Some((_, missions)) = activity_missions(package, activity) else {
-        return Ok(());
+    let load = || activity_missions(package, activity).map(|(_, rows)| rows).unwrap_or_default();
+    let cached;
+    let missions = if activity == super::data::ACTIVITY_ID {
+        cached = package.cached_projection(|| RegulationMissions(load()));
+        &cached.0
+    } else {
+        &load()
     };
-    for mission in &missions {
+    for mission in missions {
         let Some(target) = mission_target(mission, activity) else {
             continue;
         };
