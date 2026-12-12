@@ -4,6 +4,8 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
+use std::sync::Arc;
+pub use crate::rlv2::blackstream::progress::CheckedBlackstream;
 
 use crate::ext::{ext_get, ext_set};
 use crate::medal_progress::{refresh_medals, MedalRefresh};
@@ -23,8 +25,9 @@ pub struct SyncRefresh {
 
 pub fn refresh_sync(
     state: &mut PlayerState,
-    pkg: &Package,
+    pkg: &Arc<Package>,
     now: i64,
+    blackstream: &mut Option<Arc<CheckedBlackstream>>,
 ) -> Result<SyncRefresh, RuleError> {
     crate::progression::favor::reconcile_import(state, pkg)?;
     crate::char_rotation::initialize_preset(state, pkg)?;
@@ -38,7 +41,7 @@ pub fn refresh_sync(
             skipped: true,
         });
     }
-    crate::rlv2::blackstream::progress::sync(state, pkg, now)?;
+    crate::rlv2::blackstream::progress::sync_cached(state, pkg, now, blackstream)?;
     crate::rlv2::jiyuan::progress::sync(state, pkg, now)?;
     crate::rlv2::sarkaz::progress::sync(state, pkg, now)?;
     crate::rlv2::sami::progress::sync(state, pkg, now)?;

@@ -141,8 +141,10 @@ impl ShardWorker {
             if matches!(kind, AccountSync::Data { .. }) {
                 // 凭证区月度轮转仅在商店列表与购买端点执行。
                 dtnext_rules::credit_shop_refresh_daily(state, ts)?;
-                if let Some(package) = package {
-                    let medals = dtnext_rules::refresh_sync(state, package, ts)?.medals.finished_ids;
+                if let Some(package) = resources.package.as_ref() {
+                    let medals = dtnext_rules::refresh_sync(
+                        state, package, ts, &mut player.checked_blackstream,
+                    )?.medals.finished_ids;
                     if !medals.is_empty() {
                         messages.push(json!({"path":"medalFinish", "payload":{"idList":medals}}));
                     }
