@@ -175,7 +175,7 @@ pub const DEFAULT_SNAPSHOT_INTERVAL_MS: u64 = 60_000;
 pub enum PlayerSeed {
     /// 无存档时使用的最小状态。
     Minimal,
-    /// 存档 JSON 模板（user 全量对象）；每个玩家解析一次，保证互相独立。
+    /// 存档 JSON 模板（user 全量对象），只共享不可变字节。
     Json(Arc<Vec<u8>>),
 }
 

@@ -35,6 +35,52 @@ pub(super) type PendingState = AppliedState<ChangedPartitions, EncodedSnapshot>;
 /// 只接受已解码的快照，避免把未校验的导入字节直接拼入收据。
 pub(super) struct EncodedSnapshot(Arc<Vec<u8>>);
 
+pub(super) struct SeedTemplate {
+    snapshot: EncodedSnapshot,
+    uid_range: std::ops::Range<usize>,
+    seed_uid: Option<String>,
+}
+
+impl SeedTemplate {
+    pub(super) fn new(snapshot: &EncodedSnapshot, seed_uid: Option<String>) -> Result<Option<Self>> {
+        const MAX_TEMPLATE_BYTES: usize = 16 * 1024 * 1024;
+        if snapshot.0.len() > MAX_TEMPLATE_BYTES {
+            return Ok(None);
+        }
+        #[derive(Deserialize)]
+        struct Root<'a> {
+            #[serde(borrow)]
+            status: Status<'a>,
+        }
+        #[derive(Deserialize)]
+        struct Status<'a> {
+            #[serde(borrow)]
+            uid: &'a serde_json::value::RawValue,
+        }
+        // 借用完整 JSON 字符串的区间，避免同名字段、重复值或转义影响定位。
+        let root: Root<'_> = serde_json::from_slice(&snapshot.0)?;
+        let raw = root.status.uid.get();
+        let start = raw.as_ptr() as usize - snapshot.0.as_ptr() as usize;
+        Ok(Some(Self {
+            snapshot: EncodedSnapshot(Arc::clone(&snapshot.0)),
+            uid_range: start..start + raw.len(),
+            seed_uid,
+        }))
+    }
+
+    pub(super) fn instantiate(&self, uid: &str) -> Result<Option<EncodedSnapshot>> {
+        if self.seed_uid.as_deref() == Some(uid) {
+            return Ok(None);
+        }
+        let bytes = &self.snapshot.0;
+        let mut out = Vec::with_capacity(bytes.len() - self.uid_range.len() + uid.len() + 2);
+        out.extend_from_slice(&bytes[..self.uid_range.start]);
+        serde_json::to_writer(&mut out, uid)?;
+        out.extend_from_slice(&bytes[self.uid_range.end..]);
+        Ok(Some(EncodedSnapshot(Arc::new(out))))
+    }
+}
+
 impl EncodedSnapshot {
     pub(super) fn new(snapshot: Value) -> Result<Self> {
         let parts = snapshot.as_object().context("applied WAL snapshot must be an object")?;
