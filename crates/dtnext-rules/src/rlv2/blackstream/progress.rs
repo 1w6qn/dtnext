@@ -172,19 +172,21 @@ pub(in crate::rlv2) fn has_clear(state: &mut PlayerState, mode: &str, ending: &s
 
 pub(in crate::rlv2) fn has_clear_since(state: &mut PlayerState, release: i64) -> bool {
     let outer = state.get(OUTER).unwrap_or(Value::Null);
-    completed_since(state, &outer, release)
+    completed_since(&ending_clears(state, &outer, "NORMAL"), release)
 }
 
-fn completed_since(state: &mut PlayerState, outer: &Value, release: i64) -> bool {
-    ending_clears(state, outer, "NORMAL")
+pub(super) fn completed_since(endings: &BTreeMap<String, EndingClear>, release: i64) -> bool {
+    endings
         .values()
         .any(|row| row.last >= release)
 }
 
-fn open_clear_bands(state: &mut PlayerState, outer: &mut Value, detail: &Record<'_>, now: i64) {
+fn open_clear_bands(
+    outer: &mut Value, detail: &Record<'_>, now: i64, endings: &BTreeMap<String, EndingClear>,
+) {
     let release =
         scrap::row(detail, "Enrolls", "rogue_6_enroll_1").and_then(|row| row.i64("EnrollTime"));
-    if release.is_some_and(|release| now >= release && completed_since(state, outer, release)) {
+    if release.is_some_and(|release| now >= release && completed_since(endings, release)) {
         for id in ["rogue_6_band_23", "rogue_6_band_24"] {
             if !unlocked_band(outer, id) {
                 outer["collect"]["band"][id] = json!({"state":1,"progress":null});
@@ -194,15 +196,13 @@ fn open_clear_bands(state: &mut PlayerState, outer: &mut Value, detail: &Record<
 }
 
 fn sync_grid_zone_ids(state: &mut PlayerState) -> Result<(), RuleError> {
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Ok(());
-    };
-    if current["game"]["theme"].as_str() != Some(THEME) {
+    if state.get_str(&["rlv2", "current", "game", "theme"]).as_deref() != Some(THEME) {
         return Ok(());
     }
     let path = ["rlv2", "current", "module", "gridZone", "zones"];
-    let zones = &current["module"]["gridZone"]["zones"];
-    for (index, zone) in current["map"]["zones"].as_object().into_iter().flatten() {
+    let zones = state.get(&path).unwrap_or(Value::Null);
+    let map = state.get(&["rlv2", "current", "map", "zones"]).unwrap_or(Value::Null);
+    for (index, zone) in map.as_object().into_iter().flatten() {
         let Some(id) = zone["id"].as_str() else { continue };
         let old = format!("zone_{index}");
         if id != old {
@@ -240,7 +240,8 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
     let Some(mut outer) = state.get(OUTER) else {
         return Ok(());
     };
-    let before = outer["collect"].clone();
+    let grades = outer["collect"]["modeGrade"].clone();
+    let bands = outer["collect"]["band"].clone();
     if super::opening::practitioner_unlocked(state, &outer) {
         super::opening::unlock_practitioner(&mut outer);
     }
@@ -250,14 +251,18 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
         outer["collect"]["band"]["rogue_6_band_22"] = json!({"state":1,"progress":null});
     }
     sync_grades(&mut outer, &detail, now);
-    open_clear_bands(state, &mut outer, &detail, now);
-    if outer["collect"] != before {
+    let endings = ending_clears(state, &outer, "NORMAL");
+    open_clear_bands(&mut outer, &detail, now, &endings);
+    if outer["collect"]["modeGrade"] != grades || outer["collect"]["band"] != bands {
         state.set_value(
             &["rlv2", "outer", THEME, "collect"],
-            outer["collect"].take(),
+            outer["collect"].clone(),
         )?;
     }
-    super::super::blackstream_relic_archive::sync(state, pkg, now)
+    if let Some(archive) = super::relic_archive::Archive::load(pkg, now) {
+        archive.sync_outer(state, &outer, &endings, now)?;
+    }
+    Ok(())
 }
 
 fn unlock_professions(pkg: &Package, outer: &mut Value, current: &Value) {
@@ -402,7 +407,8 @@ pub(crate) fn settle(
         rows.drain(..excess);
     }
     sync_grades(outer, &detail, now);
-    open_clear_bands(state, outer, &detail, now);
+    let endings = ending_clears(state, outer, "NORMAL");
+    open_clear_bands(outer, &detail, now, &endings);
     Ok(())
 }
 

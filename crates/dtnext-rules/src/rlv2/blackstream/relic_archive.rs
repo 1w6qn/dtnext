@@ -1,5 +1,6 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
 use dtnext_data::record::key_values;
+use super::progress::{self, EndingClear};
 use super::super::{RLV2_DETAILS, RLV2_TABLE, scrap};
 use crate::RuleError;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
@@ -23,27 +24,49 @@ fn enroll_time(detail: Record<'_>, id: &str) -> Option<i64> {
     scrap::row(&detail, "Enrolls", id)?.i64("EnrollTime")
 }
 
-struct Archive<'a> {
+struct RelicRule {
+    id: String,
+    start: i64,
+    unconditional: bool,
+}
+
+pub(super) struct Archive<'a> {
+    pkg: &'a Package,
     detail: Record<'a>,
     entries: Record<'a>,
 }
 
 impl<'a> Archive<'a> {
-    fn load(pkg: &'a Package, now: i64) -> Option<Self> {
+    pub(super) fn load(pkg: &'a Package, now: i64) -> Option<Self> {
         let start = pkg.record(RLV2_TABLE, "Topics", THEME)?.i64("StartTime")?;
         if now < start {
             return None;
         }
         let detail = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME)?;
         let entries = detail.table("ArchiveComp")?.table("Relic")?;
-        Some(Self { detail, entries })
+        Some(Self { pkg, detail, entries })
     }
 
-    fn released(&self, entry: Record<'a>, now: i64) -> bool {
-        entry
-            .str("EnrollId")
-            .filter(|id| !id.is_empty())
-            .is_none_or(|id| enroll_time(self.detail, id).is_some_and(|time| now >= time))
+    fn start(&self, entry: Record<'a>) -> Option<i64> {
+        match entry.str("EnrollId").filter(|id| !id.is_empty()) {
+            Some(id) => enroll_time(self.detail, id),
+            None => Some(i64::MIN),
+        }
+    }
+
+    fn rules(&self) -> std::sync::Arc<Vec<RelicRule>> {
+        self.pkg.cached_projection(|| {
+            let items: BTreeMap<_, _> = key_values(self.detail.list("Items")).collect();
+            key_values(self.entries.list("Relic")).filter_map(|(id, entry)| {
+                Some(RelicRule {
+                    id: id.to_owned(),
+                    start: self.start(entry)?,
+                    unconditional: items.get(id).is_some_and(|item| {
+                        item.str("UnlockCondDesc").is_none_or(|desc| desc.trim().is_empty())
+                    }),
+                })
+            }).collect()
+        })
     }
 
     fn variants(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
@@ -69,53 +92,62 @@ impl<'a> Archive<'a> {
             })
     }
 
+    pub(super) fn sync_outer(
+        &self, state: &mut PlayerState, outer: &Value, endings: &BTreeMap<String, EndingClear>, now: i64,
+    ) -> Result<(), RuleError> {
+        let totals = Totals::read(state);
+        let facts = Facts::from_saved(self, outer, &totals, endings, now);
+        if let Some(projection) = self.project(&facts, &Value::Null, now, None) {
+            state.set_value(RELICS, Value::Object(projection))?;
+        }
+        Ok(())
+    }
+
     fn project(
         &self,
-        outer: &Value,
         facts: &Facts<'_>,
         seen: &Value,
         now: i64,
-    ) -> (Map<String, Value>, BTreeSet<String>) {
-        let previous = &outer["collect"]["relic"];
-        let mut projection = previous.as_object().cloned().unwrap_or_default();
-        let mut open = BTreeSet::new();
-        let items: BTreeMap<_, _> = key_values(self.detail.list("Items")).collect();
-        for (id, entry) in key_values(self.entries.list("Relic")) {
-            if !self.released(entry, now) {
+        mut open: Option<&mut BTreeSet<String>>,
+    ) -> Option<Map<String, Value>> {
+        let previous = &facts.outer["collect"]["relic"];
+        let mut projection = (!previous.is_object()).then(Map::new);
+        for rule in self.rules().iter() {
+            if now < rule.start {
                 continue;
             }
+            let id = rule.id.as_str();
             let old = &previous[id];
             let status = old["state"].as_i64().unwrap_or(LOCKED);
             let next = if count(seen, id) > 0 && status != ATTAINED {
-                json!({"state": ATTAINED, "progress": null})
+                Some(json!({"state": ATTAINED, "progress": null}))
             } else if matches!(status, UNATTAINED | ATTAINED) {
-                old.clone()
-            } else if items.get(id).is_some_and(|item| {
-                item.str("UnlockCondDesc")
-                    .is_none_or(|desc| desc.trim().is_empty())
-            }) {
-                json!({"state": UNATTAINED, "progress": null})
+                None
+            } else if rule.unconditional {
+                Some(json!({"state": UNATTAINED, "progress": null}))
             } else if let Some((value, target)) = facts.condition(id) {
                 let value = value.max(count(&old["progress"], 0)).min(target);
-                if value == target {
+                Some(if value == target {
                     json!({"state": UNATTAINED, "progress": null})
                 } else {
                     json!({"state": LOCKED, "progress": [value, target]})
-                }
+                })
             } else if status == LOCKED && old["progress"].is_array() {
-                old.clone()
+                None
             } else {
-                json!({"state": LOCKED, "progress": [0, 1]})
+                Some(json!({"state": LOCKED, "progress": [0, 1]}))
             };
-            if next["state"]
-                .as_i64()
-                .is_some_and(|state| state >= UNATTAINED)
-            {
-                open.insert(id.to_owned());
+            if let Some(open) = open.as_deref_mut() {
+                if next.as_ref().unwrap_or(old)["state"].as_i64().is_some_and(|s| s >= UNATTAINED) {
+                    open.insert(id.to_owned());
+                }
+            } else if let Some(next) = next.filter(|next| next != old) {
+                // 首个变更才复制原编目，保留未知条目和尚未开放的记录。
+                projection.get_or_insert_with(|| previous.as_object().cloned().unwrap_or_default())
+                    .insert(id.to_owned(), next);
             }
-            projection.insert(id.to_owned(), next);
         }
-        (projection, open)
+        projection
     }
 }
 
@@ -124,24 +156,24 @@ impl<'a> Archive<'a> {
 struct Facts<'a> {
     outer: &'a Value,
     totals: &'a Totals,
-    endings: BTreeMap<String, super::super::blackstream_progress::EndingClear>,
+    endings: &'a BTreeMap<String, EndingClear>,
     clear_after_expansion: bool,
 }
 
 impl<'a> Facts<'a> {
-    fn read(
-        state: &mut PlayerState,
+    fn from_saved(
         archive: &Archive<'_>,
         outer: &'a Value,
         totals: &'a Totals,
+        endings: &'a BTreeMap<String, EndingClear>,
         now: i64,
     ) -> Self {
         Self {
             outer,
             totals,
-            endings: super::super::blackstream_progress::ending_clears(state, outer, "NORMAL"),
+            endings,
             clear_after_expansion: enroll_time(archive.detail, EXPANSION).is_some_and(|time| {
-                now >= time && super::super::blackstream_progress::has_clear_since(state, time)
+                now >= time && progress::completed_since(endings, time)
             }),
         }
     }
@@ -328,7 +360,7 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
     let Some(archive) = Archive::load(pkg, now) else {
         return Ok(());
     };
-    if state.get(OUTER).is_none_or(|outer| !outer.is_object()) {
+    if state.object_len(OUTER).is_none() {
         let Some(init) = super::super::find_init_row(&archive.detail, "NORMAL", 0, None) else {
             return Ok(());
         };
@@ -337,14 +369,8 @@ pub(in crate::rlv2) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) ->
     let Some(outer) = state.get(OUTER) else {
         return Ok(());
     };
-    let totals = Totals::read(state);
-    let facts = Facts::read(state, &archive, &outer, &totals, now);
-    let (projection, _) = archive.project(&outer, &facts, &Value::Null, now);
-    let before = outer.pointer("/collect/relic").and_then(Value::as_object);
-    if before != Some(&projection) {
-        state.set_value(RELICS, Value::Object(projection))?;
-    }
-    Ok(())
+    let endings = progress::ending_clears(state, &outer, "NORMAL");
+    archive.sync_outer(state, &outer, &endings, now)
 }
 
 /// 开局固化；返回基础 id 及共享资格的形态 id，不写档，也不挑选难度形态。
@@ -358,8 +384,10 @@ pub(in crate::rlv2) fn unlock_snapshot(
     };
     let outer = state.get(OUTER).unwrap_or(Value::Null);
     let totals = Totals::read(state);
-    let facts = Facts::read(state, &archive, &outer, &totals, now);
-    let (_, mut open) = archive.project(&outer, &facts, &Value::Null, now);
+    let endings = progress::ending_clears(state, &outer, "NORMAL");
+    let facts = Facts::from_saved(&archive, &outer, &totals, &endings, now);
+    let mut open = BTreeSet::new();
+    archive.project(&facts, &Value::Null, now, Some(&mut open));
     for (id, base) in archive.variants() {
         if open.contains(base) {
             open.insert(id.to_owned());
@@ -389,7 +417,7 @@ pub(in crate::rlv2) fn mark_attained(
     let Some(entry) = scrap::row(&archive.entries, "Relic", base) else {
         return Ok(());
     };
-    if !archive.released(entry, now) {
+    if archive.start(entry).is_none_or(|start| now < start) {
         return Ok(());
     }
     ext_set_i64(state, &[SEEN, &[base]].concat(), 1)?;
@@ -423,10 +451,21 @@ pub(crate) fn settle(
     let run = ext_get(state, &["rlv2", "run"]).unwrap_or(Value::Null);
     let mut totals = Totals::read(state);
     totals.add_run(&run, current, brief, record, success);
-    let facts = Facts::read(state, &archive, outer, &totals, now);
-    let (projection, _) = archive.project(outer, &facts, &run["relicsSeen"], now);
+    let endings = progress::ending_clears(state, outer, "NORMAL");
+    // 局末 outer 是候选态，扩展开放后的通关资格仍取已提交的记录。
+    let facts = Facts {
+        outer,
+        totals: &totals,
+        endings: &endings,
+        clear_after_expansion: enroll_time(archive.detail, EXPANSION).is_some_and(|time| {
+            now >= time && progress::has_clear_since(state, time)
+        }),
+    };
+    let projection = archive.project(&facts, &run["relicsSeen"], now, None);
     ext_set(state, TOTALS, json!(totals))?;
-    outer["collect"]["relic"] = Value::Object(projection);
+    if let Some(projection) = projection {
+        outer["collect"]["relic"] = Value::Object(projection);
+    }
     Ok(())
 }
 
