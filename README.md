@@ -33,7 +33,9 @@ cargo run -p dtnext-bin -- --config config/dtnext.toml --package "data/pkg/<cont
 
 ## Windows 桌面与 PC 客户端
 
-Windows 日常使用只需双击仓库根目录的 [start-gui.vbs](start-gui.vbs)，在「开始游戏」选择本机私服或官服。侧栏可进入历史活动、管理存档或打开玩法与诊断工具。首次构建和客户端接入见[从游戏外启动](docs/client-service-2026-11-16.md#从游戏外启动)。
+使用[Windows 独立桌面包](docs/operations/github-release.md#windows-桌面版)时，整体解压后双击 `start-gui.vbs`，再导入已有资源发布。
+
+从源码运行时双击仓库根目录的 [start-gui.vbs](start-gui.vbs)，在「开始游戏」选择本机私服或官服。侧栏可进入历史活动、管理存档或打开玩法与诊断工具。首次构建和客户端接入见[从游戏外启动](docs/client-service-2026-11-16.md#从游戏外启动)。
 
 ## 代码导航
 

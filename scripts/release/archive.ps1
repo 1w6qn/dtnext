@@ -1,0 +1,77 @@
+#requires -Version 7.0
+
+function Get-ReleaseLabel([string]$Commit) {
+    if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_REF_TYPE -ceq 'tag') {
+        if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+            throw 'Release tags must be stable vMAJOR.MINOR.PATCH.'
+        }
+        return $env:GITHUB_REF_NAME
+    }
+    "git-$($Commit.Substring(0,12))"
+}
+
+function Read-ReleasePackage([string]$Directory, [string]$Platform, [string]$Label, [string]$Commit) {
+    $extension = if ($Platform.StartsWith('windows-')) { '.zip' } else { '.tar.gz' }
+    $name = "dtnext-$Label-$Platform$extension"
+    $archive = [IO.Path]::GetFullPath((Join-Path $Directory $name))
+    $checksum = (Get-Content -LiteralPath "$archive.sha256" -Raw).Trim()
+    $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($checksum -cne "$actual  $name") { throw "SHA-256 mismatch: $name" }
+    if ($extension -eq '.zip') {
+        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            $entries = @($zip.Entries | Where-Object FullName -CIn @('build-manifest.json','./build-manifest.json'))
+            if ($entries.Count -ne 1 -or $entries[0].Length -gt 1MB) { throw "Archive has no unique build manifest: $name" }
+            $reader = [IO.StreamReader]::new($entries[0].Open())
+            try { $info = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $zip.Dispose() }
+    } else {
+        $info = (tar -xOf $archive './build-manifest.json') -join [Environment]::NewLine
+        if ($LASTEXITCODE -ne 0 -or $info.Length -gt 1MB) { throw "Archive has no valid build manifest: $name" }
+    }
+    $manifest = $info | ConvertFrom-Json -AsHashtable
+    if ($manifest['schema'] -ne 1 -or $manifest['release'] -cne $Label -or $manifest['commit'] -cne $Commit -or
+        $manifest['dirty'] -ne $false -or $manifest['platform'] -cne $Platform) {
+        throw "Build provenance mismatch: $name"
+    }
+    [pscustomobject]@{ Archive=$archive; Sha256=$actual; Checksum=$checksum; Manifest=$manifest }
+}
+
+function Write-ReleasePackage([System.Collections.IDictionary]$Manifest, [scriptblock]$StageFiles) {
+    $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $archiveBase = "dtnext-$($Manifest.release)-$($Manifest.platform)"
+    $windows = $Manifest.platform.StartsWith('windows-')
+    $extension = if ($windows) { '.zip' } else { '.tar.gz' }
+    $out = Join-Path $root 'target/release-out'
+    $archive = Join-Path $out ($archiveBase + $extension)
+    $tempArchive = Join-Path $out ($archiveBase + '-' + [Guid]::NewGuid().ToString('N') + $extension)
+    # Each writer gets an empty tree. Never collect the contents of a local runtime directory.
+    $stage = Join-Path $root ('target/release-staging/' + [Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($out)
+    [void][IO.Directory]::CreateDirectory($stage)
+    try {
+        & $StageFiles $stage
+        $Manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage 'build-manifest.json') -Encoding utf8
+        $sha = foreach ($file in [IO.Directory]::EnumerateFiles($stage, '*', [IO.SearchOption]::AllDirectories)) {
+            $relative = [IO.Path]::GetRelativePath($stage, $file).Replace('\','/')
+            "$((Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant())  $relative"
+        }
+        [IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS.txt'), (($sha | Sort-Object) -join "`n") + "`n")
+        if ($windows) {
+            [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempArchive)
+        } else {
+            tar --format=ustar -C $stage -czf $tempArchive .
+            if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed.' }
+        }
+        [IO.File]::Move($tempArchive,$archive,$true)
+        $checksum = (Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$archive.sha256","$checksum  $([IO.Path]::GetFileName($archive))`n")
+        Write-Output $archive
+    } finally {
+        $item = Get-Item -LiteralPath $stage -ErrorAction SilentlyContinue
+        if ($item -and $item.FullName -eq [IO.Path]::GetFullPath($stage) -and -not $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $stage -Recurse -Force
+        }
+        if (Test-Path -LiteralPath $tempArchive -PathType Leaf) { Remove-Item -LiteralPath $tempArchive -Force }
+    }
+}
