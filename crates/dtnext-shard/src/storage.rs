@@ -11,9 +11,8 @@ use dtnext_config::ShardDatabase;
 use dtnext_store::PlayerStore as PlayerDb;
 
 use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
-use serde_json::Value;
 
-use crate::partition_wal::{self, AppliedState, OP_APPLIED};
+use crate::partition_wal::{self, EncodedSnapshot, PendingState, OP_APPLIED};
 use crate::persist;
 use crate::{replay, PlayerSeed, PlayerWorker, ShardWorker};
 
@@ -191,7 +190,7 @@ impl ShardStore {
         partitions: ChangedPartitions,
         durability: AppendDurability,
     ) -> Result<()> {
-        self.append_applied(ts, uid, op, AppliedState::Partitions { partitions }, durability)?;
+        self.append_applied(ts, uid, op, PendingState::Partitions { partitions }, durability)?;
         Ok(())
     }
 
@@ -200,7 +199,7 @@ impl ShardStore {
         ts: i64,
         uid: &str,
         op: u16,
-        state: AppliedState<ChangedPartitions>,
+        state: PendingState,
         durability: AppendDurability,
     ) -> Result<&[u8]> {
         if self.wal_failed {
@@ -226,6 +225,7 @@ impl ShardStore {
         resident: bool,
     ) -> Result<()> {
         let snapshot = dtnext_json::from_slice(&payload).context("invalid imported snapshot")?;
+        let snapshot = EncodedSnapshot::new(snapshot)?;
         self.append_snapshot(uid, persist::OP_SAVE_IMPORT, snapshot, resident, AppendDurability::Sync)
     }
 
@@ -233,12 +233,12 @@ impl ShardStore {
         &mut self,
         uid: &str,
         op: u16,
-        snapshot: Value,
+        snapshot: EncodedSnapshot,
         resident: bool,
         durability: AppendDurability,
     ) -> Result<()> {
         let seq = self.next_seq;
-        let payload = self.append_applied(0, uid, op, AppliedState::Snapshot { snapshot }, durability)?;
+        let payload = self.append_applied(0, uid, op, PendingState::Snapshot { snapshot }, durability)?;
         if resident {
             self.full_save.insert(uid.to_owned());
         } else {
@@ -523,7 +523,8 @@ impl ShardStore {
                 let snapshot = dtnext_rules::save_repair::initial_snapshot(
                     &mut initial, context.initial_package(), uid,
                 )?;
-                let state = replay::snapshot_state(&snapshot)?;
+                let snapshot = EncodedSnapshot::new(snapshot)?;
+                let state = snapshot.player()?;
                 // 物化完成前保留首帧，后续步骤失败时不得从种子重新初始化。
                 self.append_snapshot(uid, persist::OP_GACHA_FRESH_ORIGIN, snapshot, false, AppendDurability::Flush)?;
                 self.full_save.insert(uid.to_owned());

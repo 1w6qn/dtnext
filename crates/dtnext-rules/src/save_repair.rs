@@ -315,9 +315,9 @@ fn repair_profile(profile: &mut Value) {
     }
 }
 
-fn changes(before: Option<&Value>, after: &Value, path: &str, out: &mut Map<String, Value>) {
+fn changes(before: Option<&Value>, after: &Value, path: &str, out: &mut Map<String, Value>) -> bool {
     if before == Some(after) {
-        return;
+        return false;
     }
     if let (Some(old), Some(new)) = (before.and_then(Value::as_object), after.as_object()) {
         for (key, value) in new {
@@ -342,6 +342,7 @@ fn changes(before: Option<&Value>, after: &Value, path: &str, out: &mut Map<Stri
             json!({"existed":before.is_some(),"value":before}),
         );
     }
+    true
 }
 
 fn repair_home(root: &mut Map<String, Value>, package: &Package) -> Result<()> {
@@ -544,9 +545,11 @@ fn plan(
     repair_completed_training(root);
     repair_replay_flags(root);
     let mut originals = Map::new();
-    for (key, value) in root.iter() {
-        changes(before.get(key), value, &format!("/{}", pointer_segment(key)), &mut originals);
-    }
+    // dnExt 还要接收修复备份，写完后才能判断是否需要提交。
+    root.retain(|key, value| {
+        changes(before.get(key), value, &format!("/{}", pointer_segment(key)), &mut originals)
+            || key == "dnExt"
+    });
     if originals.is_empty() {
         return Ok(RepairPlan {
             partitions: Map::new(),
@@ -583,7 +586,7 @@ fn plan(
         saved.entry(path).or_insert(before);
     }
     let mut partitions = std::mem::take(root);
-    partitions.retain(|key, value| before.get(key) != Some(value));
+    partitions.retain(|key, value| key != "dnExt" || before.get(key) != Some(value));
     Ok(RepairPlan { partitions, paths })
 }
 

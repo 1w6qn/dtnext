@@ -5,7 +5,6 @@ use anyhow::{Context as _, Result};
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use dtnext_store::wal::Record;
-use serde_json::Value;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -26,10 +25,6 @@ impl<'a> Context<'a> {
 pub(super) fn validate_record(record: &Record) -> Result<()> {
     partition_wal::decode(record)?.validate()?;
     Ok(())
-}
-
-pub(super) fn snapshot_state(snapshot: &Value) -> Result<PlayerState> {
-    PlayerState::from_save_shared(Arc::new(serde_json::to_vec(snapshot)?))
 }
 
 /// 整段回放独占候选态，任意一帧失败都丢弃它，无需为每条记录再复制一份。
@@ -62,7 +57,7 @@ fn apply(state: &mut Option<PlayerState>, record: &Record) -> Result<bool> {
         }
         AppliedState::Snapshot { ref snapshot } => {
             applied.validate()?;
-            *state = Some(snapshot_state(snapshot)?);
+            *state = Some(PlayerState::from_save_shared(Arc::new(serde_json::to_vec(snapshot)?))?);
             Ok(true)
         }
     }
