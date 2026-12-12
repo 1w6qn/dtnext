@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use super::skill_text::{first_signed_number, keyword_after, number_after, room_has_name};
 use crate::building_skills::{active_buffs_with_slot_selection, buff_group_key, ActiveBuff};
 
 use dtnext_data::Package;
@@ -910,60 +911,21 @@ pub fn prepare_fixed_orders(
     Ok(())
 }
 
-/// 取 `anchor` 之后第一个无符号整数（富文本标签内的数字也可）。
-fn number_after(text: &str, anchor: &str) -> Option<i64> {
-    let start = text.find(anchor)? + anchor.len();
-    let rest = &text[start..];
-    let first = rest.find(|ch: char| ch.is_ascii_digit())?;
-    let digits: String = rest[first..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse::<i64>().ok()
-}
-
 /// 从描述中解析订单上限的带符号增量（`订单上限+5` / `订单上限-6`）。
 fn direct_order_limit_points(description: &str) -> Option<i64> {
-    let anchor = description.find("订单上限")? + "订单上限".len();
-    let rest = &description[anchor..];
+    let (_, rest) = description.split_once("订单上限")?;
     let tag = rest
         .find("<@cc.vup>")
         .map(|p| (p, "<@cc.vup>"))
         .or_else(|| rest.find("<@cc.vdown>").map(|p| (p, "<@cc.vdown>")));
-    let raw = if let Some((start, tag)) = tag {
+    if let Some((start, tag)) = tag {
         let tail = &rest[start + tag.len()..];
-        let end = tail.find('<')?;
-        tail[..end].trim()
+        tail[..tail.find('<')?].trim().parse().ok()
     } else {
-        let start = rest.find(|c: char| c == '+' || c == '-' || c.is_ascii_digit())?;
-        let tail = &rest[start..];
-        let end = tail
-            .find(|c: char| !(c == '+' || c == '-' || c.is_ascii_digit()))
-            .unwrap_or(tail.len());
-        &tail[..end]
-    };
-    raw.parse::<i64>().ok()
+        first_signed_number(rest)
+    }
 }
 
-/// `当与某干员同站` 条件里的显示名。
-fn conditional_name(description: &str) -> Option<&str> {
-    let start = description.find("当与")? + "当与".len();
-    let rest = &description[start..];
-    let kw = rest.find("<@cc.kw>")? + "<@cc.kw>".len();
-    let tail = &rest[kw..];
-    let end = tail.find("</>")?;
-    let raw = &tail[..end];
-    Some(raw.rsplit('>').next().unwrap_or(raw))
-}
-
-fn room_has_name(package: &Package, room_chars: &[String], name: &str) -> bool {
-    room_chars.iter().any(|char_id| {
-        package
-            .record("character_table", "Characters", char_id)
-            .and_then(|record| record.str("Name"))
-            == Some(name)
-    })
-}
 
 /// 按当前贸易站排班重算订单上限：基础站级上限 + 技能增量，并写 `buff.limit` / `stockLimit`。
 ///
@@ -1034,25 +996,12 @@ pub(crate) fn apply_trade_limit_projection(
                     continue;
                 }
                 let mut value = if id.starts_with("trade_ord_limit&trade&lv") {
-                    let number = desc
-                        .find("每级")
-                        .and_then(|pos| {
-                            let tail = &desc[pos + "每级".len()..];
-                            let start = tail.find(|c: char| c.is_ascii_digit())?;
-                            tail[start..]
-                                .chars()
-                                .take_while(char::is_ascii_digit)
-                                .collect::<String>()
-                                .parse::<i64>()
-                                .ok()
-                        })
-                        .unwrap_or(0);
-                    number.saturating_mul(*level)
+                    number_after(desc, "每级").unwrap_or(0).saturating_mul(*level)
                 } else {
                     direct_order_limit_points(desc).unwrap_or(0)
                 };
                 if desc.contains("当与") {
-                    let matched = conditional_name(desc)
+                    let matched = keyword_after(desc, "当与")
                         .is_some_and(|name| room_has_name(package, &room_chars, name));
                     if !matched {
                         value = 0;
