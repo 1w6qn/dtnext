@@ -1,5 +1,6 @@
 //! 活动内容包的只读查询；期次选择和时间判定由调用方负责。
 
+use dtnext_data::record::key_values;
 use dtnext_data::{List, Package, Record};
 
 /// 仅用于原本同时核对活动类型名、索引键与行内 Id 的活动。
@@ -14,10 +15,6 @@ fn detail_list<'a>(package: &'a Package, field: &str) -> Option<List<'a>> {
         .root_record("activity_table", "clz_Torappu_ActivityTable")?
         .table("Activity")?
         .list(field)
-}
-
-fn key_values(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
-    list.into_iter().flat_map(List::records).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
 }
 
 /// 在第一个匹配的键停止；即使缺少 Value，也不改用后面同名的行。

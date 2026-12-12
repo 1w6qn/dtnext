@@ -27,17 +27,13 @@ pub(super) fn schedule(package: &Package, id: &str) -> Option<Schedule> {
     })
 }
 
-pub(super) fn records(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |index| list.table(index))
-}
-
 pub(super) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
     crate::activities::shared::tables::detail_entries(package, "TypeAct3d0Data")
         .find_map(|(key, row)| (key == id).then_some(row))
 }
 
 pub(super) fn milestones(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
-    row.list("MileStoneInfo").into_iter().flat_map(records)
+    row.list("MileStoneInfo").into_iter().flat_map(List::records)
 }
 
 pub(super) fn milestone_item<'a>(row: Record<'a>, faction: &str) -> Option<Record<'a>> {
@@ -49,7 +45,7 @@ pub(super) fn milestone_item<'a>(row: Record<'a>, faction: &str) -> Option<Recor
 }
 
 pub(super) fn boxes(row: Record<'_>) -> impl Iterator<Item = Record<'_>> {
-    row.list("GachaBoxInfo").into_iter().flat_map(records)
+    row.list("GachaBoxInfo").into_iter().flat_map(List::records)
 }
 
 pub(super) struct BoxConfig<'a> {
@@ -99,7 +95,7 @@ pub(super) fn box_config<'a>(
         .find_map(|(key, value)| (key == pool_id).then_some(value))
         .and_then(|pool| pool.list("PoolItemInfo"))
         .ok_or_else(invalid)?;
-    let goods = records(pool)
+    let goods = pool.records()
         .map(|good| {
             let id = good.str("GoodId").ok_or_else(invalid)?;
             let reward = match good.i64("GoodType").unwrap_or(0) {
@@ -153,7 +149,7 @@ pub(super) fn percentages(row: Record<'_>, pool: &str) -> BTreeMap<String, u64> 
         .find_map(|(key, entry)| (key == pool).then_some(entry))
         .and_then(|entry| entry.list("PercentDict"));
     if let Some(entries) = configured {
-        return records(entries)
+        return entries.records()
             .filter_map(|entry| {
                 Some((
                     entry.str("Key")?.to_owned(),
@@ -185,7 +181,7 @@ pub(super) fn replication(package: &Package, item_id: &str) -> Option<(i64, Rewa
     let rows = package
         .record("replicate_table", "Replications", RERUN)?
         .list("ReplicateList")?;
-    records(rows).find_map(|entry| {
+    rows.records().find_map(|entry| {
         let item = entry.table("Item")?;
         if item.str("Id") != Some(item_id) {
             return None;

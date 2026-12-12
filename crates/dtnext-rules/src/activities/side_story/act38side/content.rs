@@ -112,7 +112,7 @@ pub(super) fn activities(
     let list = root(package)
         .and_then(|root| root.table("Activity"))
         .and_then(|table| table.list("TypeAct38SideData"));
-    list.into_iter().flat_map(entries).filter_map(move |entry| {
+    list.into_iter().flat_map(List::records).filter_map(move |entry| {
         let id = entry.str("Key")?;
         let basic = package.record(TABLE, "BasicInfo", id)?;
         let start = basic.i64("StartTime")?;
@@ -140,10 +140,6 @@ pub(super) fn firework(package: &Package) -> Option<Record<'_>> {
     root(package)?.table("FireworkData")
 }
 
-pub(super) fn entries(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |i| list.table(i))
-}
-
 struct Plate {
     id: String,
     orientations: Vec<Mask>,
@@ -160,14 +156,14 @@ impl Plates {
             .and_then(|firework| firework.list("PlateData"))
             .ok_or_else(invalid)?;
         let mut all = Vec::new();
-        for entry in entries(rows) {
+        for entry in rows.records() {
             let row = entry.table("Value").ok_or_else(invalid)?;
             if row.bool("IsCraft").unwrap_or(false) {
                 continue;
             }
             let id = row.str("PlateId").ok_or_else(invalid)?;
             let contents = row.list("PlateContents").ok_or_else(invalid)?;
-            let orientations: Vec<_> = entries(contents)
+            let orientations: Vec<_> = contents.records()
                 .map(|entry| {
                     let cells = entry.list("PlateContent")?;
                     let mut mask = Mask::default();

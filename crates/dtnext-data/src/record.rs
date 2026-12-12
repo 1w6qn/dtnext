@@ -197,7 +197,7 @@ impl<'a> Record<'a> {
 
     /// 缺失列表视为空，跳过不能读取为表的条目。
     pub fn records(self, name: &str) -> impl Iterator<Item = Record<'a>> {
-        self.list(name).into_iter().flat_map(List::records)
+        rows(self.list(name))
     }
 
     /// 嵌套字典只取首个匹配键，即使该项缺少 Value。
@@ -338,6 +338,21 @@ pub struct List<'a> {
     kind: Kind,
     class: Option<&'a ClassDef>,
     schema: &'a Schema,
+}
+
+/// 可选列表按原序跳过不可读项。需要保留位置或拒绝坏行时应按下标读取。
+pub fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
+    list.into_iter().flat_map(List::records)
+}
+
+pub fn strings(list: Option<List<'_>>) -> impl Iterator<Item = &str> {
+    list.into_iter()
+        .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index)))
+}
+
+/// 只遍历键和值均可读的行，保留重复键。
+pub fn key_values(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
+    rows(list).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
 }
 
 impl<'a> List<'a> {

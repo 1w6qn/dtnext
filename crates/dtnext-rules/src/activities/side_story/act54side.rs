@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use dtnext_data::{List, Package, Record};
+use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
@@ -127,10 +127,6 @@ pub struct Update {
     pub push: Vec<Value>,
 }
 
-fn records(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |index| list.table(index))
-}
-
 pub fn compile(package: &Package) -> Option<Config> {
     let basic = package.record(TABLE, "BasicInfo", ID)?;
     let row = crate::activities::shared::tables::first_detail(package, "TypeAct54SideData", ID)?;
@@ -139,13 +135,13 @@ pub fn compile(package: &Package) -> Option<Config> {
     let drop_zone = package
         .record("stage_table", "Stages", entry)?
         .str("ZoneId")?;
-    let cards: BTreeMap<_, _> = records(row.list("Cards")?)
+    let cards: BTreeMap<_, _> = row.list("Cards")?.records()
         .map(|entry| {
             let card = entry.table("Value")?;
             Some((entry.str("Key")?.to_owned(), card.str("UnlockStageId")?.to_owned()))
         })
         .collect::<Option<_>>()?;
-    let spreads: BTreeMap<_, _> = records(row.list("Spreads")?)
+    let spreads: BTreeMap<_, _> = row.list("Spreads")?.records()
         .map(|entry| {
             let spread = entry.table("Value")?;
             let slots = spread.list("SpreadInfoList")?.len();

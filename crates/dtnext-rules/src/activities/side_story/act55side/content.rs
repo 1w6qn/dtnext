@@ -71,15 +71,8 @@ pub(super) fn window(row: Record<'_>) -> Option<(i64, i64)> {
     (start > 0 && start <= end).then_some((start, end))
 }
 
-fn rows(list: List<'_>) -> impl Iterator<Item = (&str, Record<'_>)> {
-    (0..list.len()).filter_map(move |index| {
-        let entry = list.table(index)?;
-        Some((entry.str("Key")?, entry.table("Value")?))
-    })
-}
-
 pub(super) fn trap_for_level(list: List<'_>, level: i64) -> Option<&str> {
-    rows(list)
+    dtnext_data::record::key_values(Some(list))
         .find(|(_, row)| row.i64("SortId") == Some(level))
         .map(|(id, _)| id)
 }
@@ -99,10 +92,10 @@ fn read_activity(
     let base = constants.i64("HandBasicScore")?;
     let positive = constants.i64("HandPositiveScore")?;
     let negative = constants.i64("HandNegativeScore")?;
-    let fixed: BTreeMap<_, _> = rows(detail.list("FixedReportDataMap")?)
+    let fixed: BTreeMap<_, _> = dtnext_data::record::key_values(Some(detail.list("FixedReportDataMap")?))
         .map(|(id, row)| Some((id, row.str("FixedReportTag")?)))
         .collect::<Option<_>>()?;
-    let hand: BTreeMap<_, _> = rows(detail.list("HandReportDataMap")?)
+    let hand: BTreeMap<_, _> = dtnext_data::record::key_values(Some(detail.list("HandReportDataMap")?))
         .map(|(id, row)| {
             let positive = strings(row.list("HandReportPositiveTagList")?)?;
             let negative = strings(row.list("HandReportNegativeTagList")?)?;
@@ -110,7 +103,7 @@ fn read_activity(
         })
         .collect::<Option<_>>()?;
     let mut papers = Vec::new();
-    for (paper_id, row) in rows(detail.list("NewspaperDataMap")?) {
+    for (paper_id, row) in dtnext_data::record::key_values(Some(detail.list("NewspaperDataMap")?)) {
         let slots = usize::try_from(row.i64("InitEmptySlot")?).ok()?;
         let tags = strings(row.list("FixedReportIdList")?)?
             .into_iter()

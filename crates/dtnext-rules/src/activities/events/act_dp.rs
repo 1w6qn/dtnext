@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
-use dtnext_data::{List, Package, Record};
+use dtnext_data::record::rows;
+use dtnext_data::{Package, Record};
 use dtnext_state::{DungeonStageField, PlayerState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -78,11 +79,6 @@ pub struct Finish {
 pub struct Claim {
     pub milestones: Vec<String>,
     pub items: Vec<Value>,
-}
-
-fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
 }
 
 pub fn is_activity(package: &Package, id: &str) -> bool {

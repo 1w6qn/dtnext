@@ -1,3 +1,4 @@
+pub(super) use dtnext_data::record::{rows, strings};
 use dtnext_data::{List, Package, Record};
 
 use crate::grant::RewardBundle;
@@ -11,16 +12,6 @@ pub(super) struct Season<'a> {
     pub start: i64,
     pub end: i64,
     pub reward_end: i64,
-}
-
-pub(super) fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)))
-}
-
-pub(super) fn strings(list: Option<List<'_>>) -> impl Iterator<Item = &str> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.str(i)))
 }
 
 fn details(package: &Package) -> impl Iterator<Item = Record<'_>> {

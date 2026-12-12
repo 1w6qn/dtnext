@@ -64,7 +64,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlo
     {
         state.set_value(&["firework", "plate", "slots"], json!([]))?;
     }
-    for plate in content::entries(plates).filter_map(|entry| entry.table("Value")) {
+    for plate in plates.records().filter_map(|entry| entry.table("Value")) {
         if !plate.bool("IsCraft").unwrap_or(false) || !unlocked(state, plate) {
             continue;
         }
@@ -79,7 +79,7 @@ pub(super) fn refresh(state: &mut PlayerState, package: &Package) -> Result<Unlo
         }
     }
     let mut default_animal = None;
-    for animal in content::entries(animals).filter_map(|entry| entry.table("Value")) {
+    for animal in animals.records().filter_map(|entry| entry.table("Value")) {
         if !unlocked(state, animal) {
             continue;
         }
@@ -129,7 +129,7 @@ pub fn apply(
             let plates = definitions(config, "PlateData")?;
             let mut seen = HashSet::new();
             for slot in slots {
-                let valid = content::entries(plates)
+                let valid = plates.records()
                     .find(|row| row.str("Key") == Some(slot.id.as_str()))
                     .and_then(|entry| entry.table("Value"))
                     .filter(|row| row.bool("IsCraft").unwrap_or(false))
@@ -153,7 +153,7 @@ pub fn apply(
         }
         Action::ChangeAnimal(id) => {
             let animals = definitions(config, "AnimalData")?;
-            let available = content::entries(animals)
+            let available = animals.records()
                 .find(|row| row.str("Key") == Some(id))
                 .and_then(|entry| entry.table("Value"))
                 .is_some_and(|row| {

@@ -1,4 +1,5 @@
-use dtnext_data::{List, Package, Record};
+pub(super) use dtnext_data::record::{rows, key_values as entries};
+use dtnext_data::{Package, Record};
 
 use crate::battle::{
     resolve_stage_at, stage_conditions_satisfied, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
@@ -15,15 +16,6 @@ pub(super) struct Cup<'a> {
     pub end: i64,
     pub reward_end: i64,
     pub trap_domain: &'a str,
-}
-
-pub(super) fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
-pub(super) fn entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
-    rows(list).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
 }
 
 pub(super) fn is_activity(package: &Package, id: &str) -> bool {
