@@ -6,10 +6,10 @@
 //! 每日和每周任务以 `status.lastRefreshTs` 为锚，在本地 04:00 换期。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use dtnext_data::{Package, Record};
-use dtnext_state::PlayerState;
+use dtnext_state::{ObjectStamp, PlayerState};
 use serde_json::{json, Map, Value};
 
 use crate::reset::{game_day_key, game_week_key, weekday_from_game_day};
@@ -2584,12 +2584,44 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
     Ok(touched)
 }
 
-fn refresh_active(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
+pub(crate) struct CheckedMissions {
+    index: Weak<MissionRefreshIndex>,
+    missions: ObjectStamp,
+    groups: ObjectStamp,
+    stages: ObjectStamp,
+    active: Vec<Arc<MissionDef>>,
+}
+
+impl CheckedMissions {
+    fn capture(state: &mut PlayerState, index: &Arc<MissionRefreshIndex>) -> Option<Self> {
+        // MAIN 为空时，根组是否播种还取决于本次业务时间。
+        if state.object_len(&["mission", "missions", "MAIN"])? == 0 {
+            return None;
+        }
+        Some(Self {
+            index: Arc::downgrade(index),
+            missions: state.object_stamp(&["mission", "missions"])?,
+            groups: state.object_stamp(&["mission", "missionGroups"])?,
+            stages: state.object_stamp(&["dungeon", "stages"])?,
+            active: Vec::new(),
+        })
+    }
+
+    fn matches(&self, state: &mut PlayerState, index: &Arc<MissionRefreshIndex>) -> bool {
+        self.index.as_ptr() == Arc::as_ptr(index)
+            && state.object_stamp(&["mission", "missions"]).is_some_and(|s| self.missions.matches(&s))
+            && state.object_stamp(&["mission", "missionGroups"]).is_some_and(|s| self.groups.matches(&s))
+            && state.object_stamp(&["dungeon", "stages"]).is_some_and(|s| self.stages.matches(&s))
+    }
+}
+
+fn refresh_active(
+    state: &mut PlayerState, pkg: &Package, index: &MissionRefreshIndex, mut checked: Option<&mut CheckedMissions>,
+) -> Result<usize, RuleError> {
     let Some(buckets) = state.object_keys(&["mission", "missions"]) else {
         return Ok(0);
     };
     let mut touched = 0;
-    let index = mission_refresh_index(pkg);
     for bucket in buckets {
         for (_, meta) in index.candidates(state, &bucket, Some(MISSION_STATE_ACTIVE)) {
             if mainss::permanent_activity(pkg, &meta).is_some()
@@ -2599,6 +2631,9 @@ fn refresh_active(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleE
             }
             if refresh_mission(state, pkg, &meta)? {
                 touched += 1;
+            }
+            if let Some(check) = checked.as_deref_mut() {
+                check.active.push(meta);
             }
         }
     }
@@ -2657,20 +2692,33 @@ pub fn refresh_missions(
     now: i64,
 ) -> Result<usize, RuleError> {
     let owned = owned_special_operators(state, pkg);
-    refresh_with_operators(state, pkg, now, &owned)
+    refresh_with_operators(state, pkg, now, &owned, &mut None)
 }
 
 pub(crate) fn refresh_with_operators(
     state: &mut PlayerState, pkg: &Package, now: i64, owned: &HashSet<String>,
+    checked: &mut Option<Arc<CheckedMissions>>,
 ) -> Result<usize, RuleError> {
     let mut touched = reset_periodic(state, pkg, now, owned)?;
-    touched += repair_progress(state, pkg)?;
-    touched += repair_completed_groups(state, pkg)?;
-    touched += seed_initial_main(state, pkg, now)?;
-    // 组头索引已有缓存；每次刷新都复核，才能修复导入档或新满足的关卡/前置条件。
-    touched += sync_sub_missions(state, pkg)?;
-    touched += unlock_ready_missions(state, pkg)?;
-    touched += refresh_active(state, pkg)?;
+    let index = mission_refresh_index(pkg);
+    if let Some(last) = checked.as_ref().filter(|last| last.matches(state, &index)) {
+        // 仅复用任务选择和顺序。进度还会读取干员、基建、等级等实时状态。
+        for meta in &last.active {
+            touched += usize::from(refresh_mission(state, pkg, meta)?);
+        }
+    } else {
+        let before = touched;
+        let mut next = CheckedMissions::capture(state, &index);
+        touched += repair_progress(state, pkg)?;
+        touched += repair_completed_groups(state, pkg)?;
+        touched += seed_initial_main(state, pkg, now)?;
+        touched += sync_sub_missions(state, pkg)?;
+        touched += unlock_ready_missions(state, pkg)?;
+        // 补组标记可能写入但不增加 touched，必须同时核对对象标记。
+        next = next.filter(|check| touched == before && check.matches(state, &index));
+        touched += refresh_active(state, pkg, &index, next.as_mut())?;
+        *checked = next.filter(|check| check.matches(state, &index)).map(Arc::new);
+    }
     touched += guide_v3::refresh(state, pkg, now)?;
     Ok(touched)
 }
