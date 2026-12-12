@@ -2,15 +2,16 @@
 //! 仅由时间触发的变化最多延迟 [`GATE_TTL_SECS`] 秒。
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde_json::json;
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Weak};
 use crate::rlv2::blackstream::progress::CheckedBlackstream;
 use crate::rlv2::sarkaz::progress::CheckedSarkaz;
 
 use crate::ext::{ext_get, ext_set};
 use crate::medal_progress::{refresh_sync_medals, MedalRefresh, RosterMedals};
-use crate::mission::refresh_missions;
+use crate::mission;
 use crate::RuleError;
 
 const GATE_PATH: &[&str] = &["sync", "refreshGate"];
@@ -29,6 +30,45 @@ pub struct SyncCache {
     blackstream: Option<Arc<CheckedBlackstream>>,
     sarkaz: Option<Arc<CheckedSarkaz>>,
     roster: Option<Arc<RosterMedals>>,
+    missions: Option<Arc<RosterMissions>>,
+}
+
+struct RosterMissions {
+    package: Weak<Package>,
+    chars: ObjectStamp,
+    equipment: Option<PartitionStamp>,
+    operators: HashSet<String>,
+}
+
+impl SyncCache {
+    fn refresh_missions(
+        &mut self, state: &mut PlayerState, pkg: &Arc<Package>, now: i64,
+    ) -> Result<(), RuleError> {
+        let chars = state.object_stamp(&["troop", "chars"]);
+        let equipment = state.partition_stamp("equipment");
+        // 仅复用持有名单和模组任务已齐全的结论。周轮转、关卡门槛和任务前置仍逐次判断。
+        if let (Some(last), Some(chars)) = (&self.missions, &chars) {
+            let same_equipment = match (&last.equipment, &equipment) {
+                (Some(a), Some(b)) => a.matches(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same_equipment && last.chars.matches(chars) && last.package.as_ptr() == Arc::as_ptr(pkg) {
+                mission::refresh_with_operators(state, pkg, now, &last.operators)?;
+                return Ok(());
+            }
+        }
+        let operators = mission::owned_special_operators(state, pkg);
+        mission::refresh_with_operators(state, pkg, now, &operators)?;
+        let added = crate::equipment_mission::seed_owned_missions(state, pkg)?;
+        self.missions = chars.filter(|_| added == 0).map(|chars| Arc::new(RosterMissions {
+            package: Arc::downgrade(pkg),
+            chars,
+            equipment,
+            operators,
+        }));
+        Ok(())
+    }
 }
 
 pub fn refresh_sync(
@@ -53,8 +93,7 @@ pub fn refresh_sync(
     crate::rlv2::jiyuan::progress::sync(state, pkg, now)?;
     crate::rlv2::sarkaz::progress::sync(state, pkg, now, &mut cache.sarkaz)?;
     crate::rlv2::sami::progress::sync(state, pkg, now)?;
-    refresh_missions(state, pkg, now)?;
-    crate::equipment_mission::seed_owned_missions(state, pkg)?;
+    cache.refresh_missions(state, pkg, now)?;
     let medals = refresh_sync_medals(state, pkg, now, &mut cache.roster)?;
     // 必须取刷新后的版本号。写入门控自身还会使版本加一。
     let version = state.version() as i64;

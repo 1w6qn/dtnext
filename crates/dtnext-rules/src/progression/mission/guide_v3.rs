@@ -42,6 +42,7 @@ struct GuideData {
     groups: Vec<GuideGroup>,
     active: [Value; 2],
     locked: [Value; 2],
+    progress: [Vec<u8>; 2],
 }
 
 impl GuideData {
@@ -68,9 +69,14 @@ impl GuideData {
                 missions: members,
             });
         }
+        let active = [0, 1].map(|value| mission_node(MISSION_STATE_ACTIVE, 1, value));
+        let progress = active.each_ref().map(|node| {
+            serde_json::to_vec(&node["progress"]).expect("numeric guide progress")
+        });
         Self {
             groups,
-            active: [0, 1].map(|value| mission_node(MISSION_STATE_ACTIVE, 1, value)),
+            active,
+            progress,
             locked: [0, 1].map(|value| mission_node(MISSION_STATE_LOCKED, 1, value)),
         }
     }
@@ -279,20 +285,33 @@ pub(super) fn refresh(
         if group_open {
             touched += usize::from(state.set_i64(&["mission", "missionGroups", &group.id], 1)?);
         }
-        let nodes = if group_open {
-            &guide.active
+        let (phase, nodes) = if group_open {
+            (MISSION_STATE_ACTIVE, &guide.active)
         } else {
-            &guide.locked
+            (MISSION_STATE_LOCKED, &guide.locked)
         };
         let mut group_done = true;
         for mission in &group.missions {
             let path = state_path(BUCKET, &mission.id);
             let row = state.object_row(&path);
-            if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
+            let current = row.as_ref().and_then(|row| row.get_i64("state"));
+            if current == Some(MISSION_STATE_CLAIMED) {
                 continue;
             }
             group_done &= !mission.required;
-            let node = row.map(|row| row.to_value());
+            // 只跳过形状完全相同的节点。额外字段、旧进度格式仍按原值比较和修复。
+            let known = row.as_ref().and_then(|row| row.array_json("progress"))
+                .and_then(|raw| guide.progress.iter().position(|progress| progress == raw));
+            if let Some(value) = known.filter(|_| current == Some(phase)) {
+                if state.object_len(&path) == Some(2) {
+                    if value == 0 && group_open && completed(state, package, mission) {
+                        state.set_value(&path, nodes[1].clone())?;
+                        touched += 1;
+                    }
+                    continue;
+                }
+            }
+            let node = state.get(&path);
             let fulfilled = node
                 .as_ref()
                 .and_then(|node| node.pointer("/progress/0/value"))
