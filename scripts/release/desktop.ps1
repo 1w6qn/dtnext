@@ -55,7 +55,7 @@ Write-ReleasePackage $manifest {
 
     # Read public runtime files from the same commit, never from a user's working copy.
     $files = @(
-        'LICENSE', 'NOTICE.md', 'config/dtnext.toml', 'config/resources.toml'
+        'LICENSE', 'NOTICE.md', 'THIRD_PARTY.md', 'config/dtnext.toml', 'config/resources.toml'
         'tools/dtnext-gpui/vendor/proc-macro-error2/DTNEXT-PATCH.md'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-APACHE'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-MIT'

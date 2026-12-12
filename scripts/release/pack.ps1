@@ -65,7 +65,7 @@ Write-ReleasePackage $manifest {
         foreach ($key in $stamp.Keys) { $stampInfo[$key] = $stamp[$key] }
         $components.Add($stampInfo)
     }
-    foreach ($legal in @('LICENSE','NOTICE.md')) {
+    foreach ($legal in @('LICENSE','NOTICE.md','THIRD_PARTY.md')) {
         Copy-Item -LiteralPath (Join-Path $repo $legal) -Destination (Join-Path $stage $legal)
     }
 }
