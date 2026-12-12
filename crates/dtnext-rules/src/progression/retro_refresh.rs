@@ -149,10 +149,70 @@ fn stored_flag(value: Option<&Value>, label: &str) -> Result<Option<bool>, RuleE
         .transpose()
 }
 
+struct RetroActivities(Vec<Option<RetroActivity>>);
+
+struct RetroActivity {
+    id: String,
+    start: i64,
+    valid_kind: bool,
+    trail: Option<(i64, Vec<String>)>,
+}
+
+impl RetroActivities {
+    // 只投影内容包常量。开放时间和未知类型的报错时机仍由本次业务时钟决定。
+    fn load(pkg: &Package) -> Result<Self, RuleError> {
+        let mut ids = pkg.keys(RETRO_TABLE, ACT_LIST)
+            .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
+        ids.sort_unstable();
+        let mut activities = Vec::with_capacity(ids.len());
+        for id in ids {
+            if crate::mainss::is_permanent_block(pkg, &id) {
+                continue;
+            }
+            let Some(act) = pkg.record(RETRO_TABLE, ACT_LIST, &id) else {
+                // 保留清单顺序，前面的活动仍按原顺序先检查存档。
+                activities.push(None);
+                break;
+            };
+            let start = act.i64("StartTime").unwrap_or(0);
+            let kind = pkg.enum_name(RETRO_TYPE, act.i64("Type").unwrap_or(0));
+            let valid_kind = matches!(kind, Some("SIDESTORY" | "BRANCHLINE"));
+            let trail_start = act.i64("TrailStartTime").unwrap_or(-1);
+            let trail = if act.bool("HaveTrail") == Some(true) && trail_start >= 0 {
+                Self::trail(pkg, &id, trail_start)
+            } else {
+                None
+            };
+            activities.push(Some(RetroActivity { id, start, valid_kind, trail }));
+        }
+        Ok(Self(activities))
+    }
+
+    fn trail(pkg: &Package, id: &str, start: i64) -> Option<(i64, Vec<String>)> {
+        // 如 2026-10-29 包的“揭幕者们”已预告轨迹，但没有 RetroTrailList 条目。
+        // 缺表、空表或不完整的奖励清单均不播种，保留历史进度。
+        let trail = pkg.record(RETRO_TABLE, TRAIL_LIST, id)?;
+        let reward_start = trail.i64("TrailStartTime").unwrap_or(start);
+        let list = trail.list("TrailRewardList")?;
+        if reward_start < 0 || list.is_empty() {
+            return None;
+        }
+        let rewards = (0..list.len())
+            .map(|index| {
+                list.table(index)?
+                    .str("TrailRewardId")
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((start.max(reward_start), rewards))
+    }
+}
+
 struct Plan {
     retro: Map<String, Value>,
     extension: Map<String, Value>,
-    original_retro: Option<Value>,
+    retro_changed: bool,
     original_marker: Option<Value>,
     outcome: RetroRefresh,
     opened_blocks: Vec<String>,
@@ -161,14 +221,14 @@ struct Plan {
 
 impl Plan {
     fn changed(&self) -> bool {
-        self.original_retro.as_ref().and_then(Value::as_object) != Some(&self.retro)
+        self.retro_changed
             || self.original_marker.as_ref() != self.extension.get("retro")
     }
 
     fn commit(self, state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
         // 直接调用规则时也不允许第二次写入失败留下半个刷新。
         let mut prepared = state.fork();
-        if self.original_retro.as_ref().and_then(Value::as_object) != Some(&self.retro) {
+        if self.retro_changed {
             prepared.set_value(&["retro"], Value::Object(self.retro))?;
         }
         if self.original_marker.as_ref() != self.extension.get("retro") {
@@ -185,8 +245,7 @@ impl Plan {
 fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, RuleError> {
     let current_week = week(now)?;
     let constants = Constants::load(pkg)?;
-    let original_retro = partition(state, "retro")?;
-    let mut retro = object(original_retro.clone(), "retro")?;
+    let mut retro = object(partition(state, "retro")?, "retro")?;
     let mut extension = object(partition(state, "dnExt")?, "dnExt")?;
     // 本计划只修改 dnExt.retro，保留其他扩展的原值和顺序。
     let original_marker = extension.get_mut("retro").map(Value::take);
@@ -218,80 +277,60 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         ..RetroRefresh::default()
     };
     let mut opened_blocks = Vec::new();
-    let mut ids = pkg
-        .keys(RETRO_TABLE, ACT_LIST)
-        .ok_or_else(|| RuleError::internal("回溯内容缺少活动清单"))?;
-    ids.sort_unstable();
-    for id in ids {
-        if crate::mainss::is_permanent_block(pkg, &id) {
+    let mut retro_changed = coin.is_none()
+        || supplement.is_none()
+        || (outcome.weekly_reset && retro.get("supplement") != Some(&Value::Bool(false)))
+        || !retro.contains_key("block")
+        || !retro.contains_key("trail")
+        || !retro.contains_key("rewardPerm");
+    let activities = pkg.cached_projection(|| RetroActivities::load(pkg));
+    let RetroActivities(records) = activities.as_ref().as_ref().map_err(Clone::clone)?;
+    for activity in records {
+        let activity = activity.as_ref().ok_or_else(|| RuleError::internal("回溯活动记录损坏"))?;
+        if activity.start < 0 || activity.start > now {
             continue;
         }
-        let act = pkg
-            .record(RETRO_TABLE, ACT_LIST, &id)
-            .ok_or_else(|| RuleError::internal("回溯活动记录损坏"))?;
-        let start = act.i64("StartTime").unwrap_or(0);
-        if start < 0 || start > now {
-            continue;
-        }
-        let kind = pkg.enum_name(RETRO_TYPE, act.i64("Type").unwrap_or(0));
-        if !matches!(kind, Some("SIDESTORY" | "BRANCHLINE")) {
+        if !activity.valid_kind {
             return Err(RuleError::internal("回溯内容包含未知活动类型"));
         }
-        if !blocks.contains_key(&id) {
+        let id = &activity.id;
+        if !blocks.contains_key(id) {
             blocks.insert(id.clone(), json!({"locked": true, "open": false}));
             outcome.added_blocks += 1;
+            retro_changed = true;
         }
         if extension.get("act9d0")
             .and_then(|value| value.get("participated"))
-            .and_then(|value| value.get(&id))
+            .and_then(|value| value.get(id))
             .and_then(Value::as_bool) == Some(true)
         {
-            let mut block = object(blocks.get(&id).cloned(), "retro.block.<retroId>")?;
+            let block = blocks.get_mut(id).and_then(Value::as_object_mut)
+                .ok_or_else(|| RuleError::internal("回溯存档结构损坏：retro.block.<retroId>"))?;
             if stored_flag(block.get("open"), "retro.block.<retroId>.open")? != Some(true) {
                 block.insert("locked".into(), Value::Bool(false));
                 block.insert("open".into(), Value::Bool(true));
-                blocks.insert(id.clone(), Value::Object(block));
                 opened_blocks.push(id.clone());
+                retro_changed = true;
             }
         }
-        let trail_start = act.i64("TrailStartTime").unwrap_or(-1);
-        if act.bool("HaveTrail") != Some(true) || trail_start < 0 || trail_start > now {
-            continue;
-        }
-        // 活动清单可提前声明 HaveTrail/开放时间，而当前包尚未包含轨迹奖励表。
-        // 如 2026-10-29 包的“揭幕者们”声明 11-16 开放，但没有 RetroTrailList 条目。
-        // 业务时钟越过预告时间不能让全服同步/签到失败；只补当前包实际可用的轨迹。
-        let Some(trail) = pkg.record(RETRO_TABLE, TRAIL_LIST, &id) else {
+        let Some((start, reward_ids)) = &activity.trail else {
             continue;
         };
-        let reward_start = trail.i64("TrailStartTime").unwrap_or(trail_start);
-        if reward_start < 0 || reward_start > now {
+        if *start > now {
             continue;
         }
-        let Some(list) = trail.list("TrailRewardList") else {
-            continue;
-        };
-        // 先完整验证该轨迹，再补标记；空/不完整内容不创建半套轨迹或覆盖历史进度。
-        let reward_ids: Option<Vec<&str>> = (0..list.len())
-            .map(|index| {
-                list.table(index)
-                    .and_then(|entry| entry.str("TrailRewardId"))
-                    .filter(|id| !id.is_empty())
-            })
-            .collect();
-        let Some(reward_ids) = reward_ids.filter(|ids| !ids.is_empty()) else {
-            continue;
-        };
-        let existed = trails.contains_key(&id);
-        let mut rewards = object(trails.get_mut(&id).map(Value::take), "retro.trail.<retroId>")?;
-        for reward in reward_ids {
-            rewards
-                .entry(reward.to_string())
-                .or_insert(Value::Bool(false));
-        }
-        trails.insert(id, Value::Object(rewards));
-        if !existed {
+        if !trails.contains_key(id) {
+            trails.insert(id.clone(), Value::Object(Map::new()));
             outcome.added_trails += 1;
+            retro_changed = true;
+        }
+        let rewards = trails.get_mut(id).and_then(Value::as_object_mut)
+            .ok_or_else(|| RuleError::internal("回溯存档结构损坏：retro.trail.<retroId>"))?;
+        for reward in reward_ids {
+            if !rewards.contains_key(reward) {
+                rewards.insert(reward.clone(), Value::Bool(false));
+                retro_changed = true;
+            }
         }
     }
 
@@ -310,6 +349,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
         .or_insert_with(|| json!([]));
     for (key, archived) in [("lst", "legacyLst"), ("nst", "legacyNst")] {
         if let Some(value) = retro.remove(key) {
+            retro_changed = true;
             match marker.get(archived) {
                 Some(existing) if existing != &value => {
                     return Err(RuleError::internal("回溯历史扩展归档冲突"));
@@ -327,7 +367,7 @@ fn build_plan(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Plan, 
     let mut plan = Plan {
         retro,
         extension,
-        original_retro,
+        retro_changed,
         original_marker,
         outcome,
         opened_blocks,
@@ -375,6 +415,7 @@ pub fn claim_on_checkin(
         0
     };
     if granted > 0 {
+        plan.retro_changed = true;
         plan.retro
             .insert("coin".to_string(), Value::from(coin + granted));
         plan.retro.insert("supplement".to_string(), Value::Bool(true));

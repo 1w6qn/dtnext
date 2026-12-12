@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use dtnext_data::Package;
-use dtnext_state::PlayerState;
+use dtnext_state::{ObjectStamp, PlayerState};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -434,15 +434,84 @@ pub fn refresh_version(
     version_id: &str,
     now: i64,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
+    if refresh_season(state, package, data, activity_id, version_id, now)? {
+        chess_pool::sync(state, package, data, activity_id, version_id)
+    } else {
+        Ok((Vec::new(), Vec::new()))
+    }
+}
+
+struct CheckedSquad {
+    package: Weak<Package>,
+    data: Weak<AutoChessData>,
+    activity: String,
+    version: String,
+    chars: ObjectStamp,
+    squad: ObjectStamp,
+}
+
+/// 常驻和历史赛季可同时存在。只记住已完成且无需改写的棋池检查。
+#[derive(Clone, Default)]
+pub struct AccountSquads {
+    permanent: Option<Arc<CheckedSquad>>,
+    legacy: Option<Arc<CheckedSquad>>,
+}
+
+impl AccountSquads {
+    pub fn refresh(
+        &mut self,
+        state: &mut PlayerState,
+        package: &Arc<Package>,
+        data: &Arc<AutoChessData>,
+        activity: &str,
+        version: &str,
+        now: i64,
+    ) -> Result<(), RuleError> {
+        if !refresh_season(state, package, data, activity, version, now)? {
+            return Ok(());
+        }
+        let slot = if data.is_legacy() { &mut self.legacy } else { &mut self.permanent };
+        let inputs = state.object_stamp(&["troop", "chars"])
+            .zip(state.object_stamp(&state_path(activity, &["chessSquad"])));
+        if let (Some(last), Some((chars, squad))) = (slot.as_ref(), &inputs) {
+            if last.package.as_ptr() == Arc::as_ptr(package)
+                && last.data.as_ptr() == Arc::as_ptr(data)
+                && last.activity == activity && last.version == version
+                && last.chars.matches(chars) && last.squad.matches(squad)
+            {
+                return Ok(());
+            }
+        }
+        let (changed, diy) = chess_pool::sync(state, package, data, activity, version)?;
+        *slot = inputs.filter(|_| changed.is_empty() && diy.is_empty()).map(|(chars, squad)| {
+            Arc::new(CheckedSquad {
+                package: Arc::downgrade(package),
+                data: Arc::downgrade(data),
+                activity: activity.to_owned(),
+                version: version.to_owned(),
+                chars,
+                squad,
+            })
+        });
+        Ok(())
+    }
+}
+
+/// 按业务时间推进赛季，返回当前是否需要核对棋池。
+fn refresh_season(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    activity_id: &str,
+    version_id: &str,
+    now: i64,
+) -> Result<bool, RuleError> {
     let version = data.version(version_id).ok_or_else(|| RuleError::internal("missing AutoChess version"))?;
     let season = data.season(activity_id, version_id).ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
     if data.is_legacy() {
         legacy::refresh(state, season, activity_id, now)?;
         legacy::refresh_missions(state, package, activity_id, now)?;
-        if data.active_version(now) == Some((activity_id, version_id)) {
-            return chess_pool::sync(state, package, data, activity_id, version_id);
-        }
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(data.active_version(now) == Some((activity_id, version_id)));
     }
     let period = version.get("periodType").and_then(|value| {
         value.as_str().or_else(|| package.enum_name("enum__Torappu_AutoChessPeriodType", value.as_i64()?))
@@ -529,7 +598,7 @@ pub fn refresh_version(
     state.set_value(&["autochessPerm"], root)?;
     ensure_regulation_activity(state, activity_id)?;
     super::shop::sync_permanent_balance(state, data, now)?;
-    chess_pool::sync(state, package, data, activity_id, version_id)
+    Ok(true)
 }
 
 pub(super) fn mode_open(data: &AutoChessData, mode: &Value, entry: &Value, now: i64) -> bool {

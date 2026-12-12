@@ -173,12 +173,12 @@ impl ShardWorker {
         for data in catalogues.into_iter().flatten() {
             let version = if data.is_legacy() { data.reward_version(now) } else { data.active_version(now) };
             let Some((activity, version)) = version else { continue };
-            self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, package| {
-                let package = package.ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
+            self.commit_user_request_checked(uid, now, persist::OP_AUTOCHESS, |player, _| {
+                let package = player.package.as_ref().ok_or_else(|| ShardError::unavailable("卫戍协议内容包不可用"))?;
                 if data.is_legacy() && autochess::season::check_entry(&mut player.player, activity).is_err() {
                     return Self::tower_bytes(Vec::new());
                 }
-                autochess::season::refresh_version(&mut player.player, package, &data, activity, version, now)?;
+                player.account_squads.refresh(&mut player.player, package, &data, activity, version, now)?;
                 if let Some(rooms) = rooms.as_ref() {
                     rooms.sync_team(&mut player.player, uid, activity, now)?;
                 }
