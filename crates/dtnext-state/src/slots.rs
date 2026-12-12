@@ -42,14 +42,17 @@ pub(crate) struct Entry {
 #[derive(Clone)]
 pub(crate) struct Obj {
     entries: Vec<Entry>,
-    index: HashMap<Arc<str>, usize>,
+    // 候选态更新已有字段时，键的位置不变。只有增删字段才分离索引。
+    index: Option<Arc<HashMap<Arc<str>, usize>>>,
 }
 
 impl Obj {
+    const INDEX_THRESHOLD: usize = 8;
+
     pub(crate) fn empty() -> Self {
         Self {
             entries: Vec::new(),
-            index: HashMap::new(),
+            index: None,
         }
     }
 
@@ -57,7 +60,8 @@ impl Obj {
     pub(crate) fn from_json_map(map: &serde_json::Map<String, Value>) -> Self {
         let mut obj = Self {
             entries: Vec::with_capacity(map.len()),
-            index: HashMap::with_capacity(map.len()),
+            index: (map.len() >= Self::INDEX_THRESHOLD)
+                .then(|| Arc::new(HashMap::with_capacity(map.len()))),
         };
         for (key, value) in map {
             obj.append(Arc::from(key.as_str()), entry_head(key), Val::from_json(value));
@@ -67,15 +71,19 @@ impl Obj {
 
     // Deferred deletions compare only keys and object nesting, never old leaf values.
     pub(crate) fn deletion_shape(&self) -> Self {
-        let mut shape = Self::empty();
+        let mut entries = Vec::with_capacity(self.len());
         for entry in &self.entries {
             let value = match &entry.val {
                 Val::Obj(object) => Val::Obj(Arc::new(object.deletion_shape())),
                 _ => Val::Int(0),
             };
-            shape.append(entry.key.clone(), Arc::clone(&entry.head), value);
+            entries.push(Entry {
+                key: Arc::clone(&entry.key),
+                head: Arc::clone(&entry.head),
+                val: value,
+            });
         }
-        shape
+        Self { entries, index: self.index.clone() }
     }
 
     pub(crate) fn encode_deletion_shape(&self, out: &mut Vec<u8>) {
@@ -144,11 +152,17 @@ impl Obj {
             *i += 1;
             skip_ws(b, i);
             let val = Self::parse_value_at(b, i)?;
-            if let Some(&idx) = obj.index.get(&key) {
+            // 解析时索引尚未共享，一次查找同时处理重复键和新键。
+            let idx = if let Some(index) = &mut obj.index {
+                *Arc::make_mut(index).entry(Arc::clone(&key)).or_insert(obj.entries.len())
+            } else {
+                obj.position(&key).unwrap_or(obj.len())
+            };
+            if idx < obj.len() {
                 obj.entries[idx].val = val;
             } else {
                 let head = prefix.map(Arc::from).unwrap_or_else(|| entry_head(&key));
-                obj.append(key, head, val);
+                obj.push_entry(key, head, val);
             }
             skip_ws(b, i);
             match b.get(*i) {
@@ -192,8 +206,20 @@ impl Obj {
 
     /// 仅追加已确认不存在的键。
     fn append(&mut self, key: Arc<str>, head: Arc<[u8]>, val: Val) {
-        self.index.insert(key.clone(), self.entries.len());
+        if let Some(index) = &mut self.index {
+            Arc::make_mut(index).insert(key.clone(), self.entries.len());
+        }
+        self.push_entry(key, head, val);
+    }
+
+    fn push_entry(&mut self, key: Arc<str>, head: Arc<[u8]>, val: Val) {
         self.entries.push(Entry { key, head, val });
+        if self.index.is_none() && self.len() == Self::INDEX_THRESHOLD {
+            let index = self.entries.iter().enumerate()
+                .map(|(i, entry)| (Arc::clone(&entry.key), i))
+                .collect();
+            self.index = Some(Arc::new(index));
+        }
     }
 
     /// 对象键名（插入序）。
@@ -206,15 +232,20 @@ impl Obj {
         self.entries.iter().map(|entry| (entry.key.as_ref(), &entry.val))
     }
 
+    fn position(&self, key: &str) -> Option<usize> {
+        match &self.index {
+            Some(index) => index.get(key).copied(),
+            None => self.entries.iter().position(|entry| entry.key.as_ref() == key),
+        }
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Val> {
-        self.index.get(key).map(|&idx| &self.entries[idx].val)
+        self.position(key).map(|idx| &self.entries[idx].val)
     }
 
     fn get_mut(&mut self, key: &str) -> Option<&mut Val> {
-        match self.index.get(key) {
-            Some(&idx) => Some(&mut self.entries[idx].val),
-            None => None,
-        }
+        let idx = self.position(key)?;
+        Some(&mut self.entries[idx].val)
     }
 
     pub(crate) fn child_mut(&mut self, key: &str) -> Option<&mut Obj> {
@@ -224,8 +255,8 @@ impl Obj {
 
     /// 设置键值（已存在则保持位置，否则追加）。
     pub(crate) fn set(&mut self, key: &str, val: Val) {
-        if let Some(&idx) = self.index.get(key) {
-            self.entries[idx].val = val;
+        if let Some(old) = self.get_mut(key) {
+            *old = val;
             return;
         }
         self.append(Arc::from(key), entry_head(key), val);
@@ -526,10 +557,16 @@ impl Obj {
     pub(crate) fn remove_at(&mut self, segments: &[&str]) -> Option<Val> {
         let (head, rest) = segments.split_first()?;
         if rest.is_empty() {
-            let pos = self.index.remove(*head)?;
+            let pos = self.position(head)?;
             let removed = self.entries.remove(pos);
-            for (n, entry) in self.entries.iter().enumerate().skip(pos) {
-                *self.index.get_mut(&entry.key).expect("indexed entry") = n;
+            if self.len() < Self::INDEX_THRESHOLD {
+                self.index = None;
+            } else if let Some(index) = &mut self.index {
+                let index = Arc::make_mut(index);
+                index.remove(*head);
+                for (n, entry) in self.entries.iter().enumerate().skip(pos) {
+                    *index.get_mut(&entry.key).expect("indexed entry") = n;
+                }
             }
             return Some(removed.val);
         }
