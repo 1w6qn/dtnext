@@ -712,7 +712,7 @@ pub fn validate_first_base_rule(package: &Package) -> Result<(), RuleError> {
 
 /// Initialize the authored control room on the verified ordinary unlock only.
 pub(crate) fn initialize_first_base(
-    state: &mut PlayerState, package: &Package, stage_id: &str,
+    state: &mut PlayerState, package: &Package, stage_id: &str, now: i64,
 ) -> Result<(), RuleError> {
     let policy = first_base_rule(package);
     let Some(rule) = policy.as_ref().as_ref().map_err(Clone::clone)? else {
@@ -740,6 +740,14 @@ pub(crate) fn initialize_first_base(
     }
     let level = i64::from(rule.initial_level.get());
     write_cleared_slot(state, control, Some("CONTROL"), level)?;
+    if now > 0 && !state.contains(&["building", "status", "labor"]) {
+        // Establish the recovery anchor without inventing a starting stock
+        // or refilling a pre-existing (possibly imported) labor object.
+        state.set_value(
+            &["building", "status", "labor"],
+            serde_json::json!({"lastUpdateTime": now, "processPoint": 0}),
+        )?;
+    }
     touch_max_level(state, "CONTROL", level)
 }
 
