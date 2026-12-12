@@ -1,4 +1,5 @@
-use dtnext_data::{List, Package, Record};
+pub(super) use dtnext_data::record::rows;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 
 use super::ID;
@@ -28,11 +29,6 @@ pub(super) struct Progress {
     pub favor: i64,
     pub exp: i64,
     pub gold: i64,
-}
-
-pub(super) fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
 }
 
 impl<'a> Activity<'a> {

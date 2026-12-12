@@ -40,7 +40,7 @@ impl Activity {
             .root_record(ACTIVITY_TABLE, "clz_Torappu_ActivityTable")?
             .table("Activity")?
             .list("TypeAct53SideData")?;
-        let detail = entries(activities)
+        let detail = activities.records()
             .find(|entry| entry.str("Key") == Some(id))?
             .table("Value")?;
         let constants = detail.table("ConstData")?;
@@ -48,7 +48,7 @@ impl Activity {
             .record(ACTIVITY_TABLE, "DynEntrySwitchData", id)
             .and_then(|data| data.list("EntryAnimationInfo"))
             .and_then(|animations| {
-                entries(animations)
+                animations.records()
                     .filter_map(|entry| entry.table("Value"))
                     .find_map(|animation| animation.str("StageId").map(str::to_owned))
             });
@@ -82,7 +82,7 @@ impl Content {
         let world = package.record(ARKVENT_TABLE, "ArkventDataMap", topic_id)?;
         let constants = basic.table("ConstData")?;
         let task = world.table("TaskData")?;
-        let rewards = entries(basic.list("RewardGroups")?)
+        let rewards = basic.list("RewardGroups")?.records()
             .map(|entry| {
                 Some((
                     entry.str("Key")?.to_owned(),
@@ -90,7 +90,7 @@ impl Content {
                 ))
             })
             .collect::<Option<_>>()?;
-        let actors = entries(task.list("ActorData")?)
+        let actors = task.list("ActorData")?.records()
             .map(|entry| {
                 Some((
                     entry.str("Key")?.to_owned(),
@@ -118,15 +118,15 @@ impl Actor {
         let conditions = record
             .list("ActorShowCondition")
             .into_iter()
-            .flat_map(entries)
+            .flat_map(List::records)
             .map(Condition::read)
             .collect::<Option<_>>()?;
         let operations = record
             .list("ActorTriggerOperations")
             .into_iter()
-            .flat_map(entries)
+            .flat_map(List::records)
             .map(|group| {
-                let operations = entries(group.list("Value")?)
+                let operations = group.list("Value")?.records()
                     .map(Operation::read)
                     .collect::<Option<_>>()?;
                 Some((group.str("Key")?.parse().ok()?, operations))
@@ -181,7 +181,7 @@ impl Operation {
         let params = record
             .list("OperationParams")
             .into_iter()
-            .flat_map(entries)
+            .flat_map(List::records)
             .map(|entry| Some((entry.str("Key")?.to_owned(), entry.str("Value")?.to_owned())))
             .collect::<Option<_>>()?;
 
@@ -191,10 +191,6 @@ impl Operation {
             params,
         })
     }
-}
-
-fn entries(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |index| list.table(index))
 }
 
 fn strings(list: List<'_>) -> impl Iterator<Item = String> + '_ {

@@ -8,7 +8,8 @@ mod tech;
 
 use std::collections::BTreeMap;
 
-use dtnext_data::{List, Package, Record};
+pub(crate) use dtnext_data::record::{rows, key_values as entries, strings};
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,20 +31,6 @@ pub fn is_activity(id: &str) -> bool {
 
 pub(crate) fn stage_belongs(stage: &str) -> bool {
     stage.starts_with("act1halfidle_")
-}
-
-pub(crate) fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
-pub(crate) fn entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
-    rows(list).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
-}
-
-fn strings(list: Option<List<'_>>) -> impl Iterator<Item = &str> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index)))
 }
 
 struct Content<'a> {

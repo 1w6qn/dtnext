@@ -24,11 +24,7 @@ pub(crate) fn fun_data(package: &Package) -> Result<Record<'_>, RuleError> {
 }
 
 fn entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    let list = record.list(field)?;
-    (0..list.len()).find_map(|i| {
-        let item = list.table(i)?;
-        (item.str("Key") == Some(key)).then_some(item)
-    })
+    record.list(field)?.find_by_str("Key", key)
 }
 
 pub(crate) fn dict<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {

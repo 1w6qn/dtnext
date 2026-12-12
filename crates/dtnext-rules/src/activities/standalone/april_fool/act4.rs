@@ -34,14 +34,8 @@ fn constant<'a>(data: Record<'a>) -> Result<Record<'a>, RuleError> {
 }
 
 fn entries<'a>(record: Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
-    let Some(list) = record.list(field) else {
-        return Vec::new();
-    };
-    let mut entries = (0..list.len())
-        .filter_map(|index| {
-            let item = list.table(index)?;
-            Some((item.str("Key")?.to_string(), item.table("Value")?))
-        })
+    let mut entries = crate::activities::shared::tables::dictionary(record, field)
+        .map(|(id, row)| (id.to_owned(), row))
         .collect::<Vec<_>>();
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     entries

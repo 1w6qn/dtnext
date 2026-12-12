@@ -391,7 +391,7 @@ fn earned(state: &mut PlayerState, package: &Package, id: &str, item_id: &str) -
         .sum();
     let lottery: i64 = content::dict(detail, "LimitedPoolList")
         .filter_map(|(pool, row)| {
-            let stock: i64 = content::records(row.list("PoolItemInfo")?)
+            let stock: i64 = row.list("PoolItemInfo")?.records()
                 .filter_map(|good| {
                     let item = good.table("ItemInfo")?;
                     if item.str("Id") != Some(item_id) {

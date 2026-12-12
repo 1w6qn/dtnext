@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use dtnext_data::record::rows as entries;
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -9,11 +10,6 @@ use crate::business_card::{DISPLAY_META_CLASS, DISPLAY_META_TABLE};
 use crate::grant::{grant_reward, RewardBundle};
 use crate::medal::{MEDAL_CONTAINER, MEDAL_TABLE};
 use crate::RuleError;
-
-fn entries(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(List::records)
-}
 
 fn dict_entries(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<'_>)> {
     entries(list).filter_map(|entry| {

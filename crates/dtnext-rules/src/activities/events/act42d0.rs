@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
-use dtnext_data::{List, Package, Record};
+use dtnext_data::record::rows;
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,11 +28,6 @@ struct Activity<'a> {
     start: i64,
     end: i64,
     reward_end: i64,
-}
-
-fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
-    list.into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
 }
 
 fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
@@ -64,7 +60,7 @@ fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
 
 impl<'a> Activity<'a> {
     fn entries(self, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> + use<'a> {
-        rows(self.detail.list(field)).filter_map(|row| Some((row.str("Key")?, row.table("Value")?)))
+        crate::activities::shared::tables::dictionary(self.detail, field)
     }
 
     fn entry(self, field: &str, key: &str) -> Option<Record<'a>> {

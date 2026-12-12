@@ -155,17 +155,13 @@ fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>, bool)> 
         .flat_map(|(row, retro)| {
             row.and_then(|row| row.list(DETAIL_FIELD))
                 .into_iter()
-                .flat_map(rows)
+                .flat_map(List::records)
                 .filter_map(move |row| Some((row.str("Key")?, row.table("Value")?, retro)))
         })
 }
 
 fn activity_root(package: &Package) -> Option<Record<'_>> {
     package.root_record(ACTIVITY_TABLE, ACTIVITY_CLASS)
-}
-
-fn rows(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |index| list.table(index))
 }
 
 fn map<'a>(detail: Record<'a>, field: &str, id_field: &str) -> Option<Records<'a>> {

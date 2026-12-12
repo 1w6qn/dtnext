@@ -1,5 +1,5 @@
 //! 常驻回归：资格、游戏日、任务、权益和领取均由服务端状态决定。
-use dtnext_data::{List, Package, Record};
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
@@ -197,10 +197,6 @@ fn daily_slots(data: Record<'_>, cfg: Record<'_>) -> usize {
         .map_or(0, |rows| rows.len())
 }
 
-fn list_tables(list: List<'_>) -> impl Iterator<Item = Record<'_>> {
-    (0..list.len()).filter_map(move |i| list.table(i))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Progress {
     Ap,
@@ -254,7 +250,7 @@ fn build_missions(
             let id = groups.str(i)?;
             let group = lookup(data, "MissionDataMap", id)?;
             if group.i64("Type").unwrap_or(0) != i64::from(!daily) { return None; }
-            let rows: Vec<_> = list_tables(group.list("MissionList")?)
+            let rows: Vec<_> = group.list("MissionList")?.records()
                 .filter_map(|mission| {
                     let (_, target) = mission_spec(id, mission)?;
                     Some(json!({"missionId":mission.str("MissionId")?, "current":0, "target":target, "status":MISSION_ONGOING}))
@@ -594,7 +590,7 @@ pub(crate) fn advance(
                 if row["status"].as_i64() != Some(MISSION_ONGOING) {
                     continue;
                 }
-                let Some(spec) = list_tables(defs)
+                let Some(spec) = defs.records()
                     .find(|def| def.str("MissionId") == row["missionId"].as_str())
                     .and_then(|def| mission_spec(id, def))
                 else {
@@ -741,7 +737,7 @@ fn claim_inner(
                 .and_then(|id| lookup(data, "CheckinDataMap", id))
                 .and_then(|row| row.list("CheckinItemList"))
                 .and_then(|rows| {
-                    list_tables(rows).find(|item| item.i64("Order") == Some(index as i64 + 1))
+                    rows.records().find(|item| item.i64("Order") == Some(index as i64 + 1))
                 })
                 .and_then(|row| row.list("RewardList"))
             else {
@@ -770,7 +766,7 @@ fn claim_inner(
                         }
                         let items = lookup(data, "MissionDataMap", group)
                             .and_then(|row| row.list("MissionList"))
-                            .and_then(|rows| list_tables(rows).find(|row|
+                            .and_then(|rows| rows.records().find(|row|
                                 row.str("MissionId") == Some(mission_id)))
                             .and_then(|row| row.list("RewardList"))
                             .ok_or_else(|| RuleError::internal("缺少回归任务奖励"))?;
@@ -794,7 +790,7 @@ fn claim_inner(
                     .str("PriceGroupId")
                     .and_then(|id| lookup(data, "PriceDataMap", id))
                     .and_then(|row| row.list("Content"))
-                    .and_then(|rows| list_tables(rows).find(|row|
+                    .and_then(|rows| rows.records().find(|row|
                         row.i64("SortId") == Some(slot_index as i64 + 1)))
                     .ok_or_else(|| RuleError::internal("缺少回归馈赠配置"))?;
                 if row.i64("PointRequire").is_none_or(|need| points < need) {
