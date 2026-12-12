@@ -200,6 +200,9 @@ impl PlayerState {
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
         ensure_unowned_write(path)?;
+        if let [key] = path {
+            return self.replace_partition(key, serde_json::to_vec(&value)?);
+        }
         self.set_leaf(path, Val::from_json(&value))
     }
 
@@ -213,33 +216,42 @@ impl PlayerState {
         let (head, rest) = path
             .split_first()
             .ok_or_else(|| anyhow!("empty state path"))?;
-        let idx = self.ensure_partition(head)?;
-        let changed = if rest.is_empty() {
-            // 整个分区替换：只保留编码后的字节，标记 whole。
+        if rest.is_empty() {
             let mut bytes = Vec::new();
             next.encode(&mut bytes);
-            let part = &mut self.parts[idx];
-            if part.encoded() == bytes {
-                false
-            } else {
-                part.tree = None;
-                part.size_hint = bytes.len();
-                part.raw = Some(Raw::Owned(Arc::new(bytes)));
-                true
-            }
-        } else {
-            let part = &mut self.parts[idx];
-            let unchanged = part.has_reusable_content()
-                && part
-                    .tree_ref()?
-                    .get_at(rest)
-                    .is_some_and(|old| old.matches_write(&next));
-            !unchanged && part.tree_mut()?.set_at(rest, next)?
-        };
+            return self.replace_partition(head, bytes);
+        }
+        let idx = self.ensure_partition(head)?;
+        let part = &mut self.parts[idx];
+        let unchanged = part.has_reusable_content()
+            && part
+                .tree_ref()?
+                .get_at(rest)
+                .is_some_and(|old| old.matches_write(&next));
+        let changed = !unchanged && part.tree_mut()?.set_at(rest, next)?;
         if changed {
             self.mark_dirty(idx, rest);
         }
         Ok(changed)
+    }
+
+    pub(super) fn replace_partition(&mut self, key: &str, bytes: Vec<u8>) -> Result<bool> {
+        let idx = self.ensure_partition(key)?;
+        let part = &mut self.parts[idx];
+        let unchanged = match &part.raw {
+            Some(Raw::Shared(buffer, range)) => buffer[range.clone()] == bytes,
+            Some(Raw::Owned(old)) => old.as_slice() == bytes,
+            Some(Raw::Packed { json_len, .. }) if *json_len != bytes.len() => false,
+            _ => part.encoded() == bytes,
+        };
+        if unchanged {
+            return Ok(false);
+        }
+        part.tree = None;
+        part.size_hint = bytes.len();
+        part.raw = Some(Raw::Owned(Arc::new(bytes)));
+        self.mark_dirty(idx, &[]);
+        Ok(true)
     }
 
     pub fn set_i64(&mut self, path: &[&str], value: i64) -> Result<bool> {
