@@ -25,6 +25,7 @@ pub(super) struct PlayerWorker {
     building_cache: Option<BodyCache>,
     pub(super) mail_meta_cache: Option<crate::mail::CachedMailMeta>,
     pub(super) account_squads: dtnext_rules::autochess::season::AccountSquads,
+    pub(super) checked_retro: Option<dtnext_rules::retro_refresh::CheckedRetro>,
     /// 最近一次访问序号（LRU）。
     pub(super) last_used: u64,
     /// Informational notice is sent at most once per resident player, not persisted in the save.
@@ -125,6 +126,7 @@ impl PlayerWorker {
         self.invalidate_responses();
         self.mail_meta_cache = None;
         self.account_squads = Default::default();
+        self.checked_retro = None;
         self.player.compact_memory();
     }
 
@@ -136,6 +138,7 @@ impl PlayerWorker {
             building_cache: None,
             mail_meta_cache: None,
             account_squads: Default::default(),
+            checked_retro: None,
             last_used: 0,
             sent_server_notice: false,
         }

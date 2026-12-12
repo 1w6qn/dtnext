@@ -23,7 +23,7 @@ mod path;
 mod slots;
 mod snapshot;
 mod transaction;
-pub use transaction::ObjectStamp;
+pub use transaction::{ObjectStamp, PartitionStamp};
 
 use std::collections::HashMap;
 use std::ops::Range;

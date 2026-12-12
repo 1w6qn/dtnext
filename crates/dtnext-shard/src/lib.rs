@@ -456,12 +456,11 @@ impl ShardWorker {
             return Ok(());
         };
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
-        let mut prepared = player.player.fork();
-        let outcome = dtnext_rules::retro_refresh::refresh(&mut prepared, &package, now)
-            .map_err(ShardError::from)?;
-        if !outcome.changed {
+        let Some(mut prepared) = dtnext_rules::retro_refresh::prepare_refresh(
+            &player.player, &package, now, &mut player.checked_retro,
+        )? else {
             return Ok(());
-        }
+        };
         self.append_player_result(uid, now, persist::OP_RETRO_REFRESH, &mut prepared)?;
         let player = self.players.get_mut(uid).expect("player was prepared");
         player.publish_state(prepared);
