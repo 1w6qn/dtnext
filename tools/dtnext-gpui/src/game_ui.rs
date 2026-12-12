@@ -16,6 +16,8 @@ pub(crate) struct GameAssets;
 impl AssetSource for GameAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let art = match path {
+            "game-ui/ridge.svg" => return Ok(Some(Cow::Borrowed(include_bytes!("../resources/ridge.svg")))),
+            "game-ui/forward.svg" => "<path d='M6 20h28M22 8l12 12-12 12'/>",
             "icons/check.svg" => "<path d='m7 20 8 8 18-18'/>",
             "game-ui/brand.svg" => "<path d='M5 25V10l8-5h13l9 9v12l-8 9H14M5 32l10-10 7 6 12-12'/>",
             "game-ui/back.svg" => "<path d='m18 8-12 12 12 12M6 20h28'/>",
@@ -82,7 +84,7 @@ pub(crate) fn artwork_tile(cover: Option<ImageSource>, icon: &'static str, p: Pa
         .w(px(width))
         .h(px(height))
         .flex_none()
-        .rounded_md()
+        .rounded_sm()
         .overflow_hidden()
         .bg(p.selected)
         .flex()
@@ -108,34 +110,36 @@ impl Desktop {
         let p = self.appearance.palette();
         Button::new(id)
             .w_full()
-            .min_h(px(72.))
+            .min_h(px(82.))
             .h_auto()
             .py_3()
             .px_3()
             .justify_start()
             .bg(p.panel)
-            .border_color(p.surface)
-            .rounded_lg()
+            .border_1()
+            .border_color(p.border.opacity(0.55))
+            .rounded_sm()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .min_w_0()
+                    .min_w_0().w_full()
                     .gap_3()
                     .child(
                         div()
-                            .size(px(36.))
+                            .size(px(38.))
                             .flex_none()
-                            .rounded_md()
+                            .rounded_sm()
                             .bg(p.selected)
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(glyph(icon, p.accent, 24.)),
                     )
-                    .child(div().min_w_0().flex().flex_col().items_start().gap_1()
-                        .child(div().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
-                        .child(div().text_sm().text_color(p.muted).child(hint))),
+                    .child(div().min_w_0().flex_1().flex().flex_col().items_start().gap_1()
+                        .child(div().text_base().text_color(p.text).font_weight(FontWeight::SEMIBOLD).child(label))
+                        .child(div().text_sm().text_color(p.muted).child(hint)))
+                    .child(glyph("game-ui/forward.svg", p.muted, 16.)),
             )
             .on_click(cx.listener(move |ui, _, _, cx| ui.navigate(target, cx)))
     }
