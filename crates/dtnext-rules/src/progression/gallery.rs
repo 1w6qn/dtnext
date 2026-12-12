@@ -10,12 +10,11 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
-use crate::grant::{grant_reward, RewardBundle};
+use crate::grant::{grant_reward, RewardBundle, RewardDecodeError};
 use crate::{GrantedItem, RuleError};
 
 const TABLE: &str = "display_meta_table";
 const CLASS: &str = "clz_Torappu_DisplayMetaData";
-const TYPE_ENUM: &str = "enum__Torappu_ItemType";
 const MAX_PACK_DEPTH: usize = 8;
 // 官方模板中的 f32 缩放包含 1.000008 等量化误差，不能按精确十进制边界拒绝。
 const SCALE_EPSILON: f64 = 0.0001;
@@ -130,7 +129,7 @@ fn owned_leaf(
 fn type_name(package: &Package, value: &Value) -> Result<String, RuleError> {
     if let Some(raw) = value.as_i64() {
         return package
-            .enum_name(TYPE_ENUM, raw)
+            .enum_name(crate::item::ITEM_TYPE_ENUM, raw)
             .map(str::to_string)
             .ok_or_else(|| RuleError::bad_request("未知版面元素类型"));
     }
@@ -376,26 +375,14 @@ fn validate_element(
 }
 
 fn rewards_from_list(package: &Package, list: List<'_>) -> Result<Vec<RewardBundle>, RuleError> {
-    let mut out = Vec::with_capacity(list.len());
-    for index in 0..list.len() {
-        let record = list
-            .table(index)
-            .ok_or_else(|| RuleError::internal("形艺奖励记录损坏"))?;
-        let id = record
-            .str("Id")
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| RuleError::internal("形艺奖励 id 缺失"))?;
-        let count = record
-            .i64("Count")
-            .filter(|count| *count > 0)
-            .ok_or_else(|| RuleError::internal("形艺奖励数量无效"))?;
-        let ty = record
-            .i64("Type")
-            .and_then(|raw| package.enum_name(TYPE_ENUM, raw))
-            .filter(|ty| *ty != "NONE")
-            .ok_or_else(|| RuleError::internal("形艺奖励类型无效"))?;
-        out.push(RewardBundle::new(id, count, ty));
-    }
+    let out = RewardBundle::try_from_list(package, list).map_err(|error| {
+        RuleError::internal(match error {
+            RewardDecodeError::InvalidRecord => "形艺奖励记录损坏",
+            RewardDecodeError::MissingId => "形艺奖励 id 缺失",
+            RewardDecodeError::InvalidCount => "形艺奖励数量无效",
+            RewardDecodeError::InvalidType => "形艺奖励类型无效",
+        })
+    })?;
     if out.is_empty() {
         return Err(RuleError::internal("形艺奖励配置为空"));
     }
@@ -722,7 +709,7 @@ pub fn collection_rewards(
             .ok_or_else(|| RuleError::internal("收藏套组物品 id 缺失"))?;
         let ty = item
             .i64("ItemType")
-            .and_then(|raw| package.enum_name(TYPE_ENUM, raw))
+            .and_then(|raw| package.enum_name(crate::item::ITEM_TYPE_ENUM, raw))
             .ok_or_else(|| RuleError::internal("收藏套组物品类型缺失"))?;
         if !matches!(
             ty,

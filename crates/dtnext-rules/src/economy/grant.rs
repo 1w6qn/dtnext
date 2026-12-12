@@ -39,6 +39,14 @@ pub struct RewardBundle {
     pub item_type: String,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RewardDecodeError {
+    InvalidRecord,
+    MissingId,
+    InvalidCount,
+    InvalidType,
+}
+
 impl RewardBundle {
     pub fn new(id: impl Into<String>, count: i64, item_type: impl Into<String>) -> Self {
         Self {
@@ -55,6 +63,32 @@ impl RewardBundle {
             count: bundle.i64("Count").unwrap_or(0),
             item_type: item_type_name(package, bundle.i64("Type").unwrap_or(0)),
         }
+    }
+
+    /// 首个无效条目即失败；列表是否允许为空由业务决定。
+    pub(crate) fn try_from_list(
+        package: &Package,
+        list: List<'_>,
+    ) -> Result<Vec<Self>, RewardDecodeError> {
+        let mut out = Vec::with_capacity(list.len());
+        for index in 0..list.len() {
+            let record = list.table(index).ok_or(RewardDecodeError::InvalidRecord)?;
+            let id = record
+                .str("Id")
+                .filter(|id| !id.is_empty())
+                .ok_or(RewardDecodeError::MissingId)?;
+            let count = record
+                .i64("Count")
+                .filter(|&count| count > 0)
+                .ok_or(RewardDecodeError::InvalidCount)?;
+            let ty = record
+                .i64("Type")
+                .and_then(|value| package.enum_name(crate::item::ITEM_TYPE_ENUM, value))
+                .filter(|&ty| ty != "NONE")
+                .ok_or(RewardDecodeError::InvalidType)?;
+            out.push(Self::new(id, count, ty));
+        }
+        Ok(out)
     }
 
     /// 按内容包顺序解码 ItemBundle 列表，跳过非表项。
