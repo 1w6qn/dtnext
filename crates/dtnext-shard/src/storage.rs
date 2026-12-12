@@ -206,11 +206,14 @@ impl ShardStore {
         if self.wal_failed {
             anyhow::bail!("WAL append disabled after an earlier failure; recovery required");
         }
-        let payload = self.encoder.encode(op, state)?;
-        if let Err(err) = self.wal.append(ts, uid, OP_APPLIED, payload, durability) {
-            self.wal_failed = true;
-            return Err(err);
-        }
+        let frame = self.encoder.encode_frame(wal::frame_prefix_len(uid)?, op, state)?;
+        let payload = match self.wal.append_frame(ts, uid, OP_APPLIED, frame, durability) {
+            Ok(payload) => payload,
+            Err(err) => {
+                self.wal_failed = true;
+                return Err(err);
+            }
+        };
         self.next_seq = self.wal.seq();
         self.dirty.insert(uid.to_string());
         Ok(payload)
