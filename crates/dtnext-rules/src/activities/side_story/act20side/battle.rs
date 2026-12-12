@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::RewardBundle;
 
@@ -14,7 +15,12 @@ pub(super) const FAVORED: [&str; 4] = [
 ];
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    stage_belongs(stage) && active_id(package, started_at).is_some() && FAVORED.contains(&char_id)
+    side_battle::favor_bonus(
+        stage_belongs(stage),
+        || active_id(package, started_at).is_some(),
+        &FAVORED,
+        char_id,
+    )
 }
 
 pub(crate) fn configured_parts(
@@ -53,13 +59,9 @@ pub(crate) fn adjust_drops(
     let Some(stage_id) = stage.stage_id.strip_prefix("act20side_") else {
         return;
     };
-    let is_book = |reward: &RewardBundle| {
-        [ORIGINAL, RERUN]
-            .into_iter()
-            .any(|id| coin(id) == Some(reward.id.as_str()))
-    };
-    first.retain(|r| !is_book(r));
-    regular.retain(|r| !is_book(r));
+    side_battle::clear_currency(first, regular, |item| {
+        [ORIGINAL, RERUN].into_iter().any(|id| coin(id) == Some(item))
+    });
     if rank != COMPLETE_STATE {
         return;
     }

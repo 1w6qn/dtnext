@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 
 use super::{COIN, stage_open};
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::{COMPLETE_STATE, StandardBattleStage, seeded_stage_drop};
 use crate::grant::RewardBundle;
 
@@ -103,8 +104,7 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix("act55side_") else {
         return;
     };
-    first.retain(|reward| reward.id != COIN);
-    normal.retain(|reward| reward.id != COIN);
+    side_battle::clear_currency(first, normal, |id| id == COIN);
     if !stage_open(package, &stage.stage_id, started_at) {
         return;
     }

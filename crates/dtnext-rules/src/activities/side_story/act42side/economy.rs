@@ -4,8 +4,9 @@ use serde_json::json;
 
 pub(crate) use super::content::RERUN;
 use super::content::{ORIGINAL, TYPE, edition_at};
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::SideStoryStages;
-use crate::battle::{COMPLETE_STATE, StandardBattleStage};
+use crate::battle::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL_SHOP: &str = "shop_act42side";
@@ -128,12 +129,13 @@ impl super::Battle<'_> {
         let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
             return;
         };
-        first.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-        normal.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-        let currency = match self.edition {
-            Some(ORIGINAL) => ORIGINAL_COIN,
-            Some(RERUN) => RERUN_COIN,
-            _ => return,
+        let Some(currency) = side_battle::edition_currency(
+            first,
+            normal,
+            [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+            || self.edition,
+        ) else {
+            return;
         };
         // 两期关卡表只记录掉落种类，PRTS r448226/r448229 记载的首通奶嘴数一致。
         let first_clear = match suffix {
@@ -144,14 +146,13 @@ impl super::Battle<'_> {
             "s05" => 100,
             _ => return,
         };
-        first.push(RewardBundle::new(currency, first_clear, "ACTIVITY_ITEM"));
-        if suffix.len() == 2 && rank >= 2 {
-            let count = if rank >= COMPLETE_STATE {
-                stage.ap_cost
-            } else {
-                stage.ap_cost / 2
-            };
-            normal.push(RewardBundle::new(currency, count, "ACTIVITY_ITEM"));
-        }
+        side_battle::award_currency(
+            first,
+            normal,
+            currency,
+            first_clear,
+            (suffix.len() == 2).then_some(stage.ap_cost),
+            rank,
+        );
     }
 }

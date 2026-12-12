@@ -1,9 +1,10 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
 use crate::activities::shared::sidestory::{self, SideStoryStages};
-use crate::battle::{COMPLETE_STATE, StandardBattleStage};
+use crate::battle::StandardBattleStage;
 use crate::grant::RewardBundle;
 
 use super::{
@@ -78,9 +79,12 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    stage_belongs(stage)
-        && edition_at(package, started_at, false).is_some()
-        && FAVOR_CHARACTERS.contains(&char_id)
+    side_battle::favor_bonus(
+        stage_belongs(stage),
+        || edition_at(package, started_at, false).is_some(),
+        &FAVOR_CHARACTERS,
+        char_id,
+    )
 }
 
 pub(crate) fn adjust_drops(
@@ -94,12 +98,9 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix(PREFIX) else {
         return;
     };
-    let activity_currency = |reward: &RewardBundle| {
-        reward.id.starts_with("act44side_token_ticket")
-            || reward.id.starts_with("act44side_token_information")
-    };
-    first.retain(|reward| !activity_currency(reward));
-    normal.retain(|reward| !activity_currency(reward));
+    side_battle::clear_currency(first, normal, |id| {
+        id.starts_with("act44side_token_ticket") || id.starts_with("act44side_token_information")
+    });
     let Some(edition) = edition_at(package, started_at, false) else {
         return;
     };
@@ -114,18 +115,13 @@ pub(crate) fn adjust_drops(
         "ex07" | "ex08" | "s04" | "sp03" => 100,
         _ => return,
     };
-    first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-    if matches!(
+    let main = matches!(
         suffix,
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08"
-    ) && rank >= 2
-    {
-        let count = if rank >= COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+    );
+    if let Some(count) = side_battle::award_currency(
+        first, normal, coin, count, main.then_some(stage.ap_cost), rank,
+    ) {
         if let Some((rumor, item_type)) = content::token(package, edition) {
             normal.push(RewardBundle::new(rumor, count, item_type));
         }
