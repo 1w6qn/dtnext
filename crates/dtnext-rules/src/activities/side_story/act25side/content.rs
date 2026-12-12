@@ -1,8 +1,9 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::RuleError;
-use crate::battle::{COMPLETE_STATE, StandardBattleStage};
+use crate::battle::StandardBattleStage;
 use crate::grant::RewardBundle;
 
 pub const ORIGINAL: &str = "act25side";
@@ -204,13 +205,9 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix(STAGE_PREFIX) else {
         return;
     };
-    let is_currency = |reward: &RewardBundle| {
-        [ORIGINAL, RERUN]
-            .into_iter()
-            .any(|edition| coin(edition) == Some(reward.id.as_str()))
-    };
-    first.retain(|reward| !is_currency(reward));
-    normal.retain(|reward| !is_currency(reward));
+    side_battle::clear_currency(first, normal, |item| {
+        [ORIGINAL, RERUN].into_iter().any(|id| coin(id) == Some(item))
+    });
     let Some(currency) = edition_at(package, started_at, false).and_then(coin) else {
         return;
     };
@@ -222,15 +219,14 @@ pub(crate) fn adjust_drops(
         "08" | "09" | "10" | "ex07" | "ex08" | "s03_a" | "s03_b" | "s04" => 80,
         _ => return,
     };
-    first.push(RewardBundle::new(currency, first_clear, "ACTIVITY_ITEM"));
-    if suffix.len() == 2 && rank >= 2 {
-        let count = if rank >= COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        normal.push(RewardBundle::new(currency, count, "ACTIVITY_ITEM"));
-    }
+    side_battle::award_currency(
+        first,
+        normal,
+        currency,
+        first_clear,
+        (suffix.len() == 2).then_some(stage.ap_cost),
+        rank,
+    );
 }
 
 pub(crate) fn favor_bonus(package: &Package, started_at: i64, char_id: &str) -> bool {

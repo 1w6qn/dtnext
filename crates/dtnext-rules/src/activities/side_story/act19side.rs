@@ -7,6 +7,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::{retro, RuleError};
@@ -224,8 +225,9 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix("act19side_") else {
         return;
     };
-    first.retain(|item| !matches!(item.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-    normal.retain(|item| !matches!(item.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
+    side_battle::clear_currency(first, normal, |id| {
+        matches!(id, ORIGINAL_COIN | RERUN_COIN)
+    });
     let Some(edition) = edition_at(package, started_at, false) else {
         return;
     };

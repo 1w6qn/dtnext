@@ -2,6 +2,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::json;
 
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::SideStoryStages;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
@@ -144,13 +145,13 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix("act27side_") else {
         return;
     };
-    let is_coin = |reward: &RewardBundle| matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN);
-    first.retain(|reward| !is_coin(reward));
-    regular.retain(|reward| !is_coin(reward));
-    let coin = match edition(package, started, false) {
-        Some(ORIGINAL) => ORIGINAL_COIN,
-        Some(RERUN) => RERUN_COIN,
-        _ => return,
+    let Some(coin) = side_battle::edition_currency(
+        first,
+        regular,
+        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+        || edition(package, started, false),
+    ) else {
+        return;
     };
     if rank != COMPLETE_STATE {
         return;

@@ -3,7 +3,8 @@ use dtnext_state::PlayerState;
 use serde_json::json;
 
 use super::{ORIGINAL, RERUN, edition_at};
-use crate::battle::{COMPLETE_STATE, StandardBattleStage};
+use crate::activities::shared::sidestory::battle as side_battle;
+use crate::battle::StandardBattleStage;
 use crate::{RewardBundle, RuleError};
 
 pub(crate) const ORIGINAL_COIN: &str = "act21side_token_permesso";
@@ -91,12 +92,13 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix("act21side_") else {
         return;
     };
-    first.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-    normal.retain(|reward| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN));
-    let coin = match edition_at(package, started_at, false) {
-        Some(ORIGINAL) => ORIGINAL_COIN,
-        Some(RERUN) => RERUN_COIN,
-        _ => return,
+    let Some(coin) = side_battle::edition_currency(
+        first,
+        normal,
+        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+        || edition_at(package, started_at, false),
+    ) else {
+        return;
     };
     // StageDropInfo 只登记掉落档位。两期首通数量一致，见 PRTS 叙拉古人及复刻 r430607。
     let count = match suffix {
@@ -107,15 +109,14 @@ pub(crate) fn adjust_drops(
         "ex01" | "ex02" | "s01" | "s02" => 60,
         _ => return,
     };
-    first.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-    if suffix.len() == 2 && rank >= 2 {
-        let count = if rank >= COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
-    }
+    side_battle::award_currency(
+        first,
+        normal,
+        coin,
+        count,
+        (suffix.len() == 2).then_some(stage.ap_cost),
+        rank,
+    );
 }
 
 pub(crate) fn favor_gain(
@@ -125,9 +126,12 @@ pub(crate) fn favor_gain(
     char_id: &str,
     base: i64,
 ) -> f64 {
-    let boosted = stage_id.starts_with("act21side_")
-        && edition_at(package, started_at, false).is_some()
-        && FAVOR_CHARACTERS.contains(&char_id);
+    let boosted = side_battle::favor_bonus(
+        stage_id.starts_with("act21side_"),
+        || edition_at(package, started_at, false).is_some(),
+        &FAVOR_CHARACTERS,
+        char_id,
+    );
     base as f64 * if boosted { 1.5 } else { 1.0 }
 }
 

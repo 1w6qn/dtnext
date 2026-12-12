@@ -3,6 +3,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
@@ -133,9 +134,12 @@ pub(crate) fn stage_variant(package: &Package, now: i64, stage: &mut StandardBat
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    stage_belongs(stage)
-        && edition_at(package, started_at, false).is_some()
-        && FAVOR_CHARACTERS.contains(&char_id)
+    side_battle::favor_bonus(
+        stage_belongs(stage),
+        || edition_at(package, started_at, false).is_some(),
+        &FAVOR_CHARACTERS,
+        char_id,
+    )
 }
 
 pub(crate) fn adjust_drops(
@@ -149,13 +153,13 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix(PREFIX) else {
         return;
     };
-    let keep = |reward: &RewardBundle| !matches!(reward.id.as_str(), ORIGINAL_COIN | RERUN_COIN);
-    first.retain(keep);
-    normal.retain(keep);
-    let coin = match edition_at(package, started_at, false) {
-        Some(ORIGINAL) => ORIGINAL_COIN,
-        Some(RERUN) => RERUN_COIN,
-        _ => return,
+    let Some(coin) = side_battle::edition_currency(
+        first,
+        normal,
+        [(ORIGINAL, ORIGINAL_COIN), (RERUN, RERUN_COIN)],
+        || edition_at(package, started_at, false),
+    ) else {
+        return;
     };
     // 两期关卡的探测器数量见 PRTS，内容包的 DisplayDetailRewards 仅存掉落种类。
     let count = match suffix {

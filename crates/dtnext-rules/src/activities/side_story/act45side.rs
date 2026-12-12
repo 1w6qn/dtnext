@@ -4,6 +4,7 @@ use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::stage_cleared as passed;
 use crate::battle::{
     self, StandardBattleStage, COMPLETE_STATE, STAGE_TABLE, STAGE_VALID_INFO_CONTAINER,
@@ -286,8 +287,7 @@ pub(crate) fn adjust_drops(
     let Some(suffix) = stage.stage_id.strip_prefix("act45side_") else {
         return;
     };
-    first.retain(|reward| reward.id != COIN);
-    regular.retain(|reward| reward.id != COIN);
+    side_battle::clear_currency(first, regular, |id| id == COIN);
     if !stage_open(package, &stage.stage_id, started_at) {
         return;
     }
