@@ -8,6 +8,7 @@ use crate::{RewardBundle, RuleError};
 
 type Groups = (Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>, Vec<RewardBundle>);
 type WindowKey = (i64, Option<i64>);
+const MIN_SAMPLES: u64 = 100;
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -40,7 +41,6 @@ struct Drop {
 #[derive(Default)]
 pub struct DropPatterns {
     stages: BTreeMap<String, BTreeMap<WindowKey, Window>>,
-    insufficient: BTreeSet<String>,
 }
 
 /// 一次结算内的实际取样次数，含多倍代理。仅在提交后供分片记录。
@@ -73,17 +73,20 @@ fn ordinary_stage_id(id: &str) -> bool {
 
 impl DropPatterns {
     pub fn from_json(bytes: &[u8]) -> Result<Self, RuleError> {
+        let out = Self::for_inspection(bytes)?;
+        if !out.stages.values().any(|windows| windows.values().any(|w| w.times >= MIN_SAMPLES)) {
+            return Err(RuleError::internal("掉落模式快照没有可用普通关样本"));
+        }
+        Ok(out)
+    }
+
+    /// 离线检查允许仅包含小样本窗口，仍核对时间、行格式与计数。
+    pub fn for_inspection(bytes: &[u8]) -> Result<Self, RuleError> {
         let snapshot: Snapshot = dtnext_json::from_slice(bytes)
             .map_err(|err| RuleError::internal(format!("掉落模式快照格式无效：{err}")))?;
         let mut out = Self::default();
         for row in snapshot.pattern_matrix {
             if !ordinary_stage_id(&row.stage_id) || row.quantity == 0 {
-                continue;
-            }
-            if row.times < 100 {
-                if row.stage_id.len() <= 64 {
-                    out.insufficient.insert(row.stage_id);
-                }
                 continue;
             }
             if row.stage_id.len() > 64
@@ -111,9 +114,6 @@ impl DropPatterns {
                 .ok_or_else(|| RuleError::internal("掉落模式次数超过总样本数"))?;
             window.entries.push((window.covered, row.pattern.drops));
         }
-        if out.stages.is_empty() {
-            return Err(RuleError::internal("掉落模式快照没有可用普通关样本"));
-        }
         Ok(out)
     }
 
@@ -133,18 +133,32 @@ impl DropPatterns {
             return json!({"stageId": id, "status": "missingStage"});
         };
         let Some(((start, end), window)) = self.window(id, now) else {
-            let reason = if self.stages.contains_key(id) { "outsideWindow" }
-                else if self.insufficient.contains(id) { "insufficientSamples" }
-                else { "missingSamples" };
+            let reason = if self.stages.contains_key(id) { "outsideWindow" } else { "missingSamples" };
             return json!({"stageId": id, "status": reason});
         };
+        if window.times < MIN_SAMPLES {
+            return json!({
+                "stageId": id, "status": "insufficientSamples",
+                "startMs": start, "endMs": end, "samples": window.times, "minimum": MIN_SAMPLES,
+            });
+        }
         let mut previous = 0;
         let mut usable = 0;
         let mut reasons = BTreeMap::new();
         let mut items = BTreeMap::<&str, ItemTotals>::new();
         for (upto, pattern) in &window.entries {
             let weight = *upto - previous;
-            let result = Self::materialize(&stage, pattern, "");
+            // 同一局可能缺多个物品。原因按项去重，整局只计一次回退。
+            let failures: BTreeSet<_> = pattern.iter()
+                .filter_map(|drop| Self::materialize(&stage, std::slice::from_ref(drop), "").err())
+                .collect();
+            let compatible = failures.is_empty();
+            if compatible {
+                usable += weight;
+            }
+            for cause in failures {
+                *reasons.entry(cause).or_insert(0u64) += weight;
+            }
             // 同局同一物品可以分多行上报。命中局数只计一次，件数按整局累计。
             let mut counts = BTreeMap::<&str, u64>::new();
             for drop in pattern {
@@ -155,14 +169,10 @@ impl DropPatterns {
                 let units = u128::from(count) * u128::from(weight);
                 totals.reported += weight;
                 totals.units += units;
-                if result.is_ok() {
+                if compatible {
                     totals.usable += weight;
                     totals.usable_units += units;
                 }
-            }
-            match result {
-                Ok(_) => usable += weight,
-                Err((reason, item)) => *reasons.entry((reason, item)).or_insert(0u64) += weight,
             }
             previous = *upto;
         }
@@ -200,7 +210,9 @@ impl DropPatterns {
             stats.unconfigured += 1;
             return None;
         };
-        let Some((_, window)) = patterns.window(&stage.stage_id, started_at) else {
+        let Some((_, window)) = patterns.window(&stage.stage_id, started_at)
+            .filter(|(_, window)| window.times >= MIN_SAMPLES)
+        else {
             stats.unavailable += 1;
             return None;
         };
