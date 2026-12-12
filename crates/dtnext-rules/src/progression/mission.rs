@@ -2238,72 +2238,87 @@ fn special_operator_board_unlocked(state: &mut PlayerState, pkg: &Package) -> bo
     times > 0 || stage_state >= 2
 }
 
-/// 当前生效的特勤干员周任务 id：`MissionTable.SoCharMissionGroupInfo` 按 StartTs/EndTs 过滤。
-fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec<String> {
-    let Some(keys) = pkg.keys(MISSION_TABLE, "SoCharMissionGroupInfo") else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for key in keys {
-        let Some(rec) = pkg.record(MISSION_TABLE, "SoCharMissionGroupInfo", &key) else {
-            continue;
-        };
-        let start = rec.i64("StartTs").unwrap_or(0);
-        let end = rec.i64("EndTs").unwrap_or(i64::MAX);
-        if now < start || now > end {
-            continue;
+struct SpecialOperatorIds(HashSet<String>);
+
+fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
+    let known = pkg.cached_projection(|| {
+        let mut ids = HashSet::new();
+        if let Some(list) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
+            .and_then(|root| root.list("OperatorBasicData"))
+        {
+            for i in 0..list.len() {
+                if let Some(id) = list.table(i).and_then(|entry| entry.str("Key")).filter(|id| !id.is_empty()) {
+                    ids.insert(id.to_owned());
+                }
+            }
         }
-        let Some(list) = rec.list("MissionIds") else {
-            continue;
-        };
-        for i in 0..list.len() {
-            let Some(id) = list.str(i) else { continue };
-            if meta_of(pkg, id).is_some() {
-                out.push(id.to_string());
+        SpecialOperatorIds(ids)
+    });
+    let mut owned = HashSet::new();
+    if known.0.is_empty() {
+        return owned;
+    }
+    if let Some(chars) = state.object_rows(&["troop", "chars"]) {
+        for (_, row) in chars {
+            let Some(id) = row.get_str("charId") else { continue };
+            if known.0.contains(id.as_ref()) {
+                owned.insert(id.into_owned());
+                if owned.len() == known.0.len() {
+                    break;
+                }
             }
         }
     }
-    out
+    owned
 }
 
-///
-/// 数据：`SpecialOperatorTable.OperatorBasicData` 是「特勤干员 charId → 基础数据」的字典，
-/// `NodeUnlockMissionData` 的 60 条任务按 `MissionGroup`（= 特勤干员 charId）分成两组
-/// （char_4195_radian 31 条 / char_4230_mcnist 29 条）。真实官服档 **两个特勤干员都没有**
-/// （troop.chars 317 名干员里无 radian/mcnist），其存档也确实没有 SPECIAL_OPERATOR /
-/// SPECIAL_OPERATOR_WEEKLY 两个桶 ⇒ 官方按「拥有特勤干员 + 任务板解锁」按需播种，不是登录无条件播种。
-fn owned_special_operators(state: &mut PlayerState, pkg: &Package) -> HashSet<String> {
-    let mut owned = HashSet::new();
-    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
-        return owned;
-    };
-    let Some(list) = root.list("OperatorBasicData") else {
-        return owned;
-    };
-    let mut known: HashSet<String> = HashSet::new();
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
-        if let Some(key) = entry.str("Key").filter(|key| !key.is_empty()) {
-            known.insert(key.to_string());
+struct WeeklyGroup {
+    start: i64,
+    end: i64,
+    ids: Vec<String>,
+}
+
+struct SpecialOperatorMissions {
+    training: Vec<MissionDef>,
+    weekly: Vec<WeeklyGroup>,
+}
+
+fn special_operator_missions(pkg: &Package) -> Arc<SpecialOperatorMissions> {
+    pkg.cached_projection(|| {
+        // 同一轮播种可能满足后续任务的前置，保留表内顺序。
+        let mut training = Vec::new();
+        if let Some(list) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS)
+            .and_then(|root| root.list(SPECIAL_OPERATOR_MISSION_FIELD))
+        {
+            for i in 0..list.len() {
+                let Some(entry) = list.table(i) else { continue };
+                let (Some(id), Some(row)) = (entry.str("Key"), entry.table("Value")) else { continue };
+                training.push(meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE)));
+            }
         }
-    }
-    if known.is_empty() {
-        return owned;
-    }
-    let Some(chars) = state.object_keys(&["troop", "chars"]) else {
-        return owned;
-    };
-    for inst in chars {
-        let Some(char_id) = state.get_str(&["troop", "chars", inst.as_str(), "charId"]) else {
-            continue;
-        };
-        if known.contains(char_id.as_str()) {
-            owned.insert(char_id);
+        let mut weekly = Vec::new();
+        for key in pkg.keys(MISSION_TABLE, "SoCharMissionGroupInfo").unwrap_or_default() {
+            let Some(rec) = pkg.record(MISSION_TABLE, "SoCharMissionGroupInfo", &key) else { continue };
+            let Some(list) = rec.list("MissionIds") else { continue };
+            let ids = (0..list.len()).filter_map(|i| list.str(i))
+                .filter(|id| meta_of(pkg, id).is_some())
+                .map(str::to_owned)
+                .collect();
+            weekly.push(WeeklyGroup {
+                start: rec.i64("StartTs").unwrap_or(0),
+                end: rec.i64("EndTs").unwrap_or(i64::MAX),
+                ids,
+            });
         }
-    }
-    owned
+        SpecialOperatorMissions { training, weekly }
+    })
+}
+
+fn active_special_operator_weekly_ids(pkg: &Package, now: i64) -> Vec<String> {
+    special_operator_missions(pkg).weekly.iter()
+        .filter(|group| group.start <= now && now <= group.end)
+        .flat_map(|group| group.ids.iter().cloned())
+        .collect()
 }
 
 /// 特勤干员周任务播种 / 周重置（任务板未解锁时清空该桶，对齐参考实现）。
@@ -2322,8 +2337,8 @@ fn seed_special_operator_weekly(
     }
     if !special_operator_board_unlocked(state, pkg) {
         if state
-            .get(&["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE])
-            .is_some_and(|value| value.as_object().is_some_and(|map| !map.is_empty()))
+            .object_len(&["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE])
+            .is_some_and(|len| len > 0)
         {
             state.set_value(
                 &["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE],
@@ -2339,38 +2354,20 @@ fn seed_special_operator_weekly(
     }
     let mut touched = 0;
     for id in ids {
-        if state
-            .get(&[
-                "mission",
-                "missions",
-                SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE,
-                id.as_str(),
-            ])
-            .is_some()
-        {
+        let path = ["mission", "missions", SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE, id.as_str()];
+        if state.contains(&path) {
             continue;
         }
         let Some(meta) = meta_of(pkg, &id) else {
             continue;
         };
-        state.set_value(
-            &[
-                "mission",
-                "missions",
-                SPECIAL_OPERATOR_WEEKLY_MISSION_TYPE,
-                id.as_str(),
-            ],
-            seed_node(&meta),
-        )?;
+        state.set_value(&path, seed_node(&meta))?;
         touched += 1;
     }
     Ok(touched)
 }
 
-/// 特勤干员任务播种（`SpecialOperatorTable.NodeUnlockMissionData`，幂等、不覆盖已有条目）。
-///
-/// 只播种「任务所属特勤干员已被玩家拥有」的条目（`Value.MissionGroup` 即干员 charId）；
-/// 未拥有时官方存档里没有这个桶，登录时凭空虚增 60 条会让客户端出现无主任务。
+/// 特勤任务的 MissionGroup 是干员 charId，未拥有时不能建立对应任务。
 fn seed_special_operator(
     state: &mut PlayerState,
     pkg: &Package,
@@ -2379,30 +2376,15 @@ fn seed_special_operator(
     if owned.is_empty() {
         return Ok(0);
     }
-    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else {
-        return Ok(0);
-    };
-    let Some(list) = root.list(SPECIAL_OPERATOR_MISSION_FIELD) else {
-        return Ok(0);
-    };
     let mut touched = 0;
-    for index in 0..list.len() {
-        let Some(entry) = list.table(index) else {
-            continue;
-        };
-        let Some(id) = entry.str("Key").filter(|key| !key.is_empty()) else {
-            continue;
-        };
-        let Some(row) = entry.table("Value") else { continue };
-        let meta = meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE));
-        if !owned.contains(&meta.mission_group) || !conditions_met(state, pkg, &meta) {
+    for meta in &special_operator_missions(pkg).training {
+        if meta.id.is_empty() || !owned.contains(&meta.mission_group)
+            || state_of(state, &meta.ty, &meta.id) >= MISSION_STATE_ACTIVE
+            || !conditions_met(state, pkg, meta)
+        {
             continue;
         }
-        let phase = state_of(state, &meta.ty, id);
-        if phase >= MISSION_STATE_ACTIVE {
-            continue;
-        }
-        if set_node(state, &meta, MISSION_STATE_ACTIVE, target_of(&meta), 0)? {
+        if set_node(state, meta, MISSION_STATE_ACTIVE, target_of(meta), 0)? {
             touched += 1;
         }
     }
@@ -2414,22 +2396,18 @@ pub(crate) fn sync_special_training(state: &mut PlayerState, pkg: &Package) -> R
     let owned = owned_special_operators(state, pkg);
     if owned.is_empty() { return Ok(()) }
     seed_special_operator(state, pkg, &owned)?;
-    let Some(root) = pkg.root_record(SPECIAL_OPERATOR_TABLE, SPECIAL_OPERATOR_CLASS) else { return Ok(()) };
-    let Some(rows) = root.list(SPECIAL_OPERATOR_MISSION_FIELD) else { return Ok(()) };
     let totals: std::collections::BTreeMap<_, _> = owned.iter()
         .map(|id| (id, crate::rlv2::training::training_progress(state, id))).collect();
-    for entry in (0..rows.len()).filter_map(|i| rows.table(i)) {
-        let (Some(id), Some(row)) = (entry.str("Key"), entry.table("Value")) else { continue };
-        let meta = meta_from_record(pkg, id, &row, Some(SPECIAL_OPERATOR_MISSION_TYPE));
+    for meta in &special_operator_missions(pkg).training {
         let Some(total) = totals.get(&meta.mission_group) else { continue };
-        if state_of(state, &meta.ty, id) != MISSION_STATE_ACTIVE || !conditions_met(state, pkg, &meta) {
+        if state_of(state, &meta.ty, &meta.id) != MISSION_STATE_ACTIVE || !conditions_met(state, pkg, meta) {
             continue;
         }
-        let target = target_of(&meta);
-        let value = saved_value(state, &meta);
+        let target = target_of(meta);
+        let value = saved_value(state, meta);
         let available = crate::special_operator::training_value(pkg, &meta.template, &meta.param, total);
         if available > value {
-            set_node(state, &meta, MISSION_STATE_ACTIVE, target, available)?;
+            set_node(state, meta, MISSION_STATE_ACTIVE, target, available)?;
         }
     }
     Ok(())
