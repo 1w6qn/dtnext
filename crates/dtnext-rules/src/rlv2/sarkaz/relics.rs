@@ -226,10 +226,7 @@ fn grant_configured(
                 .collect()
         }
         "pool_remix_band" => {
-            let variants = detail
-                .list("Relics")
-                .into_iter()
-                .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)?.str("Key")))
+            let variants = detail.records("Relics").filter_map(|row| row.str("Key"))
                 .filter(|id| id.starts_with("rogue_4_band_22_"))
                 .collect::<Vec<_>>();
             if let Some(id) = variants.get(rng_below(rng, variants.len())) {

@@ -38,7 +38,7 @@ pub(crate) fn repair_ending_progress(pkg: &Package, theme: &str, outer: &mut Val
         let Some(items) = book.list("ClientEndbookItemDatas") else {
             continue;
         };
-        for item in (0..items.len()).filter_map(|i| items.table(i)) {
+        for item in items.records() {
             if item.i64("SortId") != Some(sort_order) {
                 continue;
             }

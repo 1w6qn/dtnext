@@ -210,7 +210,7 @@ pub(in crate::rlv2) fn project(state: &mut PlayerState, detail: &Record<'_>, out
     }
     let Some(rows) = relics(detail) else { return };
     let facts = totals(state);
-    for row in (0..rows.len()).filter_map(|index| rows.table(index)) {
+    for row in rows.records() {
         let (Some(id), Some(row)) = (row.str("Key"), row.table("Value")) else {
             continue;
         };
@@ -263,9 +263,7 @@ pub(in crate::rlv2) fn pool(
     let challenge = current["game"]["mode"].as_str() == Some("CHALLENGE");
     let outer = state.get(&["rlv2", "outer", THEME]).unwrap_or_default();
     let facts = totals(state);
-    let eligible: std::collections::BTreeSet<_> = (0..rows.len())
-        .filter_map(|index| rows.table(index))
-        .filter_map(|entry| Some((entry.str("Key")?, entry.table("Value")?)))
+    let eligible: std::collections::BTreeSet<_> = dtnext_data::record::key_values(Some(rows))
         .filter(|(id, row)| {
             released(detail, row, now)
                 && (challenge

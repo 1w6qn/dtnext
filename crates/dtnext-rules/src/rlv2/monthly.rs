@@ -23,8 +23,7 @@ fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -
         return None;
     }
     let updates = detail.list("Updates")?;
-    (0..updates.len())
-        .filter_map(|i| updates.table(i))
+    updates.records()
         .find(|row| {
             row.i64("TopicUpdateTime").is_some_and(|update| now >= update.max(start))
                 && row.i64("TopicEndTime").is_some_and(|end| now < end)
@@ -33,10 +32,7 @@ fn update_id<'a>(pkg: &'a Package, detail: &Record<'a>, theme: &str, now: i64) -
 }
 
 fn tasks<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
-    detail
-        .list("MonthMission")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+    detail.records("MonthMission")
 }
 
 fn draw_task(

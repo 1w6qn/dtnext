@@ -153,8 +153,7 @@ pub fn upgrade_node(
             "TempItemList"
         })
         .ok_or_else(|| RuleError::bad_request("缺少印象重建配置"))?;
-    let option = (0..list.len())
-        .filter_map(|index| list.table(index))
+    let option = list.records()
         .find(|entry| {
             if is_permanent {
                 entry.i64("NodeLevel") == Some(unlocks.len() as i64 + 1)

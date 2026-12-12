@@ -3,10 +3,7 @@ use super::*;
 use crate::grant::{grant_rewards_with_chars, item_type_name, RewardBundle};
 
 fn milestones<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
-    detail
-        .list("Milestones")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+    detail.records("Milestones")
 }
 
 fn cap(detail: &Record<'_>, now: i64) -> Option<i64> {
@@ -21,8 +18,7 @@ fn cap(detail: &Record<'_>, now: i64) -> Option<i64> {
     };
     // 首档内容包用负数哨兵为 UpdateTime；结束时间只是下一档的展示周期边界。
     Some(
-        (0..rows.len())
-            .filter_map(|i| rows.table(i))
+        rows.records()
             .filter(|row| row.i64("UpdateTime").unwrap_or(i64::MIN) <= now)
             .filter_map(|row| row.i64("MaxBpCount"))
             .max()

@@ -11,11 +11,7 @@ fn explorer_constants(pkg: &Package) -> Option<Record<'_>> {
 }
 
 fn event_units<'a>(constants: &Record<'a>, key: &str) -> Vec<&'a str> {
-    constants
-        .list(key)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index)))
-        .collect()
+    dtnext_data::record::strings(constants.list(key)).collect()
 }
 
 pub(in crate::rlv2) fn battle_facts(pkg: &Package, report: &Value) -> i64 {

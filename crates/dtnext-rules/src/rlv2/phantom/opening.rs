@@ -217,8 +217,7 @@ fn numbered_relic(rng: &mut SeededRng, first: usize, count: usize) -> String {
 
 fn positive_relic(detail: &Record<'_>, rng: &mut SeededRng) -> Option<String> {
     let rows = detail.list("Items")?;
-    let ids: Vec<_> = (0..rows.len())
-        .filter_map(|i| rows.table(i))
+    let ids: Vec<_> = rows.records()
         .filter_map(|entry| {
             let id = entry.str("Key")?;
             let row = entry.table("Value")?;

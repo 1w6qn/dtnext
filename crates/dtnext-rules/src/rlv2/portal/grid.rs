@@ -1060,8 +1060,7 @@ fn plan_vehicle(
         if id == origin
             || !has_node_index(id, node)
             || !can_land(grid_node, kind)
-            || !(0..filters.len())
-                .filter_map(|index| filters.str(index))
+            || !dtnext_data::record::strings(Some(filters))
                 .any(|filter| {
                     accepts_vehicle_node(
                         filter,
@@ -1081,7 +1080,7 @@ fn plan_vehicle(
             1 => true,
             2 => row == 0 || col == 0,
             _ => offsets.is_some_and(|grids| {
-                (0..grids.len()).filter_map(|i| grids.table(i)).any(|grid| {
+                grids.records().any(|grid| {
                     grid.i64("Col").unwrap_or_default() == col
                         && grid.i64("Row").unwrap_or_default() == row
                 })

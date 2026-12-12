@@ -7,7 +7,7 @@ const OUTER: &[&str] = &["rlv2", "outer", THEME];
 
 fn difficulty<'a>(detail: &Record<'a>, mode: &str, grade: i64) -> Option<Record<'a>> {
     let rows = detail.list("Difficulties")?;
-    (0..rows.len()).filter_map(|i| rows.table(i)).find(|row| {
+    rows.records().find(|row| {
         row.i64("ModeDifficulty") == Some(mode_id(mode))
             && row.i64("Grade").unwrap_or(0) == grade
     })
@@ -42,12 +42,7 @@ fn played_normal(outer: &Value) -> bool {
 }
 
 fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    detail.list("Challenges").into_iter().flat_map(|rows| {
-        (0..rows.len()).filter_map(move |i| {
-            let entry = rows.table(i)?;
-            Some((entry.str("Key")?, entry.table("Value")?))
-        })
-    })
+    dtnext_data::record::key_values(detail.list("Challenges"))
 }
 
 fn challenge_status(detail: &Record<'_>, outer: &Value, id: &str, challenge: &Record<'_>) -> i64 {
@@ -211,12 +206,7 @@ pub(in crate::rlv2) fn record_month_floor(
 }
 
 fn challenge_tasks<'a>(challenge: &Record<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    challenge.list("ChallengeTasks").into_iter().flat_map(|rows| {
-        (0..rows.len()).filter_map(move |i| {
-            let entry = rows.table(i)?;
-            Some((entry.str("Key")?, entry.table("Value")?))
-        })
-    })
+    dtnext_data::record::key_values(challenge.list("ChallengeTasks"))
 }
 
 pub(crate) fn update_challenge(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
@@ -391,7 +381,7 @@ pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(
 fn sync_modes(outer: &mut Value, detail: &Record<'_>, now: i64) {
     let cleared = highest_clear(outer);
     if let Some(difficulties) = detail.list("Difficulties") {
-        for row in (0..difficulties.len()).filter_map(|i| difficulties.table(i)).filter(|row| open(detail, row, now)) {
+        for row in difficulties.records().filter(|row| open(detail, row, now)) {
             let grade = row.i64("Grade").unwrap_or(0);
             match row.i64("ModeDifficulty") {
                 Some(2) => {

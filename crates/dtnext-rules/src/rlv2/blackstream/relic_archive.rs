@@ -1,4 +1,5 @@
 //! 黑流树海收藏品编目。资格只限制抽取候选，不决定收藏品的来源或难度形态。
+use dtnext_data::record::key_values;
 use super::super::{RLV2_DETAILS, RLV2_TABLE, scrap};
 use crate::RuleError;
 use crate::ext::{ext_get, ext_set, ext_set_i64};
@@ -17,17 +18,6 @@ const SEEN: &[&str] = &["rlv2", "run", "relicsSeen"];
 const LOCKED: i64 = 0;
 const UNATTAINED: i64 = 1;
 const ATTAINED: i64 = 2;
-
-fn rows<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    record
-        .list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)))
-}
-
-fn dictionary<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    rows(record, field).filter_map(|entry| Some((entry.str("Key")?, entry.table("Value")?)))
-}
 
 fn enroll_time(detail: Record<'_>, id: &str) -> Option<i64> {
     scrap::row(&detail, "Enrolls", id)?.i64("EnrollTime")
@@ -57,9 +47,9 @@ impl<'a> Archive<'a> {
     }
 
     fn variants(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
-        dictionary(self.detail, "DifficultyUpgradeRelicGroups").flat_map(|(_, group)| {
-            let members = rows(group, "RelicData");
-            let base = rows(group, "RelicData")
+        key_values(self.detail.list("DifficultyUpgradeRelicGroups")).flat_map(|(_, group)| {
+            let members = group.records("RelicData");
+            let base = group.records("RelicData")
                 .find(|row| row.i64("EquivalentGrade").unwrap_or(0) == 0)
                 .and_then(|row| row.str("RelicId"));
             members.filter_map(move |row| {
@@ -72,7 +62,7 @@ impl<'a> Archive<'a> {
     fn can_record(&self, game: &Value) -> bool {
         game["theme"].as_str() == Some(THEME)
             && game["mode"].as_str() == Some("NORMAL")
-            && rows(self.detail, "Difficulties").any(|row| {
+            && self.detail.records("Difficulties").any(|row| {
                 row.i64("ModeDifficulty") == Some(super::super::mode_id("NORMAL"))
                     && Some(row.i64("Grade").unwrap_or(0)) == game["modeGrade"].as_i64()
                     && row.bool("CanUnlockItem") == Some(true)
@@ -89,8 +79,8 @@ impl<'a> Archive<'a> {
         let previous = &outer["collect"]["relic"];
         let mut projection = previous.as_object().cloned().unwrap_or_default();
         let mut open = BTreeSet::new();
-        let items: BTreeMap<_, _> = dictionary(self.detail, "Items").collect();
-        for (id, entry) in dictionary(self.entries, "Relic") {
+        let items: BTreeMap<_, _> = key_values(self.detail.list("Items")).collect();
+        for (id, entry) in key_values(self.entries.list("Relic")) {
             if !self.released(entry, now) {
                 continue;
             }

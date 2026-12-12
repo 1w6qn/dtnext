@@ -14,10 +14,7 @@ fn developments(pkg: &Package) -> Option<List<'_>> {
 }
 
 fn nodes<'a>(list: List<'a>) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    (0..list.len()).filter_map(move |i| {
-        let row = list.table(i)?;
-        Some((row.str("Key")?, row.table("Value")?))
-    })
+    dtnext_data::record::key_values(Some(list))
 }
 
 fn growth_cost(theme: &str, id: &str, node: &Record<'_>) -> Option<i64> {
@@ -148,8 +145,7 @@ pub(super) fn theme_display_values<'a>(
         .into_iter()
         .flat_map(nodes)
         .filter(move |(id, _)| buff_unlocked(unlocked, id))
-        .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .flat_map(|(_, row)| row.records("BuffDisplayInfo"))
         .filter(move |row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
 }
@@ -239,8 +235,7 @@ pub(crate) fn jiyuan_value(pkg: &Package, unlocked: Option<&Value>, key: &str) -
         .into_iter()
         .flat_map(nodes)
         .filter(|(id, _)| buff_unlocked(unlocked, id))
-        .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .flat_map(|(_, row)| row.records("BuffDisplayInfo"))
         .filter(|row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
         .sum()
@@ -371,8 +366,7 @@ fn phantom_total(pkg: &Package, unlocked: Option<&Value>, key: &str) -> i64 {
         .into_iter()
         .flat_map(nodes)
         .filter(|(id, _)| buff_unlocked(unlocked, id))
-        .flat_map(|(_, row)| row.list("BuffDisplayInfo"))
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+        .flat_map(|(_, row)| row.records("BuffDisplayInfo"))
         .filter(|row| row.str("DisplayType") == Some(key))
         .filter_map(|row| row.i64("DisplayNum"))
         .sum()

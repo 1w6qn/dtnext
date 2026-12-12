@@ -90,15 +90,7 @@ pub struct CopperDraw {
 }
 
 fn records<'a>(record: &Record<'a>, field: &str) -> BTreeMap<&'a str, Record<'a>> {
-    let Some(rows) = record.list(field) else {
-        return BTreeMap::new();
-    };
-    (0..rows.len())
-        .filter_map(|i| {
-            let entry = rows.table(i)?;
-            Some((entry.str("Key")?, entry.table("Value")?))
-        })
-        .collect()
+    dtnext_data::record::key_values(record.list(field)).collect()
 }
 
 fn document<'a>(pkg: &'a Package, field: &str) -> Option<Record<'a>> {

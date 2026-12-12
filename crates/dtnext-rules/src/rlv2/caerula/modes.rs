@@ -24,10 +24,7 @@ fn available_month(pkg: &Package, row: &Record<'_>, now: i64) -> bool {
 }
 
 fn challenges<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
-    detail
-        .list("Challenges")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)?.table("Value")))
+    detail.records("Challenges").filter_map(|row| row.table("Value"))
 }
 
 fn completed(outer: &Value, id: &str) -> bool {
@@ -55,7 +52,7 @@ pub(crate) fn sync_outer(pkg: &Package, outer: &mut Value, now: i64) {
             == Some(1);
     let challenge_open = normal_ending
         && detail.list("Difficulties").is_some_and(|rows| {
-            (0..rows.len()).filter_map(|i| rows.table(i)).any(|row| {
+            rows.records().any(|row| {
                 row.i64("ModeDifficulty") == Some(mode_id(CHALLENGE))
                     && row
                         .str("EnrollId")
@@ -373,8 +370,7 @@ pub(in crate::rlv2) fn virtue_relics(
     else {
         return Vec::new();
     };
-    let count = (0..buffs.len())
-        .filter_map(|i| buffs.table(i))
+    let count = buffs.records()
         .filter(|buff| buff.str("Key") == Some("immediate_reward"))
         .count();
     if count == 0 {

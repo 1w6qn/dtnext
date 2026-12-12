@@ -505,7 +505,7 @@ pub(crate) fn record_clear(
     let battle_condition = crate::ext::ext_get(state, ENDBOOK_BATTLE)
         .is_some_and(|value| value.as_str() == Some(ending));
     if let Some(items) = book.list("ClientEndbookItemDatas") {
-        for item in (0..items.len()).filter_map(|i| items.table(i)) {
+        for item in items.records() {
             let Some(id) = item.str("EndBookId") else {
                 continue;
             };

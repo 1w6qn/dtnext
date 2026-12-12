@@ -1,3 +1,4 @@
+use dtnext_data::record::{key_values, strings};
 use dtnext_data::{Package, Record};
 use serde::{Deserialize, Serialize};
 
@@ -71,31 +72,12 @@ pub(super) struct Activity<'a> {
     pub constants: Record<'a>,
 }
 
-pub(super) fn dictionary<'a>(
-    row: Record<'a>,
-    field: &str,
-) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    records(row, field).filter_map(|entry| Some((entry.str("Key")?, entry.table("Value")?)))
-}
-
-fn records<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    row.list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)))
-}
-
-fn strings<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = &'a str> {
-    row.list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.str(i)))
-}
-
 pub(super) fn details(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
     package
         .root_record(TABLE, "clz_Torappu_ActivityTable")
         .and_then(|root| root.table("Activity"))
         .into_iter()
-        .flat_map(|row| dictionary(row, "TypeActEnemyDuelData"))
+        .flat_map(|row| key_values(row.list("TypeActEnemyDuelData")))
 }
 
 pub(super) fn basic<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -132,12 +114,12 @@ fn seconds(row: Record<'_>, field: &str) -> Option<i64> {
 }
 
 pub(super) fn default_stage(row: Record<'_>) -> Option<&str> {
-    strings(row, "StageIds").last()
+    strings(row.list("StageIds")).last()
 }
 
 impl<'a> Activity<'a> {
     pub fn modes(self) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-        dictionary(self.row, "ModeData")
+        key_values(self.row.list("ModeData"))
     }
 
     pub fn mode(self, id: &str) -> Option<Record<'a>> {
@@ -148,7 +130,7 @@ impl<'a> Activity<'a> {
     pub fn mode_data(self, id: &str, saved_stage: Option<&str>) -> Option<Mode> {
         let row = self.mode(id)?;
         let constants = self.constants;
-        let stage_ids: Vec<_> = strings(row, "StageIds").map(str::to_owned).collect();
+        let stage_ids: Vec<_> = strings(row.list("StageIds")).map(str::to_owned).collect();
         let stage_id = match saved_stage {
             Some(stage) if stage_ids.iter().any(|id| id == stage) => stage.to_string(),
             _ => default_stage(row)?.to_owned(),
@@ -181,7 +163,7 @@ impl<'a> Activity<'a> {
                 constants.i64("ModeStandRankTime")?,
             ),
         };
-        let mut rounds: Vec<_> = dictionary(self.row, "RoundData")
+        let mut rounds: Vec<_> = key_values(self.row.list("RoundData"))
             .filter(|(_, rule)| rule.str("ModeId") == Some(id))
             .filter_map(|(_, rule)| Some((rule.i64("Round")?, rule)))
             .collect();
@@ -202,7 +184,7 @@ impl<'a> Activity<'a> {
         {
             return None;
         }
-        let mut npc_ids: Vec<_> = dictionary(self.row, "NpcData")
+        let mut npc_ids: Vec<_> = key_values(self.row.list("NpcData"))
             .map(|(key, _)| key.to_owned())
             .collect();
         npc_ids.sort_unstable();
@@ -257,7 +239,7 @@ impl<'a> Activity<'a> {
                 .map(|(_, r)| r.bool("CanAllIn").unwrap_or(false))
                 .collect(),
             npc_ids,
-            emoticon_themes: strings(self.row, "EnabledEmoticonThemeIdList")
+            emoticon_themes: strings(self.row.list("EnabledEmoticonThemeIdList"))
                 .map(str::to_owned)
                 .collect(),
         })
@@ -299,10 +281,10 @@ impl<'a> Activity<'a> {
     }
 
     pub fn bonus(self, mode: &Mode, rank: i64) -> i64 {
-        dictionary(self.row, "ExtraScoreData")
+        key_values(self.row.list("ExtraScoreData"))
             .find_map(|(id, row)| (id == mode.mode_id).then_some(row))
             .into_iter()
-            .flat_map(|row| records(row, "Data"))
+            .flat_map(|row| row.records("Data"))
             .filter_map(|row| {
                 let range = row.i64("RankMin")?..=row.i64("RankMax")?;
                 range.contains(&rank).then(|| row.i64("TokenNum")).flatten()
@@ -316,8 +298,8 @@ impl<'a> Activity<'a> {
             ModeKind::Operation => "OPERATION",
             ModeKind::Stand => "STAND",
         };
-        records(self.row, "CommentData")
+        self.row.records("CommentData")
             .filter(move |row| row.str("Key") == Some(category))
-            .flat_map(|row| dictionary(row, "Value").map(|(_, comment)| comment))
+            .flat_map(|row| key_values(row.list("Value")).map(|(_, comment)| comment))
     }
 }

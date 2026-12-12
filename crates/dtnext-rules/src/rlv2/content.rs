@@ -53,11 +53,8 @@ pub(super) struct BandRefRow {
 
 /// 读 record 里的 vec:string 字段（缺失返回空）。
 pub(super) fn vec_strings(record: &Record<'_>, field: &str) -> Vec<String> {
-    let Some(list) = record.list(field) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|i| list.str(i).map(str::to_string))
+    dtnext_data::record::strings(record.list(field))
+        .map(str::to_owned)
         .collect()
 }
 

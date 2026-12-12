@@ -18,9 +18,7 @@ fn chaos_ranges(chaos: &Record<'_>, mode: &str, grade: i64) -> Option<Vec<(i64, 
         _ => "rule_1",
     };
     let rules = chaos.list("LevelInfoDict")?;
-    let rows = (0..rules.len())
-        .filter_map(|i| rules.table(i))
-        .find(|row| row.str("Key") == Some(key))?
+    let rows = rules.find_by_str("Key", key)?
         .list("Value")?;
     let mut ranges: Vec<_> = (0..rows.len())
         .filter_map(|i| {
@@ -478,8 +476,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, zone: i64) -
             .record(RLV2_TABLE, RLV2_DETAILS, THEME)
             .and_then(|detail| detail.list("Difficulties"))
             .and_then(|rows| {
-                (0..rows.len())
-                    .filter_map(|i| rows.table(i))
+                rows.records()
                     .find(|row| row.i64("Grade").unwrap_or(0) == difficulty)
             })
             .and_then(|row| row.i64("BossValue"))

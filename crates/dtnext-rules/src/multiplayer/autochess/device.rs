@@ -186,9 +186,9 @@ fn character_tokens(
                         .collect()
                 })
                 .unwrap_or_default();
-            let talents = record_list(&row, "Talents")
+            let talents = row.records("Talents")
                 .map(|bundle| {
-                    record_list(&bundle, "Candidates")
+                    bundle.records("Candidates")
                         .map(|candidate| talent_token(&candidate))
                         .collect()
                 })
@@ -211,11 +211,11 @@ fn equip_tokens(package: &Package) -> BTreeMap<String, BTreeMap<i64, EquipTokens
         .flatten()
         .filter_map(|key| {
             let row = package.record("battle_equip_table", "Equips", &key)?;
-            let phases: BTreeMap<_, _> = record_list(&row, "Phases")
+            let phases: BTreeMap<_, _> = row.records("Phases")
                 .filter_map(|phase| {
                     let level = phase.i64("EquipLevel")?;
                     let mut equip = EquipTokens::default();
-                    for part in record_list(&phase, "Parts").filter(|part| {
+                    for part in phase.records("Parts").filter(|part| {
                         matches!(part.i64("Target"), Some(TALENT | TALENT_DATA_ONLY))
                             && !part.bool("IsToken").unwrap_or_default()
                             && part.str("ValidInGameTag").is_none_or(str::is_empty)
@@ -225,7 +225,7 @@ fn equip_tokens(package: &Package) -> BTreeMap<String, BTreeMap<i64, EquipTokens
                             continue;
                         };
                         equip.talents.push(
-                            record_list(&bundle, "Candidates")
+                            bundle.records("Candidates")
                                 .filter(|candidate| {
                                     candidate
                                         .list("ValidModeIndices")
@@ -235,11 +235,11 @@ fn equip_tokens(package: &Package) -> BTreeMap<String, BTreeMap<i64, EquipTokens
                                 .collect(),
                         );
                     }
-                    for entry in record_list(&phase, "TokenAttributeBlackboard") {
+                    for entry in phase.records("TokenAttributeBlackboard") {
                         let Some(key) = entry.str("Key") else {
                             continue;
                         };
-                        if let Some(bonus) = record_list(&entry, "Value")
+                        if let Some(bonus) = entry.records("Value")
                             .find(|attribute| attribute.str("Key") == Some("max_deploy_count"))
                             .and_then(|attribute| attribute.f32("Value"))
                         {
@@ -253,12 +253,6 @@ fn equip_tokens(package: &Package) -> BTreeMap<String, BTreeMap<i64, EquipTokens
             (!phases.is_empty()).then_some((key, phases))
         })
         .collect()
-}
-
-fn record_list<'a>(row: &Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    row.list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
 }
 
 fn talent_token(row: &Record<'_>) -> TalentToken {

@@ -19,14 +19,11 @@ pub(in crate::rlv2) fn module_definition(pkg: &Package) -> Option<Record<'_>> {
 }
 
 fn entry<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
-    let list = data.list(list)?;
-    (0..list.len())
-        .filter_map(|index| list.table(index))
-        .find(|entry| entry.str("Key") == Some(id))
+    data.list(list)?.find_by_str("Key", id)
 }
 
 pub(crate) fn row<'a>(data: &Record<'a>, list: &str, id: &str) -> Option<Record<'a>> {
-    entry(data, list, id)?.table("Value")
+    data.dict_record(list, id)
 }
 
 fn kind_from_entry(row: Record<'_>) -> Option<Kind> {
@@ -727,7 +724,7 @@ pub fn scrap_identify(
         .map(|id| (id, false))
         .collect::<Vec<_>>();
     if let Some(rows) = detail.list("LegacyItems") {
-        for row in (0..rows.len()).filter_map(|i| rows.table(i)) {
+        for row in rows.records() {
             let (Some(id), Some(data)) = (row.str("Key"), row.table("Value")) else {
                 continue;
             };
