@@ -124,7 +124,7 @@ impl Desktop {
                 .child(page_title("历史存档"))
                 .child(button("history-refresh-slots", "刷新存档与原包", false, enabled)
                     .on_click(cx.listener(|ui, _, _, cx| ui.load_history_slots(cx)))));
-        if saved.loading {
+        if saved.loading || saved.needs_refresh {
             let action = if saved.rows.is_empty() { "正在查找历史存档…" } else { "正在核对原包和活动期次…" };
             return view.child(div().text_sm().child(action));
         }

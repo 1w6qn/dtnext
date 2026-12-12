@@ -53,6 +53,7 @@ impl Slot {
 pub(super) struct SavedSlots {
     pub(super) rows: Vec<Slot>,
     pub(super) opened: Option<(Slot, Activity)>,
+    pub(super) needs_refresh: bool,
     pub(super) loading: bool,
     pub(super) error: Option<String>,
 }
