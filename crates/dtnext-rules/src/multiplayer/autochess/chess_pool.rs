@@ -48,16 +48,14 @@ fn chess_type(package: &Package, row: &Value) -> Result<&'static str, RuleError>
 
 pub(crate) fn roster(state: &mut PlayerState) -> Result<Roster, RuleError> {
     let chars = state.get(&["troop", "chars"]).unwrap_or_else(|| json!({}));
-    let chars = chars
-        .as_object()
-        .ok_or_else(|| RuleError::internal("invalid troop chars"))?;
+    let Value::Object(chars) = chars else {
+        return Err(RuleError::internal("invalid troop chars"));
+    };
     let mut owned = BTreeMap::new();
-    for character in chars.values() {
-        let id = text(character, "charId");
+    for (_, character) in chars {
+        let id = text(&character, "charId");
         if !id.is_empty() {
-            owned
-                .entry(id.to_string())
-                .or_insert_with(|| character.clone());
+            owned.entry(id.to_string()).or_insert(character);
         }
     }
     Ok(owned)
@@ -607,10 +605,9 @@ fn context<'a>(
     let current = state
         .get(&super::season::state_path(act_id, &["chessSquad"]))
         .unwrap_or_else(|| json!({}));
-    let squad = current
-        .as_object()
-        .cloned()
-        .ok_or_else(|| RuleError::internal("invalid AutoChess chess squad"))?;
+    let Value::Object(squad) = current else {
+        return Err(RuleError::internal("invalid AutoChess chess squad"));
+    };
     Ok((season, squad, roster(state)?))
 }
 
@@ -826,10 +823,13 @@ pub fn sync(
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
     let (season, mut squad, owned) = context(state, data, act_id, version)?;
     let changes = refresh(package, data, season, &mut squad, &owned)?;
-    state.set_value(
-        &super::season::state_path(act_id, &["chessSquad"]),
-        Value::Object(squad),
-    )?;
+    // refresh 只在这两组槽位变化时改写阵容。空阵容仍需在首次同步时建档。
+    if squad.is_empty() || !changes.0.is_empty() || !changes.1.is_empty() {
+        state.set_value(
+            &super::season::state_path(act_id, &["chessSquad"]),
+            Value::Object(squad),
+        )?;
+    }
     Ok(changes)
 }
 
