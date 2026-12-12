@@ -1613,7 +1613,7 @@ fn battle_finish_inner(
                 );
                 rl05_loot = loot;
                 if sculpture_damage {
-                    push_messages.push(super::push::message("rlv2BattleEventSimpleEvilTemple", json!({})));
+                    push_messages.push(push::empty("rlv2BattleEventSimpleEvilTemple"));
                 }
             }
         }

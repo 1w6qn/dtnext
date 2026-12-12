@@ -1,3 +1,4 @@
+use crate::rlv2::push;
 use crate::rlv2::blackstream_bands as bands;
 use crate::rlv2::common::seed;
 use crate::rlv2::event_kind::{
@@ -1750,10 +1751,10 @@ fn finish_grid_route(
     bands::project_geology(state, pkg, &mut current);
     bands::on_zone_revealed(state, pkg, &current, &mut player, zone, &current["map"])?;
     if plan.vehicle.as_ref().is_some_and(|vehicle| vehicle.random) {
-        pushes.push(json!({"path":"rlv2VehicleRandMove","payload":{}}));
+        pushes.push(push::empty("rlv2VehicleRandMove"));
     }
-    pushes.push(json!({"path":"rlv2NodeArrive","payload":{"nodeType":plan.kind}}));
-    pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":changed}}));
+    pushes.push(push::node_arrive(plan.kind));
+    pushes.push(push::node_change(changed));
     crate::rlv2::blackstream_mechanics::after_action(state, pkg, now, &mut current, &mut player, &mut pushes)?;
     scrap::removal_delta(state, &current)?;
     state.set_value(&["rlv2", "current", "map"], current["map"].take())?;
@@ -1978,7 +1979,7 @@ fn reopen_current_merchant(
     if let Some(inventory) = current.get_mut("inventory") {
         candidate.set_value(&["rlv2", "current", "inventory"], inventory.take())?;
     }
-    pushes.push(json!({"path": "rlv2NodeArrive", "payload": {"nodeType": kind}}));
+    pushes.push(push::node_arrive(kind));
     *state = candidate;
     Ok(Some(pushes))
 }

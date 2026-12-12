@@ -98,7 +98,7 @@ pub(in crate::rlv2) fn after_action(
     if !revealed.is_empty() {
         let zone = player["cursor"]["zone"].as_i64().unwrap_or_default();
         super::super::blackstream_bands::on_zone_revealed(state, pkg, current, player, zone, &current["map"])?;
-        pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":revealed}}));
+        pushes.push(push::node_change(revealed));
     }
     if current
             .pointer("/module/gridZone/stepRemain")
@@ -447,7 +447,7 @@ pub(in crate::rlv2) fn enter_floor(
                 false,
             ) {
                 attach(&mut nodes[node], buoy);
-                pushes.push(buoy_appeared(buoy));
+                pushes.push(push::buoy_appeared(buoy));
             }
             crate::ext::ext_set(state, effects::FATE_PRIVATE_PATH, json!(fate))?;
         }
@@ -652,10 +652,6 @@ pub(in crate::rlv2) fn fifth_floor_scene(
     Some(fate(state)?.scene(node)?.id())
 }
 
-pub(in crate::rlv2) fn buoy_appeared(id: &str) -> Value {
-    json!({"path":"rlv2GotNodeBuoy","payload":{"id":id}})
-}
-
 pub(in crate::rlv2) fn mark_fate(
     state: &mut PlayerState,
     current: &mut Value,
@@ -674,8 +670,8 @@ pub(in crate::rlv2) fn mark_fate(
         return Ok(false);
     }
     attach(node, buoy);
-    pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}));
-    pushes.push(buoy_appeared(buoy));
+    pushes.push(push::node_change([id]));
+    pushes.push(push::buoy_appeared(buoy));
     Ok(true)
 }
 

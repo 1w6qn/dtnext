@@ -133,7 +133,7 @@ pub(in crate::rlv2) fn prepare_nodes(
             .collect();
         if let Some(node) = pick_n(seed, &candidates, 1).pop() {
             super::super::super::blackstream_mechanics::attach(&mut nodes[&node], CACHE);
-            pushes.push(super::super::super::blackstream_mechanics::buoy_appeared(CACHE));
+            pushes.push(push::buoy_appeared(CACHE));
         }
     }
 }
@@ -319,7 +319,7 @@ pub(in crate::rlv2) fn finish_cache(
         .as_array_mut()
         .expect("validated attachment list");
     tags.retain(|tag| tag.as_str() != Some(CACHE));
-    pushes.push(json!({"path":"rlv2NodeChange","payload":{"nodeList":[id]}}));
+    pushes.push(push::node_change([id]));
     scrap::save(state, current)?;
     Ok(true)
 }

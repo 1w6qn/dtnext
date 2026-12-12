@@ -1,4 +1,5 @@
 //! 黑流树海结局：资格、剧情节点、关卡事实和奖励。
+use crate::rlv2::push;
 use super::super::{blackstream_mechanics::has_relic, *};
 
 mod battle;
@@ -195,7 +196,7 @@ pub(in crate::rlv2) fn notify_ending(player: &mut Value, ending: &str) -> Option
     }
     player["toEnding"] = json!(ending);
     player["chgEnding"] = json!(true);
-    Some(json!({"path":"rlv2ChangeEnding","payload":{}}))
+    Some(push::change_ending())
 }
 
 fn explorer_available(state: &mut PlayerState, current: &Value) -> bool {
@@ -317,7 +318,7 @@ pub(in crate::rlv2) fn prepare_clues(
         if let Some(id) = choose(&mut rng, nodes, INCIDENT) {
             let marker = "rogue_6_bubble_02";
             super::super::blackstream_mechanics::attach(&mut nodes[&id], marker);
-            pushes.push(super::super::blackstream_mechanics::buoy_appeared(marker));
+            pushes.push(push::buoy_appeared(marker));
         }
     }
     if (3..=5).contains(&floor) && has_relic(current, BEACON) {
@@ -340,7 +341,7 @@ pub(in crate::rlv2) fn prepare_clues(
                 if let Some(id) = choose(&mut rng, nodes, kind) {
                     let node = &mut nodes[&id];
                     super::super::blackstream_mechanics::attach(node, marker);
-                    pushes.push(super::super::blackstream_mechanics::buoy_appeared(marker));
+                    pushes.push(push::buoy_appeared(marker));
                     if let Some(stage) = stage {
                         node["stage"] = json!(stage);
                     }
@@ -680,7 +681,7 @@ fn reward_relic(
     {
         pushes.extend(super::super::blackstream_relics::gain(state, pkg, detail, current, player, &id, now)?);
         let id = super::super::blackstream_difficulty::relic_variant(pkg, current, &id).unwrap_or(&id);
-        pushes.push(json!({"path":"rlv2GotRandRelic","payload":{"idList":[id]}}));
+        pushes.push(push::random_relic(id));
     }
     Ok(())
 }

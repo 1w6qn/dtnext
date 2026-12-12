@@ -398,7 +398,7 @@ pub fn use_totem(
         .as_array()
         .filter(|changes| !changes.is_empty())
         .map_or_else(Vec::new, |changes| {
-            vec![json!({"path":"rlv2ChaosChange","payload":{"upgrade":false,"changeList":changes}})]
+            vec![push::message("rlv2ChaosChange", json!({"upgrade":false,"changeList":changes}))]
         });
     let player = &mut current["player"];
     if synergy && matches!(cause_id.as_str(), "R_E3" | "B_E2" | "B_E7") {

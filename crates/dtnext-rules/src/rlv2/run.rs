@@ -281,7 +281,7 @@ fn create_game_inner(
 
     // 官方 createGame 不写 pinned（pinned 只在客户端换主题时置位），这里不动它。
     if theme == "rogue_6" {
-        pushes.push(json!({ "path": "rlv2ScrapLimit", "payload": {} }));
+        pushes.push(push::scrap_limit());
     }
     Ok(pushes)
 }

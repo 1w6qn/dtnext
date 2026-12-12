@@ -85,16 +85,12 @@ pub(in crate::rlv2) fn count_by_prefix(current: &Value, prefix: &str) -> i64 {
         .count() as i64
 }
 
-fn push(path: &str, payload: Value) -> Value {
-    json!({"path": path, "payload": payload})
-}
-
 fn broke(id: &str) -> Value {
-    push("rlv2ScrapBreak", json!({"idList":[id]}))
+    push::message("rlv2ScrapBreak", json!({"idList":[id]}))
 }
 
 fn vehicle_change() -> Value {
-    push("rlv2VehicleChange", json!({}))
+    push::empty("rlv2VehicleChange")
 }
 
 fn base_value(data: &Record<'_>, id: &str, kind: Kind) -> i64 {
@@ -283,7 +279,7 @@ pub(in crate::rlv2) fn adjust_limit(current: &mut Value, delta: i64) -> Result<V
     scrap["limit"] = json!(after);
     // Fragment weight toasts belong to RL04; RL06 reads the capacity from delta.
     Ok((after < before && overloaded(current))
-        .then(|| push("rlv2ScrapLimit", json!({})))
+        .then(push::scrap_limit)
         .into_iter()
         .collect())
 }
@@ -356,11 +352,11 @@ pub(in crate::rlv2) fn gain(
         )?;
         crate::ext::ext_set_i64(state, &["rlv2", "run", "scrapDiscovered", next], 1)?;
         count_exploration_item(state, THEME, 1);
-        pushes.push(push("rlv2GotRandScrap", json!({"idList":[next]})));
+        pushes.push(push::message("rlv2GotRandScrap", json!({"idList":[next]})));
     }
     super::super::training::scraps_gained(state, current, pushes.len() as i64)?;
     if overloaded(current) {
-        pushes.push(push("rlv2ScrapLimit", json!({})));
+        pushes.push(push::scrap_limit());
     }
     Ok(pushes)
 }
@@ -667,7 +663,7 @@ pub fn scrap_discard(
         }
     }
     if overloaded(&current) {
-        pushes.push(push("rlv2ScrapLimit", json!({})));
+        pushes.push(push::scrap_limit());
     }
     save(state, &current)?;
     if player != current["player"] {

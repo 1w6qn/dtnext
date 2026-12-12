@@ -308,9 +308,7 @@ pub(in crate::rlv2) fn gain(
                 .filter(|inst| add_char_buff(&mut current["troop"]["chars"][inst], &marker))
                 .collect();
                 if !assigned.is_empty() {
-                    pushes.push(super::super::push::message(
-                        "rlv2RelicAssignCharBuff", json!({"relicId": id, "instIds": assigned}),
-                    ));
+                    pushes.push(push::relic_assigned(id, assigned));
                 }
                 if current["troop"].is_object() {
                     state.set_value(&["rlv2", "current", "troop"], current["troop"].clone())?;
@@ -370,9 +368,7 @@ pub(in crate::rlv2) fn bind_recruit(
     inst: &str,
     pushes: &mut Vec<Value>,
 ) {
-    let mut notify = |id: &str| pushes.push(super::super::push::message(
-        "rlv2RelicAssignCharBuff", json!({"relicId": id, "instIds": [inst]}),
-    ));
+    let mut notify = |id: &str| pushes.push(push::relic_assigned(id, [inst]));
     if upgraded && ticket_id.ends_with("_from_relic") {
         let source = instances(current)
             .filter_map(|(_, row)| row["id"].as_str())

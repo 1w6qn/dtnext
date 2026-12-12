@@ -53,7 +53,7 @@ pub(in crate::rlv2) fn alchemy_blocked(current: &Value, now: i64, index: i64) ->
 }
 
 fn notice(gain: bool, id: &str) -> Value {
-    json!({"path":"rlv2DisasterChange","payload":{"gain":gain,"disasterId":id}})
+    push::message("rlv2DisasterChange", json!({"gain":gain,"disasterId":id}))
 }
 
 fn change(

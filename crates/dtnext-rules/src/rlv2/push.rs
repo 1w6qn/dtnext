@@ -1,4 +1,4 @@
-//! 仅投影同一局已提交的变化。已有阶段规则生成的推送保留原顺序。
+//! 阶段提示与同局状态变化的推送。触发条件和消息先后顺序由各阶段决定。
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -101,7 +101,7 @@ impl PushSnapshot {
             push.push(message("rlv2Travel", json!({"charList":ids,"type":kind})));
         }
         if refreshed(&before, &after) {
-            push.push(message("rlv2ShopRefresh", json!({})));
+            push.push(empty("rlv2ShopRefresh"));
         }
         if topic == "rogue_5" {
             let sky = |v: &Value| {
@@ -116,7 +116,7 @@ impl PushSnapshot {
                     .and_then(Value::as_i64)
                     .is_some()
             {
-                push.push(message("rlv2LeaveSkyZone", json!({})));
+                push.push(empty("rlv2LeaveSkyZone"));
             }
             jiyuan_copper::transition_pushes(package, &before, &after, &mut push);
         }
@@ -143,7 +143,56 @@ pub fn newly_unlocked_challenge(topic: &str, before: &Value, after: &Value) -> O
 }
 
 pub(super) fn message(path: &str, payload: Value) -> Value {
-    json!({"path":path,"payload":payload})
+    let mut fields = Map::with_capacity(2);
+    fields.insert("path".into(), Value::String(path.to_owned()));
+    fields.insert("payload".into(), payload);
+    Value::Object(fields)
+}
+
+pub(super) fn empty(path: &str) -> Value {
+    message(path, json!({}))
+}
+
+pub(super) fn node_arrive(kind: i64) -> Value {
+    message("rlv2NodeArrive", json!({"nodeType":kind}))
+}
+
+fn string_list(ids: impl IntoIterator<Item = impl Into<String>>) -> Value {
+    Value::Array(ids.into_iter().map(|id| Value::String(id.into())).collect())
+}
+
+// 开局按节点 ID 倒序，移动按集合顺序。这里不排序、不去重，也不丢弃空列表。
+pub(super) fn node_change(ids: impl IntoIterator<Item = impl Into<String>>) -> Value {
+    let mut payload = json!({});
+    payload["nodeList"] = string_list(ids);
+    message("rlv2NodeChange", payload)
+}
+
+pub(super) fn buoy_appeared(id: &str) -> Value {
+    message("rlv2GotNodeBuoy", json!({"id":id}))
+}
+
+pub(super) fn random_relic(id: &str) -> Value {
+    message("rlv2GotRandRelic", json!({"idList":[id]}))
+}
+
+pub(super) fn relic_assigned(
+    id: &str,
+    instances: impl IntoIterator<Item = impl Into<String>>,
+) -> Value {
+    let mut payload = json!({"relicId":id});
+    payload["instIds"] = string_list(instances);
+    message("rlv2RelicAssignCharBuff", payload)
+}
+
+pub(super) fn change_ending() -> Value {
+    empty("rlv2ChangeEnding")
+}
+
+pub(super) const SCRAP_LIMIT: &str = "rlv2ScrapLimit";
+
+pub(super) fn scrap_limit() -> Value {
+    empty(SCRAP_LIMIT)
 }
 
 fn strings(v: &Value) -> BTreeSet<&str> {

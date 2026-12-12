@@ -261,7 +261,7 @@ pub(in crate::rlv2) fn on_new_floor(
             &format!("scout|{inst}"),
         ) {
             pushes.extend(scrap::gain(state, pkg, current, &id, now)?.into_iter()
-                .filter(|push| push["path"] == "rlv2ScrapLimit"));
+                .filter(|message| message["path"] == push::SCRAP_LIMIT));
             rewards.push(json!({"id":id,"count":1,"instId":""}));
         }
     }
