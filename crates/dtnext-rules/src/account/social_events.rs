@@ -34,7 +34,7 @@ pub(crate) fn prune_board_receipts(state: &mut PlayerState, now: i64) -> Result<
         if let Some(Value::Object(mut receipts)) = ext_get(state,&["socialReceipts"]) {
             receipts.retain(|id,logged| {
                 if !id.starts_with("board-visit:") && !id.starts_with("board-emoji:") { return true; }
-                logged.as_i64().is_none_or(|at| crate::meeting_board::board_week(at) >= crate::meeting_board::board_week(now).saturating_sub(1))
+                logged.as_i64().is_none_or(|at| crate::reset::game_week_key(at) >= crate::reset::game_week_key(now).saturating_sub(1))
             });
             ext_set(state,&["socialReceipts"],Value::Object(receipts))?;
         }
@@ -147,7 +147,7 @@ pub fn apply(
                 }
             }
             let last_visit = ext_get(state, &["socialRelations","lastVisits",target]).and_then(|v|v.as_i64());
-            if target == uid || last_visit.is_none_or(|v| v > now || crate::meeting_board::board_week(v) != crate::meeting_board::board_week(now)) {
+            if target == uid || last_visit.is_none_or(|v| v > now || crate::reset::game_week_key(v) != crate::reset::game_week_key(now)) {
                 return Err(RuleError::bad_request("请先拜访该好友的会客室"));
             }
             let path = ["meetingBoard","nextEmoji",target];
@@ -192,7 +192,7 @@ pub fn apply(
             let ts = args.get("ts").and_then(Value::as_i64).unwrap_or(now);
             let payload = args.get("payload").unwrap_or(&Value::Null);
             if (event.starts_with("board-visit:") || event.starts_with("board-emoji:"))
-                && crate::meeting_board::board_week(ts) < crate::meeting_board::board_week(now).saturating_sub(1) {
+                && crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1) {
                 return Ok(Value::Null);
             }
             if event.starts_with("board-visit:") || event.starts_with("board-emoji:") {

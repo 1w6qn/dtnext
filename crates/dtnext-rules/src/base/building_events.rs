@@ -60,7 +60,7 @@ fn receive_visit(
         .filter(|ts| *ts > 0 && *ts <= now)
         .ok_or_else(|| RuleError::bad_request("访问时间无效"))?;
     if let Some(card) = payload.get("boardCard") {
-        if crate::meeting_board::board_week(ts) < crate::meeting_board::board_week(now).saturating_sub(1) {
+        if crate::reset::game_week_key(ts) < crate::reset::game_week_key(now).saturating_sub(1) {
             return Ok(());
         }
         crate::social_events::prune_board_receipts(state, now)?;
