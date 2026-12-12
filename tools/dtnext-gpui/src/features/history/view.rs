@@ -52,13 +52,13 @@ impl Desktop {
         let p = self.appearance.palette();
         let id = row.id.clone();
         Button::new(key)
-            .w_full().min_w_0().h(px(80.)).px_2().justify_start()
-            .bg(p.panel).border_1().border_color(p.surface).rounded_lg()
+            .w_full().min_w_0().h(px(88.)).px_2().justify_start()
+            .bg(p.panel).border_1().border_color(p.border.opacity(0.55)).rounded_sm()
             .tooltip(format!("{} · {}", row.name(), row.id))
             .disabled(self.tasks.busy())
             .child(
                 div().flex().items_center().min_w_0().gap_3()
-                    .child(self.activity_thumbnail(row, 48., 60.))
+                    .child(self.activity_thumbnail(row, 56., 70.))
                     .child(
                         div().min_w_0().flex().flex_col().items_start()
                             .child(div().w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(row.name().to_owned()))
@@ -82,11 +82,11 @@ impl Desktop {
         let rows = self.history.catalog.rows().filter(|rows| !rows.is_empty())?;
         let mut recent: Vec<_> = rows.iter().collect();
         recent.sort_unstable_by_key(|row| (std::cmp::Reverse(row.end), &row.id));
-        Some(div().flex().flex_col().gap_2()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("最近结束的活动"))
+        Some(div().flex().flex_col().gap_3()
+            .child(crate::window::section_heading(self.appearance.palette(), "02", "最近结束的活动"))
             .child(div().flex().flex_wrap().gap_2().children(
                 recent.into_iter().take(3).enumerate().map(|(i, row)| {
-                    div().flex_basis(px(180.)).flex_grow().min_w_0()
+                    div().flex_basis(px(208.)).flex_grow().min_w_0()
                         .child(self.activity_button(("featured-history", i), row, format!("{} 结束", date(row.end, "%Y.%m.%d")), cx))
                 }),
             )))

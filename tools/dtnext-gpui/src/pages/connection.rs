@@ -722,8 +722,8 @@ impl Desktop {
 
         let p = self.appearance.palette();
         let slot = self.profiles.active();
-        div().flex().flex_wrap().items_center().gap_2().px_4().py_2()
-            .border_t_1().border_color(p.border)
+        div().flex().flex_wrap().items_center().gap_2().px_5().py_2()
+            .border_t_1().border_color(p.border.opacity(0.55)).bg(p.surface)
             .child(crate::game_ui::glyph("game-ui/save.svg", p.muted, 20.))
             .child(div().text_sm().text_color(p.muted).child("本机存档"))
             .child(
@@ -745,7 +745,7 @@ impl Desktop {
             )
     }
 
-    pub(crate) fn render_launch(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn render_launch(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         use crate::Page;
         use gpui::FontWeight;
 
@@ -791,24 +791,28 @@ impl Desktop {
                 .child(detail.clone())
         };
 
-        let header = div().flex().flex_wrap().items_center().gap_3().px_4().pt_4()
-            .child(
-                div().flex().items_center().gap_3().min_w_0().flex_grow().flex_basis(px(224.))
-                    .child(crate::game_ui::artwork_tile(None, "game-ui/play.svg", p, 46., 46.))
-                    .child(
-                        div().flex().flex_col().min_w_0().flex_1()
-                            .child(div().text_sm().text_color(p.muted).child(
-                                if self.connections.origin().is_some() { "当前第三方服务器" } else { "当前服务器" }
-                            ))
-                            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD)
-                                .child(self.connections.label().to_owned())),
-                    ),
-            )
-            .child(self.launch_target_picker(cx));
+        let panoramic = window.viewport_size().width >= px(620.);
+        let header = div().relative().flex().items_center().overflow_hidden().bg(p.selected)
+            .when(panoramic, |header| header.min_h(px(132.)).child(
+                div().absolute().right_0().bottom_0().w(gpui::relative(0.5)).h(px(132.)).overflow_hidden()
+                    .child(gpui::svg().path("game-ui/ridge.svg").absolute().right_0().bottom_0()
+                        .w(px(420.)).h(px(132.)).text_color(p.accent)),
+            ))
+            .child(div().flex().flex_col().items_start().min_w_0().px_5().py_3().gap_1()
+                .when(panoramic, |title| title.w(gpui::relative(0.5)))
+                .child(div().flex().items_center().gap_2().text_xs().text_color(p.accent)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().w(px(18.)).h(px(2.)).bg(p.accent))
+                    .child(if self.connections.origin().is_some() { "当前第三方服务器" } else { "当前服务器" }))
+                .child(div().max_w_full().text_3xl().font_weight(FontWeight::BOLD)
+                    .child(self.connections.label().to_owned()))
+                .child(self.launch_target_picker(cx)));
+        let actionable = !busy && !active && !waiting;
         let buttons = div().flex().flex_wrap().items_center().gap_2()
             .child(
-                button("launch-primary", action, true, !busy && !active && !waiting)
-                    .min_h(px(44.)).min_w(px(140.))
+                button("launch-primary", action, true, actionable)
+                    .min_h(px(46.)).min_w(px(164.)).rounded_sm()
+                    .when(actionable, |button| button.font_weight(FontWeight::BOLD).text_color(p.on_primary))
                     .on_click(cx.listener(|ui, _, _, cx| ui.launch_next(cx))),
             )
             .when(matches!(next, Next::Maintenance), |row| row.child(
@@ -823,7 +827,7 @@ impl Desktop {
                 button("launch-use-official", "改玩官服", false, !busy)
                     .on_click(cx.listener(|ui, _, _, cx| ui.select_launch_target(LaunchTarget::Official, cx))),
             ));
-        let launch = div().flex().flex_col().gap_3().min_w_0().px_4().py_3()
+        let launch = div().flex().flex_col().gap_3().min_w_0().px_5().py_4()
             .child(
                 div().flex().flex_wrap().items_center().gap_2()
                     .child(self.render_home_server_status(cx))
@@ -832,15 +836,16 @@ impl Desktop {
                     }),
             )
             .child(
-                div().flex().flex_col().gap_2().px_3().py_3().min_w_0().rounded_md().bg(p.surface)
-                    .child(feedback)
-                    .when(!active && !self.launch.status.is_empty() && self.launch.status != detail, |d| {
-                        d.child(div().text_sm().text_color(if self.launch.retry.is_some() { p.danger } else { p.text })
-                            .child(self.launch.status.clone()))
-                    })
-                    .when_some(self.connections.status.as_ref(), |d, status| {
-                        d.child(div().text_sm().child(status.clone()))
-                    })
+                div().flex().flex_wrap().items_center().gap_3().min_w_0()
+                    .child(div().flex().flex_col().gap_1().flex_basis(px(260.)).flex_grow().min_w_0()
+                        .child(feedback)
+                        .when(!active && !self.launch.status.is_empty() && self.launch.status != detail, |d| {
+                            d.child(div().text_sm().text_color(if self.launch.retry.is_some() { p.danger } else { p.text })
+                                .child(self.launch.status.clone()))
+                        })
+                        .when_some(self.connections.status.as_ref(), |d, status| {
+                            d.child(div().text_sm().child(status.clone()))
+                        }))
                     .child(buttons),
             )
             .when_some(self.running_client_status(cx), |d, status| {
@@ -852,25 +857,25 @@ impl Desktop {
             .when_some(self.launch_preview_error(), |d, error| {
                 d.child(div().text_sm().text_color(p.danger).child(error))
             });
-        let play = div().flex().flex_col().min_w_0().rounded_lg().bg(p.panel)
-            .border_1().border_color(p.border)
+        let play = div().flex().flex_col().min_w_0().rounded_sm().overflow_hidden().bg(p.panel)
+            .border_1().border_color(p.border.opacity(0.55))
             .child(header)
             .child(launch)
             .when(local && self.profile_error.is_none(), |d| d.child(self.launch_save_row(cx)));
-        div().flex().flex_col().min_w_0().gap_3()
+        div().flex().flex_col().min_w_0().gap_5()
             .child(play)
-            .children(self.featured_history(cx))
             .child(
-                div().flex().flex_col().gap_2()
-                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("常用玩法"))
+                div().flex().flex_col().gap_3()
+                    .child(crate::window::section_heading(p, "01", "常用玩法"))
                     .child(div().flex().flex_wrap().gap_2().children([
                         ("home-activities", "历史活动", "按期次漫游", "game-ui/history.svg", Page::History),
                         ("home-base", "基建规划", "比较排班收益", "game-ui/base.svg", Page::Planner),
                         ("home-replay", "战斗回放", "检查代理录像", "game-ui/replay.svg", Page::Replay),
                     ].map(|(id, name, hint, icon, page)| {
-                        div().flex_basis(px(184.)).flex_grow().min_w_0()
+                        div().flex_basis(px(208.)).flex_grow().min_w_0()
                             .child(self.game_tile(id, name, hint, icon, page, cx))
                     }))),
             )
+            .children(self.featured_history(cx))
     }
 }

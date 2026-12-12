@@ -18,12 +18,19 @@ pub(crate) fn button(
     primary: bool,
     enabled: bool,
 ) -> Button {
-    let button = Button::new(id).label(title).disabled(!enabled);
+    let button = Button::new(id).label(title).rounded_sm().disabled(!enabled);
     if primary { button.primary() } else { button }
 }
 
 pub(crate) fn page_title(title: impl Into<SharedString>) -> gpui::Div {
-    div().flex_none().whitespace_nowrap().text_2xl().font_weight(FontWeight::SEMIBOLD).child(title.into())
+    div().flex_none().whitespace_nowrap().text_2xl().font_weight(FontWeight::BOLD).child(title.into())
+}
+
+pub(crate) fn section_heading(p: crate::appearance::Palette, number: &'static str, title: &'static str) -> gpui::Div {
+    div().flex().items_center().gap_3().font_weight(FontWeight::SEMIBOLD)
+        .child(div().text_sm().text_color(p.accent).child(number))
+        .child(title)
+        .child(div().flex_1().h(px(1.)).bg(p.border.opacity(0.6)))
 }
 
 pub(crate) fn page_tabs<T: Copy + PartialEq + 'static, L: Into<SharedString>>(
@@ -108,12 +115,14 @@ pub(crate) fn card(
         .min_w(px(0.))
         .gap_3()
         .p_4()
-        .rounded_lg()
+        .rounded_sm()
         .bg(theme.popover)
         .border_1()
         .border_color(theme.border.opacity(0.55))
         .child(div().flex().flex_col().gap_1()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+            .child(div().flex().items_center().gap_2().text_lg().font_weight(FontWeight::SEMIBOLD)
+                .child(div().w(px(3.)).h(px(16.)).flex_none().bg(theme.ring))
+                .child(title.into()))
             .when(!note.is_empty(), |header| header.child(
                 div().text_sm().text_color(theme.muted_foreground).child(note),
             )))
@@ -233,12 +242,12 @@ impl Desktop {
         let nav_item = |page: Page, icon| {
             let selected = active == page;
             let color = if selected { p.accent } else { p.text };
-            Button::new(page.title()).ghost().rounded_md()
+            Button::new(page.title()).ghost().rounded_sm()
                 .when(compact, |item| item.px_2().h(px(36.)))
-                .when(!compact, |item| item.w_full().h(px(42.)).justify_start().px_3())
+                .when(!compact, |item| item.w_full().h(px(48.)).justify_start().px_3())
                 .when(selected, |item| item.bg(p.selected)
                     .when(compact, |item| item.border_b_2())
-                    .when(!compact, |item| item.border_l_2())
+                    .when(!compact, |item| item.border_l_4())
                     .border_color(p.accent))
                 .child(div().flex().items_center().gap_3().text_color(color)
                     .when(!compact, |row| row.child(glyph(icon, if selected { color } else { p.muted }, 21.)))
@@ -258,12 +267,15 @@ impl Desktop {
 
         let nav = div().id("navigation").flex_none().flex().gap_1().bg(p.panel).border_color(p.surface);
         nav.when(compact, |nav| nav.flex_wrap().items_center().px_2().py_1().border_b_1())
-            .when(!compact, |nav| nav.w(px(188.)).flex_col().p_3().border_r_1().overflow_y_scroll()
-                .child(div().flex().items_center().gap_2().px_1().pt_2().pb_4().mb_2()
-                    .border_b_1().border_color(p.surface)
-                    .child(div().size(px(27.)).flex_none().flex().items_center().justify_center()
-                        .rounded_md().bg(p.primary).child(glyph("game-ui/brand.svg", p.on_primary, 21.)))
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("DoctorateNext"))))
+            .when(!compact, |nav| nav.w(px(196.)).flex_col().p_3().border_r_1().overflow_y_scroll()
+                .child(div().flex().items_center().gap_2().px_1().pt_2().pb_5().mb_3()
+                    .border_b_1().border_color(p.border.opacity(0.55))
+                    .child(div().size(px(34.)).flex_none().flex().items_center().justify_center()
+                        .rounded_sm().bg(p.primary).child(glyph("game-ui/brand.svg", p.on_primary, 26.)))
+                    .child(div().flex().flex_col()
+                        .child(div().text_base().font_weight(FontWeight::BOLD).child("DoctorateNext"))
+                        .child(div().text_xs().text_color(p.muted)
+                            .child(if self.management_only { "服务管理" } else { "游戏启动器" })))))
             .children(sections.map(|(page, icon)| nav_item(page, icon)))
             .when(!compact, |nav| nav.child(div().flex_1().min_h(px(16.)).mb_1()
                 .border_b_1().border_color(p.surface)))
@@ -305,18 +317,27 @@ impl Desktop {
     }
 
     fn tools_home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let columns = if window.viewport_size().width < px(490.) { 1 } else { 2 };
+        let p = self.appearance.palette();
+        let width = window.viewport_size().width;
+        let columns = if width < px(540.) { 1 } else if width < px(1040.) { 2 } else { 3 };
+        let heading = |number, title| section_heading(p, number, title);
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(page_title("玩法工具"))
+            .child(heading("01", "战斗分析"))
+            .child(
+                div().grid().grid_cols(std::cmp::min(columns, 2)).gap_3().children([
+                    ("tool-battle", "战斗求解", "选关并配置演习任务", "game-ui/battle.svg", Page::Solve),
+                    ("tool-replay", "回放检查", "检查代理录像", "game-ui/replay.svg", Page::Replay),
+                ].map(|(id, label, hint, icon, page)| self.game_tile(id, label, hint, icon, page, cx))),
+            )
+            .child(heading("02", "日常与社交").mt_2())
             .child(
                 div().grid().grid_cols(columns).gap_3().children([
-                    ("tool-battle", "战斗求解", "选择关卡，配置演习任务", "game-ui/battle.svg", Page::Solve),
-                    ("tool-replay", "回放检查", "读取并检查代理录像", "game-ui/replay.svg", Page::Replay),
                     ("tool-base", "基建规划", "比较排班方案与收益", "game-ui/base.svg", Page::Planner),
-                    ("tool-story", "剧情阅读", "查找章节，阅读游戏剧情", "game-ui/story.svg", Page::Story),
+                    ("tool-story", "剧情阅读", "搜索并阅读本机剧情", "game-ui/story.svg", Page::Story),
                     ("tool-friends", "好友", "查看本机服好友与申请", "game-ui/friends.svg", Page::Friends),
                 ].map(|(id, label, hint, icon, page)| self.game_tile(id, label, hint, icon, page, cx))),
             )
@@ -575,7 +596,7 @@ impl Render for Desktop {
         }
         self.flush_official_password(window, cx);
         let main = match self.page {
-            Page::Launch => self.render_launch(cx),
+            Page::Launch => self.render_launch(window, cx),
             Page::Tools => self.tools_home(window, cx),
             Page::Releases => self.render_releases(cx),
             Page::Solve => self.render_solve(cx),
@@ -620,7 +641,7 @@ impl Render for Desktop {
         let scroll = window.use_keyed_state(("workspace-scroll", scroll_key), cx, |_, _| ScrollHandle::new())
             .read(cx).clone();
         let workspace_width = match self.page {
-            Page::Launch | Page::History | Page::Tools | Page::SaveLibrary => 920.,
+            Page::Launch | Page::History | Page::Tools | Page::SaveLibrary => 1000.,
             _ => 760.,
         };
         let content = div()
