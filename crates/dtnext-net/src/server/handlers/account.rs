@@ -1,8 +1,7 @@
 use super::*;
 use crate::bindings::PlayerResponse;
 use dtnext_contract::{BodyError, request, time_response};
-use dtnext_shard::ShardReply;
-use dtnext_shard::player_ops::sync::{SyncData, SyncPushMessage, SyncStatus};
+use dtnext_shard::player_ops::sync::AccountSync;
 
 pub(crate) async fn server_time(ctx: GetContext<'_>) -> PlayerResponse {
     json_ok(time_response::server_time_body(ctx.now))
@@ -30,31 +29,26 @@ pub(crate) async fn captcha_register(_ctx: PostContext<'_>, _: ()) -> PlayerResp
     )
 }
 
-async fn sync(
-    ctx: PostContext<'_>,
-    op: impl PlayerOperation<Output = ShardReply>,
-) -> PlayerResponse {
+async fn sync(ctx: PostContext<'_>, op: AccountSync) -> PlayerResponse {
     let player = ctx.player();
+    match ctx.state.social().try_sync(player.uid, player.now, op).await {
+        Ok(Some(result)) => return shard_reply(Some(result), player.status),
+        Err(_) => return shard_reply(None, player.status),
+        Ok(None) => {}
+    }
     social::social_reconcile(&ctx.state, &ctx.uid, player.now).await;
     player.execute(op).await
 }
 
 pub(crate) async fn sync_data(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     let accept_gzip = ctx.accept_gzip;
-    sync(ctx, SyncData { accept_gzip }).await
+    sync(ctx, AccountSync::Data { accept_gzip }).await
 }
 pub(crate) async fn sync_status(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    let player = ctx.player();
-    match ctx.state.social().try_sync_status(player.uid, player.now).await {
-        Ok(Some(result)) => return shard_reply(Some(result), player.status),
-        Err(_) => return shard_reply(None, player.status),
-        Ok(None) => {}
-    }
-    social::social_reconcile(&ctx.state, player.uid, player.now).await;
-    player.execute(SyncStatus {}).await
+    sync(ctx, AccountSync::Status).await
 }
 pub(crate) async fn sync_push_message(ctx: PostContext<'_>, _: ()) -> PlayerResponse {
-    sync(ctx, SyncPushMessage {}).await
+    sync(ctx, AccountSync::Push).await
 }
 pub(crate) async fn online_ping(_ctx: PostContext<'_>, _: ()) -> PlayerResponse {
     json_ok(br#"{"alertTime":600,"interval":120,"message":"OK","result":0,"timeLeft":-1}"#.to_vec())
