@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
 use dtnext_state::PlayerState;
-use crate::activities::shared::sidestory::stage_cleared as cleared;
+use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::activities::shared::currency::{ActivityMirror, ActivityWallet, WalletInit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::RuleError;
-use crate::battle::{self, StandardBattleStage, seeded_stage_drop};
+use crate::battle::{StandardBattleStage, seeded_stage_drop};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
 use crate::random::next_u64;
 use crate::reset::latest_game_day_start;
@@ -57,11 +57,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    let valid = package.record("stage_table", "StageValidInfo", stage);
-    valid.is_some_and(|row| {
-        matches!((row.i64("StartTs"), row.i64("EndTs")),
-            (Some(start), Some(end)) if (start..=end).contains(&now))
-    })
+    sidestory::stage_valid(package, stage, now)
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
@@ -76,7 +72,9 @@ pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    FAVOR.contains(&char_id) && stage_open(package, stage, started_at)
+    sidestory::battle::stage_favor_bonus(&FAVOR, char_id, || {
+        stage_open(package, stage, started_at)
+    })
 }
 
 pub struct Config {
@@ -347,18 +345,7 @@ pub fn refresh_compiled(
     }
     let before = state.version();
     if cleared_stage.is_none() {
-        // 同步时补建活动起点和新开放的 EX 起点。
-        for id in [activity.entry.as_str(), "act54side_ex01"] {
-            let path = ["dungeon", "stages", id];
-            if state.contains(&path) {
-                continue;
-            }
-            if let Some((stage, _)) = battle::resolve_player_stage_at(state, package, id, now) {
-                if battle::stage_conditions_satisfied(state, &stage.unlock_conditions) {
-                    state.seed_dungeon_stage(id)?;
-                }
-            }
-        }
+        sidestory::seed_player_entries(state, package, now, [activity.entry.as_str(), "act54side_ex01"])?;
     }
     let previous = state.get(&SAVE);
     let mut progress = load(previous.as_ref())?;

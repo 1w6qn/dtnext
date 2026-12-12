@@ -2,23 +2,19 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 
 use super::{playing, stage_belongs, unlocked, TrapUnlock, COIN, FAVOR, ID, TYPE};
+use crate::activities::shared::sidestory;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
 use crate::RuleError;
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    stage_belongs(stage)
-        && playing(package, now)
-        && package
-            .record("stage_table", "StageValidInfo", stage)
-            .is_some_and(|row| {
-                matches!((row.i64("StartTs"), row.i64("EndTs")),
-                    (Some(start), Some(end)) if (start..=end).contains(&now))
-            })
+    stage_belongs(stage) && playing(package, now) && sidestory::stage_valid(package, stage, now)
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    FAVOR.contains(&char_id) && stage_open(package, stage, started_at)
+    sidestory::battle::stage_favor_bonus(&FAVOR, char_id, || {
+        stage_open(package, stage, started_at)
+    })
 }
 
 pub(super) fn seed_stage_entries(
@@ -29,7 +25,7 @@ pub(super) fn seed_stage_entries(
     if !playing(package, now) || !unlocked(state) {
         return Ok(());
     }
-    crate::activities::shared::sidestory::seed_stage_entries(
+    sidestory::seed_stage_entries(
         state,
         package,
         now,

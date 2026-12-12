@@ -6,7 +6,7 @@ use super::{edition_at, FAVOR_CHARACTERS, MAIN_ENTRY, ORIGINAL, RERUN};
 use crate::activities::shared::sidestory::battle as side_battle;
 use crate::activities::shared::sidestory::{self, stage_cleared as cleared};
 use crate::act32side::TrapUnlock;
-use crate::battle::{StandardBattleStage, COMPLETE_STATE};
+use crate::battle::StandardBattleStage;
 use crate::template_trap::{trap_count, valid_template_squad};
 use crate::{RewardBundle, RuleError};
 
@@ -176,12 +176,7 @@ pub(crate) fn adjust_drops(
         "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09"
     ) && rank >= 2
     {
-        let count = if rank == COMPLETE_STATE {
-            stage.ap_cost
-        } else {
-            stage.ap_cost / 2
-        };
-        normal.push(RewardBundle::new(coin, count, "ACTIVITY_ITEM"));
+        normal.push(side_battle::ap_currency(coin, stage.ap_cost, rank));
     }
 }
 

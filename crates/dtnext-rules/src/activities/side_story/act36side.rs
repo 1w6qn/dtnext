@@ -7,6 +7,7 @@ use dtnext_state::PlayerState;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::activities::shared::sidestory;
 use crate::RuleError;
 use crate::battle::{self, COMPLETE_STATE, StandardBattleStage};
 use crate::grant::{RewardBundle, grant_rewards_with_chars};
@@ -47,10 +48,7 @@ pub(crate) fn rewarding(package: &Package, now: i64) -> bool {
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {
-    state
-        .get_i64(&["dungeon", "stages", MAIN_ENTRY, "state"])
-        .unwrap_or(0)
-        >= 2
+    sidestory::stage_cleared(state, MAIN_ENTRY)
 }
 
 pub fn is_stage(stage: &str) -> bool {
@@ -58,19 +56,13 @@ pub fn is_stage(stage: &str) -> bool {
 }
 
 pub(crate) fn stage_open(package: &Package, stage: &str, now: i64) -> bool {
-    playing(package, now)
-        && package
-            .record(
-                battle::STAGE_TABLE,
-                battle::STAGE_VALID_INFO_CONTAINER,
-                stage,
-            )
-            .and_then(|row| row.i64("StartTs").zip(row.i64("EndTs")))
-            .is_some_and(|(start, end)| (start..=end).contains(&now))
+    playing(package, now) && sidestory::stage_valid(package, stage, now)
 }
 
 pub(crate) fn favor_bonus(package: &Package, stage: &str, started_at: i64, char_id: &str) -> bool {
-    FAVOR.contains(&char_id) && is_stage(stage) && stage_open(package, stage, started_at)
+    sidestory::battle::stage_favor_bonus(&FAVOR, char_id, || {
+        is_stage(stage) && stage_open(package, stage, started_at)
+    })
 }
 
 fn write_coin(state: &mut PlayerState, amount: i64) -> Result<(), RuleError> {
@@ -129,16 +121,9 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     initialize(state)?;
     Handbook::load(package)?.update_reward_state(state)?;
     if playing(package, now) {
-        for stage in ["act36side_01", "act36side_ex01"] {
-            let path = ["dungeon", "stages", stage];
-            if !state.contains(&path) && stage_open(package, stage, now) {
-                if let Some(config) = battle::resolve_stage(package, stage) {
-                    if battle::stage_conditions_satisfied(state, &config.unlock_conditions) {
-                        state.seed_dungeon_stage(stage)?;
-                    }
-                }
-            }
-        }
+        sidestory::seed_static_entries(
+            state, package, now, ["act36side_01", "act36side_ex01"], stage_open,
+        )?;
     }
     crate::mission::refresh_act36side_missions(state, package, now)
 }
