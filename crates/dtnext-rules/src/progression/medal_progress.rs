@@ -167,11 +167,11 @@ struct Ctx {
     /// 每种信赖点数对应的百分比与干员人数。
     favor: Option<Vec<(i64, i64)>>,
     /// dungeon.stages 的 stageId → state（PassStageSome 用；惰性加载）。
-    stages: Option<HashMap<String, i64>>,
+    stages: Option<HashMap<Arc<str>, i64>>,
     /// campaignsV2.instances 的 剿灭图 id → maxKills（CampaignsComplete 用；惰性加载）。
     campaign_kills: Option<HashMap<String, i64>>,
     /// 已解锁的干员密录（"charId|storyId"；troop.addon.<char>.story.<set>.fts > 0）。
-    char_stories: Option<HashSet<String>>,
+    char_stories: Option<HashMap<String, HashSet<Arc<str>>>>,
     /// 剧情组 id → 已解锁剧情 id 集合（按内容表匹配时排除重复/其它组条目）。
     story_groups: Option<HashMap<String, HashSet<String>>>,
     /// 塔 id → (普通层数, 困难层数)（PassTower 用；惰性加载）。
@@ -210,18 +210,11 @@ impl Ctx {
     }
 }
 
-fn load_stages(state: &mut PlayerState) -> HashMap<String, i64> {
-    let mut out = HashMap::new();
-    let Some(Value::Object(map)) = state.get(&["dungeon", "stages"]) else {
-        return out;
+fn load_stages(state: &mut PlayerState) -> HashMap<Arc<str>, i64> {
+    let Some(rows) = state.object_rows(&["dungeon", "stages"]) else {
+        return HashMap::new();
     };
-    for (stage_id, entry) in map {
-        out.insert(
-            stage_id,
-            entry.get("state").and_then(Value::as_i64).unwrap_or(0),
-        );
-    }
-    out
+    rows.map(|(id, row)| (Arc::clone(id), row.get_i64("state").unwrap_or(0))).collect()
 }
 
 fn load_campaign_kills(state: &mut PlayerState) -> HashMap<String, i64> {
@@ -239,30 +232,21 @@ fn load_campaign_kills(state: &mut PlayerState) -> HashMap<String, i64> {
 }
 
 /// 已解锁的干员密录：`troop.addon.<charId>.story.<storyId>.fts > 0`。
-fn load_char_stories(state: &mut PlayerState) -> HashSet<String> {
-    let mut out = HashSet::new();
+fn load_char_stories(state: &mut PlayerState) -> HashMap<String, HashSet<Arc<str>>> {
+    let mut out = HashMap::new();
     let Some(char_ids) = state.object_keys(&["troop", "addon"]) else {
         return out;
     };
     for char_id in char_ids {
-        let Some(story_ids) = state.object_keys(&["troop", "addon", char_id.as_str(), "story"])
-        else {
+        let Some(rows) = state.object_rows(&["troop", "addon", &char_id, "story"]) else {
             continue;
         };
-        for story_id in story_ids {
-            let fts = state
-                .get_i64(&[
-                    "troop",
-                    "addon",
-                    char_id.as_str(),
-                    "story",
-                    story_id.as_str(),
-                    "fts",
-                ])
-                .unwrap_or(-1);
-            if fts > 0 {
-                out.insert(format!("{char_id}|{story_id}"));
-            }
+        let unlocked: HashSet<_> = rows
+            .filter(|(_, row)| row.get_i64("fts").unwrap_or(-1) > 0)
+            .map(|(id, _)| Arc::clone(id))
+            .collect();
+        if !unlocked.is_empty() {
+            out.insert(char_id, unlocked);
         }
     }
     out
@@ -369,22 +353,23 @@ struct Rlv2Theme {
 /// 集成战略各主题快照：`rlv2.outer.<theme>.*`（官方 PlayerRlv2Outer 的只读回算）。
 fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
     let mut out = HashMap::new();
-    let Some(Value::Object(themes)) = state.get(&["rlv2", "outer"]) else {
+    let Some(themes) = state.object_keys(&["rlv2", "outer"]) else {
         return out;
     };
-    for (theme, entry) in themes {
+    for theme in themes {
         let mut row = Rlv2Theme::default();
-        if let Some(Value::Object(counts)) = entry.get("record").and_then(|v| v.get("stageCnt")) {
-            for value in counts.values() {
-                row.stage_sum += value.as_i64().unwrap_or(0);
+        if let Some(counts) = state.object_rows(&["rlv2", "outer", &theme, "record", "stageCnt"]) {
+            row.stage_sum = counts.filter_map(|(_, value)| value.as_i64()).sum();
+        }
+        for mode in ["NORMAL", "MONTH_TEAM"] {
+            if let Some(ids) = state.object_keys(&["rlv2", "outer", &theme, "record", "endingCnt", mode]) {
+                row.ending_modes.extend(ids);
             }
         }
-        if let Some(Value::Object(modes)) = entry.get("record").and_then(|v| v.get("endingCnt")) {
-            for mode in ["NORMAL", "MONTH_TEAM"] {
-                if let Some(Value::Object(endings)) = modes.get(mode) {
-                    row.ending_modes.extend(endings.keys().cloned());
-                }
-            }
+        // 结局等级沿用各主题的判定，只展开它们读取的 record。
+        let mut entry = Value::Null;
+        if matches!(theme.as_str(), "rogue_2" | "rogue_4" | "rogue_6") {
+            entry["record"] = state.get(&["rlv2", "outer", &theme, "record"]).unwrap_or_default();
         }
         if theme == "rogue_4" {
             if let Some(grade) = crate::rlv2::sarkaz::progress::best_normal_grade(&entry) {
@@ -405,26 +390,15 @@ fn load_rlv2(state: &mut PlayerState) -> HashMap<String, Rlv2Theme> {
                 row.ending_modes.extend(endings.into_keys());
             }
         }
-        if let Some(Value::Object(relics)) = entry.get("collect").and_then(|v| v.get("relic")) {
-            for item in relics.values() {
-                let relic_state = item
-                    .get("state")
-                    .and_then(Value::as_i64)
-                    .or_else(|| item.as_i64());
-                if relic_state == Some(2) {
-                    row.relics_owned += 1;
-                }
-            }
+        if let Some(relics) = state.object_rows(&["rlv2", "outer", &theme, "collect", "relic"]) {
+            row.relics_owned = relics
+                .filter(|(_, item)| item.get_i64("state").or_else(|| item.as_i64()) == Some(2))
+                .count() as i64;
         }
-        if let Some(Value::Object(rewards)) = entry.get("monthTeam").and_then(|v| v.get("reward")) {
-            row.team_rewards = rewards.len() as i64;
-        }
-        row.bp_point = entry
-            .get("bp")
-            .and_then(|v| v.get("point"))
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        out.insert(theme.clone(), row);
+        row.team_rewards = state.object_len(&["rlv2", "outer", &theme, "monthTeam", "reward"])
+            .unwrap_or(0) as i64;
+        row.bp_point = state.get_i64(&["rlv2", "outer", &theme, "bp", "point"]).unwrap_or(0);
+        out.insert(theme, row);
     }
     out
 }
@@ -1306,20 +1280,29 @@ fn evaluate(
     pkg: &Package,
     ctx: &mut Ctx,
     state: &mut PlayerState,
-    template: &str,
+    def: &MedalDef,
     param: &[String],
     now: i64,
 ) -> Option<Derived> {
+    let template = def.template.as_str();
     match template {
         "PassStageSome" => {
             // param = [要求 state, 分号分隔的关卡列表, 目标数量]（目标缺省 = 列表长度）。
             let need = param_num(param, 0, 1);
-            let raw = param.get(1).map(String::as_str).unwrap_or("");
-            let wanted: Vec<&str> = raw.split(';').filter(|id| !id.trim().is_empty()).collect();
+            let raw = param.get(1)?;
+            let override_list;
+            let list = if def.params.get(1) == Some(raw) {
+                def.stages.as_deref()?
+            } else {
+                // 部分原版活动在刷新时覆盖复刻参数。
+                override_list = StageList::parse(pkg, raw);
+                &override_list
+            };
+            let wanted = &list.ids;
             if wanted.is_empty() {
                 return None;
             }
-            if wanted.iter().all(|id| crate::halfidle::stage_belongs(id)) {
+            if list.halfidle {
                 if !crate::halfidle::missions::active(state, pkg, now) {
                     return None;
                 }
@@ -1333,9 +1316,6 @@ fn evaluate(
             // （官服档 13 枚活动章 val 冻结在部分进度、fts=-1）。这类章退出回算，
             // 改由战斗结算的事件路径 `record_battle_stats` 在活动窗口内累加。
             // 活动配置已下架也不能退化成永久回算章；没有窗口证据时保留历史值。
-            let activity_owned = wanted
-                .iter()
-                .any(|id| stage_activity_id(id).is_some() || stage_activity(pkg, id).is_some());
             let dorothy_rerun = raw.starts_with("act19side_")
                 && crate::act19side::edition_at(pkg, now, true) == Some(crate::act19side::RERUN);
             // 崔林特尔梅之金和揭幕者们在复刻时继续按共享的关卡成绩评定。
@@ -1344,7 +1324,7 @@ fn evaluate(
                     && crate::act38side::edition_at(pkg, now, true).is_some())
                 || (raw.starts_with("act46side_")
                     && crate::act46side::edition_at(pkg, now, true) == Some(crate::act46side::RERUN));
-            if activity_owned && !dorothy_rerun && !shares_stage_progress {
+            if list.activity_owned && !dorothy_rerun && !shares_stage_progress {
                 return None;
             }
             let target = match param.get(2).and_then(|raw| raw.trim().parse::<i64>().ok()) {
@@ -1357,7 +1337,7 @@ fn evaluate(
             let stages = ctx.stages.as_ref()?;
             let progress = wanted
                 .iter()
-                .filter(|id| stages.get(**id).copied().unwrap_or(0) >= need)
+                .filter(|id| stages.get(id.as_str()).copied().unwrap_or(0) >= need)
                 .count() as i64;
             Some(Derived::Progress { progress, target })
         }
@@ -1417,14 +1397,9 @@ fn evaluate(
             if char_id.is_empty() || story_id.is_empty() {
                 return None;
             }
-            if ctx.char_stories.is_none() {
-                ctx.char_stories = Some(load_char_stories(state));
-            }
-            let key = format!("{char_id}|{story_id}");
+            let stories = ctx.char_stories.get_or_insert_with(|| load_char_stories(state));
             Some(Derived::Flag(
-                ctx.char_stories
-                    .as_ref()
-                    .is_some_and(|set| set.contains(&key)),
+                stories.get(char_id).is_some_and(|ids| ids.contains(story_id)),
             ))
         }
         "UnlockStoryGroup" => {
@@ -3085,7 +3060,28 @@ fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
     }
 }
 
+struct StageList {
+    ids: Vec<String>,
+    halfidle: bool,
+    activity_owned: bool,
+}
+
+impl StageList {
+    fn parse(pkg: &Package, raw: &str) -> Self {
+        let ids: Vec<_> = raw.split(';')
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned)
+            .collect();
+        let halfidle = ids.iter().all(|id| crate::halfidle::stage_belongs(id));
+        let activity_owned = !halfidle && ids.iter().any(|id| {
+            stage_activity_id(id).is_some() || stage_activity(pkg, id).is_some()
+        });
+        Self { ids, halfidle, activity_owned }
+    }
+}
+
 struct MedalDef {
+    stages: Option<Box<StageList>>,
     id: String,
     template: String,
     params: Vec<String>,
@@ -3169,9 +3165,15 @@ fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
             if original_taichi && id == "medal_activity_16d5_02" {
                 params = vec!["act16d5".into(), "300".into()];
             }
+            let template = rec.str("Template").unwrap_or("");
+            let stages = match (template, params.get(1)) {
+                ("PassStageSome", Some(raw)) => Some(Box::new(StageList::parse(package, raw))),
+                _ => None,
+            };
             defs.push(MedalDef {
                 id,
-                template: rec.str("Template").unwrap_or("").to_string(),
+                stages,
+                template: template.to_string(),
                 params,
                 pre: str_list(&rec, "PreMedalIdList"),
                 has_reward_group: rec
@@ -4010,7 +4012,7 @@ fn refresh_medals_inner(
         let derived = if let Some(policy) = consumption.get(def) {
             let baseline = ctx.baselines.get(policy.baseline_key()).copied().unwrap_or(0);
             policy.evaluate(pkg, state, baseline, now, |state| {
-                evaluate(pkg, &mut ctx, state, template, param, now)
+                evaluate(pkg, &mut ctx, state, def, param, now)
             })
         } else if dossoles {
             let Some(edition) = crate::act12side::medal_edition(pkg, now) else {
@@ -4029,10 +4031,10 @@ fn refresh_medals_inner(
                 "medal_activity_12side_06" | "medal_activity_12side_07" | "medal_activity_12side_08"
                 | "medal_activity_12side_09" | "medal_activity_12side_10"
                     if crate::act12side::active_id(pkg, now).is_none() => None,
-                _ => evaluate(pkg, &mut ctx, state, template, param, now),
+                _ => evaluate(pkg, &mut ctx, state, def, param, now),
             }
         } else {
-            evaluate(pkg, &mut ctx, state, template, param, now)
+            evaluate(pkg, &mut ctx, state, def, param, now)
         };
         let Some(derived) = derived else {
             continue;

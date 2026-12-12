@@ -1,6 +1,6 @@
 //! 单场与累计战报勋章结算。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
@@ -955,7 +955,7 @@ pub fn record_battle_stats(
         .collect();
     if !stage_medals.is_empty() {
         // 关卡状态快照按需加载：绝大多数战斗没有命中任何活动关卡章，避免每场都扫 1922 关。
-        let mut stages: Option<HashMap<String, i64>> = None;
+        let mut stages = None;
         for def in stage_medals {
             if entry_done(state, &def.id) {
                 continue;
