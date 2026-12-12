@@ -196,7 +196,7 @@ impl<'a> Record<'a> {
     }
 
     /// 缺失列表视为空，跳过不能读取为表的条目。
-    pub fn records(self, name: &str) -> impl Iterator<Item = Record<'a>> {
+    pub fn records(self, name: &str) -> impl Iterator<Item = Record<'a>> + Clone {
         rows(self.list(name))
     }
 
@@ -341,7 +341,7 @@ pub struct List<'a> {
 }
 
 /// 可选列表按原序跳过不可读项。需要保留位置或拒绝坏行时应按下标读取。
-pub fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> {
+pub fn rows(list: Option<List<'_>>) -> impl Iterator<Item = Record<'_>> + Clone {
     list.into_iter().flat_map(List::records)
 }
 
@@ -357,7 +357,7 @@ pub fn key_values(list: Option<List<'_>>) -> impl Iterator<Item = (&str, Record<
 
 impl<'a> List<'a> {
     /// 按原始顺序遍历可读表项。需要保留位置或拒绝坏项时应逐项调用 table。
-    pub fn records(self) -> impl Iterator<Item = Record<'a>> {
+    pub fn records(self) -> impl Iterator<Item = Record<'a>> + Clone {
         (0..self.len()).filter_map(move |index| self.table(index))
     }
 
