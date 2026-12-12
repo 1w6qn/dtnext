@@ -69,10 +69,6 @@ struct MissionDef {
     equip_id: String,
     /// 战斗中的职业形态（EquipDict.TmplId，未设置时为 CharId）。
     char_id: String,
-    /// 干员本体（EquipDict.CharId）。
-    owner_char_id: String,
-    /// 模组所属形态（EquipDict.TmplId，未设置时为本体）。
-    equip_template_id: String,
     show_phase: i64,
 }
 
@@ -81,6 +77,8 @@ struct MissionIndex {
     defs: Vec<MissionDef>,
     /// 干员 id → 该干员模组任务在 defs 里的下标。
     by_char: HashMap<String, Vec<usize>>,
+    /// 干员本体 → 包括各职业形态的任务下标。
+    by_owner: HashMap<String, Vec<usize>>,
 }
 
 static MISSION_INDEX: Mutex<Option<(usize, Arc<MissionIndex>)>> = Mutex::new(None);
@@ -96,6 +94,7 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
         }
     }
     let mut defs = Vec::new();
+    let mut by_owner: HashMap<String, Vec<usize>> = HashMap::new();
     let mut by_char: HashMap<String, Vec<usize>> = HashMap::new();
     if let Some(ids) = package.keys(UNIEQUIP_TABLE, MISSION_CONTAINER) {
         for id in ids {
@@ -120,6 +119,7 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
                 .unwrap_or(&owner_char_id)
                 .to_string();
             let index = defs.len();
+            by_owner.entry(owner_char_id).or_default().push(index);
             by_char
                 .entry(equip_template_id.clone())
                 .or_default()
@@ -129,14 +129,12 @@ fn mission_index(package: &Package) -> Arc<MissionIndex> {
                 template,
                 params: str_list(&rec, "ParamList"),
                 equip_id,
-                char_id: equip_template_id.clone(),
-                owner_char_id,
-                equip_template_id,
+                char_id: equip_template_id,
                 show_phase: equip.i64("ShowEvolvePhase").unwrap_or(2),
             });
         }
     }
-    let index = Arc::new(MissionIndex { defs, by_char });
+    let index = Arc::new(MissionIndex { defs, by_char, by_owner });
     if let Ok(mut guard) = MISSION_INDEX.lock() {
         *guard = Some((key, Arc::clone(&index)));
     }
@@ -1088,75 +1086,40 @@ pub fn apply_advances(
     Ok(())
 }
 
-struct OwnedEquipProfile {
-    owner_char_id: String,
-    evolve_phase: i64,
-    unlocked_equips: HashSet<String>,
-}
-
 /// 为客户端可见的未解锁模组任务补齐初始进度，否则客户端找不到任务条目时不会设置本地描述文本。
 pub fn seed_owned_missions(state: &mut PlayerState, package: &Package) -> Result<usize, RuleError> {
-    let Some(instances) = state.object_keys(&["troop", "chars"]) else {
+    let Some(rows) = state.object_rows(&["troop", "chars"]) else {
         return Ok(0);
     };
-    let mut profiles: HashMap<String, Vec<OwnedEquipProfile>> = HashMap::new();
-    for inst in instances {
-        let Some(char) = state.get(&["troop", "chars", inst.as_str()]) else {
-            continue;
-        };
-        let Some(char) = char.as_object() else {
-            continue;
-        };
-        let Some(owner_char_id) = char.get("charId").and_then(Value::as_str) else {
-            continue;
-        };
-        let evolve_phase = char.get("evolvePhase").and_then(Value::as_i64).unwrap_or(0);
-        let mut add_profile = |template_id: &str, profile: &Value| {
-            let unlocked_equips = profile
-                .get("equip")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flat_map(|equips| equips.iter())
-                .filter_map(|(equip_id, entry)| {
-                    (entry.get("locked").and_then(Value::as_i64) == Some(0))
-                        .then(|| equip_id.clone())
-                })
-                .collect();
-            profiles
-                .entry(template_id.to_string())
-                .or_default()
-                .push(OwnedEquipProfile {
-                    owner_char_id: owner_char_id.to_string(),
-                    evolve_phase,
-                    unlocked_equips,
-                });
-        };
-        let templates = char.get("tmpl").and_then(Value::as_object);
-        if let Some(templates) = templates {
-            for (template_id, profile) in templates {
-                if profile.is_object() {
-                    add_profile(template_id, profile);
-                }
+    let index = mission_index(package);
+    let mut visible = vec![false; index.defs.len()];
+    for (_, row) in rows {
+        let Some(owner) = row.get_str("charId") else { continue };
+        let Some(indices) = index.by_owner.get(owner.as_ref()) else { continue };
+        let phase = row.get_i64("evolvePhase").unwrap_or(0);
+        let templates = row.member("tmpl");
+        for &i in indices {
+            let def = &index.defs[i];
+            if visible[i] || phase < def.show_phase {
+                continue;
             }
-        }
-        if !templates.is_some_and(|templates| templates.contains_key(owner_char_id)) {
-            add_profile(owner_char_id, &Value::Object(char.clone()));
+            // 只有本体形态缺项时才读顶层装备，显式的非对象形态仍视为无效。
+            let template = templates.as_ref().and_then(|map| map.member(&def.char_id));
+            let profile = match template.as_ref() {
+                Some(profile) if profile.is_object() => profile,
+                None if def.char_id == owner => &row,
+                _ => continue,
+            };
+            let unlocked = profile.member("equip").is_some_and(|equips| {
+                equips.member(&def.equip_id).and_then(|entry| entry.get_i64("locked")) == Some(0)
+            });
+            visible[i] = !unlocked;
         }
     }
 
-    let index = mission_index(package);
     let mut advances = Vec::new();
-    for def in &index.defs {
-        let is_locked_and_visible = profiles
-            .get(&def.equip_template_id)
-            .is_some_and(|profiles| {
-                profiles.iter().any(|profile| {
-                    profile.owner_char_id == def.owner_char_id
-                        && profile.evolve_phase >= def.show_phase
-                        && !profile.unlocked_equips.contains(&def.equip_id)
-                })
-            });
-        if !is_locked_and_visible {
+    for (def, visible) in index.defs.iter().zip(visible) {
+        if !visible {
             continue;
         }
         let target = target_of(&def.template, &def.params);

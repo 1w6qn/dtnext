@@ -16,6 +16,14 @@ fn ensure_unowned_write(path: &[&str]) -> Result<()> {
 pub struct ObjectRow<'a>(&'a Val);
 
 impl ObjectRow<'_> {
+    pub fn member(&self, name: &str) -> Option<ObjectRow<'_>> {
+        self.field(name).map(ObjectRow)
+    }
+
+    pub fn is_object(&self) -> bool {
+        matches!(self.0, Val::Obj(_))
+    }
+
     fn field(&self, name: &str) -> Option<&Val> {
         let Val::Obj(row) = self.0 else { return None };
         row.get(name)
