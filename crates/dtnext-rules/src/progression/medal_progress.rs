@@ -112,10 +112,47 @@ fn char_rarity(pkg: &Package, char_id: &str) -> i64 {
         .unwrap_or(0)
 }
 
-fn char_entries(state: &mut PlayerState) -> Vec<Value> {
-    match state.get(&["troop", "chars"]) {
-        Some(Value::Object(map)) => map.into_values().collect(),
-        Some(Value::Array(items)) => items,
+struct MedalChar {
+    id: Option<String>,
+    gain_time: Option<i64>,
+    phase: i64,
+    potential: i64,
+    skill_level: i64,
+    highest_spec: Option<i64>,
+    favor_points: i64,
+}
+
+impl MedalChar {
+    fn read(field: impl Fn(&str) -> Option<Value>) -> Self {
+        let number = |key: &str| field(key).and_then(|value| value.as_i64());
+        let highest_spec = field("skills").and_then(|skills| {
+            skills.as_array()?.iter()
+                .map(|skill| skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0))
+                .max()
+        });
+        Self {
+            id: match field("charId") {
+                Some(Value::String(id)) => Some(id),
+                _ => None,
+            },
+            gain_time: number("gainTime"),
+            phase: number("evolvePhase").unwrap_or(0),
+            potential: number("potentialRank").unwrap_or(0),
+            skill_level: number("mainSkillLvl").unwrap_or(0),
+            highest_spec,
+            favor_points: super::favor::whole_points(field("favorPoint").and_then(|v| v.as_f64()).unwrap_or(0.0)),
+        }
+    }
+}
+
+fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
+    let path = &["troop", "chars"];
+    if let Some(rows) = state.object_rows(path) {
+        return rows.map(|(_, row)| MedalChar::read(|key| row.get_value(key))).collect();
+    }
+    match state.get(path) {
+        Some(Value::Array(items)) => items.iter()
+            .map(|item| MedalChar::read(|key| item.get(key).cloned())).collect(),
         _ => Vec::new(),
     }
 }
@@ -123,12 +160,12 @@ fn char_entries(state: &mut PlayerState) -> Vec<Value> {
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
 struct Ctx {
     /// troop.chars 的条目（一次读取，供 CharNum/GotChars/… 复用）。
-    chars: Vec<Value>,
+    chars: Vec<MedalChar>,
     first_gain: Option<HashMap<String, i64>>,
     /// 已完成（state=3）的任务 id 集合。
     claimed: HashSet<String>,
-    /// favorPoint → 信赖百分比缓存（同一信赖点的干员很多）。
-    favor: HashMap<i64, i64>,
+    /// 每种信赖点数对应的百分比与干员人数。
+    favor: Option<Vec<(i64, i64)>>,
     /// dungeon.stages 的 stageId → state（PassStageSome 用；惰性加载）。
     stages: Option<HashMap<String, i64>>,
     /// campaignsV2.instances 的 剿灭图 id → maxKills（CampaignsComplete 用；惰性加载）。
@@ -163,14 +200,13 @@ struct Ctx {
 
 impl Ctx {
     /// 集成战略主题快照（惰性加载一次）。
-    fn rlv2_theme(&mut self, state: &mut PlayerState, theme: &str) -> Option<Rlv2Theme> {
+    fn rlv2_theme(&mut self, state: &mut PlayerState, theme: &str) -> Option<&Rlv2Theme> {
         if self.rlv2.is_none() {
             self.rlv2 = Some(load_rlv2(state));
         }
         self.rlv2
             .as_ref()
             .and_then(|themes| themes.get(theme))
-            .cloned()
     }
 }
 
@@ -315,7 +351,7 @@ fn load_crisis_points(state: &mut PlayerState) -> HashMap<String, (i64, i64)> {
 }
 
 /// 集成战略（rlv2）一个主题里本仓需要回算的部分。
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct Rlv2Theme {
     /// `record.stageCnt` 各关通关次数合计（Rlv2PassNode）。
     stage_sum: i64,
@@ -843,16 +879,10 @@ fn additive_baselines(
     out
 }
 
-/// 冻结计数器基线：首次见到某个计数器键时，把当时存档里的官方累计进度写进
-/// `dnExt.medal.baseline.<key>`，之后一律用该值。
-///
-/// 回算会把基线与计数器的和写回 val。再次从 val 推导基线会重复累计（活动代币实测从 150 变为 300）。
-fn freeze_baselines(
-    state: &mut PlayerState,
+fn baseline_keys(
     defs: &[MedalDef],
-    derived: HashMap<String, i64>,
     consumption: &activity_consumption::Targets,
-) -> HashMap<String, i64> {
+) -> Vec<String> {
     let mut keys: Vec<String> = defs
         .iter()
         .filter_map(|def| counter_key(&def.template, &def.params))
@@ -892,18 +922,32 @@ fn freeze_baselines(
     }
     keys.sort();
     keys.dedup();
-    let mut out = HashMap::new();
-    for key in keys {
+    keys
+}
+
+/// 冻结计数器基线：首次见到某个计数器键时，把当时存档里的官方累计进度写进
+/// `dnExt.medal.baseline.<key>`，之后一律用该值。
+///
+/// 回算会把基线与计数器的和写回 val。再次从 val 推导基线会重复累计（活动代币实测从 150 变为 300）。
+fn freeze_baselines(
+    state: &mut PlayerState,
+    defs: &MedalDefs,
+    consumption: &activity_consumption::Targets,
+) -> HashMap<String, i64> {
+    let mut derived = None;
+    let mut out = HashMap::with_capacity(defs.baseline_keys.len());
+    for key in &defs.baseline_keys {
         let stored = crate::ext::ext_get_i64(state, &["medal", "baseline", key.as_str()]);
         let value = match stored {
             Some(value) => value,
             None => {
-                let value = derived.get(&key).copied().unwrap_or(0);
+                let historical = derived.get_or_insert_with(|| additive_baselines(state, defs, consumption));
+                let value = historical.get(key).copied().unwrap_or(0);
                 let _ = crate::ext::ext_set_i64(state, &["medal", "baseline", key.as_str()], value);
                 value
             }
         };
-        out.insert(key, value);
+        out.insert(key.clone(), value);
     }
     out
 }
@@ -1241,34 +1285,14 @@ fn progress_pair(derived: Derived) -> Option<(i64, i64)> {
     }
 }
 
-static FURNI_INDEX: Mutex<Option<(usize, Arc<crate::furniture::FurnitureIndex>)>> =
-    Mutex::new(None);
-
-/// 取（或构建）家具索引：家具主题数每次同步都要用，按 package 指针缓存。
-fn furniture_index(pkg: &Package) -> Arc<crate::furniture::FurnitureIndex> {
-    let key = pkg as *const Package as usize;
-    if let Ok(guard) = FURNI_INDEX.lock() {
-        if let Some((cached, index)) = guard.as_ref() {
-            if *cached == key {
-                return Arc::clone(index);
-            }
-        }
-    }
-    let index = Arc::new(crate::furniture::load_furniture_index(pkg));
-    if let Ok(mut guard) = FURNI_INDEX.lock() {
-        *guard = Some((key, Arc::clone(&index)));
-    }
-    index
-}
-
 /// 2026-11-12 官服档的 142 件家具覆盖 13 个主题，仅集齐 4 个。
 /// `medal_build_furniset_02/03` 的进度分别为 4/5、4/10，按集齐数计算。
 fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
-    let index = furniture_index(pkg);
-    let Some(Value::Object(owned)) = state.get(&["building", "furniture"]) else {
+    let Some(owned) = state.object_rows(&["building", "furniture"]) else {
         return 0;
     };
-    index.complete_theme_count(owned.keys().map(String::as_str))
+    let index = pkg.cached_projection(|| crate::furniture::load_furniture_index(pkg));
+    index.complete_theme_count(owned.map(|(id, _)| id.as_ref()))
 }
 
 /// 单个模板的回算结果：带进度条的模板写 `val`，只有达成标记的模板（Flag）只点 `fts`。
@@ -1501,8 +1525,7 @@ fn evaluate(
             let first_gain = ctx.first_gain.get_or_insert_with(|| {
                 let mut times = HashMap::<String, i64>::new();
                 for entry in &ctx.chars {
-                    let Some(id) = entry.get("charId").and_then(Value::as_str) else { continue };
-                    let Some(ts) = entry.get("gainTime").and_then(Value::as_i64) else { continue };
+                    let (Some(id), Some(ts)) = (&entry.id, entry.gain_time) else { continue };
                     times.entry(id.to_owned()).and_modify(|t| *t = (*t).min(ts)).or_insert(ts);
                 }
                 times
@@ -1895,11 +1918,7 @@ fn evaluate_progress(
                 let hits = chars
                     .iter()
                     .filter(|entry| {
-                        entry
-                            .get("charId")
-                            .and_then(Value::as_str)
-                            .map(|id| wanted.contains(&id))
-                            .unwrap_or(false)
+                        entry.id.as_deref().is_some_and(|id| wanted.contains(&id))
                     })
                     .count() as i64;
                 Some((hits, wanted.len() as i64))
@@ -1908,11 +1927,7 @@ fn evaluate_progress(
                 let hits = chars
                     .iter()
                     .filter(|entry| {
-                        entry
-                            .get("charId")
-                            .and_then(Value::as_str)
-                            .map(|id| char_rarity(pkg, id) >= need)
-                            .unwrap_or(false)
+                        entry.id.as_deref().is_some_and(|id| char_rarity(pkg, id) >= need)
                     })
                     .count() as i64;
                 Some((hits, param_num(param, 0, 0)))
@@ -1923,13 +1938,7 @@ fn evaluate_progress(
             let hits = ctx
                 .chars
                 .iter()
-                .filter(|entry| {
-                    entry
-                        .get("evolvePhase")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0)
-                        >= need
-                })
+                .filter(|entry| entry.phase >= need)
                 .count() as i64;
             Some((hits, param_num(param, 0, 0)))
         }
@@ -1944,16 +1953,8 @@ fn evaluate_progress(
                     .chars
                     .iter()
                     .filter(|entry| {
-                        entry
-                            .get("charId")
-                            .and_then(Value::as_str)
-                            .map(|id| wanted.contains(&id))
-                            .unwrap_or(false)
-                            && entry
-                                .get("potentialRank")
-                                .and_then(Value::as_i64)
-                                .unwrap_or(0)
-                                >= need
+                        entry.id.as_deref().is_some_and(|id| wanted.contains(&id))
+                            && entry.potential >= need
                     })
                     .count() as i64;
                 Some((hits, wanted.len() as i64))
@@ -1961,13 +1962,7 @@ fn evaluate_progress(
                 let hits = ctx
                     .chars
                     .iter()
-                    .filter(|entry| {
-                        entry
-                            .get("potentialRank")
-                            .and_then(Value::as_i64)
-                            .unwrap_or(0)
-                            >= need
-                    })
+                    .filter(|entry| entry.potential >= need)
                     .count() as i64;
                 Some((hits, param_num(param, 0, 0)))
             }
@@ -1977,21 +1972,7 @@ fn evaluate_progress(
             let hits = ctx
                 .chars
                 .iter()
-                .filter(|entry| {
-                    entry
-                        .get("skills")
-                        .and_then(Value::as_array)
-                        .map(|skills| {
-                            skills.iter().any(|skill| {
-                                skill
-                                    .get("specializeLevel")
-                                    .and_then(Value::as_i64)
-                                    .unwrap_or(0)
-                                    >= need
-                            })
-                        })
-                        .unwrap_or(false)
-                })
+                .filter(|entry| entry.highest_spec.is_some_and(|level| level >= need))
                 .count() as i64;
             Some((hits, param_num(param, 0, 0)))
         }
@@ -2006,13 +1987,7 @@ fn evaluate_progress(
             let hits = ctx
                 .chars
                 .iter()
-                .filter(|entry| {
-                    entry
-                        .get("mainSkillLvl")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0)
-                        >= need
-                })
+                .filter(|entry| entry.skill_level >= need)
                 .count() as i64;
             Some((hits, target))
         }
@@ -2025,12 +2000,8 @@ fn evaluate_progress(
                 return None;
             }
             let hit = ctx.chars.iter().any(|entry| {
-                entry.get("charId").and_then(Value::as_str) == Some(char_id)
-                    && entry
-                        .get("evolvePhase")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0)
-                        >= need
+                entry.id.as_deref() == Some(char_id)
+                    && entry.phase >= need
             });
             Some((i64::from(hit), 1))
         }
@@ -2071,14 +2042,14 @@ fn evaluate_progress(
             if theme.is_empty() || target <= 0 {
                 return None;
             }
-            let row = ctx.rlv2_theme(state, theme)?;
+            let stage_sum = ctx.rlv2_theme(state, theme)?.stage_sum;
             let passed = if theme == "rogue_4" {
-                row.stage_sum.max(counter_progress(ctx, state, template, param, target)
+                stage_sum.max(counter_progress(ctx, state, template, param, target)
                     .and_then(progress_pair).map(|(value, _)| value).unwrap_or(0))
             } else if theme == "rogue_2" {
-                row.stage_sum.max(crate::rlv2::caerula::progress::progress(state, "passedNodes"))
+                stage_sum.max(crate::rlv2::caerula::progress::progress(state, "passedNodes"))
             } else {
-                row.stage_sum
+                stage_sum
             };
             Some((passed, target))
         }
@@ -2607,23 +2578,14 @@ fn evaluate_progress(
         }
         "CharFavorCount" => {
             let need = param_num(param, 1, 200);
-            let mut hits = 0;
-            for entry in &ctx.chars {
-                let point = super::favor::whole_points(
-                    entry.get("favorPoint").and_then(Value::as_f64).unwrap_or(0.0),
-                );
-                let percent = match ctx.favor.get(&point) {
-                    Some(value) => *value,
-                    None => {
-                        let value = super::favor::percent(pkg, point);
-                        ctx.favor.insert(point, value);
-                        value
-                    }
-                };
-                if percent >= need {
-                    hits += 1;
+            let counts = ctx.favor.get_or_insert_with(|| {
+                let mut points = HashMap::<i64, i64>::new();
+                for entry in &ctx.chars {
+                    *points.entry(entry.favor_points).or_default() += 1;
                 }
-            }
+                points.into_iter().map(|(point, count)| (super::favor::percent(pkg, point), count)).collect()
+            });
+            let hits = counts.iter().filter(|(percent, _)| *percent >= need).map(|(_, count)| count).sum();
             Some((hits, param_num(param, 0, 0)))
         }
         "MissionCompleteSome" => {
@@ -3131,12 +3093,25 @@ struct MedalDef {
     has_reward_group: bool,
 }
 
-type MedalDefsKey = (usize, bool, bool, Option<&'static str>, bool, bool, bool, bool);
+struct MedalDefs {
+    rows: Vec<MedalDef>,
+    baseline_keys: Vec<String>,
+}
 
-static MEDAL_DEFS: Mutex<Option<(MedalDefsKey, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
+impl std::ops::Deref for MedalDefs {
+    type Target = [MedalDef];
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
+type MedalDefsKey = (bool, bool, Option<&'static str>, bool, bool, bool, bool);
+
+type MedalCache = Mutex<Option<(MedalDefsKey, Arc<MedalDefs>)>>;
 
 /// 同步时需遍历全部勋章，按内容包缓存解析结果。
-fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
+fn medal_defs(package: &Package, now: i64) -> Arc<MedalDefs> {
     let original_casimir =
         crate::act13d5::edition_at(package, now, true) == Some(crate::act13d5::ORIGINAL);
     let original_lone_trail =
@@ -3150,7 +3125,6 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         crate::act46side::edition_at(package, now, true) == Some(crate::act46side::ORIGINAL);
     let original_taichi = crate::act9d0::rewarding(package, "act16d5", now);
     let key = (
-        package as *const Package as usize,
         original_casimir,
         original_lone_trail,
         firework_edition,
@@ -3159,7 +3133,8 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
         original_snow,
         original_taichi,
     );
-    if let Ok(guard) = MEDAL_DEFS.lock() {
+    let cache = package.cached_projection(MedalCache::default);
+    if let Ok(guard) = cache.lock() {
         if let Some((cached, defs)) = guard.as_ref() {
             if *cached == key {
                 return Arc::clone(defs);
@@ -3206,8 +3181,9 @@ fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
             });
         }
     }
-    let defs = Arc::new(defs);
-    if let Ok(mut guard) = MEDAL_DEFS.lock() {
+    let baseline_keys = baseline_keys(&defs, &activity_consumption::Targets::for_package(package));
+    let defs = Arc::new(MedalDefs { rows: defs, baseline_keys });
+    if let Ok(mut guard) = cache.lock() {
         *guard = Some((key, Arc::clone(&defs)));
     }
     defs
@@ -3940,8 +3916,7 @@ fn refresh_medals_inner(
 
     // 事件累计类模板的计数器基线（首次推导后冻结进 dnExt，避免回算值被重复当历史）。
     let baselines = if scope.needs_baselines() {
-        let derived_baselines = additive_baselines(state, &defs, &consumption);
-        freeze_baselines(state, &defs, derived_baselines, &consumption)
+        freeze_baselines(state, &defs, &consumption)
     } else {
         HashMap::new()
     };
@@ -3949,7 +3924,7 @@ fn refresh_medals_inner(
         chars: char_entries(state),
         first_gain: None,
         claimed: claimed_missions(state),
-        favor: HashMap::new(),
+        favor: None,
         stages: None,
         campaign_kills: None,
         char_stories: None,
