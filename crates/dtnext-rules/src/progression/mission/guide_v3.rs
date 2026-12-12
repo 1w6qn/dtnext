@@ -3,8 +3,8 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{
-    stage_state, state_of, write_node, MissionDef, MissionOutcome, MISSION_STATE_ACTIVE,
-    MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
+    mission_node, stage_state, state_path, write_mission_node, MissionOutcome,
+    MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
 use crate::grant::{merge_items, RewardBundle};
 use crate::open_server::v3;
@@ -25,11 +25,54 @@ fn records<'a>(data: Record<'a>, field: &str) -> Vec<Record<'a>> {
     records
 }
 
-fn node_meta(id: &str) -> MissionDef {
-    MissionDef {
-        id: id.to_string(),
-        ty: BUCKET.to_string(),
-        ..MissionDef::default()
+struct GuideMission {
+    id: String,
+    required: bool,
+    jump_type: i64,
+    place: String,
+    description: String,
+}
+
+struct GuideGroup {
+    id: String,
+    missions: Vec<GuideMission>,
+}
+
+struct GuideData {
+    groups: Vec<GuideGroup>,
+    active: [Value; 2],
+    locked: [Value; 2],
+}
+
+impl GuideData {
+    fn load(data: Record<'_>) -> Self {
+        let missions = records(data, "MissionData");
+        let mut groups = Vec::new();
+        for group in records(data, "MissionGroupData") {
+            let Some(id) = group.str("Id") else { continue };
+            let members = missions
+                .iter()
+                .filter(|row| row.str("MissionGroup") == Some(id))
+                .filter_map(|row| {
+                    Some(GuideMission {
+                        id: row.str("Id")?.to_owned(),
+                        required: row.i64("OpenServerMissionType").unwrap_or(0) == 0,
+                        jump_type: row.i64("JumpType").unwrap_or(0),
+                        place: row.str("JumpPlace").unwrap_or("").to_owned(),
+                        description: row.str("Description").unwrap_or("").to_owned(),
+                    })
+                })
+                .collect();
+            groups.push(GuideGroup {
+                id: id.to_owned(),
+                missions: members,
+            });
+        }
+        Self {
+            groups,
+            active: [0, 1].map(|value| mission_node(MISSION_STATE_ACTIVE, 1, value)),
+            locked: [0, 1].map(|value| mission_node(MISSION_STATE_LOCKED, 1, value)),
+        }
     }
 }
 
@@ -55,6 +98,9 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
     let Some(chars) = state.object_rows(&["troop", "chars"]) else {
         return false;
     };
+    if chars.len() < count as usize {
+        return false;
+    }
     let obtained = chars
         .filter(|(_, character)| {
             if let Some(rank) = rank {
@@ -67,20 +113,19 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
             } else {
                 base_level.is_some_and(|level| {
                     current_level >= level
-                        || character
-                            .get_str("charId")
-                            .and_then(|id| package.record("character_table", "Characters", &id))
-                            .and_then(|record| record.list("Phases"))
-                            .is_some_and(|phases| {
-                                (0..(current_phase.max(0) as usize).min(phases.len())).any(
-                                    |phase| {
+                        || current_phase > 0
+                            && character
+                                .get_str("charId")
+                                .and_then(|id| package.record("character_table", "Characters", &id))
+                                .and_then(|record| record.list("Phases"))
+                                .is_some_and(|phases| {
+                                    (0..(current_phase as usize).min(phases.len())).any(|phase| {
                                         phases
                                             .table(phase)
                                             .and_then(|phase| phase.i64("MaxLevel"))
                                             .is_some_and(|max_level| max_level >= level)
-                                    },
-                                )
-                            })
+                                    })
+                                })
                 })
             }
         })
@@ -92,10 +137,10 @@ fn character_done(state: &mut PlayerState, package: &Package, description: &str)
 fn resource_done(state: &mut PlayerState, package: &Package, description: &str) -> bool {
     let chip_stage = description.contains("芯片关");
     let difficulty = number_after(description, "难度");
-    let Some(stage_ids) = state.object_keys(&["dungeon", "stages"]) else {
+    let Some(mut stages) = state.object_rows(&["dungeon", "stages"]) else {
         return false;
     };
-    stage_ids.iter().any(|id| {
+    stages.any(|(id, row)| {
         let matching = if chip_stage {
             id.starts_with("pro_")
         } else {
@@ -107,7 +152,7 @@ fn resource_done(state: &mut PlayerState, package: &Package, description: &str) 
                         == Some(difficulty)
             })
         };
-        matching && stage_state(state, id) >= 2
+        matching && row.get_i64("state").is_some_and(|rank| rank >= 2)
     })
 }
 
@@ -144,9 +189,13 @@ fn building_done(state: &mut PlayerState, description: &str) -> bool {
             });
     }
     description.contains("专精")
-        && state.object_rows(&["troop", "chars"]).is_some_and(|mut chars| {
-            chars.any(|(_, row)| crate::progression::highest_specialization(&row).is_some_and(|level| level > 0))
-        })
+        && state
+            .object_rows(&["troop", "chars"])
+            .is_some_and(|mut chars| {
+                chars.any(|(_, row)| {
+                    crate::progression::highest_specialization(&row).is_some_and(|level| level > 0)
+                })
+            })
 }
 
 fn annihilation_done(
@@ -185,22 +234,24 @@ fn annihilation_done(
             })
 }
 
-fn completed(state: &mut PlayerState, package: &Package, definition: Record<'_>) -> bool {
-    let place = definition.str("JumpPlace").unwrap_or("");
-    let description = definition.str("Description").unwrap_or("");
+fn completed(state: &mut PlayerState, package: &Package, definition: &GuideMission) -> bool {
+    let place = definition.place.as_str();
+    let description = definition.description.as_str();
     // V3 的任务定义只有跳转类型及说明，没有旧任务表的 Template/Param。
-    match definition.i64("JumpType").unwrap_or(0) {
+    match definition.jump_type {
         0 => number_after(description, "博士等级达到").is_some_and(|level| {
             state
                 .get_i64(&["status", "level"])
                 .is_some_and(|current| current >= level)
         }),
         1 if description.contains("突袭模式") => {
-            let Some(stages) = state.object_keys(&["dungeon", "stages"]) else {
+            let Some(mut stages) = state.object_rows(&["dungeon", "stages"]) else {
                 return false;
             };
-            stages.iter().any(|id| {
-                id.starts_with("main_00-") && id.ends_with("#f#") && stage_state(state, id) >= 2
+            stages.any(|(id, row)| {
+                id.starts_with("main_00-")
+                    && id.ends_with("#f#")
+                    && row.get_i64("state").is_some_and(|rank| rank >= 2)
             })
         }
         1 => stage_state(state, place) >= 2,
@@ -221,43 +272,38 @@ pub(super) fn refresh(
     let Some(data) = v3::available_data(state, package, now) else {
         return Ok(0);
     };
-    let missions = records(data, "MissionData");
+    let guide = package.cached_projection(|| GuideData::load(data));
     let mut touched = 0;
     let mut group_open = true;
-    for group in records(data, "MissionGroupData") {
-        let Some(group_id) = group.str("Id") else {
-            continue;
-        };
+    for group in &guide.groups {
         if group_open {
-            touched += usize::from(state.set_i64(&["mission", "missionGroups", group_id], 1)?);
+            touched += usize::from(state.set_i64(&["mission", "missionGroups", &group.id], 1)?);
         }
+        let nodes = if group_open {
+            &guide.active
+        } else {
+            &guide.locked
+        };
         let mut group_done = true;
-        for &mission in missions
-            .iter()
-            .filter(|mission| mission.str("MissionGroup") == Some(group_id))
-        {
-            let Some(id) = mission.str("Id") else {
-                continue;
-            };
-            if state_of(state, BUCKET, id) == MISSION_STATE_CLAIMED {
+        for mission in &group.missions {
+            let path = state_path(BUCKET, &mission.id);
+            let row = state.object_row(&path);
+            if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
                 continue;
             }
-            if mission.i64("OpenServerMissionType").unwrap_or(0) == 0 {
-                group_done = false;
-            }
-            let node = state.get(&["mission", "missions", BUCKET, id]);
+            group_done &= !mission.required;
+            let node = row.map(|row| row.to_value());
             let fulfilled = node
                 .as_ref()
                 .and_then(|node| node.pointer("/progress/0/value"))
                 .and_then(Value::as_i64)
                 .is_some_and(|value| value >= 1);
-            let phase = if group_open {
-                MISSION_STATE_ACTIVE
-            } else {
-                MISSION_STATE_LOCKED
-            };
-            let value = i64::from(fulfilled || group_open && completed(state, package, mission));
-            touched += usize::from(write_node(state, &node_meta(id), phase, 1, value)?);
+            let done = fulfilled || group_open && completed(state, package, mission);
+            let next = &nodes[usize::from(done)];
+            if node.as_ref() != Some(next) {
+                state.set_value(&path, next.clone())?;
+                touched += 1;
+            }
         }
         group_open &= group_done;
     }
@@ -307,7 +353,7 @@ pub(super) fn confirm(
     } else {
         v3::grant(&mut prepared, package, now, rewards)?
     };
-    write_node(&mut prepared, &node_meta(id), MISSION_STATE_CLAIMED, 1, 1)?;
+    write_mission_node(&mut prepared, BUCKET, id, MISSION_STATE_CLAIMED, 1, 1)?;
     refresh(&mut prepared, package, now)?;
     *state = prepared;
     for point in points {

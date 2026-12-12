@@ -909,6 +909,13 @@ fn write_node(
     write_mission_node(state, &meta.ty, &meta.id, node_state, target.display, value)
 }
 
+fn mission_node(node_state: i64, target: i64, value: i64) -> Value {
+    json!({
+        "state": node_state,
+        "progress": [{ "target": target, "value": value }],
+    })
+}
+
 pub(crate) fn write_mission_node(
     state: &mut PlayerState,
     bucket: &str,
@@ -917,10 +924,7 @@ pub(crate) fn write_mission_node(
     target: i64,
     value: i64,
 ) -> Result<bool, RuleError> {
-    let node = json!({
-        "state": node_state,
-        "progress": [{ "target": target, "value": value }],
-    });
+    let node = mission_node(node_state, target, value);
     let path = state_path(bucket, mission_id);
     let current = state.get(&path);
     if current.as_ref() == Some(&node) {
