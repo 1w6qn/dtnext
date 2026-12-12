@@ -2,9 +2,10 @@
 use anyhow::{ensure, Context, Result};
 use dtnext_state::{ChangedPartitions, PlayerState};
 use dtnext_store::wal::Record;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::io::Write;
+use std::sync::Arc;
 
 pub(super) const OP_APPLIED: u16 = u16::MAX;
 const VERSION: u8 = 1;
@@ -14,7 +15,7 @@ const LZ4_TAG: &[u8; 4] = b"LZ4\0";
 // 小收据直接写 JSON。限制单次解压分配，超大导入快照也走原文。
 const COMPRESS_RANGE: std::ops::RangeInclusive<usize> = 4096..=16 * 1024 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
     version: u8,
@@ -22,11 +23,32 @@ struct Receipt {
     state: AppliedState,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-pub(super) enum AppliedState<P = Map<String, Value>> {
+pub(super) enum AppliedState<P = Map<String, Value>, S = Value> {
     Partitions { partitions: P },
-    Snapshot { snapshot: Value },
+    Snapshot { snapshot: S },
+}
+
+pub(super) type PendingState = AppliedState<ChangedPartitions, EncodedSnapshot>;
+
+/// 只接受已解码的快照，避免把未校验的导入字节直接拼入收据。
+pub(super) struct EncodedSnapshot(Arc<Vec<u8>>);
+
+impl EncodedSnapshot {
+    pub(super) fn new(snapshot: Value) -> Result<Self> {
+        let parts = snapshot.as_object().context("applied WAL snapshot must be an object")?;
+        for (key, value) in parts {
+            PlayerState::validate_restored_partition(key, value)?;
+            ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
+                "partition {key} exceeds applied WAL JSON depth limit");
+        }
+        Ok(Self(Arc::new(serde_json::to_vec(&snapshot)?)))
+    }
+
+    pub(super) fn player(&self) -> Result<PlayerState> {
+        PlayerState::from_save_shared(Arc::clone(&self.0))
+    }
 }
 
 impl AppliedState {
@@ -53,7 +75,7 @@ impl Encoder {
         &mut self,
         prefix: usize,
         operation: u16,
-        state: AppliedState<ChangedPartitions>,
+        state: PendingState,
     ) -> Result<&mut [u8]> {
         ensure!(operation != OP_APPLIED, "reserved applied-state WAL operation");
         // 大快照使用过的缓冲不留给后续小收据。压缩区保留已初始化的空间。
@@ -69,18 +91,13 @@ impl Encoder {
             AppliedState::Partitions { partitions } => {
                 write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"partitions","partitions":"#)?;
                 partitions.append_json(json)?;
-                json.extend_from_slice(b"}}");
             }
             AppliedState::Snapshot { snapshot } => {
-                for (key, value) in snapshot.as_object().context("applied WAL snapshot must be an object")? {
-                    PlayerState::validate_restored_partition(key, value)?;
-                    ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
-                        "partition {key} exceeds applied WAL JSON depth limit");
-                }
-                let state = AppliedState::Snapshot { snapshot };
-                serde_json::to_writer(&mut *json, &Receipt { version: VERSION, operation, state })?;
+                write!(json, r#"{{"version":{VERSION},"operation":{operation},"state":{{"kind":"snapshot","snapshot":"#)?;
+                json.extend_from_slice(&snapshot.0);
             }
         }
+        json.extend_from_slice(b"}}");
         let body = &json[prefix..];
         if COMPRESS_RANGE.contains(&body.len()) {
             let header = LZ4_TAG.len() + 4;
