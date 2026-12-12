@@ -376,7 +376,7 @@ trait ActivityRefresh {
 
 **共用规则与期次差异**
 
-- [关卡开放](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)先判断所属活动，再按各期策略选取开放分区。没有限时期次时才查常驻资格。入口初始化仅补缺，玩家解锁和额外有效期校验由活动保留。
+- [关卡开放](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)先判断所属活动，再按各期策略选取开放分区。没有限时期次时才查常驻资格。`Archive::Activity` 只检查常驻开放时间，`Archive::ListedStage` 还要求关卡出现在常驻名单。入口初始化仅补缺，玩家解锁和额外有效期校验由活动保留。
 - [战斗掉落](../crates/dtnext-rules/src/activities/shared/sidestory/battle.rs)按开战时间判断信赖加成和代币期次。需要替换展示掉落的活动先清除占位货币，再按本期配置追加首通与普通奖励。特殊关卡、评级条件和附加代币由活动处理。
 - [商店余额](../crates/dtnext-rules/src/activities/shared/currency.rs)按各活动的入账方式维护镜像。`act21side` 和 `act27side` 优先读商店余额，仅在缺失时读取活动余额。复刻家具按实际期次查询 [ReplicateList](../crates/dtnext-rules/src/economy/grant.rs)，各商店保留无效条目、兑换上限和凭证校验规则。
 - 任务、购买和里程碑领取记录按期次保存。任务在各期入口校验后复用任务组领取。里程碑共用阈值和已领取过滤，各期定义积分、档位、货币、奖励及存储路径。蚀刻章共用期限、活动币与任务组参数构造，保留历史记录与镀层规则。

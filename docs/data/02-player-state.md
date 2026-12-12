@@ -17,6 +17,7 @@
 | --- | --- |
 | 导入种子或存档 | `from_save_json`、`from_save_shared` |
 | 准备一次候选状态 | `fork` |
+| 补齐缺失字段 | `set_if_missing` 保留显式 null，`set_if_missing_or_null` 同时补齐 null。两者仅在需要写入时构造默认值，沿用 `set_value` 的路径检查和脏位处理 |
 | 输出客户端全量 | `user_bytes` |
 | 消费本次客户端变化 | `take_delta_json` 输出完整增量，`take_delta_fields` 为已有响应提供字段并支持指定必发路径 |
 | 同步基建 | `write_building_delta_fields` 直接向响应写入完整 `building`、`event.building` 和待发变化，同时返回该增量能否缓存 |
