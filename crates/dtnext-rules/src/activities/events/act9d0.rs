@@ -10,19 +10,20 @@ use serde_json::{json, Value};
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, stage_cleared};
 use crate::activities::shared::window::ActivityPeriod;
-use crate::activities::shared::tables::dictionary;
+use crate::activities::shared::tables::{detail_list, dictionary};
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
 
 pub(crate) const TYPE: &str = "TYPE_ACT9D0";
 const TABLE: &str = "activity_table";
+const DETAILS: &str = "TypeAct9d0Data";
 const MAIN_ENTRY: &str = "main_01-10";
 const FIRST_CLEAR: &str = include_str!("../../../../../data/act9d0/first-clear.json");
 const NORMAL_COIN: &str = include_str!("../../../../../data/act9d0/normal-coin.json");
 const FAVORS: &str = include_str!("../../../../../data/act9d0/favor.json");
 
 pub(crate) fn editions(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
-    crate::activities::shared::tables::detail_entries(package, "TypeAct9d0Data")
+    crate::activities::shared::tables::detail_entries(package, DETAILS)
 }
 
 pub(crate) fn detail<'a>(package: &'a Package, id: &str) -> Option<Record<'a>> {
@@ -157,17 +158,50 @@ pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
     basic(package, id).is_some_and(|row| ActivityPeriod::Claim.contains_with_positive_start(row, now))
 }
 
+struct Edition {
+    index: usize,
+    id: String,
+    play: Option<std::ops::RangeInclusive<i64>>,
+    claim: Option<std::ops::RangeInclusive<i64>>,
+}
+
+struct EditionSchedule(Vec<Edition>);
+
+fn schedule(package: &Package) -> std::sync::Arc<EditionSchedule> {
+    package.cached_projection(|| {
+        let mut entries = Vec::new();
+        if let Some(list) = detail_list(package, DETAILS) {
+            // 与 editions 一样跳过残缺行，保留重复键的原始位置。缺少时间的行仍参与过期归档。
+            for index in 0..list.len() {
+                let Some(row) = list.table(index) else { continue };
+                let (Some(id), Some(_)) = (row.str("Key"), row.table("Value")) else { continue };
+                let info = basic(package, id);
+                entries.push(Edition {
+                    index,
+                    id: id.to_owned(),
+                    play: info.and_then(|row| ActivityPeriod::Play.positive_range(row)),
+                    claim: info.and_then(|row| ActivityPeriod::Claim.positive_range(row)),
+                });
+            }
+        }
+        EditionSchedule(entries)
+    })
+}
+
 pub(crate) fn active_ids(
     package: &Package,
     now: i64,
     reward_period: bool,
 ) -> impl Iterator<Item = &str> {
-    editions(package).map(|(id, _)| id).filter(move |id| {
-        if reward_period {
-            rewarding(package, id, now)
-        } else {
-            playing(package, id, now)
+    let schedule = schedule(package);
+    let list = detail_list(package, DETAILS);
+    (0..schedule.0.len()).filter_map(move |i| {
+        let entry = &schedule.0[i];
+        let range = if reward_period { &entry.claim } else { &entry.play };
+        if !range.as_ref()?.contains(&now) {
+            return None;
         }
+        list?.table(entry.index)?.str("Key")
     })
 }
 
@@ -505,10 +539,12 @@ pub fn needs_refresh(state: &mut PlayerState, package: &Package, now: i64) -> bo
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let opened = entered(state, package, "");
-    for (id, detail) in editions(package) {
+    let list = detail_list(package, DETAILS);
+    for entry in &schedule(package).0 {
+        let id = entry.id.as_str();
         let visible = ["activity", TYPE, id];
         let history = ["dnExt", "act9d0", "history", id];
-        if !rewarding(package, id, now) {
+        if !entry.claim.as_ref().is_some_and(|range| range.contains(&now)) {
             if let Some(value) = state.get(&visible) {
                 state.set_value(&history, value)?;
                 state.remove_value_with_delta(&visible)?;
@@ -522,6 +558,8 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             }
             if !custom_edition(id) || matches!(id, crate::act11d0::ORIGINAL | crate::act11d0::RERUN)
             {
+                let detail = list.and_then(|rows| rows.table(entry.index))
+                    .and_then(|row| row.table("Value")).expect("indexed edition in same package");
                 refresh_edition(state, package, now, id, detail)?;
             }
         }

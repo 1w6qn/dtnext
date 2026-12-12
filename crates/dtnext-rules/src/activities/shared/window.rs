@@ -27,8 +27,12 @@ impl ActivityPeriod {
         self.range(row).is_some_and(|range| range.contains(&now))
     }
 
+    pub(in crate::activities) fn positive_range(self, row: Record<'_>) -> Option<std::ops::RangeInclusive<i64>> {
+        self.range(row).filter(|range| *range.start() > 0)
+    }
+
     pub(in crate::activities) fn contains_with_positive_start(self, row: Record<'_>, now: i64) -> bool {
-        self.range(row).is_some_and(|range| *range.start() > 0 && range.contains(&now))
+        self.positive_range(row).is_some_and(|range| range.contains(&now))
     }
 
     pub(in crate::activities) fn is_open(self, package: &Package, id: &str, now: i64) -> bool {
