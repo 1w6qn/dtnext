@@ -69,9 +69,7 @@ impl<'a> Activity<'a> {
     }
 
     pub fn stage_kind(&self, id: &str) -> Option<Kind> {
-        let row = self
-            .dict_entry("StageAdditionInfoMap", id)?
-            .table("Value")?;
+        let row = self.detail.dict_record("StageAdditionInfoMap", id)?;
         match row.i64("StageType")? {
             1 => Some(Kind::Training),
             2 => Some(Kind::Outpost),
@@ -108,8 +106,9 @@ impl<'a> Activity<'a> {
     }
 
     pub fn progress(&self, stage: &str, count: usize) -> Option<Progress> {
-        let progress = self
-            .dict_entry("FinalStageProgressMap", stage)?
+        let progress = self.detail
+            .list("FinalStageProgressMap")?
+            .find_by_str("Key", stage)?
             .list("Value")?;
         let row =
             rows(Some(progress)).find(|row| row.i64("KillCnt").unwrap_or(0) == count as i64)?;
@@ -122,13 +121,8 @@ impl<'a> Activity<'a> {
     }
 
     pub fn enemy(&self, key: &str) -> Option<&'a str> {
-        self.dict_entry("TreasureMonsterMap", key)?
-            .table("Value")?
+        self.detail.dict_record("TreasureMonsterMap", key)?
             .str("EnemyId")
-    }
-
-    fn dict_entry(&self, field: &str, key: &str) -> Option<Record<'a>> {
-        rows(self.detail.list(field)).find(|row| row.str("Key") == Some(key))
     }
 }
 

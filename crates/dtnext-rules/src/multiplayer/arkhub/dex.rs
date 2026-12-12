@@ -528,7 +528,7 @@ impl<'a> Content<'a> {
             .ok_or_else(|| RuleError::internal(format!("缺少奇象巡展奖励 {reward}")))?;
         let mut rewards = Vec::new();
         let mut changes = Vec::new();
-        for item in rows(row, "ItemList") {
+        for item in row.records("ItemList") {
             let item_type = item.i64("ItemType").unwrap_or_default();
             let count = item
                 .i64("Count")
@@ -574,23 +574,16 @@ impl<'a> Content<'a> {
     }
 }
 
-fn rows<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> + Clone {
-    record
-        .list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
-fn values<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> + Clone {
-    rows(record, field).filter_map(|row| row.table("Value"))
+fn values<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
+    record.records(field).filter_map(|row| row.table("Value"))
 }
 
 fn string_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    rows(record, field).find(|row| row.str("Key") == Some(key))
+    record.list(field)?.find_by_str("Key", key)
 }
 
 fn int_value<'a>(record: Record<'a>, field: &str, key: i64) -> Option<Record<'a>> {
-    rows(record, field)
+    record.records(field)
         .find(|row| row.i64("Key") == Some(key))?
         .table("Value")
 }
@@ -717,7 +710,7 @@ fn item_effect(content: &Content<'_>, id: i64) -> Result<Option<Effect>, RuleErr
         trait_mask: 0,
         uses: 1,
     };
-    for pair in rows(row, "Blackboard") {
+    for pair in row.records("Blackboard") {
         match pair.str("Key") {
             Some("count") => effect.uses = pair.f32("Value").unwrap_or_default() as i64,
             Some("trait_mask") => effect.trait_mask = pair.f32("Value").unwrap_or_default() as u32,
@@ -872,7 +865,7 @@ fn create_encounter(
     }
     // TraitData keys are bit positions. The first trait is absent in this content
     // revision, but bit zero is present in the official item effect masks.
-    let trait_bits = rows(content.module, "TraitData").fold(1_u32, |mask, row| {
+    let trait_bits = content.module.records("TraitData").fold(1_u32, |mask, row| {
         mask | row
             .i64("Key")
             .and_then(|key| u32::try_from(key).ok())

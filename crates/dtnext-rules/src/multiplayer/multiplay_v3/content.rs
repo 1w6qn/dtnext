@@ -1,3 +1,4 @@
+use dtnext_data::record::key_values;
 use std::collections::BTreeMap;
 
 use dtnext_data::schema::SchemaField;
@@ -48,16 +49,7 @@ fn detail_rows(package: &Package) -> impl Iterator<Item = (&str, Record<'_>)> {
         .root_record(TABLE, ROOT)
         .and_then(|root| root.table("Activity"))
         .into_iter()
-        .flat_map(|row| dict_rows(row, "TypeActMultiV3Data"))
-}
-
-fn dict_rows<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    record.list(field).into_iter().flat_map(|list| {
-        (0..list.len()).filter_map(move |index| {
-            let item = list.table(index)?;
-            Some((item.str("Key")?, item.table("Value")?))
-        })
-    })
+        .flat_map(|row| key_values(row.list("TypeActMultiV3Data")))
 }
 
 fn schedule<'a>(package: &'a Package, id: &str) -> Option<(i64, i64, i64, Option<&'a str>)> {
@@ -103,7 +95,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Season, RuleError> {
         }
     }
     // 一期沿用二期的常量引用，实际关卡和代币仍取各赛季的关卡与奖励记录。
-    if let Some((_, stage)) = dict_rows(row, "MapDataDict")
+    if let Some((_, stage)) = key_values(row.list("MapDataDict"))
         .find(|(_, stage)| stage.str("ModeId") == Some("mode_normal_training"))
     {
         if let Some(stage_id) = stage.str("StageId") {
@@ -136,7 +128,7 @@ pub(super) fn load(package: &Package, id: &str) -> Result<Season, RuleError> {
     if let Some(track) = package.record(TABLE, "ActivityCrossDayTrackTypeDataDict", &track_id) {
         if let Some(start) = track.i64("StartTs") {
             stage_release.extend(
-                dict_rows(track, "DataDict")
+                key_values(track.list("DataDict"))
                     .map(|(stage_id, _)| (stage_id.to_owned(), start.saturating_add(1))),
             );
         }

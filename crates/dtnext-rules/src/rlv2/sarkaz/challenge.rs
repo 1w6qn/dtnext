@@ -72,8 +72,7 @@ pub(in crate::rlv2) fn tasks(
     let predefined = current["game"]["predefined"].as_str().unwrap_or_default();
     let challenge = scrap::row(&detail, "Challenges", predefined)
         .ok_or_else(|| RuleError::bad_request("深入探索条目无效"))?;
-    let missions = challenge.list("ChallengeTasks").into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |index| rows.table(index)?.table("Value")))
+    let missions = challenge.records("ChallengeTasks").filter_map(|row| row.table("Value"))
         .filter_map(|task| {
             let tmpl = task.str("CompletionClass")?;
             let args = task.list("CompletionParams")?;

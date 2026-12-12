@@ -182,9 +182,7 @@ pub(in crate::rlv2) fn start_values(
         .collect::<Vec<_>>();
     let mut boxes = Map::new();
     if let Some(rows) = detail.list("Stages") {
-        let stage_row = (0..rows.len())
-            .filter_map(|i| rows.table(i))
-            .find(|row| row.str("Key") == Some(stage))
+        let stage_row = rows.find_by_str("Key", stage)
             .and_then(|row| row.table("Value"));
         if let Some(probs) = stage_row.and_then(|row| row.list("BoxProb")) {
             for (i, trap) in BOX_TRAPS.iter().enumerate() {
@@ -692,13 +690,7 @@ pub(in crate::rlv2) fn upgrade_dice(pkg: &Package, current: &mut Value) {
     else {
         return;
     };
-    let Some(dice) = config.list("Dice") else {
-        return;
-    };
-    let next = (0..dice.len())
-        .filter_map(|i| dice.table(i))
-        .find(|row| row.str("Key") == Some(id))
-        .and_then(|row| row.table("Value"))
+    let next = config.dict_record("Dice", id)
         .and_then(|row| row.str("UpgradeDiceId"));
     if let Some(next) = next.filter(|next| !next.is_empty()) {
         current["module"]["dice"]["id"] = json!(next);

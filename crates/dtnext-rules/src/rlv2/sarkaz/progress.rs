@@ -71,10 +71,7 @@ fn has_explored(outer: &Value) -> bool {
 }
 
 fn challenge_rows<'a>(detail: &Record<'a>) -> Vec<Record<'a>> {
-    let mut rows = detail
-        .list("Challenges")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)?.table("Value")))
+    let mut rows = detail.records("Challenges").filter_map(|row| row.table("Value"))
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| (row.i64("ChallengeGroup"), row.i64("ChallengeGroupSortId")));
     rows
@@ -103,7 +100,7 @@ fn sync_challenges(outer: &mut Value, detail: &Record<'_>, now: i64) {
 
 fn difficulty_open(detail: &Record<'_>, mode: &str, grade: i64, now: i64) -> bool {
     detail.list("Difficulties").is_some_and(|rows| {
-        (0..rows.len()).filter_map(|i| rows.table(i)).any(|row| {
+        rows.records().any(|row| {
             row.i64("ModeDifficulty") == Some(mode_id(mode))
                 && row.i64("Grade").unwrap_or(0) == grade
                 && opened(detail, row.str("EnrollId"), now)
@@ -188,7 +185,7 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
     }
     let grades = &mut outer["collect"]["modeGrade"]["NORMAL"];
     if let Some(rows) = detail.list("Difficulties") {
-        for row in (0..rows.len()).filter_map(|i| rows.table(i)) {
+        for row in rows.records() {
             if row.i64("ModeDifficulty") != Some(mode_id("NORMAL"))
                 || !opened(detail, row.str("EnrollId"), now)
             {
@@ -206,10 +203,7 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
             }
         }
     }
-    let teams = detail
-        .list("MonthSquad")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)?.str("Key")))
+    let teams = detail.records("MonthSquad").filter_map(|row| row.str("Key"))
         .filter(|id| monthly::narrator(pkg, detail, id, now).is_some())
         .collect::<Vec<_>>();
     outer["monthTeam"]["valid"] = json!(teams);
@@ -266,10 +260,7 @@ pub(crate) fn sample_efficiency(pkg: &Package, current: &Value, unlocked: Option
         super::super::development::theme_display_values(pkg, THEME, unlocked, "display_grow_point")
             .sum::<i64>();
     let grade = current["game"]["modeGrade"].as_i64().unwrap_or(0);
-    let tier_bonus = common
-        .list("DevelopmentsDifficultyNodeInfos")
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)?.table("Value")))
+    let tier_bonus = common.records("DevelopmentsDifficultyNodeInfos").filter_map(|row| row.table("Value"))
         .filter(|row| {
             row.i64("EnableGrade")
                 .is_some_and(|required| grade >= required)
@@ -419,7 +410,7 @@ fn settle_narrator_chat(outer: &mut Value, detail: &Record<'_>, current: &Value)
         .unwrap_or_default();
     let mut floors = 0;
     if let Some(rows) = rows {
-        for row in (0..rows.len()).filter_map(|i| rows.table(i)) {
+        for row in rows.records() {
             if let Some(zone) = row
                 .str("ChatZoneId")
                 .filter(|zone| visited_zone(current, zone))

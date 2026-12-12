@@ -227,14 +227,14 @@ pub(in crate::rlv2) fn relic_variant<'a>(pkg: &'a Package, current: &Value, id: 
     let groups = pkg
         .record(RLV2_TABLE, RLV2_DETAILS, THEME)?
         .list("DifficultyUpgradeRelicGroups")?;
-    for group in (0..groups.len()).filter_map(|index| groups.table(index)) {
+    for group in groups.records() {
         let Some(rows) = group
             .table("Value")
             .and_then(|value| value.list("RelicData"))
         else {
             continue;
         };
-        let entries = || (0..rows.len()).filter_map(|index| rows.table(index));
+        let entries = || rows.records();
         if entries().any(|row| row.str("RelicId") == Some(id)) {
             return entries()
                 .filter_map(|row| {

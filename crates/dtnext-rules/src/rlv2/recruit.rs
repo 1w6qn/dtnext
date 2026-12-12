@@ -1450,7 +1450,7 @@ fn cap_skill_profile(
         let skill_id = skill.get("skillId").and_then(Value::as_str);
         let matches = |row: &Record<'_>| row.str("SkillId") == skill_id;
         let row = available.table(index).filter(matches).or_else(|| {
-            (0..available.len()).filter_map(|i| available.table(i)).find(matches)
+            available.records().find(matches)
         });
         if let Some(row) = row {
             let condition = row.table("InitialUnlockCond").or_else(|| row.table("UnlockCond"));
@@ -2832,7 +2832,7 @@ fn activate_recruit_ticket_in_current(
         rows.push((temp_rarity, candidate));
     }
     if let Some(extras) = info.list("ExtraCharIds") {
-        for char_id in (0..extras.len()).filter_map(|index| extras.str(index)) {
+        for char_id in dtnext_data::record::strings(Some(extras)) {
             if theme != "rogue_6" && super::mercenary::in_troop(&current, char_id, false) {
                 continue;
             }

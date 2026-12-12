@@ -389,10 +389,7 @@ pub(in crate::rlv2) fn battle_runes(pkg: &Package, current: &Value, stage: &str,
         .as_i64()
         .or_else(|| current["game"]["modeGrade"].as_i64())
         .unwrap_or(0);
-    let boss_value = detail
-        .list("Difficulties")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+    let boss_value = detail.records("Difficulties")
         .find(|row| {
             row.i64("ModeDifficulty") == Some(mode_id("NORMAL")) && row.i64("Grade") == Some(grade)
         })

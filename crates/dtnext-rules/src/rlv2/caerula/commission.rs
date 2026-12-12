@@ -14,10 +14,7 @@ pub enum NodeMissionAction {
 }
 
 fn tasks<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> + use<'a> {
-    detail
-        .list("TaskData")
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |i| list.table(i)?.table("Value")))
+    detail.records("TaskData").filter_map(|row| row.table("Value"))
 }
 
 fn task_number(id: &str) -> Option<u8> {

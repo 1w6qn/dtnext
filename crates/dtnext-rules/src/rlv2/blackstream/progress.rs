@@ -433,7 +433,7 @@ fn project_ending_archive(
     let Some(items) = book.list("ClientEndbookItemDatas") else {
         return;
     };
-    for item in (0..items.len()).filter_map(|i| items.table(i)) {
+    for item in items.records() {
         // 只有明确为重复见证结局的条目能从结算计数推进。
         if item.i64("SortId") != Some(3) || !opened(detail, item.str("EnrollId"), now) {
             continue;

@@ -267,11 +267,8 @@ fn tower_record<'a>(package: Option<&'a Package>, tower_id: &str) -> Option<Reco
 }
 
 fn list_strings(record: Record<'_>, field: &str) -> Vec<String> {
-    let Some(list) = record.list(field) else {
-        return Vec::new();
-    };
-    (0..list.len())
-        .filter_map(|index| list.str(index).map(str::to_string))
+    dtnext_data::record::strings(record.list(field))
+        .map(str::to_owned)
         .collect()
 }
 

@@ -37,18 +37,15 @@ pub(super) fn goods(
         .root_record(RLV2_TABLE, "clz_Torappu_RoguelikeTopicTable")
         .and_then(|root| root.table("Constant"))
         .and_then(|constant| constant.list("PredefinedChars"));
-    let special: BTreeMap<&str, i64> = predefined
-        .iter()
-        .flat_map(|list| (0..list.len()).filter_map(|i| list.table(i)))
-        .filter_map(|row| {
-            let kind = row.table("Value")?.i64("RecruitType")?;
-            let id = row.str("Key")?;
+    let special: BTreeMap<&str, i64> = dtnext_data::record::key_values(predefined)
+        .filter_map(|(id, row)| {
+            let kind = row.i64("RecruitType")?;
             matches!(kind, 6 | 8).then_some((id, kind))
         })
         .collect();
     let mut pools = [Vec::new(), Vec::new(), Vec::new()];
     if let Some(items) = detail.list("Items") {
-        for entry in (0..items.len()).filter_map(|i| items.table(i)) {
+        for entry in items.records() {
             let Some(id) = entry.str("Key") else { continue };
             if entry.table("Value").and_then(|v| v.i64("Type")) != Some(50)
                 || pkg.record(CHARACTER_TABLE, CHARS_CONTAINER, id).is_none()

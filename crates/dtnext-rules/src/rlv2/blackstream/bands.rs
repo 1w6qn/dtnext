@@ -446,8 +446,7 @@ fn zone_mercenary_ids(pkg: &Package, current: &Value, count: usize, seed: u64) -
     else {
         return Vec::new();
     };
-    let pool: BTreeSet<_> = (0..items.len())
-        .filter_map(|i| items.table(i))
+    let pool: BTreeSet<_> = items.records()
         .filter_map(|row| {
             let id = row.str("Key")?;
             (row.table("Value")?.i64("Type") == Some(50)

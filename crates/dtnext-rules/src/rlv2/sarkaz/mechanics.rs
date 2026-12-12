@@ -21,9 +21,7 @@ fn definition<'a>(pkg: &'a Package, id: &str) -> Option<Record<'a>> {
 }
 
 pub(in crate::rlv2) fn dict_entry<'a>(rows: dtnext_data::List<'a>, id: &str) -> Option<Record<'a>> {
-    (0..rows.len())
-        .filter_map(|index| rows.table(index))
-        .find(|row| row.str("Key") == Some(id))?
+    rows.find_by_str("Key", id)?
         .table("Value")
 }
 
@@ -724,11 +722,8 @@ fn alchemy_items(
         .str("OverrideRecipeId")
         .filter(|id| !id.is_empty())
         .filter(|_| {
-            row.list("OverrideConditionBandIds").is_some_and(|bands| {
-                (0..bands.len())
-                    .filter_map(|index| bands.str(index))
-                    .any(|id| selected_items(current, id, "relic"))
-            })
+            dtnext_data::record::strings(row.list("OverrideConditionBandIds"))
+                .any(|id| selected_items(current, id, "relic"))
         })
         .and_then(|id| dict_entry(recipes, id))
         .unwrap_or(row);
@@ -1052,7 +1047,7 @@ pub(in crate::rlv2) fn on_node(
 pub(in crate::rlv2) fn finish_battle(pkg: &Package, current: &mut Value, old_level: i64, new_level: i64) {
     current["module"]["fragment"]["currInspiration"] = Value::Null;
     if let Some(levels) = table(pkg).and_then(|module| module.list("FragmentLevelData")) {
-        for row in (0..levels.len()).filter_map(|index| levels.table(index)) {
+        for row in levels.records() {
             if row
                 .i64("Key")
                 .is_some_and(|level| level > old_level && level <= new_level)

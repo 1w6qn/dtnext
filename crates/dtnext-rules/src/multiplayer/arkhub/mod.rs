@@ -35,11 +35,7 @@ const ROOT: &str = "clz_Torappu_ActivityTable";
 
 pub fn configuration(package: &Package) -> Option<dtnext_data::Record<'_>> {
     let root = package.root_record(TABLE, ROOT)?.table("Activity")?;
-    let activities = root.list("TypeActArkHubData")?;
-    (0..activities.len())
-        .filter_map(|index| activities.table(index))
-        .find(|record| record.str("Key") == Some(ACTIVITY_ID))?
-        .table("Value")
+    root.dict_record("TypeActArkHubData", ACTIVITY_ID)
 }
 
 #[derive(serde::Deserialize)]
@@ -307,9 +303,7 @@ fn check_entry(
         .and_then(|package| package.root_record(TABLE, ROOT))
         .and_then(|root| root.list("BasicInfo"))
         .ok_or_else(|| RuleError::internal("奇象巡展活动日历未加载"))?;
-    let event = (0..entries.len())
-        .filter_map(|index| entries.table(index))
-        .find(|entry| entry.str("Key") == Some(ACTIVITY_ID))
+    let event = entries.find_by_str("Key", ACTIVITY_ID)
         .and_then(|entry| entry.table("Value"))
         .ok_or_else(|| RuleError::bad_request("奇象巡展未开放"))?;
     let start = event.i64("StartTime").unwrap_or_default();
@@ -329,8 +323,7 @@ fn scene_spawn(package: &Package, map: i64) -> Option<[f32; 3]> {
     let scenes = package
         .record("arkvent_table", "ArkventDataMap", ACTIVITY_ID)?
         .list("SceneDataMap")?;
-    let position = (0..scenes.len())
-        .filter_map(|index| scenes.table(index))
+    let position = scenes.records()
         .find(|entry| entry.i64("Key") == Some(map))?
         .table("Value")?
         .table("SpawnPos")?;

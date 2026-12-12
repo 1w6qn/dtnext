@@ -514,8 +514,7 @@ pub(in crate::rlv2) fn choice_stage(
                 .and_then(Value::as_i64)
                 .unwrap_or(1)
                 >= 4;
-            let stages: Vec<_> = (0..id_list.len())
-                .filter_map(|i| id_list.str(i))
+            let stages: Vec<_> = dtnext_data::record::strings(Some(id_list))
                 .filter(|id| id.ends_with("_b") == double)
                 .collect();
             if stages.is_empty() {

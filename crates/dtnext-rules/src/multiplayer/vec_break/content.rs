@@ -1,3 +1,4 @@
+use dtnext_data::record::{key_values, strings};
 use std::sync::OnceLock;
 
 use dtnext_data::{Package, Record};
@@ -123,23 +124,8 @@ pub(super) struct Milestone<'a> {
     pub reward: RewardBundle,
 }
 
-fn entries<'a>(root: Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    root.list(field).into_iter().flat_map(|list| {
-        (0..list.len()).filter_map(move |index| {
-            let row = list.table(index)?;
-            Some((row.str("Key")?, row.table("Value")?))
-        })
-    })
-}
-
 fn entry<'a>(root: Record<'a>, field: &str, id: &str) -> Option<Record<'a>> {
-    entries(root, field).find_map(|(key, row)| (key == id).then_some(row))
-}
-
-fn strings<'a>(row: Record<'a>, field: &str) -> impl Iterator<Item = &'a str> {
-    row.list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.str(index)))
+    key_values(root.list(field)).find_map(|(key, row)| (key == id).then_some(row))
 }
 
 pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
@@ -147,18 +133,18 @@ pub(super) fn seasons(package: &Package) -> impl Iterator<Item = Season<'_>> {
         .root_record(TABLE, "clz_Torappu_ActivityTable")
         .and_then(|row| row.table("Activity"))
         .into_iter()
-        .flat_map(|row| entries(row, "TypeActVecBreakV2Data"))
+        .flat_map(|row| key_values(row.list("TypeActVecBreakV2Data")))
         .filter_map(|(id, battle)| {
             let basic = package.record(TABLE, "BasicInfo", id)?;
             let constants = battle.table("ConstData")?;
             let start = basic.i64("StartTime")?;
             let end = basic.i64("EndTime")?;
             let reward_end = basic.i64("RewardEndTime").unwrap_or(end);
-            let stages = entries(battle, "OffenseStageDict")
+            let stages = key_values(battle.list("OffenseStageDict"))
                 .filter_map(|(stage, row)| Some((stage, StageKind::Offense(row.i64("Level")?))))
-                .chain(entries(battle, "HardStageDict").map(|(stage, _)| (stage, StageKind::Hard)))
+                .chain(key_values(battle.list("HardStageDict")).map(|(stage, _)| (stage, StageKind::Hard)))
                 .chain(
-                    entries(battle, "DefenseBasicDict")
+                    key_values(battle.list("DefenseBasicDict"))
                         .map(|(stage, _)| (stage, StageKind::Defense)),
                 )
                 .collect();
@@ -231,7 +217,7 @@ impl<'a> Season<'a> {
         let (group, ordered_stages) = match basic.str("GroupId").filter(|id| !id.is_empty()) {
             Some(id) => {
                 let group = entry(battle, "DefenseGroupDict", id)?;
-                (id, strings(group, "OrderedStageList").collect())
+                (id, strings(group.list("OrderedStageList")).collect())
             }
             None => (stage, vec![stage]),
         };
@@ -248,7 +234,7 @@ impl<'a> Season<'a> {
         match self.data {
             SeasonData::Original(_) => matches!(self.kind(stage), Some(StageKind::Offense(_))),
             SeasonData::V2 { battle, .. } => {
-                strings(battle, "SquadBuffAvailStageList").any(|id| id == stage)
+                strings(battle.list("SquadBuffAvailStageList")).any(|id| id == stage)
             }
         }
     }
@@ -325,10 +311,7 @@ impl<'a> Season<'a> {
             }
             SeasonData::V2 { battle, .. } => battle,
         };
-        let mut milestones: Vec<_> = battle
-            .list("MilestoneList")
-            .into_iter()
-            .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
+        let mut milestones: Vec<_> = battle.records("MilestoneList")
             .filter_map(|row| {
                 Some(Milestone {
                     id: row.str("MilestoneId")?,

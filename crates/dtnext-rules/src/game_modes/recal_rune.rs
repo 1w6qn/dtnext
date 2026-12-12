@@ -206,8 +206,7 @@ impl RecalRuneTables {
             tables.junior_reward_medals = consts.i64("JuniorRewardMedalCount").unwrap_or(0);
             tables.senior_reward_medals = consts.i64("SeniorRewardMedalCount").unwrap_or(0);
             if let Some(levels) = consts.list("UnlockLevelIds") {
-                tables.unlock_level_ids = (0..levels.len())
-                    .filter_map(|index| levels.str(index))
+                tables.unlock_level_ids = dtnext_data::record::strings(Some(levels))
                     .filter(|id| !id.is_empty())
                     .map(str::to_owned)
                     .collect();

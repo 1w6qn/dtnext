@@ -1,5 +1,5 @@
 pub(super) use dtnext_data::record::{rows, strings};
-use dtnext_data::{List, Package, Record};
+use dtnext_data::{Package, Record};
 
 use crate::grant::RewardBundle;
 
@@ -57,21 +57,17 @@ pub(super) fn season<'a>(package: &'a Package, id: &str) -> Option<Season<'a>> {
     seasons(package).find(|season| season.id == id)
 }
 
-fn by_key<'a>(list: Option<List<'a>>, key: &str) -> Option<Record<'a>> {
-    rows(list).find(|row| row.str("Key") == Some(key))
-}
-
 impl<'a> Season<'a> {
     pub fn stage_ids(&self) -> impl Iterator<Item = &'a str> {
         rows(self.detail.list("StageAdditionDataMap")).filter_map(|row| row.str("Key"))
     }
 
     pub fn stage(&self, id: &str) -> Option<Record<'a>> {
-        by_key(self.detail.list("StageAdditionDataMap"), id)?.table("Value")
+        self.detail.dict_record("StageAdditionDataMap", id)
     }
 
     pub fn team(&self, id: &str) -> Option<Record<'a>> {
-        by_key(self.detail.list("TeamDataMap"), id)?.table("Value")
+        self.detail.dict_record("TeamDataMap", id)
     }
 
     pub fn constants(&self) -> Option<Record<'a>> {
@@ -79,7 +75,10 @@ impl<'a> Season<'a> {
     }
 
     pub fn drops(&self, stage: &str) -> impl Iterator<Item = (i64, Record<'a>)> {
-        rows(by_key(self.detail.list("StageDropDataMap"), stage).and_then(|row| row.list("Value")))
+        let drops = self.detail.list("StageDropDataMap")
+            .and_then(|list| list.find_by_str("Key", stage))
+            .and_then(|row| row.list("Value"));
+        rows(drops)
             .filter_map(|row| Some((row.i64("Key").unwrap_or(0), row.table("Value")?)))
     }
 
@@ -88,8 +87,7 @@ impl<'a> Season<'a> {
     }
 
     fn levels(&self, relic: &str) -> impl Iterator<Item = (i64, i64)> + use<'a> {
-        let list = by_key(self.detail.list("RelicLevelInfoDataMap"), relic)
-            .and_then(|row| row.table("Value"))
+        let list = self.detail.dict_record("RelicLevelInfoDataMap", relic)
             .and_then(|data| data.list("LevelInfos"));
         rows(list).filter_map(|row| {
             let level = row.i64("Key")?;

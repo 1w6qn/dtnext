@@ -51,11 +51,10 @@ pub(super) fn alternative_hope_professions<'a>(
     if char_id != "char_002_amiya" {
         return Vec::new();
     }
-    let Some(templates) = pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
-        .and_then(|patch| patch.list("TmplIds")) else { return Vec::new(); };
+    let templates = pkg.record(CHAR_PATCH_TABLE, PATCH_INFOS_CONTAINER, char_id)
+        .and_then(|patch| patch.list("TmplIds"));
     let mut owner = owner;
-    (0..templates.len())
-        .filter_map(|i| templates.str(i))
+    dtnext_data::record::strings(templates)
         .filter(|id| *id != char_id)
         .filter(|id| {
             source["currentTmpl"].as_str() == Some(*id)

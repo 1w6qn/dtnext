@@ -1,4 +1,5 @@
 //! 探索者档案、深入调查及其局外报酬。
+use dtnext_data::record::key_values;
 use super::super::*;
 use crate::ext::{ext_get_i64, ext_remove, ext_set, ext_set_i64};
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
@@ -18,15 +19,6 @@ fn investigation(current: &Value) -> Option<u8> {
         .strip_prefix("rogue_3_challenge_")?
         .parse()
         .ok()
-}
-
-fn rows<'a>(record: &Record<'a>, field: &str) -> impl Iterator<Item = (&'a str, Record<'a>)> {
-    record.list(field).into_iter().flat_map(|list| {
-        (0..list.len()).filter_map(move |index| {
-            let row = list.table(index)?;
-            Some((row.str("Key")?, row.table("Value")?))
-        })
-    })
 }
 
 fn completed(outer: &Value, id: &str) -> bool {
@@ -110,7 +102,7 @@ pub(in crate::rlv2) fn sync_outer(
         }
     }
     if played {
-        let valid: Vec<_> = rows(detail, "MonthSquad")
+        let valid: Vec<_> = key_values(detail.list("MonthSquad"))
             .map(|(id, _)| id)
             .filter(|id| monthly_character(pkg, detail, id, now).is_some())
             .collect();
@@ -124,7 +116,7 @@ pub(in crate::rlv2) fn sync_outer(
     {
         return;
     }
-    let mut challenges: Vec<_> = rows(detail, "Challenges").collect();
+    let mut challenges: Vec<_> = key_values(detail.list("Challenges")).collect();
     challenges.sort_by_key(|(id, row)| (row.i64("ChallengeGroup"), row.i64("SortId"), *id));
     let required = [0, 1, 3, 1];
     let mut totals = [0; 5];
@@ -247,7 +239,7 @@ pub(in crate::rlv2) fn prepare_run(
         let relics = numbers
             .iter()
             .map(|number| {
-                rows(&archive, "Relic")
+                key_values(archive.list("Relic"))
                     .find(|(_, row)| row.str("OrderId") == Some(number))
                     .map(|(id, _)| id)
                     .ok_or_else(|| RuleError::internal(format!("收藏品目录缺少编号 {number}")))
@@ -672,7 +664,7 @@ fn challenge_tasks(
     let Some(row) = scrap::row(detail, "Challenges", id) else {
         return Vec::new();
     };
-    let mut list: Vec<_> = rows(&row, "ChallengeTasks").collect();
+    let mut list: Vec<_> = key_values(row.list("ChallengeTasks")).collect();
     list.sort_by_key(|(id, _)| *id);
     list.into_iter()
         .filter_map(|(id, task)| {

@@ -8,9 +8,7 @@ const INCIDENT: i64 = 32;
 const ELITE: i64 = 2;
 
 fn board<'a>(boards: &dtnext_data::List<'a>, id: &str) -> Option<Record<'a>> {
-    (0..boards.len())
-        .filter_map(|index| boards.table(index))
-        .find(|entry| entry.str("Key") == Some(id))?
+    boards.find_by_str("Key", id)?
         .table("Value")
 }
 

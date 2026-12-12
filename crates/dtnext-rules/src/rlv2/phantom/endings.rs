@@ -244,7 +244,7 @@ pub(crate) fn settle(
         }
     }
     if let Some(rows) = detail.list("Difficulties") {
-        for row in (0..rows.len()).filter_map(|i| rows.table(i)) {
+        for row in rows.records() {
             if row.i64("ModeDifficulty") != Some(mode_id("NORMAL")) {
                 continue;
             }

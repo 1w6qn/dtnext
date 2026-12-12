@@ -476,9 +476,9 @@ fn candidate(package: Option<&Package>, card: Value) -> Option<Candidate> {
         return None;
     }
     let char_id = at_str(&card, "charId");
-    let family = package
-        .and_then(|pkg| pkg.record_list("char_meta_table", "SpCharGroups", char_id))
-        .and_then(|family| (0..family.len()).filter_map(|i| family.str(i)).min())
+    let group = package.and_then(|pkg| pkg.record_list("char_meta_table", "SpCharGroups", char_id));
+    let family = dtnext_data::record::strings(group)
+        .min()
         .unwrap_or(char_id)
         .to_owned();
     Some(Candidate {

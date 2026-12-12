@@ -498,8 +498,7 @@ fn qualifies_for_yan_gate(pkg: &Package, current: &Value) -> bool {
             has_yan(record)
                 || record.table("MainPower").as_ref().is_some_and(has_yan)
                 || record.list("SubPower").is_some_and(|powers| {
-                    (0..powers.len())
-                        .filter_map(|i| powers.table(i))
+                    powers.records()
                         .any(|power| has_yan(&power))
                 })
         })

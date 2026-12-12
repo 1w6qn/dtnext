@@ -163,10 +163,7 @@ fn opened(detail: &Record<'_>, enroll: Option<&str>, now: i64) -> bool {
 }
 
 fn grade_rows<'a>(detail: &Record<'a>) -> impl Iterator<Item = Record<'a>> {
-    detail
-        .list("Difficulties")
-        .into_iter()
-        .flat_map(|rows| (0..rows.len()).filter_map(move |i| rows.table(i)))
+    detail.records("Difficulties")
 }
 
 fn highest_clear(outer: &Value) -> Option<i64> {
@@ -435,7 +432,7 @@ fn ending_archive(outer: &mut Value, detail: &Record<'_>, ending: &str, now: i64
         .sum::<i64>()
         .clamp(0, 5);
     if let Some(items) = book.list("ClientEndbookItemDatas") {
-        for item in (0..items.len()).filter_map(|i| items.table(i)) {
+        for item in items.records() {
             if item.i64("SortId") != Some(3) || !opened(detail, item.str("EnrollId"), now) {
                 continue;
             }

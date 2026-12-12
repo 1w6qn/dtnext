@@ -25,10 +25,10 @@ fn npc_duel_pixel(package: &Package, npc_battle_id: i64) -> Option<&str> {
     let actors = package
         .record("arkvent_table", "ArkventDataMap", ACTIVITY_ID)?
         .table("TaskData")?;
-    let reward_id = records(actors, "ActorData")
+    let reward_id = actors.records("ActorData")
         .filter_map(|entry| entry.table("Value"))
-        .flat_map(|actor| records(actor, "ActorTriggerOperations"))
-        .flat_map(|entry| records(entry, "Value"))
+        .flat_map(|actor| actor.records("ActorTriggerOperations"))
+        .flat_map(|entry| entry.records("Value"))
         .filter(|op| op.str("OperationTemplate") == Some("StartArkdexNPCDuel"))
         .find_map(|op| {
             let id = string_entry(op, "OperationParams", "arkdexNpcBattleId")?.str("Value")?;
@@ -40,18 +40,11 @@ fn npc_duel_pixel(package: &Package, npc_battle_id: i64) -> Option<&str> {
     let activity = configuration(package)?;
     let reward = string_entry(activity, "RewardDataDict", reward_id)?.table("Value")?;
     let pixels = activity.table("ModuleData")?.table("ArkdexModule")?;
-    records(reward, "ItemList")
+    reward.records("ItemList")
         .filter_map(|item| item.str("ItemId"))
         .find(|id| string_entry(pixels, "NpcPixelData", id).is_some())
 }
 
-fn records<'a>(record: Record<'a>, field: &str) -> impl Iterator<Item = Record<'a>> {
-    record
-        .list(field)
-        .into_iter()
-        .flat_map(|list| (0..list.len()).filter_map(move |index| list.table(index)))
-}
-
 fn string_entry<'a>(record: Record<'a>, field: &str, key: &str) -> Option<Record<'a>> {
-    records(record, field).find(|row| row.str("Key") == Some(key))
+    record.list(field)?.find_by_str("Key", key)
 }

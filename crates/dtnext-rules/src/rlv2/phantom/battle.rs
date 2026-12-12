@@ -43,8 +43,7 @@ pub(in crate::rlv2) fn report(pkg: &Package, report: &Value) -> PhantomBattleFac
 
 fn stage_row<'a>(detail: &Record<'a>, stage: &str) -> Option<Record<'a>> {
     let stages = detail.list("Stages")?;
-    (0..stages.len())
-        .filter_map(|i| stages.table(i))
+    stages.records()
         .find_map(|entry| {
             (entry.str("Key") == Some(stage))
                 .then(|| entry.table("Value"))

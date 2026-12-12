@@ -377,12 +377,11 @@ fn claim_layer_rewards(
         if claimed.contains(&layer) {
             continue;
         }
-        let rewards = (0..rows.len())
-            .filter_map(|index| rows.table(index))
+        let rewards = rows.records()
             .find(|row| row.i64("LevelNum") == Some(layer))
             .and_then(|row| row.list("Rewards"));
         let Some(rewards) = rewards else { continue };
-        for bundle in (0..rewards.len()).filter_map(|index| rewards.table(index)) {
+        for bundle in rewards.records() {
             let Some(id) = bundle.str("Id") else { continue };
             let count = bundle.i64("Count").unwrap_or(0);
             if count <= 0 {
