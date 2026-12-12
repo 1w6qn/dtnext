@@ -1460,16 +1460,10 @@ fn select_choice_inner(
     now: i64,
     choice: &str,
 ) -> Result<SelectChoiceOutcome, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let detail = common::theme_detail(pkg, &theme)?;
+    let current = common::require_current(state)?;
     if theme == "rogue_6" && current["player"]["state"].as_str() == Some("INIT") {
         return super::blackstream_opening::choose_support(
             state, pkg, &detail, current, choice, now, pool_config.as_ref(),
@@ -1480,21 +1474,9 @@ fn select_choice_inner(
             state, pkg, &detail, current, choice, now, pool_config.as_ref(),
         );
     }
-    let Some(player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let player = common::player_from_current(&current)?;
+    common::ensure_active(&player)?;
+    let pending = common::pending_events(&player);
     let Some(pos) = pending.iter().position(|event| {
         matches!(
             event.get("type").and_then(Value::as_str),
@@ -2527,11 +2509,7 @@ fn select_choice_inner(
         next_state = "INIT";
     }
     // 发奖可能在 pending 头部插入 RECRUIT（gain_recruit_ticket），按事件 index 精确移除旧场景。
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     if let Some(exchange) = relic_exchange {
         if pending.first().and_then(|event| event["index"].as_str()) != Some(event_index.as_str()) {
             return Err(RuleError::bad_request("请先处理当前事件"));

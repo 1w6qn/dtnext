@@ -17,31 +17,13 @@ pub fn dice_choice(
     now: i64,
     choice: &str,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
+    common::ensure_active(&player)?;
+    let pending = common::pending_events(&player);
     // 客户端只会在 pending[0] 是 DICE 时发请求（RoguelikeDicePage._EventOnComplete）。
     let Some(mut event) = pending.first().cloned() else {
         return Err(RuleError::bad_request("当前没有待处理的骰子事件"));
