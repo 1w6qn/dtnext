@@ -92,33 +92,19 @@ impl ShardWorker {
             action(player, package)
         })
     }
-    pub(super) fn commit_medal_request(&mut self, uid: &str, now: i64, record: persist::MedalRecord, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
-        self.commit_user_request_checked(uid, now, record as u16, action)
-    }
-    pub(super) fn commit_campaign_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, missing_package: &'static str, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, Vec<u8>), ShardError>) -> ShardResult {
+    pub(super) fn commit_campaign_request(&mut self, uid: &str, now: i64, op: u16, missing_package: &'static str, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, Vec<u8>), ShardError>) -> ShardResult {
         let package = self.resources.package.clone().ok_or_else(|| ShardError::internal(missing_package))?;
         self.commit_user_request_checked(uid, now, op, |staged, _| { let (_, body) = action(staged, &package)?; Self::tower_bytes(body) })
     }
-    pub(super) fn commit_prepared_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
-        self.commit_user_request_checked(uid, now, op, action)
-    }
-    pub(super) fn commit_prepared_request_checked(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
-        self.commit_user_request_checked(uid, now, op, action)
-    }
-    pub(super) fn commit_changed_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> Result<(bool, ShardReply), ShardError>) -> ShardResult {
-        self.commit_user_request_checked(uid, now, op, |staged, package| action(staged, package).map(|(_, reply)| reply))
-    }
-    pub(super) fn commit_rlv2_scrap_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_rlv2_scrap_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
         self.commit_user_request_checked(uid, now, op, |staged, package| {
             let package = package.ok_or_else(|| ShardError::internal("content package unavailable"))?; action(staged, package)
         })
     }
-    pub(super) fn commit_rlv2_progression_request(&mut self, uid: &str, now: i64, op: u16, payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>) -> ShardResult {
-        let failure_revision = op == persist::OP_RLV2_CREATE_GAME && payload["theme"].as_str() == Some("rogue_6");
+    pub(super) fn commit_rlv2_progression_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> Result<(bool, ShardReply), ShardError>) -> ShardResult {
         self.commit_user_request_checked(uid, now, op, |staged, package| {
             let package = package.ok_or_else(|| ShardError::internal("content package unavailable"))?;
             let snapshot = crate::rlv2::captures_transition(op).then(|| dtnext_rules::rlv2::PushSnapshot::capture(&mut staged.player)).flatten();
-            if failure_revision { dtnext_rules::ext::ext_set_i64(&mut staged.player, &["rlv2", "failureRecordingRevision"], 1)?; }
             let (changed, reply) = action(staged, package)?;
             if changed { crate::rlv2::attach_transition_pushes(reply, snapshot, &mut staged.player, package) } else { Ok(reply) }
         })
@@ -151,19 +137,13 @@ impl ShardWorker {
             Ok(reply)
         })
     }
-    pub(super) fn commit_recycle_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_recycle_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &Package) -> ShardResult) -> ShardResult {
         self.commit_user_request_checked(uid, now, op, |staged, package| { let package = package.ok_or_else(|| ShardError::unavailable("content package unavailable"))?; action(staged, package) })
     }
-    pub(super) fn commit_timed_building_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker) -> ShardResult) -> ShardResult {
+    pub(super) fn commit_timed_building_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker) -> ShardResult) -> ShardResult {
         let resources = self.resources.clone();
         self.commit_user_request_checked(uid, now, op, move |staged, package| {
             if package.is_some() { initialize_current_building_skill_scope(&mut staged.player, &resources, now)?; } action(staged)
         })
-    }
-    pub(super) fn commit_gacha_request(&mut self, uid: &str, now: i64, op: u16, action: impl FnOnce(&mut PlayerWorker, &mut Option<serde_json::Value>) -> ShardResult) -> ShardResult {
-        self.commit_user_request_checked(uid, now, op, |staged, _| action(staged, &mut None))
-    }
-    pub(super) fn commit_story_request(&mut self, uid: &str, now: i64, op: u16, _payload: serde_json::Value, action: impl FnOnce(&mut PlayerWorker, Option<&Package>) -> ShardResult) -> ShardResult {
-        self.commit_user_request_checked(uid, now, op, action)
     }
 }

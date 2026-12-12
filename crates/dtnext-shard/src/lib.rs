@@ -276,6 +276,12 @@ pub struct ShardReply {
     pub gzip: bool,
 }
 
+impl ShardReply {
+    fn plain(bytes: Vec<u8>) -> Self {
+        Self { bytes: Bytes::from(bytes), gzip: false }
+    }
+}
+
 /// 分片回传的业务错误（已带 HTTP 状态码与响应体，reactor 直接写回）。
 #[derive(Debug, Clone)]
 pub struct ShardError {
@@ -370,7 +376,7 @@ struct ShardWorker {
     store: Option<ShardStore>,
     /// 自动快照间隔；None = 禁用自动快照（关停时仍会写最终快照）。
     snapshot_interval: Option<Duration>,
-    /// 专精训练是否即时完成（只影响新请求；重放按 WAL payload 里的 instant 字段）。
+    /// 专精训练是否即时完成。
     specialization_time_zero: bool,
 }
 
@@ -513,7 +519,7 @@ impl ShardWorker {
             let package = package.ok_or_else(|| ShardError::internal("内容包未加载"))?;
             let out = apply(&mut worker.player, package)?;
             let result = i64::from(out.reward_items.is_empty());
-            let reward = serde_json::to_vec(&out.reward_items).map_err(|err| ShardError::internal(err.to_string()))?;
+            let reward = serde_json::to_vec(&out.reward_items)?;
             let delta = worker.take_delta_part();
             Self::tower_bytes(response_body(result, &reward, delta.as_bytes()))
         })
@@ -567,7 +573,6 @@ impl ShardWorker {
             uid,
             now,
             persist::OP_SETTLE_RECYCLE_ROOM,
-            serde_json::json!({"roomSlotIdList": room_slot_ids}),
             |player, package| player.settle_recycle_room_response(package, now, room_slot_ids),
         )
     }
@@ -579,15 +584,10 @@ impl ShardWorker {
         room_slot_id: &str,
         costs: &[dtnext_rules::grant::RewardBundle],
     ) -> ShardResult {
-        let cost_items: Vec<_> = costs
-            .iter()
-            .map(|cost| serde_json::json!({"id": cost.id, "count": cost.count, "type": cost.item_type}))
-            .collect();
         self.commit_recycle_request(
             uid,
             now,
             persist::OP_BOOST_RECYCLE_ROOM,
-            serde_json::json!({"roomSlotId": room_slot_id, "costItemList": cost_items}),
             |player, package| player.boost_recycle_room_response(package, now, room_slot_id, costs),
         )
     }
@@ -804,7 +804,7 @@ impl ShardWorker {
         buy_count: Option<i64>,
         cost_ap: Option<i64>,
     ) -> ShardResult {
-        self.commit_timed_building_request(uid, now, OP_BUY_LABOR, serde_json::json!({}), |player| {
+        self.commit_timed_building_request(uid, now, OP_BUY_LABOR, |player| {
             player.buy_labor_response(now, buy_count, cost_ap)
         })
     }
@@ -821,11 +821,10 @@ impl ShardWorker {
     }
 
     fn clean_room_slot(&mut self, uid: &str, now: i64, room_slot_id: &str) -> ShardResult {
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_CLEAR_CONSTRUCTION_SLOT,
-            serde_json::json!({ "roomSlotId": room_slot_id }),
             |player, package| player.clean_room_slot_response(now, room_slot_id, package),
         )
     }
@@ -866,7 +865,7 @@ impl ShardWorker {
     /// 会客室请求先结算时间，再处理库存及线索板变化。
     fn clue(&mut self, uid: &str, now: i64, op: &ClueOp) -> ShardResult {
         let clue = self.resources.clue.clone();
-        self.commit_timed_building_request(uid, now, OP_CLUE, op.to_payload(), |player| {
+        self.commit_timed_building_request(uid, now, OP_CLUE, |player| {
             player.clue_response(now, op, &clue)
         })
     }
@@ -880,9 +879,8 @@ impl ShardWorker {
     /// 模块 #2：/building/gainAllIntimacy（在岗 + 助战各加一次）。
     fn gain_all_intimacy(&mut self, uid: &str, now: i64) -> ShardResult {
         let max_favor = self.resources.max_favor;
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid, now, OP_GAIN_ALL_INTIMACY,
-            serde_json::json!({"version":2,"maxFavor":max_favor}),
             |player, _| player.gain_all_intimacy_response(now, max_favor),
         )
     }
@@ -890,9 +888,8 @@ impl ShardWorker {
     /// 模块 #2：/building/gainAssistIntimacy（只领取指定干员的 assist 气泡）。
     fn gain_assist_intimacy(&mut self, uid: &str, now: i64, char_inst_id: i64) -> ShardResult {
         let max_favor = self.resources.max_favor;
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid, now, OP_GAIN_ASSIST_INTIMACY,
-            serde_json::json!({"version":3,"maxFavor":max_favor,"charInstId":char_inst_id}),
             |player, _| player.gain_assist_intimacy_response(now, max_favor, char_inst_id),
         )
     }
@@ -1007,7 +1004,6 @@ impl ShardWorker {
             uid,
             now,
             OP_CHANGE_DIY_SOLUTION,
-            serde_json::json!({ "roomSlotId": room_slot_id, "solution": solution }),
             |player| player.change_diy_solution_response(now, room_slot_id, solution, &furniture),
         )
     }
@@ -1045,17 +1041,10 @@ impl ShardWorker {
         target_level: Option<i64>,
     ) -> ShardResult {
         let instant = self.specialization_time_zero;
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "skillIndex": skill_index,
-            "targetLevel": target_level,
-            "instant": instant,
-        });
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_UPGRADE_SPECIALIZATION,
-            payload,
             |player, package| {
                 player.upgrade_specialization_response(
                     now,
@@ -1077,15 +1066,10 @@ impl ShardWorker {
         char_inst_id: Option<i64>,
         target_skill: Option<i64>,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "targetSkill": target_skill,
-        });
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_COMPLETE_UPGRADE_SPECIALIZATION,
-            payload,
             |player, package| {
                 player.complete_upgrade_specialization_response(now, char_inst_id, target_skill, package)
             },
@@ -1401,16 +1385,10 @@ impl ShardWorker {
         template_id: Option<&str>,
         equip_id: &str,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "equipId": equip_id,
-            "templateId": template_id,
-        });
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_UNLOCK_EQUIPMENT,
-            payload,
             |player, package| {
                 player.unlock_equipment_response(now, char_inst_id, template_id, equip_id, package)
             },
@@ -1427,17 +1405,10 @@ impl ShardWorker {
         equip_id: &str,
         target_level: i64,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "charInstId": char_inst_id,
-            "equipId": equip_id,
-            "targetLevel": target_level,
-            "templateId": template_id,
-        });
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_UPGRADE_EQUIPMENT,
-            payload,
             |player, package| {
                 player.upgrade_equipment_response(
                     now,
@@ -1474,7 +1445,7 @@ impl ShardWorker {
             let items = dtnext_rules::share::confirm_share_mission(
                 &mut player.player, package, now, share_mission_id,
             )?;
-            let items = serde_json::to_vec(&items).map_err(|err| ShardError::internal(err.to_string()))?;
+            let items = serde_json::to_vec(&items)?;
             let part = player.take_delta_part();
             Ok(response::confirm_share_mission_body(&items, part.as_bytes()))
         })
@@ -1622,25 +1593,16 @@ impl ShardWorker {
         inst_id: Option<&str>,
         count: i64,
     ) -> ShardResult {
-        let payload = serde_json::json!({
-            "op": kind.wire(),
-            "itemId": item_id,
-            "instId": inst_id,
-            "count": count,
-            "reslockVersion": 2,
-        });
-        self.commit_prepared_request(uid, now, OP_RESLOCK, payload, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_RESLOCK, |player, package| {
             player.reslock_response(kind, item_id, inst_id, count, now, package)
         })
     }
 
-    /// 勋章领奖和布局写入同样按准备、记录、发布顺序提交。
     fn medal_reward(&mut self, uid: &str, now: i64, medal_id: &str, group: &str) -> ShardResult {
-        self.commit_medal_request(
+        self.commit_user_request_checked(
             uid,
             now,
-            persist::MedalRecord::Reward,
-            serde_json::json!({ "medalId": medal_id, "group": group }),
+            persist::MedalRecord::Reward as u16,
             |player, package| player.medal_reward_response(now, medal_id, group, package),
         )
     }
@@ -1651,11 +1613,10 @@ impl ShardWorker {
         index: Option<&str>,
         data: &serde_json::Value,
     ) -> ShardResult {
-        self.commit_medal_request(
+        self.commit_user_request_checked(
             uid,
             0,
-            persist::MedalRecord::Layout,
-            serde_json::json!({ "index": index, "data": data }),
+            persist::MedalRecord::Layout as u16,
             |player, _| player.medal_set_custom_data_response(index, data),
         )
     }
@@ -1690,12 +1651,9 @@ impl ShardWorker {
             dtnext_rules::cg_collection(&mut player.player)
         };
         let cg_list =
-            serde_json::to_vec(&list).map_err(|err| ShardError::internal(err.to_string()))?;
+            serde_json::to_vec(&list)?;
         let part = self.tower_part(uid);
-        Ok(ShardReply {
-            bytes: Bytes::from(response::cg_get_collection_body(&cg_list, part.as_bytes())),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(response::cg_get_collection_body(&cg_list, part.as_bytes())))
     }
 
     fn cg_add_collection(&mut self, uid: &str, now: i64, cg_id: &str) -> ShardResult {
@@ -1705,12 +1663,9 @@ impl ShardWorker {
             let list = dtnext_rules::add_cg_collection(&mut player.player, package, cg_id)
                 .map_err(ShardError::from)?;
             let cg_list =
-                serde_json::to_vec(&list).map_err(|err| ShardError::internal(err.to_string()))?;
+                serde_json::to_vec(&list)?;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::cg_add_collection_body(&cg_list, part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::cg_add_collection_body(&cg_list, part.as_bytes())))
         })
     }
 
@@ -1719,15 +1674,12 @@ impl ShardWorker {
             let list = dtnext_rules::remove_cg_collection(&mut player.player, cg_id)
                 .map_err(ShardError::from)?;
             let cg_list =
-                serde_json::to_vec(&list).map_err(|err| ShardError::internal(err.to_string()))?;
+                serde_json::to_vec(&list)?;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::cg_remove_collection_body(
-                    &cg_list,
-                    part.as_bytes(),
-                )),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::cg_remove_collection_body(
+                &cg_list,
+                part.as_bytes(),
+            )))
         })
     }
 
@@ -1754,10 +1706,7 @@ impl ShardWorker {
                 response::mainline_clue_unlock_body(part.as_bytes())
             };
             let body = activities::push::attach(&mut player.player, body, |path| path.starts_with("mainlineClue"))?;
-            Ok(ShardReply {
-                bytes: Bytes::from(body),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(body))
         })
     }
 
@@ -1770,13 +1719,10 @@ impl ShardWorker {
                     .map_err(ShardError::from)?;
             let items = PlayerWorker::granted_items_json(&items)?;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::mainline_clue_rewards_body(
-                    &items,
-                    part.as_bytes(),
-                )),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::mainline_clue_rewards_body(
+                &items,
+                part.as_bytes(),
+            )))
         })
     }
 
@@ -1802,12 +1748,9 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::troop_unlock_special_operator_node_body(
-                        part.as_bytes(),
-                    )),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::troop_unlock_special_operator_node_body(
+                    part.as_bytes(),
+                )))
             },
         )
     }
@@ -1819,10 +1762,7 @@ impl ShardWorker {
                 .map_err(ShardError::from)?;
             tracing::info!(inst_id, changed, "pinSpecialOperator");
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::troop_pin_special_operator_body(part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::troop_pin_special_operator_body(part.as_bytes())))
         })
     }
 
@@ -1834,44 +1774,40 @@ impl ShardWorker {
 
     /// 模块 #10：/storyreview/markStoryAcceKnown（WAL op=102）。
     fn story_review_mark_acce_known(&mut self, uid: &str, now: i64) -> ShardResult {
-        self.commit_story_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_STORY_REVIEW_MARK_ACCE_KNOWN,
-            serde_json::json!({}),
             |player, _| player.story_review_mark_acce_known_response(),
         )
     }
 
     /// 模块 #10：/storyreview/readStory（先写 WAL，再累加 rc / 事件驱动补建条目；WAL op=103）。
     fn story_review_read(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.commit_story_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_STORY_REVIEW_READ,
-            serde_json::json!({ "storyId": story_id }),
             |player, package| player.story_review_read_response(now, story_id, package),
         )
     }
 
     /// 模块 #10：/storyreview/unlockStoryByCoin（先写 WAL，再扣碎片解锁；WAL op=104）。
     fn story_review_unlock(&mut self, uid: &str, now: i64, story_id: &str) -> ShardResult {
-        self.commit_story_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_STORY_REVIEW_UNLOCK_BY_COIN,
-            serde_json::json!({ "storyId": story_id }),
             |player, package| player.story_review_unlock_response(now, story_id, package),
         )
     }
 
     /// 模块 #10：/storyreview/rewardGroup（先写 WAL，再发组奖励；WAL op=105）。
     fn story_review_reward_group(&mut self, uid: &str, now: i64, group_id: &str) -> ShardResult {
-        self.commit_story_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_STORY_REVIEW_REWARD_GROUP,
-            serde_json::json!({ "groupId": group_id }),
             |player, package| player.story_review_reward_group_response(now, group_id, package),
         )
     }
@@ -1884,11 +1820,10 @@ impl ShardWorker {
         group_id: &str,
         reward_ids: &[String],
     ) -> ShardResult {
-        self.commit_story_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_STORY_REVIEW_TRAIL_REWARD,
-            serde_json::json!({ "groupId": group_id, "rewardIdList": reward_ids }),
             |player, package| {
                 player.story_review_trail_reward_response(now, group_id, reward_ids, package)
             },
@@ -1910,11 +1845,10 @@ impl ShardWorker {
                 },
             );
         }
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_FINISH_STORY,
-            serde_json::json!({ "storyId": story_id, "storyReviewVersion": 2 }),
             |player, package| player.finish_story_response(now, story_id, package),
         )
     }
@@ -1929,26 +1863,21 @@ impl ShardWorker {
             )?;
             tracing::info!(changed, "syncNormalGacha");
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::sync_normal_gacha_body(part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::sync_normal_gacha_body(part.as_bytes())))
         })
     }
 
     /// 模块 #12：/gacha/cancelNormalGacha（WAL op=111）。
     fn recruit_cancel(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.resources.package.clone();
-        self.commit_gacha_request(uid, now, OP_RECRUIT_CANCEL, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_CANCEL, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
             let tags = {
                 let player = &mut *staged;
                 dtnext_rules::cancel_normal_gacha(
                     &mut player.player,
-                    &package,
+                    package,
                     now,
                     slot_id,
                     seed,
@@ -1956,50 +1885,24 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?
             };
-            let payload = serde_json::to_vec(
-                &serde_json::json!({ "gachaVersion": 3, "slotId": slot_id, "tags": tags }),
-            )
-            .unwrap_or_default();
-            *wal_payload = Some(
-                dtnext_json::from_slice(&payload)?,
-            );
             tracing::info!(slot_id, tags = tags.len(), "cancelNormalGacha");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::cancel_normal_gacha_body(0, part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::cancel_normal_gacha_body(0, part.as_bytes())))
         })
     }
 
     /// 模块 #12：/gacha/buyRecruitSlot（WAL op=112）。
     fn recruit_buy_slot(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.resources.package.clone();
-        self.commit_gacha_request(uid, now, OP_RECRUIT_BUY_SLOT, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_BUY_SLOT, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
-            let tags = {
-                let player = &mut *staged;
-                dtnext_rules::buy_recruit_slot(&mut player.player, &package, slot_id, seed, None)
-                    .map_err(ShardError::from)?
-            };
-            let payload = serde_json::to_vec(
-                &serde_json::json!({ "gachaVersion": 3, "slotId": slot_id, "tags": tags }),
-            )
-            .unwrap_or_default();
-            *wal_payload = Some(
-                dtnext_json::from_slice(&payload)?,
-            );
+            dtnext_rules::buy_recruit_slot(&mut staged.player, package, slot_id, seed, None)?;
             tracing::info!(slot_id, "buyRecruitSlot");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::buy_recruit_slot_body(part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::buy_recruit_slot_body(part.as_bytes())))
         })
     }
 
@@ -2012,17 +1915,15 @@ impl ShardWorker {
         tag_list: &[i64],
         duration: i64,
     ) -> ShardResult {
-        let package = self.resources.package.clone();
-        self.commit_gacha_request(uid, now, OP_RECRUIT_NORMAL, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_NORMAL, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
             let start_record = {
                 let player = &mut *staged;
                 dtnext_rules::normal_gacha(
                     &mut player.player,
-                    &package,
+                    package,
                     now,
                     slot_id,
                     tag_list,
@@ -2032,65 +1933,39 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?
             };
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "gachaVersion": 3,
-                "slotId": slot_id,
-                "tagList": tag_list,
-                "duration": duration,
-                "tags": start_record.tags,
-                "selection": start_record.selection,
-            }))
-            .unwrap_or_default();
-            *wal_payload = Some(
-                dtnext_json::from_slice(&payload)?,
-            );
             tracing::info!(slot_id, duration, tags = start_record.tags.len(), "normalGacha");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::normal_gacha_body(part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::normal_gacha_body(part.as_bytes())))
         })
     }
 
     /// 模块 #12：/gacha/boostNormalGacha（WAL op=114）。
     fn recruit_boost(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        self.commit_gacha_request(uid, now, OP_RECRUIT_BOOST, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_BOOST, |staged, _| {
             {
                 let player = &mut *staged;
                 dtnext_rules::boost_normal_gacha(&mut player.player, now, slot_id)
                     .map_err(ShardError::from)?;
             }
-            let payload =
-                serde_json::to_vec(&serde_json::json!({ "gachaVersion": 3, "slotId": slot_id }))
-                    .unwrap_or_default();
-            *wal_payload = Some(
-                dtnext_json::from_slice(&payload)?,
-            );
             tracing::info!(slot_id, "boostNormalGacha");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::boost_normal_gacha_body(0, part.as_bytes())),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::boost_normal_gacha_body(0, part.as_bytes())))
         })
     }
 
     /// 模块 #12：/gacha/finishNormalGacha（WAL op=115）。
     fn recruit_finish(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.resources.package.clone();
-        self.commit_gacha_request(uid, now, OP_RECRUIT_FINISH, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_FINISH, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
             let outcome = {
                 let player = &mut *staged;
                 dtnext_rules::finish_normal_gacha(
                     &mut player.player,
-                    &package,
+                    package,
                     now,
                     slot_id,
                     seed,
@@ -2098,17 +1973,6 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?
             };
-            let payload = serde_json::to_vec(&serde_json::json!({
-                "gachaVersion": 3,
-                "slotId": slot_id,
-                "charId": outcome.record.char_id,
-                "filterTags": outcome.record.filter_tags,
-                "tags": outcome.record.tags,
-            }))
-            .unwrap_or_default();
-            *wal_payload = Some(
-                dtnext_json::from_slice(&payload)?,
-            );
             tracing::info!(
                 slot_id,
                 char_id = outcome.char_get.char_id,
@@ -2153,15 +2017,12 @@ impl ShardWorker {
             };
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::finish_normal_gacha_body(
-                    0,
-                    &char_get,
-                    &push_message,
-                    part.as_bytes(),
-                )),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::finish_normal_gacha_body(
+                0,
+                &char_get,
+                &push_message,
+                part.as_bytes(),
+            )))
         })
     }
 
@@ -2181,17 +2042,15 @@ impl ShardWorker {
 
     /// 模块 #12：/gacha/refreshTags（WAL op=116）。
     fn recruit_refresh_tags(&mut self, uid: &str, now: i64, slot_id: i64) -> ShardResult {
-        let package = self.resources.package.clone();
-        self.commit_gacha_request(uid, now, OP_RECRUIT_REFRESH_TAGS, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_RECRUIT_REFRESH_TAGS, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理招募请求"))?;
             let seed = rand::random::<u64>();
             let outcome = {
                 let player = &mut *staged;
                 dtnext_rules::recruit::refresh_normal_tags_at(
                     &mut player.player,
-                    &package,
+                    package,
                     slot_id,
                     now,
                     seed,
@@ -2199,11 +2058,6 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?
             };
-            let mut payload = serde_json::to_value(&outcome)
-                .map_err(|error| ShardError::internal(error.to_string()))?;
-            payload["gachaVersion"] = serde_json::json!(3);
-            payload["slotId"] = serde_json::json!(slot_id);
-            *wal_payload = Some(payload);
             let push = outcome.guaranteed_tag().map(|tag| {
                 serde_json::json!([{
                     "path": "recruitOnlyChangeTag",
@@ -2214,13 +2068,10 @@ impl ShardWorker {
             tracing::info!(slot_id, consumed = outcome.stock.is_some(), "refreshTags");
             let player = &mut *staged;
             let part = player.take_delta_part();
-            Ok(ShardReply {
-                bytes: Bytes::from(response::refresh_tags_body(
-                    push.as_deref().map(str::as_bytes),
-                    part.as_bytes(),
-                )),
-                gzip: false,
-            })
+            Ok(ShardReply::plain(response::refresh_tags_body(
+                push.as_deref().map(str::as_bytes),
+                part.as_bytes(),
+            )))
         })
     }
 
@@ -2254,9 +2105,8 @@ impl ShardWorker {
         invite_id: &str,
         operate: i64,
     ) -> ShardResult {
-        self.commit_prepared_request_checked(
+        self.commit_user_request_checked(
             uid, now, OP_INVITE_SWITCH_ACCEPT,
-            serde_json::json!({"inviteType": invite_type, "inviteId": invite_id, "operate": operate}),
             |player, _| {
                 let changed = dtnext_rules::switch_invite_accept(
                     &mut player.player, invite_type, invite_id, operate,
@@ -2269,10 +2119,7 @@ impl ShardWorker {
                     "switchInviteAccept"
                 );
                 let part = player.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::invite_switch_accept_body(0, part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::invite_switch_accept_body(0, part.as_bytes())))
             },
         )
     }
@@ -2284,31 +2131,26 @@ impl ShardWorker {
         trap_domain_id: Option<&str>,
         trap_squad: Option<&[String]>,
     ) -> ShardResult {
-        self.commit_staged_request(uid, |player, package| {
+        self.commit_user_request_checked(uid, now, OP_TEMPLATE_TRAP_SET_SQUAD, |player, package| {
             let outcome = dtnext_rules::template_trap::submit_trap_squad(
                 &mut player.player, package, now, trap_domain_id, trap_squad,
             )?;
             let part = player.take_delta_part();
             let mut response = Vec::new();
-            let echo = if outcome.applied {
+            if outcome.applied {
                 let payload = serde_json::to_vec(&serde_json::json!({
                     "trapDomainId": trap_domain_id.unwrap_or_default(),
                     "trapSquad": trap_squad.unwrap_or_default(),
-                })).map_err(|error| ShardError::internal(error.to_string()))?;
+                }))?;
                 response.extend_from_slice(&payload[..payload.len() - 1]);
-                Some(payload)
             } else {
                 response.extend_from_slice(b"{\"result\":1");
-                None
-            };
+            }
             response.extend_from_slice(b",\"playerDataDelta\":{");
             response.extend_from_slice(part.as_bytes());
             response.extend_from_slice(b"}}");
             tracing::info!(?trap_domain_id, applied = outcome.applied, changed = outcome.changed, "setTrapSquad");
-            Ok((Self::tower_bytes(response)?, echo.filter(|_| outcome.changed)))
-        }, |worker, staged, (reply, _payload)| {
-            worker.append_player_result(uid, now, OP_TEMPLATE_TRAP_SET_SQUAD, staged)?;
-            Ok(reply)
+            Self::tower_bytes(response)
         })
     }
 
@@ -2320,12 +2162,9 @@ impl ShardWorker {
         let changed = dtnext_rules::start_story(&mut staged.player, package.as_deref(), story_id)
             .map_err(ShardError::from)?;
         let part = staged.take_delta_part();
-        let reply = ShardReply {
-            bytes: Bytes::from(response::performance_story_start_story_body(
-                part.as_bytes(),
-            )),
-            gzip: false,
-        };
+        let reply = ShardReply::plain(response::performance_story_start_story_body(
+            part.as_bytes(),
+        ));
         self.append_player_result(uid, now, OP_PERFORMANCE_STORY_START, &mut staged.player)?;
         let player = self.players.get_mut(uid).expect("player was prepared");
         player.player = staged.player;
@@ -2345,7 +2184,7 @@ impl ShardWorker {
             .as_object_mut()
             .ok_or_else(|| ShardError::internal("depot 响应体不是对象"))?;
         map.insert("playerDataDelta".to_string(), delta);
-        serde_json::to_vec(&body).map_err(|err| ShardError::internal(err.to_string()))
+        serde_json::to_vec(&body).map_err(ShardError::from)
     }
 
     /// 取玩家 delta 内层（无脏分区时空增量）。
@@ -2358,10 +2197,7 @@ impl ShardWorker {
     }
 
     fn tower_bytes(bytes: Vec<u8>) -> ShardResult {
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
     /// 可轮转商店在同一候选态上刷新货架并生成列表。
     fn shop_list(
@@ -2423,10 +2259,7 @@ impl ShardWorker {
         let part = player.take_delta_part();
         tracing::info!(count, "shop getGoodPurchaseState");
         let bytes = Self::depot_merged_body(body, &part)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     fn purchase_restrictions(&self, uid: &str) -> impl Iterator<Item = &dtnext_config::PurchaseRestrictions> {
@@ -2457,8 +2290,7 @@ impl ShardWorker {
             gacha.extend(restrictions.gacha.iter());
             shop.extend(restrictions.shop.iter());
         }
-        Self::tower_bytes(serde_json::to_vec(&serde_json::json!({"gacha":gacha,"shop":shop}))
-            .map_err(|err| ShardError::internal(err.to_string()))?)
+        Self::tower_bytes(serde_json::to_vec(&serde_json::json!({"gacha":gacha,"shop":shop}))?)
     }
 
     /// 模块 #19：/shop/decomposePotentialItem|decomposeClassicPotentialItem（潜能道具 → 转换物）。
@@ -2544,7 +2376,7 @@ impl ShardWorker {
                 .map_err(ShardError::from)?;
         let part = player.take_delta_part();
         let body =
-            serde_json::to_vec(&detail).map_err(|err| ShardError::internal(err.to_string()))?;
+            serde_json::to_vec(&detail)?;
         Self::tower_bytes(response::get_pool_detail_body(
             &body,
             group_type.unwrap_or(0),
@@ -2561,18 +2393,15 @@ impl ShardWorker {
         pool_id: &str,
         choose_char: &serde_json::Value,
     ) -> ShardResult {
-        let package = self.resources.package.clone();
         let gacha = self.resources.gacha.clone();
-        self.commit_gacha_request(uid, now, OP_GACHA_CHOOSE_POOL_UP, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_GACHA_CHOOSE_POOL_UP, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
-            let gacha = gacha.clone();
             let applied = {
                 let player = &mut *staged;
                 dtnext_rules::choose_pool_up(
                     gacha.as_deref(),
-                    &package,
+                    package,
                     &mut player.player,
                     pool_id,
                     choose_char,
@@ -2580,16 +2409,6 @@ impl ShardWorker {
                 )
                 .map_err(ShardError::from)?
             };
-            if applied {
-                let payload = serde_json::to_vec(&serde_json::json!({
-                    "poolId": pool_id,
-                    "chooseChar": choose_char,
-                }))
-                .unwrap_or_default();
-                *wal_payload = Some(
-                    dtnext_json::from_slice(&payload)?,
-                );
-            }
             tracing::info!(pool = pool_id, applied, "choosePoolUp");
             let player = &mut *staged;
             let part = player.take_delta_part();
@@ -2603,18 +2422,15 @@ impl ShardWorker {
     /// 模块 #21：/gacha/getFreeChar（限定池 300 抽赠送；WAL op=185）。
     fn gacha_free_char(&mut self, uid: &str, now: i64, pool_id: &str) -> ShardResult {
         self.require_purchase_allowed(uid, pool_id, true)?;
-        let package = self.resources.package.clone();
         let gacha = self.resources.gacha.clone();
-        self.commit_gacha_request(uid, now, OP_GACHA_FREE_CHAR, |staged, wal_payload| {
+        self.commit_user_request_checked(uid, now, OP_GACHA_FREE_CHAR, |staged, package| {
             let package = package
-                .clone()
                 .ok_or_else(|| ShardError::internal("内容包未加载，无法处理寻访请求"))?;
-            let gacha = gacha.clone();
             let outcome = {
                 let player = &mut *staged;
                 dtnext_rules::gacha::claim_free_char_v4(
                     &mut player.player,
-                    &package,
+                    package,
                     gacha.as_deref(),
                     now,
                     pool_id,
@@ -2627,20 +2443,10 @@ impl ShardWorker {
                     let char_get = Self::char_get_json(get);
                     serde_json::to_vec(&serde_json::json!([{
                         "type": "CHAR", "id": get.char_id, "count": 1, "charGet": char_get,
-                    }]))
-                    .map_err(|error| ShardError::internal(error.to_string()))?
+                    }]))?
                 }
                 None => b"[]".to_vec(),
             };
-            if outcome.is_some() {
-                let payload = serde_json::to_vec(
-                    &serde_json::json!({ "poolId": pool_id, "gachaVersion": 4 }),
-                )
-                .unwrap_or_default();
-                *wal_payload = Some(
-                    dtnext_json::from_slice(&payload)?,
-                );
-            }
             tracing::info!(pool = pool_id, claimed = outcome.is_some(), "getFreeChar");
             let player = &mut *staged;
             let part = player.take_delta_part();
@@ -2664,8 +2470,7 @@ impl ShardWorker {
         let outcome = tables
             .get_good_list(shop_id, now)
             .map_err(ShardError::from)?;
-        let data = serde_json::to_vec(&outcome.data)
-            .map_err(|err| ShardError::internal(err.to_string()))?;
+        let data = serde_json::to_vec(&outcome.data)?;
         let player = self.player_mut(uid).map_err(anyhow_to_shard)?;
         let part = player.take_delta_part();
         Self::tower_bytes(response::template_shop_get_good_list_body(
@@ -2810,10 +2615,7 @@ impl ShardWorker {
     fn depot_plain_body(body: serde_json::Value) -> ShardResult {
         let bytes =
             serde_json::to_vec(&body)?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     /// 在独立状态上完成规则和响应编码；成功发生变更后才记 WAL、提交。
@@ -2841,10 +2643,7 @@ impl ShardWorker {
             let player = self.players.get_mut(uid).expect("player was prepared");
             player.publish_state(staged.player);
         }
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        Ok(ShardReply::plain(bytes))
     }
 
     fn depot_voucher_gacha(
@@ -3040,7 +2839,7 @@ impl ShardWorker {
     /// 奖励列表序列化（响应里的 items 字段）。
     fn granted_items_json(items: &[dtnext_rules::GrantedItem]) -> Result<Vec<u8>, ShardError> {
         let values: Vec<serde_json::Value> = items.iter().map(|item| item.to_json()).collect();
-        serde_json::to_vec(&values).map_err(|err| ShardError::internal(err.to_string()))
+        serde_json::to_vec(&values).map_err(ShardError::from)
     }
     fn retro_pass_reward(
         &mut self,
@@ -3066,20 +2865,16 @@ impl ShardWorker {
                 .map_err(ShardError::from)?;
                 let items = PlayerWorker::granted_items_json(&items)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::retro_pass_reward_body(&items, part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::retro_pass_reward_body(&items, part.as_bytes())))
             },
         )
     }
 
     fn retro_unlock_block(&mut self, uid: &str, now: i64, retro_id: &str) -> ShardResult {
-        self.commit_prepared_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_RETRO_UNLOCK_BLOCK,
-            serde_json::json!({ "retroId": retro_id, "retroVersion": 2 }),
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
@@ -3094,10 +2889,7 @@ impl ShardWorker {
                 );
                 let result = if outcome.unlocked { 0 } else { 1 };
                 let part = player.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::retro_unlock_block_body(result, part.as_bytes())),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::retro_unlock_block_body(result, part.as_bytes())))
             },
         )
     }
@@ -3109,11 +2901,10 @@ impl ShardWorker {
         retro_id: &str,
         reward_id: &str,
     ) -> ShardResult {
-        self.commit_prepared_request(
+        self.commit_user_request_checked(
             uid,
             now,
             OP_RETRO_TRAIL_REWARD,
-            serde_json::json!({ "retroId": retro_id, "rewardId": reward_id, "retroVersion": 2 }),
             |player, package| {
                 let package = package
                     .ok_or_else(|| ShardError::internal("内容包未加载，无法处理回溯请求"))?;
@@ -3130,18 +2921,14 @@ impl ShardWorker {
                     items = outcome.items.len(),
                     "getRetroTrailReward"
                 );
-                let items = serde_json::to_vec(&outcome.items)
-                    .map_err(|err| ShardError::internal(err.to_string()))?;
+                let items = serde_json::to_vec(&outcome.items)?;
                 let push = activities::push::append_encoded(None, outcome.push_messages)?;
                 let part = player.take_delta_part();
-                Ok(ShardReply {
-                    bytes: Bytes::from(response::retro_trail_reward_body(
-                        &items,
-                        push.as_deref(),
-                        part.as_bytes(),
-                    )),
-                    gzip: false,
-                })
+                Ok(ShardReply::plain(response::retro_trail_reward_body(
+                    &items,
+                    push.as_deref(),
+                    part.as_bytes(),
+                )))
             },
         )
     }
@@ -3156,7 +2943,6 @@ impl ShardWorker {
             uid,
             now,
             OP_CAMPAIGN_BREAK_REWARD,
-            serde_json::json!({ "stageId": stage_id, "indexList": index_list, "campaignVersion": 2 }),
             "内容包未加载，无法处理剿灭奖励请求",
             |player, package| {
                 let outcome = dtnext_rules::break_reward(
@@ -3179,7 +2965,6 @@ impl ShardWorker {
             uid,
             now,
             OP_CAMPAIGN_EX_MISSION_REWARD,
-            serde_json::json!({ "missionId": mission_id, "campaignVersion": 2 }),
             "内容包未加载，无法处理剿灭委托请求",
             |player, package| {
                 let fee_add = dtnext_rules::ex_mission_reward(&mut player.player, package, now, mission_id)?;
@@ -3202,9 +2987,6 @@ impl ShardWorker {
             uid,
             now,
             OP_CAMPAIGN_BATTLE_SWEEP,
-            serde_json::json!({
-                "stageId": stage_id, "itemId": item_id, "instId": inst_id, "campaignVersion": 2,
-            }),
             "内容包未加载，无法处理剿灭扫荡请求",
             |player, package| {
                 let outcome = dtnext_rules::battle_sweep(
@@ -3279,9 +3061,8 @@ impl ShardWorker {
         let player = &mut self.player_mut(uid).map_err(anyhow_to_shard)?.player;
         let excluded = dtnext_rules::quest::squad_operator_ids(player, squad_id)?;
         let last_battle = player.get(&["dnExt", "socialAssistLastBattle"]);
-        let bytes = serde_json::to_vec(&(excluded, last_battle))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply { bytes: Bytes::from(bytes), gzip: false })
+        let bytes = serde_json::to_vec(&(excluded, last_battle))?;
+        Ok(ShardReply::plain(bytes))
     }
 
     /// 模块 #8：/quest/getAssistList 的职业查询（只读；缺内容包时逐项 null）。
@@ -3301,12 +3082,8 @@ impl ShardWorker {
             .and_then(|root| root.i64("MaxSquadAssistDisplayNum"))
             .and_then(|limit| usize::try_from(limit).ok())
             .unwrap_or(0);
-        let bytes = serde_json::to_vec(&(professions, display_limit))
-            .map_err(|err| ShardError::internal(err.to_string()))?;
-        Ok(ShardReply {
-            bytes: Bytes::from(bytes),
-            gzip: false,
-        })
+        let bytes = serde_json::to_vec(&(professions, display_limit))?;
+        Ok(ShardReply::plain(bytes))
     }
     /// 模块 #5：/charBuild/lockChar（校验空操作，不写 WAL）。
     fn lock_char(&mut self, uid: &str, char_inst_ids: &[i64]) -> ShardResult {
@@ -3786,10 +3563,7 @@ fn tower_plain_body(applied: bool, part: &str) -> ShardResult {
     }
     bytes.extend_from_slice(part.as_bytes());
     bytes.extend_from_slice(b"}}");
-    Ok(ShardReply {
-        bytes: Bytes::from(bytes),
-        gzip: false,
-    })
+    Ok(ShardReply::plain(bytes))
 }
 
 fn random_battle_id() -> String {

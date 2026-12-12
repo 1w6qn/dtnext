@@ -1,3 +1,4 @@
+use serde_json::to_vec as encode;
 use dtnext_rules::{RuleError, enemy_duel};
 use serde_json::{Value, json};
 
@@ -73,9 +74,6 @@ fn required_string<'a>(args: &'a Value, name: &str) -> Result<&'a str, ShardErro
         .ok_or_else(|| RuleError::bad_request(format!("缺少争锋频道参数 {name}")).into())
 }
 
-fn encode(value: &Value) -> Result<Vec<u8>, ShardError> {
-    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
-}
 
 fn reply_with_delta(player: &mut PlayerWorker, mut result: Value) -> Result<Vec<u8>, ShardError> {
     let fields = result
@@ -85,5 +83,5 @@ fn reply_with_delta(player: &mut PlayerWorker, mut result: Value) -> Result<Vec<
     fields.insert("playerDataDelta".into(), delta);
     let push = dtnext_rules::system_push::take_activity(&mut player.player, |path| path == "enemyDuelUnlockMode")?;
     crate::activities::push::merge(&mut result, push)?;
-    encode(&result)
+    encode(&result).map_err(ShardError::from)
 }

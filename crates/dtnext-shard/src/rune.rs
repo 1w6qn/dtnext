@@ -1,4 +1,5 @@
 //! 初代危机合约的分片提交。
+use serde_json::to_vec as encode;
 use crate::player_ops::activity::Act5D1Action;
 use super::*;
 use dtnext_rules::mission::ActivityClaim;
@@ -183,8 +184,4 @@ impl ShardWorker {
             Ok(reply)
         })
     }
-}
-
-fn encode(value: &impl serde::Serialize) -> Result<Vec<u8>, ShardError> {
-    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
 }
