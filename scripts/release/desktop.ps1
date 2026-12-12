@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Directory)
+param([Parameter(Mandatory)][string]$Directory, [switch]$ManagementOnly)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'archive.ps1')
@@ -10,8 +10,10 @@ if ($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Could 
 $label = Get-ReleaseLabel $commit
 $components = [Collections.Generic.List[object]]::new()
 $sources = [ordered]@{}
+$core = if ($ManagementOnly) { 'windows-x64-service' } else { 'windows-x64-core' }
+$bundle = if ($ManagementOnly) { 'windows-x64-management' } else { 'windows-x64-desktop' }
 $manifest = [ordered]@{
-    schema=1; release=$label; commit=$commit; dirty=$false; platform='windows-x64-desktop'
+    schema=1; release=$label; commit=$commit; dirty=$false; platform=$bundle
     builtAt=[DateTimeOffset]::UtcNow.ToString('o'); sources=$sources; components=$components
 }
 
@@ -24,7 +26,7 @@ function Copy-PackageFile($Zip, [string]$Path, [string]$Destination) {
 
 Write-ReleasePackage $manifest {
     param($stage)
-    foreach ($platform in @('windows-x64-core','windows-x64-gpui')) {
+    foreach ($platform in @($core,'windows-x64-gpui')) {
         $part = Read-ReleasePackage $Directory $platform $label $commit
         $sources[$platform] = [ordered]@{ sha256=$part.Sha256; rustc=$part.Manifest.rustc }
         $zip = [IO.Compression.ZipFile]::OpenRead($part.Archive)
@@ -57,18 +59,24 @@ Write-ReleasePackage $manifest {
         'tools/dtnext-gpui/vendor/proc-macro-error2/DTNEXT-PATCH.md'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-APACHE'
         'tools/dtnext-gpui/vendor/proc-macro-error2/LICENSE-MIT'
-        'scripts/start-client.ps1', 'scripts/start-history.ps1'
-        'scripts/lib/ClientLaunch.psm1', 'scripts/lib/ClientRuntimeAudit.psm1', 'scripts/lib/tool-catalog.ps1'
-        'scripts/lib/desktop/bridge-cli.ps1', 'scripts/lib/desktop/client.ps1', 'scripts/lib/desktop/content-package.ps1'
-        'scripts/lib/desktop/management.ps1', 'scripts/lib/desktop/plugin-settings.ps1', 'scripts/lib/desktop/runtime-checks.ps1'
-        'scripts/gpui/bridge-resolve.ps1', 'scripts/gpui/client-action.ps1', 'scripts/gpui/client-inspect.ps1'
-        'scripts/gpui/client-live.ps1', 'scripts/gpui/client-plugins.ps1', 'scripts/gpui/client-remote.ps1'
-        'scripts/gpui/friends.ps1', 'scripts/gpui/manage-query.ps1', 'scripts/gpui/official-import.ps1'
+        'scripts/lib/tool-catalog.ps1', 'scripts/lib/desktop/management.ps1', 'scripts/lib/desktop/runtime-checks.ps1'
+        'scripts/gpui/manage-query.ps1'
         'scripts/gpui/profile-copy.ps1', 'scripts/gpui/save-action.ps1', 'scripts/gpui/save-base-room.ps1'
         'scripts/gpui/save-overview.ps1', 'scripts/gpui/save-replay.ps1', 'scripts/gpui/save-squad.ps1'
         'scripts/gpui/save-stronghold.ps1', 'scripts/gpui/server-discover.ps1', 'scripts/gpui/tool-versions.ps1'
         'scripts/release/desktop/start-gui.vbs', 'scripts/release/desktop/README.txt'
     )
+    if (-not $ManagementOnly) {
+        $files += @(
+            'scripts/start-client.ps1', 'scripts/start-history.ps1'
+            'scripts/lib/ClientLaunch.psm1', 'scripts/lib/ClientRuntimeAudit.psm1'
+            'scripts/lib/desktop/bridge-cli.ps1', 'scripts/lib/desktop/client.ps1', 'scripts/lib/desktop/content-package.ps1'
+            'scripts/lib/desktop/plugin-settings.ps1'
+            'scripts/gpui/bridge-resolve.ps1', 'scripts/gpui/client-action.ps1', 'scripts/gpui/client-inspect.ps1'
+            'scripts/gpui/client-live.ps1', 'scripts/gpui/client-plugins.ps1', 'scripts/gpui/client-remote.ps1'
+            'scripts/gpui/friends.ps1', 'scripts/gpui/official-import.ps1'
+        )
+    }
     $runtime = Join-Path $stage 'runtime.zip'
     git -C $repo archive --format=zip --output=$runtime $commit -- @files
     if ($LASTEXITCODE -ne 0) { throw 'Failed to collect desktop runtime files.' }

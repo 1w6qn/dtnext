@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('windows-x64-core','windows-x64-gpui','linux-x64')][string]$Platform,
+    [Parameter(Mandatory)][ValidateSet('windows-x64-core','windows-x64-service','windows-x64-gpui','linux-x64')][string]$Platform,
     [Parameter(Mandatory)][ValidatePattern('^(git-[a-f0-9]{12}|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$')][string]$Label,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{40}$')][string]$Commit,
     [Parameter(Mandatory)][ValidatePattern('^rustc [0-9]+\.[0-9]+\.[0-9]+.*$')][string]$Rustc,
@@ -14,10 +14,10 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if ($IsWindows -and $repo -notmatch '^[D-Zd-z]:[\\/]') { throw 'Windows 发布打包需要非 C 盘工作区。' }
 $matrix = @(& (Join-Path $PSScriptRoot 'components.ps1') $Platform)
-$targetRoot = Join-Path $repo "target/release-ci/$Platform/$Target/$Profile"
+. (Join-Path $PSScriptRoot 'archive.ps1')
+$targetRoot = Join-Path (Get-ReleaseBuildDirectory $repo $Platform) "$Target/$Profile"
 $expectedIds = @($matrix | ForEach-Object Id)
 if ($Artifacts.Count -ne $expectedIds.Count) { throw 'Missing or extra package components.' }
-. (Join-Path $PSScriptRoot 'archive.ps1')
 $components = [Collections.Generic.List[object]]::new()
 $builtAt = [DateTimeOffset]::UtcNow.ToString('o',[Globalization.CultureInfo]::InvariantCulture)
 $manifest = [ordered]@{

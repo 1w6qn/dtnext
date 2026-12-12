@@ -1,5 +1,11 @@
 #requires -Version 7.0
 
+function Get-ReleaseBuildDirectory([string]$Repo, [string]$Platform) {
+    # 管理版与完整 Core 使用相同的目标、编译参数和构建缓存，制品清单各自独立。
+    $build = if ($Platform -ceq 'windows-x64-service') { 'windows-x64-core' } else { $Platform }
+    Join-Path $Repo "target/release-ci/$build"
+}
+
 function Get-ReleaseLabel([string]$Commit) {
     if ($env:GITHUB_ACTIONS -ceq 'true' -and $env:GITHUB_REF_TYPE -ceq 'tag') {
         if ($env:GITHUB_REF_NAME -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
