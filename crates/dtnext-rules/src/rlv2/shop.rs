@@ -1341,18 +1341,10 @@ fn apply_shop_action(
     recycle: &[String],
     leave: bool,
 ) -> Result<(bool, Vec<Value>), RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
     let pending = player
         .get("pending")
         .and_then(Value::as_array)
@@ -1770,24 +1762,12 @@ pub fn refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
 }
 
 fn apply_refresh_shop(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
+    let mut pending = common::pending_events(&player);
     if pending_has_battle(&pending) {
         return Ok(false);
     }
@@ -2020,9 +2000,7 @@ pub fn shop_battle_start(
     now: i64,
 ) -> Result<bool, RuleError> {
     let _ = pkg;
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(false);
     };
@@ -2032,11 +2010,7 @@ pub fn shop_battle_start(
     if player.get("state").and_then(Value::as_str) != Some("PENDING") {
         return Ok(false);
     }
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     if pending_has_battle(&pending) || pending_has_copper(&pending) {
         return Ok(false);
     }

@@ -76,15 +76,9 @@ fn item_id_by_name(detail: &Record<'_>, name: &str) -> Option<String> {
 
 /// `/rlv2/bankPut`：每次投入 1 源石锭，累计历史投资并按 BankRewards 解锁。
 pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
     let mode = current
         .get("game")
         .and_then(|game| game.get("mode"))
@@ -96,14 +90,8 @@ pub fn bank_put(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<bool
     {
         return Ok(false);
     }
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut player = common::player_from_current(&current)?;
+    let mut pending = common::pending_events(&player);
     if pending_has_battle(&pending) {
         return Ok(false);
     }
@@ -300,15 +288,9 @@ pub fn bank_withdraw(
     pkg: &Package,
     count: Option<i64>,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
     let mode = current
         .get("game")
         .and_then(|game| game.get("mode"))
@@ -321,14 +303,8 @@ pub fn bank_withdraw(
     {
         return Ok(false);
     }
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut player = common::player_from_current(&current)?;
+    let mut pending = common::pending_events(&player);
     if pending_has_battle(&pending) {
         return Ok(false);
     }
@@ -511,18 +487,10 @@ pub fn confirm_trader_return(
     pkg: &Package,
     now: i64,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
     let inventory_before = current.get("inventory").cloned();
     let troop_before = current.get("troop").cloned();
     let buff_before = current.get("buff").cloned();

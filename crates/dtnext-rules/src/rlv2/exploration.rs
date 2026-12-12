@@ -12,26 +12,18 @@ use super::*;
 ///
 /// 地图 seed 由 (now, theme, modeGrade) 的 FNV-1a 派生：实时与 WAL 重放（record.ts 作 now）复算一致。
 pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<Vec<Value>, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::finish_event(state, pkg, now);
     }
     if theme == "rogue_1" && super::phantom_opening::finish_initial_event(state, pkg, now)? {
         return Ok(Vec::new());
     }
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut player = common::require_player(state)?;
     if player.get("state").and_then(Value::as_str) != Some("INIT") {
         return Err(RuleError::bad_request("集成战略对局已进入地图"));
     }
-    let pending: Vec<Value> = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let pending: Vec<Value> = common::pending_events(&player);
     if theme == "rogue_3" {
         let current = state.get(&["rlv2", "current"]).unwrap_or_default();
         if let Some(pushes) = super::sami_modes::finish_opening(state, pkg, now, current)? {
@@ -197,23 +189,9 @@ pub fn finish_event(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<
 /// `player`/`record`/`map`；状态从 `PENDING` + `pending=[PREDICT]` 变为 `WAIT_MOVE` + `pending=[]`，
 /// 其余 player 字段不变。本实现只写 `current.player`（record/map 与进层时相同，属上下文节）。
 pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    // 真实档无对局时 current.player.state == "NONE"（其余 player 字段是默认值），
-    // 因此「有没有对局」只能看 state，不能只看 current.player 是否存在。
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut player = common::require_player(state)?;
+    common::ensure_active(&player)?;
+    let mut pending = common::pending_events(&player);
     let Some(pos) = pending
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("PREDICT"))
@@ -232,16 +210,8 @@ pub fn confirm_predict(state: &mut PlayerState) -> Result<(), RuleError> {
 /// 官方抓包（2025-01-20T09-51-25-506Z）请求为空，响应只写 current.player：
 /// `chgEnding=true → false`、`state=WAIT_MOVE`，pending/cursor/trace 均不变。
 pub fn read_ending_change(state: &mut PlayerState) -> Result<bool, RuleError> {
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
+    let mut player = common::require_player(state)?;
+    common::ensure_active(&player)?;
     if player["chgEnding"].as_bool() != Some(true) {
         return Ok(false);
     }
@@ -267,19 +237,9 @@ pub fn confirm_zone_reward(state: &mut PlayerState, item_type: &str) -> Result<b
     if item_type.is_empty() {
         return Err(RuleError::bad_request("区域奖励类型不能为空"));
     }
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
+    let theme = common::require_theme(state)?;
+    let player = common::require_player(state)?;
+    common::ensure_active(&player)?;
 
     let reward_path = ["rlv2", "current", "player", "zoneReward", item_type];
     if theme == super::sarkaz_mechanics::THEME {
@@ -326,9 +286,7 @@ pub fn reroll_node(
     now: i64,
     node_index: &str,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     if theme == "rogue_5" && !node_index.is_empty() {
         return super::jiyuan_copper::reroll_node(state, pkg, node_index);
     }
@@ -553,13 +511,9 @@ pub(super) fn move_to_event(
     now: i64,
     to: &Value,
 ) -> Result<(), RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut current = common::require_current(state)?;
     {
         let Some(player) = current.get("player") else {
             return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
@@ -595,9 +549,7 @@ pub(super) fn move_to_event(
     ) else {
         return Err(RuleError::bad_request("目标坐标不完整"));
     };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let detail = common::theme_detail(pkg, &theme)?;
     let zone_key = zone.to_string();
     let nodes = current
         .get("map")

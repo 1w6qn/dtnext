@@ -788,31 +788,13 @@ pub fn choose_battle_reward(
     index: i64,
     sub: i64,
 ) -> Result<(bool, Vec<Value>), RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
+    let mut player = common::player_from_current(&current)?;
+    common::ensure_active(&player)?;
+    let mut pending = common::pending_events(&player);
     let Some(pos) = pending
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))
@@ -977,30 +959,12 @@ fn finish_battle_reward_inner(
     pkg: &Package,
     now: i64,
 ) -> Result<Vec<Value>, RuleError> {
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut player) = current.get("player").cloned() else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let idle = matches!(
-        player.get("state").and_then(Value::as_str),
-        None | Some("") | Some("NONE")
-    );
-    if idle {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    }
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut current = common::require_current(state)?;
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut player = common::player_from_current(&current)?;
+    common::ensure_active(&player)?;
+    let mut pending = common::pending_events(&player);
     let Some(pos) = pending
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE_REWARD"))

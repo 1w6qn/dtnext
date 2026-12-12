@@ -421,9 +421,7 @@ fn choose_initial_recruit_set_inner(
     now: i64,
     select: &str,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
     let Some(game_mode) = state
         .get(&["rlv2", "current", "game", "mode"])
@@ -431,14 +429,8 @@ fn choose_initial_recruit_set_inner(
     else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut player = common::require_player(state)?;
+    let pending = common::pending_events(&player);
     let is_blackstream = theme == "rogue_6";
     let is_monthly = game_mode == "MONTH_TEAM";
     let Some(first) = pending.first() else {
@@ -475,9 +467,7 @@ fn choose_initial_recruit_set_inner(
     if !tickets_empty {
         return Ok(false);
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let detail = common::theme_detail(pkg, &theme)?;
     let current = state.get(&["rlv2", "current"]).unwrap_or(Value::Null);
     let mut picked = if theme == "rogue_5" && is_monthly {
         super::jiyuan_progress::monthly_tickets(&theme, select, now, pool_config.as_ref())
@@ -606,11 +596,7 @@ fn ensure_recruit_pending(
         return Ok(false);
     }
     let event_index = next_event_index(state)?;
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     pending.insert(
         0,
         json!({
@@ -1148,9 +1134,7 @@ pub fn get_ticket_assist_list(
     profession: &str,
     profiles: &[Value],
 ) -> Result<(), RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let Some(ticket_id) = state
         .get(&[
             "rlv2",
@@ -1164,9 +1148,7 @@ pub fn get_ticket_assist_list(
     else {
         return Ok(());
     };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let detail = common::theme_detail(pkg, &theme)?;
     let Some(info) = recruit_ticket_info(&detail, &ticket_id) else {
         return Ok(());
     };
@@ -1551,15 +1533,9 @@ fn recruit_assist_char_inner(
     assist_uid: &str,
     assist_char_id: &str,
 ) -> Result<RecruitOutcome, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
+    let mut current = common::require_current(state)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
@@ -1753,11 +1729,7 @@ fn recruit_assist_char_inner(
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
 
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     pending.retain(|event| {
         let is_recruit = event.get("type").and_then(Value::as_str) == Some("RECRUIT");
         let same_ticket = event
@@ -1852,12 +1824,8 @@ fn stash_recruit_ticket_inner(
     pkg: &Package,
     ticket_index: &str,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(false);
     };
@@ -1907,11 +1875,7 @@ fn stash_recruit_ticket_inner(
     inventory["recruit"] = Value::Object(recruit);
     current["inventory"] = inventory;
     let mut player = current.get("player").cloned().unwrap_or_else(|| json!({}));
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     pending.retain(|event| {
         event.get("type").and_then(Value::as_str) != Some("RECRUIT")
             || event
@@ -1952,12 +1916,8 @@ fn use_stashed_ticket_inner(
     now: i64,
     id: &str,
 ) -> Result<bool, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let theme = common::require_theme(state)?;
+    let detail = common::theme_detail(pkg, &theme)?;
     let Some(mut current) = state.get(&["rlv2", "current"]) else {
         return Ok(false);
     };
@@ -2474,9 +2434,7 @@ fn active_recruit_ticket_inner(
     now: i64,
     id: &str,
 ) -> Result<bool, RuleError> {
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut current = common::require_current(state)?;
     let changed = activate_recruit_ticket_in_current(state, pkg, now, id, &mut current)?;
     if changed {
         state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
@@ -2499,9 +2457,7 @@ fn activate_recruit_ticket_in_current(
     else {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let detail = common::theme_detail(pkg, &theme)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(false);
     };
@@ -2986,9 +2942,7 @@ fn recruit_char_inner(
     if current_theme(state).is_none() {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut current = common::require_current(state)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(RecruitOutcome::empty());
     };
@@ -3232,11 +3186,7 @@ fn recruit_char_inner(
     if current["module"] != module_before {
         state.set_value(&["rlv2", "current", "module"], current["module"].clone())?;
     }
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     pending.retain(|event| {
         let is_recruit = event.get("type").and_then(Value::as_str) == Some("RECRUIT");
         let same_ticket = event
@@ -3301,9 +3251,7 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
     if current_theme(state).is_none() {
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     }
-    let Some(mut current) = state.get(&["rlv2", "current"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut current = common::require_current(state)?;
     let Some(mut inventory) = current.get("inventory").cloned() else {
         return Ok(false);
     };

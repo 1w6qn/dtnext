@@ -467,21 +467,13 @@ pub fn choose_initial_relic(
     now: i64,
     select: &str,
 ) -> Result<(), RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     if theme == "rogue_6" {
         return super::blackstream_opening::choose_band(state, pkg, now, select);
     }
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut player = common::require_player(state)?;
+    let pending = common::pending_events(&player);
     let Some(event_index) = pending
         .iter()
         .position(|e| e.get("type").and_then(Value::as_str) == Some("GAME_INIT_RELIC"))
@@ -677,11 +669,7 @@ pub fn choose_initial_explore_tool(
     let Some(mut player) = current.get("player").cloned() else {
         return Ok(false);
     };
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     let Some(position) = pending.iter().position(|event| {
         event.get("type").and_then(Value::as_str) == Some("GAME_INIT_EXPLORE_TOOL")
     }) else {

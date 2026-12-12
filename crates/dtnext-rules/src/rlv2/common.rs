@@ -1,3 +1,4 @@
+use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
@@ -5,9 +6,45 @@ use crate::RuleError;
 
 pub(super) fn current_theme(state: &mut PlayerState) -> Option<String> {
     state
-        .get(&["rlv2", "current", "game", "theme"])
-        .and_then(|value| value.as_str().map(str::to_string))
+        .get_str(&["rlv2", "current", "game", "theme"])
         .filter(|theme| !theme.is_empty())
+}
+
+fn no_run() -> RuleError {
+    RuleError::bad_request("当前没有进行中的集成战略对局")
+}
+
+pub(super) fn require_theme(state: &mut PlayerState) -> Result<String, RuleError> {
+    current_theme(state).ok_or_else(no_run)
+}
+
+pub(super) fn theme_detail<'a>(pkg: &'a Package, theme: &str) -> Result<Record<'a>, RuleError> {
+    pkg.record(super::RLV2_TABLE, super::RLV2_DETAILS, theme)
+        .ok_or_else(|| RuleError::bad_request(format!("未知集成战略主题：{theme}")))
+}
+
+pub(super) fn require_current(state: &mut PlayerState) -> Result<Value, RuleError> {
+    state.get(&["rlv2", "current"]).ok_or_else(no_run)
+}
+
+pub(super) fn require_player(state: &mut PlayerState) -> Result<Value, RuleError> {
+    state.get(&["rlv2", "current", "player"]).ok_or_else(no_run)
+}
+
+pub(super) fn player_from_current(current: &Value) -> Result<Value, RuleError> {
+    current.get("player").cloned().ok_or_else(no_run)
+}
+
+// 无对局的存档仍可含默认 player。仅在入口要求非空闲时校验，保留各阶段自己的状态错误。
+pub(super) fn ensure_active(player: &Value) -> Result<(), RuleError> {
+    match player.get("state").and_then(Value::as_str) {
+        None | Some("") | Some("NONE") => Err(no_run()),
+        Some(_) => Ok(()),
+    }
+}
+
+pub(super) fn pending_events(player: &Value) -> Vec<Value> {
+    player.get("pending").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 pub(super) fn pending_event(event_type: &str, step: i64, content: Value) -> Value {

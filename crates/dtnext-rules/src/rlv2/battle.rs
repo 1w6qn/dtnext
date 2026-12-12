@@ -102,21 +102,13 @@ pub(super) fn start_battle_at_node(
     now: i64,
     to: &Value,
 ) -> Result<String, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     let pool_config = active_pool_config(state, &theme)?;
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut player = common::require_player(state)?;
     if player.get("state").and_then(Value::as_str) != Some("WAIT_MOVE") {
         return Err(RuleError::bad_request("当前不处于可移动状态"));
     }
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let pending = common::pending_events(&player);
     if !pending.is_empty() {
         return Err(RuleError::bad_request("当前还有未处理的事件"));
     }
@@ -192,9 +184,7 @@ pub(super) fn start_battle_at_node(
     if !is_battle {
         return Err(RuleError::bad_request("目标节点不是战斗节点"));
     }
-    let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, &theme) else {
-        return Err(RuleError::bad_request(format!("未知集成战略主题：{theme}")));
-    };
+    let detail = common::theme_detail(pkg, &theme)?;
     let stage_zone = if map
         .pointer(&format!("/zones/{zone_key}/type"))
         .and_then(Value::as_str)
@@ -481,26 +471,18 @@ fn start_queued_battle_inner(
     stage_id: &str,
     squad: &Value,
 ) -> Result<String, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
     if theme == "rogue_6" && super::blackstream_mechanics::hunt_waiting(state) {
         let battle_id = super::blackstream_mechanics::start_hunt(state, now, stage_id, None)?;
         super::mercenary::record_squad(state, squad)?;
         super::blackstream_battle::prepare(state, pkg, squad)?;
         return Ok(battle_id);
     }
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let mut player = common::require_player(state)?;
     if player.get("state").and_then(Value::as_str) != Some("PENDING") {
         return Err(RuleError::bad_request("当前没有待启动的战斗事件"));
     }
-    let mut pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut pending = common::pending_events(&player);
     let Some(event_index) = pending
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE"))
@@ -928,20 +910,12 @@ fn battle_finish_inner(
     now: i64,
     outcome: &BattleOutcome,
 ) -> Result<BattleFinishOutcome, RuleError> {
-    let Some(theme) = current_theme(state) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
-    let Some(mut player) = state.get(&["rlv2", "current", "player"]) else {
-        return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
-    };
+    let theme = common::require_theme(state)?;
+    let mut player = common::require_player(state)?;
     if player.get("state").and_then(Value::as_str) != Some("PENDING") {
         return Err(RuleError::bad_request("当前没有进行中的集成战略战斗"));
     }
-    let pending = player
-        .get("pending")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let pending = common::pending_events(&player);
     let Some(position) = pending
         .iter()
         .position(|event| event.get("type").and_then(Value::as_str) == Some("BATTLE"))
