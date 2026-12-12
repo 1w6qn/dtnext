@@ -745,12 +745,51 @@ fn complete_rewardless_group(
     Ok(state.set_i64(&["mission", "missionGroups", group_id], 1)?)
 }
 
+#[derive(Default)]
+struct GroupRefreshIndex {
+    rewardless: Vec<RewardlessGroup>,
+    main_ids: Vec<String>,
+    main_roots: Vec<(String, GroupDef)>,
+}
+
+struct RewardlessGroup {
+    id: String,
+    members: Vec<(String, String)>,
+}
+
+fn group_refresh_index(pkg: &Package) -> Arc<GroupRefreshIndex> {
+    pkg.cached_projection(|| {
+        let mut index = GroupRefreshIndex::default();
+        for id in pkg.keys(MISSION_TABLE, "MissionGroups").unwrap_or_default() {
+            let Some(group) = load_group(pkg, &id) else { continue };
+            if group.rewards.is_empty() && !group.mission_ids.is_empty() {
+                // 成员缺少定义时，整组都不能自动完成。
+                let members = group.mission_ids.iter()
+                    .map(|task| meta_of(pkg, task).map(|meta| (meta.ty, task.clone())))
+                    .collect::<Option<Vec<_>>>();
+                if let Some(members) = members {
+                    index.rewardless.push(RewardlessGroup { id: id.clone(), members });
+                }
+            }
+            if group.ty == "MAIN" {
+                index.main_ids.push(id.clone());
+                if group.pre_mission_group.is_empty() {
+                    index.main_roots.push((id, group));
+                }
+            }
+        }
+        index
+    })
+}
+
 /// 导入旧档可能已有全部领取状态，却缺少无奖励组完成标记。只补标记，不补发奖励。
 fn repair_completed_groups(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleError> {
     let mut touched = 0;
-    for id in pkg.keys(MISSION_TABLE, "MissionGroups").unwrap_or_default() {
-        if state.get_i64(&["mission", "missionGroups", &id]) != Some(1)
-            && complete_rewardless_group(state, pkg, &id)?
+    for group in &group_refresh_index(pkg).rewardless {
+        let path = ["mission", "missionGroups", &group.id];
+        if state.get_i64(&path) != Some(1)
+            && group.members.iter().all(|(ty, id)| state_of(state, ty, id) == MISSION_STATE_CLAIMED)
+            && state.set_i64(&path, 1)?
         {
             touched += 1;
         }
@@ -1693,7 +1732,7 @@ fn ensure_group(state: &mut PlayerState, pkg: &Package, group: &str) -> Result<u
         return Ok(0);
     }
     let index = sub_group_index(pkg);
-    let Some(ids) = index.groups.get(group) else {
+    let Some(SubGroup { ids, .. }) = index.groups.get(group) else {
         return Ok(0);
     };
     let mut created = 0;
@@ -1915,22 +1954,33 @@ pub fn on_gain_team_char(
 /// 缓存当前内容包的支线成员，避免每次战斗结算重扫全量任务。
 /// 成员按数字后缀排序，首项为组头。
 struct SubGroupIndex {
-    groups: std::collections::BTreeMap<String, Vec<String>>,
+    groups: std::collections::BTreeMap<String, SubGroup>,
+}
+
+#[derive(Default)]
+struct SubGroup {
+    ids: Vec<String>,
+    gated_head: Option<MissionDef>,
 }
 
 fn sub_group_index(pkg: &Package) -> Arc<SubGroupIndex> {
     pkg.cached_projection(|| {
-        let mut groups = std::collections::BTreeMap::<String, Vec<String>>::new();
+        let mut groups = std::collections::BTreeMap::<String, SubGroup>::new();
         for mission_id in pkg.keys(MISSION_TABLE, "Missions").unwrap_or_default() {
             let Some(meta) = meta_of(pkg, &mission_id) else {
                 continue;
             };
             if meta.ty == "SUB" && !meta.mission_group.is_empty() {
-                groups.entry(meta.mission_group).or_default().push(mission_id);
+                groups.entry(meta.mission_group).or_default().ids.push(mission_id);
             }
         }
-        for ids in groups.values_mut() {
+        for (group, SubGroup { ids, gated_head }) in &mut groups {
             ids.sort_by(|a, b| suffix_of(a).cmp(&suffix_of(b)).then_with(|| a.cmp(b)));
+            *gated_head = ids.first().and_then(|id| meta_of(pkg, id)).filter(|head| {
+                !head.unlock_condition.is_empty()
+                    || !head.pre_mission_ids.is_empty()
+                    || load_group(pkg, group).is_some_and(|def| !def.pre_mission_group.is_empty())
+            });
         }
         SubGroupIndex { groups }
     })
@@ -1948,13 +1998,10 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
         touched += ensure_group(state, pkg, NEWBIE_SUB_GROUP)?;
     }
     let index = sub_group_index(pkg);
-    for (group, ids) in &index.groups {
+    for (group, SubGroup { ids, gated_head }) in &index.groups {
         if existing.is_empty() && group == NEWBIE_SUB_GROUP {
             continue;
         }
-        let Some(head_id) = ids.first() else {
-            continue;
-        };
         if ids.iter().any(|id| existing.contains(id)) {
             if ids.iter().any(|id| !existing.contains(id))
                 || state.get_i64(&["mission", "missionGroups", group]).is_none()
@@ -1963,15 +2010,7 @@ pub fn sync_sub_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
             }
             continue;
         }
-        let Some(head) = meta_of(pkg, head_id) else {
-            continue;
-        };
-        let has_group_dependency =
-            load_group(pkg, group).is_some_and(|group| !group.pre_mission_group.is_empty());
-        let gated = has_group_dependency
-            || !head.unlock_condition.is_empty()
-            || !head.pre_mission_ids.is_empty();
-        if gated && is_unlocked(state, pkg, head_id) {
+        if gated_head.as_ref().is_some_and(|head| conditions_met(state, pkg, head)) {
             touched += ensure_group(state, pkg, group)?;
         }
     }
@@ -2563,37 +2602,22 @@ fn refresh_active(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleE
 /// 真正没有 MAIN 进度/完成组历史的新号，只播种表里唯一的 MAIN 根组。
 /// 不硬编码任务 id；数据有多个根或根时间窗不生效时保守不播种。
 fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<usize, RuleError> {
-    if state
-        .object_keys(&["mission", "missions", "MAIN"])
-        .is_some_and(|ids| !ids.is_empty())
-    {
+    if state.object_len(&["mission", "missions", "MAIN"]).unwrap_or(0) > 0 {
         return Ok(0);
     }
-    let mut roots = Vec::new();
-    for id in pkg.keys(MISSION_TABLE, "MissionGroups").unwrap_or_default() {
-        let Some(group) = load_group(pkg, &id) else {
-            continue;
-        };
-        if group.ty != "MAIN" {
-            continue;
-        }
-        if state.get_i64(&["mission", "missionGroups", &id]) == Some(1) {
-            return Ok(0);
-        }
-        if group.pre_mission_group.is_empty() {
-            roots.push((id, group));
-        }
-    }
-    if roots.len() != 1 {
+    let index = group_refresh_index(pkg);
+    let [(id, group)] = index.main_roots.as_slice() else {
+        return Ok(0);
+    };
+    if index.main_ids.iter().any(|id| state.get_i64(&["mission", "missionGroups", id]) == Some(1)) {
         return Ok(0);
     }
-    let (id, group) = roots.pop().expect("one MAIN root");
     if (group.start_ts > 0 && now < group.start_ts)
         || (group.end_ts > 0 && now > group.end_ts)
         || group.mission_ids.is_empty()
         || group.mission_ids.iter().any(|mission_id| {
             meta_of(pkg, mission_id)
-                .map(|meta| meta.ty != "MAIN" || meta.mission_group != id)
+                .map(|meta| meta.ty != "MAIN" || meta.mission_group != *id)
                 .unwrap_or(true)
         })
     {
@@ -2616,7 +2640,7 @@ fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result
             refresh_mission(state, pkg, &meta)?;
         }
     }
-    ensure_group_marker(state, &id)?;
+    ensure_group_marker(state, id)?;
     Ok(touched)
 }
 

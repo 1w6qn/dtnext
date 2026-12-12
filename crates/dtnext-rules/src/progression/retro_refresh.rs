@@ -383,7 +383,7 @@ fn build_plan(state: &PlayerState, pkg: &Package, now: i64) -> Result<Plan, Rule
     Ok(plan)
 }
 
-/// 只复用未产生变更的账号检查。签到领取独立构建计划，不能被此缓存跳过。
+/// 复用已完成补缺的状态。签到领取独立构建计划，不能被此缓存跳过。
 pub struct CheckedRetro {
     package: Weak<Package>,
     retro: PartitionStamp,
@@ -420,20 +420,37 @@ pub fn prepare_refresh(
         }
     }
     let plan = build_plan(state, pkg, now)?;
-    if plan.outcome.changed {
-        let prepared = plan.prepare(state, pkg, now)?;
-        *checked = None;
-        return Ok(Some(prepared));
-    }
+    let next_open = plan.next_open;
+    let mut prepared = if plan.outcome.changed {
+        let seeds_stages = !plan.opened_blocks.is_empty();
+        let candidate = plan.prepare(state, pkg, now)?;
+        // 开放关卡还会触发其他规则，下一次重新核对其结果。
+        if seeds_stages {
+            *checked = None;
+            return Ok(Some(candidate));
+        }
+        Some(candidate)
+    } else {
+        None
+    };
+    // 补缺和周锚写入已满足本次计划。只记录候选态的标记，提交失败时旧态不能命中。
+    let (retro, marker, participated) = match &mut prepared {
+        Some(candidate) => (
+            candidate.partition_stamp("retro"),
+            candidate.object_stamp(&["dnExt", "retro"]),
+            candidate.object_stamp(&["dnExt", "act9d0", "participated"]),
+        ),
+        None => (retro, marker, participated),
+    };
     *checked = retro.zip(marker).map(|(retro, marker)| CheckedRetro {
         package: Arc::downgrade(pkg),
         retro,
         marker,
         participated,
         checked_at: now,
-        next_open: plan.next_open,
+        next_open,
     });
-    Ok(None)
+    Ok(prepared)
 }
 
 /// 成功签到后的自然补充，自包含 refresh；满仓保留机会，实际补入后才置 supplement=true。
