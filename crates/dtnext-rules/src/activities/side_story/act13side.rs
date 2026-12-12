@@ -158,9 +158,7 @@ fn prepare(
         ("mission", json!(Desk::default())),
     ] {
         let path = ["activity", TYPE, id, field];
-        if !state.contains(&path) {
-            state.set_value(&path, value)?;
-        }
+        state.set_if_missing(&path, || value)?;
     }
     if now <= activity.end && stage_state(state, &activity.unlock_stage) >= 2 {
         let day = game_day_key(now);

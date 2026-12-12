@@ -139,16 +139,12 @@ fn refresh_entry(
     let tier_path = [EXT, id, "dailyRewardTier"];
     let day = game_day_key(now);
     state.set_value(&path, json!(available))?;
-    if !state.contains(&["activity", TYPE, id, "favorList"]) {
-        state.set_value(&["activity", TYPE, id, "favorList"], json!(economy::FAVOR))?;
-    }
+    state.set_if_missing(&["activity", TYPE, id, "favorList"], || json!(economy::FAVOR))?;
     economy::sync_currency(state, id)?;
     if !available {
         for key in ["taskMap", "gunMap", "fileMap"] {
             let map = ["activity", TYPE, id, key];
-            if !state.contains(&map) {
-                state.set_value(&map, json!({}))?;
-            }
+            state.set_if_missing(&map, || json!({}))?;
         }
         for path in [
             has_path.as_slice(),

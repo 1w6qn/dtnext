@@ -78,12 +78,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
 
 fn initialize(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
     let path = ["activity", TYPE, id];
-    if state.get(&path).is_none_or(|value| value.is_null()) {
-        state.set_value(
-            &path,
-            json!({"milestone":{"point":0,"got":[]},"badge":{},"score":{}}),
-        )?;
-    }
+    state.set_if_missing_or_null(&path, || json!({"milestone":{"point":0,"got":[]},"badge":{},"score":{}}))?;
     Ok(())
 }
 

@@ -47,13 +47,6 @@ fn entries<'a>(record: Record<'a>, field: &str) -> Vec<(String, Record<'a>)> {
     entries
 }
 
-fn set_missing(state: &mut PlayerState, path: &[&str], value: Value) -> Result<(), RuleError> {
-    if state.get(path).is_none_or(|old| old.is_null()) {
-        state.set_value(path, value)?;
-    }
-    Ok(())
-}
-
 // 官方 MissionDatas 只有展示文本，没有条件表达式；编号/目标由官方任务描述及存档对应。
 // 新内容包出现新任务时不猜测其目标，须补齐对应条件。
 fn mission_target(id: &str, stage_count: i64) -> Result<i64, RuleError> {
@@ -119,38 +112,30 @@ fn refresh_camera(state: &mut PlayerState, data: Record<'_>) -> Result<(), RuleE
 
 pub(super) fn initialize(state: &mut PlayerState, pkg: &Package) -> Result<(), RuleError> {
     let data = data(pkg)?;
-    set_missing(state, &USER, json!({}))?;
+    state.set_if_missing_or_null(&USER, || json!({}))?;
     for field in ["stages", "liveEndings", "missions"] {
-        set_missing(state, &[USER[0], USER[1], field], json!({}))?;
+        state.set_if_missing_or_null(&[USER[0], USER[1], field], || json!({}))?;
     }
     let initial_camera = camera_levels(data)?[0];
-    set_missing(
-        state,
-        &[USER[0], USER[1], "cameraLv"],
-        json!(initial_camera),
-    )?;
-    set_missing(state, &[USER[0], USER[1], "fans"], json!(0))?;
-    set_missing(state, &[USER[0], USER[1], "posts"], json!(0))?;
+    state.set_if_missing_or_null(&[USER[0], USER[1], "cameraLv"], || json!(initial_camera))?;
+    state.set_if_missing_or_null(&[USER[0], USER[1], "fans"], || json!(0))?;
+    state.set_if_missing_or_null(&[USER[0], USER[1], "posts"], || json!(0))?;
     for (id, _) in entries(data, "StageExtraDatas") {
-        set_missing(state, &[USER[0], USER[1], "stages", &id], json!({}))?;
-        set_missing(state, &[USER[0], USER[1], "stages", &id, "state"], json!(0))?;
-        set_missing(
-            state,
-            &[USER[0], USER[1], "stages", &id, "liveTimes"],
-            json!(0),
-        )?;
+        state.set_if_missing_or_null(&[USER[0], USER[1], "stages", &id], || json!({}))?;
+        state.set_if_missing_or_null(&[USER[0], USER[1], "stages", &id, "state"], || json!(0))?;
+        state.set_if_missing_or_null(&[USER[0], USER[1], "stages", &id, "liveTimes"], || json!(0))?;
     }
     let stage_count = stage_ids(data)?.len() as i64;
     for (id, _) in entries(data, "MissionDatas") {
         let target = mission_target(&id, stage_count)?;
-        set_missing(state, &[USER[0], USER[1], "missions", &id], json!({}))?;
+        state.set_if_missing_or_null(&[USER[0], USER[1], "missions", &id], || json!({}))?;
         for (field, value) in [
             ("value", json!(0)),
             ("target", json!(target)),
             ("finished", json!(false)),
             ("hasRecv", json!(false)),
         ] {
-            set_missing(state, &[USER[0], USER[1], "missions", &id, field], value)?;
+            state.set_if_missing_or_null(&[USER[0], USER[1], "missions", &id, field], || value)?;
         }
     }
     refresh_camera(state, data)?;

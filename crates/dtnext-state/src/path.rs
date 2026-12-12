@@ -215,6 +215,34 @@ impl PlayerState {
         self.slot_at(path)?.as_f64()
     }
 
+    /// 保留显式 null，例如尚未选择的活动选项。
+    pub fn set_if_missing(&mut self, path: &[&str], default: impl FnOnce() -> Value) -> Result<()> {
+        if !self.contains(path) {
+            self.set_value(path, default())?;
+        }
+        Ok(())
+    }
+
+    /// 只在缺失或显式 null 时补值，避免为已有对象构造完整 JSON。
+    pub fn set_if_missing_or_null(
+        &mut self,
+        path: &[&str],
+        default: impl FnOnce() -> Value,
+    ) -> Result<()> {
+        let missing = match path {
+            [key] => self.partition_tree(key).is_none(),
+            _ => match self.slot_at(path) {
+                None => true,
+                Some(Val::Raw(raw)) => raw.as_ref() == b"null",
+                Some(_) => false,
+            },
+        };
+        if missing {
+            self.set_value(path, default())?;
+        }
+        Ok(())
+    }
+
     /// 设置路径值，返回是否真的发生了变化（同值写入不标脏）。
     pub fn set_value(&mut self, path: &[&str], value: Value) -> Result<bool> {
         ensure_unowned_write(path)?;

@@ -132,13 +132,6 @@ fn charm_ids(package: &Package) -> Result<Vec<String>, RuleError> {
     Ok(ids)
 }
 
-fn default_value(state: &mut PlayerState, path: &[&str], value: Value) -> Result<(), RuleError> {
-    if state.get(path).is_none_or(|value| value.is_null()) {
-        state.set_value(path, value)?;
-    }
-    Ok(())
-}
-
 fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<(), RuleError> {
     let window = content::window(package, id)
         .ok_or_else(|| RuleError::internal("多索雷斯假日缺少活动窗口"))?;
@@ -150,30 +143,14 @@ fn initialize(state: &mut PlayerState, package: &Package, id: &str) -> Result<()
         .unwrap_or(0);
     state.set_i64(&shop_path, coin)?;
     state.set_i64(&coin_path, coin)?;
-    default_value(state, &["activity", TYPE, id, "campaignCnt"], json!(0))?;
-    default_value(state, &["activity", TYPE, id, "favorList"], json!(FAVOR))?;
-    default_value(
-        state,
-        &["activity", TYPE, id, "milestone", "point"],
-        json!(0),
-    )?;
-    default_value(
-        state,
-        &["activity", TYPE, id, "milestone", "got"],
-        json!([]),
-    )?;
-    default_value(
-        state,
-        &["activity", TYPE, id, "charm", "recycleStack"],
-        json!(0),
-    )?;
-    default_value(
-        state,
-        &["activity", TYPE, id, "charm", "firstGotReward"],
-        json!([]),
-    )?;
-    default_value(state, &["charm", "charms"], json!({}))?;
-    default_value(state, &["charm", "squad"], json!([]))?;
+    state.set_if_missing_or_null(&["activity", TYPE, id, "campaignCnt"], || json!(0))?;
+    state.set_if_missing_or_null(&["activity", TYPE, id, "favorList"], || json!(FAVOR))?;
+    state.set_if_missing_or_null(&["activity", TYPE, id, "milestone", "point"], || json!(0))?;
+    state.set_if_missing_or_null(&["activity", TYPE, id, "milestone", "got"], || json!([]))?;
+    state.set_if_missing_or_null(&["activity", TYPE, id, "charm", "recycleStack"], || json!(0))?;
+    state.set_if_missing_or_null(&["activity", TYPE, id, "charm", "firstGotReward"], || json!([]))?;
+    state.set_if_missing_or_null(&["charm", "charms"], || json!({}))?;
+    state.set_if_missing_or_null(&["charm", "squad"], || json!([]))?;
     Ok(())
 }
 
@@ -194,7 +171,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                 state.set_i64(&["charm", "charms", &charm], 1)?;
             }
         }
-        default_value(state, &["charm", "squad"], json!([]))?;
+        state.set_if_missing_or_null(&["charm", "squad"], || json!([]))?;
         ext_set_i64(state, &[EXT, "archiveCharmsUnlocked"], 1)?;
     }
     Ok(())

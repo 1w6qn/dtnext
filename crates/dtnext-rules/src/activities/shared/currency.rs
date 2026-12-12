@@ -43,9 +43,7 @@ impl ActivityWallet<'_> {
         let mut mirrors = [Some(shop_coin.as_slice()), activity_mirror];
         match self.init {
             WalletInit::CreateMissingShop => {
-                if !state.contains(&shop_coin[..2]) {
-                    state.set_value(&shop_coin[..2], json!({"info": [], "progressInfo": {}}))?;
-                }
+                state.set_if_missing(&shop_coin[..2], || json!({"info": [], "progressInfo": {}}))?;
             }
             WalletInit::RepairNulls => {
                 for path in [
@@ -119,9 +117,7 @@ impl<'a> ShopCoin<'a> {
     }
 
     fn ensure_shop(&self, state: &mut PlayerState) -> Result<(), RuleError> {
-        if !state.contains(&self.coin[..2]) {
-            state.set_value(&self.coin[..2], json!({"info": [], "progressInfo": {}}))?;
-        }
+        state.set_if_missing(&self.coin[..2], || json!({"info": [], "progressInfo": {}}))?;
         Ok(())
     }
 
