@@ -519,19 +519,6 @@ fn count_array_items(bytes: &[u8]) -> Option<usize> {
 }
 
 impl Obj {
-    /// 沿路径读数组元素个数（只扫描原始字节，不构造 Value）。
-    pub(crate) fn array_len_at(&self, segments: &[&str]) -> Option<usize> {
-        let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head)?;
-        for seg in rest {
-            match cur {
-                Val::Obj(obj) => cur = obj.get(seg)?,
-                _ => return None,
-            }
-        }
-        cur.array_len()
-    }
-
     pub(crate) fn get_at(&self, segments: &[&str]) -> Option<&Val> {
         let (head, rest) = segments.split_first()?;
         let mut cur = self.get(head)?;
@@ -552,18 +539,6 @@ impl Obj {
     /// 路径是否存在（只查键，不克隆值）。
     pub(crate) fn contains_at(&self, segments: &[&str]) -> bool {
         segments.is_empty() || self.get_at(segments).is_some()
-    }
-
-    pub(crate) fn i64_at(&self, segments: &[&str]) -> Option<i64> {
-        let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head)?;
-        for seg in rest {
-            match cur {
-                Val::Obj(obj) => cur = obj.get(seg)?,
-                _ => return None,
-            }
-        }
-        cur.as_i64()
     }
 
     /// 遍历直接子条目（键 + 可变值），供热路径批量读写叶子。
@@ -598,19 +573,6 @@ impl Obj {
             self.append(Arc::from(key), entry_head(key), next);
         }
         true
-    }
-
-    /// 沿路径读浮点值（不构造 serde_json::Value）。
-    pub(crate) fn f64_at(&self, segments: &[&str]) -> Option<f64> {
-        let (head, rest) = segments.split_first()?;
-        let mut cur = self.get(head)?;
-        for seg in rest {
-            match cur {
-                Val::Obj(obj) => cur = obj.get(seg)?,
-                _ => return None,
-            }
-        }
-        cur.as_f64()
     }
 
     pub(crate) fn remove_at(&mut self, segments: &[&str]) -> Option<Val> {
