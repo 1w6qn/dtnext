@@ -125,39 +125,29 @@ struct MedalChar {
     favor_points: i64,
 }
 
-impl MedalChar {
-    fn read(field: impl Fn(&str) -> Option<Value>) -> Self {
-        let number = |key: &str| field(key).and_then(|value| value.as_i64());
-        let highest_spec = field("skills").and_then(|skills| {
-            skills.as_array()?.iter()
-                .map(|skill| skill.get("specializeLevel").and_then(Value::as_i64).unwrap_or(0))
-                .max()
-        });
-        Self {
-            id: match field("charId") {
-                Some(Value::String(id)) => Some(id),
-                _ => None,
-            },
-            gain_time: number("gainTime"),
-            phase: number("evolvePhase").unwrap_or(0),
-            potential: number("potentialRank").unwrap_or(0),
-            skill_level: number("mainSkillLvl").unwrap_or(0),
-            highest_spec,
-            favor_points: super::favor::whole_points(field("favorPoint").and_then(|v| v.as_f64()).unwrap_or(0.0)),
-        }
-    }
-}
-
 fn char_entries(state: &mut PlayerState) -> Vec<MedalChar> {
     let path = &["troop", "chars"];
     if let Some(rows) = state.object_rows(path) {
-        return rows.map(|(_, row)| MedalChar::read(|key| row.get_value(key))).collect();
+        return rows.map(|(_, row)| MedalChar {
+            id: row.get_str("charId").map(|id| id.into_owned()),
+            gain_time: row.get_i64("gainTime"),
+            phase: row.get_i64("evolvePhase").unwrap_or(0),
+            potential: row.get_i64("potentialRank").unwrap_or(0),
+            skill_level: row.get_i64("mainSkillLvl").unwrap_or(0),
+            highest_spec: super::highest_specialization(&row),
+            favor_points: super::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)),
+        }).collect();
     }
-    match state.get(path) {
-        Some(Value::Array(items)) => items.iter()
-            .map(|item| MedalChar::read(|key| item.get(key).cloned())).collect(),
-        _ => Vec::new(),
-    }
+    let Some(Value::Array(items)) = state.get(path) else { return Vec::new() };
+    items.iter().map(|item| MedalChar {
+        id: item["charId"].as_str().map(str::to_owned),
+        gain_time: item["gainTime"].as_i64(),
+        phase: item["evolvePhase"].as_i64().unwrap_or(0),
+        potential: item["potentialRank"].as_i64().unwrap_or(0),
+        skill_level: item["mainSkillLvl"].as_i64().unwrap_or(0),
+        highest_spec: super::highest_specialization_value(&item["skills"]),
+        favor_points: super::favor::whole_points(item["favorPoint"].as_f64().unwrap_or(0.0)),
+    }).collect()
 }
 
 /// 刷新一轮内共享的存档快照，避免每枚勋章都重扫干员列表与任务表。
@@ -2553,11 +2543,8 @@ fn evaluate_progress(
         "CharFavorCount" => {
             let need = param_num(param, 1, 200);
             let counts = ctx.favor.get_or_insert_with(|| {
-                let mut points = HashMap::<i64, i64>::new();
-                for entry in ctx.chars.get_or_init(|| char_entries(state)) {
-                    *points.entry(entry.favor_points).or_default() += 1;
-                }
-                points.into_iter().map(|(point, count)| (super::favor::percent(pkg, point), count)).collect()
+                let chars = ctx.chars.get_or_init(|| char_entries(state));
+                super::favor::percent_counts(pkg, chars.iter().map(|entry| entry.favor_points))
             });
             let hits = counts.iter().filter(|(percent, _)| *percent >= need).map(|(_, count)| count).sum();
             Some((hits, param_num(param, 0, 0)))

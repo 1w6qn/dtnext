@@ -20,7 +20,16 @@ pub(super) fn whole_points(points: f64) -> i64 {
     points.floor().max(0.0) as i64
 }
 
-pub(super) fn percent(package: &Package, points: i64) -> i64 {
+/// 同一信赖点数只查一次内容表，同时保留重复干员实例的计数。
+pub(super) fn percent_counts(package: &Package, points: impl Iterator<Item = i64>) -> Vec<(i64, i64)> {
+    let mut counts = std::collections::HashMap::<i64, i64>::new();
+    for point in points {
+        *counts.entry(point).or_default() += 1;
+    }
+    counts.into_iter().map(|(point, count)| (percent(package, point), count)).collect()
+}
+
+fn percent(package: &Package, points: i64) -> i64 {
     let Some(root) = package.root_record(FAVOR_TABLE, FAVOR_CLASS) else {
         return 0;
     };

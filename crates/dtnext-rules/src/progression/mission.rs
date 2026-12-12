@@ -1398,22 +1398,14 @@ fn char_intimacy_value(state: &mut PlayerState, pkg: &Package, meta: &MissionDef
     if need <= 0 {
         return -1;
     }
-    let Some(chars) = state.get(&["troop", "chars"]) else {
+    let Some(chars) = state.object_rows(&["troop", "chars"]) else {
         return 0;
     };
-    let Some(map) = chars.as_object() else {
-        return 0;
-    };
-    let mut matched = 0;
-    for char in map.values() {
-        let point = super::favor::whole_points(
-            char.get("favorPoint").and_then(serde_json::Value::as_f64).unwrap_or(0.0),
-        );
-        if super::favor::percent(pkg, point) >= need {
-            matched += 1;
-        }
-    }
-    matched
+    let points = chars.map(|(_, row)| super::favor::whole_points(row.get_f64("favorPoint").unwrap_or(0.0)));
+    super::favor::percent_counts(pkg, points).into_iter()
+        .filter(|(percent, _)| *percent >= need)
+        .map(|(_, count)| count)
+        .sum()
 }
 
 /// 事件：提升干员潜能（`BoostPotential` 分支 1 的门槛使用界面等级，非存档零基索引）。
