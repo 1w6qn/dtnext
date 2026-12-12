@@ -8,7 +8,7 @@ use crate::grant::{RewardBundle, grant_activity_rewards, grant_rewards_with_char
 
 const ACTIVITY_TABLE: &str = "activity_table";
 const PARTITION: &str = "TYPE_ACT4D0";
-const ACTIVITY_IDS: [&str; 3] = ["act4d0", "act6d5", "act7d5"];
+pub(super) const ACTIVITY_IDS: [&str; 3] = ["act4d0", "act6d5", "act7d5"];
 const CLEAR: i64 = 2;
 const COMPLETE: i64 = 3;
 const NEW_STORY: i64 = 1;
@@ -66,12 +66,6 @@ fn init(state: &mut PlayerState, id: &str) -> Result<(), RuleError> {
         }
     }
     Ok(())
-}
-
-pub fn has_open_rewards(package: &Package, now: i64) -> bool {
-    ACTIVITY_IDS
-        .iter()
-        .any(|id| super::reward_open(package, id, now))
 }
 
 pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {

@@ -68,7 +68,7 @@ pub(in crate::activities) fn seed_open_entries<'a>(
     player_open: impl Fn(&mut PlayerState, &Package, &str, i64) -> bool,
 ) -> Result<(), RuleError> {
     seed_stage_entries(state, package, now, stages, |state, id| {
-        open(package, id, now) == Some(true) && player_open(state, package, id, now)
+        player_open(state, package, id, now) && open(package, id, now) == Some(true)
     })
 }
 

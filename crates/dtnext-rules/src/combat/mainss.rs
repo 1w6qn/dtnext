@@ -165,6 +165,7 @@ pub(crate) fn is_permanent_stage(package: &Package, stage: &str, now: i64) -> bo
 }
 
 struct StageTimes {
+    chapter: &'static Chapter,
     start: Option<i64>,
     end: Option<i64>,
     limited: Option<i64>,
@@ -173,9 +174,11 @@ struct StageTimes {
 
 impl StageTimes {
     fn load(package: &Package, stage: &str) -> Option<Self> {
-        let row = basic(package, activity_for_stage(package, stage)?)?;
+        let chapter = chapter_for_stage(package, stage)?;
+        let row = basic(package, chapter.id)?;
         let valid_from = |table: &str| package.record(table, "StageValidInfo", stage)?.i64("StartTs");
         Some(Self {
+            chapter,
             start: row.i64("StartTime"),
             end: row.i64("EndTime"),
             limited: valid_from(STAGE_TABLE),
@@ -223,7 +226,21 @@ pub(crate) fn player_stage_open(
     let Some(chapter) = chapter_for_stage(package, stage) else {
         return true;
     };
-    let prerequisite = if is_permanent_stage(package, stage, now) {
+    let permanent = basic(package, chapter.id)
+        .and_then(|row| row.i64("EndTime"))
+        .is_some_and(|end| now > end);
+    chapter_stage_open(state, package, chapter, stage, now, permanent)
+}
+
+fn chapter_stage_open(
+    state: &mut PlayerState,
+    package: &Package,
+    chapter: &Chapter,
+    stage: &str,
+    now: i64,
+    permanent: bool,
+) -> bool {
+    let prerequisite = if permanent {
         chapter.permanent_unlock
     } else {
         ENTRY
@@ -416,10 +433,17 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
                 Value::Bool(open),
             )?;
         }
+        // 特殊剧情与入口关卡共用入口资格，写入关卡和剧情记录不会改变前置通关或模拟积分。
+        let mut access = None;
+        let mut entry_open = |state: &mut PlayerState| *access.get_or_insert_with(|| {
+            times.is_none_or(|times| {
+                chapter_stage_open(state, package, times.chapter, stage, now, times.permanent_at(now))
+            })
+        });
         let path = ["dungeon", "stages", stage];
         if !state.contains(&path)
             && stage_open_now
-            && player_stage_open(state, package, stage, now)
+            && entry_open(state)
         {
             state.seed_dungeon_stage(stage)?;
         }
@@ -427,7 +451,7 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             let path = ["dungeon", "cowLevel", special];
             if !state.contains(&path)
                 && entries.0.get(special).is_some_and(|times| times.open(now))
-                && player_stage_open(state, package, stage, now)
+                && entry_open(state)
             {
                 state.set_value(&path, json!({"id": special, "fts": -1, "rts": -1}))?;
             }
