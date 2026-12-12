@@ -2489,7 +2489,7 @@ fn battle_finish_checked(
         && !is_practice
         && !is_replay
     {
-        crate::construction::initialize_first_base(state, package, &stage.stage_id)?;
+        crate::construction::initialize_first_base(state, package, &stage.stage_id, now)?;
     }
     if complete_state >= 2 || campaign_entry {
         outcome.carving_unlock =
