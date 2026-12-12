@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
+use std::sync::{Arc, Weak};
 
 const THEME: &str = "rogue_4";
 const OUTER: &[&str] = &["rlv2", "outer", THEME];
@@ -210,20 +211,66 @@ fn sync_unlocks(outer: &mut Value, pkg: &Package, detail: &Record<'_>, now: i64)
     sync_challenges(outer, detail, now);
 }
 
-pub(crate) fn sync(state: &mut PlayerState, pkg: &Package, now: i64) -> Result<(), RuleError> {
+pub(crate) struct CheckedSarkaz {
+    package: Weak<Package>,
+    outer: dtnext_state::ObjectStamp,
+    checked_at: i64,
+    next_change: Option<i64>,
+}
+
+// 难度与挑战取决于 Enrolls，月度队伍在各自的起止时间及全部常驻时切换。
+fn next_unlock_change(pkg: &Package, detail: &Record<'_>, now: i64) -> Option<i64> {
+    let stored = pkg.record(RLV2_TABLE, "Topics", THEME)
+        .and_then(|topic| topic.i64("FullStoredTime"))
+        .filter(|&time| time > 0);
+    let teams = dtnext_data::record::key_values(detail.list("MonthSquad"))
+        .flat_map(|(_, row)| [row.i64("StartTime"), row.i64("EndTime")])
+        .flatten();
+    dtnext_data::record::key_values(detail.list("Enrolls"))
+        .filter_map(|(_, row)| row.i64("EnrollTime"))
+        .chain(teams)
+        .chain(stored)
+        .filter(|&time| time > now)
+        .min()
+}
+
+pub(crate) fn sync(
+    state: &mut PlayerState,
+    pkg: &Arc<Package>,
+    now: i64,
+    checked: &mut Option<Arc<CheckedSarkaz>>,
+) -> Result<(), RuleError> {
     if !topic_open(state, pkg, now) {
         return Ok(());
+    }
+    if checked.as_ref().is_some_and(|last| {
+        last.package.as_ptr() == Arc::as_ptr(pkg)
+            && now >= last.checked_at
+            && last.next_change.is_none_or(|time| now < time)
+            && state.object_stamp(OUTER).is_some_and(|outer| last.outer.matches(&outer))
+    }) {
+        return monthly::initialise_theme_missions(state, pkg, THEME, now);
     }
     let Some(detail) = pkg.record(RLV2_TABLE, RLV2_DETAILS, THEME) else {
         return Ok(());
     };
+    let version = state.version();
     if state.object_len(OUTER).is_none() {
         let Some(init) = find_init_row(&detail, "NORMAL", 0, None) else {
             return Ok(());
         };
         ensure_outer_theme(state, pkg, THEME, &detail, &init)?;
     }
-    initialise_outer(state, pkg, &detail, now)
+    initialise_outer(state, pkg, &detail, now)?;
+    if state.version() == version {
+        *checked = state.object_stamp(OUTER).map(|outer| Arc::new(CheckedSarkaz {
+            package: Arc::downgrade(pkg),
+            outer,
+            checked_at: now,
+            next_change: next_unlock_change(pkg, &detail, now),
+        }));
+    }
+    Ok(())
 }
 
 pub(in crate::rlv2) fn initialise_outer(

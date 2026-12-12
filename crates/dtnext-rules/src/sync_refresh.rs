@@ -6,6 +6,7 @@ use dtnext_state::PlayerState;
 use serde_json::json;
 use std::sync::Arc;
 use crate::rlv2::blackstream::progress::CheckedBlackstream;
+use crate::rlv2::sarkaz::progress::CheckedSarkaz;
 
 use crate::ext::{ext_get, ext_set};
 use crate::medal_progress::{refresh_sync_medals, MedalRefresh, RosterMedals};
@@ -26,6 +27,7 @@ pub struct SyncRefresh {
 #[derive(Clone, Default)]
 pub struct SyncCache {
     blackstream: Option<Arc<CheckedBlackstream>>,
+    sarkaz: Option<Arc<CheckedSarkaz>>,
     roster: Option<Arc<RosterMedals>>,
 }
 
@@ -49,7 +51,7 @@ pub fn refresh_sync(
     }
     crate::rlv2::blackstream::progress::sync_cached(state, pkg, now, &mut cache.blackstream)?;
     crate::rlv2::jiyuan::progress::sync(state, pkg, now)?;
-    crate::rlv2::sarkaz::progress::sync(state, pkg, now)?;
+    crate::rlv2::sarkaz::progress::sync(state, pkg, now, &mut cache.sarkaz)?;
     crate::rlv2::sami::progress::sync(state, pkg, now)?;
     refresh_missions(state, pkg, now)?;
     crate::equipment_mission::seed_owned_missions(state, pkg)?;
