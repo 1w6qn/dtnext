@@ -1,9 +1,8 @@
-//! 计时生产与贸易：实时提交和 WAL 恢复共用领域命令及响应适配。
+//! 计时生产与贸易命令及响应适配。
 
 use std::borrow::Cow;
 
 use dtnext_data::Package;
-use serde_json::{json, Value};
 
 use crate::resources::ShardResources;
 use crate::{persist::*, PlayerWorker, ShardError, ShardResult, ShardWorker};
@@ -80,46 +79,6 @@ impl<'a> TimedAction<'a> {
             Self::ChangeSaleSolution { .. } => Kind::ChangeSaleSolution,
             Self::DeleteOrder { .. } => Kind::DeleteOrder,
             Self::AccelerateSolution { .. } => Kind::AccelerateSolution,
-        }
-    }
-
-    fn payload(&self) -> Value {
-        match self {
-            Self::SettleManufacture {
-                room_slot_ids,
-                supplement,
-            } => json!({"roomSlotIdList": room_slot_ids, "supplement": supplement}),
-            Self::ChangeManufactureSolution {
-                room_slot_id,
-                target_formula_id,
-                solution_count,
-            } => {
-                json!({"roomSlotId": room_slot_id, "targetFormulaId": target_formula_id, "solutionCount": solution_count})
-            }
-            Self::SettleSale { room_slot_ids } => json!({"roomSlotIdList": room_slot_ids}),
-            Self::DeliveryOrder { slot_id, order_id } => {
-                json!({"slotId": slot_id, "orderId": order_id})
-            }
-            Self::DeliveryBatchOrder { slot_list } => json!({"slotList": slot_list}),
-            Self::AccelerateOrder {
-                slot_id,
-                order_id,
-                cost,
-            } => json!({"slotId": slot_id, "orderId": order_id, "cost": cost}),
-            Self::ChangeStrategy { slot_id, strategy } => {
-                json!({"slotId": slot_id, "strategy": strategy})
-            }
-            Self::ChangeSaleSolution {
-                slot_id,
-                strategy,
-                stock_limit,
-            } => {
-                json!({"slotId": slot_id, "targetFormulaId": strategy, "solutionCount": stock_limit})
-            }
-            Self::DeleteOrder { slot_id, order_id } => {
-                json!({"slotId": slot_id, "orderId": order_id})
-            }
-            Self::AccelerateSolution { slot_id, cost } => json!({"slotId": slot_id, "cost": cost}),
         }
     }
 
@@ -218,7 +177,6 @@ impl ShardWorker {
             uid,
             now,
             action.kind() as u16,
-            action.payload(),
             |player| action.apply(player, now, &resources),
         )
     }

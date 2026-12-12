@@ -1,5 +1,6 @@
 mod social;
 
+use serde_json::to_vec as encode_json;
 use crate::player_ops::side_story::{Act20SideCommand, Act20SideScope};
 use dtnext_rules::act20side;
 use serde_json::Value;
@@ -91,9 +92,6 @@ impl ShardWorker {
     }
 }
 
-fn encode_json(value: &Value) -> Result<Vec<u8>, ShardError> {
-    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
-}
 
 fn start_body(
     out: &Value,

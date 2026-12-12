@@ -1,3 +1,4 @@
+use serde_json::to_vec as encode;
 use dtnext_rules::autochess_verify1;
 use serde_json::{Value, json};
 
@@ -137,8 +138,4 @@ impl ShardWorker {
             },
         )
     }
-}
-
-fn encode<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, ShardError> {
-    serde_json::to_vec(value).map_err(ShardError::from)
 }

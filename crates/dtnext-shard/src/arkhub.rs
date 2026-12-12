@@ -1,3 +1,4 @@
+use serde_json::to_vec as encode;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use dtnext_contract::encode::{body as encode_body, Part};
 use md5::{Digest, Md5};
@@ -353,9 +354,6 @@ pub fn arkhub_pixel_shard(id: u64) -> usize {
     (id & ((1 << SHARD_BITS) - 1)) as usize
 }
 
-fn encode(value: &Value) -> Result<Vec<u8>, ShardError> {
-    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
-}
 
 fn invalid() -> ShardError {
     RuleError::bad_request("无效的奇象巡展画像或上传凭据").into()

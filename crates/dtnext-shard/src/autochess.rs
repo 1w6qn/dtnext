@@ -1,3 +1,4 @@
+use serde_json::to_vec as encode;
 use rand::RngCore;
 use serde_json::{json, Value};
 
@@ -7,9 +8,6 @@ use dtnext_rules::autochess::{self, data::is_legacy_activity};
 #[path = "autochess/rooms.rs"]
 pub(super) mod rooms;
 
-fn encode(value: &Value) -> Result<Vec<u8>, ShardError> {
-    serde_json::to_vec(value).map_err(|error| ShardError::internal(error.to_string()))
-}
 
 impl ShardWorker {
     pub(super) fn control_stronghold_save(
