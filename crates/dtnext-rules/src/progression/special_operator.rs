@@ -20,13 +20,11 @@ pub(crate) fn is_special_operator(pkg: &Package, char_id: &str) -> bool {
 }
 
 pub(crate) fn owned_instance(state: &mut PlayerState, char_id: &str) -> Option<String> {
-    let chars = state.object_keys(&["troop", "chars"])?;
-    chars.into_iter().find(|inst| {
-        state
-            .get_str(&["troop", "chars", inst, "charId"])
-            .as_deref()
-            == Some(char_id)
-    })
+    state.object_rows(&["troop", "chars"])?
+        .filter(|(_, row)| row.get_str("charId").as_deref() == Some(char_id))
+        .map(|(inst, _)| inst.as_ref())
+        .min()
+        .map(str::to_owned)
 }
 
 fn detail<'a>(pkg: &'a Package, char_id: &str) -> Option<Record<'a>> {

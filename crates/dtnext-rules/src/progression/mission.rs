@@ -2551,6 +2551,11 @@ fn repair_progress(state: &mut PlayerState, pkg: &Package) -> Result<usize, Rule
             let Some(meta) = meta_of(pkg, &mission_id) else {
                 continue;
             };
+            let path = ["mission", "missions", &meta.ty, &meta.id, "progress"];
+            // array_len 也统计对象成员，异常对象仍须走已领取任务的补缺逻辑。
+            if state.array_len(&path) == Some(1) && state.object_len(&path).is_none() {
+                continue;
+            }
             let node_state = state_of(state, &bucket, &mission_id);
             let mut progress = progress_entries(state, &meta.ty, &meta.id);
             let Some(first) = progress.next() else {
@@ -2587,7 +2592,7 @@ fn refresh_active(state: &mut PlayerState, pkg: &Package) -> Result<usize, RuleE
                 continue;
             };
             if mainss::permanent_activity(pkg, &meta).is_some()
-                || !is_unlocked(state, pkg, &mission_id)
+                || !conditions_met(state, pkg, &meta)
             {
                 continue;
             }
@@ -2628,7 +2633,7 @@ fn seed_initial_main(state: &mut PlayerState, pkg: &Package, now: i64) -> Result
         let Some(meta) = meta_of(pkg, mission_id) else {
             continue;
         };
-        let holding = if is_unlocked(state, pkg, mission_id) {
+        let holding = if conditions_met(state, pkg, &meta) {
             MISSION_STATE_ACTIVE
         } else {
             MISSION_STATE_LOCKED
@@ -3190,7 +3195,7 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
                     && meta.unlock_condition.is_empty()
                     && meta.ty != "SUB"
                     && !has_group_dependency)
-                || !is_unlocked(state, pkg, &mission_id)
+                || !conditions_met(state, pkg, &meta)
             {
                 continue;
             }
