@@ -90,7 +90,7 @@ impl ShardWorker {
         let mut staged = PlayerWorker::new(state, self.resources.package.clone());
         let mut result = apply(&mut staged.player, self.resources.package.as_deref())?;
         let current = self.players.get_mut(uid).expect("gallery player prepared");
-        let partitions = persist::changed_partitions(&mut current.player, &mut staged.player);
+        let partitions = persist::changed_partitions(&mut current.player, &mut staged.player)?;
         let delta = staged.take_delta_part();
         let delta: Value =
             dtnext_json::from_slice(&[b"{".as_slice(), delta.as_bytes(), b"}".as_slice()].concat())

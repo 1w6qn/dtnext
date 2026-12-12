@@ -45,7 +45,7 @@ impl ShardWorker {
             };
         };
         let current = &mut self.players.get_mut(uid).expect("player was prepared").player;
-        let partitions = persist::changed_partitions(current, staged);
+        let partitions = persist::changed_partitions(current, staged)?;
         if !partitions.is_empty() {
             store.append_with_durability(now, uid, operation, partitions, durability).map_err(anyhow_to_shard)?;
         }

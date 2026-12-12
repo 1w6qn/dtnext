@@ -1,28 +1,30 @@
 //! DTL3 只记录已确定的结果，不接受业务命令。
 use anyhow::{ensure, Context, Result};
-use dtnext_state::PlayerState;
+use dtnext_state::{ChangedPartitions, PlayerState};
 use dtnext_store::wal::Record;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub(super) const OP_APPLIED: u16 = u16::MAX;
 const VERSION: u8 = 1;
+// Receipt、state、分区表各占一层。
+pub(super) const PARTITION_DEPTH: usize = dtnext_json::DEPTH_LIMIT - 3;
 const LZ4_TAG: &[u8; 4] = b"LZ4\0";
 // 小收据直接写 JSON。限制单次解压分配，超大导入快照也走原文。
 const COMPRESS_RANGE: std::ops::RangeInclusive<usize> = 4096..=16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt {
+struct Receipt<P = Map<String, Value>> {
     version: u8,
     operation: u16,
-    state: AppliedState,
+    state: AppliedState<P>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
-pub(super) enum AppliedState {
-    Partitions { partitions: Map<String, Value> },
+pub(super) enum AppliedState<P = Map<String, Value>> {
+    Partitions { partitions: P },
     Snapshot { snapshot: Value },
 }
 
@@ -39,20 +41,14 @@ impl AppliedState {
     }
 }
 
-fn fits_receipt(value: &Value, remaining: usize) -> bool {
-    match value {
-        Value::Object(fields) => remaining > 0 && fields.values().all(|v| fits_receipt(v, remaining - 1)),
-        Value::Array(items) => remaining > 0 && items.iter().all(|v| fits_receipt(v, remaining - 1)),
-        _ => true,
-    }
-}
-
-pub(super) fn encode(operation: u16, state: AppliedState) -> Result<Vec<u8>> {
+pub(super) fn encode(operation: u16, state: AppliedState<ChangedPartitions>) -> Result<Vec<u8>> {
     ensure!(operation != OP_APPLIED, "reserved applied-state WAL operation");
-    // 单独可解码的分区包进 Receipt、state、分区表之后仍须能被恢复端读取。
-    for (key, value) in state.validate()? {
-        ensure!(fits_receipt(value, dtnext_json::DEPTH_LIMIT - 3),
-            "partition {key} exceeds applied WAL JSON depth limit");
+    if let AppliedState::Snapshot { snapshot } = &state {
+        for (key, value) in snapshot.as_object().context("applied WAL snapshot must be an object")? {
+            PlayerState::validate_restored_partition(key, value)?;
+            ensure!(dtnext_json::fits_depth(value, PARTITION_DEPTH),
+                "partition {key} exceeds applied WAL JSON depth limit");
+        }
     }
     let json = serde_json::to_vec(&Receipt { version: VERSION, operation, state })?;
     if COMPRESS_RANGE.contains(&json.len()) {

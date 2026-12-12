@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use dtnext_state::PlayerState;
+use dtnext_state::{ChangedPartitions, PlayerState};
 use dtnext_config::ShardDatabase;
 use dtnext_store::PlayerStore as PlayerDb;
 
 use dtnext_store::wal::{self, AppendDurability, PendingRecord, WalWriter};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::partition_wal::{self, AppliedState, OP_APPLIED};
 use crate::persist;
@@ -171,7 +171,7 @@ impl ShardStore {
         ts: i64,
         uid: &str,
         op: u16,
-        partitions: Map<String, Value>,
+        partitions: ChangedPartitions,
     ) -> Result<()> {
         let durability = if op == persist::OP_SAVE_IMPORT {
             AppendDurability::Sync
@@ -186,7 +186,7 @@ impl ShardStore {
         ts: i64,
         uid: &str,
         op: u16,
-        partitions: Map<String, Value>,
+        partitions: ChangedPartitions,
         durability: AppendDurability,
     ) -> Result<()> {
         self.append_applied(ts, uid, op, AppliedState::Partitions { partitions }, durability)?;
@@ -198,7 +198,7 @@ impl ShardStore {
         ts: i64,
         uid: &str,
         op: u16,
-        state: AppliedState,
+        state: AppliedState<ChangedPartitions>,
         durability: AppendDurability,
     ) -> Result<Vec<u8>> {
         if self.wal_failed {

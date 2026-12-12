@@ -1,38 +1,14 @@
 //! Semantic operation labels for live commits. All vnext WAL records use a
 //! single versioned applied-state envelope; old command payloads are never replayed.
 
-use dtnext_state::PlayerState;
-use serde_json::{Map, Value};
+use dtnext_state::{ChangedPartitions, PlayerState};
 
 pub(super) fn changed_partitions(
     current: &mut PlayerState,
     staged: &mut PlayerState,
-) -> Map<String, Value> {
-    let keys: Vec<String> = staged
-        .persist_dirty_partitions()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    changed_partitions_for(current, staged, keys)
-}
-
-pub(super) fn changed_partitions_for<I, K>(
-    current: &mut PlayerState,
-    staged: &mut PlayerState,
-    keys: I,
-) -> Map<String, Value>
-where
-    I: IntoIterator<Item = K>,
-    K: AsRef<str>,
-{
-    let mut changed = Map::new();
-    for key in keys {
-        let key = key.as_ref();
-        if let Some(value) = staged.changed_partition(current, key) {
-            changed.insert(key.to_owned(), value);
-        }
-    }
-    changed
+) -> Result<ChangedPartitions, crate::ShardError> {
+    staged.changed_partitions(current, crate::partition_wal::PARTITION_DEPTH)
+        .map_err(crate::anyhow_to_shard)
 }
 
 pub const OP_SYNC_DATA: u16 = 1;
