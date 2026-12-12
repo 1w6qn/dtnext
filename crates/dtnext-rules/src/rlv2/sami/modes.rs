@@ -316,7 +316,7 @@ pub(in crate::rlv2) fn finish_opening(
     let event = pending.first().cloned().unwrap_or(Value::Null);
     let Some(kind @ ("GAME_INIT_MODE_RELIC" | "GAME_INIT_TEAM")) = event["type"].as_str() else {
         if current["game"]["mode"].as_str() != Some("NORMAL")
-            && !initial_tickets_processed(pending, &current)
+            && !crate::rlv2::recruit::initial_tickets_processed(pending, &current)
         {
             return Err(RuleError::bad_request("请先完成萨米初始招募与装备选择"));
         }
@@ -358,29 +358,6 @@ pub(in crate::rlv2) fn finish_opening(
     candidate.set_value(&["rlv2", "current"], current)?;
     *state = candidate;
     Ok(Some(pushes))
-}
-
-fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
-    let resolved = |item: &Value| {
-        item.as_str().is_some_and(|id| {
-            matches!(
-                current["inventory"]["recruit"][id]["state"].as_i64(),
-                Some(2 | 3)
-            )
-        })
-    };
-    pending
-        .iter()
-        .find_map(|event| event.pointer("/content/initRecruit/tickets"))
-        .and_then(Value::as_array)
-        .is_some_and(|tickets| !tickets.is_empty() && tickets.iter().all(resolved))
-        && pending.iter().all(|event| match event["type"].as_str() {
-            Some("GAME_INIT_RECRUIT") => true,
-            Some("RECRUIT") => event
-                .pointer("/content/recruit/ticket")
-                .is_some_and(resolved),
-            _ => false,
-        })
 }
 
 pub(in crate::rlv2) fn boss_stage(current: &Value, entropy: u64) -> Option<&'static str> {

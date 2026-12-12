@@ -430,7 +430,7 @@ fn choose_initial_recruit_set_inner(
         return Err(RuleError::bad_request("当前没有进行中的集成战略对局"));
     };
     let mut player = common::require_player(state)?;
-    let pending = common::pending_events(&player);
+    let pending = common::pending_slice(&player);
     let is_blackstream = theme == "rogue_6";
     let is_monthly = game_mode == "MONTH_TEAM";
     let Some(first) = pending.first() else {
@@ -538,27 +538,17 @@ fn choose_initial_recruit_set_inner(
         obj.insert("recruit".into(), Value::Object(recruit_map));
     }
 
-    if let Some(obj) = player.as_object_mut() {
-        let mut rest: Vec<Value> = Vec::new();
-        for (i, e) in pending.iter().enumerate() {
-            if i == recruit_index {
-                let mut event = e.clone();
-                if let Some(init) = event
-                    .get_mut("content")
-                    .and_then(|c| c.get_mut("initRecruit"))
-                    .and_then(Value::as_object_mut)
-                {
-                    init.insert("tickets".into(), Value::Array(tickets.clone()));
-                    if (is_blackstream || theme == "rogue_5") && is_monthly {
-                        show_blackstream_practitioner(&current, &detail, init);
-                    }
-                }
-                rest.push(event);
-            } else if e.get("type").and_then(Value::as_str) != Some("GAME_INIT_RECRUIT_SET") {
-                rest.push(e.clone());
+    if let Some(events) = player["pending"].as_array_mut() {
+        if let Some(init) = events[recruit_index]
+            .pointer_mut("/content/initRecruit")
+            .and_then(Value::as_object_mut)
+        {
+            init.insert("tickets".into(), Value::Array(tickets));
+            if (is_blackstream || theme == "rogue_5") && is_monthly {
+                show_blackstream_practitioner(&current, &detail, init);
             }
         }
-        obj.insert("pending".into(), Value::Array(rest));
+        events.retain(|event| event["type"] != "GAME_INIT_RECRUIT_SET");
     }
     if is_blackstream {
         crate::ext::ext_set(
@@ -572,19 +562,44 @@ fn choose_initial_recruit_set_inner(
     Ok(true)
 }
 
-fn has_recruit_pending(player: &Value, ticket_index: &str) -> bool {
-    player
-        .get("pending")
+pub(in crate::rlv2) fn initial_tickets_processed(pending: &[Value], current: &Value) -> bool {
+    let Some(tickets) = pending
+        .iter()
+        .find_map(|event| event.pointer("/content/initRecruit/tickets"))
         .and_then(Value::as_array)
-        .is_some_and(|pending| {
-            pending.iter().any(|event| {
-                event["type"].as_str() == Some("RECRUIT")
-                    && event
-                        .pointer("/content/recruit/ticket")
-                        .and_then(Value::as_str)
-                        == Some(ticket_index)
-            })
+        .filter(|tickets| !tickets.is_empty())
+    else {
+        return false;
+    };
+    let resolved = |id: &str| {
+        matches!(current["inventory"]["recruit"][id]["state"].as_i64(), Some(2 | 3))
+    };
+    tickets.iter().all(|id| id.as_str().is_some_and(resolved))
+        && pending.iter().all(|event| {
+            event["type"] == "GAME_INIT_RECRUIT"
+                || pending_ticket_index(event).is_some_and(resolved)
         })
+}
+
+pub(super) fn require_initial_tickets(pending: &[Value], current: &Value) -> Result<(), RuleError> {
+    if initial_tickets_processed(pending, current) {
+        Ok(())
+    } else {
+        Err(RuleError::bad_request("请先完成初始招募"))
+    }
+}
+
+pub(super) fn pending_ticket_index(event: &Value) -> Option<&str> {
+    if event["type"] != "RECRUIT" {
+        return None;
+    }
+    event.pointer("/content/recruit/ticket")?.as_str()
+}
+
+fn has_recruit_pending(player: &Value, ticket_index: &str) -> bool {
+    common::pending_slice(player)
+        .iter()
+        .any(|event| pending_ticket_index(event) == Some(ticket_index))
 }
 
 fn ensure_recruit_pending(
@@ -2886,13 +2901,10 @@ pub(crate) fn repair_pending_reward_tickets(
     pkg: &Package,
     current: &mut Value,
 ) -> Result<Option<Value>, RuleError> {
-    let tickets = current["player"]["pending"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|event| event["type"] == "RECRUIT")
-        .filter_map(|event| {
-            let id = event.pointer("/content/recruit/ticket")?.as_str()?;
+    let tickets = common::pending_slice(&current["player"])
+        .iter()
+        .filter_map(pending_ticket_index)
+        .filter_map(|id| {
             let ticket = &current["inventory"]["recruit"][id];
             if ticket["state"] == 0 && ticket["from"] == "battle" {
                 Some((id.to_owned(), ticket["ts"].as_i64()?))
@@ -3286,13 +3298,7 @@ fn close_recruit_ticket_inner(state: &mut PlayerState, id: &str) -> Result<bool,
             .pointer_mut("/player/pending")
             .and_then(Value::as_array_mut)
         {
-            pending.retain(|event| {
-                event["type"].as_str() != Some("RECRUIT")
-                    || event
-                        .pointer("/content/recruit/ticket")
-                        .and_then(Value::as_str)
-                        != Some(id)
-            });
+            pending.retain(|event| pending_ticket_index(event) != Some(id));
             state.set_value(&["rlv2", "current", "player"], current["player"].take())?;
         }
     }

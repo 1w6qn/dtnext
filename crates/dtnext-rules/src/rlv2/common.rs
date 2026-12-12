@@ -43,8 +43,12 @@ pub(super) fn ensure_active(player: &Value) -> Result<(), RuleError> {
     }
 }
 
+pub(super) fn pending_slice(player: &Value) -> &[Value] {
+    player.get("pending").and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
 pub(super) fn pending_events(player: &Value) -> Vec<Value> {
-    player.get("pending").and_then(Value::as_array).cloned().unwrap_or_default()
+    pending_slice(player).to_vec()
 }
 
 pub(super) fn pending_event(event_type: &str, step: i64, content: Value) -> Value {
