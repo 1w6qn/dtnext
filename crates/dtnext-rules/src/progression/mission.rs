@@ -665,31 +665,41 @@ pub fn is_unlocked(state: &mut PlayerState, pkg: &Package, mission_id: &str) -> 
     conditions_met(state, pkg, &meta)
 }
 
+// 旧日常组没有前置。解锁判定不需要展开整组的成员和奖励。
+fn group_dependency<'a>(pkg: &'a Package, group: &str) -> Option<&'a str> {
+    pkg.record(MISSION_TABLE, "MissionGroups", group)?
+        .str("PreMissionGroup")
+        .filter(|id| !id.is_empty())
+}
+
 fn conditions_met(state: &mut PlayerState, pkg: &Package, meta: &MissionDef) -> bool {
     // MAIN 的顺序、SUB 的出现与 GUIDE 的阶段都在组级前置中，不能只检查任务级前置。
     // ACTIVITY / SPECIAL_OPERATOR 使用各自内容表，不借用 MissionTable 的组命名空间。
-    if !matches!(
+    let independent = matches!(
         meta.ty.as_str(),
         ACTIVITY_MISSION_TYPE | SPECIAL_OPERATOR_MISSION_TYPE
-    ) && !meta.mission_group.is_empty()
-        && load_group(pkg, &meta.mission_group).is_some_and(|group| !group_unlocked(state, &group))
+    );
+    if !independent
+        && !meta.mission_group.is_empty()
+        && group_dependency(pkg, &meta.mission_group)
+            .is_some_and(|id| state.get_i64(&["mission", "missionGroups", id]) != Some(1))
     {
         return false;
     }
     for pre in &meta.pre_mission_ids {
-        let pre_bucket = if matches!(
-            meta.ty.as_str(),
-            ACTIVITY_MISSION_TYPE | SPECIAL_OPERATOR_MISSION_TYPE
-        ) {
+        let phase = if independent {
             // 这两张数据表不在 MissionTable 的类型枚举中；前置留在各自的存档桶。
-            meta.ty.clone()
+            state_of(state, &meta.ty, pre)
+        } else if let Some(row) = pkg.record(MISSION_TABLE, "Missions", pre) {
+            let bucket = pkg.enum_name(MISSION_TYPE_ENUM, row.i64("Type").unwrap_or(0)).unwrap_or("NONE");
+            state_of(state, bucket, pre)
         } else {
-            let Some(pre_meta) = meta_of(pkg, pre) else {
+            let Some(pre_meta) = act3d0_daily::mission(pre) else {
                 return false;
             };
-            pre_meta.ty
+            state_of(state, &pre_meta.ty, pre)
         };
-        if state_of(state, &pre_bucket, pre) != MISSION_STATE_CLAIMED {
+        if phase != MISSION_STATE_CLAIMED {
             return false;
         }
     }
@@ -1974,7 +1984,7 @@ fn mission_refresh_index(pkg: &Package) -> Arc<MissionRefreshIndex> {
             *gated_head = ids.first().and_then(|id| definitions.get(id)).cloned().filter(|head| {
                 !head.unlock_condition.is_empty()
                     || !head.pre_mission_ids.is_empty()
-                    || load_group(pkg, group).is_some_and(|def| !def.pre_mission_group.is_empty())
+                    || group_dependency(pkg, group).is_some()
             });
         }
         MissionRefreshIndex { definitions, groups }
@@ -3169,14 +3179,12 @@ fn unlock_ready_missions(state: &mut PlayerState, pkg: &Package) -> Result<usize
             if bucket == "DAILY" && state_of(state, &bucket, &id) != MISSION_STATE_LOCKED {
                 continue;
             }
-            let has_group_dependency = load_group(pkg, &meta.mission_group)
-                .is_some_and(|group| !group.pre_mission_group.is_empty());
             if meta.ty != bucket
                 || mainss::permanent_activity(pkg, &meta).is_some()
                 || (meta.pre_mission_ids.is_empty()
                     && meta.unlock_condition.is_empty()
                     && meta.ty != "SUB"
-                    && !has_group_dependency)
+                    && group_dependency(pkg, &meta.mission_group).is_none())
                 || !conditions_met(state, pkg, &meta)
             {
                 continue;
