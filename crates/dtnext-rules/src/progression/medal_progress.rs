@@ -1,55 +1,9 @@
-//! 勋章进度引擎（服务端权威）。
+//! 勋章进度与达成结算。可从存档推导的进度在同步时回算，单场战报和限时通关由事件结算。
+//! 累计事件用冻结的存档基线加 `dnExt.medal.counters` 增量，避免重复计算历史进度。
 //!
-//! 参考实现（D:/develop/DoctorateTs/app/game/modules/medal）是事件驱动的：每种 Template 订阅
-//! 一个游戏事件，事件里把进度累加进 `medal.medals[id].val[0][0]`。本仓没有事件总线，改为在
-//! 登录/同步与战斗结算后按存档状态**回算**进度（幂等，且 WAL 重放可复现）：
-//!   - 可由存档直接回算的模板族（玩家等级/入职天数/干员数量/获取干员/精英化/潜能/专精/
-//!     信赖/任务完成数/通关关卡集合/剿灭完成/干员密录/剧情组/保全派驻/限时获得/危机合约评价）
-//!     每轮重算：有进度条的写
-//!     `val = [[进度, 目标]]`，只有达成标记的（Flag）只点 `fts`；
-//!   - 回算口径是「按状态补发」，但活动窗口骨架外的差异按官服档校准：活动关卡章与战斗
-//!     统计类事件章不参与历史回算（见下），避免把活动结束后的复刻/重打补进勋章；
-//!     其余回算族在真实官服档上逐枚零差异；
-//!   - 无 Template 的集齐章按 `PreMedalIdList` 结算（前置章全部达成 → 点 fts），但只在该章某个
-//!     前置章于本轮首次点亮时结算（事件驱动；登录/同步回算不回溯补发，官方 `stage_complete_02` 即未补发）。
-//!     「本轮首次点亮」= refresh 回算点亮 ∪ 事件侧落的 `dnExt.medal.pendingFinished`：
-//!     battleFinish / 公招等事件在本次结算中处理集齐章；pending 保留给其它事件与崩溃恢复
-//!     兜底。延迟处理也保留最后一枚前置章的完成时间，不改成 syncData 的时间；
-//!   - 活动关卡章（`PassStageSome` 且关卡清单属于 `activity_table` 里的活动）**不回算**：
-//!     官服只在原活动或对应复刻活动期间按「通关事件」累加，转常驻后重打不再推进
-//!     （真实官服档里 13 枚活动章 val 冻结在部分进度、fts=-1）；live 由 `record_battle_stats` 在活动窗口内推进，
-//!     半程进度与达成 id 都进 WAL op210 的 vals/medalIds，崩溃重放可复现；
-//!   - `JoinGameDays` 用**日历日差（1-based：苏醒当天算第 1 天）**，而不是秒数除法；
-//!     官服 fts 五枚样本反推「UTC+8 日差 + 1 == 目标」，真实档 val 是导入时点冻结值，按官方语义继续推进；
-//!   - `CharPotential` 的门槛就是存档 `potentialRank`（潜能满级 = rank ≥ unlockParam[1]），
-//!     不做 +1 换算（旧实现把 rank4 误当满潜）；
-//!   - 事件累计类模板（公开招募次数 / 制造产出次数 / 活动代币消耗）由业务路径
-//!     把累计量写进服务端专用分区 `dnExt.medal.counters.<key>`，刷新时用「存档最高进度基线 +
-//!     计数器」还原真实累计值（官方只在事件发生时累加，存档里没有总量字段）；
-//!   - 加工站配方章计的是不同配方：`dnExt.medal.workshopRecipes` 记录已知 formulaId 集合，
-//!     进度取集合下界与已有有效 val 的较大值；旧请求次数不能与新集合相加；
-//!   - 家具主题数（BuildingGotFurnitureThemeCount）按「集齐的主题数」回算（拥有的该主题件数
-//!     ≥ 内容包该主题件数；官服存档对拍＝4 个集齐主题，不是去重主题数 13）；
-//!   - 回收站产出次数（BuildingRecycleProductCount）的计数器已就绪，但本仓尚未实现回收站
-//!     （RECYCLE 房间）的生产结算，等该功能落地后由 accrual 调 `record_recycle` 接入；
-//!   - 单场战斗统计类章（PassStageKilled / PassStageKilledLess / PassStageWithSimpleCountMore /
-//!     PassStageWithSimpleCountLess / PassStageWithSimpleTokenCountMore / ...Less / ...Max）由战斗
-//!     结算时按解密战报的 stats.enemyStats 与 stats.extraBattleInfo 即时判定（达成型）；存档没有
-//!     这两路统计，所以这里不参与回算；
-//!   - 累计型战斗统计章（TotalSimpleTokenCount / PassStageKilledTotal）按「存档基线 + 战斗结算
-//!     累计」跨场推进：结算时把增量写进 `dnExt.medal.counters.<key>`，刷新时再与目标位比较；
-//!   - 其余模板（肉鸽、沙盒、累计代币等）保持存档原值不动，避免误判。
-//!
-//! 限时获得类模板（`GotCharsBeforeTime` / `GotItemBeforeTime`）比对「获得时间 ≤ 参数里的截止时间」：
-//! 干员取 `troop.chars[].gainTime`，物品取 `skin.skinTs` / `background.bgs[].unlock` /
-//! `avatar.avatar_icon[].ts`（家具等没有时间戳的品类不回算）。
-//!
-//! 保全派驻（`PassTower`）的隐藏章要求「整局保全工作没有出现失误」，官方存档没有这项记录，
-//! 因此由塔的结算路径把「无失误通关」写进服务端专用分区 `dnExt.tower.noMistake.<towerId>`，
-//! 这里只读取该标记（普通/困难通关章则直接比 `tower.outer.towers[id].best/hardBest` 与层数）。
-//!
-//! 目标位（val[0][1]）优先沿用存档里已有的合法目标值（客户端按 Int32 读取，不能写
-//! 哨兵/NaN），存档缺目标时按 unlockParam 推导。
+//! 进度型勋章的 `val` 为 `[[进度, 目标]]`，目标优先沿用存档中的合法 Int32 值，
+//! 缺失时从 `unlockParam` 推导。标记型勋章只写完成时间 `fts`。
+//! 集齐章仅由前置章首次达成触发，延迟处理见 [`mark_pending_finished`]。
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -86,7 +40,6 @@ const CHARACTER_TABLE: &str = "character_table";
 const CHARACTER_CONTAINER: &str = "Characters";
 /// 剿灭作战满击杀数（官方各剿灭图敌人总数都是 400，PRTS「剿灭作战」）。
 const CAMPAIGN_FULL_KILLS: i64 = 400;
-/// 保全派驻（爬塔）静态表与容器名。
 const TOWER_TABLE: &str = "climb_tower_table";
 const TOWER_CONTAINER: &str = "Towers";
 /// 活动表：`activity_table.BasicInfo.<activityId>` 带 `StartTime` / `EndTime`，
@@ -106,7 +59,6 @@ const STAGE_CONTAINER: &str = "Stages";
 /// 供集齐章（空 Template + PreMedalIdList）在「前置章达成事件」上结算。
 const PENDING_FINISHED_PATH: &[&str] = &["medal", "pendingFinished"];
 
-/// 一轮刷新结果。
 #[derive(Debug, Clone, Default)]
 pub struct MedalRefresh {
     /// 进度被改写（或首次点 fts）的勋章数。
@@ -129,7 +81,6 @@ fn param_num(param: &[String], index: usize, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
-/// 分号分隔的 id/统计名清单（去空白、丢空项）。
 fn split_stat_list(text: &str) -> Vec<String> {
     text.split(';')
         .map(str::trim)
@@ -781,7 +732,7 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}|{stat}"))
             }
         }
-        // —— 活动累计族（第一百三十四切片）：按活动（+统计键）分桶，同活动多枚勋章共享累计量。 ——
+        // 同活动、同统计键的勋章共享累计量。
         "ActivityHoldTaichi" => Some(template.to_owned()),
         "ActivityKilledTotal" | "ActivityBattleHeal" => {
             let activity = param.first().map(String::as_str).unwrap_or("");
@@ -814,7 +765,7 @@ fn counter_key(template: &str, param: &[String]) -> Option<String> {
                 Some(format!("{template}|{activity}|{stat}"))
             }
         }
-        // —— 危机合约助战族（第一百三十七切片）：按赛季分桶。 ——
+        // 危机合约助战按赛季累计。
         "CrisisUseAssist" | "CrisisV2UseAssist" => {
             let season = param.first().map(String::as_str).unwrap_or("");
             if season.is_empty() {
@@ -895,8 +846,7 @@ fn additive_baselines(
 /// 冻结计数器基线：首次见到某个计数器键时，把当时存档里的官方累计进度写进
 /// `dnExt.medal.baseline.<key>`，之后一律用该值。
 ///
-/// 不能每轮都从存档重新推导基线：本引擎回算时会把「基线 + 计数器」写回勋章 val，
-/// 重启后 WAL 重放再推导就会把这段进度当官方历史再加一次（实测活动代币 150 变 300）。
+/// 回算会把基线与计数器的和写回 val。再次从 val 推导基线会重复累计（活动代币实测从 150 变为 300）。
 fn freeze_baselines(
     state: &mut PlayerState,
     defs: &[MedalDef],
@@ -1004,11 +954,7 @@ pub(crate) fn record_rlv2_weather_clear(
 
 // —— 事件侧点亮集合（pendingFinished） ——
 
-/// 记录「事件侧点亮」的勋章 id（battleFinish / 干员密录直写等路径）。
-///
-/// 官服在勋章达成事件瞬间结算集齐章；本仓的 `refresh_medals` 只在 syncData 跑，
-/// 事件路径（battle.rs `record_battle_stats`、`sp_char.rs`）直写 `fts` 后下一轮刷新
-/// 已看到 `fts > 0`，若不落这个标记，集齐章的事件会被永久吞掉（QA4 §4 M1）。
+/// 事件直接写入 `fts` 后，下一次刷新无法识别首次达成，需保留事件供集齐章结算。
 pub fn mark_pending_finished(state: &mut PlayerState, medal_ids: &[String]) {
     if medal_ids.is_empty() {
         return;
@@ -1100,26 +1046,12 @@ fn stage_activity<'a>(pkg: &'a Package, stage_id: &str) -> Option<dtnext_data::R
     pkg.record(ACTIVITY_TABLE, ACTIVITY_BASIC_INFO, zones.0.get(zone)?.as_deref()?)
 }
 
-/// 「加入游戏天数」按**日历日差（1-based）**推进，不是 `(now - registerTs) / 86400` 的秒数除法。
-///
-/// 官方语义（D:/develop/dts-perf-base-r2/lua/server/rules/medal.lua:15-30,45-160：
-/// syncData emit JoinGameDays、moment `.diff(..., "days")` 同为日历日）：
-/// `val[0][0] = dayNumber(now) - dayNumber(registerTs) + 1`（「苏醒满 N 天」= 1-based 第 N 天），
-/// 只推进存档已有条目、已达成（fts>0）不再改；时钟回拨按 0 处理。
-///
-/// 1-based 的官服硬证据（真实档 registerTs=1588414598，joingame_01..05 五枚 fts 反推，
-/// 5/5 命中「UTC+8 日历日差 + 1 == 目标」）：fts 1596951850→日差 99(+1=100)、
-/// 1619825660→364(+1=365)、1651365922→729(+1=730)、1682928162→1094(+1=1095)、
-/// 1714464492→1459(+1=1460)；按 elapsed floor 则是 98/363/728/1093/1458，全部差 1。
-/// 真实官服档 `medal_player_joingame_06` 的 `val=[[1729,1825]]` 是 2025-04 时点的冻结值
-/// （存档 2025 年初从官服导入，私有服之后没再推进），不是「官方不推进」的反例。
 fn calendar_day(ts: i64) -> i64 {
-    // UTC+8 本地日历日序号。
     (ts.saturating_add(8 * 3600)).div_euclid(86400)
 }
 
 fn join_game_days(register_ts: i64, now: i64) -> i64 {
-    // 1-based：苏醒当天算第 1 天（QA5 裁决 A，5 枚官服 fts 证据见上）。
+    // 官服 joingame_01 至 05 的完成时间均符合 UTC+8 日历日差，苏醒当天计为第 1 天。
     (calendar_day(now) - calendar_day(register_ts) + 1).max(0)
 }
 
@@ -1172,7 +1104,7 @@ pub fn record_activity_coin(state: &mut PlayerState, shop_id: &str, cost: i64) {
     bump_counter(state, &format!("ActivityCoinCost|{shop_id}"), cost);
 }
 
-/// 勋章 TotalCheckinCount：每次真实签到成功 +1（lib.rs 的 checkIn 响应与 WAL 重放调用）。
+/// TotalCheckinCount 只计成功签到。
 pub fn record_checkin(state: &mut PlayerState) {
     bump_counter(state, "TotalCheckinCount", 1);
 }
@@ -1212,15 +1144,7 @@ pub(crate) fn record_full_potential_overflow(
     Ok(())
 }
 
-/// 事件侧定向结算：在事件发生的同一个响应里点亮累计型勋章（第一百三十一切片 Phase 1）。
-///
-/// 只处理指定 `template` 族；目标与进度复用 evaluate，不假定目标总在参数首位。
-/// 累计量读冻结基线 + 计数器，不同加工配方读去重集合，先更新已有未完成章的 val；
-/// 进度达标时再写 `fts=now`（目标沿用存档已有值，与 `refresh_medals` 同口径），把新达成 id 落
-/// `pendingFinished`，并在同一事件内结算集齐章。
-///
-/// 只返回既有「带非空 MedalRewardGroup」推送范围的新达成 id，不扩大无奖励章的提示策略。
-/// 重放路径确定性重算时 `fts > 0` 直接跳过，天然幂等。
+/// 同一事件内结算指定累计模板及其集齐章，只返回需要推送的勋章 id。
 pub fn settle_event_counter_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -1337,12 +1261,8 @@ fn furniture_index(pkg: &Package) -> Arc<crate::furniture::FurnitureIndex> {
     index
 }
 
-/// 已「集齐」的家具主题数（勋章 BuildingGotFurnitureThemeCount）。
-///
-/// 官服口径是「完整收集的主题数」而不是「拥有家具的去重主题数」：真实存档拥有 142 件家具、
-/// 覆盖 13 个主题，但集齐的只有 4 个（15/15、19/19、18/18、12/12），官服
-/// medal_build_furniset_02/03 的 val 恰为 [[4,5]]/[[4,10]]；旧口径按 13 会误点亮这两枚
-/// （2026-11-12 官服存档对拍）。
+/// 2026-11-12 官服档的 142 件家具覆盖 13 个主题，仅集齐 4 个。
+/// `medal_build_furniset_02/03` 的进度分别为 4/5、4/10，按集齐数计算。
 fn furniture_theme_count(state: &mut PlayerState, pkg: &Package) -> i64 {
     let index = furniture_index(pkg);
     let Some(Value::Object(owned)) = state.get(&["building", "furniture"]) else {
@@ -1953,8 +1873,6 @@ fn evaluate_progress(
             Some((level, param_num(param, 0, 0)))
         }
         "JoinGameDays" => {
-            // param = [目标天数]；进度 = 日历日差（官方 moment diff / 内嵌 Lua 口径）。
-            // 真实官服档的 val 是导入时点的冻结值，本仓按官方语义推进（见 join_game_days 注释）。
             let register = state.get_i64(&["status", "registerTs"]).unwrap_or(0);
             if register <= 0 {
                 return None;
@@ -2017,9 +1935,7 @@ fn evaluate_progress(
         }
         "CharPotential" => {
             // param = [分号分隔的干员清单, 潜能等级]；getMethod 文案是「…并提升潜能至满级」，
-            // 官服档实证门槛就是 potentialRank（`char_286_cast3` rank=4 不计入 val，
-            // 官服 medal_growth_potential_03 val=[[0,2]]），因此用 rank >= param[1]，
-            // 不做 +1 换算（旧实现 rank+1 会把 rank4 误计）。
+            // 官服档 char_286_cast3 的 potentialRank 为 4，medal_growth_potential_03 仍为 0/2，判定时不加一。
             let need = param_num(param, 1, 5);
             let raw = param.first().map(String::as_str).unwrap_or("");
             let wanted: Vec<&str> = raw.split(';').filter(|s| !s.is_empty()).collect();
@@ -2875,7 +2791,6 @@ fn evaluate_progress(
             counter_progress(ctx, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
-        // —— 活动累计族（第一百三十四切片）：进度 = 存档基线 + dnExt 计数器。
         "ActivityKilledTotal" => {
             // param = [活动, 敌人清单(;), 目标击杀数]
             counter_progress(ctx, state, template, param, param_num(param, 2, 0))
@@ -2900,7 +2815,6 @@ fn evaluate_progress(
             counter_progress(ctx, state, template, param, param_num(param, 3, 0))
                 .and_then(progress_pair)
         }
-        // —— 危机合约助战族（第一百三十七切片）：进度 = 存档基线 + dnExt 计数器。 ——
         "CrisisUseAssist" | "CrisisV2UseAssist" | crate::act46side::MEDAL_TEMPLATE => {
             counter_progress(ctx, state, template, param, param_num(param, 1, 0))
                 .and_then(progress_pair)
@@ -3209,14 +3123,11 @@ fn entry_done(state: &mut PlayerState, medal_id: &str) -> bool {
     }
 }
 
-/// 登录/同步时刷新全部勋章进度；返回本轮变更统计。
-/// 勋章静态定义（内容包里每条勋章参与的模板/参数/前置章）。
 struct MedalDef {
     id: String,
     template: String,
     params: Vec<String>,
     pre: Vec<String>,
-    /// 内容包 medal_table.MedalList[id].MedalRewardGroup 非空（本仓保守推送范围）。
     has_reward_group: bool,
 }
 
@@ -3224,7 +3135,7 @@ type MedalDefsKey = (usize, bool, bool, Option<&'static str>, bool, bool, bool, 
 
 static MEDAL_DEFS: Mutex<Option<(MedalDefsKey, Arc<Vec<MedalDef>>)>> = Mutex::new(None);
 
-/// 取（或构建）勋章表快照：每次 syncData 要遍历 1679 枚勋章，缓存可省掉逐条解析。
+/// 同步时需遍历全部勋章，按内容包缓存解析结果。
 fn medal_defs(package: &Package, now: i64) -> Arc<Vec<MedalDef>> {
     let original_casimir =
         crate::act13d5::edition_at(package, now, true) == Some(crate::act13d5::ORIGINAL);
@@ -3314,21 +3225,14 @@ fn ensure_medal_entry(state: &mut PlayerState, medal_id: &str) -> Result<(), Rul
     Ok(())
 }
 
-/// 记录本轮新达成的勋章；只有带非空 MedalRewardGroup 的才进推送列表。
-///
-/// 本仓 syncData 是状态回算补发，沿用奖励组过滤；dts-perf-base-r2 是自有移植，
-/// 不能作为官服只推这两枚章的证据。完整时机待官服抓包确认，本轮不扩大推送范围。
 fn note_finished(out: &mut MedalRefresh, def: &MedalDef) {
     if def.has_reward_group {
         out.finished_ids.push(def.id.clone());
     }
 }
 
-/// 仅响应本次首次完成事件的集齐章结算；定点迭代支持集齐章依赖另一枚集齐章。
-///
-/// 不全局补发历史缺失章（例如前置早已完成、后来才入表的章）。返回本次真正写入 fts 的
-/// id，供调用方把同一事件产生的副作用一并记进 WAL。保留最后前置章的完成时间，保证
-/// pending 事件在较晚的 syncData 或重放中处理时仍与原完成事件同秒。
+/// 仅由新达成的前置章触发，迭代至嵌套的集齐章全部结算。
+/// 延迟处理仍沿用最后一枚前置章的完成时间。
 pub fn settle_collection_medals(
     state: &mut PlayerState,
     pkg: &Package,
@@ -4021,16 +3925,13 @@ fn refresh_medals_inner(
     scope: MedalScope<'_>,
 ) -> Result<MedalRefresh, RuleError> {
     let mut out = MedalRefresh::default();
-    // 本轮的首次点亮集合（fts 由 <=0 变 >0）：第二轮集齐章只在这些前置章的达成事件里结算。
-    // 事件路径（battleFinish / 干员密录）直写 fts 时会把 id 落进 `dnExt.medal.pendingFinished`，
-    // 这里并入，保证「前置章由战斗点亮 → 集齐章永久不结算」的事件不会丢（QA4 §4 M1）。
+    // 只有全量刷新可以消费其他事件留下的 pending。
     let mut newly_finished: HashSet<String> = if scope.is_full() {
         pending_finished(state)
     } else {
         HashSet::new()
     };
-    // 遍历内容包里的全部勋章（含存档尚未写过的）：官方在进度推进/达成时才写存档条目，
-    // 只遍历存档会漏掉尚未被写过的勋章（例：活动期间刚获得的限时章）。
+    // 尚无进度的勋章可能没有存档条目，须遍历内容包。
     let defs = medal_defs(pkg, now);
     let consumption = activity_consumption::Targets::for_package(pkg);
     if !scope.is_full() && !defs.iter().any(|def| scope.includes(pkg, def, &consumption)) {
@@ -4044,7 +3945,6 @@ fn refresh_medals_inner(
     } else {
         HashMap::new()
     };
-    // 共享快照只读一次（干员列表与已完成任务集合）。
     let mut ctx = Ctx {
         chars: char_entries(state),
         first_gain: None,
@@ -4067,7 +3967,6 @@ fn refresh_medals_inner(
         themes: None,
     };
 
-    // 第一轮：有模板的勋章按存档回算进度。
     let wolumonde_edition = crate::act11d0::edition_at(pkg, now, true);
     let casimir_open = crate::act13d5::edition_at(pkg, now, true).is_some();
     let ideal_city_edition = crate::act20side::reward_id(pkg, now);
@@ -4169,7 +4068,7 @@ fn refresh_medals_inner(
             .and_then(|value| value.get("fts"))
             .and_then(Value::as_i64)
             .unwrap_or(-1);
-        // 已达成的勋章不再改写 val（官方达成后冻结该值，例如 66/30），只补 fts。
+        // 官服勋章达成后冻结进度，包括 66/30 等超额值。
         if fts > 0 {
             continue;
         }
@@ -4245,8 +4144,7 @@ fn refresh_medals_inner(
                 } else {
                     progress.max(0).max(saved_progress)
                 };
-                // 存档里还没有这条勋章时，只在达成（进度到目标）才建条目：不认识的「半程进度」
-                // 交给官方事件写入，避免首次同步凭空给真实存档补出几十个 0 进度条目。
+                // 首次同步不补零进度条目，仅为明确支持的模板写入未达标进度。
                 if current.is_none()
                     && progress < target
                     && (progress == 0 || (!firework && !wolumonde && !dossoles && !ideal_city && !siracusano && !lone_trail && !volcano && !tuning && !ruin && !act19side && !snow && !halfidle
@@ -4274,13 +4172,7 @@ fn refresh_medals_inner(
         }
     }
 
-    // 第二轮：无模板的集齐章（PreMedalIdList 全部达成，且本轮有前置章首次点亮 → 点亮）。
-    //
-    // 「本轮首次点亮」= refresh 第一轮回算点亮 + 事件路径（battleFinish/干员密录）落的
-    // pendingFinished；不去读「前置章早已达成」的历史状态，因此登录/同步回算不回溯补发
-    // （官服 stage_complete_02 至今 fts=-1，见 docs/research/activity-medal-spec.md §2.3/§5）。
-    // 集齐章的前置本身也可能是集齐章（当前内容包 0 例）：结算到不动点，新点亮的集齐章
-    // 也进 newly_finished（QA4 §5-2，避免嵌套前置一轮不结算）。
+    // 不补发仅有历史前置的集齐章，见官服 stage_complete_02（docs/research/activity-medal-spec.md §2.3/§5）。
     let mut event_finished: Vec<String> = if !scope.is_full() {
         newly_finished.iter().cloned().collect()
     } else {
@@ -4296,7 +4188,7 @@ fn refresh_medals_inner(
             note_finished(&mut out, def);
         }
     }
-    // 本轮事件已在集齐章结算里消费完毕：清空 pending（刷新中途失败时保留，下轮重试）。
+    // 结算成功后再清除 pending，失败时保留供重试。
     if scope.is_full() {
         clear_pending_finished(state);
     } else if !event_finished.is_empty() {

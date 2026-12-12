@@ -10,7 +10,7 @@
 | 启动 PC 客户端、选存档或进入历史活动 | [客户端接入](client-service-2026-11-16.md) · [官服／私服切换](client-server-switching.md) |
 | 更新和发布游戏资源 | [资源更新、校验与回退](resource-updates.md) |
 | 构建并发布服务器与工具 | [GitHub Actions 自动构建和标签发布](operations/github-release.md) |
-| 调整集成战略 | 同一份[配置手册](operations/rlv2.md)覆盖[地图生成](operations/rlv2.md#地图生成)与[随机池](operations/rlv2.md#随机池)。 |
+| 调整集成战略 | [配置手册](operations/rlv2.md) · [地图生成](operations/rlv2.md#地图生成) · [随机池](operations/rlv2.md#随机池) |
 | 查看或关闭卫戍协议协作房间 | [卫戍协议管理员 CLI](operations/stronghold-admin-cli.md) |
 | 配置离线基建排班、比较产出 | [基建规划使用手册](../tools/dtnext-base-plan/usage.md)，内含 `base-plan.json` 示例。 |
 
@@ -18,7 +18,7 @@
 
 | 任务 | 入口 |
 | --- | --- |
-| 规划官服还原、选择下一批实现与验收场景 | [各业务与工程方向的实施顺序、版本依据和测试计划](roadmap.md) |
+| 规划官服还原、选择下一批实现与验收场景 | [实施路线图](roadmap.md) |
 | 核对文档中的未接、部分或过时标记 | [文档未接项复核](roadmap.md#文档未接项复核) |
 | 改架构、请求执行或持久化 | [分层架构](design.md#2-分层架构) · [持久化设计](design.md#8-持久化日志即事实) |
 | 生成内容包或查表 | [内容包](data/01-tables.md) · [资源格式](data/04-assets.md) · [数据包工具](../tools/data-package/) |
@@ -27,15 +27,15 @@
 | 查游戏机制或专题依据 | [PRTS 固定修订索引](kb/index.md)与[同步说明](kb/README.md)；集成战略与卫戍协议的社群实测见[路标档案馆调研](research/lubiao-wiki.md)。 |
 | 确认某版本实测过什么 | [审计目录](audit/README.md)按域索引报告；需要复核时选用[审计流程](audit/workflow.md)。 |
 
-## 新文件放在哪里
-
-- **代码按职责和所属域放置。** 服务端代码放 `crates/<crate>/src/`；独立运行或有自己构建入口的程序放 `tools/<工具名>/`；跨工具编排放 `scripts/`。一个域需要多个 Rust 源文件时，用普通 `mod` 和同名子目录承接，文件用 `snake_case.rs`，避免用长前缀和多个 `#[path]` 在父目录模拟层级。目录整理不改协议名、CLI 名或存档格式。
-- **配置与产物分开。** 随仓运行配置放 `config/`，契约源放 `contracts/`。`data/` 内的规则数据与本地生成的包、缓存按[数据清单](data/01-tables.md)区分。运行中的账号、存档和日志留在 `run/`；`target/` 是构建产物，`tmp/` 也可能含本机工具链，都不放正式源码或手册。
-- **操作手册按任务合并。** 跨组件的操作步骤放 `operations/`，仅属于某个工具的命令与参数放其工具目录。同一主题只维护一份正文，其余入口链接到相应章节。新手册用不带日期的小写连字符名；已被脚本或配置引用的稳定入口不因统一外观而改名。
-- **证据按用途留存。** `docs/data/` 说明数据格式和协议；[research/](research/) 记录某个机制的依据；[audit/](audit/) 记录检查的版本、日期和范围；[kb/](kb/) 收录知识库索引。一次性审计或实验在文件名注明日期 `YYYY-MM-DD`。被现行专题取代的材料可从 Git 历史查阅。
-
 ## 常用代码定位
 
-- 活动：规则按 Side Story、限时事件、独立活动、签到回流及共用能力归入 [rules/activities](../crates/dtnext-rules/src/activities/)；分片和 HTTP 适配分别在 [shard/activities](../crates/dtnext-shard/src/activities/) 和 [net/server/activities](../crates/dtnext-net/src/server/activities/)。按活动 ID 搜索，不按客户端版本猜文件名。
-- 管理面：可序列化的[命令和回执](../crates/dtnext-ops/src/)与启动层的[管理装配](../crates/dtnext-bin/src/management/)分开；[插件签名与仓库协议](../crates/dtnext-plugins/src/)不混在管理命令中。
-- 桌面内部脚本放 [scripts/gpui](../scripts/gpui/)，保留根目录启动入口。压测请求配比位于 [config/bench](../config/bench/)，不混入正式服务配置。
+- 在 [crates/](../crates/) 按活动 ID 查找[网络路由](../crates/dtnext-net/src/server/activities/)、[分片执行](../crates/dtnext-shard/src/activities/)和[玩法规则](../crates/dtnext-rules/src/activities/)。
+- 管理面分为[命令和回执](../crates/dtnext-ops/src/)、[启动装配](../crates/dtnext-bin/src/management/)和[插件协议](../crates/dtnext-plugins/src/)。
+- [tools/](../tools/) 收录独立程序，包括[桌面控制台](../tools/dtnext-gpui/)和[战斗求解器](../tools/battle-solver/README.md)。[桌面脚本](../scripts/gpui/)由根目录入口调用，[压测配置](../config/bench/)与服务配置分开。
+
+## 新文件放在哪里
+
+- Rust 模块按职责分目录，用 `mod`、同名子目录和 `snake_case.rs`，避免长前缀和多处 `#[path]`。跨工具脚本放 [scripts/](../scripts/)。
+- 随仓配置放 [config/](../config/)，契约放 [contracts/](../contracts/)，[data/](../data/) 按[数据清单](data/01-tables.md)区分规则与生成物。`run/`、`target/`、`tmp/` 分别存放运行数据、构建产物和临时文件或本机工具链。
+- 跨组件手册放 [operations/](operations/)，工具用法放对应工具目录。同一主题只维护一份正文。新手册用小写连字符命名，不带日期，保留已有稳定入口。
+- [data/](data/) 记录格式与协议，[research/](research/) 记录机制依据，[audit/](audit/) 标明版本、日期与范围，[kb/](kb/) 存放知识库索引。一次性审计或实验文件名注明 `YYYY-MM-DD`。

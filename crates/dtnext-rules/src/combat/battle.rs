@@ -1,45 +1,9 @@
-//! 通用标准战斗内核（首个落地：/campaignV2/battleStart、/campaignV2/battleFinish）。
+//! 标准战斗开战与结算。开战时扣费，在 `dnExt.battle.pendingBattle` 保存凭证。
+//! 结算用开战时的 loginTime 解密战报，保留 settled 标记防止重复发奖。
 //!
-//! 语义对齐参考实现 app/game/modules/battle/battle.ts（`BattleManager.begin` / `_finishDecrypted`
-//! / `_settleStageState`）与 app/game/modules/campaignV2：
-//!
-//! - battleStart：`stage_table.Stages[stageId]` 取 ApCost/ApFailReturn/ExpGain/GoldGain/
-//!   PassFavor/CompleteFavor/PracticeTicketCost/StageDropInfo.DisplayDetailRewards；演习券
-//!   不足或理智不足一律按被拒（result=1 + 空 battleId）；通过后**开战即扣理智**（演习
-//!   扣演习券），已存在关卡 `dungeon.stages[stageId].startTimes += 1`，新关卡补默认条目，
-//!   并把战斗凭证写进 `dungeon.pendingBattle`（battleId/stageId/isPractice/apCharged/
-//!   apFailReturn/practiceCost/loginTime/squad/ts）。
-//! - battleFinish：用 battleStart 快照的 loginTime 解密战报（AES-128-CBC，key =
-//!   md5("pM6Umv*^hVQuB6t&" + loginTime)，hex 载荷末 32 位为 IV），按 battleId 查凭证：
-//!   缺凭证 / 战斗号不符 / 关卡不在表内 → result 0 空壳（不写档不发奖）；settled=1 →
-//!   result 1 空壳；演习 → 关卡 state 0→1；失败（completeState=1）→ state 0→1 并按
-//!   noCostCnt / ApFailReturn 返还理智（不超过 battleStart 实扣额 apCharged）；胜利
-//!   （2/3）→ 推进 state（`PlayerStageState` 上限 COMPLETE=3，不回退）、completeTimes+1、
-//!   首通奖励（DisplayDetailRewards 中 DropType∈{1,8} 的条目各 1 件）、经验/金币
-//!   （completeState 2→×1、3→×1.2）、出战干员信赖（3 星 CompleteFavor，否则 PassFavor）、
-//!   剿灭关（camp_ / camp_zone）击杀数计入 campaignsV2 并按周上限结算 4003 合成玉。
-//!
-//! 已知取舍（同步记录在 docs/design.md）：
-//! - 战斗凭证落玩家存档 `dungeon.pendingBattle`（参考实现用账号库 battle_infos），客户端
-//!   忽略未知附加键，WAL 可确定性重放；battleFinish 保留凭证并置 settled=1，重复提交
-//!   同一 battleId 返回 result 1；
-//! - 解锁链：胜利结算后按 StageTable.UnlockCondition 把「前置已满足且尚未入档」的关卡写入
-//!   默认条目并回传 unlockStages（只从本次结算关卡出发）；主线推荐指针另按官方
-//!   StageData.SlProgress 的唯一连续后继推进，缺号、重复序号或未满足条件时保留原值；
-//! - 开放窗口：battleStart 用 `stage_table.StageValidInfo` 拒绝「窗口整段仍在未来」的关卡
-//!   （未上线的活动关 / 新章节 / 突袭关）；有意**不**校验窗口结束，已结束的活动仍可游玩
-//!   （私服定位，见 stage_not_open_yet 注释）；
-//! - 掉落：按 DisplayDetailRewards 的 DropType 结算（2 普通→rewards、3 特殊→unusualRewards、
-//!   4 额外→additionalRewards；Type=FURN 一律进 furnitureRewards；dt1/dt8 仍是首通奖励），
-//!   OccurPercent 概率口径来自社区参考实现（非官服证据，见 tmp/s153/NOTES.md），实际发放
-//!   结果写入 WAL 并按其重放（重放不再掷概率）；
-//! - 未实现：unlockStagesObject（前置解锁分支的状态对象）、dropReward 的数量/稀有度加成/
-//!   阶段修正（内容包 DisplayDetailRewards 无 Count 字段且无官服样本）、好友建议
-//!   （suggestFriend 恒 false）、助战社交点、战斗记录留存；
-//! - 玩家经验按 gamedata_const.PlayerExpMap/PlayerApMap 升级并补满理智（对齐
-//!   kernel/inventory.ts 的 EXP_PLAYER 分支），但不发 upgradePlayer 相关事件；
-//! - 未知关卡直接按被拒处理（参考实现对未知关卡回 result=0 最小骨架），避免客户端
-//!   白嫖开局。
+//! 解锁链从本关向后扫描。主线推荐只沿唯一连续的 SlProgress 推进。
+//! 历史活动允许过期后游玩，开放窗口只拦截尚未开放的关卡。
+//! 掉落概率沿用社区参考实现，缺少官服样本，DisplayDetailRewards 也未提供数量。
 
 use std::collections::BTreeSet;
 
@@ -244,11 +208,11 @@ pub struct StandardBattleFinishOutcome {
     pub campaign_fee_before: i64,
     pub campaign_fee_after: i64,
     pub campaign_kind: Option<i64>,
-    /// 失败结算上报的遭遇敌人键（dexNav 用；WAL 重放需要）。
+    /// 失败时上报的遭遇敌人键，供 dexNav 使用。
     pub enemies: Vec<String>,
-    /// 失败结算是否真的推进了关卡 state（重放时决定是否写 dexNav）。
+    /// 失败结算是否推进了关卡状态。
     pub write_dex: bool,
-    /// battleStart 快照的编队（重放信赖结算用）。
+    /// 结算信赖使用开战时的编队。
     pub squad: Value,
     pub medals: Vec<String>,
     pub equip_missions: Vec<crate::equipment_mission::EquipMissionAdvance>,
@@ -278,7 +242,6 @@ pub struct StandardBattleFinishOutcome {
     pub changed: bool,
 }
 
-/// battleStart 落库参数（battleStart 与 WAL 重放共用）。
 pub struct StartWrites<'a> {
     pub stage_id: &'a str,
     pub battle_id: &'a str,
@@ -297,9 +260,7 @@ pub struct StartWrites<'a> {
     pub escort_task: Option<&'a str>,
 }
 
-// ---------------------------------------------------------------------------
 // 存档小工具（dungeon 分区整对象读改写，与 campaign/tower 同口径）
-// ---------------------------------------------------------------------------
 
 /// OccurPercent 档位 → 命中百分比。
 ///
@@ -593,9 +554,7 @@ fn standard_squad_valid(state: &mut PlayerState, squad: &Value, predefined: bool
     predefined || !instances.is_empty()
 }
 
-// ---------------------------------------------------------------------------
 // 静态表读取
-// ---------------------------------------------------------------------------
 
 /// 从内容包解析一关的配置（关卡不在 StageTable → None）。
 pub fn resolve_stage(package: &Package, stage_id: &str) -> Option<StandardBattleStage> {
@@ -1241,12 +1200,8 @@ pub(crate) fn grant_player_exp(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // battleStart
-// ---------------------------------------------------------------------------
 
-/// battleStart 落库（battleStart 与 WAL 重放共用）：写关卡 startTimes/practiceTimes、
-/// 扣理智或演习券、覆盖战斗凭证。
 fn apply_start(
     state: &mut PlayerState,
     writes: &StartWrites<'_>,
@@ -1615,9 +1570,7 @@ fn battle_start_checked(
     if fixed_wolumonde_squad && options.assist_friend.is_some_and(|id| !id.is_empty()) {
         return Ok(rejected);
     }
-    // 悖论模拟（`mem_` 手册关卡）：只能经 /charBuild/addonStage 入口开战，且必须持有该干员并
-    // 达到 HandbookStageData.UnlockParam[AWAKE] 的精英化阶段/等级、已过 StageGetTime 开放时间。
-    // 修复前任意玩家可对 316 个 mem_ 关卡直接开战，白嫖首通奖励（4003 合成玉等）并写 troop.addon。
+    // 悖论模拟只允许从 /charBuild/addonStage 开战。
     let paradox = paradox_meta(package, &stage.stage_id);
     if addon_stage != paradox.is_some() {
         return Ok(rejected);
@@ -1630,8 +1583,6 @@ fn battle_start_checked(
             return Ok(rejected);
         }
     }
-    // 开放窗口：尚未开放的关卡（未上线的活动关 / 新章节 / 突袭关）拒绝开战。
-    // 与 UnlockCondition 拒绝同口径：result=1 空壳、不扣理智、不写凭证。
     if crate::act13side::stage_available(state, package, now, &stage.stage_id) == Some(false)
         || !crate::open_server::v3::resource_zone_available(state, package, &stage.zone_id, now)
     {
@@ -1802,7 +1753,6 @@ fn battle_start_checked(
         let parts = cart::configured_parts(state, package, &stage.stage_id, options.is_replay);
         ext_set(state, &["battle", PENDING_BATTLE, "cartParts"], json!(parts))?;
     }
-    // 任务事件：消耗理智（CostAp 分支 0，按实扣理智累加）。WAL 重放走 battle_start_replay。
     crate::mission::on_cost_ap(state, package, ap_debit)?;
     Ok(StandardBattleStartOutcome {
         result: 0,
@@ -1819,7 +1769,6 @@ fn battle_start_checked(
     })
 }
 
-/// battleStart 的 WAL 重放（不查静态表：判定结果都来自 payload）。
 #[allow(clippy::too_many_arguments)]
 pub fn battle_start_replay(
     state: &mut PlayerState,
@@ -1857,16 +1806,13 @@ pub fn battle_start_replay(
         None,
         false,
     )?;
-    // 任务事件：消耗理智（与 live 开战同口径）。
     if let Some(package) = package {
         crate::mission::on_cost_ap(state, package, ap_charged)?;
     }
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // battleFinish
-// ---------------------------------------------------------------------------
 
 /// 失败结算把本关敌人写进 `dexNav.enemy.stage[stageId]`（参考实现失败分支）。
 pub(crate) fn write_dex_enemy(
@@ -2400,13 +2346,8 @@ fn battle_finish_checked(
         }
         return Ok(outcome);
     }
-    // —— 胜利（completeState 2/3）——
-    //
-    // completeState 是客户端 `PlayerBattleRank`（FAIL=1 / PASS=2 / COMPLETE=3，CS 枚举无第 4 项），
-    // 而落档的 `dungeon.stages[].state` 是 `PlayerStageState`（UNLOCKED=0 / PLAYED=1 / PASS=2 /
-    // COMPLETE=3，CS 枚举同样只有 4 项）。参考实现照抄出来的「state==3 且 completeState==4
-    // 算新纪录」分支既没有枚举依据，又会把 state 写成非法值 4（此后 3 星/4 星交替提交可反复
-    // 触发首通奖励）。这里按枚举边界收敛：落档档位夹到 COMPLETE=3，首通只看「本次首次达到 3 星」。
+    // PlayerBattleRank 和 PlayerStageState 的上限均为 COMPLETE=3。
+    // 写入 4 会让交替提交 3 和 4 的战报重复触发首通奖励。
     let victory_state = complete_state.clamp(1, COMPLETE_STATE);
     let (exp_scale, gold_scale) = match victory_state {
         COMPLETE_STATE => (1.2, 1.2),
@@ -2663,7 +2604,6 @@ fn battle_finish_checked(
     if !campaign_entry && victory_state >= 2 {
         outcome.main_buff |= crate::mission::main_buff::on_clear(state, package, now, &stage)?;
     }
-    // 实际发放的掉落写入 WAL，重放使用已记录的奖励。
     let mut first_rewards_for_battle = Vec::new();
     let mut drops = Vec::new();
     let mut unusual = Vec::new();
@@ -3203,14 +3143,9 @@ fn pending_obsidian(pending: &Value) -> Option<ObsidianBattleEntry> {
     serde_json::from_value(pending.get("obsidian")?.clone()).ok()
 }
 
-// ---------------------------------------------------------------------------
 // 战斗回放（/quest/getBattleReplay、/quest/saveBattleReplay）
-// ---------------------------------------------------------------------------
 
-/// 回放存储键（`dnExt.battle.replays[stageId]`）。
-///
-/// 参考实现把回放放账号库 replays 表（本仓没有独立账号库），这里落在服务端专用分区
-/// `dnExt`（不下发客户端），随 WAL 一起重放。
+/// 回放按关卡保存在服务端分区 `dnExt.battle.replays[stageId]`。
 pub const BATTLE_REPLAYS: &str = "replays";
 
 /// 最近一次开战凭证（不随结算删除）：battleId → stageId 的反查来源。

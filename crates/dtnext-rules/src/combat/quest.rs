@@ -1,22 +1,7 @@
-//! /quest/* —— 编队、剧情/隐藏关卡、特殊关卡与主线奖励结算。
+//! `/quest/*` 编队、剧情与隐藏关卡、特殊关卡和主线奖励。
 //!
-//! 语义以客户端协议/状态模型及官方内容包为准：
-//!
-//! - squadFormation：编队及非空槽位干员必须存在，保留 null 空槽并写强类型归一化后的 slots；
-//! - changeSquadName：编队存在则写 name；
-//! - unlockHideStage：仅接受 ActivityTable.HiddenStageData 中的隐藏关，入口及全部任务完成才确认 unlock；
-//! - finishStoryStage：只接受 `StageData.IsStoryOnly` 且前置/开放条件满足的剧情关；
-//!   拒绝时不写档、不发奖，按 SpecialStoryStageRewardResponse 只回 rewards 与 delta；
-//!   开放窗口未到的剧情关同样拒绝；首通把 state 置 3 并发放 `StageDropInfo.DisplayDetailRewards`
-//!   中 DropType∈{1,8} 的首通掉落（st_/act*_st0x 剧情关实测为 4002 至纯源石 ×1），
-//!   以本次结算关卡为起点扫描解锁链；
-//! - getCowLevelReward：奖励声明在 StageTable.Stages[id].S_extraInfo[0].Rewards，
-//!   物品类型由 ItemTable.Items[id].ItemType 权威取值；任一物品缺定义整批拒发（fail-closed，
-//!   不写已领标记）；只有 cowLevel[id].fts > 0 且 rts <= 0 才可领取，只更新 rts；
-//! - getMainlineRecordRewards：ZoneTable.ZoneRecordGroupedData[zoneId].Records[]，
-//!   按请求中的 BindStageId 独立校验通关/附加任务并发奖，领取键为 mainline.record[stageId]；
-//!   历史错误 recordId 标记保留并阻止对应整节点重复发放；
-//! - getMainlineCache：仅移除实际发放的缓存奖励，保留未解析或未发放的条目。
+//! 剧情关只发首通掉落，并从本关推进解锁链。主线记录按 BindStageId 独立领奖，
+//! 主线缓存只移除已发放的条目。
 
 use std::collections::HashSet;
 
@@ -42,9 +27,7 @@ const ITEM_TYPE_ENUM: &str = crate::item::ITEM_TYPE_ENUM;
 /// 干员职业枚举（CharacterData.Profession）。
 pub const PROFESSION_ENUM: &str = "enum__Torappu_ProfessionCategory";
 
-// ---------------------------------------------------------------------------
 // 编队
-// ---------------------------------------------------------------------------
 
 /// 编队槽位（归一化后写回存档的形状，字段对齐客户端 PlayerSquadItem）。
 #[derive(Debug, Clone, PartialEq)]
@@ -217,7 +200,6 @@ fn apply_squad_formation(
     );
     let mut draft = state.fork();
     draft.set_value(&["troop", "squads", key.as_str(), "slots"], value)?;
-    // 任务事件：保存编队（SquadFormation），每次成功保存计 1。
     if let Some(package) = package {
         crate::mission::on_squad_formation(&mut draft, package)?;
     }
@@ -253,7 +235,6 @@ fn apply_squad_name(
         &["troop", "squads", key.as_str(), "name"],
         Value::String(name.to_string()),
     )?;
-    // 任务事件：编队改名（ChangeSquadName），每次成功改名计 1。
     if let Some(package) = package {
         crate::mission::on_change_squad_name(&mut draft, package)?;
     }
@@ -261,9 +242,7 @@ fn apply_squad_name(
     Ok(changed)
 }
 
-// ---------------------------------------------------------------------------
 // 关卡存在性与隐藏关卡
-// ---------------------------------------------------------------------------
 
 fn stage_record<'a>(package: &'a Package, stage_id: &str) -> Option<Record<'a>> {
     package.record(STAGE_TABLE, STAGE_CONTAINER, stage_id)
@@ -334,9 +313,7 @@ pub fn unlock_hide_stage(
     Ok(true)
 }
 
-// ---------------------------------------------------------------------------
 // 内容包奖励读取
-// ---------------------------------------------------------------------------
 
 /// ItemTable.Items[id].ItemType → 物品类型枚举名（内容包权威来源）。
 fn item_table_type(package: &Package, item_id: &str) -> Option<String> {
@@ -440,9 +417,7 @@ fn normalize_bundle(
     Some(RewardBundle::new(id, count, item_type))
 }
 
-// ---------------------------------------------------------------------------
 // 剧情关卡结算
-// ---------------------------------------------------------------------------
 
 /// 剧情关卡结算结果。
 #[derive(Debug, Clone, Default)]
@@ -584,9 +559,7 @@ pub fn finish_story_stage(
     })
 }
 
-// ---------------------------------------------------------------------------
 // 特殊关卡（牛关）奖励
-// ---------------------------------------------------------------------------
 
 /// /quest/getCowLevelReward：按 S_extraInfo[0].Rewards 发奖并写 dungeon.cowLevel。
 pub fn cow_level_reward(
@@ -659,9 +632,7 @@ pub fn cow_level_reward(
     Ok(granted)
 }
 
-// ---------------------------------------------------------------------------
 // 主线记录奖励与主线缓存
-// ---------------------------------------------------------------------------
 
 /// EP12 区域记录附加条件来自 ZoneMetaData.ZoneRecordMissionData：
 /// 磨难关三星且确认身份的暗探到达目标点。普通敌方漏怪不算该自定义事件。
@@ -853,9 +824,7 @@ pub fn mainline_cache(
     Ok(granted)
 }
 
-// ---------------------------------------------------------------------------
 // 助战：干员职业
-// ---------------------------------------------------------------------------
 
 /// 干员职业名（CharacterData.Profession → PIONEER / WARRIOR ...）。
 pub fn squad_operator_ids(
