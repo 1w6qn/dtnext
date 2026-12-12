@@ -3,7 +3,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::{Arc, Weak};
 
 use dtnext_data::Package;
-use dtnext_state::{ObjectStamp, PlayerState};
+use dtnext_state::{ObjectStamp, PartitionStamp, PlayerState};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -437,7 +437,7 @@ pub fn refresh_version(
     version_id: &str,
     now: i64,
 ) -> Result<(Vec<String>, Vec<String>), RuleError> {
-    if refresh_season(state, package, data, activity_id, version_id, now)? {
+    if refresh_season(state, package, data, activity_id, version_id, now, false)? {
         chess_pool::sync(state, package, data, activity_id, version_id)
     } else {
         Ok((Vec::new(), Vec::new()))
@@ -453,9 +453,22 @@ struct CheckedSquad {
     squad: ObjectStamp,
 }
 
-/// 常驻和历史赛季可同时存在。只记住已完成且无需改写的棋池检查。
+struct CheckedSeason {
+    package: Weak<Package>,
+    data: Weak<AutoChessData>,
+    activity: String,
+    version: String,
+    partition: PartitionStamp,
+    has_run: bool,
+    bonus: Option<i64>,
+    checked_at: i64,
+    next_start: i64,
+}
+
+/// 常驻和历史赛季可同时存在，赛季初始化与棋池各自按输入失效。
 #[derive(Clone, Default)]
 pub struct AccountSquads {
+    season: Option<Arc<CheckedSeason>>,
     permanent: Option<Arc<CheckedSquad>>,
     legacy: Option<Arc<CheckedSquad>>,
 }
@@ -470,8 +483,44 @@ impl AccountSquads {
         version: &str,
         now: i64,
     ) -> Result<(), RuleError> {
-        if !refresh_season(state, package, data, activity, version, now)? {
+        let inputs = if data.is_legacy() {
+            None
+        } else {
+            state.partition_stamp("autochessPerm").map(|stamp| {
+                (stamp, state.get_i64(&regulation_bonus_path(activity)), simulation::has_run(state, activity))
+            })
+        };
+        let reusable = self.season.as_ref().zip(inputs.as_ref()).is_some_and(|(last, (stamp, bonus, has_run))| {
+            last.package.as_ptr() == Arc::as_ptr(package)
+                && last.data.as_ptr() == Arc::as_ptr(data)
+                && last.activity == activity && last.version == version
+                && (last.checked_at..last.next_start).contains(&now)
+                && last.partition.matches(stamp)
+                && last.bonus == *bonus && last.has_run == *has_run
+        });
+        if !refresh_season(state, package, data, activity, version, now, reusable)? {
             return Ok(());
+        }
+        // 只复用整次刷新未改写的分区，避免把本轮解锁结果当成已经核对过的输入。
+        if let Some((partition, bonus, has_run)) = inputs.filter(|(before, _, _)| {
+            !reusable && state.partition_stamp("autochessPerm").is_some_and(|after| before.matches(&after))
+        }) {
+            let modes = data.season(activity, version).and_then(|s| s.get("modeDataDict"));
+            let next_start = data.versions.as_object().into_iter().chain(modes.and_then(Value::as_object))
+                .flat_map(|rows| rows.values())
+                .filter_map(|row| row.get("startTime").and_then(Value::as_i64))
+                .filter(|&start| start > now).min().unwrap_or(i64::MAX);
+            self.season = Some(Arc::new(CheckedSeason {
+                package: Arc::downgrade(package),
+                data: Arc::downgrade(data),
+                activity: activity.to_owned(),
+                version: version.to_owned(),
+                partition,
+                has_run,
+                bonus,
+                checked_at: now,
+                next_start,
+            }));
         }
         let slot = if data.is_legacy() { &mut self.legacy } else { &mut self.permanent };
         let inputs = state.object_stamp(&["troop", "chars"])
@@ -508,6 +557,7 @@ fn refresh_season(
     activity_id: &str,
     version_id: &str,
     now: i64,
+    season_checked: bool,
 ) -> Result<bool, RuleError> {
     let version = data.version(version_id).ok_or_else(|| RuleError::internal("missing AutoChess version"))?;
     let season = data.season(activity_id, version_id).ok_or_else(|| RuleError::internal("missing AutoChess season"))?;
@@ -519,6 +569,27 @@ fn refresh_season(
     let period = version.get("periodType").and_then(|value| {
         value.as_str().or_else(|| package.enum_name("enum__Torappu_AutoChessPeriodType", value.as_i64()?))
     }).ok_or_else(|| RuleError::internal("unknown AutoChess period"))?;
+    if !season_checked {
+        refresh_permanent(state, package, data, activity_id, version_id, season, period, now)?;
+    }
+    ensure_regulation_activity(state, activity_id)?;
+    if super::data::is_regulation_version(version_id) && period == "SEASON" {
+        super::regulation_missions::refresh(state, package, now)?;
+    }
+    super::shop::sync_permanent_balance(state, data, now)?;
+    Ok(true)
+}
+
+fn refresh_permanent(
+    state: &mut PlayerState,
+    package: &Package,
+    data: &AutoChessData,
+    activity_id: &str,
+    version_id: &str,
+    season: &Value,
+    period: &str,
+    now: i64,
+) -> Result<(), RuleError> {
     let mut root = state.get(&["autochessPerm"]).unwrap_or_else(|| json!({}));
     let root_object = root.as_object_mut().ok_or_else(|| RuleError::internal("invalid AutoChess state"))?;
     for key in ["band", "trainingModeFin", "skins"] {
@@ -599,12 +670,7 @@ fn refresh_season(
         refresh_regulation_bands(object(current, "band")?, season, &Value::Null)?;
     }
     state.set_value(&["autochessPerm"], root)?;
-    ensure_regulation_activity(state, activity_id)?;
-    if regulation && period == "SEASON" {
-        super::regulation_missions::refresh(state, package, now)?;
-    }
-    super::shop::sync_permanent_balance(state, data, now)?;
-    Ok(true)
+    Ok(())
 }
 
 pub(super) fn mode_open(data: &AutoChessData, mode: &Value, entry: &Value, now: i64) -> bool {
