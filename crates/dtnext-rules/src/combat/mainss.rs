@@ -132,11 +132,8 @@ pub(crate) fn permanent_activity(package: &Package, retro_id: &str) -> Option<&'
         .map(|chapter| chapter.id)
 }
 
-pub(crate) fn permanent_group(id: &str) -> Option<&'static str> {
-    CHAPTERS
-        .iter()
-        .find(|chapter| chapter.id == id)
-        .map(|chapter| chapter.retro)
+pub(crate) fn permanent_groups() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CHAPTERS.iter().map(|chapter| (chapter.id, chapter.retro))
 }
 
 fn chapter_for_stage(package: &Package, stage: &str) -> Option<&'static Chapter> {

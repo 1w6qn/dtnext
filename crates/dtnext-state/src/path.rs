@@ -32,6 +32,11 @@ impl ObjectRow<'_> {
         matches!(self.0, Val::Obj(_))
     }
 
+    pub fn field_count(&self) -> Option<usize> {
+        let Val::Obj(row) = self.0 else { return None };
+        Some(row.len())
+    }
+
     /// 仅展开选中的字段，其余成员保留在槽树中。
     pub fn get_value(&self, name: &str) -> Option<Value> {
         self.field(name).map(Val::to_value)

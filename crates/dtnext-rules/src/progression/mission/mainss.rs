@@ -8,6 +8,28 @@ pub(super) fn permanent_activity(pkg: &Package, meta: &MissionDef) -> Option<&'s
     mainss::permanent_activity(pkg, &meta.mission_group)
 }
 
+struct PermanentGroup {
+    activity: &'static str,
+    id: &'static str,
+    group: GroupDef,
+    missions: Vec<MissionDef>,
+}
+
+struct PermanentGroups(Vec<PermanentGroup>);
+
+impl PermanentGroups {
+    fn load(pkg: &Package) -> Self {
+        Self(mainss::permanent_groups().filter_map(|(activity, id)| {
+            let group = load_group(pkg, id).filter(|group| group.ty == "RETRO")?;
+            let missions = group.mission_ids.iter()
+                .filter_map(|mission_id| meta_of(pkg, mission_id))
+                .filter(|meta| meta.ty == "RETRO" && meta.mission_group == id)
+                .collect();
+            Some(PermanentGroup { activity, id, group, missions })
+        }).collect())
+    }
+}
+
 pub(crate) fn refresh_mainss_permanent_missions(
     state: &mut PlayerState,
     pkg: &Package,
@@ -17,25 +39,19 @@ pub(crate) fn refresh_mainss_permanent_missions(
     if !mainss::permanent_missions_open(state, pkg, id, now) {
         return Ok(());
     }
-    let Some(group_id) = mainss::permanent_group(id) else {
+    let groups = pkg.cached_projection(|| PermanentGroups::load(pkg));
+    let Some(entry) = groups.0.iter().find(|entry| entry.activity == id) else {
         return Ok(());
     };
-    let Some(group) = load_group(pkg, group_id).filter(|group| group.ty == "RETRO") else {
-        return Ok(());
-    };
-    let path = ["mission", "missionGroups", group_id];
-    if state.get_i64(&path) == Some(1) || !group_unlocked(state, &group) {
+    let path = ["mission", "missionGroups", entry.id];
+    if state.get_i64(&path) == Some(1) || !group_unlocked(state, &entry.group) {
         return Ok(());
     }
     if !state.contains(&path) {
         state.set_i64(&path, 0)?;
     }
-    for mission_id in group.mission_ids {
-        if let Some(meta) = meta_of(pkg, &mission_id)
-            .filter(|meta| meta.ty == "RETRO" && meta.mission_group == group_id)
-        {
-            update_mission(state, pkg, &meta, now)?;
-        }
+    for meta in &entry.missions {
+        update_mission(state, pkg, meta, now)?;
     }
     Ok(())
 }
@@ -119,18 +135,28 @@ pub(super) fn update_mission(
     if meta.template != "CompleteAnyStage"
         || param_at(meta, 0) != "0"
         || (meta.count_end_ts >= 0 && counted_at > meta.count_end_ts)
-        || state_of(state, &meta.ty, &meta.id) == MISSION_STATE_CLAIMED
-        || !conditions_met(state, pkg, meta)
     {
         return Ok(false);
     }
-    let saved = saved_value(state, meta);
+    let row = state.object_row(&state_path(&meta.ty, &meta.id));
+    if row.as_ref().and_then(|row| row.get_i64("state")) == Some(MISSION_STATE_CLAIMED) {
+        return Ok(false);
+    }
+    let known = row.as_ref().and_then(|row| binary_progress(row, MISSION_STATE_ACTIVE));
+    if !conditions_met(state, pkg, meta) {
+        return Ok(false);
+    }
+    let saved = known.unwrap_or_else(|| saved_value(state, meta));
     let value = evaluate_value(state, pkg, meta);
+    let target = target_of(meta);
+    if target == 1 && known.is_some() && saved >= value {
+        return Ok(false);
+    }
     write_node(
         state,
         meta,
         MISSION_STATE_ACTIVE,
-        target_of(meta),
+        target,
         saved.max(value),
     )
 }

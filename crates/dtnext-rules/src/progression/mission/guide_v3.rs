@@ -3,7 +3,7 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use super::{
-    mission_node, stage_state, state_path, write_mission_node, MissionOutcome,
+    binary_progress, mission_node, stage_state, state_path, write_mission_node, MissionOutcome,
     MISSION_STATE_ACTIVE, MISSION_STATE_CLAIMED, MISSION_STATE_LOCKED,
 };
 use crate::grant::{merge_items, RewardBundle};
@@ -42,7 +42,6 @@ struct GuideData {
     groups: Vec<GuideGroup>,
     active: [Value; 2],
     locked: [Value; 2],
-    progress: [Vec<u8>; 2],
 }
 
 impl GuideData {
@@ -70,13 +69,9 @@ impl GuideData {
             });
         }
         let active = [0, 1].map(|value| mission_node(MISSION_STATE_ACTIVE, 1, value));
-        let progress = active.each_ref().map(|node| {
-            serde_json::to_vec(&node["progress"]).expect("numeric guide progress")
-        });
         Self {
             groups,
             active,
-            progress,
             locked: [0, 1].map(|value| mission_node(MISSION_STATE_LOCKED, 1, value)),
         }
     }
@@ -299,17 +294,12 @@ pub(super) fn refresh(
                 continue;
             }
             group_done &= !mission.required;
-            // 只跳过形状完全相同的节点。额外字段、旧进度格式仍按原值比较和修复。
-            let known = row.as_ref().and_then(|row| row.array_json("progress"))
-                .and_then(|raw| guide.progress.iter().position(|progress| progress == raw));
-            if let Some(value) = known.filter(|_| current == Some(phase)) {
-                if state.object_len(&path) == Some(2) {
-                    if value == 0 && group_open && completed(state, package, mission) {
-                        state.set_value(&path, nodes[1].clone())?;
-                        touched += 1;
-                    }
-                    continue;
+            if let Some(value) = row.as_ref().and_then(|row| binary_progress(row, phase)) {
+                if value == 0 && group_open && completed(state, package, mission) {
+                    state.set_value(&path, nodes[1].clone())?;
+                    touched += 1;
                 }
+                continue;
             }
             let node = state.get(&path);
             let fulfilled = node
