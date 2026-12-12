@@ -310,7 +310,12 @@ pub(super) fn settle(
         result.trophy_gain = add_counter(state, &trophy_path, score)?;
         result.trophy += result.trophy_gain;
     }
-    update_missions(state, package, activity, now, Some(facts))?;
+    update_missions(state, package, activity, now, Some(MissionFacts {
+        mode_id: facts.mode_id,
+        pass_round: facts.pass_round,
+        cleared: facts.cleared,
+        active_bonds: facts.active_bonds,
+    }))?;
     if facts.cleared {
         record_medal_facts(state, package, season, activity, now, facts)?;
     }
@@ -567,12 +572,19 @@ pub(super) fn refresh_missions(
     update_missions(state, package, activity, now, None)
 }
 
-fn update_missions(
+pub(super) struct MissionFacts<'a> {
+    pub mode_id: &'a str,
+    pub pass_round: u8,
+    pub cleared: bool,
+    pub active_bonds: &'a [(&'a str, i64)],
+}
+
+pub(super) fn update_missions(
     state: &mut PlayerState,
     package: &Package,
     activity: &str,
     now: i64,
-    facts: Option<&LegacyOutcome<'_>>,
+    facts: Option<MissionFacts<'_>>,
 ) -> Result<(), RuleError> {
     let Some((_, missions)) = activity_missions(package, activity) else {
         return Ok(());
@@ -587,7 +599,7 @@ fn update_missions(
             continue;
         }
         let previous = saved["progress"][0]["value"].as_i64().unwrap_or(0);
-        let updated = facts
+        let updated = facts.as_ref()
             .filter(|facts| {
                 (mission.count_end_ts < 0 || now <= mission.count_end_ts)
                     && mission.param[2]
@@ -613,7 +625,7 @@ fn update_missions(
     Ok(())
 }
 
-fn mission_path(id: &str) -> [&str; 4] {
+pub(super) fn mission_path(id: &str) -> [&str; 4] {
     ["mission", "missions", BUCKET, id]
 }
 
@@ -639,7 +651,7 @@ fn mission_target(mission: &MissionDef, activity: &str) -> Option<i64> {
         .filter(|target| *target > 0)
 }
 
-fn mission_progress(mission: &MissionDef, facts: &LegacyOutcome<'_>, previous: i64) -> i64 {
+fn mission_progress(mission: &MissionDef, facts: &MissionFacts<'_>, previous: i64) -> i64 {
     match mission.template.as_str() {
         "ActAutoChessSeasonPassGame" => previous.saturating_add(i64::from(facts.cleared)),
         "ActAutoChessSeasonPassRound" => {
@@ -654,6 +666,26 @@ fn mission_progress(mission: &MissionDef, facts: &LegacyOutcome<'_>, previous: i
             .map(|(_, layer)| *layer)
             .fold(previous, i64::max),
     }
+}
+
+pub(super) fn claimable_node(
+    state: &mut PlayerState,
+    activity: &str,
+    mission: &MissionDef,
+    claim: &ActivityClaim<'_>,
+) -> Option<Value> {
+    let selected = match *claim {
+        ActivityClaim::Single(id) => mission.id == id,
+        ActivityClaim::List(ids) => ids.contains(&mission.id),
+        ActivityClaim::Group(id) => activity == id,
+    };
+    if !selected {
+        return None;
+    }
+    let target = mission_target(mission, activity)?;
+    let node = state.get(&mission_path(&mission.id))?;
+    (node["state"] == MISSION_STATE_ACTIVE && node["progress"][0]["value"].as_i64()? >= target)
+        .then_some(node)
 }
 
 pub(crate) fn confirm_missions(
@@ -678,24 +710,10 @@ pub(crate) fn confirm_missions(
     };
     let mut next = state.fork();
     for mission in &missions {
-        let selected = match claim {
-            ActivityClaim::Single(id) => mission.id == id,
-            ActivityClaim::List(ids) => ids.contains(&mission.id),
-            ActivityClaim::Group(id) => activity == id,
-        };
-        if !selected {
-            continue;
-        }
-        let Some(target) = mission_target(mission, activity) else {
+        let Some(mut node) = claimable_node(&mut next, activity, mission, &claim) else {
             continue;
         };
         let path = mission_path(&mission.id);
-        let mut node = next.get(&path).unwrap_or_default();
-        if node["state"] != MISSION_STATE_ACTIVE
-            || node["progress"][0]["value"].as_i64().unwrap_or(0) < target
-        {
-            continue;
-        }
         for reward in &mission.rewards {
             if reward.item_type == "ACTIVITY_ITEM" && reward.id == format!("{activity}_token_chess")
             {

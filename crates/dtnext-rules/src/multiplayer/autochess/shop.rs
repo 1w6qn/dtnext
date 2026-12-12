@@ -165,6 +165,13 @@ pub fn execute(
                 next.set_value(&wallet, json!(coin - price))?;
             }
             sync_permanent_balance(&mut next, data, now)?;
+            if price > 0 && data.regulation_open(package, now)
+                && (permanent || wallet.is_some_and(|path| path[3] == shop_id))
+            {
+                crate::medal_progress::record_autochess_perm_spend(
+                    &mut next, package, now, super::data::ACTIVITY_ID, price,
+                )?;
+            }
             *state = next;
             Ok(json!({"itemList": items, "pushMessage": []}))
         }

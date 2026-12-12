@@ -31,7 +31,10 @@ pub use battle::{
 pub(crate) use battle::stat_number;
 
 pub(crate) use act42d0::{settle_act42d0_claim_medals, settle_act42d0_medals};
-pub(crate) use autochess_season::record_autochess_season_medals;
+pub(crate) use autochess_season::{
+    record_autochess_perm_medals, record_autochess_perm_objectives, record_autochess_perm_spend,
+    record_autochess_season_medals, AutoChessPermMedals,
+};
 pub(crate) use autochess_verify1::record_autochess_verify1_medals;
 
 const MEDAL_TABLE: &str = "medal_table";

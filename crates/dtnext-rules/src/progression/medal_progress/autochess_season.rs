@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::RuleError;
 
@@ -19,6 +21,139 @@ pub(crate) fn record_autochess_season_medals(
     bonds: usize,
     band_badges: usize,
 ) -> Result<(), RuleError> {
+    record_medals(
+        state,
+        package,
+        now,
+        activity,
+        Event::Simulation {
+            mode: cleared_mode,
+            bands,
+            bonds,
+            band_badges,
+            upgrades: 0,
+            bond_layers: &[],
+        },
+    )
+}
+
+pub(crate) struct AutoChessPermMedals<'a> {
+    pub cleared_mode: &'a str,
+    pub upgrades: i64,
+    pub active_bonds: &'a [(&'a str, i64)],
+    pub bond_layers: &'a [(&'a str, i64)],
+}
+
+pub(crate) fn record_autochess_perm_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity: &str,
+    season: &Value,
+    facts: AutoChessPermMedals<'_>,
+) -> Result<(), RuleError> {
+    let mut bands = 0;
+    let mut band_badges = 0;
+    let mut bond_count = 0;
+    if !facts.cleared_mode.is_empty() {
+        if let Some(Value::Object(records)) =
+            state.get(&["autochessPerm", "seasons", activity, "band"])
+        {
+            for (id, row) in records {
+                let Some(band) = season["bandDataListDict"].get(&id) else {
+                    continue;
+                };
+                let passes = row["passCnt"].as_i64().unwrap_or(0);
+                if passes > 0 {
+                    bands += 1;
+                    if band["victorCount"]
+                        .as_i64()
+                        .is_some_and(|n| n > 0 && passes >= n)
+                    {
+                        band_badges += 1;
+                    }
+                }
+            }
+        }
+        let path = ["dnExt", "autochessPerm", activity, "clearedBonds"];
+        let saved = state.get(&path);
+        let mut bonds: BTreeSet<&str> = saved
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let before = bonds.len();
+        bonds.extend(facts.active_bonds.iter().filter_map(|&(id, _)| {
+            (!matches!(id, "" | "emptyShip" | "cooperateShip")).then_some(id)
+        }));
+        if bonds.len() != before {
+            state.set_value(&path, json!(bonds))?;
+        }
+        bond_count = bonds.len();
+    }
+    record_medals(
+        state,
+        package,
+        now,
+        activity,
+        Event::Simulation {
+            mode: facts.cleared_mode,
+            bands,
+            bonds: bond_count,
+            band_badges,
+            upgrades: facts.upgrades,
+            bond_layers: facts.bond_layers,
+        },
+    )
+}
+
+pub(crate) fn record_autochess_perm_spend(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity: &str,
+    price: i64,
+) -> Result<(), RuleError> {
+    record_medals(state, package, now, activity, Event::Spend(price))
+}
+
+pub(crate) fn record_autochess_perm_objectives(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity: &str,
+) -> Result<(), RuleError> {
+    let received = state.get(&["autochessPerm", "seasons", activity, "missionPoint", "recv"]);
+    let count = received
+        .as_ref()
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    record_medals(state, package, now, activity, Event::Objectives(count))
+}
+
+#[derive(Clone, Copy)]
+enum Event<'a> {
+    Simulation {
+        mode: &'a str,
+        bands: usize,
+        bonds: usize,
+        band_badges: usize,
+        upgrades: i64,
+        bond_layers: &'a [(&'a str, i64)],
+    },
+    Spend(i64),
+    Objectives(usize),
+}
+
+fn record_medals(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    activity: &str,
+    event: Event<'_>,
+) -> Result<(), RuleError> {
     let defs = medal_defs(package, now);
     let mut finished = Vec::new();
     for def in defs
@@ -30,21 +165,56 @@ pub(crate) fn record_autochess_season_medals(
             continue;
         }
         let previous = saved_progress(state, id);
-        let current = match def.template.as_str() {
-            "ActivityAutoChessPassGame"
-                if def
+        let mut target = param_num(&def.params, 1, 0);
+        let current = match (event, def.template.as_str()) {
+            (
+                Event::Simulation {
+                    mode: cleared_mode, ..
+                },
+                "ActivityAutoChessPassGame",
+            ) if !cleared_mode.is_empty()
+                && def
                     .params
                     .get(2)
                     .is_some_and(|modes| modes.split(';').any(|mode| mode == cleared_mode)) =>
             {
                 previous.saturating_add(1)
             }
-            "ActivityAutoChessBandBadgeCount" => band_badges as i64,
-            "ActivityAutoChessPassWithBandAccumulative" => bands as i64,
-            "ActivityAutoChessPassWithBondAccumulative" => bonds as i64,
+            (Event::Simulation { band_badges, .. }, "ActivityAutoChessBandBadgeCount") => {
+                band_badges as i64
+            }
+            (Event::Simulation { bands, .. }, "ActivityAutoChessPassWithBandAccumulative") => {
+                bands as i64
+            }
+            (Event::Simulation { bonds, .. }, "ActivityAutoChessPassWithBondAccumulative") => {
+                bonds as i64
+            }
+            (Event::Spend(cost), "ActivityCoinCost") => {
+                target = param_num(&def.params, 2, 0);
+                previous.saturating_add(cost)
+            }
+            (Event::Objectives(count), "AutoChessMissionsSome") => count as i64,
+            (Event::Simulation { upgrades, .. }, "ActivityAutoChessCharChessUpgrade") => {
+                previous.saturating_add(upgrades)
+            }
+            (Event::Simulation { bond_layers, .. }, "AutoChessBondAtLeastLayer") => {
+                let Some(allowed) = def.params.get(1) else {
+                    continue;
+                };
+                target = param_num(&def.params, 2, 0);
+                let minimum = param_num(&def.params, 3, 0);
+                allowed
+                    .split(',')
+                    .filter(|id| {
+                        minimum > 0
+                            && bond_layers
+                                .iter()
+                                .any(|(bond, level)| bond == id && *level >= minimum)
+                    })
+                    .count() as i64
+            }
             _ => continue,
         };
-        let target = param_num(&def.params, 1, 0);
         if target <= 0 || current <= previous {
             continue;
         }

@@ -195,18 +195,7 @@ pub(super) fn settle(
     if data.is_legacy() {
         return settle_legacy(state, package, data, run, true, false, false);
     }
-    let regulation_season = (run.game_code == 3
-        && super::super::data::is_regulation_version(&run.version_id))
-        .then(|| run.season(data).ok()).flatten();
-    let solo_level = regulation_season.and_then(|season| {
-        super::super::season::regulation_solo_level(
-            package, &run.mode_id, &season["modeDataDict"][&run.mode_id],
-        )
-    });
-    let count_solo_band = solo_level.is_some() && !run.band_id.is_empty()
-        && regulation_season.and_then(|season| season["bandDataListDict"].get(&run.band_id))
-            .is_some_and(|row| super::band_allowed(run, &run.band_id, row));
-    settle_with(state, package, run, true, false, 0, count_solo_band, solo_level)
+    settle_with(state, package, data, run, true, false, 0)
 }
 
 pub(super) fn settle_cooperative(
@@ -221,7 +210,7 @@ pub(super) fn settle_cooperative(
         return settle_legacy(state, package, data, run, eligible, violation, true);
     }
     let trophy = if eligible { trophy_points(run) } else { 0 };
-    settle_with(state, package, run, eligible, violation, trophy, false, None)
+    settle_with(state, package, data, run, eligible, violation, trophy)
 }
 
 fn settle_legacy(
@@ -279,7 +268,7 @@ fn settle_legacy(
 
 /// Keep badge progression local to the selected strategy. Imported malformed
 /// values are not silently repaired or allowed to fail the rest of settlement.
-fn count_solo_band_pass(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
+fn count_band_pass(state: &mut PlayerState, run: &Run) -> Result<(), RuleError> {
     let path = [ROOT, "seasons", &run.activity_id, "band", &run.band_id, "passCnt"];
     let count = match state.get(&path[..5]) {
         Some(row) => {
@@ -305,16 +294,14 @@ fn count_solo_band_pass(state: &mut PlayerState, run: &Run) -> Result<(), RuleEr
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn settle_with(
     state: &mut PlayerState,
     package: &Package,
+    data: &AutoChessData,
     run: &Run,
     eligible: bool,
     violation: bool,
     trophy_gain: i64,
-    count_solo_band: bool,
-    regulation_solo_level: Option<u8>,
 ) -> Result<Value, RuleError> {
     if run.phase != Phase::Finished {
         return Err(RuleError::bad_request("卫戍协议模拟尚未结束"));
@@ -361,27 +348,59 @@ fn settle_with(
         next.set_value(&earned_path, json!(earned + award))?;
         next.set_value(&balance_path, json!(balance))?;
     }
-    if run.game_code == 3 {
+    // 换包后仍按开局保存的结算条款发放认证，不能用新表推算旧局任务。
+    let regulation = run.season(data).ok().filter(|_| is_regulation_version(&run.version_id));
+    if eligible && run.game_code == 3 {
         let complete = counter(state, &complete_path)?;
         next.set_value(
             &complete_path,
             json!((complete + 1).min(i64::from(i32::MAX))),
         )?;
-        if count_solo_band {
-            count_solo_band_pass(&mut next, run)?;
+        if let Some(season) = regulation {
+            let band = &season["bandDataListDict"][&run.band_id];
+            if !run.band_id.is_empty() && super::band_allowed(run, &run.band_id, band) {
+                count_band_pass(&mut next, run)?;
+            }
+            if let Some(level) = super::super::season::regulation_solo_level(
+                package, &run.mode_id, &season["modeDataDict"][&run.mode_id],
+            ).filter(|_| defeated_final_boss) {
+                let hidden_victory = run.rounds.last_key_value().is_some_and(|(&last, round)| {
+                    run.pass_round == last && run.round == last && !round.boss_id.is_empty()
+                        && run.boss_record.iter().any(|boss| {
+                            boss["isHiddenBoss"] == true && text(boss, "bossId") == round.boss_id
+                        })
+                });
+                super::super::season::record_challenge_bonus(
+                    &mut next, package, &run.activity_id, level, hidden_victory,
+                    run.hp, int(band, "totalHp"),
+                )?;
+            }
         }
-        // The server records bossRecord only on victory. A hidden-round loss still
-        // counts as a standard clear but must not grant this extra level.
-        if let Some(level) = regulation_solo_level.filter(|_| {
-            defeated_final_boss && run.rounds.last_key_value().is_some_and(|(&last, round)| {
-                run.pass_round == last && run.round == last && !round.boss_id.is_empty()
-                    && run.boss_record.iter().any(|boss| {
-                        boss["isHiddenBoss"] == true && text(boss, "bossId") == round.boss_id
-                    })
-            })
-        }) {
-            super::super::season::record_hidden_core_bonus(&mut next, package, &run.activity_id, level)?;
+    }
+    if let Some(season) = regulation.filter(|_| eligible && data.regulation_open(package, run.end_ts)) {
+        let active_bonds: Vec<_> = run.economy.bonds.iter()
+            .filter(|(_, bond)| bond.is_active)
+            .map(|(id, bond)| (id.as_str(), i64::from(bond.stack_persist_cnt) + i64::from(bond.stack_tmp_cnt)))
+            .collect();
+        let mut peaks = run.economy.bond_peaks.clone();
+        for &(id, layers) in &active_bonds {
+            let peak = peaks.entry(id.to_owned()).or_default();
+            *peak = (*peak).max(layers);
         }
+        let bond_layers: Vec<_> = peaks.iter().map(|(id, &layers)| (id.as_str(), layers)).collect();
+        let cleared = run.game_code == 3;
+        super::super::regulation_missions::settle(
+            &mut next, package, run.end_ts, &run.mode_id, run.pass_round, cleared, &active_bonds,
+        )?;
+        crate::medal_progress::record_autochess_perm_medals(
+            &mut next, package, run.end_ts, &run.activity_id, season,
+            crate::medal_progress::AutoChessPermMedals {
+                cleared_mode: if cleared { &run.mode_id } else { "" },
+                upgrades: run.economy.title_counters().map_or(0, |c| c.character_promotions as i64),
+                active_bonds: &active_bonds,
+                bond_layers: &bond_layers,
+            },
+        )?;
     }
     let updated_trophy = trophy.saturating_add(trophy_gain).min(i64::from(i32::MAX));
     if updated_trophy != trophy {

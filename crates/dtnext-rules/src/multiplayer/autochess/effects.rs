@@ -434,6 +434,7 @@ impl EffectState {
         apply_bond_changes(season, economy, &mut bonds, source, changes)?;
         self.bond_receipts.insert(sequence, receipt);
         economy.bonds = bonds;
+        economy.record_bond_peaks();
         Ok(true)
     }
 }

@@ -711,7 +711,7 @@ fn compose_run(
         match_flag: args["matchFlag"] == true,
         squad,
         diy: Vec::new(),
-        economy: Economy::new(rng.gen(), cooperative),
+        economy: Economy::new(rng.gen(), cooperative || super::data::is_regulation_version(version)),
         login_time: None,
         finished_log: false,
         boss_record: Vec::new(),
@@ -1095,6 +1095,7 @@ fn end_preparation(run: &mut Run, season: &Value) -> Result<(), RuleError> {
             fixed_position: bounty.fixed_position,
         });
     }
+    run.economy.record_bond_peaks();
     run.economy.end_preparation();
     Ok(())
 }

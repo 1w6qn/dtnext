@@ -90,7 +90,7 @@ fn regulation_bonus_path(activity: &str) -> [&str; 4] {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RegulationRules {
     cooperative: Vec<RegulationCoopGate>,
-    hidden_core: RegulationHiddenCore,
+    challenge: RegulationChallenge,
 }
 
 #[derive(Clone, Deserialize)]
@@ -102,10 +102,10 @@ struct RegulationCoopGate {
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RegulationHiddenCore {
-    from_level: u8,
-    through_level: u8,
-    advance_by: u8,
+struct RegulationChallenge {
+    hidden_from_level: u8,
+    max_unlock_level: u8,
+    minimum_remaining_hp: Option<i64>,
 }
 
 impl RegulationRules {
@@ -115,12 +115,11 @@ impl RegulationRules {
         let mut seen = BTreeSet::new();
         if rules.cooperative.iter().any(|gate|
             gate.difficulty <= 1 || gate.previous_wins <= 0 || !seen.insert(gate.difficulty))
-            || rules.hidden_core.from_level == 0
-            || rules.hidden_core.from_level > rules.hidden_core.through_level
-            || rules.hidden_core.advance_by == 0
-            || rules.hidden_core.through_level.checked_add(rules.hidden_core.advance_by).is_none()
+            || rules.challenge.hidden_from_level == 0
+            || rules.challenge.hidden_from_level >= rules.challenge.max_unlock_level
+            || rules.challenge.minimum_remaining_hp.is_some_and(|hp| hp <= 0)
         {
-            return Err(RuleError::internal("invalid stronghold-regulation tier or hidden advancement"));
+            return Err(RuleError::internal("invalid stronghold-regulation tier or challenge advancement"));
         }
         Ok(rules)
     }
@@ -134,15 +133,21 @@ impl RegulationRules {
 }
 
 /// Store a progression watermark, not an extra clear in the native mode counters.
-pub(super) fn record_hidden_core_bonus(
+pub(super) fn record_challenge_bonus(
     state: &mut PlayerState, package: &Package, activity: &str, level: u8,
+    hidden_victory: bool, hp: i64, initial_hp: i64,
 ) -> Result<(), RuleError> {
     let rules = RegulationRules::load(package)?;
-    let hidden = &rules.hidden_core;
-    if !(hidden.from_level..=hidden.through_level).contains(&level) {
+    let challenge = &rules.challenge;
+    // 官服未公布生命门槛，未配置绝对值时按本局策略的初始生命判定。
+    let minimum = challenge.minimum_remaining_hp.unwrap_or(initial_hp);
+    let bonus = u8::from(hidden_victory && level >= challenge.hidden_from_level)
+        + u8::from(minimum > 0 && hp >= minimum);
+    let next = level.saturating_add(1);
+    if bonus == 0 || next >= challenge.max_unlock_level {
         return Ok(());
     }
-    let ceiling = level + hidden.advance_by;
+    let ceiling = next.saturating_add(bonus).min(challenge.max_unlock_level);
     let path = regulation_bonus_path(activity);
     if state.get_i64(&path).unwrap_or_default() < i64::from(ceiling) {
         state.set_value(&path, json!(ceiling))?;
@@ -170,11 +175,9 @@ impl<'a> RegulationModeUnlocks<'a> {
             regulation_solo_level(package, id, row).map(|level| (level, id.as_str()))
         }).collect();
         let max_solo = solo.last_key_value().map(|(level, _)| *level).unwrap_or(0);
-        let hidden = &rules.hidden_core;
-        let mut solo_ceiling = bonus_unlock_level.filter(|level| {
-            (hidden.from_level + hidden.advance_by..=hidden.through_level + hidden.advance_by)
-                .contains(level)
-        }).unwrap_or(1).min(max_solo);
+        let mut solo_ceiling = bonus_unlock_level
+            .filter(|level| (3..=rules.challenge.max_unlock_level).contains(level))
+            .unwrap_or(1).min(max_solo);
 
         for (level, id) in &solo {
             if unlocked(id) {
@@ -597,6 +600,9 @@ fn refresh_season(
     }
     state.set_value(&["autochessPerm"], root)?;
     ensure_regulation_activity(state, activity_id)?;
+    if regulation && period == "SEASON" {
+        super::regulation_missions::refresh(state, package, now)?;
+    }
     super::shop::sync_permanent_balance(state, data, now)?;
     Ok(true)
 }

@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 
@@ -90,6 +91,7 @@ pub(super) struct RegulationCandidate {
     pub elite_lineup: bool,
     pub boss_damage: u64,
     pub boss_max_hp: u64,
+    pub lifesavers: BTreeSet<usize>,
 }
 
 pub(super) fn award_regulation<'a>(
@@ -97,6 +99,13 @@ pub(super) fn award_regulation<'a>(
     seats: &[Option<RegulationCandidate>],
 ) -> Vec<Vec<&'a str>> {
     let total_layers = seats.iter().flatten().map(|seat| seat.active_layers).sum();
+    let damage_tier = |seat: &RegulationCandidate| {
+        rank(percentage(seat.boss_damage, seat.boss_max_hp), 20, 35)
+    };
+    let supported_leaders: BTreeSet<_> = seats.iter().flatten()
+        .filter(|seat| damage_tier(seat).and_then(|tier| regulation_title(catalogue, "DAMAGE", tier)).is_some())
+        .flat_map(|seat| seat.lifesavers.iter().copied())
+        .collect();
     let best_helper = seats
         .iter()
         .enumerate()
@@ -139,8 +148,8 @@ pub(super) fn award_regulation<'a>(
                 ("CHAR", rank(seat.promotions, 3, 6), seat.elite_lineup, true),
                 (
                     "DAMAGE",
-                    rank(percentage(seat.boss_damage, seat.boss_max_hp), 20, 35),
-                    false,
+                    damage_tier(seat),
+                    supported_leaders.contains(&index),
                     false,
                 ),
             ];
