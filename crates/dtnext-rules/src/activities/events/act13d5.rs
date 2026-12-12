@@ -5,6 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::json;
 
 use crate::activities::shared::currency::ShopCoin;
+use crate::activities::shared::window;
 use crate::activities::shared::sidestory::{self, stage_cleared as passed};
 use crate::activities::shared::tables::dictionary;
 use crate::act9d0::{detail, refresh_news, TYPE};
@@ -50,7 +51,7 @@ pub(crate) fn original_medal_params(id: &str, params: &mut [String]) {
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    sidestory::edition_at(package, now, reward_period, [ORIGINAL, RERUN])
+    window::edition_at(package, now, reward_period, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn unlocked(state: &mut PlayerState) -> bool {

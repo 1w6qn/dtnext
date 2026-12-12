@@ -24,7 +24,7 @@ pub(super) fn window<'a>(package: &'a Package, id: &str) -> Option<Window<'a>> {
         return None;
     }
     let row = package.record(TABLE, "BasicInfo", id)?;
-    let (start, end, reward_end) = crate::activities::shared::sidestory::validated_times(row)?;
+    let (start, end, reward_end) = crate::activities::shared::window::validated_times(row)?;
     let shop = row.str("TemplateShopId").filter(|shop| !shop.is_empty())?;
     Some(Window {
         start,

@@ -2,6 +2,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{Value, json};
 
+use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
 use crate::RuleError;
 use crate::battle::{self, COMPLETE_STATE};
@@ -25,7 +26,7 @@ pub fn stage_belongs(stage_id: &str) -> bool {
 }
 
 pub fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    sidestory::edition_at(package, now, rewards, [ORIGINAL, RERUN])
+    window::edition_at(package, now, rewards, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn accessible(state: &mut PlayerState) -> bool {

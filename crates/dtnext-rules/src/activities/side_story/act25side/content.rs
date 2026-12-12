@@ -20,7 +20,7 @@ pub(super) const FAVOR_CHARACTERS: [&str; 4] = [
 ];
 
 pub fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    crate::activities::shared::sidestory::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
+    crate::activities::shared::window::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
 }
 
 pub fn stage_belongs(stage: &str) -> bool {

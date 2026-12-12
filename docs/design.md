@@ -14,7 +14,7 @@
 
 | 客户端设计与证据 | DoctorateNext 现状与取舍 |
 | --- | --- |
-| **活动公共生命周期 + 类型专属规则。** `ActivityTable.BasicData` 有 `startTime`、`endTime` 和 `rewardEndTime`；`ActivityDetailTable` 按活动类型提供独立数据。 | **优先补齐。** 现有 [常规活动](../crates/dtnext-rules/src/activities/standalone/default_activity.rs)已区分游玩和领奖，但各模块仍各自读时间字段（如 `act11d0`、`act38side`）。先提取只读的活动时间窗和关卡归属查询，让内容包字段的解析共用；具体入口决定校验哪段时间、是否有分期和例外。不要统一不同活动的解锁、发奖或存档。 |
+| **活动公共生命周期 + 类型专属规则。** `ActivityTable.BasicData` 有 `startTime`、`endTime` 和 `rewardEndTime`；`ActivityDetailTable` 按活动类型提供独立数据。 | 活动共用[时间窗](../crates/dtnext-rules/src/activities/shared/window.rs)和[关卡归属查询](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)。具体入口选择期次、校验阶段和例外，独立处理解锁、发奖与存档。 |
 | **权威状态与一次性表现分开。** `PlayerInitResponse` 接收全量；`PlayerDeltaResponse` 分开承载 `modified/deleted` 和 `pushMessage`；`UIPushMessageHandler` 按路径分发通知。 | **已采用，值得收口。** [状态接口](data/02-player-state.md)计算 delta，`dnExt` 留在服务端。黑流树海的 [节点揭示](../crates/dtnext-rules/src/rlv2/blackstream/mechanics.rs)和[载具移动](../crates/dtnext-rules/src/rlv2/portal/grid.rs)仍分别拼接推送 JSON。可先把跨调用点复用的节点提示收口到少量类型化构造器，保持原路径、载荷、顺序与判定条件。重登只靠状态也能还原地图；不要把通知当存档或 WAL 的业务输入。 |
 | **共用流程 + 局部扩展。** 界园选择场景中，客户端的 `RoguelikeChoiceState._SelectChoice` 提交选项 ID，回包后从 `pending.scene` 读取后续；`RoguelikeModuleType` 表示主题模块，例如黑流树海的 `GRID_ZONE`、`WEATHER`、`SCRAP`。见[界园核对](research/rlv2-meta-flow.md#rl05-界园志异)。 | **沿用现有分层，不再加框架。** [规则门面](../crates/dtnext-rules/src/rlv2.rs)复用开局、移动、场景与结算；主题模块只管差异。以后新主题先找需要扩展的阶段；确有多处重复时，再提取窄接口。协议继续接受选项 ID，分岔、可用性判断和随机结果由服务端决定。客户端的战斗插件、UI 状态机不搬进规则层。 |
 | **时间快照 + 本地显示。** `PlayerBuildingManufacture` 给出 `lastUpdateTime`、`processPoint`、`saveTime` 等字段，`ManufactInfoViewModel` 另有面向目标时间的快照计算。 | **已采用。** [服务端时间推进](../crates/dtnext-rules/src/base/accrue/elapsed.rs)负责跨边界结算，客户端只需要基线和进度显示。换人、变速、停工等先结算到该边界，再切换条件；不照搬 UI 计时或以客户端进度发货，也不为显示逐秒写盘。 |
@@ -22,7 +22,7 @@
 
 集成战略还应保持**确认已读、消费行动、结算发奖**的语义边界：`readEndingChange` 不替代 `gameSettle`，`nodeMission/closeTip` 不替代 `nodeMission/confirm`。后者开启独立领奖场景，而非关闭提示时直接发奖。若后续整理 [`selectChoice`](../crates/dtnext-rules/src/rlv2/choice.rs)，只把前置阻塞条件及其优先级提取到该流程的共用入口；当前从待处理列表定位场景，再按主题判断前方的招募券、远征、收藏品交换或通宝事件，不能改成一律只看队首，也不改存档字符串和事件索引。证据见[地区委托](research/rlv2-meta-flow.md)和[结局提示核对](research/rlv2-recruit-dice-shop.md)。
 
-建议实施顺序：先选两个结构相近的活动试用共用时间窗，验证开场、玩法关闭、领奖关闭及例外不变；再用黑流树海收口节点通知，核对回包和重登看到的地图一致。其余三项保留现有做法，等新增主题或跨版本恢复出现明确需求再改。验收重点是客户端可见行为和重放结果不变，而不是抽象覆盖了多少模块。
+后续整理黑流树海节点通知时，核对回包和重登看到的地图是否一致。其余三项保留现有做法，等新增主题或跨版本恢复出现明确需求再改。验收重点是客户端可见行为和重放结果不变，而不是抽象覆盖了多少模块。
 
 ## 2. 分层架构
 
@@ -351,7 +351,7 @@ EP14 的探索和档案协议按 PC 2.7.91 声明及 2024 年国服状态核对�
 | 生命周期与提交 | 按既有入口和顺序初始化／刷新，以候选状态执行规则，检查式追加 WAL 成功后发布状态和响应 | `dtnext-shard` |
 | 协议 | 保持现有路由、请求校验、响应编码和推送字段；不把传输细节交给规则层 | `dtnext-net`、`dtnext-contract` 及分片响应适配 |
 
-**核心类型。** `ActivityKey { family, edition_id }` 区分玩法家族和实际期次；复刻 ID 不能被归并成首开 ID。 `ActivityContext` 借用内容包、当前期次和调用方显式传入的业务时间；规则不读系统时钟、不做 IO。 `ActivityWindow` 提供按操作判定的 `Play`、`Claim` 两类查询，时间按包中秒级值判定，两端包含。仅对原本要求完整配置的活动校验 `0 < start <= end <= reward_end`；只依赖部分字段的旧调用保留原来的缺字段判法，不用默认时间补齐。常驻是独立入口，按常驻开放时间、关卡资格和玩家解锁状态判定，不等同于活动结束。
+**核心类型。** `ActivityKey { family, edition_id }` 区分玩法家族和实际期次；复刻 ID 不能被归并成首开 ID。 `ActivityContext` 借用内容包、当前期次和调用方显式传入的业务时间；规则不读系统时钟、不做 IO。 `ActivityPeriod` 按 `Play` 或 `Claim` 读取对应截止时间，秒级区间包含两端。要求正起点的入口使用 `*_with_positive_start`。需要三个字段时，`ActivityWindow::from_fields` 仅读取，`ActivityWindow::validated` 额外校验 `0 < start <= end <= reward_end`。常驻是独立入口，按常驻开放时间、关卡资格和玩家解锁状态判定，不等同于活动结束。
 
 **期次与阶段。** 有显式活动 ID 的命令校验该 ID、玩法类型和入口资格，不改选其他期次。自动选择才由活动声明策略：如 `act38side` 按首开、复刻顺序取首个匹配，`act44side` 按开放时间、再按 ID 取最大匹配项。关卡的分区解锁、前置资格和复刻开放表不写入时间窗判定。战斗结算沿用开战凭证锁定的期次；过期后是否继续结算沿用该玩法已有规则，不靠当前期次回退。归档和清理不是默认操作：部分活动要保留历史状态，且关卡进度可能跨首开、复刻和常驻共用。
 
@@ -376,7 +376,7 @@ trait ActivityRefresh {
 
 **共用规则与期次差异**
 
-- [关卡开放](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)先判断所属活动，再按各期策略选取开放分区。没有限时期次时才查常驻资格。`Archive::Activity` 只检查常驻开放时间，`Archive::ListedStage` 还要求关卡出现在常驻名单。入口初始化仅补缺，玩家解锁和额外有效期校验由活动保留。
+- [关卡开放](../crates/dtnext-rules/src/activities/shared/sidestory/stages.rs)先判断所属活动，再按各期策略选取开放分区。没有限时期次时才查常驻资格。`Archive::Activity` 只检查常驻开放时间，`Archive::ListedStage` 还要求关卡出现在常驻名单。阵地足球与次生预案通过[关卡解锁](../crates/dtnext-rules/src/combat/stage_progress.rs)按配置顺序补齐缺失或为空的记录，后续关卡可见本次已解锁的进度。资格、额外有效期和推送仍由活动决定。
 - [战斗掉落](../crates/dtnext-rules/src/activities/shared/sidestory/battle.rs)按开战时间判断信赖加成和代币期次。需要替换展示掉落的活动先清除占位货币，再按本期配置追加首通与普通奖励。特殊关卡、评级条件和附加代币由活动处理。
 - [商店余额](../crates/dtnext-rules/src/activities/shared/currency.rs)按各活动的入账方式维护镜像。`ShopCoin` 优先读商店余额，缺失时读取活动镜像。需要补齐商店购买记录的活动使用 `write`，只同步余额的活动使用 `write_mirrors`。余额上限、溢出处理和库存迁入沿用各活动规则。复刻家具按实际期次查询 [ReplicateList](../crates/dtnext-rules/src/economy/grant.rs)，各商店保留无效条目、兑换上限和凭证校验规则。
 - 任务、购买和里程碑领取记录按期次保存。任务在各期入口校验后复用任务组领取。里程碑共用阈值和已领取过滤，各期定义积分、档位、货币、奖励及存储路径。蚀刻章共用期限、活动币与任务组参数构造，保留历史记录与镀层规则。

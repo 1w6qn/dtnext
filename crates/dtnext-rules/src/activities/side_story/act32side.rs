@@ -1,4 +1,5 @@
-use crate::activities::shared::sidestory::{self, ActivityPeriod, stage_cleared as cleared};
+use crate::activities::shared::sidestory::stage_cleared as cleared;
+use crate::activities::shared::window::ActivityPeriod;
 use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
@@ -34,16 +35,12 @@ pub fn stage_belongs(stage: &str) -> bool {
     stage.starts_with("act32side_")
 }
 
-fn in_window(package: &Package, now: i64, period: ActivityPeriod) -> bool {
-    sidestory::in_window(package, ID, now, period)
-}
-
 pub fn playing(package: &Package, now: i64) -> bool {
-    in_window(package, now, ActivityPeriod::Play)
+    ActivityPeriod::Play.is_open_with_positive_start(package, ID, now)
 }
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
-    in_window(package, now, ActivityPeriod::Claim)
+    ActivityPeriod::Claim.is_open_with_positive_start(package, ID, now)
 }
 
 pub fn unlocked(state: &mut PlayerState) -> bool {

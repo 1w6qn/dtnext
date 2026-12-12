@@ -25,14 +25,8 @@ impl Activity {
     pub(super) fn load(package: &Package, id: &str) -> Option<Self> {
         let basic = package.record(ACTIVITY_TABLE, "BasicInfo", id)?;
         let activity_type = package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)?;
-        let start_ts = basic.i64("StartTime")?;
-        let end_ts = basic.i64("EndTime")?;
-        let reward_end_ts = basic.i64("RewardEndTime")?;
-        if activity_type != "TYPE_ACT53SIDE"
-            || start_ts <= 0
-            || start_ts > end_ts
-            || end_ts > reward_end_ts
-        {
+        let (start_ts, end_ts, reward_end_ts) = crate::activities::shared::window::validated_times(basic)?;
+        if activity_type != "TYPE_ACT53SIDE" {
             return None;
         }
 

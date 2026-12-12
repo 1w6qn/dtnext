@@ -5,7 +5,7 @@ use dtnext_state::PlayerState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::activities::shared::sidestory::ActivityPeriod;
+use crate::activities::shared::window::ActivityPeriod;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::grant_rewards;
 use crate::{GrantedItem, RewardBundle, RuleError};
@@ -39,7 +39,7 @@ fn basic(package: &Package) -> Option<Record<'_>> {
 }
 
 fn in_window(package: &Package, period: ActivityPeriod, now: i64) -> bool {
-    basic(package).is_some_and(|row| period.contains(row, now))
+    basic(package).is_some_and(|row| period.contains_with_positive_start(row, now))
 }
 
 pub fn playing(package: &Package, now: i64) -> bool {

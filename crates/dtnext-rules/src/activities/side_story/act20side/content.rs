@@ -1,6 +1,6 @@
 use dtnext_data::{List, Package, Record};
 
-use crate::activities::shared::sidestory::ActivityPeriod;
+use crate::activities::shared::window::ActivityPeriod;
 pub(super) use crate::activities::shared::tables::dictionary as dict;
 
 use super::{ORIGINAL, PERMANENT, RERUN, TYPE};
@@ -48,7 +48,7 @@ pub(super) fn edition_row<'a>(package: &'a Package, id: &str) -> Option<Record<'
 
 pub(super) fn edition_open(package: &Package, id: &str, now: i64, rewards: bool) -> bool {
     let period = ActivityPeriod::from_rewards(rewards);
-    edition_row(package, id).is_some_and(|row| period.contains(row, now))
+    edition_row(package, id).is_some_and(|row| period.contains_with_positive_start(row, now))
 }
 
 pub(super) fn retro_open(package: &Package, now: i64) -> bool {

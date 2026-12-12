@@ -3,6 +3,7 @@
 mod content;
 mod drops;
 
+use crate::activities::shared::window::ActivityPeriod;
 use std::collections::BTreeSet;
 
 use dtnext_data::Package;
@@ -67,10 +68,7 @@ pub fn stage_belongs(stage: &str) -> bool {
 }
 
 pub fn rewarding(package: &Package, now: i64) -> bool {
-    content::basic_info(package, ID).is_some_and(|row| {
-        matches!((row.i64("StartTime"), row.i64("RewardEndTime")),
-            (Some(start), Some(end)) if (start..=end).contains(&now))
-    })
+    content::basic_info(package, ID).is_some_and(|row| ActivityPeriod::Claim.contains(row, now))
 }
 
 pub(crate) fn entered(state: &mut PlayerState) -> bool {

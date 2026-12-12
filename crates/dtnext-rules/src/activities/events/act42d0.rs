@@ -38,16 +38,11 @@ fn activities(package: &Package) -> impl Iterator<Item = Activity<'_>> {
     rows(details).filter_map(|row| {
         let id = row.str("Key")?;
         let basic = package.record(TABLE, "BasicInfo", id)?;
-        let start = basic.i64("StartTime")?;
-        let end = basic.i64("EndTime")?;
-        let reward_end = basic.i64("RewardEndTime")?;
+        let (start, end, reward_end) = crate::activities::shared::window::validated_times(basic)?;
         (basic
             .i64("Type")
             .and_then(|ty| package.enum_name("enum__Torappu_ActivityType", ty))
-            == Some(TYPE)
-            && start > 0
-            && start <= end
-            && end <= reward_end)
+            == Some(TYPE))
             .then_some(Activity {
                 id,
                 detail: row.table("Value")?,

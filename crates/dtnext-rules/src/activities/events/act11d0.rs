@@ -5,6 +5,7 @@ use dtnext_state::PlayerState;
 use serde_json::Value;
 
 use crate::activities::shared::currency::ShopCoin;
+use crate::activities::shared::window;
 use crate::activities::shared::sidestory;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
@@ -23,7 +24,7 @@ pub fn stage_belongs(stage_id: &str) -> bool {
 }
 
 pub(crate) fn edition_at(package: &Package, now: i64, reward_period: bool) -> Option<&'static str> {
-    sidestory::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
+    window::edition_at(package, now, reward_period, [RERUN, ORIGINAL])
 }
 
 pub(crate) fn active_id(package: &Package, now: i64) -> Option<&'static str> {

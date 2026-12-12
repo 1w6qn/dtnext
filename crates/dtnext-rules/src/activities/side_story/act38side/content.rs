@@ -1,5 +1,6 @@
 //! 内容包提供委托日程、样片旋转和首通报酬。
 
+use crate::activities::shared::window::ActivityWindow;
 use std::collections::BTreeMap;
 
 use dtnext_data::{List, Package, Record};
@@ -14,7 +15,7 @@ const ORIGINAL_COIN: &str = "act38side_token_ticket";
 const RERUN_COIN: &str = "act38side_token_ticket_rep_1";
 
 pub(crate) fn edition_at(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
-    crate::activities::shared::sidestory::edition_at(package, now, rewards, [ORIGINAL, RERUN])
+    crate::activities::shared::window::edition_at(package, now, rewards, [ORIGINAL, RERUN])
 }
 
 pub(crate) fn shop_currency(edition: &str) -> Option<(&'static str, &'static str)> {
@@ -115,9 +116,7 @@ pub(super) fn activities(
     list.into_iter().flat_map(List::records).filter_map(move |entry| {
         let id = entry.str("Key")?;
         let basic = package.record(TABLE, "BasicInfo", id)?;
-        let start = basic.i64("StartTime")?;
-        let end = basic.i64("EndTime")?;
-        let reward_end = basic.i64("RewardEndTime")?;
+        let (start, end, reward_end) = ActivityWindow::from_fields(basic)?.bounds();
         if !(start..=reward_end).contains(&now)
             || package.enum_name("enum__Torappu_ActivityType", basic.i64("Type")?)? != ACTIVITY_TYPE
         {

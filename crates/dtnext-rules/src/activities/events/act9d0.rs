@@ -8,7 +8,8 @@ use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
 use crate::activities::shared::currency::ShopCoin;
-use crate::activities::shared::sidestory::{self, ActivityPeriod, row_in_window, stage_cleared};
+use crate::activities::shared::sidestory::{self, stage_cleared};
+use crate::activities::shared::window::ActivityPeriod;
 use crate::activities::shared::tables::dictionary;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
@@ -149,11 +150,11 @@ pub(crate) fn read_count(state: &mut PlayerState, package: &Package, id: &str) -
 }
 
 pub(crate) fn playing(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|row| ActivityPeriod::Play.contains(row, now))
+    basic(package, id).is_some_and(|row| ActivityPeriod::Play.contains_with_positive_start(row, now))
 }
 
 pub(crate) fn rewarding(package: &Package, id: &str, now: i64) -> bool {
-    basic(package, id).is_some_and(|row| ActivityPeriod::Claim.contains(row, now))
+    basic(package, id).is_some_and(|row| ActivityPeriod::Claim.contains_with_positive_start(row, now))
 }
 
 pub(crate) fn active_ids(
@@ -195,6 +196,10 @@ pub(crate) fn edition_for_stage<'a>(
     stage: &str,
     now: i64,
 ) -> Option<&'a str> {
+    let open = |row: Record<'_>| {
+        matches!((row.i64("StartTs"), row.i64("EndTs")),
+            (Some(start), Some(end)) if start > 0 && (start..=end).contains(&now))
+    };
     let (native, suffix, config) = native_zone(package, stage)?;
     let family = token_family(config)?;
     editions(package)
@@ -204,11 +209,11 @@ pub(crate) fn edition_for_stage<'a>(
             dictionary(*detail, "ZoneDescList").any(|(key, _)| key == zone)
                 && package
                     .record("zone_table", "ZoneValidInfo", &zone)
-                    .is_some_and(|row| row_in_window(row, "StartTs", "EndTs", now))
+                    .is_some_and(open)
                 && (*id != native
                     || package
                         .record("stage_table", "StageValidInfo", stage)
-                        .is_none_or(|row| row_in_window(row, "StartTs", "EndTs", now)))
+                        .is_none_or(open))
         })
         .max_by_key(|(id, _)| basic(package, id).and_then(|row| row.i64("StartTime")))
         .map(|(id, _)| id)

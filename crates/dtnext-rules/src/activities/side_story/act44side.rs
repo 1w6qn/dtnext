@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::RuleError;
 use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::milestone;
-use crate::activities::shared::sidestory::ActivityPeriod;
+use crate::activities::shared::window::ActivityPeriod;
 use crate::ext::{ext_get, ext_set};
 use crate::grant::RewardBundle;
 

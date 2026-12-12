@@ -63,12 +63,7 @@ pub(super) fn unlock_stages(
 }
 
 fn stage_open(state: &mut PlayerState, package: &Package, id: &str, now: i64) -> bool {
-    package
-        .record(battle::STAGE_TABLE, battle::STAGE_VALID_INFO_CONTAINER, id)
-        .is_some_and(|window| {
-            matches!((window.i64("StartTs"), window.i64("EndTs")),
-                (Some(start), Some(end)) if (start..=end).contains(&now))
-        })
+    crate::activities::shared::sidestory::stage_valid(package, id, now)
         && battle::resolve_stage_at(package, id, now).is_some_and(|stage| {
             battle::stage_conditions_satisfied(state, &stage.unlock_conditions)
         })

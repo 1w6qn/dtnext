@@ -1,3 +1,4 @@
+use crate::activities::shared::window::{ActivityPeriod, ActivityWindow};
 use std::collections::{BTreeMap, BTreeSet};
 
 use dtnext_data::{List, Package, Record};
@@ -13,28 +14,18 @@ use super::{ORIGINAL, RERUN, TYPE};
 
 const TABLE: &str = "activity_table";
 
-pub(super) struct Window {
-    pub start: i64,
-    pub end: i64,
-    pub reward_end: i64,
-}
-
-pub(super) fn window(package: &Package, id: &str) -> Option<Window> {
+fn window(package: &Package, id: &str) -> Option<ActivityWindow> {
     let row = package.record(TABLE, "BasicInfo", id)?;
     if package.enum_name("enum__Torappu_ActivityType", row.i64("Type")?)? != TYPE {
         return None;
     }
-    Some(Window {
-        start: row.i64("StartTime")?,
-        end: row.i64("EndTime")?,
-        reward_end: row.i64("RewardEndTime")?,
-    })
+    ActivityWindow::from_fields(row)
 }
 
 pub(super) fn edition(package: &Package, now: i64, rewards: bool) -> Option<&'static str> {
+    let period = ActivityPeriod::from_rewards(rewards);
     [RERUN, ORIGINAL].into_iter().find(|id| {
-        window(package, id)
-            .is_some_and(|w| (w.start..=if rewards { w.reward_end } else { w.end }).contains(&now))
+        window(package, id).is_some_and(|w| w.allows(period, now))
     })
 }
 

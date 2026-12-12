@@ -4,7 +4,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
 use crate::activities::shared::{
-    sidestory::validated_times,
+    window::validated_times,
     tables::{detail_entries, dictionary, verified_basic},
 };
 
