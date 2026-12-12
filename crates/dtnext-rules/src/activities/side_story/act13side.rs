@@ -9,6 +9,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::stage_state;
 use crate::reset::game_day_key;
 use crate::grant::{grant_rewards_with_chars, RewardBundle};
@@ -363,15 +364,8 @@ pub(crate) fn grant_activity_item(
         _ => return Ok(false),
     };
     let shop = format!("shop_{id}");
-    let shop_coin = ["tshop", &shop, "coin"];
-    let token = ["activity", TYPE, id, "token"];
-    let balance = state
-        .get_i64(&shop_coin)
-        .or_else(|| state.get_i64(&token))
-        .unwrap_or_default();
-    let next = balance.saturating_add(reward.count);
-    state.set_i64(&shop_coin, next)?;
-    state.set_i64(&token, next)?;
+    ShopCoin::new(&shop, ["activity", TYPE, id, "token"])
+        .credit_mirrors(state, reward.count)?;
     Ok(true)
 }
 

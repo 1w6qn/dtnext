@@ -4,6 +4,7 @@ use dtnext_data::Package;
 use dtnext_state::PlayerState;
 use serde_json::Value;
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory;
 use crate::battle::{StandardBattleStage, COMPLETE_STATE};
 use crate::{RewardBundle, RuleError};
@@ -105,17 +106,12 @@ pub(crate) fn grant_currency(
         RERUN_COIN => (RERUN, "shop_act5sre"),
         _ => return Ok(false),
     };
-    let shop_coin = ["tshop", shop, "coin"];
-    let act_coin = ["activity", TYPE, edition, "coin"];
+    let wallet = ShopCoin::new(shop, ["activity", TYPE, edition, "coin"]);
     let legacy_coin = ["activity", TYPE, edition, "actCoin"];
-    let balance = state
-        .get_i64(&shop_coin)
-        .or_else(|| state.get_i64(&act_coin))
+    let balance = wallet.stored_balance(state)
         .or_else(|| state.get_i64(&legacy_coin))
-        .unwrap_or(0);
-    let next = balance.saturating_add(reward.count);
-    state.set_i64(&shop_coin, next)?;
-    state.set_i64(&act_coin, next)?;
+        .unwrap_or_default();
+    wallet.write_mirrors(state, balance.saturating_add(reward.count))?;
     state.remove_value_with_delta(&legacy_coin)?;
     Ok(true)
 }

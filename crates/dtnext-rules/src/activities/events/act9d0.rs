@@ -7,6 +7,7 @@ use dtnext_data::{Package, Record};
 use dtnext_state::PlayerState;
 use serde_json::{json, Value};
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{self, ActivityPeriod, row_in_window, stage_cleared};
 use crate::activities::shared::tables::dictionary;
 use crate::battle::{self, StandardBattleStage, COMPLETE_STATE};
@@ -402,9 +403,8 @@ fn write_wallet(
     let coin = ["activity", TYPE, id, "coin"];
     let legacy = ["activity", TYPE, id, "actCoin"];
     let inventory = ["inventory", token];
-    let previous = state
-        .get_i64(&wallet)
-        .or_else(|| state.get_i64(&coin))
+    let previous = ShopCoin::new(shop, coin)
+        .stored_balance(state)
         .or_else(|| state.get_i64(&legacy))
         .unwrap_or_default();
     let loose = state.get_i64(&inventory).unwrap_or_default();

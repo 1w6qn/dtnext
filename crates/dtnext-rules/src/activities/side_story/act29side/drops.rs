@@ -1,6 +1,7 @@
 use dtnext_data::Package;
 use dtnext_state::PlayerState;
 
+use crate::activities::shared::currency::ShopCoin;
 use crate::activities::shared::sidestory::{Archive, SideStoryStages, battle as side_battle};
 use crate::battle::{seeded_stage_drop, StandardBattleStage, COMPLETE_STATE};
 use crate::grant::RewardBundle;
@@ -34,15 +35,8 @@ pub(crate) fn grant_activity_item(
         state.set_i64(&path, count.saturating_add(reward.count))?;
     } else if id == COIN {
         let shop = format!("shop_{activity}");
-        let mirror = ["activity", TYPE, activity, "actCoin"];
-        let balance = ["tshop", &shop, "coin"];
-        let current = state
-            .get_i64(&balance)
-            .or_else(|| state.get_i64(&mirror))
-            .unwrap_or(0);
-        let next = current.saturating_add(reward.count);
-        state.set_i64(&balance, next)?;
-        state.set_i64(&mirror, next)?;
+        ShopCoin::new(&shop, ["activity", TYPE, activity, "actCoin"])
+            .credit_mirrors(state, reward.count)?;
     } else {
         return Ok(false);
     }
