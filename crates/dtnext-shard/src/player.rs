@@ -32,26 +32,28 @@ pub(super) struct PlayerWorker {
     pub(super) sent_server_notice: bool,
 }
 
-/// 全量 syncData 响应字节缓存：同 (ts, version) 直接复用，避免重复拼接与 gzip。
 #[derive(Clone)]
 struct BodyCache {
     ts: i64,
     version: u64,
+    user: Option<dtnext_state::ClientStamp>,
     building_settled: bool,
     bytes: Bytes,
     compressed: Option<Arc<crate::response_gzip::GzipSlot>>,
 }
 
 impl BodyCache {
+    fn matches_user(&self, player: &PlayerState) -> bool {
+        self.user.as_ref().is_some_and(|stamp| stamp.matches(player))
+    }
+
     fn size(&self) -> usize {
         self.compressed.as_ref().map_or(self.bytes.len(), |_| crate::response_gzip::CACHE_LIMIT)
     }
 
     fn reply(&self, gzip: bool) -> Option<crate::ShardReply> {
         match (gzip, self.compressed.as_ref()) {
-            (true, Some(slot)) => slot.get()?.as_ref().map(|bytes| crate::ShardReply {
-                bytes: bytes.clone(), gzip: true,
-            }),
+            (true, Some(slot)) => Some(crate::ShardReply { bytes: slot.bytes()?, gzip: true }),
             (false, None) => Some(crate::ShardReply::plain(self.bytes.clone())),
             _ => None,
         }
@@ -85,7 +87,8 @@ impl PlayerWorker {
     pub(super) fn sync_gzip_slot(&self, building: bool, ts: i64) -> Option<Arc<crate::response_gzip::GzipSlot>> {
         let cache = if building { &self.building_cache } else { &self.cache };
         let cache = cache.as_ref()?;
-        if cache.ts != ts || cache.version != self.player.version() {
+        let valid = if building { cache.version == self.player.version() } else { cache.matches_user(&self.player) };
+        if cache.ts != ts || !valid {
             return None;
         }
         cache.compressed.clone()
@@ -104,14 +107,15 @@ impl PlayerWorker {
         self.publish_state(candidate.player);
         self.sent_server_notice = candidate.sent_server_notice;
         self.account_squads = candidate.account_squads;
-        self.cache = candidate.cache.filter(|cache| cache.version == self.player.version());
+        self.cache = candidate.cache.filter(|cache| cache.matches_user(&self.player));
         self.building_cache = candidate.building_cache.filter(|cache| cache.version == self.player.version());
     }
 
     /// 接受已准备的状态；不重置 LRU。
     pub(super) fn publish_state(&mut self, prepared: PlayerState) {
         self.player = prepared;
-        self.invalidate_responses();
+        self.cache = self.cache.take().filter(|cache| cache.matches_user(&self.player));
+        self.building_cache = None;
     }
 
     pub(super) fn invalidate_responses(&mut self) {

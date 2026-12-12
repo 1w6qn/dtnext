@@ -132,7 +132,9 @@ impl PlayerState {
                 self.deleted.push(DeletedValue { path: full, object });
             }
         }
-        self.full = None;
+        if part.key.name != EXT_PARTITION {
+            self.invalidate_public();
+        }
         self.version += 1;
         Ok(true)
     }
@@ -331,7 +333,9 @@ impl PlayerState {
         let mut part = Partition::new(key.to_string(), None);
         part.tree = Some(Arc::new(Obj::empty()));
         self.parts.push(part);
-        self.full = None;
+        if key != EXT_PARTITION {
+            self.invalidate_public();
+        }
         Ok(idx)
     }
 }

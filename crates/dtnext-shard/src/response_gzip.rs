@@ -10,7 +10,72 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-pub(super) type GzipSlot = OnceLock<Option<Bytes>>;
+#[derive(Default)]
+pub(super) struct GzipSlot {
+    prefix_len: usize,
+    encoded: OnceLock<Option<Encoded>>,
+}
+
+struct Encoded {
+    bytes: Bytes,
+    suffix_crc: Option<Arc<flate2::Crc>>,
+}
+
+impl GzipSlot {
+    pub(super) fn new(prefix_len: usize) -> Self {
+        Self { prefix_len, encoded: OnceLock::new() }
+    }
+
+    pub(super) fn bytes(&self) -> Option<Bytes> {
+        Some(self.encoded.get()?.as_ref()?.bytes.clone())
+    }
+
+    pub(super) fn with_prefix(&self, prefix: &[u8]) -> Option<Self> {
+        let old = self.encoded.get()?.as_ref()?;
+        let crc = old.suffix_crc.as_ref()?;
+        let mut out = gzip_prefix(prefix, old.bytes.len())?;
+        out.extend_from_slice(&old.bytes[15 + self.prefix_len..old.bytes.len() - 8]);
+        let encoded = finish_sync(out, prefix, Arc::clone(crc));
+        (encoded.bytes.len() <= CACHE_LIMIT).then(|| Self {
+            prefix_len: prefix.len(),
+            encoded: OnceLock::from(Some(encoded)),
+        })
+    }
+
+    fn encode(&self, input: &[u8]) -> Option<Encoded> {
+        if self.prefix_len == 0 {
+            return Some(Encoded { bytes: compress(input)?, suffix_crc: None });
+        }
+        let (prefix, suffix) = input.split_at(self.prefix_len);
+        let out = gzip_prefix(prefix, input.len() / 6 + 64)?;
+        let mut encoder = flate2::write::DeflateEncoder::new(out, flate2::Compression::fast());
+        encoder.write_all(suffix).ok()?;
+        let mut crc = flate2::Crc::new();
+        crc.update(suffix);
+        Some(finish_sync(encoder.finish().ok()?, prefix, Arc::new(crc)))
+    }
+}
+
+// 单个 gzip 成员。时间戳放在非末尾的未压缩块，后续 DEFLATE 流独立于前缀字典。
+fn gzip_prefix(prefix: &[u8], capacity: usize) -> Option<Vec<u8>> {
+    let len = u16::try_from(prefix.len()).ok()?;
+    let mut out = Vec::with_capacity(capacity);
+    out.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 4, 255]);
+    out.push(0);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(prefix);
+    Some(out)
+}
+
+fn finish_sync(mut out: Vec<u8>, prefix: &[u8], suffix_crc: Arc<flate2::Crc>) -> Encoded {
+    let mut crc = flate2::Crc::new();
+    crc.update(prefix);
+    crc.combine(&suffix_crc);
+    out.extend_from_slice(&crc.sum().to_le_bytes());
+    out.extend_from_slice(&crc.amount().to_le_bytes());
+    Encoded { bytes: Bytes::from(out), suffix_crc: Some(suffix_crc) }
+}
 pub(super) const CACHE_LIMIT: usize = 512 * 1024;
 const QUEUE_BYTES: usize = 16 * 1024 * 1024;
 static PENDING_BYTES: AtomicUsize = AtomicUsize::new(0);
@@ -55,14 +120,15 @@ impl Job {
         }
         let mut fresh = None;
         let cached = self.slot.as_ref().and_then(|slot| {
-            slot.get_or_init(|| {
-                fresh = compress(&self.response.bytes);
-                fresh
-                    .as_ref()
-                    .filter(|bytes| bytes.len() <= CACHE_LIMIT)
-                    .cloned()
-            })
-            .clone()
+            slot.encoded.get_or_init(|| {
+                let encoded = slot.encode(&self.response.bytes)?;
+                if encoded.bytes.len() <= CACHE_LIMIT {
+                    Some(encoded)
+                } else {
+                    fresh = Some(encoded.bytes);
+                    None
+                }
+            }).as_ref().map(|encoded| encoded.bytes.clone())
         });
         let encoded = cached.or(fresh).or_else(|| compress(&self.response.bytes));
         if let Some(bytes) = encoded {
