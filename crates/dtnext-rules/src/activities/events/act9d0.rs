@@ -534,7 +534,13 @@ pub fn refresh(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
     Ok(())
 }
 
-struct StageFamilies(Vec<(String, String)>);
+struct StageSeed {
+    id: String,
+    family: String,
+    prerequisites: Vec<(String, i64)>,
+}
+
+struct StageFamilies(Vec<StageSeed>);
 
 fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(), RuleError> {
     let families: Vec<_> = active_ids(package, now, false)
@@ -551,14 +557,21 @@ fn seed_stages(state: &mut PlayerState, package: &Package, now: i64) -> Result<(
             if let Some(family) =
                 native_zone(package, &id).and_then(|(_, _, detail)| token_family(detail))
             {
-                entries.push((id, family.to_owned()));
+                entries.push(StageSeed {
+                    prerequisites: battle::common_stage_prerequisites(package, &id),
+                    id,
+                    family: family.to_owned(),
+                });
             }
         }
         StageFamilies(entries)
     });
-    for (id, family) in &stages.0 {
-        if families.contains(&family.as_str()) && !state.contains(&["dungeon", "stages", id]) {
-            seed_stage(state, package, id, now)?;
+    for stage in &stages.0 {
+        if families.contains(&stage.family.as_str())
+            && !state.contains(&["dungeon", "stages", &stage.id])
+            && battle::stage_conditions_satisfied(state, &stage.prerequisites)
+        {
+            seed_stage(state, package, &stage.id, now)?;
         }
     }
     Ok(())
