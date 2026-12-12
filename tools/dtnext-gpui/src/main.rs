@@ -434,13 +434,12 @@ impl Desktop {
         self.launch.resource_pinned = false;
         self.resources.scanned_root = None;
         self.resources.recycled.clear();
-        let requested = self.value(Field::ReleaseRoot, cx);
         let default_root = self.repo.join("data/resources");
-        let root = if requested == path_text(&default_root) && !default_root.try_exists()? {
+        let root = if self.using_default_resource_root(cx) && !default_root.try_exists()? {
             // 新解压的桌面包不带资源。空库完成扫描后即可在资源页导入首个发布。
             backend::subdirs(&self.repo, &["data", "resources"])?
         } else {
-            backend::local(&requested)?
+            backend::local(&self.value(Field::ReleaseRoot, cx))?
         };
         let index = crate::catalog::resources::releases(&root)?;
         let library = self.resources.registry.library(&root);
