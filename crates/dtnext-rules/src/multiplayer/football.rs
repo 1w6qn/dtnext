@@ -171,7 +171,7 @@ pub fn start(
     let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
     stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
     state.put_dungeon_stage_entry(stage)?;
-    ext_set(state, &[EXT, activity_id, "pending"], encode(&battle)?)?;
+    ext_set(state, &[EXT, activity_id, "pending"], serde_json::to_value(&battle)?)?;
     Ok(())
 }
 
@@ -219,8 +219,7 @@ pub fn finish(
 ) -> Result<Finish, RuleError> {
     let pending = ext_get(state, &[EXT, activity_id, "pending"])
         .map(serde_json::from_value::<Battle>)
-        .transpose()
-        .map_err(json_error)?;
+        .transpose()?;
     let matched = pending
         .as_ref()
         .and_then(|battle| match_report(battle, data));
@@ -229,8 +228,7 @@ pub fn finish(
         _ => {
             if let Some(mut receipt) = ext_get(state, &[EXT, activity_id, "receipt"])
                 .map(serde_json::from_value::<Receipt>)
-                .transpose()
-                .map_err(json_error)?
+                .transpose()?
                 .filter(|receipt| match_report(&receipt.battle, data).is_some())
             {
                 receipt.finish.medals.clear();
@@ -312,7 +310,7 @@ pub fn finish(
     };
 
     if new_record {
-        state.set_value(&score_path, encode(&score)?)?;
+        state.set_value(&score_path, serde_json::to_value(&score)?)?;
     }
     let milestone_add = repeat_points + first_points;
     if milestone_add > 0 {
@@ -366,7 +364,7 @@ pub fn finish(
             trap_unlocks,
         },
     };
-    ext_set(state, &[EXT, activity_id, "receipt"], encode(&receipt)?)?;
+    ext_set(state, &[EXT, activity_id, "receipt"], serde_json::to_value(&receipt)?)?;
     ext_remove(state, &[EXT, activity_id, "pending"])?;
     Ok(receipt.finish)
 }
@@ -462,7 +460,7 @@ pub fn claim(
     let got_path = ["activity", TYPE, activity_id, "milestone", "got"];
     let mut got = match state.get(&got_path) {
         None | Some(Value::Null) => Vec::new(),
-        Some(value) => serde_json::from_value::<Vec<String>>(value).map_err(json_error)?,
+        Some(value) => serde_json::from_value::<Vec<String>>(value)?,
     };
     let points = state
         .get_i64(&["activity", TYPE, activity_id, "milestone", "point"])
@@ -517,12 +515,4 @@ fn marked_cheat(value: &Value) -> bool {
         Value::String(text) => !text.is_empty() && text != "0",
         _ => flag.as_i64() != Some(0),
     })
-}
-
-fn encode(value: &impl Serialize) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(json_error)
-}
-
-fn json_error(error: serde_json::Error) -> RuleError {
-    RuleError::internal(error.to_string())
 }

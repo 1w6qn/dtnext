@@ -128,7 +128,7 @@ pub fn start(
         started_at: now,
     };
     initialize(state, activity_id)?;
-    ext_set(state, &[EXT, activity_id, "pending"], encode(&battle)?)?;
+    ext_set(state, &[EXT, activity_id, "pending"], serde_json::to_value(&battle)?)?;
     ext_set_i64(state, &[EXT, "sequence"], sequence)?;
     Ok(battle.id)
 }
@@ -275,7 +275,7 @@ pub fn finish(
             unlock_badges,
         },
     };
-    ext_set(state, &[EXT, activity_id, "receipt"], encode(&receipt)?)?;
+    ext_set(state, &[EXT, activity_id, "receipt"], serde_json::to_value(&receipt)?)?;
     ext_remove(state, &[EXT, activity_id, "pending"])?;
     Ok(receipt.finish)
 }
@@ -454,10 +454,6 @@ pub fn claim(
     })
 }
 
-fn encode(value: &impl Serialize) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(|error| RuleError::internal(error.to_string()))
-}
-
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, RuleError> {
-    serde_json::from_value(value).map_err(|error| RuleError::internal(error.to_string()))
+    serde_json::from_value(value).map_err(RuleError::from)
 }

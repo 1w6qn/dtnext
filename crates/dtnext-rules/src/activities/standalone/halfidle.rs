@@ -200,7 +200,7 @@ fn load(state: &mut PlayerState) -> Result<Progress, RuleError> {
         .map(serde_json::from_value)
         .transpose()
         .map(|progress| progress.unwrap_or_default())
-        .map_err(json_error)
+        .map_err(RuleError::from)
 }
 
 fn save(state: &mut PlayerState, progress: &Progress) -> Result<(), RuleError> {
@@ -213,7 +213,7 @@ fn save(state: &mut PlayerState, progress: &Progress) -> Result<(), RuleError> {
             state.remove_value_with_delta(&["activity", TYPE, ID, "troop", "char", &key])?;
         }
     }
-    state.set_value(&SAVE, encode(progress)?)?;
+    state.set_value(&SAVE, serde_json::to_value(progress)?)?;
     Ok(())
 }
 
@@ -512,12 +512,4 @@ pub fn claim(
         items,
         push,
     })
-}
-
-fn encode<T: Serialize>(value: &T) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(json_error)
-}
-
-fn json_error(error: serde_json::Error) -> RuleError {
-    RuleError::internal(error.to_string())
 }

@@ -362,8 +362,7 @@ pub fn take_refunds(state: &mut PlayerState) -> Result<Vec<Refund>, RuleError> {
     let Some(pending) = state.get(&path) else {
         return Ok(Vec::new());
     };
-    let refunds: BTreeMap<String, Refund> =
-        serde_json::from_value(pending).map_err(|err| RuleError::internal(err.to_string()))?;
+    let refunds: BTreeMap<String, Refund> = serde_json::from_value(pending)?;
     state.remove_value(&path)?;
     Ok(refunds.into_values().collect())
 }

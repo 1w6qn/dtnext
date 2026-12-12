@@ -1,5 +1,13 @@
 //! 非 Side Story 的编号活动，沿用数据包 ID 与分片活动目录的命名。
 
+use dtnext_data::Package;
+use dtnext_state::PlayerState;
+use serde_json::Value;
+
+use crate::RuleError;
+use crate::battle::report::{decrypt_battle_data, report_fields};
+use crate::mission::{BattleMissionCtx, on_battle_finish};
+
 pub mod act3d0;
 pub mod act5d0;
 pub mod act9d0;
@@ -8,3 +16,42 @@ pub mod act12d6;
 pub mod act13d5;
 pub mod act42d0;
 pub mod act_dp;
+
+fn matching_report(
+    data: &str,
+    login_time: i64,
+    battle_id: &str,
+    stage_id: &str,
+) -> Option<Value> {
+    let report = decrypt_battle_data(data, login_time).ok()?;
+    let (id, rank, _) = report_fields(&report);
+    (id == battle_id
+        && (1..=3).contains(&rank)
+        && report.get("stageId").and_then(Value::as_str).is_none_or(|id| id == stage_id))
+    .then_some(report)
+}
+
+fn advance_battle_missions(
+    state: &mut PlayerState,
+    package: &Package,
+    now: i64,
+    stage_id: &str,
+    rank: i64,
+    kills: i64,
+    has_assist: bool,
+) -> Result<(), RuleError> {
+    on_battle_finish(
+        state,
+        package,
+        now,
+        &BattleMissionCtx {
+            stage_id: stage_id.to_owned(),
+            complete_state: rank,
+            kills,
+            assist_friend: has_assist,
+            complete_times: 1,
+            ..Default::default()
+        },
+    )?;
+    Ok(())
+}

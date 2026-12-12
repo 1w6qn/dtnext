@@ -222,8 +222,7 @@ impl Run {
     }
 
     fn save(&self, state: &mut PlayerState) -> Result<(), RuleError> {
-        let value =
-            serde_json::to_value(self).map_err(|error| RuleError::internal(error.to_string()))?;
+        let value = serde_json::to_value(self)?;
         state.set_value(&Self::path(&self.activity_id), value)?;
         Ok(())
     }

@@ -16,7 +16,7 @@ use crate::medal_progress::{
     BattleMedalStats, record_battle_stats, settle_ungrouped_activity_medals,
 };
 use crate::battle::report::{
-    decrypt_battle_data, login_time_of, merge_activity_battle_stats, report_fields,
+    login_time_of, merge_activity_battle_stats, report_fields,
 };
 use crate::{RuleError, quest};
 
@@ -297,24 +297,12 @@ pub fn start(
     let count = stage.get(DungeonStageField::StartTimes).unwrap_or(0);
     stage.set(DungeonStageField::StartTimes, count.saturating_add(1));
     state.put_dungeon_stage_entry(stage)?;
-    ext_set(state, PENDING, encode(&battle)?)?;
+    ext_set(state, PENDING, serde_json::to_value(&battle)?)?;
     Ok(())
 }
 
-fn encode<T: Serialize>(value: &T) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(|error| RuleError::internal(error.to_string()))
-}
-
 fn battle_report(battle: &Battle, data: &str) -> Option<Value> {
-    let report = decrypt_battle_data(data, battle.login_time).ok()?;
-    let (id, rank, _) = report_fields(&report);
-    (id == battle.id
-        && (1..=3).contains(&rank)
-        && report
-            .get("stageId")
-            .and_then(Value::as_str)
-            .is_none_or(|id| id == battle.stage_id))
-    .then_some(report)
+    super::matching_report(data, battle.login_time, &battle.id, &battle.stage_id)
 }
 
 #[derive(Deserialize)]
@@ -522,18 +510,8 @@ pub fn finish(
         outcome.unlocked_stages = unlock_stages(state, package, &activity, now)?;
         let open_time = all_clouds_opened_at(&extra).or(tracked_open_time);
         outcome.stickers = settle_stickers(state, &activity, &battle, rank, open_time)?;
-        crate::mission::on_battle_finish(
-            state,
-            package,
-            now,
-            &crate::mission::BattleMissionCtx {
-                stage_id: battle.stage_id.clone(),
-                complete_state: rank,
-                kills,
-                assist_friend: battle.has_assist,
-                complete_times: 1,
-                ..Default::default()
-            },
+        super::advance_battle_missions(
+            state, package, now, &battle.stage_id, rank, kills, battle.has_assist,
         )?;
     }
     if rank >= 2 || has_cloud_count {
@@ -558,7 +536,7 @@ pub fn finish(
         battle,
         finish: outcome,
     };
-    ext_set(state, RECEIPT, encode(&receipt)?)?;
+    ext_set(state, RECEIPT, serde_json::to_value(&receipt)?)?;
     ext_remove(state, PENDING)?;
     Ok(receipt.finish)
 }

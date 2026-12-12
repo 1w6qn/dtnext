@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    credit, encode, entries, item_list, json_error, missions, production, roster, rows, strings,
+    credit, entries, item_list, missions, production, roster, rows, strings,
     Content, Progress, Settlement, EXT,
 };
 use crate::battle::{self, COMPLETE_STATE, FAIL_STATE};
@@ -153,7 +153,7 @@ pub(super) fn start(
         operators,
         forms,
     };
-    ext_set(state, &[EXT, "pendingBattle"], encode(&battle)?)?;
+    ext_set(state, &[EXT, "pendingBattle"], serde_json::to_value(&battle)?)?;
     let mut entry = state.dungeon_stage_entry_with_defaults(stage);
     let count = entry.get(DungeonStageField::StartTimes).unwrap_or(0);
     entry.set(DungeonStageField::StartTimes, count.saturating_add(1));
@@ -216,8 +216,7 @@ pub(super) fn finish(
 ) -> Result<Value, RuleError> {
     let pending = ext_get(state, &[EXT, "pendingBattle"])
         .map(serde_json::from_value::<Battle>)
-        .transpose()
-        .map_err(json_error)?;
+        .transpose()?;
     let matched = pending
         .as_ref()
         .and_then(|battle| match_report(battle, data));
@@ -226,8 +225,7 @@ pub(super) fn finish(
         _ => {
             if let Some(receipt) = ext_get(state, &[EXT, "battleReceipt"])
                 .map(serde_json::from_value::<Receipt>)
-                .transpose()
-                .map_err(json_error)?
+                .transpose()?
                 .filter(|receipt| match_report(&receipt.battle, data).is_some())
             {
                 return Ok(receipt.response);
@@ -359,7 +357,7 @@ pub(super) fn finish(
     ext_set(
         state,
         &[EXT, "battleReceipt"],
-        encode(&Receipt {
+        serde_json::to_value(&Receipt {
             battle,
             response: response.clone(),
         })?,

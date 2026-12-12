@@ -147,8 +147,7 @@ impl Run {
     }
 
     fn write(&self, state: &mut PlayerState, content: &Catalog) -> Result<(), RuleError> {
-        let stored =
-            serde_json::to_value(self).map_err(|error| RuleError::internal(error.to_string()))?;
+        let stored = serde_json::to_value(self)?;
         state.set_value(&run_path(), stored)?;
         state.set_value(&game_path(), self.view(content))?;
         Ok(())

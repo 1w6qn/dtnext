@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use dtnext_state::PlayerState;
 use serde::{Deserialize, Serialize};
 
-use super::{encode, json_error, rows, strings, Content, Progress, EXT};
+use super::{rows, strings, Content, Progress, EXT};
 use crate::ext::{ext_get, ext_set};
 use crate::RuleError;
 
@@ -47,8 +47,7 @@ pub(super) fn accrue(
     let stop = now.min(content.end.saturating_add(1));
     let mut clock = ext_get(state, &[EXT, "productionClock"])
         .map(serde_json::from_value::<ProductionClock>)
-        .transpose()
-        .map_err(json_error)?
+        .transpose()?
         .unwrap_or_else(|| ProductionClock {
             cursor: production.refresh_ts.max(content.start),
             ..Default::default()
@@ -95,7 +94,7 @@ pub(super) fn accrue(
         clock.add_time(&production.rate, stop - production.refresh_ts);
     }
     clock.cursor = stop;
-    ext_set(state, &[EXT, "productionClock"], encode(&clock)?)?;
+    ext_set(state, &[EXT, "productionClock"], serde_json::to_value(&clock)?)?;
     Ok(())
 }
 

@@ -250,7 +250,7 @@ fn single_start(
     ext_set(
         state,
         &[EXT, activity.id, "singlePending"],
-        encode(&battle)?,
+        serde_json::to_value(&battle)?,
     )?;
     Ok(start_response(&battle.id))
 }
@@ -293,7 +293,7 @@ fn single_finish(
     ext_set(
         state,
         &[EXT, activity.id, "singleReceipt"],
-        encode(&receipt)?,
+        serde_json::to_value(&receipt)?,
     )?;
     ext_remove(state, &[EXT, activity.id, "singlePending"])?;
     Ok(response)
@@ -396,7 +396,7 @@ fn save_scene(
     mut scene: Scene,
 ) -> Result<(), RuleError> {
     scene.updated_at = now;
-    ext_set(state, &[EXT, activity, "scenes", scene_id], encode(&scene)?)?;
+    ext_set(state, &[EXT, activity, "scenes", scene_id], serde_json::to_value(&scene)?)?;
     let keys = state
         .object_keys(&[crate::ext::EXT, EXT, activity, "scenes"])
         .unwrap_or_default();
@@ -499,10 +499,6 @@ fn claim(
     } else {
         json!({"items":items,"milestoneList":ids})
     })
-}
-
-fn encode(value: &impl Serialize) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(|error| RuleError::internal(error.to_string()))
 }
 
 fn read<T: DeserializeOwned>(

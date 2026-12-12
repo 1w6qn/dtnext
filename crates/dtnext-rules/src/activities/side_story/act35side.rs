@@ -183,8 +183,8 @@ pub fn apply(
         challenge(&activity, challenge_id)?;
         let mut run = RunState::new(uid, activity_id, challenge_id, now);
         let course = Course::start(&activity, challenge_id, &mut run.rng)?;
-        state.set_value(&path, encode(&course)?)?;
-        ext_set(state, &private, encode(&run)?)?;
+        state.set_value(&path, serde_json::to_value(&course)?)?;
+        ext_set(state, &private, serde_json::to_value(&run)?)?;
         return Ok(Outcome::Updated);
     }
 
@@ -263,7 +263,7 @@ pub fn apply(
             outcome = Outcome::Processed {
                 score: output.score,
                 task_finished,
-                frames: encode(&output.frames)?,
+                frames: serde_json::to_value(&output.frames)?,
             };
         }
         Action::NextRound => {
@@ -283,8 +283,8 @@ pub fn apply(
         Action::Create(_) | Action::Settle => unreachable!(),
     }
 
-    state.set_value(&path, encode(&course)?)?;
-    ext_set(state, &private, encode(&run)?)?;
+    state.set_value(&path, serde_json::to_value(&course)?)?;
+    ext_set(state, &private, serde_json::to_value(&run)?)?;
     Ok(outcome)
 }
 
@@ -580,10 +580,6 @@ fn repeat_reward(milestone: &Milestone, original_got: &[String]) -> Option<Rewar
         _ => return None,
     };
     Some(RewardBundle::new("REP_COIN", count, "REP_COIN"))
-}
-
-fn encode(value: &impl Serialize) -> Result<Value, RuleError> {
-    serde_json::to_value(value).map_err(|error| RuleError::internal(error.to_string()))
 }
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, RuleError> {
