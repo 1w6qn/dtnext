@@ -326,10 +326,6 @@ pub struct ManageConfig {
     pub lua_console_write: bool,
     /// 请求体上限（字节）。
     pub max_body_bytes: usize,
-    /// 兼容旧配置；管理端未读取此字段。
-    pub audit_path: Option<String>,
-    /// 兼容旧配置；管理端未读取此字段。
-    pub control_db: Option<String>,
     /// 健康端点是否公开（无需 token）。
     pub health_public: bool,
 }
@@ -345,8 +341,6 @@ impl Default for ManageConfig {
             enable_console: true,
             lua_console_write: false,
             max_body_bytes: 65_536,
-            audit_path: None,
-            control_db: None,
             health_public: true,
         }
     }
@@ -428,11 +422,7 @@ impl Default for Config {
 
 impl Config {
     pub fn warnings(&self) -> impl Iterator<Item = &'static str> {
-        [
-            self.admin_listen.as_ref().map(|_| "admin_listen 已弃用，优先于 [manage].listen；请迁移到后者"),
-            self.manage.audit_path.as_ref().map(|_| "[manage].audit_path 未生效，请移除"),
-            self.manage.control_db.as_ref().map(|_| "[manage].control_db 未生效，请移除"),
-        ].into_iter().flatten()
+        self.admin_listen.as_ref().map(|_| "admin_listen 已弃用，优先于 [manage].listen；请迁移到后者").into_iter()
     }
 
     /// 从 TOML 文本解析，缺省字段用默认值。

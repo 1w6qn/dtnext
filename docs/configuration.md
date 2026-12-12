@@ -74,7 +74,7 @@
 
 启用 SQLite 时，把 `log_dir = "run/sqlite-shards"` 放在 TOML 的顶层，在已有或新建的 `[storage]` 下设置 `shard_database = "sqlite"`。新目录会创建 `shard-<id>/state.sqlite3`；已有 redb、SQLite 或恢复日志不完整的目录不会被静默当空档打开。不要直接复用另一后端的分片目录。变更只影响玩家分片及同库邮件等辅助行，账号、社交、配置等独立库仍用 redb。备份时先停服，再完整复制分片目录（含应用 WAL 和任何 SQLite sidecar）；不要只复制运行中的 `state.sqlite3`。
 
-旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。 `[manage].audit_path`、`[manage].control_db` 当前未接线，旧文件仍可读，但校验及启动会提示移除。操作自身的审计或持久化由对应业务实现负责，不受这两个旧字段控制。
+旧配置的顶层 `admin_listen` 暂时保留且仍优先于 `[manage].listen`。关闭管理端口要移除两个位置；新配置只使用 `[manage].listen`。已移除的 `audit_path` 和 `control_db` 会导致配置校验失败，请从 `[manage]` 删除这两项。
 
 ## 诊断日志
 
