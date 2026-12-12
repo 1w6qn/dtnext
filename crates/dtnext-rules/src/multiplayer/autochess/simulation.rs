@@ -933,6 +933,7 @@ fn begin_round(
 struct SoloCombatPolicy {
     ordinary_round_seconds: Box<[std::num::NonZeroU32]>,
     fast_ordinary_rounds: std::num::NonZeroU8,
+    boss_normal_seconds: std::num::NonZeroU32,
     source: String,
 }
 
@@ -974,12 +975,6 @@ fn regulation_solo_combat_seconds(
     {
         return Err(RuleError::internal("invalid AutoChess solo combat mode membership"));
     }
-    if boss {
-        return Ok(Some(120));
-    }
-    let Some(index) = round.checked_sub(1).map(usize::from) else {
-        return Ok(None);
-    };
     const AUDITED: &[u8] = include_bytes!("../../../../../data/rule-data/stronghold-solo-combat.json");
     let policies = package.cached_projection(|| {
         let bytes = package.rule_data("stronghold-solo-combat").unwrap_or(AUDITED);
@@ -994,6 +989,12 @@ fn regulation_solo_combat_seconds(
                 && p.ordinary_round_seconds.len() <= usize::from(u8::MAX)
         })
         .ok_or_else(|| RuleError::internal("missing or invalid audited Stronghold solo combat rule"))?;
+    if boss {
+        return Ok(Some(i64::from(policy.boss_normal_seconds.get())));
+    }
+    let Some(index) = round.checked_sub(1).map(usize::from) else {
+        return Ok(None);
+    };
     let limits = &policy.ordinary_round_seconds;
     let usable = if fast {
         &limits[..usize::from(policy.fast_ordinary_rounds.get())]
